@@ -1,4 +1,4 @@
-//! Live TOK history and short highlights on changed observations only.
+//! Cached motion encodes measured volume. Only new observations launch packets.
 use super::{app::App, shell::OpsTab};
 use crate::look::Look;
 use ratatui::{buffer::Buffer, style::Modifier};
@@ -11,7 +11,11 @@ use tmt_cli_style::{Glyphs, Role};
 const FLIGHT: Duration = Duration::from_millis(600);
 
 pub(super) fn frame(app: &App) -> Duration {
-    Duration::from_millis(if app.flow.open { 33 } else { 66 })
+    Duration::from_millis(if app.flow.open && !app.flow.flights.borrow().is_empty() {
+        33
+    } else {
+        60
+    })
 }
 
 fn enabled() -> bool {
@@ -54,11 +58,21 @@ pub(super) struct Animator {
     flashes: Vec<(usize, Instant)>,
     burst: Option<(Instant, u128)>,
     flights: Vec<super::flow::Flight>,
+    currents: Vec<super::flow::Current>,
+    epoch: Option<Instant>,
+    meters: Vec<(usize, usize)>,
+    power: u128,
+    matrix: Vec<(usize, usize, u64)>,
 }
 
 impl Animator {
     pub(super) fn running(&self) -> bool {
-        self.burst.is_some() || !self.flashes.is_empty() || !self.flights.is_empty()
+        self.burst.is_some()
+            || !self.flashes.is_empty()
+            || !self.flights.is_empty()
+            || !self.currents.is_empty()
+            || !self.meters.is_empty()
+            || !self.matrix.is_empty()
     }
 
     pub(super) fn capture(&mut self, buf: &mut Buffer, app: &App) {
@@ -97,6 +111,9 @@ impl Animator {
             }
         }
         self.rail(buf);
+        self.currents.clear();
+        self.meters.clear();
+        self.matrix.clear();
         if !live {
             self.base = None;
             self.flashes.clear();
@@ -110,6 +127,7 @@ impl Animator {
         self.flow = app.flow.open;
         self.flights.clear();
         if self.flow {
+            self.currents.clone_from(&app.flow.currents.borrow());
             self.flights.extend(
                 app.flow
                     .flights
@@ -119,7 +137,7 @@ impl Animator {
                     .cloned(),
             );
         }
-        let area = super::view::workspace_body(buf.area);
+        let area = super::view::workspace_body(app, buf.area);
         let right = if self.flow || app.shell.tab == OpsTab::Activity {
             area.right()
         } else {
@@ -127,6 +145,17 @@ impl Animator {
                 .and_then(|b| b.placement.columns())
                 .map_or(area.right(), |(list, _)| list.right())
         };
+        self.power = if self.flow || area.y >= 8 {
+            super::flow::power(app)
+        } else {
+            0
+        };
+        if self.power > 0 || !self.currents.is_empty() {
+            self.collect_meters(buf, right);
+        }
+        if !self.flow && app.shell.tab == OpsTab::Activity {
+            self.collect_matrix(app, buf);
+        }
         self.record(
             buf,
             app.shell.tab,
@@ -138,6 +167,81 @@ impl Animator {
             right,
             now,
         );
+    }
+
+    fn collect_matrix(&mut self, app: &App, buf: &Buffer) {
+        use super::orchestration::{Control, route_matrix};
+        let state = &app.orchestration;
+        if !state.follow_now || state.failure.is_some() || state.unavailable {
+            return;
+        }
+        let Some(snapshot) = state.snapshot() else {
+            return;
+        };
+        let members = route_matrix::members(app, snapshot);
+        for (area, control) in state.hits.borrow().iter() {
+            let Control::MatrixCell(i, j, None) = *control else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (members.get(i), members.get(j)) else {
+                continue;
+            };
+            let Some(pair) = snapshot.sending.pair(&a.identity_id, &b.identity_id) else {
+                continue;
+            };
+            if pair.count == 0 || area.is_empty() {
+                continue;
+            }
+            let row = area.intersection(buf.area);
+            if row.is_empty() {
+                continue;
+            }
+            let start = buf.index_of(row.x, row.y);
+            let cells = &buf.content[start..start + usize::from(row.width)];
+            if let Some(at) = cells.iter().position(|c| matches!(c.symbol(), "✓" | "◷")) {
+                self.matrix.push((
+                    start + at,
+                    cells.len() - at,
+                    1200 - 100 * u64::from(pair.count.ilog2().min(8)),
+                ));
+            }
+        }
+    }
+
+    // Only inspect the data columns on a content paint. Never scan conversation
+    // text during replay, or animate the gaps of an empty meter.
+    fn collect_meters(&mut self, buf: &Buffer, right: u16) {
+        let w = usize::from(buf.area.width);
+        if w == 0 {
+            return;
+        }
+        for (y, row) in buf.content.chunks_exact(w).enumerate().skip(3) {
+            let header = y < 7 && w >= 88 && buf.area.height >= 27;
+            let end = if header { w } else { usize::from(right).min(w) };
+            let mut i = 0;
+            let meter = |x: usize| {
+                matches!(
+                    row[x].symbol(),
+                    "▰" | "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█"
+                ) || (header && row[x].symbol() == "▀")
+            };
+            while i < end {
+                if !meter(i) {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < end && meter(i) {
+                    i += 1;
+                }
+                if i - start >= 2 || header {
+                    self.meters.push((y * w + start, i - start));
+                    if self.meters.len() >= 192 {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     fn rail(&self, buf: &mut Buffer) {
@@ -232,6 +336,74 @@ impl Animator {
 
     fn paint(&mut self, buf: &mut Buffer, now: Instant) {
         let bright = self.look.role(Role::Text).add_modifier(Modifier::BOLD);
+        let elapsed = now
+            .duration_since(*self.epoch.get_or_insert(now))
+            .as_millis() as u64;
+        let accent = self.look.role(Role::Accent).add_modifier(Modifier::BOLD);
+        let working = self.look.role(Role::Working).add_modifier(Modifier::BOLD);
+        // A moving highlight on the filled portion only. The numerical value
+        // and the end of the bar remain stable between samples.
+        let w = usize::from(buf.area.width).max(1);
+        let tempo = 2200 - 70 * u64::from(self.power.max(1).ilog2().min(20));
+        for &(start, len) in &self.meters {
+            let y = start / w;
+            if y < 7 && w >= 88 && buf.area.height >= 27 && start % w < 3 * (w / 5).min(36) {
+                let x = start % w;
+                let phase = ((elapsed % tempo) * ((w + 12) as u64) / tempo) as usize;
+                for j in 0..len {
+                    let dx = phase.abs_diff(x + j + y - 3);
+                    if dx < 6 {
+                        buf.content[start + j].set_style(if dx < 2 { bright } else { accent });
+                    }
+                }
+                continue;
+            }
+            let period = tempo + 500 / (len as u64);
+            let head = (((elapsed + 137 * y as u64) % period) * (len + 3) as u64 / period) as usize;
+            for j in head.saturating_sub(2)..(head + 1).min(len) {
+                buf.content[start + j].set_style(if j == head { bright } else { accent });
+            }
+        }
+        for &(start, len, period) in &self.matrix {
+            let phase =
+                (((elapsed + start as u64 * 13) % period) * (len + 2) as u64 / period) as usize;
+            for j in phase.saturating_sub(2)..(phase + 1).min(len) {
+                let cell = &mut buf.content[start + j];
+                if cell
+                    .symbol()
+                    .chars()
+                    .any(|c| c.is_ascii_digit() || c == '▰')
+                {
+                    cell.set_style(if j == phase { bright } else { accent });
+                }
+            }
+        }
+        // Chevrons show the one-hour aggregate, not live deliveries. Their
+        // spacing and velocity both encode traffic, independently of frame rate.
+        self.currents.retain(|c| {
+            if now.duration_since(c.at) >= Duration::from_secs(5) {
+                return false;
+            }
+            let level = u64::from(c.volume.ilog2().min(8));
+            let period = 5200 - 450 * level;
+            let len = c.path.len();
+            let n = (1 + level as usize / 2).min((len / 14).max(1));
+            let phase = (((elapsed + c.offset) % period) * len as u64 / period) as usize;
+            for k in 0..n {
+                let head = (phase + len * k / n) % len;
+                for j in head.saturating_sub(5 + level as usize)..head {
+                    buf[c.path[j]].set_style(if j + 2 >= head {
+                        working
+                    } else {
+                        self.look.role(Role::Link)
+                    });
+                }
+                buf[c.path[head]]
+                    .set_char('›')
+                    .set_style(if level >= 3 { bright } else { accent });
+            }
+            true
+        });
         if let Some((at, duration)) = self.burst {
             let elapsed = now.duration_since(at).as_millis();
             let w = usize::from(buf.area.width);
@@ -313,6 +485,70 @@ mod tests {
             fx.paint(&mut buf, start + Duration::from_millis(ms));
             assert_eq!(buf.content.iter().position(|c| c.symbol() == "●"), position);
             assert_eq!(fx.running(), position.is_some());
+        }
+    }
+    #[test]
+    fn historical_streams_move_without_creating_messages_and_stop_on_stale_data() {
+        let now = Instant::now();
+        let mut fx = Animator::default();
+        for (y, volume) in [(0, 1), (1, 64)] {
+            fx.currents.push(crate::board::flow::Current {
+                at: now,
+                volume,
+                offset: 0,
+                path: (0..100).map(|x| (x, y)).collect::<Vec<_>>().into(),
+            });
+        }
+        let mut a = Buffer::empty(Rect::new(0, 0, 100, 2));
+        let mut b = a.clone();
+        fx.paint(&mut a, now);
+        fx.paint(&mut b, now + Duration::from_millis(500));
+        assert_ne!(a, b);
+        assert!(!b.content.iter().any(|c| c.symbol() == "●"));
+        let counts = b
+            .content
+            .chunks(100)
+            .map(|r| r.iter().filter(|c| c.symbol() == "›").count())
+            .collect::<Vec<_>>();
+        assert_eq!(counts, [1, 4]);
+        fx.paint(&mut b, now + Duration::from_secs(5));
+        assert!(!fx.running());
+    }
+    #[test]
+    fn instruments_fit_both_workspaces() {
+        use ratatui::{Terminal, backend::TestBackend};
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
+            let mut app = crate::board::orchestration::tests::captures::case(
+                "orchestration-roster",
+                Look::default(),
+            );
+            app.shell.tab = tab;
+            app.glyphs = Glyphs::Unicode;
+            for (w, h) in [(82, 24), (120, 35), (210, 52)] {
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                let mut fx = Animator::default();
+                term.draw(|f| {
+                    crate::board::view::prepare(&mut app, f.area());
+                    crate::board::view::render(f, &app);
+                    fx.capture(f.buffer_mut(), &app);
+                })
+                .unwrap();
+                let buf = term.backend().buffer();
+                let headline = buf
+                    .content
+                    .chunks(w as usize)
+                    .nth(3)
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 100);
+                if w == 120 {
+                    for row in buf.content.chunks(w as usize).take(15) {
+                        println!("{}", row.iter().map(|c| c.symbol()).collect::<String>());
+                    }
+                }
+            }
         }
     }
     #[test]

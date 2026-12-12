@@ -37,7 +37,7 @@ pub(super) fn opening(frame: &mut Frame<'_>, look: crate::look::Look, tab: Optio
         return;
     }
     let row = |y| Rect::new(area.x, y, area.width, 1);
-    let [header, _, tabs, _, _, body, footer] = workspace_bands(area);
+    let [header, _, tabs, _, _, body, footer] = workspace_bands(area, false);
     if area.height > 1 {
         super::top_bar::paint_attention(
             frame.buffer_mut(),
@@ -124,8 +124,15 @@ pub(super) fn prepare(app: &mut App, area: Rect) {
 }
 
 /// The workspace body band of a frame of this size.
-pub(super) fn workspace_body(area: Rect) -> Rect {
-    workspace_bands(area)[5]
+fn instruments(app: &App, area: Rect) -> bool {
+    area.width >= 100
+        && area.height >= 35
+        && super::pulse::dashboard(app)
+        && !app.flow.open
+        && app.workspace_snapshot().is_some()
+}
+pub(super) fn workspace_body(app: &App, area: Rect) -> Rect {
+    workspace_bands(area, instruments(app, area))[5]
 }
 
 fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {
@@ -151,7 +158,7 @@ fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {
     .areas(area)
 }
 
-fn workspace_bands(area: Rect) -> [Rect; 7] {
+fn workspace_bands(area: Rect, instruments: bool) -> [Rect; 7] {
     let shell_gap = u16::from(area.height >= 24);
     // Hidden squads live in the Agents list and the scope on the tab strip,
     // so the workspace has no boundary band.
@@ -160,7 +167,7 @@ fn workspace_bands(area: Rect) -> [Rect; 7] {
         Constraint::Length(0),
         Constraint::Length(1),
         Constraint::Length(shell_gap),
-        Constraint::Length(0),
+        Constraint::Length(if instruments { 5 } else { 0 }),
         Constraint::Min(1),
         Constraint::Length(1),
     ])
@@ -258,7 +265,7 @@ pub(in crate::board) fn render_frame(
             .is_some_and(|view| view.home.is_some() && view.history_pending);
     let workspace = app.workspace_snapshot().is_some() || app.view.is_none();
     let [tabs, boundary, summary, limits, meter_status, body, footer] = if workspace {
-        workspace_bands(frame.area())
+        workspace_bands(frame.area(), instruments(app, frame.area()))
     } else {
         bands(
             app,
@@ -330,7 +337,11 @@ pub(in crate::board) fn render_frame(
         strip::paint_left(frame.buffer_mut(), Rect { height: 1, ..body }, summary_text);
     }
     header::render_meter(frame, app, summary);
-    header::render_meter_status(frame, app, meter_status);
+    if workspace && meter_status.height == 5 {
+        super::flow::instruments(frame, app, meter_status);
+    } else {
+        header::render_meter_status(frame, app, meter_status);
+    }
     let usage = if home_history_pending {
         Some(ratatui::text::Line::styled(
             "  Updating usage…",

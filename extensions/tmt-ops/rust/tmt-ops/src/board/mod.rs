@@ -1384,7 +1384,7 @@ fn session(
         let interval = reload_interval(app);
         let mut wait =
             view::spinner_wait(app, Instant::now()).map_or(INPUT_WAIT, |wait| wait.min(INPUT_WAIT));
-        if animated {
+        if app.pulse_running && pulse::active(app) {
             wait = wait.min(next_pulse.saturating_duration_since(Instant::now()));
         }
         if let Some(motion) = view::feedback_wait(app, crate::status::now_ms()) {

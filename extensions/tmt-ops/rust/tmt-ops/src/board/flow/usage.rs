@@ -13,7 +13,7 @@ pub(super) struct Usage {
     sampled: Option<Instant>,
     rows: BTreeMap<String, Reading>,
     peak: u128,
-    total: u128,
+    pub(super) total: u128,
     partial: bool,
     leaders: Vec<String>,
     trends: BTreeMap<String, String>,
@@ -106,7 +106,7 @@ impl Usage {
             self.leaders.len().to_string()
         };
         let mark = if self.partial { "~" } else { "" };
-        if w < 88 || area.height < 22 {
+        if w < 88 || area.height < 5 || (app.flow.open && area.height < 22) {
             if area.height < 6 {
                 return 0;
             }
@@ -119,12 +119,35 @@ impl Usage {
             );
             return 1;
         }
-        let messages = messages.map_or_else(|| "-".into(), compact);
+        let (third, metric) = if app.flow.open {
+            (
+                "MESSAGES  /  1h",
+                messages.map_or_else(|| "-".into(), compact),
+            )
+        } else if app.shell.tab == crate::board::shell::OpsTab::Activity {
+            (
+                "PEAK TOK  /  60s",
+                if self.rows.is_empty() {
+                    "-".into()
+                } else {
+                    compact(self.peak)
+                },
+            )
+        } else {
+            (
+                "ONLINE",
+                app.workspace_snapshot()
+                    .filter(|s| {
+                        s.shell_counts.complete && s.roster.complete() && app.error.is_none()
+                    })
+                    .map_or_else(|| "-".into(), |s| s.shell_counts.online.to_string()),
+            )
+        };
         let column = (w / 5).min(36);
         for (i, (title, value, role)) in [
             (format!("{mark}TOK  /  60s"), total, Role::Working),
             ("AGENTS  /  60s".into(), active, Role::Accent),
-            ("MESSAGES  /  1h".into(), messages, Role::Link),
+            (third.into(), metric, Role::Link),
         ]
         .into_iter()
         .enumerate()
@@ -135,6 +158,11 @@ impl Usage {
             if value.len() * 4 > column {
                 buf.set_stringn(at, y + 2, value, column - 1, style);
             } else {
+                let scale = if column >= 30 && value.len() * 7 <= column {
+                    2
+                } else {
+                    1
+                };
                 for (j, c) in value.chars().enumerate() {
                     let bits = glyph(c);
                     for row in 0..3 {
@@ -143,9 +171,14 @@ impl Usage {
                             let ch = [' ', '▀', '▄', '█']
                                 [(pixel(row * 2) + 2 * pixel(row * 2 + 1)) as usize];
                             if ch != ' ' {
-                                buf[(at + (j * 4 + col) as u16, y + 1 + row as u16)]
-                                    .set_char(ch)
-                                    .set_style(style);
+                                for dx in 0..scale {
+                                    buf[(
+                                        at + (j * (3 * scale + 1) + col * scale + dx) as u16,
+                                        y + 1 + row as u16,
+                                    )]
+                                        .set_char(ch)
+                                        .set_style(style);
+                                }
                             }
                         }
                     }

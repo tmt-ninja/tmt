@@ -13,8 +13,27 @@ pub(super) struct State {
     traffic: Option<Traffic>,
     failed: bool,
     increases: BTreeMap<usize, u64>,
+    recent: BTreeMap<(std::sync::Arc<str>, std::sync::Arc<str>), Instant>,
     sampled: Option<Instant>,
     pub flights: RefCell<Vec<Flight>>,
+    pub currents: RefCell<Vec<Current>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Current {
+    pub path: std::rc::Rc<[(u16, u16)]>,
+    pub volume: u64,
+    pub offset: u64,
+    pub at: Instant,
+}
+
+pub(super) fn instruments(frame: &mut Frame, app: &App, area: Rect) {
+    let mut usage = app.flow.usage.borrow_mut();
+    usage.refresh(app, Instant::now());
+    usage.paint(frame.buffer_mut(), app, area, None);
+}
+pub(super) fn power(app: &App) -> u128 {
+    app.flow.usage.borrow().total
 }
 
 #[derive(Clone)]
@@ -28,10 +47,14 @@ impl State {
     pub fn apply(&mut self, result: Result<Traffic, String>, now: Instant) {
         self.increases.clear();
         self.flights.borrow_mut().clear();
+        self.currents.borrow_mut().clear();
         let Ok(next) = result else {
             self.failed = true;
+            self.recent.clear();
             return;
         };
+        self.recent
+            .retain(|_, at| now.duration_since(*at).as_secs() < 8);
         if !self.failed
             && let Some(old) = &self.traffic
             && next.observed_at_ms > old.observed_at_ms
@@ -43,6 +66,7 @@ impl State {
                     let gain = f.count.saturating_sub(old.count(a, b).unwrap_or_default());
                     if gain > 0 {
                         self.increases.insert(i, gain);
+                        self.recent.insert((a.clone(), b.clone()), now);
                     }
                 }
             }
@@ -66,12 +90,14 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let state = &app.flow;
     let mut flights = state.flights.borrow_mut();
     flights.clear();
+    let mut currents = state.currents.borrow_mut();
+    currents.clear();
     let look = app.look();
     let buf = frame.buffer_mut();
     let ink = |r| look.role(r);
     let strong = |r| ink(r).add_modifier(Modifier::BOLD);
     if footer.height > 0 {
-        buf.set_stringn(footer.x,footer.y," 1 Agents   2 Activity   Esc Back   q Quit     ▰ TOK / 60s   ━ Messages / 1h   ● New traffic   ~ Partial   · Unknown",footer.width as usize,ink(Role::Muted));
+        buf.set_stringn(footer.x,footer.y," 1 Agents   2 Activity   Esc Back   q Quit    › Volume / 1h    ● New traffic    ▰ TOK / 60s    ━ Messages / 1h    ~ Partial    · Unknown",footer.width as usize,ink(Role::Muted));
     }
     if area.height < 1 || area.width == 0 {
         return;
@@ -179,8 +205,19 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         }
         return;
     }
-    edges.sort_by_key(|&(i, _, _, count)| {
-        std::cmp::Reverse((state.increases.get(&i).copied().unwrap_or_default(), count))
+    let recent = |i: usize| {
+        let edge = &data.flows()[i];
+        state
+            .recent
+            .get(&(edge.sender.clone()?, edge.recipient.clone()?))
+            .copied()
+    };
+    edges.sort_by_cached_key(|&(i, _, _, count)| {
+        std::cmp::Reverse((
+            recent(i),
+            state.increases.get(&i).copied().unwrap_or_default(),
+            count,
+        ))
     });
     let wide = w >= 108;
     let side = if wide {
@@ -225,7 +262,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         let start = x + side;
         let end = area.right() - side - 1;
         let axis = format!(
-            " {} / {} routes  ›  line intensity = volume ",
+            " {}/{} routes   › volume / 1h   ● new ",
             shown.len(),
             edges.len()
         );
@@ -328,6 +365,12 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             let gain = state.increases.get(&i).copied().unwrap_or_default();
             let role = if gain > 0 {
                 Role::Accent
+            } else if let Some(at) = recent(i) {
+                if at.elapsed().as_secs() < 3 {
+                    Role::Working
+                } else {
+                    Role::Link
+                }
             } else if n == peak {
                 Role::Working
             } else if n > peak / 4 {
@@ -360,7 +403,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                 };
                 cell.set_char(char::from_u32(mask | bit).unwrap())
                     .set_style(ink(role));
-                if gain > 0 && path.last() != Some(&xy) {
+                if !state.failed && path.last() != Some(&xy) {
                     path.push(xy);
                 }
             }
@@ -369,8 +412,18 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             {
                 flights.push(Flight {
                     at,
-                    path,
+                    path: path.clone(),
                     count: gain,
+                });
+            }
+            if !path.is_empty()
+                && let Some(at) = state.sampled
+            {
+                currents.push(Current {
+                    path: path.into(),
+                    volume: n,
+                    offset: i as u64 * 421,
+                    at,
                 });
             }
         }
@@ -473,7 +526,20 @@ mod tests {
                     fx.capture(frame.buffer_mut(), &app);
                 })
                 .unwrap();
-            assert_eq!(fx.running(), t == 200);
+            assert!(fx.running());
+            assert_eq!(!app.flow.flights.borrow().is_empty(), t == 200);
+            assert!(!app.flow.currents.borrow().is_empty());
+            // Check the actual paths. The footer and heading contain a legend.
+            let buf = terminal.backend().buffer();
+            let cells = app
+                .flow
+                .currents
+                .borrow()
+                .iter()
+                .flat_map(|c| c.path.iter().map(|&p| &buf[p]))
+                .collect::<Vec<_>>();
+            assert!(cells.iter().any(|c| c.symbol() == "›"));
+            assert_eq!(cells.iter().any(|c| c.symbol() == "●"), t == 200);
         }
         let mut buf = terminal.backend().buffer().clone();
         let started = Instant::now();

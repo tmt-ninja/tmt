@@ -181,7 +181,7 @@ fn closed_row(
 /// does not widen that column.
 pub(super) fn two_columns(app: &App, screen: Rect) -> bool {
     app.shell.tab == super::shell::OpsTab::Activity
-        && super::view::workspace_body(screen).width >= TWO_COLUMNS
+        && super::view::workspace_body(app, screen).width >= TWO_COLUMNS
 }
 
 /// The layout the coming frame draws: the focused area at the last painted screen size.
@@ -213,7 +213,7 @@ pub(super) fn focusable(app: &App) -> Vec<orchestration::Section> {
     if app.screen.is_empty() {
         return sections;
     }
-    let area = super::view::workspace_body(app.screen);
+    let area = super::view::workspace_body(app, app.screen);
     sections
         .into_iter()
         .filter(|section| drawn(app, area, *section))

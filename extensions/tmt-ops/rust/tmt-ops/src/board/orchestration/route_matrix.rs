@@ -100,7 +100,7 @@ fn scope(app: &App) -> Option<(MatrixScope, String)> {
         .cloned()
 }
 
-pub(super) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> {
+pub(in crate::board) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> {
     let Some((scope, _)) = scope(app) else {
         return snapshot.document.members.iter().collect();
     };
