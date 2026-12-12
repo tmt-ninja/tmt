@@ -1,18 +1,14 @@
 import { Link } from '@tanstack/react-router';
 import { BrowserProgressBar } from '@tmt/browser-ui/react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { text } from './strings.js';
 import {
-  teamTree,
   type TeamCounts,
   type TeamMember,
   type TeamNode,
   type TeamTree,
 } from './team-work-model.js';
-import type { PageTransport } from './transport.js';
-import type { StoredWork } from './work.js';
-import { useLinkedPages } from './work-stages.js';
 import './team-work.css';
 
 const t = text.teamWork;
@@ -243,64 +239,4 @@ export function TeamTreeView({
       </ul>
     </div>
   );
-}
-
-/** A Work page's My team (#7314 Ⓐ/Ⓒ): its direct members, and the way up when it has a parent. */
-export function MyTeam({ node, tree, now }: { node: TeamNode; tree: TeamTree; now: number }) {
-  const parent = node.parent ? tree.byPage.get(node.parent) : undefined;
-  return (
-    <section className="team-work team-work-mine" aria-label={t.myTeam} data-my-team>
-      {parent && (
-        <p className="team-work-up">
-          {t.up}{' '}
-          <Link to="/pages/$pageId" params={{ pageId: parent.page.id }}>
-            {t.workPageOf(parent.team)}
-          </Link>
-        </p>
-      )}
-      <h2>
-        {t.myTeam} <span>{t.directMembers(node.members.length)}</span>
-      </h2>
-      {node.members.length ? (
-        <ul className="team-work-tree">
-          {node.members.map((member) => (
-            <li key={`${member.kind}:${member.pageId}:${member.name}`}>
-              <MemberRow
-                member={member}
-                now={now}
-                depth={0}
-                leads={
-                  member.kind === 'lead'
-                    ? tree.byPage.get(member.pageId)?.members.length
-                    : undefined
-                }
-              />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="work-home-none">{t.nobody}</p>
-      )}
-    </section>
-  );
-}
-
-/** My team on the page that is a team's Work page, from the owner list the page already follows;
- * nothing on any other page, or before the list is read. */
-export function PageMyTeam({
-  transport,
-  space,
-  pageId,
-  work,
-}: {
-  transport: PageTransport;
-  space: string | undefined;
-  pageId: string;
-  work: StoredWork | undefined;
-}) {
-  const { pages } = useLinkedPages(transport, space, work);
-  const tree = useMemo(() => (pages ? teamTree(pages) : undefined), [pages]);
-  const [now] = useState(() => Date.now());
-  const node = tree?.byPage.get(pageId);
-  return tree && node ? <MyTeam node={node} tree={tree} now={now} /> : null;
 }
