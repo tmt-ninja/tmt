@@ -78,31 +78,6 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 	}
 }
 
-// runtimeCrashAfterLimit returns why output is not a Go runtime crash after
-// the enforced limit, or "" when it is. Which allocation meets RLIMIT_DATA
-// first decides how the runtime dies, so the row accepts the one property
-// rather than one message. Observed on hosted ubuntu-latest, Go 1.27.4:
-//   - "fatal error: runtime: out of memory" from the heap (the gate 1 runs on
-//     6ac58418d2);
-//   - "fatal error: runtime: cannot allocate memory" from persistentalloc
-//     (merge group run 48931615677, job 150495125601);
-//   - "SIGSEGV: segmentation violation" in runtime.(*spanQueue).tryDrain, the
-//     Green Tea GC after a failed allocation (run 48934127541, job
-//     150504122816);
-//   - "fatal error: runtime: cannot allocate memory" from
-//     runtime.newArenaMayUnlock, thrown on a decoder goroutine whose stack
-//     goes on into decoder frames (merge group run 48951381128).
-//
-// It holds when the child exits 2 (the runtime's crash code) or dies by
-// SIGSEGV or SIGKILL, writes nothing to stdout (no reply frame), and its
-// stderr either starts with the line "fatal error: runtime: out of memory" or
-// "fatal error: runtime: cannot allocate memory" (the prefix repeated when a
-// nested throw doubles it, as in merge group run 48980285721), or is a SIGSEGV
-// report whose
-// first stack is all in package runtime. An allocation failure may be thrown
-// on any goroutine, so only the SIGSEGV report needs the stack. A child that never installed the limit
-// writes "memory limit unavailable" or "decoder memory limit failed" first,
-// and one the caps refused writes "decoder rejected"; neither may appear.
 // Linux signal numbers; archtest keeps syscall in internal/sys, and this file
 // builds only on Linux.
 const (
@@ -111,6 +86,10 @@ const (
 	linuxSIGSEGV = 11
 )
 
+// runtimeCrashAfterLimit requires both an allocation fatal and evidence
+// of the allocator in the leading runtime frames. A throw may interrupt
+// another throw, and the caller below the allocator can be decoder code.
+// The separate GC SIGSEGV case still requires an entirely runtime stack.
 func runtimeCrashAfterLimit(output *invoke.Output) string {
 	status := output.Status
 	switch {
@@ -130,7 +109,7 @@ func runtimeCrashAfterLimit(output *invoke.Output) string {
 	}
 	first, _, _ := strings.Cut(diagnostic, "\n")
 	if first == "SIGSEGV: segmentation violation" {
-		if !firstStackInRuntime(diagnostic) {
+		if !firstStackInRuntime(diagnostic, false) {
 			return "the SIGSEGV report's first stack is not all in package runtime"
 		}
 		return ""
@@ -145,17 +124,19 @@ func runtimeCrashAfterLimit(output *invoke.Output) string {
 		}
 		first, fatal = rest, true
 	}
-	if fatal && (first == "runtime: out of memory" || first == "runtime: cannot allocate memory") {
-		return ""
+	allocation := strings.Contains(first, "out of memory") || strings.Contains(first, "cannot allocate memory")
+	if !fatal || !allocation {
+		return "stderr does not start with a runtime allocation failure or a SIGSEGV report"
 	}
-	return "stderr does not start with a runtime allocation failure or a SIGSEGV report"
+	if !firstStackInRuntime(diagnostic, true) {
+		return "allocation fatal lacks a leading runtime allocator frame"
+	}
+	return ""
 }
 
-// firstStackInRuntime reports whether the traceback's first stack, the
-// frames after the first "runtime stack:" or "goroutine N ...:" header up to
-// the blank line that ends it, has at least one frame and only frames in
-// package runtime.
-func firstStackInRuntime(diagnostic string) bool {
+// Inspect only the first stack. For an allocation fatal, the runtime
+// prefix must reach an allocator before any application frame.
+func firstStackInRuntime(diagnostic string, requireAllocator bool) bool {
 	lines := strings.Split(diagnostic, "\n")
 	start := -1
 	for i, line := range lines {
@@ -175,21 +156,42 @@ func firstStackInRuntime(diagnostic string) bool {
 		if strings.HasPrefix(line, "\t") {
 			continue
 		}
-		if !strings.HasPrefix(line, "runtime.") {
+		frame, ok := strings.CutPrefix(line, "runtime.")
+		if !ok {
 			return false
+		}
+		if requireAllocator && allocatorFrame(frame) {
+			return true
 		}
 		frames++
 	}
-	return frames > 0
+	return !requireAllocator && frames > 0
+}
+
+func allocatorFrame(frame string) bool {
+	// Match function families, never arguments, file paths or later stacks.
+	function, heap := strings.CutPrefix(frame, "(*mheap).")
+	name, _, ok := strings.Cut(function, "(")
+	if !ok {
+		return false
+	}
+	if heap {
+		return strings.HasPrefix(name, "alloc") || name == "grow" || name == "sysAlloc"
+	}
+	return strings.HasPrefix(name, "mallocgc") ||
+		strings.HasPrefix(name, "persistentalloc") || strings.HasPrefix(name, "newArena") ||
+		strings.HasPrefix(name, "sysAlloc") || strings.HasPrefix(name, "sysMap") || name == "stackalloc"
 }
 
 // TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty runs everywhere:
 // the observed endings are accepted and every near miss is refused.
 func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
+	// First 400 bytes printed by merge group 49026092790, job 150799008687.
+	const metadata = "fatal error: out of memory allocating heap arena metadata\n\nruntime stack:\nruntime.throw({0x6ab75d?, 0x4000000?})\n\t/opt/hostedtoolcache/go/1.27.4/x64/src/runtime/panic.go:1245 +0x48 fp=0x7ffeac2a8eb0 sp=0x7ffeac2a8e80 pc=0x48aa68\nruntime.(*mheap).sysAlloc(0x9909e0, 0x7ffeac2a8ef0?, 0x9a0be8, 0x9a0c10)\n\t/opt/hostedtoolcache/go/1.27.4/x64/src/runtime/malloc.go:884 +0x32d fp=0x7ffeac2a8f60 sp=0x7ffeac"
 	const heap = "fatal error: runtime: out of memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0x0?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.(*mheap).sysAlloc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nmain.main()\n"
 	const persistent = "fatal error: runtime: cannot allocate memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0xffffffffffffc040?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.persistentalloc1(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n"
 	const arena = "fatal error: runtime: cannot allocate memory\nfatal error: runtime: cannot allocate memory\n\ngoroutine 18 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.newArenaMayUnlock()\n\t/go/src/runtime/mheap.go:3013 +0xa5\nruntime.mallocgc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\ngithub.com/ygo.(*Doc).integrate(0x0)\n\t/y\n"
-	const doubled = "fatal error: fatal error: runtime: cannot allocate memory\nruntime: cannot allocate memory\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\n"
+	const doubled = "fatal error: fatal error: runtime: cannot allocate memory\nruntime: cannot allocate memory\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.newArenaMayUnlock()\n"
 	const gc = "SIGSEGV: segmentation violation\nPC=0x434e1c m=5 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x2dfd41e43c0 m=5 mp=0x2dfd3ea3008 [idle]:\nruntime.(*spanQueue).tryDrain(0x72fd00002000?)\n\t/go/src/runtime/mgcmark_greenteagc.go:520 +0x5c\nruntime.(*spanQueue).drain(0x2dfd3e8b278, 0x80)\n\t/go/src/runtime/mgcmark_greenteagc.go:1 +0x1\n"
 	crash := invoke.ExitStatus{Code: 2}
 	for _, row := range []struct {
@@ -197,6 +199,15 @@ func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
 		output invoke.Output
 		want   bool
 	}{
+		{"heap arena metadata", invoke.Output{Status: crash, Stderr: []byte(metadata)}, true},
+		{"decoder above allocator", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "runtime.throw", "main.decode", 1))}, false},
+		{"non-allocation fatal in allocator", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "out of memory", "unexpected return pc", 1))}, false},
+		{"metadata exit 1", invoke.Output{Status: invoke.ExitStatus{Code: 1}, Stderr: []byte(metadata)}, false},
+		{"mallocgc", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "runtime.(*mheap).sysAlloc", "runtime.mallocgc", 1))}, true},
+		{"heap free is not allocation", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "sysAlloc", "freeSpan", 1))}, false},
+		{"no allocator", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "runtime.(*mheap).sysAlloc", "runtime.schedule", 1))}, false},
+		{"allocator only in later stack", invoke.Output{Status: crash, Stderr: []byte(strings.Replace(heap, "runtime.(*mheap)", "\ngoroutine 2 [running]:\nruntime.(*mheap)", 1))}, false},
+		{"missing stack", invoke.Output{Status: crash, Stderr: []byte("fatal error: runtime: out of memory\n")}, false},
 		{"heap out of memory", invoke.Output{Status: crash, Stderr: []byte(heap)}, true},
 		{"persistentalloc", invoke.Output{Status: crash, Stderr: []byte(persistent)}, true},
 		{"arena on a decoder goroutine", invoke.Output{Status: crash, Stderr: []byte(arena)}, true},
