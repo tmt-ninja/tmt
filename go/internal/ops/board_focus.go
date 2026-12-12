@@ -232,14 +232,18 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	memberHeader := selected.Kind == TargetMember && raw != nil
 	if !memberHeader && w.y == area.Y+1 {
 		w.blank(area)
-	} else if !memberHeader {
+	} else if !memberHeader || a.conversation.screenMode {
 		var spinner tui.Line
+		title := "Conversation"
 		if recipient != nil {
 			if glyph := a.conversationSpinner(*recipient); glyph != nil {
 				spinner = neutralLine(*glyph, look)
 			}
+			if a.conversation.screenMode && retained == nil {
+				title = a.screenTitle(*recipient, int(area.Width))
+			}
 		}
-		w.rule(area, "Conversation", spinner)
+		w.rule(area, title, spinner)
 	}
 	if recipient == nil {
 		w.line(area, neutralLine(" No current recipient observed.", look))
@@ -255,6 +259,15 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		gap = 1
 	}
 	content := tui.NewRect(area.X, w.y, area.Width, satSub16(available, input+gap))
+	if a.conversation.screenMode && retained == nil {
+		// The live screen takes the exchanges' place; the composer below stays.
+		a.renderScreen(buffer, content, *recipient)
+		if admitted {
+			band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
+			a.inputBand = &band
+		}
+		return
+	}
 	if selected.Kind == TargetMember {
 		content = a.paintKeptReplies(buffer, content, selected.Identity, retained == nil)
 	}

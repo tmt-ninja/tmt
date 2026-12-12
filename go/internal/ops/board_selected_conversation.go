@@ -302,6 +302,8 @@ type selectedState struct {
 	managed   bool
 	requested *conversationPlan
 	revision  uint64
+	// screenAsked is the live screen read in flight: its session and round.
+	screenAsked *[2]any
 }
 
 func plansEqual(a, b *conversationPlan) bool {
@@ -323,6 +325,11 @@ func plansEqual(a, b *conversationPlan) bool {
 func (a *boardApp) selectedJob() (LaneJob, bool) {
 	if !a.selected.managed {
 		return LaneJob{}, false
+	}
+	if a.conversation.screenMode {
+		// The chat is not shown: none of its reads are made; the screen is
+		// read when it is due.
+		return a.screenJob()
 	}
 	var plan *conversationPlan
 	if !a.loading {

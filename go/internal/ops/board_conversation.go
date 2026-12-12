@@ -42,6 +42,8 @@ type convState struct {
 	responseArea *tui.Rect
 	// activeTalkRun is the card the Run controller still drives.
 	activeTalkRun *activeTalkRun
+	// screenMode: the Talk pane shows the live screen in place of the chat.
+	screenMode bool
 }
 
 func (s *convState) session(key sessionKey) *convSession {
@@ -164,6 +166,7 @@ type convSession struct {
 	keptAnchor     *keptAnchor
 	terminal       terminalShown
 	talkRuns       []talkRunCard
+	screen         liveScreen
 	paneRebuild    bool
 	paneFailure    answerFailure
 	context        transcriptContext
@@ -445,7 +448,7 @@ const (
 
 func (a *boardApp) conversationRefresh(target OpsTarget) conversationRefreshState {
 	current := a.conversationTarget()
-	if !a.selected.managed || current == nil || *current != target {
+	if !a.selected.managed || a.conversation.screenMode || current == nil || *current != target {
 		return refreshCurrent
 	}
 	id, ok := Str(a.targetRow(target).Get("id"))
@@ -704,6 +707,9 @@ func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request
 func (a *boardApp) renderedSelectionHint(width int) string {
 	if a.focused() != PaneReplies || a.input != nil || a.modalOpen() || a.searching {
 		return ""
+	}
+	if a.conversation.screenMode {
+		return "v chat · ↑↓ scroll · Esc back"
 	}
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
