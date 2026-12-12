@@ -70,3 +70,22 @@ func TestASavedTerminalOpensItsOutputAndAsksBeforeClosingABusyShell(t *testing.T
 		t.Fatal("the removal closes the page and the row")
 	}
 }
+
+func TestASavedTerminalShellOpensFramedOnItsSocket(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.tab = TabAgents
+	row, _ := parseSavedRow(runSceneResult())
+	app.saved.rows = []savedRow{row}
+	target := row.target()
+	app.workspace.Selected = &target
+	app.key(plainKey(tui.CharKey('t')))
+	if len(app.jobs) == 0 {
+		t.Fatal("t opens a shell through Core")
+	}
+	app.jobs = nil
+	app.savedActed("terminal.saved.openShell", row, Obj("shellId", "shell_1", "socket", "/tmp/s", "revision", Num(2)), nil)
+	id, address, ok := app.wantedTerminalStream()
+	if !ok || id != "shell_1" || address.socket != "/tmp/s" || app.terminalMemberName() != "make test" || app.saved.rows[0].revision != 2 {
+		t.Fatalf("the frame streams the shell: %q %+v %v", id, address, ok)
+	}
+}
