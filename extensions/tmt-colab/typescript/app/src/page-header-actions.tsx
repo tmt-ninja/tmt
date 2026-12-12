@@ -1,6 +1,6 @@
 import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
 import { Ellipsis } from 'lucide-react';
-import { useContext, useSyncExternalStore } from 'react';
+import { useContext, useState, useSyncExternalStore } from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import type { BrowserMenuItem } from '@tmt/browser-ui/react';
 import {
@@ -26,6 +26,8 @@ import {
 import { getThemeChoice, setThemeChoice, subscribeTheme, type ThemeChoice } from './theme.js';
 import { text } from './strings.js';
 import { pinMenuItem, type PagePinState } from './pins.js';
+import { NeedsYouMenu, type PageAttention } from './needs-you-header.js';
+import { pendingNeedsYouCount } from './needs-you.js';
 import { SharedTopBar } from './shared-top-bar.js';
 
 export type PageHeaderAction =
@@ -63,8 +65,9 @@ export function moreButtonRect(): DOMRect | undefined {
   return rects[rects.length - 1];
 }
 
-/** The page's More menu: the side rail's last control, after Chat, Comments, Select and Tidy. */
+/** The page's More menu: the side rail's last control, after the page tools. */
 export function PageHeaderActions({
+  attention,
   files,
   canExport,
   canManage,
@@ -88,6 +91,7 @@ export function PageHeaderActions({
   template,
   onSelect,
 }: {
+  attention?: PageAttention;
   files: number;
   canExport: boolean;
   canManage: boolean;
@@ -121,6 +125,11 @@ export function PageHeaderActions({
   // The shared top bar owns Theme and the Remote link; the menu keeps neither.
   const sharedBar = useContext(SharedTopBar);
   const remoteAvailable = useRemoteHeaderSource() && !sharedBar;
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const count = attention ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
+  const waiting = count
+    ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
+    : [];
   const pinItem = pinMenuItem(pin, canProjects, readOnly);
   // After Pin and before About, set apart (#5077).
   const templateItems: BrowserMenuItem[] =
@@ -137,6 +146,7 @@ export function PageHeaderActions({
           ]
         : [];
   const legacyItems: BrowserMenuItem[] = [
+    ...waiting,
     {
       key: 'share',
       label: text.shareItem,
@@ -249,6 +259,7 @@ export function PageHeaderActions({
               },
             ]
           : []),
+        ...waiting,
         { key: 'questions', label: text.metadata.questionsItem, leadingIcon: <CircleHelp /> },
         { key: 'creator', label: text.moreCreator, meta: creatorLabel, leadingIcon: <UserRound /> },
       ],
@@ -307,7 +318,8 @@ export function PageHeaderActions({
   const more = {
     items: sharedBar ? groupedItems : legacyItems,
     onSelect: (key: string) => {
-      if (key === 'share') onSelect('manage');
+      if (key === 'needs-you') setAttentionOpen(true);
+      else if (key === 'share') onSelect('manage');
       else if (key === 'convert') onConvert?.();
       else if (key === 'revert') onRevert?.();
       else if (key === 'projects') onSelect('projects');
@@ -356,6 +368,12 @@ export function PageHeaderActions({
           popupLayout={sharedBar ? 'grouped' : undefined}
           {...more}
         />
+      )}
+      {count > 0 && (
+        <span role="status" aria-label={text.needsYouLabel(count)} className="page-needs-dot" />
+      )}
+      {attention && (
+        <NeedsYouMenu {...attention} open={attentionOpen} onOpenChange={setAttentionOpen} />
       )}
     </nav>
   );

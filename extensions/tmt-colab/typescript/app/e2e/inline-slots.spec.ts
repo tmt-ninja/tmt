@@ -1,3 +1,4 @@
+import { pendingDot } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
@@ -217,7 +218,7 @@ test('hidden questions stay out of header navigation and remain available in met
   const slot = page.locator('.question-compact-inline');
   const line = slot.locator('.question-line');
   await expect(slot).toHaveCSS('display', 'none');
-  await expect(page.locator('.needs-you-header-trigger')).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
   await (await pageAction(page, 'Questions…')).click();
   await expect(page.getByRole('dialog', { name: 'Questions', exact: true })).toBeVisible();
   await expect(line).toHaveClass(/question-waiting-heading/);

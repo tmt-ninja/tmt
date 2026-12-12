@@ -1,5 +1,10 @@
 import { expect, it } from 'vite-plus/test';
-import { pendingNeedsYou, unansweredQuestions, type NeedsYouCandidate } from '../src/needs-you.js';
+import {
+  pendingNeedsYouCount,
+  pendingNeedsYou,
+  unansweredQuestions,
+  type NeedsYouCandidate,
+} from '../src/needs-you.js';
 import type { Question } from '../src/questions.js';
 import type { CommentView } from '../src/thread-records.js';
 
@@ -129,4 +134,14 @@ it('keeps handled attention in the admitted viewer stream and matches the exact 
   expect(
     pendingNeedsYou([{ ...item, version: 'authored-version-two' }], true, handled),
   ).toHaveLength(1);
+});
+
+it('shares only the ready pending count with More and document tabs', () => {
+  const items = pendingNeedsYou([
+    candidate('a', 'waiting', 'review'),
+    candidate('b', 'closed', 'review'),
+  ]);
+  expect(pendingNeedsYouCount(false, items)).toBe(0);
+  expect(pendingNeedsYouCount(true, items)).toBe(1);
+  expect(pendingNeedsYouCount(true, [])).toBe(0);
 });

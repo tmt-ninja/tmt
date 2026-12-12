@@ -1,3 +1,4 @@
+import { pendingDot } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { pageAction } from '../test/page-actions.js';
@@ -212,7 +213,7 @@ test('a removed registered question stays in metadata and out of anchored header
   page,
 }) => {
   await ready(page);
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   await (await pageAction(page, 'Questions…')).click();
   const dialog = page.getByRole('dialog', { name: 'Questions', exact: true });
   const removed = dialog
@@ -222,7 +223,7 @@ test('a removed registered question stays in metadata and out of anchored header
   await removed.getByRole('button', { name: 'Mark handled', exact: true }).click();
   await expect(removed.locator('.metadata-question-state')).toHaveText('Handled');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
 });
 
 test('a metadata edit preserves a dirty Source draft and original attribution', async ({
@@ -307,7 +308,7 @@ for (const vector of answerVectors.cases)
     );
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     // #5814: this corpus has no authored controls; retained state cannot supply an anchor.
-    await expect(page.locator('.needs-you-header-trigger')).toHaveCount(0);
+    await expect(pendingDot(page)).toHaveCount(0);
   });
 
 test('the question registry renders a verified answer as Markdown', async ({ page }) => {
@@ -342,7 +343,7 @@ test('an ID collision cannot supply a reading or registered question with a fals
     page.frameLocator('iframe').getByRole('heading', { name: 'Same ID reading' }),
   ).toBeVisible();
   await expect(page.getByLabel('✓ Nothing waits', { exact: true })).toBeVisible();
-  await expect(page.locator('.needs-you-header-trigger')).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
   const dialog = await open(page, 'Questions…');
   await expect(dialog.locator('.metadata-question-title strong')).toHaveText([
     'First question',
@@ -434,7 +435,7 @@ for (const originalAuthor of ['Legacy author', undefined]) {
 
 test('an explicit empty registry replaces legacy markup pending targets', async ({ page }) => {
   await ready(page);
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   await command(page, 'emptyRegistry');
-  await expect(page.locator('.needs-you-header-trigger')).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
 });

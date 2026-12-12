@@ -1,3 +1,4 @@
+import { pendingDot, moreAction } from '../test/page-actions.js';
 /** Colab user templates in the browser (#5076, #5077): the Templates page, the settings tab, the
  * template page's own chrome and Save as template. The owner is a fixture; serve tests prove it. */
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -127,15 +128,16 @@ test('Save as template names the page, refuses a taken name with a suggestion, a
   const width = (locator: Locator) => async () => (await locator.boundingBox())?.width ?? 0;
   await expect.poll(width(page.getByRole('button', { name: 'Use template' }))).toBeLessThan(48);
   await expect.poll(width(page.locator('.page-mobile-title h1'))).toBeGreaterThan(64);
-  const needs = page.getByRole('button', { name: 'Needs you: 1', exact: true });
+  const needs = pendingDot(page, 1);
   await expect(needs).toBeVisible();
   const title = page.locator('.page-mobile-title h1');
   await expect(title).toBeVisible();
   expect((await title.boundingBox())!.width).toBeGreaterThan(0);
-  const bounds = (await needs.boundingBox())!;
-  // The compact visual keeps the same hit area as the neighbouring header icon action.
+  const bounds = (await moreAction(page).boundingBox())!;
+  // More retains its phone hit area with the pending dot.
   await page.mouse.click(bounds.x + bounds.width / 2 - 16, bounds.y + bounds.height / 2);
-  await expect(page.getByRole('menu')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Needs you (1)', exact: true }).click();
+  await expect(page.locator('.needs-you-header-menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize(wide);
   await page.getByRole('button', { name: 'Use template' }).click();

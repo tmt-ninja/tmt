@@ -271,11 +271,20 @@ footer {
 .page-header-meta {
   min-width: 0;
 }
-.needs-you-header {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  white-space: nowrap;
+.page-needs-anchor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.page-needs-dot {
+  position: absolute;
+  top: var(--tmt-ui-space-xs);
+  left: calc(50% + var(--tmt-ui-header-icon-size) / 2 - 2px);
+  width: var(--tmt-ui-attention-dot-size);
+  height: var(--tmt-ui-attention-dot-size);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-waiting);
+  pointer-events: none;
 }
 .needs-you-header-menu {
   inline-size: 320px;
@@ -324,25 +333,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   :is(.agent-chip-name, .agent-chip-machine) {
   overflow-wrap: normal;
   white-space: nowrap;
-}
-@media (max-width: 900px) {
-  .needs-you-wide,
-  .needs-you-header-trigger > .tmt-ui-icon {
-    display: none;
-  }
-  .needs-you-header-trigger {
-    position: relative;
-    padding-inline: var(--tmt-ui-rule-width);
-  }
-  .needs-you-header-trigger::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: var(--tmt-ui-host-icon-action-size, 34px);
-    height: var(--tmt-ui-host-icon-action-size, 34px);
-    transform: translate(-50%, -50%);
-  }
 }
 /* A state that holds and matters stays in the header as a mark and a word (#4116); a phone keeps the
    mark and hides the word visually, never from assistive technology. */

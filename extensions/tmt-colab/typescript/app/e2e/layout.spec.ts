@@ -16,14 +16,14 @@ async function expectSidePanel(page: Page, frame: Locator, before: Box) {
   const side = (await page.locator('.tmt-side-panel:not([hidden])').boundingBox())!;
   const after = (await frame.boundingBox())!;
   if (width <= 760) {
-    expect(side).toMatchObject({ x: 0, width });
+    expect(side).toMatchObject({ x: 10, width: width - 20 });
     const rail = (await page.locator('.tmt-side-rail:visible').boundingBox())!;
     expect(side.y + side.height).toBe(height - 72);
     expect(side.y + side.height).toBeLessThanOrEqual(rail.y);
     expect(after.width).toBe(before.width);
     expect(after.height).toBe(before.height);
   } else {
-    expect(side).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height });
+    expect(side).toMatchObject({ x: width - 66 - 384, y: 12, width: 384, height: height - 24 });
     expect(after.x + after.width).toBeLessThanOrEqual(side.x + 0.5);
   }
 }

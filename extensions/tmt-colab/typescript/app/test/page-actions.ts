@@ -157,3 +157,22 @@ export async function selectDiscussion(page: Page, content: string | RegExp) {
     return typeof content === 'string' ? body.includes(content) : content.test(body);
   });
 }
+
+export function pendingDot(page: Page, count?: number) {
+  const dot = page.locator('.tmt-side-rail:visible .page-needs-dot');
+  return count === undefined
+    ? dot
+    : dot.and(page.getByRole('status', { name: `Needs you (${count})`, exact: true }));
+}
+export async function openNeedsYou(page: Page, dot: Locator, key?: 'Enter' | 'ArrowDown') {
+  await expect(dot).toBeVisible();
+  const label = await dot.getAttribute('aria-label');
+  if (!label) throw new Error('Missing pending count');
+  if (key) await moreAction(page).press(key);
+  else await moreAction(page).click();
+  const command = page.getByRole('menuitem', { name: label, exact: true });
+  await expect(command).toBeVisible();
+  if (key) await command.press('Enter');
+  else await command.click();
+  await expect(page.locator('.needs-you-header-menu')).toBeVisible();
+}
