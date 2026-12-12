@@ -104,11 +104,12 @@ func (a *boardApp) composerStart() string {
 	starts := func(action *Action) bool {
 		return action != nil && (action.Verb == "reply" || action.Verb == "talk") && a.rowAllows(action)
 	}
-	if starts(bindings["enter"]) {
+	owned := a.memberLinkOwnsEnter()
+	if !owned && starts(bindings["enter"]) {
 		return "enter"
 	}
 	for _, event := range sortedEvents(bindings) {
-		if starts(bindings[event]) {
+		if !(event == "enter" && owned) && starts(bindings[event]) {
 			return event
 		}
 	}

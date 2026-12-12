@@ -218,3 +218,35 @@ func (a *boardApp) memberLinkHint() string {
 	}
 	return ""
 }
+
+// fenceCopied marks a fence strip copied and says how much went
+// (member_links.rs fence_copied); the mark's two-second expiry joins with
+// the loop's wake clock.
+func (a *boardApp) fenceCopied(key uint64, lines int) {
+	a.links.copiedFence = &key
+	unit := "lines"
+	if lines == 1 {
+		unit = "line"
+	}
+	a.notice = &boardNotice{text: "Copied " + itoa(lines) + " " + unit + "."}
+}
+
+// readerLinkDefaultKey: no input is open and event keeps its default.
+func (a *boardApp) readerLinkDefaultKey(event string) bool {
+	source, ok := a.bindingSources(a.scope())[event]
+	return a.input == nil && !(ok && source != "workspace default")
+}
+
+// memberLinkOwnsEnter: a focused painted link of the focused pane takes Enter.
+func (a *boardApp) memberLinkOwnsEnter() bool {
+	focused := a.links.focused
+	if !a.readerLinkDefaultKey("enter") || focused == nil {
+		return false
+	}
+	for _, hit := range a.links.hits {
+		if hit.reader == (a.focus == 1) && hit.equal(*focused) {
+			return true
+		}
+	}
+	return false
+}
