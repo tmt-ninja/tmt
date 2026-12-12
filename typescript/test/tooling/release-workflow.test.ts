@@ -707,7 +707,6 @@ describe('per-tag release run (native-release.yml)', () => {
       'attach',
       'bundle',
       'check',
-      'finish',
       'gates',
       'plan',
       'publish',
@@ -1401,7 +1400,7 @@ describe('main-push release rehearsal (release-rehearsal.yml)', () => {
 describe('publication gates (native-release-bundle.yml)', () => {
   const gates = job(bundle, 'gates');
   const upgradeJob = job(bundle, 'upgrade');
-  const finish = job(bundle, 'finish');
+  const finish = job(bundle, 'publish');
 
   it('runs the gates for a draft that was just attached, a complete draft awaiting publication, or a held draft whose hold is released', () => {
     expect(gates).toContain('needs: [check, attach]');
@@ -1460,8 +1459,7 @@ describe('publication gates (native-release-bundle.yml)', () => {
     for (const [name, text] of [
       ['gates', gates],
       ['upgrade', upgradeJob],
-      ['finish', finish],
-      ['publish', job(bundle, 'publish')],
+      ['publish', finish],
       ['published', job(bundle, 'published')],
       ['smoke', job(bundle, 'smoke')],
     ]) {
@@ -1474,34 +1472,40 @@ describe('publication gates (native-release-bundle.yml)', () => {
 });
 
 describe('publication (native-release-bundle.yml)', () => {
-  const finish = job(bundle, 'finish');
   const publish = job(bundle, 'publish');
   const published = job(bundle, 'published');
   const indexJob = job(run, 'release-index');
 
   it('publishes only after finish ran and held nothing, never for a bundle prepared without a draft', () => {
-    expect(finish).toContain('held: ${{ steps.finish.outputs.held }}');
-    expect(finish).toMatch(
+    expect(publish).toContain('published: ${{ steps.publish.outcome }}');
+    expect(publish).toMatch(
       /- name: Hold the draft, or report that every gate passed\n {8}id: finish\n/
     );
-    expect(publish).toContain('needs: finish');
-    expect(publish).toContain(
-      "if: ${{ !cancelled() && inputs.tag != '' && needs.finish.result == 'success' && needs.finish.outputs.held == '' }}"
+    const mutation = publish.slice(publish.indexOf('        id: publish'));
+    expect(publish.indexOf('        id: publish')).toBeGreaterThan(
+      publish.indexOf('        id: finish')
     );
-    expect(publish).toContain(
+    expect(mutation).toContain(
+      "if: ${{ !cancelled() && inputs.tag != '' && steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}"
+    );
+    expect(mutation).toContain(
       'node typescript/scripts/release-publish.mjs publish --product "$PRODUCT" --tag "$RELEASE_TAG"'
     );
   });
 
   it("publishes with the write token on main's code and nothing else", () => {
-    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\n {4}steps:/m);
+    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\n {4}outputs:/m);
+    expect(publish).toContain('persist-credentials: false\n          fetch-depth: 0');
     expect(publish).not.toMatch(/^ {10}ref:/m);
-    expect(publish).not.toMatch(/pnpm|cargo|download-artifact/);
+    expect(publish.match(/pnpm.*/g)).toEqual(['pnpm install --frozen-lockfile --ignore-scripts']);
+    expect(publish).not.toMatch(/cargo|download-artifact/);
   });
 
   it('checks the published release after it was published, and reports a failure as an issue', () => {
     expect(published).toContain('needs: publish');
-    expect(published).toContain("if: ${{ !cancelled() && needs.publish.result == 'success' }}");
+    expect(published).toContain(
+      "if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published == 'success' }}"
+    );
     expect(published).toMatch(
       /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:/m
     );
@@ -1802,7 +1806,7 @@ describe('held release rerun workflow boundary', () => {
   it('passes rerun through the planner, bundle and all gates without a skip', () => {
     expect(run).toContain("rerun: ${{ inputs.rerun != '' && inputs.rerun == matrix.tag }}");
     expect(job(bundle, 'gates')).toContain('--rerun');
-    expect(job(bundle, 'finish')).toContain('--rerun-gate "$RERUN_GATE"');
+    expect(job(bundle, 'publish')).toContain('--rerun-gate "$RERUN_GATE"');
     expect(job(bundle, 'upgrade')).toContain('current-tooling: ${{ inputs.rerun }}');
   });
   it('runs main tooling while keeping release source expectations separate', () => {

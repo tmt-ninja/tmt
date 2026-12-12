@@ -98,6 +98,7 @@ const draft = (product: string, n: number, at = 2) => ({
 });
 function historyGit(releases: NonNullable<CutMetadata['releases']>, tags: string[] = []) {
   return (args: string[]) => {
+    if (args[0] === 'rev-list') return args.at(-1)!;
     if (args[0] === 'tag')
       return tags.filter((tag) => tag.startsWith(args[2].slice(0, -1))).join('\n');
     if (args[0] === 'rev-parse') {

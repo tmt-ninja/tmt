@@ -261,26 +261,29 @@ jobs:
       sha: ${{ inputs.sha }}
       current-tooling: ${{ inputs.rerun }}
 
-  finish:
-    name: Decide the publication of ${{ inputs.tag }}
+  # Decide and publish on one trusted main checkout after the separate upgrade proof.
+  publish:
+    name: Decide and publish ${{ inputs.tag }}
     needs: [gates, upgrade]
     if: ${{ !cancelled() && needs.gates.result == 'success' && needs.gates.outputs.held == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
-      held: ${{ steps.finish.outputs.held }}
+      published: ${{ steps.publish.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-tooling
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Hold the draft, or report that every gate passed
         id: finish
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ inputs.product }}
@@ -297,27 +300,10 @@ jobs:
             --colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON" \
             --upgrade-result "$UPGRADE_RESULT" --upgrade-outcome "$UPGRADE_OUTCOME" \
             --upgrade-reason "$UPGRADE_REASON" --skip "$SKIP" --rerun-gate "$RERUN_GATE"
-
-  # The one job that publishes. It runs only when `finish` ran and held nothing, which takes every
-  # gate to have passed, and the script reads the draft again before it acts. Like the gates it
-  # holds the write token, so it runs this repository's main and never the release commit's code.
-  publish:
-    name: Publish ${{ inputs.tag }}
-    needs: finish
-    if: ${{ !cancelled() && inputs.tag != '' && needs.finish.result == 'success' && needs.finish.outputs.held == '' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
       - name: Publish the draft under the product's policy
+        id: publish
+        timeout-minutes: 5
+        if: ${{ !cancelled() && inputs.tag != '' && steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ inputs.product }}
@@ -332,7 +318,7 @@ jobs:
     outputs:
       published: ${{ steps.verify.outputs.published }}
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

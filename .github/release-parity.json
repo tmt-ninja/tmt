@@ -97,28 +97,20 @@
         "sha256": "b6ca7271302c4756fc0be8568041b3d9b5a1d95c671c334108d2d5cc8219e96f",
         "releaseOnly": "Calls the upgrade workflow for the real draft after the publication gates, whose write-token fetch needs live draft state. Its proof stages run in the main-push and nightly rehearsals (native-release-upgrade-prove.yml), including the CLI adapter acceptance."
       },
-      "finish": {
+      "publish": {
         "steps": [
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
-          "id:finish"
+          "id:finish",
+          "id:publish"
         ],
-        "sha256": "874febac474ebf9ebf96d331a88bcd4b74fea374e774de6f05b761e463f4ccf0",
-        "releaseOnly": "The decision removes or preserves the real draft hold marker after the live upgrade outcome; policy tests do not attest that live state transition."
-      },
-      "publish": {
-        "steps": [
-          "uses:actions/checkout@v4",
-          "uses:actions/setup-node@v4",
-          "name:Publish the draft under the product's policy"
-        ],
-        "sha256": "f10fe80b11b8d3baf592201e12aeae8c68cbb500773b48349268642964fd1441",
-        "releaseOnly": "Publishing the allocated immutable release is an authorized side effect that cannot happen in pre-merge verification."
+        "sha256": "77f6c0462d06e3a86074d4c74b362467861dcf0970ac5a0ee4cf221b43e9f836",
+        "releaseOnly": "Deciding the live draft hold marker after upgrade and publishing only a cleared draft require authorized mutations unavailable before merge."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],
-        "sha256": "de7f517c59a0f7bb1dda10dea5dd5f76d9f7065ef7cdc85752833f8b69b464bb",
+        "sha256": "45a1486c6b92ea9f569e0b8dd3b15239fabd3fdb7ad280b81be65ed2e6d51c41",
         "releaseOnly": "Public immutable flags, exact tag ancestry and GitHub release/asset attestations can only be read back after publication. This reusable verifier returns verified-publication evidence without environment App secrets; smoke and Project dispatch remain its dependents."
       },
       "smoke": {
@@ -1044,7 +1036,7 @@
       "release": {
         "workflow": "native-release-bundle.yml",
         "job": "publish",
-        "step": "name:Publish the draft under the product's policy"
+        "step": "id:publish"
       },
       "preMerge": [
         {
@@ -1167,7 +1159,7 @@
       "release": {
         "workflow": "native-release-bundle.yml",
         "job": "publish",
-        "step": "name:Publish the draft under the product's policy"
+        "step": "id:publish"
       },
       "preMerge": [
         {

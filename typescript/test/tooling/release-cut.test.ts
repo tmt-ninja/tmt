@@ -266,6 +266,7 @@ function planningFixture() {
     ],
   };
   const git = vi.fn((args: string[]) => {
+    if (args[0] === 'rev-list') return metadata.cut;
     if (args[0] === 'merge-base') return '';
     if (args[0] === 'for-each-ref')
       return metadata
@@ -509,6 +510,33 @@ describe('immutable plans and independent cuts', () => {
         },
       })
     ).toThrow('missing history');
+  });
+  it('batches main ancestry but checks a merged side branch against the allocated boundary', () => {
+    const git = vi.fn((args: string[]) => {
+      if (args[0] === 'tag') return '';
+      if (args[0] === 'rev-list') return [sha(4), sha(2), sha(1), sha(0)].join('\n');
+      if (args[0] === 'rev-parse') return sha(0);
+      if (args[0] === 'merge-base' && args[2] === sha(3) && args[3] === sha(4)) return '';
+      if (args[0] === 'merge-base' && args[2] === sha(2) && args[3] === sha(3))
+        throw new Error('incomparable parents', { cause: { status: 1 } });
+      throw new Error(`Unexpected git ${args}`);
+    });
+    const releases = [
+      { tag_name: 'v5.0.0-alpha.49', draft: false },
+      ...[3, 2, 1].map((n, i) => ({
+        tag_name: `v5.0.0-alpha.${50 + i}`,
+        draft: true,
+        target_commitish: sha(n),
+      })),
+    ];
+    expect(releaseCutHistory({ releases, product: 'cli', cut: sha(4), git })).toEqual({
+      highestVersion: '5.0.0-alpha.52',
+      previous: { tag: 'v5.0.0-alpha.49', sha: sha(0) },
+      previousAllocated: { tag: 'v5.0.0-alpha.51', sha: sha(2) },
+    });
+    expect(git.mock.calls.filter(([args]) => args[0] === 'rev-list')).toEqual([
+      [['rev-list', '--first-parent', '--max-count=20000', sha(4)]],
+    ]);
   });
   it('uses the newest allocated source ancestor without advancing the published notes boundary', () => {
     const releases = [

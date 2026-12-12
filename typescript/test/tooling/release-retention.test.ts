@@ -61,6 +61,7 @@ function fakeGit(
   const calls: string[][] = [];
   const git = (args: string[]) => {
     calls.push(args);
+    if (args[0] === 'rev-list') return args.at(-1)!;
     if (args[0] === 'tag' && args[1] === '--list')
       return Object.keys(tags)
         .filter((tag) => tag.startsWith(args[2].slice(0, -1)))
@@ -481,7 +482,7 @@ describe('determinism', () => {
     const { git, calls } = fakeGit(tagsOf(releases), 2);
     planRetention({ releases, map, cut: CUT, git, cutoff: CUTOFF, draftVisibility: 'trusted' });
     expect(new Set(calls.map((args) => args[0]))).toEqual(
-      new Set(['tag', 'for-each-ref', 'rev-parse', 'merge-base'])
+      new Set(['tag', 'for-each-ref', 'rev-list', 'rev-parse', 'merge-base'])
     );
     expect(renderRetentionSummary(first)).toBe(renderRetentionSummary(second));
   });

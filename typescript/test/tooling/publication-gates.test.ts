@@ -736,7 +736,10 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(gates).toContain(
       'node typescript/scripts/publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG"'
     );
-    const finish = bundle.slice(bundle.indexOf('\n  finish:\n'), bundle.indexOf('\n  publish:\n'));
+    const finish = bundle.slice(
+      bundle.indexOf('\n  publish:\n'),
+      bundle.indexOf('        id: publish')
+    );
     expect(finish).toContain('COLAB_RESULT: ${{ needs.gates.outputs.colab_result }}');
     expect(finish).toContain('--colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON"');
   });
