@@ -72,12 +72,12 @@ func runHookFlushDatabase(ctx context.Context, root home.Root) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	return flushClaimedHookQueue(ctx, queue, claim, store, func(ctx context.Context, event core.HookCaptureEvent, receipt core.HookCaptureReceipt) error {
+	return flushClaimedHookQueue(ctx, root, queue, claim, store, func(ctx context.Context, event core.HookCaptureEvent, receipt core.HookCaptureReceipt) error {
 		return finishQueuedHookFollowUp(ctx, root, store, event, receipt.Outcome)
 	})
 }
 
-func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim ports.HookQueueClaim, store ports.CaptureStore,
+func flushClaimedHookQueue(ctx context.Context, root home.Root, queue ports.HookQueue, claim ports.HookQueueClaim, store ports.CaptureStore,
 	followUp func(context.Context, core.HookCaptureEvent, core.HookCaptureReceipt) error,
 ) error {
 	for {
@@ -93,6 +93,12 @@ func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim por
 			continue // A producer published before the empty handoff.
 		}
 		event := entry.Event
+		if !entry.Committed {
+			event, err = readPendingAgyFinal(ctx, root, event)
+			if err != nil {
+				return err
+			}
+		}
 		receipt, err := store.CommitCapture(ctx, event)
 		if err != nil {
 			return err

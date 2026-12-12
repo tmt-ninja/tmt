@@ -238,3 +238,25 @@ func TestAgyStopFinalFallbackUsesOnlyConsentedScopedTranscript(t *testing.T) {
 		t.Fatalf("interrupt attempted fallback or kept payload: %+v, %v", got, err)
 	}
 }
+
+func TestStopTranscriptNeverCrossesQueuedInput(t *testing.T) {
+	const first = `{"step_index":40,"type":"USER_INPUT","source":"USER_EXPLICIT"}` + "\n"
+	const next = `{"step_index":89,"type":"USER_INPUT","source":"USER_EXPLICIT"}` + "\n"
+	const old = `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"old"}` + "\n"
+	const final = `{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"late"}` + "\n"
+	const second = `{"step_index":90,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"next"}` + "\n"
+	pending := stopTranscript([]byte(old+first), nil)
+	if pending.Final != nil || pending.InputStep == nil || *pending.InputStep != 40 {
+		t.Fatalf("pending: %+v", pending)
+	}
+	for _, tail := range []string{old + first + final, old + first + final + next + second} {
+		if got := stopTranscript([]byte(tail), pending.InputStep); got.Final == nil || got.Final.Text != "late" {
+			t.Fatalf("missed final: %+v", got)
+		}
+	}
+	for _, tail := range []string{old + first, old + first + next + second, final + next + second, old + first + strings.Replace(final, "DONE", "RUNNING", 1)} {
+		if got := stopTranscript([]byte(tail), pending.InputStep); got.Final != nil {
+			t.Fatalf("wrong turn: %+v", got.Final)
+		}
+	}
+}

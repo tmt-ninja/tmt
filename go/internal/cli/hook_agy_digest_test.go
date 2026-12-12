@@ -1523,6 +1523,18 @@ func TestAgyBeforeDigestCaptureRequiresSetupAndPreservesPreparedEvent(t *testing
 				fake.event = &event
 			}
 			stop := agy.StopCapture{Session: session, Transcript: new("must-not-open.jsonl")}
+			if tc.wantQueue && tc.admitted == core.HookCaptureCommitted {
+				// BeforeDigest runs first. No receipt, no empty settlement, and
+				// the following Stop can still publish its actual reply.
+				if err := (application{}).captureAgyBeforeDigest(t.Context(), root, fake, proof, stop, 76); err != nil {
+					t.Fatal(err)
+				}
+				if entry, err := queue.Next(t.Context()); err != nil || entry != nil || fake.commit != nil || fake.input.Expected.ID == "" {
+					t.Fatalf("early empty capture: %+v %v", entry, err)
+				}
+			}
+			stop.Final = &core.HookFinalText{Text: "answer", OriginalBytes: 6}
+			event.Capture.Response = stop.Final
 			err := (application{}).captureAgyBeforeDigest(t.Context(), root, fake, proof, stop, 77)
 			var wantErr error
 			if tc.wantErr != "" {

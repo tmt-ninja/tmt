@@ -437,3 +437,122 @@ func TestRollbackAfterManagedCodexCapture(t *testing.T) {
 	runNative(t, fetchRollbackRelease(t, filepath.Join(t.TempDir(), "rust")), root, "identity", "show", "Member", "--json")
 	checkCapture()
 }
+
+func TestRollbackFlushesPendingAgyFinalAsEmpty(t *testing.T) {
+	if !flavor.NativeCompatible || os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted nativecompat rollback downloads the pinned Rust release")
+	}
+	ctx := t.Context()
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Database: filepath.Join(dir, "tmt.db")}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := uint64(time.Now().UnixMilli())
+	agent := core.Identity{ID: "f54672ae-5a6f-4d3b-92a6-bfef8480d66c", Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}
+	sender := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}
+	reservation := core.BindingReservation{
+		Target: core.Binding{ID: "6c57fcc9-96b1-4022-b071-870b81288814", IdentityID: agent.ID, PaneID: "%1", PanePID: 789, PaneIncarnation: new("fixture-pane"),
+			Server: core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: filepath.Join(dir, "unused.sock"), PID: 456, StartTime: "fixture-server"}},
+		Publisher: core.ProcessIncarnation{PID: 123, StartIdentity: "fixture-publisher"}, CreatedAtMs: now, ExpiresAtMs: now + 1000}
+	key := reservation.Target.EndpointKey()
+	provider := core.ProcessIncarnation{PID: 602, StartIdentity: "fixture-provider"}
+	const session = "fixture-session"
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		for _, who := range []core.Identity{agent, sender} {
+			if err := tx.Identities().Insert(who, now); err != nil {
+				return err
+			}
+		}
+		repo := tx.Bindings()
+		if ok, err := repo.Reserve(reservation, nil); err != nil || !ok {
+			return fmt.Errorf("reserve: %v", err)
+		}
+		if b, err := repo.Activate(reservation, nil, now+1); err != nil || b == nil {
+			return fmt.Errorf("activate: %v", err)
+		}
+		target, err := repo.ReadAgyHookTarget(key)
+		if err != nil || target == nil {
+			return fmt.Errorf("target: %v", err)
+		}
+		if ok, err := repo.ObserveAgyStartup(ports.AgyStartupObservation{Target: *target, Runtime: provider, Session: session, ObservedAtMs: now + 2}); err != nil || !ok {
+			return fmt.Errorf("startup: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := core.PrepareRequest{RequestID: "req_22222222-2222-4222-8222-222222222222", AttemptID: "44444444-4444-4444-8444-444444444444",
+		Kind: core.RequestKindRequest, Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &agent.ID}, Recipient: &agent.ID, Message: "rollback prompt", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true}
+	if _, err := storage.NewRequestService(store, fixtureClock(now+3)).Enqueue(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.StartDigestReplyCapture(ctx, request.RequestID, request.Message, now+4); err != nil || !ok {
+		t.Fatalf("delivery: %v %v", ok, err)
+	}
+	var target *ports.AgyHookTarget
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		var err error
+		target, err = repo.ReadAgyHookTarget(key)
+		if err != nil || target == nil {
+			return fmt.Errorf("prompt target: %v", err)
+		}
+		if ok, err := repo.ObserveAgyPreInvocation(ports.AgyPreInvocationObservation{Target: *target, Runtime: provider, Session: session, Invocation: 1, Prompt: &request.Message, ObservedAtMs: now + 5}); err != nil || !ok {
+			return fmt.Errorf("prompt: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	event, err := store.PrepareHookCapture(ctx, ports.HookCapturePreparation{Expected: target.Binding, CaptureSelectionFingerprint: target.CaptureSelectionFingerprint,
+		Driver: core.DriverAgy, Runtime: provider, ProviderSession: session, ObservedAtMs: now + 6, FollowUp: core.HookCaptureFollowUp{Usage: true}})
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Batch == nil || event.Capture.Admitted != core.HookCaptureCommitted || event.ID[14] != '4' {
+		t.Fatalf("prepare: %+v %v", event, err)
+	}
+	// The exact step-40 wire vector pinned by TestAgyPendingFinalID.
+	event.ID = "a6790100-028c-86a4-8fed-cba987654321"
+	queue, err := storage.OpenHookQueue(ctx, root, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.Close()
+	if pub, err := queue.Enqueue(ctx, *event); err != nil || pub.Status != core.HookPublicationQueued {
+		t.Fatalf("publish: %+v %v", pub, err)
+	}
+	if err := queue.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state string
+	if err := db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", request.RequestID).Scan(&state); err != nil || state != "bound" {
+		t.Fatalf("before rollback: %q %v", state, err)
+	}
+	runNative(t, fetchRollbackRelease(t, filepath.Join(t.TempDir(), "rust")), dir, "__flush", string(event.ID))
+	var outcome string
+	var answers int
+	if err := db.QueryRowContext(ctx, `SELECT p.state,h.outcome,(SELECT COUNT(*) FROM request_responses WHERE request_id=p.request_id)
+		FROM request_passthrough p JOIN hook_capture_receipts h ON h.identity_id=? AND h.event_id=? AND h.batch_id=?
+		WHERE p.request_id=?`, agent.ID, event.ID, *event.Capture.Batch, request.RequestID).Scan(&state, &outcome, &answers); err != nil || state != "no_answer" || outcome != "committed" || answers != 0 {
+		t.Fatalf("native empty Stop: %q %q answers=%d %v", state, outcome, answers, err)
+	}
+	q, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "hook-writes.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	var remaining, invalid int
+	if err := q.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM hook_writes),(SELECT COUNT(*) FROM invalid_hook_writes)").Scan(&remaining, &invalid); err != nil || remaining != 0 || invalid != 0 {
+		t.Fatalf("remaining=%d quarantined=%d %v", remaining, invalid, err)
+	}
+}
