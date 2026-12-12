@@ -72,9 +72,16 @@ type settingsOverlay struct {
 	rebound      map[string]bool
 	fromMenu     bool
 	revealIdle   bool
-	ui           *pickerState
-	template     *tui.SurfaceTemplate[struct{}]
-	templateKey  string
+	// draft is the validated edit, unwritten; kept holds text Esc kept by
+	// key with the value it was typed over; editStart is what the open edit
+	// started from; editKept says it came back from kept.
+	draft       *Config
+	kept        map[string][2]string
+	editStart   *string
+	editKept    bool
+	ui          *pickerState
+	template    *tui.SurfaceTemplate[struct{}]
+	templateKey string
 }
 
 // settingName is a key's group and its name within it.
