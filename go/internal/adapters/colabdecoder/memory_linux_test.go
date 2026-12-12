@@ -13,7 +13,9 @@ import (
 // overBudgetRuns nested maps integrate to about 506 bytes each in ygo
 // (calibrated in budget, linear from 100,000 to 300,000), about 660 MB: over
 // the child's 512 MiB data limit from a fixed 7.8 MB input well inside the
-// 24 MiB state cap.
+// 24 MiB state cap. They come in two consecutive updates: ygo decodes at most
+// 1<<20 structs from one, which alone stays under the limit.
+const overBudgetPerUpdate = 650_000
 const overBudgetRuns = 1_300_000
 
 // TestOverBudgetInputEndsTheChildBeforeOwnerReuse is gate 1. A fixed input
@@ -24,13 +26,13 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted-only row (memory boundary): it drives a decoder child past its 512 MiB data limit, so it runs only on the hosted Linux runner")
 	}
-	input := nestedMaps(overBudgetRuns)
-	if len(input) > MaxStateBytes {
-		t.Fatalf("the over-budget input is %d bytes, past the state cap", len(input))
+	input := nestedMapUpdates(overBudgetRuns, overBudgetPerUpdate)
+	if size := len(input[0]) + len(input[1]); size > MaxStateBytes {
+		t.Fatalf("the over-budget input is %d bytes, past the state cap", size)
 	}
 	fixture := newChildFixture(t, "")
 	descriptors := openDescriptors(t)
-	output, failure := runChild(fixture.program, contentFrame(input), time.Minute)
+	output, failure := runChild(fixture.program, contentFrame(input...), time.Minute)
 	if failure != nil {
 		t.Fatalf("over-budget child did not end by itself: %v", failure)
 	}
@@ -57,7 +59,7 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.forget(t)
-	if _, err := owner.Decode(Batch{Namespace: "content", Updates: [][]byte{input}}, nil); !errors.Is(err, ErrRejected) {
+	if _, err := owner.Decode(Batch{Namespace: "content", Updates: input}, nil); !errors.Is(err, ErrRejected) {
 		t.Fatalf("owner decode of the over-budget input = %v; want rejected", err)
 	}
 	assertGone(t, fixture.recordedPID(t))

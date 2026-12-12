@@ -44,14 +44,27 @@ func interleavedText(n int) []byte {
 // nested type never merges with its neighbour and no struct waits for
 // another, so the integrated document holds n types; its size is a function
 // of n alone.
-func nestedMaps(n int) []byte {
+func nestedMaps(n int) []byte { return nestedMapRange(0, n) }
+
+// nestedMapUpdates splits nestedMaps(n) into consecutive updates of at most
+// per structs each: ygo decodes at most 1<<20 structs from one update.
+func nestedMapUpdates(n, per int) [][]byte {
+	var updates [][]byte
+	for from := 0; from < n; from += per {
+		updates = append(updates, nestedMapRange(from, min(from+per, n)))
+	}
+	return updates
+}
+
+// nestedMapRange writes the nested maps at clocks [from, to) of nestedMaps.
+func nestedMapRange(from, to int) []byte {
 	const client = 1
 	e := encoding.NewEncoder()
 	e.WriteVarUint(1)
-	e.WriteVarUint(uint64(n))
+	e.WriteVarUint(uint64(to - from))
 	e.WriteVarUint(client)
-	e.WriteVarUint(0)
-	for k := range n {
+	e.WriteVarUint(uint64(from))
+	for k := from; k < to; k++ {
 		if k == 0 {
 			e.WriteUint8(v1Type)
 			e.WriteUint8(1)

@@ -59,9 +59,13 @@ func hostileCorpus(t *testing.T) [][]byte {
 	return corpus
 }
 
-func contentFrame(update []byte) []byte {
+func contentFrame(updates ...[]byte) []byte {
+	encoded := make([]string, len(updates))
+	for i, update := range updates {
+		encoded[i] = base64.RawURLEncoding.EncodeToString(update)
+	}
 	return []byte(`{"version":1,"namespace":"content","baseline":"","updates":["` +
-		base64.RawURLEncoding.EncodeToString(update) + `"]}`)
+		strings.Join(encoded, `","`) + `"]}`)
 }
 
 // TestArchivedHostileCorpusIsContainedTwice runs all 261 archived cases in
