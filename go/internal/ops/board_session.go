@@ -168,8 +168,10 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 		popup:     options.Popup,
 		nowMS:     nowMS(),
 	}
-	// A real session lists built-in members' terminals on its own.
+	// A real session lists built-in members' terminals and reads the
+	// selected conversation on its own.
 	app.terminals.automatic = true
+	app.selected.managed = true
 	preference, startupNotice := config.StartupTab()
 	tab := options.Tab
 	if tab == "" && preference != "last" && resume == nil {
@@ -263,10 +265,14 @@ func (b *BoardSession) Input(event tui.Event) {
 // Quit: the person asked to leave.
 func (b *BoardSession) Quit() bool { return b.app.quit }
 
-func (b *BoardSession) StartJobs() []LaneJob    { return b.app.StartJobs() }
-func (b *BoardSession) TakeJobs() []LaneJob     { return b.app.TakeJobs() }
-func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
-func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
+func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
+func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
+
+// SelectedJob is the selected conversation read the last frame asks for,
+// for the read lane; false when it is unchanged.
+func (b *BoardSession) SelectedJob() (LaneJob, bool) { return b.app.selectedJob() }
+func (b *BoardSession) Apply(event BoardEvent)       { b.app.Apply(event) }
+func (b *BoardSession) Refresh() *time.Duration      { return b.refresh }
 
 // Reload is the next read of the shown view for the read lane; false
 // while one is out.
@@ -284,6 +290,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				return
 			}
 			a.err, a.view = nil, view
+			a.snapshotApplied()
 			// A failed listing keeps the last good one, so resolved mentions keep
 			// their links (#6398); with none yet, the failure is kept.
 			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {

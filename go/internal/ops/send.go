@@ -97,20 +97,6 @@ func (f deliveryFeedback) String() string {
 	return mark + " " + f.text
 }
 
-// compactAge is requests.rs age: 45s, 12m, 3h or 2d.
-func compactAge(nowMS, thenMS uint64) string {
-	seconds := satSub(nowMS, thenMS) / 1000
-	switch {
-	case seconds < 60:
-		return itoa(int(seconds)) + "s"
-	case seconds < 3600:
-		return itoa(int(seconds/60)) + "m"
-	case seconds < 86400:
-		return itoa(int(seconds/3600)) + "h"
-	}
-	return itoa(int(seconds/86400)) + "d"
-}
-
 func satSub(a, b uint64) uint64 {
 	if b > a {
 		return 0
@@ -128,7 +114,7 @@ func messageState(item any) *deliveryFeedback {
 	}
 	feedback := &deliveryFeedback{state: readFeedbackState(Path(value, "state")), text: text}
 	if remaining, ok := U64(Path(value, "remainingMs")); ok && feedback.state == feedbackBatched {
-		feedback.text += " · " + compactAge(remaining, 0)
+		feedback.text += " · " + requestAge(remaining, 0)
 	}
 	return feedback
 }

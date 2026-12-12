@@ -239,15 +239,19 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		w.line(area, neutralLine(" No current recipient observed.", look))
 		return
 	}
-	// A recipient without an observed identity row says so; otherwise a
-	// conversation with no observed exchanges paints nothing, and the
-	// exchange engine joins with S5 Talk.
-	if id, _ := Str(row.Get("id")); row == nil || id == "" {
-		paintEmptyState(buffer, tui.NewRect(area.X, w.y, area.Width, satSub16(area.Bottom(), w.y)), "Selected agent unavailable.", nil, look)
-		return
-	}
+	available := satSub16(area.Bottom(), w.y)
+	input := uint16(0)
 	if admitted {
-		input := min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded), satSub16(area.Bottom(), w.y))
+		input = min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded), available)
+	}
+	gap := uint16(0)
+	if input > 0 && available > input {
+		gap = 1
+	}
+	content := tui.NewRect(area.X, w.y, area.Width, satSub16(available, input+gap))
+	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
+	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
+	if admitted {
 		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
 		a.inputBand = &band
 	}

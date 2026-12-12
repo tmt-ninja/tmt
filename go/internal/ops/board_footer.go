@@ -309,6 +309,9 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
+	case a.tab == TabAgents && a.renderedSelectionHint(int(satSub16(area.Width, 1))) != "":
+		// The focused Replies pane's guidance takes the key line; it names Esc back.
+		line = tui.LineFromSpans(tui.RawSpan(" "), tui.StyledSpan(a.renderedSelectionHint(int(satSub16(area.Width, 1))), a.role(clistyle.RoleMuted)))
 	default:
 		width := int(area.Width)
 		if a.tab == TabAgents {

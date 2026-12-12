@@ -242,6 +242,8 @@ const (
 	linkURL
 	linkFile
 	linkCommand
+	linkFenceRun
+	linkFenceCopy
 )
 
 // linkTarget is a member, address, inert path or command (member_links.rs Target).
@@ -250,10 +252,13 @@ type linkTarget struct {
 	value string
 	// command is a Command target's shown and sent text.
 	command *shownCommand
+	// fence is a fence strip's key; talk runs the fence from Talk.
+	fence uint64
+	talk  bool
 }
 
 func (t linkTarget) equal(other linkTarget) bool {
-	if t.kind != other.kind || t.value != other.value || (t.command == nil) != (other.command == nil) {
+	if t.kind != other.kind || t.value != other.value || t.fence != other.fence || t.talk != other.talk || (t.command == nil) != (other.command == nil) {
 		return false
 	}
 	return t.command == nil || *t.command == *other.command

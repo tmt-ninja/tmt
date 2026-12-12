@@ -218,6 +218,11 @@ func loadHome(core *Core, config *Config, squads []Squad, me *Me, listed any, li
 	if err := home.workspace.configure(config); err != nil {
 		return nil, nil, err
 	}
+	settings, err := config.TokenRate("")
+	if err != nil {
+		return nil, nil, err
+	}
+	home.reducedMotion = settings.ReducedMotion
 	return home, rates, nil
 }
 

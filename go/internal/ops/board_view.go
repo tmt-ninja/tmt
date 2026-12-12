@@ -129,6 +129,11 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.tabHits, a.hits, a.terminals.surface = nil, nil, nil
 	a.counters.begin()
+	a.beginScrollFrame()
+	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
+	a.conversation.responseArea = nil
+	a.links.beginFrame()
+	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
 	defer a.counters.finish()
 	if a.isFramed() {
