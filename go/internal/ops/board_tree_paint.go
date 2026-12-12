@@ -324,7 +324,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					age := turnAge(a.nowMS, *label.at)
 					label.age = &age
 				}
-				primary, task := a.activityProjection(row, label, stateWidth)
+				primary, task, todo := a.activityProjection(row, label, stateWidth)
 				width := 0
 				spans := primary
 				for _, span := range primary {
@@ -332,6 +332,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				if task != nil {
 					spans = append(spans, *task)
+				}
+				if todo != nil {
+					spans = append(spans, *todo)
 				}
 				for _, span := range spans {
 					attention = append(attention, span.Style == look.role(clistyle.RoleUnread) || span.Style == look.role(clistyle.RoleWaiting) || span.Style == look.role(clistyle.RoleBlocked))

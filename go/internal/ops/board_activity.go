@@ -246,9 +246,9 @@ func activityRole(state string) clistyle.Role {
 
 // activityProjection is a member's STATE spans in width cells: the glyph,
 // the activity words, then the task when it fits.
-func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, width int) (primary []tui.Span, task *tui.Span) {
+func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, width int) (primary []tui.Span, task *tui.Span, todo *tui.Span) {
 	if width == 0 {
-		return nil, nil
+		return nil, nil, a.todoSpan(row, 0, width)
 	}
 	glyphs := a.glyphs()
 	symbol := stateGlyph(&label.state, glyphs)
@@ -270,7 +270,52 @@ func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, widt
 		span := tui.StyledSpan(*tail, a.role(taskRole(row)))
 		task = &span
 	}
-	return primary, task
+	widthOf := func(primary []tui.Span) int {
+		used := 0
+		for _, span := range primary {
+			used += span.Width()
+		}
+		if task != nil {
+			used += task.Width()
+		}
+		return used
+	}
+	todo = a.todoSpan(row, widthOf(primary), width)
+	// Unknown activity yields its word, never its mark, to a count that would
+	// not fit beside it (#7256).
+	if todo == nil && label.state == "unknown" && len(primary) == 2 && strings.TrimSpace(primary[1].Content) == label.state {
+		if bare := a.todoSpan(row, widthOf(primary[:1]), width); bare != nil {
+			primary, todo = primary[:1], bare
+		}
+	}
+	return primary, task, todo
+}
+
+// todoSpan is " · N todo" from the held checklist counts, when it fits
+// whole after used cells (columns.rs todo_text, row_label).
+func (a *boardApp) todoSpan(row *OpsTreeRow, used, width int) *tui.Span {
+	var key checklistKey
+	switch {
+	case row.Target.Kind == TargetMember && row.Target.HasRoom:
+		key = checklistKey{room: row.Target.Room, member: row.Target.Identity}
+	case row.Target.Kind == TargetSquad:
+		key = checklistKey{room: row.Target.Room}
+	default:
+		return nil
+	}
+	summary, ok := a.checklists[key]
+	if !ok || summary.counts == nil || summary.counts.todo == 0 {
+		return nil
+	}
+	text := " · " + itoa(summary.counts.todo) + " todo"
+	if key.member == "" {
+		text = " · ○ " + itoa(summary.counts.todo) + " todo"
+	}
+	if used+clistyle.DisplayWidth(text) > width {
+		return nil
+	}
+	span := tui.StyledSpan(text, a.role(clistyle.RoleMuted))
+	return &span
 }
 
 // scrollOffsets is each pane's first shown line (board/scroll.rs Scrolls).
