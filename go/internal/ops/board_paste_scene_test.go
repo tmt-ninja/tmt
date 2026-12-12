@@ -37,6 +37,15 @@ func pasteCase(t *testing.T, scene string, look Look, width, height uint16) *boa
 		drawSized(app, width, height)
 		return app
 	}
+	if strings.HasPrefix(scene, "paste-form-") {
+		app.input = &boardInput{prompt: "Message form", compose: composeTalk, to: "worker", squad: "product"}
+		app.paste(strings.Repeat("form source 漢字\r\n", 11))
+		if scene == "paste-form-expanded" {
+			app.key(tui.KeyEvent{Code: tui.CharKey('p'), Modifiers: tui.KeyModControl, Kind: tui.KeyPress})
+		}
+		drawSized(app, width, height)
+		return app
+	}
 	pressKey(app, tui.KeyEnter, 0)
 	app.paste("before ")
 	source := strings.Repeat("x", 1123)
