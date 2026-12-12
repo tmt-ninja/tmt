@@ -349,20 +349,17 @@ func sendNowChannelOutcome(result channel.SendResult) (ports.DeliveryOutcome, bo
 }
 
 func sendNowExternalProbe(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) core.EndpointProbe {
-	server := binding.Server
-	scan, err := host.DiscoverExternal(ctx, root, runner, server.Host, server.Socket, binding.PaneID)
-	if err != nil || scan.Source != "ok" || scan.Socket != server.Socket || scan.Truncated || len(scan.Candidates) != 1 {
+	if binding.PaneIncarnation == nil {
 		return core.EndpointProbe{}
 	}
-	pane := scan.Candidates[0]
-	if pane.Reason != "" || pane.Marker == nil || binding.PaneIncarnation == nil {
+	// Delivery already has the recorded endpoint. The scoped snapshot
+	// checks the approved driver and samples both process starts without
+	// asking the driver to rediscover the server.
+	probe, err := host.ProbeExternalBinding(ctx, root, runner, binding)
+	if err != nil || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
 		return core.EndpointProbe{}
 	}
-	return core.EndpointProbe{State: core.EndpointProbeLive,
-		Server: core.ServerEvidence{Host: scan.Host, ID: pane.Marker.ServerID, Socket: scan.Socket,
-			PID: scan.Server.PID, StartTime: scan.Server.StartIdentity},
-		Panes: []core.PaneObservation{{ID: pane.ID, PID: pane.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker}},
-	}
+	return probe
 }
 
 func sendNowExternalInput(ctx context.Context, root home.Root, runner ports.Process, recipient core.Identity, binding core.Binding,
