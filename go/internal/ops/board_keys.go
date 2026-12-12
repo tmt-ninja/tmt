@@ -241,6 +241,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.recovery != nil && a.recovery.active:
 		a.recoveryEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.settings != nil:
+		a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.menu != nil:
 		// A menu opened from Help's rows takes the keys until it closes.
 		a.menuKey(key)
