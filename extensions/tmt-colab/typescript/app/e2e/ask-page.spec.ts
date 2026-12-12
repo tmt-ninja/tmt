@@ -8,6 +8,7 @@ import {
 } from '../test/comments-region.js';
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
+import { servePageRuntime } from './page-runtime.js';
 import { capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
@@ -3589,6 +3590,7 @@ for (const width of [1440, 390])
       await page
         .context()
         .route('https://github.com/**', (route) => route.fulfill({ body: 'GitHub fixture' }));
+      await servePageRuntime(page);
       await page.goto('/');
       await run(page, 'mount', {
         structured: true,
@@ -3738,10 +3740,16 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
       await run(page, 'navigateTicket');
-      await expect(page.frameLocator('iframe').locator('article')).toHaveCSS(
-        'border-left-width',
-        '4px',
-      );
+      const article = page.frameLocator('iframe').locator('article');
+      await expect(article).toHaveCSS('border-left-width', '4px');
+      await expect(article.getByText('Verify the rollout.')).toBeInViewport();
+      // Layout can be available before the frame has painted its first content.
+      await article.evaluate(async (node) => {
+        await node.ownerDocument.fonts.ready;
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+      });
       await page.screenshot({
         path: capturePath(`ticket-html-route-${width}-${colorScheme}.png`),
         animations: 'disabled',
