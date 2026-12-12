@@ -81,7 +81,7 @@ type linkPaint struct {
 }
 
 func (t linkTarget) inlineButton() bool {
-	return t.kind == linkFenceCopy || t.kind == linkFenceRun || t.kind == linkTerminalSend
+	return t.kind == linkFenceCopy || t.kind == linkFenceRun || t.kind == linkTerminalSend || t.kind == linkTalkRun
 }
 
 // paintLinkHits clips each link to the cells the viewport shows, styles it

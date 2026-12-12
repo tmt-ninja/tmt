@@ -105,6 +105,8 @@ type boardApp struct {
 	unread unreadSession
 	// terminalSendState is the selected agent's terminal sends.
 	terminalSendState terminalSends
+	// standalone is the Run command controller.
+	standalone standaloneState
 	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
 	// it; unreadSession numbers openings.
 	unreadOverlay *unreadOverlay

@@ -247,6 +247,8 @@ const (
 	// linkTerminalSend is a terminal send card's action: value is the
 	// request, fence the action.
 	linkTerminalSend
+	// linkTalkRun is a run card's action: fence is the run, value the action.
+	linkTalkRun
 )
 
 // linkTarget is a member, address, inert path or command (member_links.rs Target).
