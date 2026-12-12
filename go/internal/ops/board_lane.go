@@ -42,6 +42,7 @@ func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardAp
 func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerTerminals()
 	a.offerOfflineResume()
+	a.offerWorkRead()
 	jobs := a.track(a.jobs)
 	a.jobs = nil
 	// The loop paints a placeholder while the person waits on a job.

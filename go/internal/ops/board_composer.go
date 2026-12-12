@@ -207,8 +207,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	checklist := a.conversationChecklistKey() != nil
 	padded := composerPadded(a.screen.Height)
-	// # completes Colab pages only once work references are known (#7500);
-	// the board reads none until the work snapshot is ported.
-	paintComposerBox(buffer, band, projection.recipient, false, start, padded, a.look)
+	// # completes Colab pages only once work references are known (#7500).
+	paintComposerBox(buffer, band, projection.recipient, a.work.references() != nil, start, padded, a.look)
 	paintComposerInfo(buffer, band, projection.recipient, !a.modalOpen() && a.ctrlLIsChecklist() && checklist, a.look)
 }

@@ -176,7 +176,7 @@ func TestBoardOracleDecodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
-	if len(oracle.frames) != 9560 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9592 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
