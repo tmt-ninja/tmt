@@ -118,6 +118,9 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.editTerminalKey(strings.TrimPrefix(id, "edit-driver-key:"), false)
 	case id == "setup-driver-keys":
 		a.editTerminalKey("back", true)
+	case id == "host-action":
+		// Change what z does: the binding editor for the selected occurrence.
+		a.openSettingsJob(nil, true)
 	case id == "edit-labels":
 		a.openLabelEditor()
 	case strings.HasPrefix(id, "label-definition:"):
