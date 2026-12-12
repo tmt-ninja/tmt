@@ -179,6 +179,23 @@ type savedTerminals struct {
 	moving          *savedMoving
 	preview         *savedPreview
 	previewPending  *savedKey
+	// shell is the open shell on a saved terminal, framed by its id.
+	shell *savedShell
+}
+
+type savedShell struct {
+	id, title string
+	address   streamAddress
+}
+
+// framedShell is the saved terminal shell the frame shows, if it is one.
+func (a *boardApp) framedShell() (*savedShell, bool) {
+	shell := a.saved.shell
+	if shell == nil || !a.isFramed() {
+		return nil, false
+	}
+	framed, _ := a.terminal.framedIdentity()
+	return shell, framed == shell.id
 }
 
 func (s *savedTerminals) changed() {
@@ -568,8 +585,7 @@ func (a *boardApp) savedRowKey(key tui.KeyEvent) bool {
 	case 'x':
 		a.savedAction("terminal.saved.remove", held, Obj("force", false))
 	case 't':
-		// A shell framed on the saved terminal's socket joins with the terminal frame.
-		a.say("A saved terminal's shell opens from the native board for now.")
+		a.savedAction("terminal.saved.openShell", held, Obj())
 	default:
 		a.savedAction("terminal.saved.get", held, nil)
 	}
@@ -696,6 +712,21 @@ func (a *boardApp) savedActed(operation string, row savedRow, value any, err *Sq
 	case err != nil:
 		a.say(err.Message)
 		s.refreshDue = true
+	case operation == "terminal.saved.openShell":
+		if revision, ok := U64(Path(value, "revision")); ok {
+			for index := range s.rows {
+				if s.rows[index].terminalID == row.terminalID {
+					s.rows[index].revision = max(s.rows[index].revision, revision)
+				}
+			}
+		}
+		id, okID := Str(Path(value, "shellId"))
+		socket, okSocket := Str(Path(value, "socket"))
+		if selected := a.workspace.Selected; selected != nil && *selected == row.target() && okID && okSocket {
+			s.shell = &savedShell{id: id, title: singleLine(row.command), address: streamAddress{socket: socket, pane: id}}
+			a.openMemberFrame(id)
+		}
+		s.changed()
 	case operation == "terminal.saved.remove":
 		if removing {
 			a.standalone.close()

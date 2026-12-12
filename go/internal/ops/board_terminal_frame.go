@@ -49,6 +49,9 @@ func (a *boardApp) identityRow(identity string) *Object {
 }
 
 func (a *boardApp) terminalMemberName() string {
+	if shell, ok := a.framedShell(); ok {
+		return shell.title
+	}
 	if identity, ok := a.terminal.framedIdentity(); ok {
 		if row := a.identityRow(identity); row != nil {
 			if name, ok := Str(row.Get("name")); ok {
@@ -476,6 +479,20 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	look := a.look
 	bar := look.role(clistyle.RoleTrack)
 	buffer.SetStyle(row, bar)
+	if _, ok := a.framedShell(); ok {
+		// A saved terminal's shell: its name and the way back.
+		back := a.memberBackLabel()
+		width := uint16(clistyle.DisplayWidth(back + "  Board"))
+		if row.Width >= width {
+			hit := tui.NewRect(row.Right()-width, row.Y, width, 1)
+			tui.PaintLeft(buffer, hit, tui.Line{Spans: []tui.Span{tui.StyledSpan(back, look.role(clistyle.RoleKeycap)),
+				tui.StyledSpan("  Board", look.role(clistyle.RoleText).Patch(bar))}})
+			a.terminal.addHit(hit, frameHit{kind: hitBack})
+			title := tui.NewRect(row.X, row.Y, satSub16(row.Width, width+1), row.Height)
+			tui.PaintLeft(buffer, title, tui.StyledLine(fit("▌ "+name+" · Shell", int(title.Width)), look.role(clistyle.RoleText).Patch(bar)))
+		}
+		return
+	}
 	term, _ := a.framedTerm()
 	view := a.terminalView()
 	ended := term.ended != nil || view != nil && view.condition.kind == conditionExited
