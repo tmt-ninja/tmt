@@ -61,6 +61,8 @@ type composerProjection struct {
 	focused bool
 	// quotes is the draft's quote provenance by fold.
 	quotes map[uint64]quoteSource
+	// keepReply: the draft asks to keep the reply to it.
+	keepReply bool
 }
 
 // composerProjection is the conversation the composer writes to, while no
@@ -75,7 +77,7 @@ func (a *boardApp) composerProjection() *composerProjection {
 		if input.compose != composeTalk || input.target == nil || *input.target != *target {
 			return nil
 		}
-		return &composerProjection{recipient: input.to, key: input.draftKey, text: &input.text, focused: true, quotes: input.inlineQuotes}
+		return &composerProjection{recipient: input.to, key: input.draftKey, text: &input.text, focused: true, quotes: input.inlineQuotes, keepReply: input.keepReply}
 	}
 	row := snapshot.Rows[*target]
 	if row == nil {
@@ -92,7 +94,7 @@ func (a *boardApp) composerProjection() *composerProjection {
 	if id, _ := Str(row.Get("id")); a.view.meID != nil {
 		projection.key = &draftKey{sender: *a.view.meID, recipient: id}
 		if draft, kept := a.composer.drafts[*projection.key]; kept {
-			projection.text, projection.quotes = &draft.text, draft.inlineQuotes
+			projection.text, projection.quotes, projection.keepReply = &draft.text, draft.inlineQuotes, draft.keepReply
 		}
 	}
 	return projection

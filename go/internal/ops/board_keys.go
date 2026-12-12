@@ -278,6 +278,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.quit = true
 		return
 	}
+	a.kept.hover = nil
+	if a.keepPickerKey(key) {
+		return
+	}
 	if a.moving != nil && a.movingKey(key) {
 		return
 	}
@@ -287,6 +291,14 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.input == nil && !a.modalOpen() && !a.searching && a.memberLinkKey(key) {
 		return
 	}
+	if a.ownsKeepReplyKey() {
+		if name, ok := eventName(key); ok {
+			if action := a.bindings()[name]; action != nil && uiIs(action, "KeepReply") {
+				a.perform(action)
+				return
+			}
+		}
+	}
 	if a.input != nil && a.input.compose == composeTalk {
 		a.talkKey(key)
 		return
@@ -295,6 +307,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 }
 
 func (a *boardApp) workspaceKey(key tui.KeyEvent) {
+	if a.keptRepliesKey(key) {
+		return
+	}
 	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && key.Code.Kind == tui.KeyEsc {
 		a.focus = 0
 		return
@@ -395,6 +410,10 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openRecovery()
 	case "Unread":
 		a.workspaceUnread()
+	case "KeepReply":
+		a.toggleKeepReply()
+	case "KeepMessage":
+		a.openKeepPicker()
 	case "MarkRead":
 		a.markReadSelected()
 	case "RenameMember":
