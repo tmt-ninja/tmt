@@ -217,6 +217,9 @@ func (a *boardApp) withTerminalRows(rows []OpsTreeRow) []OpsTreeRow {
 // wantedTerminalStream is the terminal stream the board keeps open when it
 // is one of these terminals: the live one selected in the list.
 func (a *boardApp) wantedTerminalStream() (string, streamAddress, bool) {
+	if shell, ok := a.framedShell(); ok {
+		return shell.address.pane, shell.address, true
+	}
 	if a.isFramed() {
 		framed, _ := a.terminal.framedIdentity()
 		if !strings.HasPrefix(framed, "term_") {
