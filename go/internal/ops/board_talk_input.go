@@ -149,10 +149,15 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 	control := key.Modifiers.Contains(tui.KeyModControl)
 	switch {
 	case key.Code.Kind == tui.KeyEsc:
-		conversation := input.draftKey != nil
+		conversation := input.draftKey
 		a.input = nil
-		if conversation {
+		if conversation != nil {
 			a.focus = 0
+			// Closing after a send leaves its feedback in the transcript.
+			if session := a.conversation.sessions[keyOf(&conversation.sender, conversation.recipient)]; session != nil && len(session.outgoing) > 0 {
+				a.notice = nil
+				return
+			}
 		}
 		a.say("Nothing sent.")
 		return
