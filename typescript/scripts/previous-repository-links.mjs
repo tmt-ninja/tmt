@@ -77,5 +77,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const comment =
     'Tracked files that may still link to the old organization pj-tmt, with how many links each may keep. Counts only go down; see scripts/previous-repository-links.mjs.';
-  writeFileSync(`${ROOT}${RATCHET}`, `${JSON.stringify({ $comment: comment, files }, null, 2)}\n`);
+  // A note explains why a listed file keeps its links; it lives as long as its entry.
+  const previous = JSON.parse(readFileSync(`${ROOT}${RATCHET}`, 'utf8')).notes ?? {};
+  const notes = Object.fromEntries(Object.entries(previous).filter(([path]) => path in files));
+  const ratchet = { $comment: comment, files };
+  if (Object.keys(notes).length > 0) ratchet.notes = notes;
+  writeFileSync(`${ROOT}${RATCHET}`, `${JSON.stringify(ratchet, null, 2)}\n`);
 }
