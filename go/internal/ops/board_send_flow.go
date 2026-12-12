@@ -1,0 +1,297 @@
+package ops
+
+import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+)
+
+// The Talk send (app.rs submit, conversation/outgoing.rs begin_outgoing
+// and finished_send): Enter freezes the body, opens an outgoing entry in
+// the session, sends on the action lane and settles the entry and its
+// draft by ticket. Talk runs, notes, quotes and Ask lead join with their
+// features.
+
+// sendCompleted is Core's answer for one send (outgoing.rs Completed).
+type sendCompleted struct {
+	ticket  *sendTicket
+	outcome sendOutcome
+	what    string
+	to      string
+}
+
+// sendAccepted: Core took it, or kept the request before failing.
+func (c sendCompleted) sendAccepted() bool {
+	return c.outcome.accepted != nil || c.outcome.err != nil && c.outcome.err.Request != ""
+}
+
+func (c sendCompleted) notice(glyphs clistyle.Glyphs) string {
+	if accepted := c.outcome.accepted; accepted != nil && accepted.warning != "" {
+		return accepted.warning
+	}
+	if c.ticket == nil {
+		if c.outcome.err != nil {
+			return c.outcome.err.Message
+		}
+		return c.outcome.accepted.describe(c.what, c.to)
+	}
+	accepted := c.outcome.accepted
+	if accepted == nil {
+		return c.outcome.err.Message
+	}
+	name := sanitize(c.to)
+	if accepted.disposition == dispositionSent && c.ticket.run != nil {
+		return "Sent the result to " + name + "."
+	}
+	if accepted.messageState != nil {
+		return name + ": " + feedbackLabel(*accepted.messageState, glyphs)
+	}
+	switch accepted.disposition {
+	case dispositionSent:
+		return "Sent to " + name
+	case dispositionOffline:
+		return name + " offline; queued"
+	case dispositionHeld:
+		return "Held for " + name + "; digest active"
+	case dispositionUncertain:
+		return "Delivery unknown; do not resend"
+	}
+	return "Queued for " + name
+}
+
+// messageTag is the retained row-annotation prefix (requests/message.rs tag).
+func messageTag(squad, row string) string { return "[" + squad + " · " + row + "] " }
+
+// inlineBody frames editor content for a send without chat (message.rs
+// inline_body); a quote at the start gets its own line after the tag.
+func inlineBody(squad, row *string, message string, startsQuote bool) string {
+	if squad == nil || row == nil {
+		return message
+	}
+	if startsQuote {
+		return strings.TrimRight(messageTag(*squad, *row), " ") + "\n" + message
+	}
+	return messageTag(*squad, *row) + message
+}
+
+// sentBody is the message as sent: chosen skills in the recipient's
+// syntax, mentions by their current name (chat_quotes.rs
+// quoted_message_with). Quote chips join with quotes.
+func (a *boardApp) sentBody(input *boardInput) string {
+	text := input.text.String()
+	var body strings.Builder
+	end := 0
+	for _, fold := range input.text.Folds() {
+		if name, ok := strings.CutPrefix(fold.Label, skillFold); ok && input.draftKey != nil {
+			if report, _ := a.skills.report(input.draftKey.recipient); report != nil {
+				body.WriteString(text[end:fold.Source.Start])
+				body.WriteString(report.sent(name))
+				end = fold.Source.End
+				continue
+			}
+		}
+		if identity, ok := mentioned(fold); ok {
+			if agent, known := a.references.agents[identity]; known {
+				body.WriteString(text[end:fold.Source.Start])
+				body.WriteString(mentionTrigger + agent.mention())
+				end = fold.Source.End
+			}
+		}
+	}
+	body.WriteString(text[end:])
+	return body.String()
+}
+
+// outgoingPendingTo: a send to recipient still waits for Core.
+func (a *boardApp) outgoingPendingTo(recipient string) bool {
+	for key, session := range a.conversation.sessions {
+		if key.agent != recipient {
+			continue
+		}
+		for _, entry := range session.outgoing {
+			if entry.pending() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// submitTalk sends the Talk draft.
+func (a *boardApp) submitTalk() {
+	input := a.input
+	if input == nil || input.compose != composeTalk {
+		return
+	}
+	if strings.TrimSpace(input.text.String()) == "" {
+		a.say("Nothing sent.")
+		return
+	}
+	if input.target != nil {
+		if id, ok := Str(a.targetRow(*input.target).Get("id")); ok && a.outgoingPendingTo(id) {
+			a.say("A message to this member is still sending. Draft retained.")
+			return
+		}
+	}
+	gone := "This member is no longer available; nothing sent. Draft retained."
+	if input.target == nil {
+		a.say(gone)
+		return
+	}
+	row := a.targetRow(*input.target)
+	name, ok := Str(row.Get("name"))
+	if row == nil || !ok {
+		a.say(gone)
+		return
+	}
+	if a.view.me == nil {
+		a.say(a.unknownSender())
+		return
+	}
+	squad, _ := a.targetSquad(*input.target)
+	input.to, input.squad = name, squad
+	shownSquad := squad
+	if shownSquad == "" {
+		shownSquad = "Common pool"
+	}
+	body := a.sentBody(input)
+	if work := a.work.references(); work != nil {
+		expanded := expandWorkReferences(body, work, messageLimit)
+		if expanded == nil {
+			a.say("Message including Work titles exceeds 1 MiB; nothing sent. Draft retained.")
+			return
+		}
+		body = *expanded
+	}
+	fallback := inlineBody(&shownSquad, &name, body, false)
+	recipient, hasRecipient := Str(row.Get("id"))
+	chat := hasRecipient && input.draftKey != nil
+	text := fallback
+	if chat {
+		text = body
+	}
+	if strings.TrimSpace(text) == "" {
+		a.say("Nothing sent.")
+		return
+	}
+	if len(text) > messageLimit {
+		a.say("Message including quotes exceeds 1 MiB; nothing sent. Draft retained.")
+		return
+	}
+	if input.keepReply && chat {
+		// Keeping replies needs the kept-replies capability read.
+		a.say("Kept replies require a newer Core; unmark keep reply before sending. Draft retained.")
+		return
+	}
+	ticket := a.beginOutgoing(input, text)
+	sent := *input
+	a.input.text.Clear()
+	a.input.keepReply = false
+	me := *a.view.me
+	a.submit("", func(core *Core) func(a *boardApp) {
+		completed := sendCompleted{ticket: ticket, what: "Message", to: name}
+		if chat {
+			config, err := LoadConfig(core)
+			if err == nil {
+				completed.outcome.accepted, err = sendChat(core, config, sent.draftKey.sender, recipient, text, fallback, sent.keepReply)
+			}
+			completed.outcome.err = err
+		} else {
+			completed.outcome.accepted, completed.outcome.err = sendTalk(core, squad, me, name, text)
+		}
+		return func(a *boardApp) { a.finishedSend(completed) }
+	})
+}
+
+// beginOutgoing opens the send's entry in its session and holds its draft
+// until Core answers; nil without a draft identity.
+func (a *boardApp) beginOutgoing(input *boardInput, text string) *sendTicket {
+	if input.draftKey == nil {
+		return nil
+	}
+	key := *input.draftKey
+	var incoming *convReply
+	if input.target != nil {
+		if id, ok := Str(a.targetRow(*input.target).Get("id")); ok && id == key.recipient {
+			if detail := a.conversationDetail(*input.target); detail != nil {
+				incoming = detail.reply
+			}
+		}
+	}
+	state := &a.conversation
+	state.sequence++
+	ticket := sendTicket{sender: key.sender, agent: key.recipient, sequence: state.sequence, text: text,
+		squad: input.squad, keepReply: input.keepReply}
+	session := state.session(keyOf(&key.sender, key.recipient))
+	var leadIn *convReply
+	if len(session.outgoing) == 0 {
+		session.update(incoming)
+		session.beforeSend = session.reply
+	} else {
+		leadIn, session.tail = session.tail, nil
+	}
+	session.outgoing = append(session.outgoing, &outgoingEntry{ticket: ticket, startedMS: nowMS(), leadIn: leadIn})
+	session.trimOutgoing()
+	session.setFollow(true)
+	session.change = changeCurrent
+	session.stale = true
+	if a.composer.pending == nil {
+		a.composer.pending = map[uint64]pendingDraft{}
+	}
+	a.composer.pending[ticket.sequence] = pendingDraft{key, composerDraft{text: input.text.Clone(), keepReply: input.keepReply}}
+	return &ticket
+}
+
+// finishDraft drops a sent draft, or restores a refused one into an
+// empty input for the same recipient.
+func (a *boardApp) finishDraft(sequence uint64, success bool) {
+	pending, ok := a.composer.pending[sequence]
+	if !ok {
+		return
+	}
+	delete(a.composer.pending, sequence)
+	if success {
+		if held, kept := a.composer.drafts[pending.key]; kept && held.text.Equal(&pending.draft.text) && held.keepReply == pending.draft.keepReply {
+			delete(a.composer.drafts, pending.key)
+		}
+		return
+	}
+	if input := a.input; input != nil && input.draftKey != nil && *input.draftKey == pending.key && input.text.IsEmpty() && !input.keepReply {
+		input.text, input.keepReply = pending.draft.text.Clone(), pending.draft.keepReply
+	}
+	if a.composer.drafts == nil {
+		a.composer.drafts = map[draftKey]composerDraft{}
+	}
+	if _, kept := a.composer.drafts[pending.key]; !kept {
+		a.composer.drafts[pending.key] = pending.draft
+	}
+}
+
+// finishedSend settles the send Core answered.
+func (a *boardApp) finishedSend(completed sendCompleted) {
+	if completed.ticket == nil {
+		a.notice = &boardNotice{text: completed.notice(a.glyphs()), failed: completed.outcome.err != nil}
+		return
+	}
+	ticket := *completed.ticket
+	session := a.conversation.sessions[keyOf(&ticket.sender, ticket.agent)]
+	var entry *outgoingEntry
+	if session != nil {
+		for _, each := range session.outgoing {
+			if each.ticket.equal(ticket) && each.outcome == nil {
+				entry = each
+			}
+		}
+	}
+	if entry == nil {
+		return
+	}
+	notice := completed.notice(a.glyphs())
+	a.finishDraft(ticket.sequence, completed.sendAccepted())
+	a.notice = &boardNotice{text: notice}
+	entry.feedback = sendProgress{kind: progressSent}.feedback(completed.to, nowMS())
+	outcome := completed.outcome
+	entry.outcome = &outcome
+	session.observeCaptures()
+	session.stale = true
+}

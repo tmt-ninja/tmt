@@ -16,6 +16,13 @@ type composerDraft struct {
 
 type composerState struct {
 	drafts map[draftKey]composerDraft
+	// pending is each send's draft by its sequence, kept until Core answers.
+	pending map[uint64]pendingDraft
+}
+
+type pendingDraft struct {
+	key   draftKey
+	draft composerDraft
 }
 
 // targetSquad is the member's squad name, "" in Common pool (app/workspace.rs).
@@ -176,9 +183,4 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 		width = a.inputViewport.Width
 	}
 	input.text.Key(key, width, messageLimit)
-}
-
-// submitTalk sends the draft; it joins with the transcript's sends.
-func (a *boardApp) submitTalk() {
-	a.say("Sending joins with the conversation transcript; the draft is kept.")
 }
