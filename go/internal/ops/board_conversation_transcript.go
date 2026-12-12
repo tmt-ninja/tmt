@@ -124,7 +124,7 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 		}
 	}
 	readOnly := s.change != changeCurrent
-	if projection := a.composerProjection(); projection == nil || !projection.hasKey {
+	if projection := a.composerProjection(); projection == nil || !(projection.key != nil) {
 		readOnly = true
 	}
 	context := transcriptContext{enabled: a.paneOutputEnabled() && canonicalIdentity(id), readOnly: readOnly, name: singleLine(name),

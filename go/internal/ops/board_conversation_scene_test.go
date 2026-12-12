@@ -401,3 +401,159 @@ func sentCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+const sentUnboundReason = "session not bound · run: tmt resume -- night-2"
+
+// chatCase is outgoing/tests/captures.rs chat_fixture.
+func chatCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.me = ptr("you")
+	app.view.home.workspace.SquadLooks = nil
+	app.view.home.workspace.Rows[*app.workspace.Selected].Set("name", "night-2")
+	app.view.home.workspace.Roster.Members[sceneMember].Name = "night-2"
+	at := oracleNow - 42_000
+	if scene == "chat-bound" {
+		at = oracleNow - 3_600_000
+	}
+	ticket := beginSend(t, app, sentQuestion, at)
+	fallback := scene == "chat-fallback"
+	result := &accepted{request: sentRequest, disposition: dispositionSent, passthrough: !fallback, working: scene == "chat-bound"}
+	switch {
+	case fallback:
+		result.disposition = dispositionQueued
+		result.messageState = &deliveryFeedback{state: feedbackNotSent, text: "not sent, the agent could not be reached"}
+		result.fallback = "There is no live pane."
+	case scene == "chat-bound":
+		result.messageState = &deliveryFeedback{state: feedbackWorking, text: "the agent has started on it"}
+	case scene == "chat-unbound":
+		result.messageState = &deliveryFeedback{state: feedbackDelivered, text: sentUnboundReason}
+	default:
+		result.messageState = &deliveryFeedback{state: feedbackDelivered, text: "delivered"}
+	}
+	app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: result}, what: "Message", to: "night-2"})
+	app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 148, 51)))
+	if !fallback {
+		if app.conversationFinals() == nil {
+			t.Fatal("visible capture owner")
+		}
+		state := map[string]string{"chat-pending": "pending", "chat-unbound": "pending", "chat-bound": "bound", "chat-no-answer": "no_answer"}[scene]
+		if state == "" {
+			state = "answered"
+		}
+		messageState := `{"state":"delivered","reason":{"text":"delivered"}}`
+		switch scene {
+		case "chat-bound":
+			messageState = `{"state":"working","reason":{"text":"the agent has started on it"}}`
+		case "chat-unbound":
+			messageState = fmt.Sprintf(`{"state":"delivered","reason":{"text":%q}}`, sentUnboundReason)
+		case "chat-answered":
+			messageState = `{"state":"answered","reason":{"code":"answered_by_turn","text":"answered, the agent's turn ended with this reply"}}`
+		case "chat-no-answer":
+			messageState = `{"state":"unconfirmed","reason":{"code":"turn_ended_without_answer","text":"no answer captured: the agent's turn ended without a final message"}}`
+		}
+		settled := "null"
+		if state == "answered" {
+			settled = fmt.Sprint(oracleNow - 500)
+		}
+		send, err := Decode([]byte(fmt.Sprintf(`{"requestId":%q,"preparedAtMs":%d,"text":%q,"truncated":false,"mode":"passthrough","messageState":%s,
+			"passthrough":{"state":%q,"boundAtMs":%d,"settledAtMs":%s,"answer":{"text":%q,"truncated":%t,"provider":"codex","endedMs":%d}}}`,
+			sentRequest, at, sentQuestion, messageState, state, at+1, settled, sentReply, scene == "chat-truncated", oracleNow-1000)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.applySent(sentKey{ticket.sender, sceneMember}, []*Object{send.(*Object)}, nil)
+	}
+	app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEsc}})
+	app.notice = nil
+	app.focus = 1
+	return app
+}
+
+func drawWide(app *boardApp) { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 51))) }
+
+func sentPacket(t *testing.T, request, text string, prepared uint64) *Object {
+	send, err := Decode([]byte(fmt.Sprintf(`{"requestId":%q,"preparedAtMs":%d,"text":%q,"truncated":false,
+		"mode":"passthrough","messageState":{"state":"delivered","reason":{"text":"delivered"}},
+		"passthrough":{"state":"answered","boundAtMs":%d,"settledAtMs":%d,
+			"answer":{"responseId":"rsp_linked","text":%q,"truncated":false,"provider":"codex","endedMs":%d}}}`,
+		request, prepared, text, oracleNow-40_000, oracleNow-1_000, sentReply, oracleNow-1_000)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return send.(*Object)
+}
+
+// windowCaptureCase is captures.rs window_capture_fixture: an answered
+// chat whose final Core linked as rsp_linked; restored drops the local sends.
+func windowCaptureCase(t *testing.T, restored bool, look Look) *boardApp {
+	app := chatCase(t, "chat-answered", look)
+	drawWide(app)
+	owner := app.conversationFinals()
+	if owner == nil {
+		t.Fatal("visible capture owner")
+	}
+	app.applySent(sentKey(*owner), []*Object{sentPacket(t, sentRequest, sentQuestion, oracleNow-42_000)}, nil)
+	drawWide(app)
+	if restored {
+		for _, session := range app.conversation.sessions {
+			session.outgoing, session.stale = nil, true
+			break
+		}
+	}
+	return app
+}
+
+func windowItem() recentItem {
+	return recentItem{responseID: ptr("rsp_linked"), text: sentReply, provider: "codex", endedMS: oracleNow - 1_007, originalBytes: uint64(len(sentReply))}
+}
+
+// observePane is captures.rs observe_pane.
+func observePane(t *testing.T, app *boardApp, items []recentItem) {
+	for _, session := range app.conversation.sessions {
+		session.paneFresh = false
+	}
+	read := app.paneOutputPlan()
+	if read == nil {
+		t.Fatal("the pane output read is due")
+	}
+	for index := range items {
+		if items[index].originalBytes == 0 {
+			items[index].originalBytes = uint64(len(items[index].text))
+		}
+	}
+	app.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: &recentPage{items: items}})
+}
+
+// chatWindowCase is the window-capture chat scenes of captures.rs fixture.
+func chatWindowCase(t *testing.T, scene string, look Look) *boardApp {
+	switch scene {
+	case "chat-reconciled", "chat-reconciled-restored":
+		app := windowCaptureCase(t, scene == "chat-reconciled-restored", look)
+		observePane(t, app, []recentItem{windowItem()})
+		return app
+	case "chat-joined-answer":
+		app := windowCaptureCase(t, true, look)
+		owner := app.conversationFinals()
+		app.applySent(sentKey(*owner), []*Object{sentPacket(t, sentRequest, sentQuestion, oracleNow-42_000),
+			sentPacket(t, "joined-request", "Another message in the same turn", oracleNow-42_000+1)}, nil)
+		observePane(t, app, []recentItem{windowItem()})
+		return app
+	}
+	app := windowCaptureCase(t, true, look)
+	item := windowItem()
+	switch scene {
+	case "chat-linked-different-text":
+		item.text, item.truncated, item.originalBytes = "The pane retained a different-length copy of this same final.", true, 0
+		item.endedMS -= 90_000
+	case "chat-unlinked-identical":
+		item.responseID = nil
+	case "chat-distinct-identical":
+		item.responseID = ptr("rsp_independent")
+	}
+	items := []recentItem{item}
+	if scene == "chat-pruned-final" {
+		items = nil
+	}
+	observePane(t, app, items)
+	return app
+}

@@ -295,3 +295,17 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 	session.observeCaptures()
 	session.stale = true
 }
+
+// chatFallback says the last send went as a request because the agent
+// could not take a direct message (outgoing.rs chat_fallback).
+func (a *boardApp) chatFallback(key draftKey, name string) string {
+	session := a.conversation.sessions[keyOf(&key.sender, key.recipient)]
+	if session == nil || len(session.outgoing) == 0 {
+		return ""
+	}
+	last := session.outgoing[len(session.outgoing)-1]
+	if last.outcome == nil || last.outcome.accepted == nil || last.outcome.accepted.fallback == "" {
+		return ""
+	}
+	return "Sent as a request: " + singleLine(name) + " can't take a direct message right now."
+}

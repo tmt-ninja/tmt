@@ -211,7 +211,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	plain := row != nil && row.Get("plainProgram") != nil
 	projection := a.composerProjection()
-	admitted := retained == nil && !plain && projection != nil && projection.hasKey && a.composerStart() != ""
+	admitted := retained == nil && !plain && projection != nil && (projection.key != nil) && a.composerStart() != ""
 	reserved := uint16(2)
 	padded := composerPadded(a.screen.Height)
 	if admitted {
