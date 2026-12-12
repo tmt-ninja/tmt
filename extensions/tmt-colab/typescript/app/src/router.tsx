@@ -1608,7 +1608,7 @@ function OpenPage({
     pageSurface: () => linkCanvas.current,
   });
   const needsYouMenuFocus = useRef(false);
-  const panels = usePagePanels(snapshot.id, snapshot.binding);
+  const panels = usePagePanels(snapshot.id, snapshot.binding, embedded);
   const sidePanelId = useId();
   const resourcesPanelId = useId();
   // While Comments is open, a selection's new thread and its window sit at the top of the tab
@@ -2110,7 +2110,9 @@ function OpenPage({
     null,
   );
   const [batchGeneration, setBatchGeneration] = useState(0);
-  const [threadFilter, setThreadFilter] = useThreadFilter();
+  const [threadFilter, setThreadFilter, revealThread] = useThreadFilter(
+    panel === 'comments' && !listing && activeThread !== null,
+  );
   const [agentResolutionNotice, setAgentResolutionNotice] = useState<string>();
   const viewedStatus = useRef<{ id: string; resolved: boolean } | undefined>(undefined);
   useEffect(() => {
@@ -2161,7 +2163,7 @@ function OpenPage({
   const openReferenced = useRef(openThread);
   openReferenced.current = (ref, options) => {
     const key = `${ref.writer}:${ref.id}`;
-    if (!listed.some((item) => threadKey(item) === key)) setThreadFilter('all');
+    if (!listed.some((item) => threadKey(item) === key)) revealThread();
     openThread(ref, options);
   };
   // Publication may acknowledge the new thread before it arrives in the admitted live projection.
@@ -2184,7 +2186,7 @@ function OpenPage({
     )
       return;
     if (projectedHandoff && !projectedHandoff.deleted) {
-      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) setThreadFilter('all');
+      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) revealThread();
       binding.current?.markThreadStatusSeen?.(projectedHandoff.ref);
       // The old composer took focus with it. Do not move focus from a control the reader chose
       // while publication was pending.
@@ -2207,7 +2209,7 @@ function OpenPage({
     handoffSelected,
     projectedHandoff,
     listed,
-    setThreadFilter,
+    revealThread,
     setAnnotationHandoff,
   ]);
   useEffect(() => {
@@ -3652,6 +3654,7 @@ function OpenPage({
   }
   const toggleComments = () => {
     if (selectionRequested) setSelectionMode(false);
+    if (panel !== 'comments') panels.remember('comments');
     discussionMarkerOpener.current = null;
     // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
     // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
