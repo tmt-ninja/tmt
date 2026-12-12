@@ -449,8 +449,9 @@ const inCargoClosure = (workspace, name, path) =>
  * inputs or, in a historical snapshot, a shipped Cargo companion's closure (#6938). Without a
  * workspace only the owned roots count.
  */
-export function releasedComponentsForPath(path, map = componentMap(), workspace) {
+export function releasedComponentsForPath(path, map = componentMap(), workspace, only) {
   return map.components.filter((component) => {
+    if (only && component.name !== only) return false;
     if (!component.package || component.release === false) return false;
     const owned =
       component.owns.some((root) => within(root, path)) &&
@@ -468,9 +469,9 @@ export function releasedComponentsForPath(path, map = componentMap(), workspace)
 }
 
 /** Names of released components a path changes: owned or closure roots plus declared private-leaf consumers. */
-export function releasedComponentNamesOfPath(path, map, workspace) {
+export function releasedComponentNamesOfPath(path, map, workspace, only) {
   const names = new Set(
-    releasedComponentsForPath(path, map, workspace).map((component) => component.name)
+    releasedComponentsForPath(path, map, workspace, only).map((component) => component.name)
   );
   const owner = map.components.find((component) => component.name === ownerOf(path, map));
   for (const consumer of owner?.releaseConsumers ?? []) names.add(consumer);

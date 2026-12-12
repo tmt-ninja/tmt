@@ -253,6 +253,7 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Install pinned Rust
+        if: inputs.product != 'cli'
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Inject the reviewed draft version and verify its source/lock contract
         id: version
@@ -263,6 +264,7 @@ jobs:
           source-root: release-source
           declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
       - name: Restore required packaging tools
+        if: inputs.product != 'cli'
         id: tools-restore
         continue-on-error: true
         uses: actions/cache/restore@v4
@@ -272,13 +274,14 @@ jobs:
           fail-on-cache-miss: true
       - name: Retry required packaging tools restore once
         id: tools-retry
-        if: steps.tools-restore.outputs.cache-hit != 'true'
+        if: inputs.product != 'cli' && steps.tools-restore.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ~/.tmt-packaging
           key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
           fail-on-cache-miss: true
       - name: Require an exact packaging tools cache hit
+        if: inputs.product != 'cli'
         env:
           CACHE_HIT: ${{ steps.tools-restore.outputs.cache-hit == 'true' || steps.tools-retry.outputs.cache-hit == 'true' }}
         run: |
@@ -318,17 +321,13 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          export PATH="$HOME/.tmt-packaging/bin:$PATH"
-          export RUSTUP_TOOLCHAIN=1.97.0
-          TMT_NATIVE_REAL_CARGO=$(command -v cargo)
-          export TMT_NATIVE_REAL_CARGO
-          export CARGO="$PWD/scripts/native-cargo.sh"
-          package="tmt-$PRODUCT"
-          export PACKAGE="$package"
           if [ "$PRODUCT" = cli ]; then
             # The Go CLI's version source (#6938); the injection edits and verifies it with the tag.
             version=$(cat go/VERSION)
           else
+            export PATH="$HOME/.tmt-packaging/bin:$PATH" PACKAGE="tmt-$PRODUCT"
+            TMT_NATIVE_REAL_CARGO=$(command -v cargo)
+            export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
             version=$(cargo metadata --manifest-path rust/Cargo.toml --locked --no-deps --format-version 1 | node -pe 'const p=process.env.PACKAGE; JSON.parse(require("fs").readFileSync(0,"utf8")).packages.find(x => x.name === p).version')
           fi
           tag="v$version"
@@ -435,6 +434,7 @@ jobs:
         working-directory: typescript
         run: pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - name: Install pinned Rust for version-only resolution
+        if: inputs.product != 'cli'
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Inject the reviewed draft version and verify its source/lock contract
         id: version
@@ -624,7 +624,19 @@ jobs:
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Read the release commit's CLI toolchain
+        id: cut
+        if: inputs.product == 'cli'
+        env:
+          CUT: ${{ inputs.sha || github.sha }}
+        run: |
+          [[ "$CUT" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$CUT^{commit}"
+          if git cat-file -e "$CUT:go/cmd/tmt-driver-herdr/main.go" 2>/dev/null; then
+            echo "go_only=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install the pinned metadata toolchain
+        if: steps.cut.outputs.go_only != 'true'
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Set up Go for the CLI release closure
         # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
@@ -633,6 +645,7 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Restore dependency cache for locked source acquisition
+        if: steps.cut.outputs.go_only != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust

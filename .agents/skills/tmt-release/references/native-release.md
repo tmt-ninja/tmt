@@ -46,7 +46,7 @@ by `native-release-bundle.yml` for a draft and by the rehearsal before merge, so
 the first run of a packaging check. The rehearsal has no secrets, Environment, repository write
 access, tags or draft access. Cache behavior: the Rust dependency cache is saved by main only; the
 packaging-tools cache is saved on a miss in any run, including a pull request's own scope.
-Manifest assembly retries its required exact-key tool-cache restore once; a final miss or restore failure still fails verification and retains the failed-draft policy.
+Rust product manifest assembly retries its required exact-key tool-cache restore once; a final miss or restore failure still fails verification and retains the failed-draft policy.
 
 **Release rehearsal.** `release-rehearsal.yml` runs it on each main push, never for a pull
 request or merge group, and apart from `ci.yml` so main verification never waits on macOS
@@ -390,7 +390,9 @@ Offline installation remains strict and does not prove self-upgrade delegation.
 
 Every distinct source also passes the existing managed lifecycle/migration checks
 and actual-archive adapter acceptance. Compile the candidate's adapter lib tests
-once per host; require exactly one discovered ignored test and one passing execution
+once per host. Current CLI cuts use Go with `nativecompat,releaseproof` and
+discover exactly one `TestRealArchiveUpgrade` in `internal/adapters/release`.
+Older cuts retain their Rust ignored-test discovery. Require one passing execution
 per source. Acquisition is injected; production candidate delegation and real
 candidate execution are exercised by the candidate adapter. Public downloads and
 `tmt upgrade` remain the separate post-publication smoke.
@@ -399,7 +401,7 @@ The shared runtime proof, the compiled CLI schema export and the extension, Herd
 CLI upgrade proofs bound native commands at 60 seconds for cold process starts; timeout errors
 still abort the proof.
 Keep each prove job's thirteen-minute timeout and per-source bootstrap/adapter plus compile durations.
-Successful main-ref Darwin CLI proofs may seed the purpose-specific adapter dependency cache, reusing the existing compilation when applicable and its environment hash; PRs, Linux and non-CLI proofs only restore. Adapter stderr separately records compile, discovery and each source run's start plus returned/failed elapsed seconds; a returned command is not proof acceptance, and a start without a terminal line has no measured completion. Do not dispatch a publishing workflow to obtain proof.
+Historical Rust main-ref Darwin CLI proofs may seed the purpose-specific adapter dependency cache, reusing the existing compilation when applicable and its environment hash; PRs, Linux and non-CLI proofs only restore. Adapter stderr separately records compile, discovery and each source run's start plus returned/failed elapsed seconds; a returned command is not proof acceptance, and a start without a terminal line has no measured completion. Do not dispatch a publishing workflow to obtain proof.
 
 **Rehearsal upgrade proof.** The release rehearsal (`release-rehearsal.yml` on selected main
 pushes, nightly and by dispatch, never a pull request or merge group) passes `upgrade: true` to
