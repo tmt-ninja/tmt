@@ -272,7 +272,10 @@ func (a *boardApp) readDriverKeys() {
 			}
 			first := a.driverKeys == nil
 			a.driverKeys = status
-			if first && status.ShowGuide && !a.overlayOpen() && a.menu == nil {
+			if menu := a.menu; menu != nil && menu.title == "Terminal keys" && menu.anchor != nil {
+				// The open keys menu shows what the read found.
+				a.openDriverKeys(*menu.anchor)
+			} else if first && status.ShowGuide && !a.overlayOpen() && a.menu == nil {
 				a.editTerminalKey("back", true)
 			}
 		}
