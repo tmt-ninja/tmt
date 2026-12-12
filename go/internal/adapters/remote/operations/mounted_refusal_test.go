@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"errors"
+
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,12 +28,15 @@ import (
 // and pairing are R6a/R7. The store, signed admission and mount are production.
 type mountedDoor struct {
 	*ownerDoor
-	server *httptest.Server
-	mounts *mount.Mounts
-	ops    *Operations
-	clock  *testClock
-	limit  int
-	origin string
+	server                 *httptest.Server
+	mounts                 *mount.Mounts
+	ops                    *Operations
+	clock                  *testClock
+	blockEvent             atomic.Bool
+	holdEvent, eventClosed chan struct{}
+	events                 atomic.Int64
+	limit                  atomic.Int64
+	origin                 string
 }
 
 const testPrefix = "/r/abcdefghijklmnop"
@@ -40,9 +44,13 @@ const mountPath = testPrefix + "/x/colab/"
 
 func loopback(t *testing.T, kind string, limit int) *mountedDoor {
 	t.Helper()
+	return loopbackWithCore(t, kind, limit, nil)
+}
+func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *mountedDoor {
 	clock := &testClock{now: time.Now()}
 	d := newOwnerDoor(t, doorOptions{kind: kind, scopes: supportedScopes[:4], clock: clock.Now})
-	h := &mountedDoor{ownerDoor: d, clock: clock, limit: limit}
+	h := &mountedDoor{ownerDoor: d, clock: clock, holdEvent: make(chan struct{}, 1), eventClosed: make(chan struct{}, 1)}
+	h.limit.Store(int64(limit))
 	h.server = httptest.NewUnstartedServer(http.HandlerFunc(h.route))
 	h.origin = "http://" + h.server.Listener.Addr().String()
 	if kind == "browser" {
@@ -51,13 +59,18 @@ func loopback(t *testing.T, kind string, limit int) *mountedDoor {
 	}
 	d.sessions = session.New(session.Config{MachineID: d.id, WindowID: d.window, DoorOrigin: h.origin, CookiePath: testPrefix + "/x/", Key: d.machine, Store: d.store, Idle: session.Idle, Clock: clock.Now,
 		SessionLimit: func() *int {
-			if h.limit <= 0 {
+			n := int(h.limit.Load())
+			if n <= 0 {
 				return nil
 			}
-			n := h.limit
 			return &n
 		}})
 	h.ops = New(nil, nil, 65536, NewDevices(d.sessions, nil))
+	if core != nil {
+		ops := core.operations()
+		ops.management = h.ops.management
+		h.ops = ops
+	}
 	dir, err := os.MkdirTemp("/tmp", "m6-")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +115,19 @@ func loopback(t *testing.T, kind string, limit int) *mountedDoor {
 					io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 					io.Copy(c, reader)
 					return
+				}
+				if r.Header.Get("Tmt-Device-Event") == "1" {
+					io.Copy(io.Discard, r.Body)
+					if h.blockEvent.CompareAndSwap(true, false) {
+						h.holdEvent <- struct{}{}
+						io.Copy(io.Discard, c)
+						h.eventClosed <- struct{}{}
+						return
+					}
+					if h.events.Add(1) == 1 {
+						io.WriteString(c, "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+						return
+					}
 				}
 				body := r.Header.Get("Tmt-Device-Context")
 				fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
@@ -278,8 +304,7 @@ func TestLoopbackRefusesInvalidOpenAndReplay(t *testing.T) {
 				wire["windowId"] = remoteprotocol.NewID()
 				h.resign(wire)
 			case "wrong session":
-				wire["sessionId"] = remoteprotocol.NewID()
-				h.resign(wire)
+				wire["sessionId"] = remoteprotocol.NewID() // edit the signed control, as in the native row
 			case "missing nonce":
 				wire["payload"] = "e30"
 				h.resign(wire)
@@ -436,11 +461,8 @@ func TestCookieCannotRecoverLostAuthority(t *testing.T) {
 				t.Fatal("stale alias")
 			}
 			h.connect(b.cookie, a.id, 404)
-			c.SetReadDeadline(time.Now().Add(2 * time.Second))
-			var one [1]byte
-			if n, err := c.Read(one[:]); n != 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-				t.Fatal("tunnel still open", n, err)
-			}
+			requireClosed(t, c)
+			h.get(b.cookie, shellPath, 404)
 		})
 	}
 }
