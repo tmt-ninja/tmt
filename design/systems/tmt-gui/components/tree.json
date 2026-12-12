@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "kind": "component",
+  "tag": "tree",
+  "source": "tree.js",
+  "props": {
+    "items": {
+      "type": "string"
+    },
+    "current": {
+      "type": "string"
+    },
+    "open": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "filter-from": {
+      "type": "string"
+    },
+    "filter-label": {
+      "type": "string"
+    }
+  },
+  "slots": [
+    "default"
+  ],
+  "css": "button.css",
+  "uiParts": [
+    "BrowserTree"
+  ],
+  "examples": [
+    {
+      "title": "Teams and their agents",
+      "markup": "<tmt-ui-tree label=\"Teams\" current=\"gui-4\" filter-from=\"8\" filter-label=\"Filter teams and agents\" items=\"tmt-core::1,>tmt-core-pm::1,>>pm-1:agent:1,tmt-gui::2,>gui-4:agent:1,>gui-6:agent,>gui-agy:agent:1,tmt-tui,tmt-go\"></tmt-ui-tree>",
+      "widths": [
+        1440,
+        390
+      ]
+    }
+  ]
+}

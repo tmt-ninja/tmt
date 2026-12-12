@@ -1221,6 +1221,10 @@ state, a React component.
   header or cell is dropped and a `tmt-ui-table-compact-meta` line under the row's main cell
   carries its facts, so the table never scrolls sideways. A state chip is a `tmt-ui-chip` with `data-tone` (`working`, `waiting`, `blocked`,
   `review`, or none for neutral): a mark and its word on the state's soft surface.
+- **Tree** (`tree.css`, #7522): `BrowserTree` draws rows that fold (Up/Down, Right opens then
+  enters, Left folds then leaves) with a filter from a row count; its own entry,
+  `@tmt/browser-ui/tree.css`, loaded by the gallery, the docs and a design-system frame that declares
+  the part. The capsule menu's own tree is the shell rail's nested rows (`ShellMenuItem.children`).
 - **Work home parts** (`work.css`, #6474): their stylesheet is `@tmt/browser-ui/work.css`. Work home and design-system frames
   declaring a Work display part load the same rules. The React display parts are exported by
   `@tmt/browser-ui/work-display`. Every work

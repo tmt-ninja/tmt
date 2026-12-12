@@ -57,6 +57,17 @@ export function WorkFrame() {
   const [compact, setCompact] = useState(false);
   const [creating, setCreating] = useState<{ project?: string }>();
   const openNewPage = (project?: string) => setCreating({ project });
+  // The capsule menu's New team page arrives with `create` (#7522): New page opens once, and the
+  // address drops it so Back and a reload do not open it again.
+  useEffect(() => {
+    if (!workSearch.create) return;
+    setCreating({});
+    void router.navigate({
+      to: location.pathname,
+      search: (previous: Record<string, unknown>) => ({ ...previous, create: undefined }),
+      replace: true,
+    });
+  }, [workSearch.create, location.pathname, router]);
   useEffect(() => {
     const frame = scroller.current;
     if (!frame) return;

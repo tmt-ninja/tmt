@@ -193,6 +193,7 @@ describe('buildBundle', () => {
       'tmt-ui-busy-mark',
       'tmt-ui-section',
       'tmt-ui-disclosure',
+      'tmt-ui-tree',
       'tmt-ui-ds-scope',
       'tmt-ui-brand-mark',
       'tmt-ui-browser-checkbox',

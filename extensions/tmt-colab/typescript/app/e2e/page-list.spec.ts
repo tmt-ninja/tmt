@@ -1112,7 +1112,7 @@ test('Work tabs and capsule shortcuts, templates and settings have separate rows
     await menu
       .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual(['templates', 'colab-settings']);
+  ).toEqual(['templates', 'teams', 'colab-settings']);
   // Templates follows Shortcuts as a standalone Work row.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
   const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;
@@ -1160,7 +1160,7 @@ test('Work tabs and capsule shortcuts, templates and settings have separate rows
         return id.startsWith('shell:') ? 'shell' : id;
       }),
     ),
-  ).toEqual(['templates', 'shell', 'colab-settings']);
+  ).toEqual(['templates', 'shell', 'teams', 'colab-settings']);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');
@@ -1251,7 +1251,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
     await expect(all.locator('.tmt-ui-attention-dot')).toHaveCount(0);
     const row = moduleMenu(page).getByRole('link', {
-      name: 'Design work · 2 total, 1 need you',
+      name: 'Design work · 2 total, 1 needs you',
       exact: true,
     });
     await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('Design work');
@@ -1286,7 +1286,7 @@ for (const theme of ['light', 'dark'] as const) {
         waiting: role('waiting'),
       };
     });
-    await expect(row).toHaveAccessibleName('Design work · 2 total, 1 need you');
+    await expect(row).toHaveAccessibleName('Design work · 2 total, 1 needs you');
     expect(colors.total).toBe(colors.secondary);
     expect(colors.name).toBe(colors.secondary);
     expect(colors.total).toBe(colors.name);

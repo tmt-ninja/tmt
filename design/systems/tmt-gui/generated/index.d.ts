@@ -342,6 +342,17 @@ export interface DisclosureProps {
   children?: ReactNode;
 }
 
+/** <tmt-ui-tree>: props from its schema, slots as nodes. */
+export interface TreeProps {
+  items?: string;
+  current?: string;
+  open?: string;
+  label?: string;
+  "filter-from"?: string;
+  "filter-label"?: string;
+  children?: ReactNode;
+}
+
 /** <tmt-ui-ds-scope>: props from its schema, slots as nodes. */
 export interface DsScopeProps {
   width?: string;

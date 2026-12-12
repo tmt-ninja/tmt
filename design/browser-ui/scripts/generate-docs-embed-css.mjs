@@ -17,6 +17,7 @@ const sources = [
   '../gallery/gallery.css',
   '../src/data-table/page-list.css',
   '../src/blocks/blocks.css',
+  '../src/tree.css',
   '../src/chat/chat.css',
   '../src/side-rail/side-rail.css',
   '../src/emoji-picker/emoji-picker.css',

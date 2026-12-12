@@ -8,6 +8,7 @@ import {
   type ShellAnswer,
   type ShellControls,
   LAYOUT_UNIT,
+  MAX_MENU_DEPTH,
   type ShellMenu,
   type ShellMenuGeometry,
   type ShellModule,
@@ -205,16 +206,21 @@ function menuShape(value: unknown): ShellMenuGeometry | undefined {
       group.rows.length > MENU_ROWS
     )
       return undefined;
-    for (const [index, row] of (group.rows as unknown[]).entries())
+    let above = -1;
+    for (const row of group.rows as unknown[]) {
       if (
         !plain(row) ||
         !exactly(row, 'height', 'depth') ||
         !height(row.height) ||
-        (row.depth !== 0 && row.depth !== 1) ||
+        !Number.isInteger(row.depth) ||
+        (row.depth as number) < 0 ||
+        (row.depth as number) > MAX_MENU_DEPTH ||
         // A child follows the row it belongs to.
-        (index === 0 && row.depth === 1)
+        (row.depth as number) > above + 1
       )
         return undefined;
+      above = row.depth as number;
+    }
   }
   return value as unknown as ShellMenuGeometry;
 }

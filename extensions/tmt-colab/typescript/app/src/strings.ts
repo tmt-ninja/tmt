@@ -1419,6 +1419,14 @@ export const text = {
   /** The multi-level team tree on Work home and a Work page's My team (#7314). */
   teamWork: {
     view: 'Team',
+    /** The capsule menu's team tree (#7522). */
+    menu: {
+      row: 'Teams',
+      filter: 'Filter teams and agents',
+      add: 'New team page',
+      empty: 'No page holds a team yet',
+      more: 'More rows are in the Team view',
+    },
     lead: (members: number) => `leads ${members}`,
     needsYou: (count: number) => `Needs you ${count}`,
     waitingCard: 'Waiting on you',

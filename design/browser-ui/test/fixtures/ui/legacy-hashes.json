@@ -1,7 +1,7 @@
 {
   "baseline": "a5c85cb407003632dc9a5b3ac51ca2f6d92be355",
   "sha256": {
-    "generated/static.css": "649643d8222491e7328ec559babd5a3712fdf12532b2563be6a7e3c8556eb047",
+    "generated/static.css": "03383a3643ada76610ec16e1cf569bfa1eb0f053a8049dc508ec87ccb20d7b8c",
     "src/action.css": "78789d77c05217be17305a9c3d3ba1c16b7b062500d51b7039d8f8a38d5f2594",
     "src/action.tsx": "b9406611c1519fa806ac226f5b1a7665e4c2e0a65d25d36de6692947f5342934",
     "src/chips.css": "7c3a1b3e73c7b2df5b3410f4519e40aec5715a5ba94d366e30ee2f37570f67ac",

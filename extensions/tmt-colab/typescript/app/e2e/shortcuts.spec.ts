@@ -693,7 +693,7 @@ test('sidebar shortcut exposes honest counts; its commands live in Manage withou
   });
   const link = railShortcuts(page).filter({ hasText: 'All work' });
   await expect(link.locator('.tmt-ui-shell-count')).toHaveText(['75']);
-  await expect(link).toHaveAccessibleName('All work · 75 total, 1 need you');
+  await expect(link).toHaveAccessibleName('All work · 75 total, 1 needs you');
   await expect(link.locator('.tmt-ui-attention-dot')).toHaveAttribute('aria-hidden', 'true');
   await link.hover();
   await expect(link.locator('..').getByRole('button', { includeHidden: true })).toHaveCount(0);

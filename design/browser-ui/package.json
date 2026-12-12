@@ -44,6 +44,8 @@
     "./rich-input-control": "./src/rich-input-control/index.ts",
     "./blocks": "./src/blocks/index.ts",
     "./blocks.css": "./src/blocks/blocks.css",
+    "./tree": "./src/tree.tsx",
+    "./tree.css": "./src/tree.css",
     "./data-table": "./src/data-table/index.ts",
     "./data-table.css": "./src/data-table/data-table.css",
     "./page-list.css": "./src/data-table/page-list.css",
