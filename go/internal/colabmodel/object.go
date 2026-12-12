@@ -105,6 +105,9 @@ type ObjectEnvelope struct {
 	signature          [64]byte
 }
 
+// Signature returns a copy of the envelope signature for its asset descriptor.
+func (e *ObjectEnvelope) Signature() [64]byte { return e.signature }
+
 type objectWire struct {
 	Header     string `json:"header"`
 	Nonce      string `json:"nonce"`

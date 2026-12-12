@@ -74,6 +74,13 @@ one-overlay view switches; `DocumentFiles` remains the typed add/remove owner.
 lifetime at trusted activation and drops its display after a disclosure change,
 without replaying the read. Owner and reader hosts share that surface.
 
+The staged Go port in `go/internal/adapters/colab/objectchannel` uses
+`extobjects/carrier` for the socket generation and Remote requests. It owns
+peer calls, encrypted transfers, attachment slots, publication order and
+maintenance fences. The serve supplies trusted peer authorization, verified
+page cuts, writes, reference repair and retention state. Colab never opens
+Remote storage. The installed executable still uses the Rust path below.
+
 Runtime `attachments.rs`/`attachments.ts` join exact authenticated references to
 positive-sequence own creation proof and recheck current authority after committed-object
 I/O. The sync peer reuses a bounded set of captures by selector and scope for alternating
