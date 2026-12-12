@@ -208,6 +208,12 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install the pinned metadata toolchain
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
+      - name: Set up Go for the CLI release closure
+        # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Restore dependency cache for locked source acquisition
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:

@@ -1,7 +1,8 @@
 {
   "$comment": [
     "The one component map. typescript/scripts/ci-scope.mjs reads it to decide which CI consumers a changed path selects; release-cut.mjs reads it for released-root membership at the exact main cut.",
-    "components: who owns which paths. `owns` roots minus `excludes` decide ownership, a `selectedBy` glob wins over the root, and `package` is the Cargo package.",
+    "components: who owns which paths. `owns` roots minus `excludes` decide ownership, a `selectedBy` glob wins over the root, and `package` is the Cargo package, or for a component with `go` its release app name.",
+    "go: only the CLI, built as the Go tmt (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat ./cmd/tmt` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), it is a listed build input in `files`, or it is in the Cargo normal/build closure of a `cargoCompanions` package shipped in the same archive. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
     "rules: ordered, the first rule whose `paths` match a changed path decides native verification (Rust, tooling and E2E jobs). No match retains full native verification.",
     "migrations: the source files that list a component's SQLite migrations; outside the alpha channel a release that has more entries in one than the last published release of that component is held for the owner, while an alpha only reports them (typescript/scripts/publication-gates.mjs).",
     "skills: true when the component's native archive carries the agent-skills tree extensions/<name>/skills (cargo-dist include ../../skills); typescript/scripts/component-skills.mjs reads it for the archive policy and verifier, and component-skills.test.ts checks the tree and the include.",
@@ -19,6 +20,12 @@
   "components": {
     "cli": {
       "package": "tmt-cli",
+      "go": {
+        "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+        "files": ["go/go.mod", "go/go.sum", "go/VERSION", "go/scripts/go-native-artifact.sh"],
+        "cargoCompanions": ["tmt-driver-herdr"],
+        "closureOnly": ["go", "rust/crates"]
+      },
       "owns": ["."],
       "excludes": [
         "extensions/tmt-ops",

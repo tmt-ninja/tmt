@@ -158,7 +158,7 @@ jobs:
             go/scripts/go-native-artifact.sh "$TARGET" "${tag#v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
-            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
           else
             dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"

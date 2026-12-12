@@ -162,11 +162,11 @@ jobs:
             # The CLI is the Go build (#6938): the same archive, inventory and notices file
             # under native's names, from the nativecompat tmt and the Rust Herdr companion.
             # cargo-dist cannot build a Go executable, so the target manifest is its plan
-            # with the archive checksum filled in (go-dist-manifest.py).
+            # with the archive checksum filled in (go-dist-manifest.py, tooling like the plan).
             go/scripts/go-native-artifact.sh "$TARGET" "${RELEASE_TAG#v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
-            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/$TARGET-dist-manifest.json"
             cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
           else
@@ -338,8 +338,8 @@ jobs:
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$tag" > "$RUNNER_TEMP/plan.json"
             # cargo-dist's global build merges the manifests of its own builds, which the Go
             # CLI does not have: the manifest and sha256.sum come from the plan and the three
-            # verified Go archives (go-dist-manifest.py), checked against the plan below.
-            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" target/distrib
+            # verified Go archives (go-dist-manifest.py, from tooling), checked against the plan below.
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" target/distrib
             cp target/distrib/dist-manifest.json "$RUNNER_TEMP/dist-manifest.json"
           else
             dist plan --tag "$tag" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
@@ -620,6 +620,12 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install the pinned metadata toolchain
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
+      - name: Set up Go for the CLI release closure
+        # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Restore dependency cache for locked source acquisition
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:

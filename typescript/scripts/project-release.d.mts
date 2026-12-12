@@ -1,4 +1,4 @@
-import type { CargoWorkspace } from './cargo-workspace.mjs';
+import type { ReleaseWorkspace } from './ci-scope.mjs';
 import type { ComponentMap } from './ci-scope.mjs';
 export interface IssueEvidence {
   status: string;
@@ -107,7 +107,7 @@ export function gitEvidence(options?: {
 export function affectedProducts(
   paths: string[],
   map: ComponentMap,
-  workspace?: CargoWorkspace
+  workspace?: ReleaseWorkspace
 ): { products: string[]; unpublished: string[] };
 export function deriveEvidence(
   items: ProjectItem[],
@@ -115,7 +115,7 @@ export function deriveEvidence(
   lookup: (tags: string[]) => (number | null)[],
   git: GitEvidence,
   map: ComponentMap,
-  workspace?: CargoWorkspace
+  workspace?: ReleaseWorkspace
 ): Map<string, IssueEvidence>;
 export function planUpdates(evidence: Map<string, IssueEvidence>, project: Project): Plan;
 export function applyUpdates(api: Api, project: Project, plan: Plan, dryRun: boolean): void;
@@ -127,7 +127,7 @@ export function reconcile(options: {
   reportReadbackMismatch?: (details: string) => void;
   git?: GitEvidence;
   map?: ComponentMap;
-  workspace?: CargoWorkspace;
+  workspace?: ReleaseWorkspace;
 }): Reconciliation;
 export function renderSummary(result: Reconciliation): string;
 export function main(env?: NodeJS.ProcessEnv): void;

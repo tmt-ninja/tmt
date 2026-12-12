@@ -1,4 +1,6 @@
 import type { CargoWorkspace } from './cargo-workspace.mjs';
+/** The Cargo workspace plus, when the map has a Go-built CLI, its Go tmt closure. */
+export type ReleaseWorkspace = CargoWorkspace & { readonly goTmt?: GoTmtSources };
 export interface CiAreas {
   readonly native: boolean;
 }
@@ -7,6 +9,13 @@ export interface ComponentMap {
   readonly components: readonly {
     readonly name: string;
     readonly package?: string;
+    /** The CLI's Go tmt release-closure inputs (#6938). */
+    readonly go?: {
+      readonly platforms: readonly string[];
+      readonly files: readonly string[];
+      readonly cargoCompanions: readonly string[];
+      readonly closureOnly: readonly string[];
+    };
     readonly skills?: boolean;
     readonly release?: boolean;
     readonly releaseStatus?: 'never' | 'parked';
@@ -97,16 +106,16 @@ export function parseComponentMap(text: string, options?: { historical?: boolean
 export function releasedComponentNamesOfPath(
   path: string,
   map: ComponentMap,
-  workspace?: CargoWorkspace
+  workspace?: ReleaseWorkspace
 ): Set<string>;
 export function isReleased(map: ComponentMap, name: string): boolean;
 export function componentMap(): ComponentMap;
 export function ownerOf(path: string, map?: ComponentMap): string;
-/** Released roots and normal/build Cargo closure; fixtures without a Cargo checkout may omit workspace. */
+/** Released roots and build closure (Cargo, or the CLI's Go tmt); fixtures may omit workspace. */
 export function releasedComponentsForPath(
   path: string,
   map?: ComponentMap,
-  workspace?: CargoWorkspace
+  workspace?: ReleaseWorkspace
 ): ComponentMap['components'];
 export function explainCiSelection(
   paths: readonly string[],
@@ -137,8 +146,11 @@ export function readGoTmtSources(
     command: string,
     args: readonly string[],
     options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
-  ) => string
+  ) => string,
+  /** Release platforms (GOOS/GOARCH) read offline and unioned; absent reads the host. */
+  platforms?: readonly string[]
 ): GoTmtSources;
+export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectRendererProof(paths: readonly string[]): boolean;
