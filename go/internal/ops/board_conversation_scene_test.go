@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -555,5 +556,147 @@ func chatWindowCase(t *testing.T, scene string, look Look) *boardApp {
 		items = nil
 	}
 	observePane(t, app, items)
+	return app
+}
+
+var (
+	turnRequests = []string{"req_61111111-1111-4111-8111-111111111111", "req_62222222-2222-4222-8222-222222222222", "req_63333333-3333-4333-8333-333333333333"}
+	turnTexts    = []string{"first question about cpu", "second question about the night", "third question about the gui seat"}
+)
+
+const turnAnswer = "One answer to all three questions."
+
+func drawTall(app *boardApp) { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 60))) }
+
+// sendSpec is one direct send of captures.rs sends_scene.
+type sendSpec struct {
+	text        string
+	atMS        uint64
+	failed      bool
+	passthrough string
+	state       [2]string
+}
+
+func newSendSpec(text string, at uint64, passthrough string) sendSpec {
+	return sendSpec{text: text, atMS: at, passthrough: passthrough, state: [2]string{"delivered", "delivered"}}
+}
+
+func delivered(request string) *accepted {
+	return &accepted{request: request, disposition: dispositionSent, passthrough: true,
+		messageState: &deliveryFeedback{state: feedbackDelivered, text: "delivered"}}
+}
+
+// sendsScene is captures.rs sends_scene: each spec sent and answered, then
+// Core's sends list.
+func sendsScene(t *testing.T, look Look, restored bool, specs []sendSpec, requests []string) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.me = ptr("you")
+	app.view.home.workspace.SquadLooks = nil
+	for index, each := range specs {
+		ticket := beginSend(t, app, each.text, each.atMS)
+		outcome := sendOutcome{accepted: delivered(requests[index])}
+		if each.failed {
+			outcome = sendOutcome{err: newError("SEND_FAILED", "not delivered")}
+		}
+		app.finishedSend(sendCompleted{ticket: &ticket, outcome: outcome, what: "Message", to: "worker"})
+		if each.failed {
+			// The kept draft is cleared, as a person would.
+			app.input.text.Clear()
+		}
+		app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEsc}})
+		app.notice = nil
+	}
+	drawTall(app)
+	owner := app.conversationFinals()
+	if owner == nil {
+		t.Fatal("visible capture owner")
+	}
+	var sent []*Object
+	for index, each := range specs {
+		if each.failed {
+			continue
+		}
+		send, err := Decode([]byte(fmt.Sprintf(`{"requestId":%q,"preparedAtMs":%d,"text":%q,"truncated":false,"mode":"passthrough",
+			"messageState":{"state":%q,"reason":{"text":%q}},"passthrough":%s}`, requests[index], each.atMS, each.text, each.state[0], each.state[1], each.passthrough)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, send.(*Object))
+	}
+	app.applySent(sentKey(*owner), sent, nil)
+	if restored {
+		for _, session := range app.conversation.sessions {
+			session.outgoing, session.stale = nil, true
+			break
+		}
+	}
+	return app
+}
+
+// committedTimeline is captures.rs committed_inputs: the committed timeline
+// of these inputs and, when given, their one final.
+func committedTimeline(t *testing.T, app *boardApp, texts, requests []string, response *[3]string) {
+	read := app.paneOutputPlan()
+	if read == nil {
+		for _, session := range app.conversation.sessions {
+			session.paneFresh = false
+		}
+		read = app.paneOutputPlan()
+	}
+	if read == nil {
+		t.Fatal("the pane output read is due")
+	}
+	viewer := *app.view.meID
+	var entries, responses []any
+	for index, text := range texts {
+		entries = append(entries, Obj("entryId", requests[index], "inputBatchId", "explicit-batch", "kind", "input", "requestId", requests[index],
+			"sender", Obj("identityId", viewer, "name", "you"), "delivery", "delivered", "availability", "retained", "text", text, "truncated", false, "originalBytes", Num(len(text))))
+	}
+	if response != nil {
+		entries = append(entries, Obj("entryId", "explicit-final", "inputBatchId", "explicit-batch", "kind", "final", "responseId", response[0], "availability", "retained",
+			"acknowledgements", []any{}, "acknowledgementsTruncated", false))
+		ended, _ := strconv.ParseUint(response[2], 10, 64)
+		responses = append(responses, timelineResponse(response[0], response[1], ended))
+	}
+	value := Obj("identityId", read.key.agent, "entries", entries, "responses", responses, "coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+	timeline := parseTimeline(read.key.agent, value)
+	if timeline == nil {
+		t.Fatal("the committed timeline parses")
+	}
+	app.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: &recentPage{timeline: timeline}})
+}
+
+// oneTurnCase is captures.rs one_turn_scene.
+func oneTurnCase(t *testing.T, scene string, look Look) *boardApp {
+	now := oracleNow
+	request := func(index int) string { return fmt.Sprintf("req_7%07d-1111-4111-8111-111111111111", index) }
+	blockRequests := []string{request(0), request(1), request(2)}
+	const working = `{"state":"bound"}`
+	var app *boardApp
+	switch scene {
+	case "chat-block-working":
+		first := newSendSpec("first message", now-30_000, working)
+		first.state = [2]string{"working", "working…"}
+		app = sendsScene(t, look, false, []sendSpec{first, newSendSpec("second message", now-20_000, `{"state":"pending"}`),
+			newSendSpec("third message", now-10_000, `{"state":"pending"}`)}, blockRequests)
+	case "chat-block-paragraphs":
+		app = sendsScene(t, look, false, []sendSpec{
+			newSendSpec("short opener", now-120_000, fmt.Sprintf(`{"state":"answered","boundAtMs":%d,"settledAtMs":%d,"answer":{"text":%q,"truncated":false,"provider":"claude","endedMs":%d}}`,
+				now-119_000, now-1_000, turnAnswer, now-1_000)),
+			newSendSpec("paragraph one of the long message\n\nparagraph two of the long message\n\nparagraph three of the long message", now-90_000, `{"state":"no_answer"}`),
+			newSendSpec("short closer", now-70_000, `{"state":"no_answer"}`)}, blockRequests)
+	case "chat-block-failed":
+		failed := newSendSpec("broken message", now-20_000, "null")
+		failed.failed = true
+		app = sendsScene(t, look, false, []sendSpec{newSendSpec("first message", now-30_000, working), failed,
+			newSendSpec("third message", now-10_000, `{"state":"pending"}`)}, blockRequests)
+	default:
+		answered := fmt.Sprintf(`{"state":"answered","boundAtMs":%d,"settledAtMs":%d,"answer":{"responseId":"rsp_explicit","text":%q,"truncated":false,"provider":"claude","endedMs":%d}}`,
+			now-119_000, now-1_000, turnAnswer, now-1_000)
+		app = sendsScene(t, look, scene == "chat-one-turn-restored", []sendSpec{newSendSpec(turnTexts[0], now-120_000, answered),
+			newSendSpec(turnTexts[1], now-90_000, `{"state":"no_answer"}`), newSendSpec(turnTexts[2], now-70_000, `{"state":"no_answer"}`)}, turnRequests)
+		committedTimeline(t, app, turnTexts, turnRequests, &[3]string{"rsp_explicit", turnAnswer, fmt.Sprint(now - 1_000)})
+	}
+	drawTall(app)
 	return app
 }
