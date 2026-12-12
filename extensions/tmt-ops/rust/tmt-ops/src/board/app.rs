@@ -4796,7 +4796,9 @@ impl App {
 
     fn flow_tab(&mut self, tab: usize) -> Effect {
         self.invalidate_frame_geometry();
+        let burn = std::mem::take(&mut self.flow.burn);
         self.flow = Default::default();
+        self.flow.burn = burn;
         match tab {
             0 => self.workspace_action(crate::action::OpsUiAction::Agents),
             1 => self.workspace_action(crate::action::OpsUiAction::Activity),
@@ -4819,6 +4821,12 @@ impl App {
         }
         if self.flow.open {
             return match key.code {
+                KeyCode::Char('4')
+                    if key.modifiers.is_empty() && !self.flow.burn.area.get().is_empty() =>
+                {
+                    self.flow.burn.toggle();
+                    Effect::None
+                }
                 KeyCode::Char('1') => self.flow_tab(0),
                 KeyCode::Char('2') => self.flow_tab(1),
                 KeyCode::Char('h' | 'H') => {
@@ -4885,6 +4893,17 @@ impl App {
                 | super::shell::OpsInputOwner::Search
                 | super::shell::OpsInputOwner::Completion
         );
+        if key.code == KeyCode::Char('4')
+            && key.modifiers.is_empty()
+            && !typing
+            && !self.modal_open()
+            && !self.help
+            && !self.bindings().contains_key("4")
+            && !self.flow.burn.area.get().is_empty()
+        {
+            self.flow.burn.toggle();
+            return Effect::None;
+        }
         if key.code == KeyCode::Char('3')
             && key.modifiers.is_empty()
             && !typing
@@ -5145,6 +5164,8 @@ impl App {
     }
 
     fn invalidate_geometry(&self) {
+        self.flow.burn.area.set(Default::default());
+        self.flow.heat.invalidate();
         self.standalone.invalidate();
         self.provider_answer.invalidate();
         self.orchestration.invalidate();
@@ -5291,6 +5312,9 @@ impl App {
     /// A left click focuses the pane under it and selects the row under it, then runs its `click` binding;
     /// a second click on the same row soon after runs `double-click`.
     pub(super) fn move_pointer(&mut self, event: MouseEvent) -> bool {
+        if self.flow.open {
+            return self.flow.heat.hover(event);
+        }
         let next = if self.loading()
             || self.overlay().is_some()
             || self.menu.is_some()
@@ -5465,6 +5489,9 @@ impl App {
 
     pub fn mouse(&mut self, event: MouseEvent, now: Instant) -> Effect {
         if self.flow.open {
+            if self.flow.burn.mouse(event) || self.flow.heat.click(event) {
+                return Effect::None;
+            }
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 let tab = self
                     .tab_hits
@@ -5538,6 +5565,9 @@ impl App {
         }
         if let Some(effect) = self.provider_answer_mouse(event) {
             return effect;
+        }
+        if !self.help && !self.is_searching() && !self.modal_open() && self.flow.burn.mouse(event) {
+            return Effect::None;
         }
         // Jump to latest (#5920) sits over the reader's body, so it takes a press anywhere in its
         // box before any handler of what lies beneath it (#6051).

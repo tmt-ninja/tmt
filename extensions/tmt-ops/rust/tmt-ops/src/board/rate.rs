@@ -808,6 +808,50 @@ impl Rate {
         self.members.get(id)?.reading(now, window)
     }
 
+    /// Attribute the same minute as Member::reading. A coarse source can
+    /// contribute to the total but must not invent a five-second spike.
+    pub(in crate::board) fn minute_parts(
+        &self,
+        id: &str,
+        now: u64,
+        several: &std::collections::BTreeSet<String>,
+        mut emit: impl FnMut(&str, Option<usize>, u128),
+    ) -> [bool; 12] {
+        let mut known = [false; 12];
+        let Some(m) = self.members.get(id).filter(|m| !m.buckets.is_empty()) else {
+            return known;
+        };
+        let end = now / SLOT_MS;
+        for (i, covered) in known.iter_mut().enumerate() {
+            let Some(slot) = end.checked_sub(11 - i as u64) else {
+                continue;
+            };
+            let b = &m.buckets[(slot % m.buckets.len() as u64) as usize];
+            if b.slot != Some(slot)
+                || b.source_from
+                    .is_some_and(|from| from < now.saturating_sub(60_000))
+            {
+                continue;
+            }
+            let exact = matches!(b.origin, BucketOrigin::Receipt)
+                || b.source_from.is_some_and(|from| from >= slot * SLOT_MS);
+            *covered = exact && b.evidence && !b.gap;
+            let mut remainder = b.tokens;
+            for (driver, n) in Member::provider_tokens(b, &m.provider_splits) {
+                if n > 0
+                    && let Some(name) = m.name_of(driver, several)
+                {
+                    emit(&name, exact.then_some(i), n);
+                    remainder -= n;
+                }
+            }
+            if remainder > 0 {
+                emit("", exact.then_some(i), remainder);
+            }
+        }
+        known
+    }
+
     pub fn model(&self, id: &str) -> Option<&str> {
         self.members.get(id)?.model.as_deref()
     }

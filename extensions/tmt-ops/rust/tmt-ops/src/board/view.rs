@@ -100,6 +100,9 @@ pub fn render(frame: &mut Frame, app: &App) {
         super::home::limits_of(app, frame.area().width, app.look())
     };
     app.flow.meters.borrow_mut().clear();
+    app.flow.burn.area.set(Rect::default());
+    app.flow.chart.borrow_mut().clear();
+    app.flow.counters.borrow_mut().clear();
     render_frame(frame, app, home_usage, home_limits);
     // In a member's frame its program has the caret; a hidden one is moved after the draw by
     // the board loop.

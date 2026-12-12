@@ -1,6 +1,46 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn minute_burn_keeps_mixed_and_unknown_receipts_with_the_original_provider() {
+    let mut rate = Rate::default();
+    let mut m = Member {
+        began: Some(0),
+        reporter: true,
+        ..Default::default()
+    };
+    for (driver, n) in [("claude", 43), ("codex", 57), ("", 3)] {
+        let source = m.driver(driver);
+        m.interval(None, 60_000, true, false, (n, source), rate.slots);
+    }
+    rate.members.insert("a".into(), m);
+    let mut parts = BTreeMap::new();
+    let coverage = rate.minute_parts("a", 60_000, &Default::default(), |name, index, n| {
+        assert_eq!(index, Some(11));
+        parts.insert(name.to_owned(), n);
+    });
+    assert!(coverage[11]);
+    assert_eq!(
+        parts,
+        BTreeMap::from([("claude".into(), 43), ("codex".into(), 57), ("".into(), 3)])
+    );
+    assert_eq!(
+        parts.values().sum::<u128>(),
+        rate.observation("a", 60_000, TokenWindow::MINUTE)
+            .unwrap()
+            .0
+            .tokens
+    );
+    assert!(
+        !rate
+            .minute_parts("a", 120_000, &Default::default(), |_, _, _| panic!(
+                "expired"
+            ))
+            .into_iter()
+            .any(|v| v)
+    );
+}
+
 pub(crate) fn input(tokens: u64) -> Input {
     let resume = json!({"driver":"claude", "session":"redacted-session", "consumption": {
         "inputTokens":tokens, "outputTokens":tokens / 2, "cachedInputTokens":tokens / 4,

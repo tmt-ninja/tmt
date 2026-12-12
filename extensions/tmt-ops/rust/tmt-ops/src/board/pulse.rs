@@ -57,7 +57,7 @@ const HARNESSES: [(&str, &str, Role); 5] = [
     ("pi", "Pi", Role::Link),
 ];
 
-fn color(driver: &str) -> Role {
+pub(super) fn color(driver: &str) -> Role {
     HARNESSES
         .iter()
         .find(|entry| entry.0 == driver)
@@ -81,6 +81,13 @@ pub(super) fn harness_label(app: &App, id: &str) -> &'static str {
         })
 }
 
+pub(super) fn provider_label(id: &str) -> &str {
+    HARNESSES
+        .iter()
+        .find(|h| h.0 == id)
+        .map_or(if id.is_empty() { "Unknown" } else { id }, |h| h.1)
+}
+
 fn driver<'a>(app: &'a App, id: &str) -> &'a str {
     let Some(agent) = app.references.agents.get(id) else {
         return "";
@@ -97,7 +104,7 @@ pub(super) fn legend(app: &App, buf: &mut Buffer, x: u16, y: u16) {
     let mut col = x;
     for (_, label, role) in HARNESSES.into_iter().chain([("", "Other", Role::Text)]) {
         buf.set_string(col, y, format!("◆ {label}"), app.look().role(role));
-        col += label.len() as u16 + 5;
+        col += label.len() as u16 + 4;
     }
 }
 
@@ -125,11 +132,26 @@ pub(super) fn member_bar(app: &App, buf: &mut Buffer, rect: Rect, id: &str, sele
     }
 }
 fn filled(s: &str) -> bool {
-    matches!(s, "▰" | "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█" | "▀")
+    matches!(
+        s,
+        "░" | "▒" | "▓" | "▰" | "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█" | "▀"
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ChartBar {
+    pub area: Rect,
+    pub saved: bool,
+    pub from: u64,
+    pub to: u64,
+    pub value: u64,
+    pub selected: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Animator {
+    counters: Vec<super::flow::counter::Counter>,
+    bars: Vec<(ChartBar, Instant)>,
     base: Option<Buffer>,
     tab: OpsTab,
     flow: bool,
@@ -147,7 +169,8 @@ pub(super) struct Animator {
 
 impl Animator {
     pub(super) fn running(&self) -> bool {
-        self.burst.is_some()
+        self.counters.iter().any(|c| c.running())
+            || self.burst.is_some()
             || !self.flashes.is_empty()
             || !self.flights.is_empty()
             || !self.currents.is_empty()
@@ -200,6 +223,8 @@ impl Animator {
         self.meters.clear();
         self.matrix.clear();
         if !live {
+            self.counters.clear();
+            self.bars.clear();
             self.base = None;
             self.flashes.clear();
             self.burst = None;
@@ -231,6 +256,36 @@ impl Animator {
                 .map_or(area.right(), |(list, _)| list.right())
         };
         self.meters.clone_from(&app.flow.meters.borrow());
+        let same_view =
+            self.base.as_ref().is_some_and(|b| b.area == buf.area) && self.tab == app.shell.tab;
+        let old = std::mem::take(&mut self.counters);
+        for (i, &n) in app.flow.counters.borrow().iter().enumerate() {
+            self.counters.push(super::flow::counter::Counter::sample(
+                if same_view { old.get(i) } else { None },
+                n,
+                now,
+            ));
+        }
+        let previous = std::mem::take(&mut self.bars);
+        for (i, &bar) in app.flow.chart.borrow().iter().enumerate() {
+            // A rolling window can move both endpoints every tick. Only
+            // re-light real changes, a new selection, or a change of range.
+            let start = previous
+                .get(i)
+                .filter(|(old, _)| {
+                    same_view
+                        && old.saved == bar.saved
+                        && old.value == bar.value
+                        && (!bar.selected || old.selected)
+                        && old.from < bar.to
+                        && bar.from < old.to
+                })
+                .map_or(now, |(_, at)| *at);
+            self.bars.push((bar, start));
+            if bar.value > 0 && now.duration_since(start) < AFTERGLOW {
+                self.meters.push((bar.area, start));
+            }
+        }
         if !self.flow && app.shell.tab == OpsTab::Activity {
             self.collect_matrix(app, buf);
         }
@@ -351,8 +406,13 @@ impl Animator {
                     .skip(w * 3)
                     .filter(|(i, (a, b))| {
                         i % w < usize::from(right)
-                            && (!self.flow || (3..7).contains(&(i / w)))
                             && a.symbol() != b.symbol()
+                            && !self.counters.iter().any(|c| {
+                                c.number
+                                    .area
+                                    .contains(((i % w) as u16, (i / w) as u16).into())
+                            })
+                            && (!self.flow || (3..7).contains(&(i / w)))
                             && b.symbol().chars().any(|c| {
                                 c.is_ascii_digit()
                                     || matches!(c, '▁'..='█' | '▀' | '▰' | '▱' | '▲' | '✓')
@@ -389,6 +449,9 @@ impl Animator {
 
     fn paint(&mut self, buf: &mut Buffer, now: Instant) {
         let bright = self.look.role(Role::Text).add_modifier(Modifier::BOLD);
+        for c in &mut self.counters {
+            c.paint(buf, now);
+        }
         let elapsed = now
             .duration_since(*self.epoch.get_or_insert(now))
             .as_millis() as u64;
@@ -631,7 +694,7 @@ mod tests {
                     .collect::<String>();
                 assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 88);
                 if enabled() && w >= 88 {
-                    assert!(headline.contains("BURN / 60s"));
+                    assert!(headline.contains("Providers") && headline.contains("Agents"));
                     let rail = buf
                         .content
                         .chunks(w as usize)

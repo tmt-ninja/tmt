@@ -8,7 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tmt_cli_style::Role;
+mod burn;
+pub(super) mod counter;
+mod heat;
 mod usage;
+use burn::Burn;
 
 const LIVE: Duration = Duration::from_secs(120);
 const INTRO: Duration = Duration::from_secs(30);
@@ -66,6 +70,10 @@ impl Window {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub burn: Burn,
+    pub heat: heat::Heat,
+    pub chart: RefCell<Vec<super::pulse::ChartBar>>,
+    pub counters: RefCell<Vec<counter::Number>>,
     usage: RefCell<usage::Usage>,
     pub open: bool,
     traffic: Option<Traffic>,
@@ -176,6 +184,7 @@ fn compact(v: u128) -> String {
 
 pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let state = &app.flow;
+    state.heat.invalidate();
     let mut flights = state.flights.borrow_mut();
     flights.clear();
     let mut currents = state.currents.borrow_mut();
@@ -222,8 +231,13 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         } else {
             format!("OBS +{}  /  24 × 5s", compact(state.observed.total))
         };
-        buf.set_stringn(at, y + 4, label, 23, ink(Role::Muted));
-        buf.set_string(at + 24, y + 4, state.observed.spark(now), ink(Role::Link));
+        buf.set_stringn(at, y + top + 1, label, 23, ink(Role::Muted));
+        buf.set_string(
+            at + 24,
+            y + top + 1,
+            state.observed.spark(now),
+            ink(Role::Link),
+        );
     }
     let y = y + top;
     let area = Rect::new(x, y, w, area.height - top);
@@ -361,7 +375,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         (w / 4).min(23)
     };
     let bottom = if area.height >= 16 && w >= 56 {
-        (area.height / 5).clamp(3, 7)
+        (area.height / 5).clamp(if w >= 88 { 5 } else { 3 }, 7)
     } else {
         area.height - 2
     };
@@ -579,6 +593,17 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         }
     }
     let compact_layout = table <= y + 3;
+    if !compact_layout && w >= 88 && bottom >= 5 && !edges.is_empty() {
+        state.heat.paint(
+            buf,
+            app,
+            Rect::new(x, table, w, bottom),
+            data,
+            &edges,
+            &name,
+        );
+        return;
+    }
     if compact_layout {
         edges = eligible;
     }
@@ -800,6 +825,49 @@ mod tests {
         assert!(!app.flow.open);
         assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
     }
+    #[test]
+    fn heat_map_pins_the_route_by_identity_and_pages_without_moving_the_graph() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut app = crate::board::app::workspace::tests::board();
+        app.flow.open = true;
+        app.flow.apply(Ok(traffic(100, 31)), Instant::now());
+        let draw = |app: &App| {
+            let mut t = Terminal::new(TestBackend::new(88, 30)).unwrap();
+            t.draw(|f| paint(f, app, f.area(), Rect::default()))
+                .unwrap();
+            t.backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        let event = |column, row, kind| MouseEvent {
+            column,
+            row,
+            kind,
+            modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
+        };
+        assert!(draw(&app).contains("#core → #infra"));
+        assert!(app.move_pointer(event(30, 27, MouseEventKind::Moved)));
+        assert!(draw(&app).contains("#gui → #core"));
+        app.mouse(
+            event(30, 27, MouseEventKind::Down(MouseButton::Left)),
+            Instant::now(),
+        );
+        assert!(!app.move_pointer(event(17, 26, MouseEventKind::Moved)));
+        assert!(draw(&app).contains("◆ #gui → #core"));
+        app.mouse(event(30, 27, MouseEventKind::ScrollDown), Instant::now());
+        let next = draw(&app);
+        assert!(next.contains("2/2") && next.contains("◆ #gui → #core"));
+        assert_eq!(app.flow.page.get(), 0);
+        app.mouse(
+            event(30, 27, MouseEventKind::Down(MouseButton::Right)),
+            Instant::now(),
+        );
+        assert!(draw(&app).contains("#gui → #ops"));
+    }
+
     #[test]
     fn full_width_routes_and_clipped_terminals() {
         let mut app = crate::board::app::workspace::tests::board();

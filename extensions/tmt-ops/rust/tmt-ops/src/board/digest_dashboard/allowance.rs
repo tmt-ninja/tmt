@@ -76,7 +76,7 @@ fn seat_spent(seat: &Seat, now: u64) -> Option<Spent> {
     })
 }
 
-fn rows(app: &App, now: u64) -> Vec<Row> {
+pub(in crate::board) fn rows(app: &App, now: u64) -> Vec<Row> {
     let spent = spent(app, now);
     app.limits.as_deref().map_or_else(Vec::new, |standings| {
         // Tokens are counted per driver, never per account: with several accounts of one driver
@@ -290,7 +290,7 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
     parts
 }
 
-fn clock(at_ms: u64, zone: &jiff::tz::TimeZone) -> String {
+pub(in crate::board) fn clock(at_ms: u64, zone: &jiff::tz::TimeZone) -> String {
     i64::try_from(at_ms)
         .ok()
         .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())

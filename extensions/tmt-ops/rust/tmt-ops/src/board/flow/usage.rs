@@ -96,6 +96,22 @@ impl Columns {
 }
 
 #[derive(Default)]
+struct Group {
+    label: Option<String>,
+    short: Option<f64>,
+    left: Option<f64>,
+    forecast: String,
+    outlook: Option<Role>,
+    reset: String,
+    id: String,
+    tokens: u128,
+    members: usize,
+    last_member: usize,
+    trend: Trend,
+    changed: Option<Instant>,
+}
+
+#[derive(Default)]
 pub(super) struct Usage {
     sampled: Option<Instant>,
     rows: BTreeMap<String, Reading>,
@@ -104,19 +120,12 @@ pub(super) struct Usage {
     partial: bool,
     leaders: Vec<String>,
     trends: BTreeMap<String, Trend>,
-    slots: usize,
+    groups: Vec<Group>,
 }
 
 impl Usage {
     pub fn refresh(&mut self, app: &App, now: Instant) {
-        let width = usize::from(app.screen.width);
-        let slots = if width.saturating_sub(3 * instrument_width(width)) >= DOUBLE {
-            6
-        } else {
-            3
-        };
-        if self.slots == slots
-            && !app.pulse_sample
+        if !app.pulse_sample
             && self
                 .sampled
                 .is_some_and(|at| now.duration_since(at) < Duration::from_secs(5))
@@ -127,27 +136,105 @@ impl Usage {
             return;
         };
         let roster = &snapshot.roster;
-        let rows = roster
-            .members
-            .keys()
-            .filter_map(|id| {
-                let (_, reading) =
-                    app.member_usage_observation(id, crate::config::TokenWindow::MINUTE, now)?;
-                Some((id.clone(), reading))
+        let mut grouped = BTreeMap::<String, Group>::new();
+        let mut coverage = [false; 12];
+        let several = app
+            .limits
+            .iter()
+            .flatten()
+            .filter(|s| s.provider.names_account())
+            .map(|s| s.provider.id().to_owned())
+            .collect();
+        self.trends.clear();
+        let mut rows = BTreeMap::new();
+        for (index, id) in roster.members.keys().enumerate() {
+            let Some((meter, reading)) =
+                app.member_usage_observation(id, crate::config::TokenWindow::MINUTE, now)
+            else {
+                continue;
+            };
+            let mut trend = Trend::default();
+            let known = meter.history().minute_parts(
+                id,
+                meter.milliseconds(now),
+                &several,
+                |driver, slot, n| {
+                    let g = grouped.entry(driver.to_owned()).or_default();
+                    if g.last_member != index + 1 {
+                        g.last_member = index + 1;
+                        g.members += 1;
+                    }
+                    g.tokens += n;
+                    if let Some(i) = slot {
+                        for series in [&mut trend, &mut g.trend] {
+                            let v = series.0[i].get_or_insert(0);
+                            *v = v.saturating_add(n.try_into().unwrap_or(u64::MAX));
+                        }
+                    }
+                },
+            );
+            for (i, covered) in known.into_iter().enumerate() {
+                coverage[i] |= covered;
+                if covered {
+                    trend.0[i].get_or_insert(0);
+                }
+            }
+            self.trends.insert(id.clone(), trend);
+            rows.insert(id.clone(), reading);
+        }
+        // Quota is a provider account reading, never extrapolated from a
+        // token count. Do not add percentages from different accounts.
+        use crate::board::{
+            digest_dashboard::{provider_clock, provider_rows},
+            limits::Outcome,
+        };
+        let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
+        let ms = crate::status::now_ms();
+        for entry in app.limits.iter().flatten() {
+            use crate::board::limits::QuotaWindow;
+            let g = grouped.entry(entry.provider.board_name()).or_default();
+            g.label = Some(entry.provider.label());
+            g.short = entry.window(QuotaWindow::Short, ms).map(|v| v.left);
+            g.left = entry.window(QuotaWindow::Weekly, ms).map(|v| v.left);
+        }
+        for row in provider_rows(app, ms) {
+            let g = grouped.entry(row.provider.board_name()).or_default();
+            let Some(weekly) = row.weekly else { continue };
+            if g.left.is_none() {
+                continue;
+            }
+            g.reset = provider_clock(weekly.resets_at_ms, &zone);
+            let (label, role) = match weekly.worst() {
+                Outcome::RunsOut(at) => {
+                    (format!("Out {}", provider_clock(at, &zone)), Role::Blocked)
+                }
+                Outcome::Lasts(_) => ("Past reset".into(), Role::Working),
+                Outcome::Unknown => ("—".into(), Role::Muted),
+            };
+            g.forecast = label;
+            g.outlook = Some(role);
+        }
+        let previous = std::mem::take(&mut self.groups);
+        self.groups = grouped
+            .into_iter()
+            .map(|(id, mut g)| {
+                for (i, covered) in coverage.into_iter().enumerate() {
+                    if covered {
+                        g.trend.0[i].get_or_insert(0);
+                    }
+                }
+                let old = previous.iter().find(|v| v.id == id);
+                g.changed = if self.sampled.is_some() && g.tokens > old.map_or(0, |v| v.tokens) {
+                    Some(now)
+                } else {
+                    old.and_then(|v| v.changed)
+                };
+                g.id = id;
+                g
             })
             .collect();
+        self.groups.sort_by_key(|g| std::cmp::Reverse(g.tokens));
         self.update(rows, roster.members.len(), now);
-        self.slots = slots;
-        self.trends.clear();
-        let window = crate::config::TokenWindow::MINUTE;
-        for id in self.leaders.iter().take(slots) {
-            if let Some((meter, _)) = app.member_usage_observation(id, window, now) {
-                let values = meter
-                    .member_trend_window::<12>(id, now, window)
-                    .map(|v| v.map(|n| n as u64));
-                self.trends.insert(id.clone(), Trend(values));
-            }
-        }
     }
 
     fn update(&mut self, rows: BTreeMap<String, Reading>, expected: usize, now: Instant) {
@@ -209,18 +296,11 @@ impl Usage {
             return 1;
         }
         let (third, metric) = if app.flow.open {
-            (
-                "MESSAGES  /  1h",
-                messages.map_or_else(|| "-".into(), compact),
-            )
+            ("MESSAGES  /  1h", messages)
         } else if app.shell.tab == crate::board::shell::OpsTab::Activity {
             (
                 "PEAK TOK  /  60s",
-                if self.rows.is_empty() {
-                    "-".into()
-                } else {
-                    compact(self.peak)
-                },
+                (!self.rows.is_empty()).then_some(self.peak),
             )
         } else {
             (
@@ -229,15 +309,23 @@ impl Usage {
                     .filter(|s| {
                         s.shell_counts.complete && s.roster.complete() && app.error.is_none()
                     })
-                    .map_or_else(|| "-".into(), |s| s.shell_counts.online.to_string()),
+                    .map(|s| s.shell_counts.online as u128),
             )
         };
         let column = instrument_width(w);
         // Reclaim spare space in the agent counter for a five-glyph total.
-        let total_width = (2 * column - 14).min(20).max(column);
+        let total_width = (2 * column - 15).min(20).max(column);
         for (i, (title, value, role)) in [
-            (format!("{mark}TOK  /  60s"), total, Role::Link),
-            ("AGENTS  /  60s".into(), active, Role::Text),
+            (
+                format!("{mark}TOK  /  60s"),
+                (!self.rows.is_empty()).then_some(self.total),
+                Role::Link,
+            ),
+            (
+                "AGENTS  /  60s".into(),
+                (!self.rows.is_empty()).then_some(self.leaders.len() as u128),
+                Role::Text,
+            ),
             (third.into(), metric, Role::Review),
         ]
         .into_iter()
@@ -246,63 +334,50 @@ impl Usage {
             let at = x + [0, total_width, 2 * column][i] as u16;
             let column = [total_width, 2 * column - total_width, column][i];
             buf.set_stringn(at, y, title, column, ink(Role::Muted));
-            let style = ink(role).add_modifier(Modifier::BOLD);
-            if value.len() * 4 > column {
-                buf.set_stringn(at, y + 2, value, column - 1, style);
-            } else {
-                let scale = if column >= 30 && value.len() * 7 <= column {
-                    2
-                } else {
-                    1
-                };
-                for (j, c) in value.chars().enumerate() {
-                    let bits = glyph(c);
-                    for row in 0..3 {
-                        for col in 0..3 {
-                            let pixel = |k: usize| bits[k] >> (2 - col) & 1;
-                            let ch = [' ', '▀', '▄', '█']
-                                [(pixel(row * 2) + 2 * pixel(row * 2 + 1)) as usize];
-                            if ch != ' ' {
-                                for dx in 0..scale {
-                                    buf[(
-                                        at + (j * (3 * scale + 1) + col * scale + dx) as u16,
-                                        y + 1 + row as u16,
-                                    )]
-                                        .set_char(ch)
-                                        .set_style(style);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let number = super::counter::Number {
+                area: Rect::new(at, y + 1, column as u16, 3),
+                value,
+                style: ink(role).add_modifier(Modifier::BOLD),
+                compact: i == 0
+                    || (i == 2
+                        && (app.flow.open
+                            || app.shell.tab == crate::board::shell::OpsTab::Activity)),
+            };
+            number.draw(buf, value);
+            app.flow.counters.borrow_mut().push(number);
         }
         crate::board::pulse::legend(app, buf, x, y + 4);
-        if let Some(t) = self
-            .leaders
-            .iter()
-            .filter_map(|id| app.agents_live.last_burn(id))
-            .max()
-            && t.elapsed() < Duration::from_secs(6)
-        {
-            app.flow
-                .meters
-                .borrow_mut()
-                .push((Rect::new(x, y + 1, total_width as u16, 3), t));
-        }
         let at = x + (3 * column) as u16;
         let width = w - 3 * column;
-        self.ranking(buf, app, Rect::new(at, y, width as u16, 4));
+        self.table(buf, app, Rect::new(at, y, width as u16, 4), true);
         5
     }
 
     pub fn ranking(&self, buf: &mut Buffer, app: &App, area: Rect) {
+        self.table(buf, app, area, false);
+    }
+    fn table(&self, buf: &mut Buffer, app: &App, area: Rect, dashboard: bool) {
         if area.width < 24 || area.height < 3 {
             return;
         }
-        if area.height == 4 && usize::from(area.width) >= DOUBLE && self.leaders.len() > 3 {
+        let grouped = dashboard && !app.flow.burn.agents;
+        let len = if grouped {
+            self.groups.len()
+        } else {
+            self.leaders.len()
+        };
+        let double = area.height == 4 && usize::from(area.width) >= DOUBLE && len > 3;
+        let controls = Rect { height: 5, ..area };
+        let first = if dashboard {
+            app.flow
+                .burn
+                .start(controls, len, if double { 6 } else { 3 })
+        } else {
+            0
+        };
+        if double {
             let width = (area.width - 3) / 2;
-            self.panel(buf, app, Rect { width, ..area }, 0);
+            self.panel(buf, app, Rect { width, ..area }, first, grouped, dashboard);
             for y in area.y..area.bottom() {
                 buf.set_string(area.x + width + 1, y, "│", app.look().role(Role::Dim));
             }
@@ -310,17 +385,181 @@ impl Usage {
                 buf,
                 app,
                 Rect::new(area.x + width + 3, area.y, area.width - width - 3, 4),
-                3,
+                first + 3,
+                grouped,
+                false,
             );
         } else {
-            self.panel(buf, app, area, 0);
+            self.panel(buf, app, area, first, grouped, dashboard);
+        }
+        if dashboard {
+            app.flow.burn.paint(
+                buf,
+                app,
+                controls,
+                &format!(
+                    "{}/{}",
+                    self.rows.len(),
+                    app.workspace_snapshot()
+                        .map_or(0, |s| s.roster.members.len())
+                ),
+            );
         }
     }
 
-    fn panel(&self, buf: &mut Buffer, app: &App, area: Rect, first: usize) {
+    fn providers(&self, buf: &mut Buffer, app: &App, area: Rect, first: usize, tabs: bool) {
+        use crate::board::pulse;
+        let ink = |role| app.look().role(role);
+        let dim = ink(Role::Muted);
+        let w = area.width;
+        let x = area.x;
+        let y = area.y;
+        // Even the narrow view gives priority to the estimate and balance.
+        let reset = if w >= 105 { 11 } else { 0 };
+        let trend = if w >= 74 { 14 } else { 0 };
+        let share = if w >= 87 { 9 } else { 0 };
+        let short = if w >= 48 { 6 } else { 0 };
+        let forecast = area.right() - 13 - reset;
+        let balance = forecast - 7;
+        let gauge = if w >= 60 { (w / 8).min(16) } else { 0 };
+        let quota = balance - gauge;
+        let spark = quota - short - trend;
+        let tok = spark - share - 9;
+        let name_width = if w >= 48 { 13 } else { 8 };
+        let bar = tok - x - name_width;
+        if !tabs {
+            buf.set_string(x, y, "NEXT / 60s", dim);
+        }
+        if tok + 9 >= x + 23 {
+            buf.set_string(tok + 6, y, "TOK", dim);
+        }
+        if share > 0 {
+            buf.set_string(tok + 9, y, "   TEAM %", dim);
+        }
+        if trend > 0 {
+            buf.set_string(spark, y, "  12×5s", dim);
+        }
+        if short > 0 {
+            buf.set_string(quota - short, y, "  5h", dim);
+        }
+        if gauge >= 7 {
+            buf.set_string(quota + 1, y, "LEFT", dim);
+        }
+        buf.set_string(balance + 2, y, "7d", dim);
+        buf.set_string(forecast, y, "FORECAST", dim);
+        if reset > 0 {
+            buf.set_string(forecast + 13, y, "  RESET", dim);
+        }
+        for (i, g) in self.groups.iter().skip(first).take(3).enumerate() {
+            let row = y + 1 + i as u16;
+            let driver = g.id.split('.').next().unwrap_or_default();
+            let hue = ink(pulse::color(driver));
+            let name = g
+                .label
+                .as_deref()
+                .unwrap_or_else(|| pulse::provider_label(driver));
+            let title = if name_width >= 13 && g.members > 0 {
+                format!("{} ×{}", name, g.members)
+            } else {
+                name.into()
+            };
+            buf.set_string(x, row, fit(&title, name_width as usize - 1), hue);
+            let ratio = |n: u128| {
+                n.saturating_mul(bar as u128)
+                    .div_ceil(self.groups[0].tokens.max(1)) as u16
+            };
+            let n = ratio(g.tokens);
+            let start = x + name_width;
+            buf.set_string(start, row, "▰".repeat(n as usize), hue);
+            buf.set_string(
+                start + n,
+                row,
+                "╌".repeat((bar - n) as usize),
+                ink(Role::Dim),
+            );
+            if n > 0
+                && let Some(t) = g.changed
+                && t.elapsed() < Duration::from_secs(6)
+            {
+                app.flow
+                    .meters
+                    .borrow_mut()
+                    .push((Rect::new(start, row, n, 1), t));
+            }
+            let amount = if self.rows.is_empty() || g.tokens == 0 && self.partial {
+                "—".to_owned()
+            } else {
+                format!(
+                    "{}{}",
+                    if self.partial { "~" } else { "" },
+                    compact(g.tokens)
+                )
+            };
+            buf.set_stringn(tok, row, format!("{amount:>9}"), 9, hue);
+            if share > 0 && self.total > 0 {
+                buf.set_string(
+                    tok + 9,
+                    row,
+                    format!("{:>8.1}%", 100. * g.tokens as f64 / self.total as f64),
+                    hue,
+                );
+            }
+            if trend > 0 {
+                buf.set_string(spark + 1, row, g.trend.spark(12), hue);
+            }
+            let role = ink(g.outlook.unwrap_or(Role::Muted));
+            if short > 0 {
+                let label = g
+                    .short
+                    .map_or_else(|| "   —".into(), |v| format!("{v:>4.0}%"));
+                buf.set_string(quota - short, row, label, ink(Role::Text));
+            }
+            if let Some(left) = g.left {
+                let used = (left.clamp(0., 100.) * f64::from(gauge) / 100.).round() as u16;
+                buf.set_string(quota, row, "▰".repeat(used as usize), role);
+                buf.set_string(
+                    quota + used,
+                    row,
+                    "▱".repeat((gauge - used) as usize),
+                    ink(Role::Dim),
+                );
+                buf.set_string(balance, row, format!("{left:>4.0}%"), role);
+            } else {
+                buf.set_string(balance, row, "   —", dim);
+            }
+            buf.set_stringn(
+                forecast,
+                row,
+                if g.forecast.is_empty() {
+                    "—"
+                } else {
+                    &g.forecast
+                },
+                12,
+                role,
+            );
+            if reset > 0 {
+                buf.set_stringn(forecast + 15, row, &g.reset, 9, dim);
+            }
+        }
+    }
+
+    fn panel(
+        &self,
+        buf: &mut Buffer,
+        app: &App,
+        area: Rect,
+        first: usize,
+        grouped: bool,
+        tabs: bool,
+    ) {
         let Some(snapshot) = app.workspace_snapshot() else {
             return;
         };
+        if grouped && !self.groups.is_empty() {
+            self.providers(buf, app, area, first, tabs);
+            return;
+        }
         let (at, y, width) = (area.x, area.y, usize::from(area.width));
         let look = app.look();
         let ink = |r| look.role(r);
@@ -338,31 +577,40 @@ impl Usage {
                 0
             };
         let delta = last + cols.last as u16;
-        let reporting = format!("{}/{}", self.rows.len(), snapshot.roster.members.len());
-        let bar_label = if first > 0 {
-            "vs #1".into()
-        } else if reporting.len() + 18 <= cols.bar {
-            format!("vs #1   {reporting} reporting")
-        } else if reporting.len() + 7 <= cols.bar {
-            format!("vs #1  {reporting}")
+        if tabs {
+            if cols.driver > 0 {
+                buf.set_string(at + 20, y, "APP", dim);
+            }
+            if tokens - at >= 30 {
+                buf.set_string(left.max(at + 24), y, "vs #1", dim);
+            }
         } else {
-            reporting
-        };
-        buf.set_stringn(
-            at,
-            y,
-            if first == 0 {
-                "BURN / 60s"
+            let reporting = format!("{}/{}", self.rows.len(), snapshot.roster.members.len());
+            let bar_label = if first > 0 {
+                "vs #1".into()
+            } else if reporting.len() + 18 <= cols.bar {
+                format!("vs #1   {reporting} reporting")
+            } else if reporting.len() + 7 <= cols.bar {
+                format!("vs #1  {reporting}")
             } else {
-                "NEXT / 60s"
-            },
-            cols.name,
-            dim,
-        );
-        if cols.driver > 0 {
-            buf.set_string(driver, y, "HARNESS", dim);
+                reporting
+            };
+            buf.set_stringn(
+                at,
+                y,
+                if first == 0 {
+                    "BURN / 60s"
+                } else {
+                    "NEXT / 60s"
+                },
+                cols.name,
+                dim,
+            );
+            if cols.driver > 0 {
+                buf.set_string(driver, y, "HARNESS", dim);
+            }
+            buf.set_stringn(left, y, bar_label, cols.bar, dim);
         }
-        buf.set_stringn(left, y, bar_label, cols.bar, dim);
         buf.set_string(tokens, y, "       TOK", dim);
         if cols.share > 0 {
             buf.set_string(share, y, "  TEAM %", dim);
@@ -400,26 +648,27 @@ impl Usage {
                 continue;
             };
             let row = y + 1 + i as u16;
-            let n = self.meter(id, cols.bar).unwrap_or_default();
+            let name = single_line(&m.name);
             let hue = crate::board::pulse::harness(app, id);
+            let tok = self.rows[id].tokens;
+            let n = self.meter(id, cols.bar).unwrap_or_default();
+            let label = self.label(id);
+            let driver_label = crate::board::pulse::harness_label(app, id);
+            let series = self.trends.get(id);
             let rank = format!("{} ", first + i + 1);
             buf.set_string(at, row, &rank, dim);
             buf.set_string(
                 at + rank.len() as u16,
                 row,
-                fit(&single_line(&m.name), cols.name - rank.len() - 1),
+                fit(&name, cols.name.saturating_sub(rank.len() + 1)),
                 ink(hue),
             );
             if cols.driver > 0 {
-                buf.set_string(
-                    driver,
-                    row,
-                    crate::board::pulse::harness_label(app, id),
-                    ink(hue),
-                );
+                buf.set_string(driver, row, fit(driver_label, cols.driver - 1), ink(hue));
             }
             buf.set_string(left, row, "▰".repeat(n), ink(hue));
-            crate::board::pulse::member_bar(app, buf, Rect::new(left, row, n as u16, 1), id, false);
+            let rect = Rect::new(left, row, n as u16, 1);
+            crate::board::pulse::member_bar(app, buf, rect, id, false);
             buf.set_string(
                 left + n as u16,
                 row,
@@ -434,9 +683,9 @@ impl Usage {
                 };
                 buf.set_string(x, row, format!("{label:>width$}"), ink(role));
             };
-            right(buf, tokens, 10, self.label(id), hue);
+            right(buf, tokens, 10, label, hue);
             if cols.share > 0 {
-                let fraction = self.rows[id].tokens as f64 / self.total as f64;
+                let fraction = tok as f64 / self.total as f64;
                 let prefix = if self.partial { "~" } else { "" };
                 let share_label = if fraction < 0.001 {
                     format!("{prefix}<0.1%")
@@ -449,7 +698,7 @@ impl Usage {
                 continue;
             }
             let unknown = Trend::default();
-            let series = self.trends.get(id).unwrap_or(&unknown);
+            let series = series.unwrap_or(&unknown);
             buf.set_string(trend + 2, row, series.spark(cols.trend), ink(hue));
             let (recent, change) = series.closed();
             if cols.last > 0 {
@@ -475,7 +724,7 @@ impl Usage {
 }
 
 // Three columns by five dots, packed into three terminal lines with half blocks.
-fn glyph(c: char) -> [u8; 6] {
+pub(super) fn glyph(c: char) -> [u8; 6] {
     match c {
         '0' => [7, 5, 5, 5, 7, 0],
         '1' => [2, 6, 2, 2, 7, 0],
@@ -584,8 +833,96 @@ mod tests {
     }
 
     #[test]
+    fn providers_preserve_limits_and_projections_with_or_without_minute_traffic() {
+        use crate::board::limits::{self, Provider, Rates, Standing, Window};
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut app = crate::board::app::workspace::tests::board();
+        let now = crate::status::now_ms();
+        app.limits = Some(
+            ["claude", "codex", "gemini", "pi"]
+                .into_iter()
+                .map(|id| Standing {
+                    provider: Provider::named(id),
+                    current: None,
+                    latest: Some(limits::Reading {
+                        observed_at_ms: now,
+                        weekly: Window {
+                            left: 54.,
+                            resets_at_ms: now + 6 * 86_400_000,
+                        },
+                        short: Some(Window {
+                            left: 73.,
+                            resets_at_ms: now + 3_600_000,
+                        }),
+                    }),
+                    burn: None,
+                    trend: None,
+                    rates: Rates::measured(
+                        Some(if id == "claude" { 3. } else { 0.1 }),
+                        None,
+                        None,
+                        None,
+                    ),
+                })
+                .collect(),
+        );
+        let mut usage = Usage::default();
+        usage.refresh(&app, Instant::now());
+        for width in 88..=245 {
+            let mut buf = Buffer::empty(Rect::new(0, 0, width + 2, 5));
+            usage.paint(&mut buf, &app, Rect::new(1, 0, width, 5), None);
+            for y in 0..5 {
+                assert_eq!(buf[(width + 1, y)].symbol(), " ");
+            }
+            let frame = buf
+                .content
+                .chunks(width as usize + 2)
+                .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                frame.contains("54%")
+                    && frame.contains("Out ")
+                    && frame.contains("Past reset")
+                    && frame.contains("Claude"),
+                "{frame}"
+            );
+            if width >= 110 {
+                assert!(frame.contains("73%"), "{frame}");
+            }
+            if [88, 120, 160, 245].contains(&width) {
+                println!("\nProvider width {width}\n{frame}");
+            }
+        }
+        let area = Rect::new(56, 1, 60, 4);
+        let draw = |app: &App| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 116, 6));
+            usage.table(&mut buf, app, area, true);
+            buf.content.iter().map(|c| c.symbol()).collect::<String>()
+        };
+        let mouse = |column, kind| MouseEvent {
+            column,
+            row: 1,
+            kind,
+            modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
+        };
+        let first = draw(&app);
+        assert!(first.contains("Claude") && first.contains("Codex") && !first.contains("Pi "));
+        assert!(app.flow.burn.mouse(mouse(58, MouseEventKind::ScrollDown)));
+        assert!(draw(&app).contains("Pi") && !draw(&app).contains("Claude"));
+        assert!(
+            app.flow
+                .burn
+                .mouse(mouse(69, MouseEventKind::Down(MouseButton::Left)))
+        );
+        assert!(app.flow.burn.agents);
+        assert!(!draw(&app).contains("FORECAST"));
+    }
+
+    #[test]
     fn solo_usage_stays_visible_when_exchange_is_quiet() {
-        let app = crate::board::app::workspace::tests::board();
+        let mut app = crate::board::app::workspace::tests::board();
+        app.flow.burn.agents = true;
         let id = app
             .workspace_snapshot()
             .unwrap()
