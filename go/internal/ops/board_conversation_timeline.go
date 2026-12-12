@@ -1,0 +1,1041 @@
+package ops
+
+import (
+	"fmt"
+	"hash/fnv"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The transcript over Core's committed stream and the legacy observations
+// (board/conversation/timeline.rs, timeline/legacy.rs, committed.rs).
+
+// entryStamp is a known source clock as presentation; it never orders.
+func entryStamp(label string, atMS *uint64) string {
+	if atMS == nil {
+		return label
+	}
+	age := ageStamp(requestAge(nowMS(), *atMS))
+	if label == "" {
+		return age
+	}
+	return label + " · " + age
+}
+
+type bodyKind int
+
+const (
+	bodyFinal bodyKind = iota
+	bodyTurn
+)
+
+// bodySpan is one painted body and the evidence that may mark it read.
+type bodySpan struct {
+	start, end int
+	// acknowledgements nil is a legacy source; empty is a Core body with
+	// no published acknowledgment keys.
+	acknowledgements []timelineAcknowledgement
+	legacySource     bool
+	kind             bodyKind
+	source           *messageKey
+	legacy           *struct {
+		request string
+		at      uint64
+	}
+}
+
+// convPaint accumulates the transcript's rows.
+type convPaint struct {
+	width     int
+	look      Look
+	glyphs    clistyle.Glyphs
+	readOnly  bool
+	inventory *boardInventory
+	work      workReferences
+	lines     []tui.Line
+	mentions  [][]paintedLink
+	anchors   []string
+	bodies    []bodySpan
+	inputs    []string
+	entries   []string
+	originals map[string][2]int
+	feedback  []feedbackSpan
+	keepable  []keepableReply
+	paneStart *int
+	nextLink  int
+}
+
+func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
+	if anchor == "" {
+		anchor = lineText(line)
+	}
+	p.anchors = append(p.anchors, anchor)
+	p.lines = append(p.lines, line)
+	p.mentions = append(p.mentions, links)
+}
+
+func (p *convPaint) caption(text string) {
+	for _, line := range wrapStyled(tui.StyledLine(text, p.look.role(clistyle.RoleMuted)), max(p.width-bodyIndent, 1)) {
+		p.line(exchangeBody(line, p.look), nil, "")
+	}
+}
+
+func (p *convPaint) notice(text string) {
+	for _, line := range wrapStyled(tui.StyledLine(text, p.look.role(clistyle.RoleMuted)), max(p.width-1, 1)) {
+		line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
+		p.line(line, nil, "")
+	}
+}
+
+func (p *convPaint) separate() {
+	if len(p.lines) > 0 {
+		p.line(tui.Line{}, nil, "")
+	}
+}
+
+func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted bool, mark keepReplyMark, anchor string) {
+	show := mark == keepPending || mark == keepKept || mark == keepNotKept
+	width := p.width
+	if show {
+		width = max(width-2, 0)
+	}
+	line := exchangeHeader(sender, recipient, stamp, p.readOnly, width, p.look)
+	if show {
+		at := 0
+		if len(line.Spans) > 0 && line.Spans[0].Content == " " {
+			at = 1
+		}
+		role := clistyle.RoleAccent
+		if mark == keepNotKept {
+			role = clistyle.RoleDim
+		}
+		line.Spans = slices.Insert(line.Spans, at, tui.StyledSpan(clistyle.MarkKeepReply.Glyph(p.glyphs)+" ", p.look.role(role)))
+	}
+	if muted {
+		line = muteLine(line, p.look)
+	}
+	p.line(line, nil, anchor)
+}
+
+func muteLine(line tui.Line, look Look) tui.Line {
+	line.Style = line.Style.Patch(look.role(clistyle.RoleMuted))
+	spans := slices.Clone(line.Spans)
+	for index := range spans {
+		spans[index].Style = spans[index].Style.Patch(look.role(clistyle.RoleMuted))
+	}
+	line.Spans = spans
+	return line
+}
+
+func (p *convPaint) fenceStrip(fence mdFence) {
+	spans, links, ok := buildFenceStrip(fence, max(p.width-bodyIndent, 1), bodyIndent, p.look, !p.readOnly)
+	if ok {
+		p.line(exchangeBody(tui.LineFromSpans(spans...), p.look), links, "code block controls")
+	}
+}
+
+// body paints a message with the shared gutter; it returns its rows.
+func (p *convPaint) body(text string, muted bool) (int, int) {
+	mapped := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+	start := len(p.lines)
+	base := p.nextLink
+	for _, links := range mapped.mentions {
+		for _, link := range links {
+			p.nextLink = max(p.nextLink, base+link.occurrence+1)
+		}
+	}
+	fence := 0
+	for index, line := range mapped.lines {
+		if fence < len(mapped.fences) && mapped.fences[fence].row == index {
+			p.fenceStrip(mapped.fences[fence].fence)
+			fence++
+		}
+		line = exchangeBody(line, p.look)
+		if muted {
+			line = muteLine(line, p.look)
+		}
+		links := slices.Clone(mapped.mentions[index])
+		for at := range links {
+			links[at].column += bodyIndent
+			links[at].occurrence += base
+		}
+		p.line(line, links, "")
+	}
+	return start, len(p.lines)
+}
+
+func (p *convPaint) truncated(truncated bool) {
+	if truncated {
+		p.caption(clistyle.MarkWarning.Glyph(p.glyphs) + " answer truncated · full text in the agent's pane")
+	}
+}
+
+func (p *convPaint) original(key string, start int) {
+	if _, held := p.originals[key]; !held {
+		p.originals[key] = [2]int{start, len(p.lines)}
+	}
+}
+
+func (p *convPaint) finish() *renderedTranscript {
+	sources := make([]int, len(p.lines))
+	for index := range sources {
+		sources[index] = index
+	}
+	return &renderedTranscript{paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
+		originals: p.originals, feedback: p.feedback, keepable: p.keepable}
+}
+
+// nextKnown is, at each position, the first known clock at or after it.
+func nextKnown(times []*uint64) []*uint64 {
+	known := make([]*uint64, len(times))
+	var next *uint64
+	for index := len(times) - 1; index >= 0; index-- {
+		if times[index] != nil {
+			next = times[index]
+		}
+		known[index] = next
+	}
+	return known
+}
+
+func senderName(sender timelineSender) string {
+	if sender.name != nil {
+		return *sender.name
+	}
+	return "unknown sender"
+}
+
+// attribution names who a final answered when the viewer did not ask; a
+// partial key list cannot prove the viewer absent.
+func attribution(entry timelineEntry, inputs []timelineEntry, viewer *string, inventory *boardInventory) *string {
+	if viewer == nil || slices.ContainsFunc(entry.acknowledgements, func(key timelineAcknowledgement) bool { return key.identity == *viewer }) {
+		return nil
+	}
+	if len(entry.acknowledgements) > 0 && !entry.acknowledgementsTruncated {
+		seen := map[string]bool{}
+		var names []string
+		for _, key := range entry.acknowledgements {
+			if seen[key.identity] {
+				continue
+			}
+			seen[key.identity] = true
+			name := "unknown sender"
+			if agent, ok := inventory.agents[key.identity]; inventory != nil && ok {
+				name = agent.name
+			} else if at := slices.IndexFunc(inputs, func(input timelineEntry) bool {
+				return input.kind == timelineInputKind && input.input.sender.identity != nil && *input.input.sender.identity == key.identity
+			}); at >= 0 && inputs[at].input.sender.name != nil {
+				name = *inputs[at].input.sender.name
+			}
+			names = append(names, name)
+		}
+		text := "from " + strings.Join(names, ", ")
+		return &text
+	}
+	if entry.batch == nil || len(inputs) == 0 || !sameOptional(inputs[0].batch, entry.batch) {
+		return nil
+	}
+	var names []string
+	for _, input := range inputs {
+		if input.kind != timelineInputKind {
+			continue
+		}
+		if input.input.sender.identity != nil && *input.input.sender.identity == *viewer {
+			return nil
+		}
+		if name := senderName(input.input.sender); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	text := "from " + strings.Join(names, ", ")
+	return &text
+}
+
+type committedKind int
+
+const (
+	committedInputs committedKind = iota
+	committedFinal
+	committedReply
+	committedFailure
+)
+
+// committedBlock groups adjacent inputs of one batch; finals, replies and
+// failures appear once.
+type committedBlock struct {
+	kind       committedKind
+	start, end int
+}
+
+func committedBlocks(entries []timelineEntry) []committedBlock {
+	var blocks []committedBlock
+	finals, replies, failures := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for index := 0; index < len(entries); index++ {
+		entry := entries[index]
+		switch entry.kind {
+		case timelineInputKind:
+			start := index
+			for index+1 < len(entries) && entries[index+1].kind == timelineInputKind && entry.batch != nil && sameOptional(entry.batch, entries[index+1].batch) {
+				index++
+			}
+			blocks = append(blocks, committedBlock{committedInputs, start, index + 1})
+		case timelineFinal:
+			if !finals[entry.responseID] {
+				finals[entry.responseID] = true
+				blocks = append(blocks, committedBlock{committedFinal, index, index + 1})
+			}
+		case timelineReply:
+			if !replies[entry.request] {
+				replies[entry.request] = true
+				blocks = append(blocks, committedBlock{committedReply, index, index + 1})
+			}
+		case timelineFailure:
+			if !failures[entry.id] {
+				failures[entry.id] = true
+				blocks = append(blocks, committedBlock{committedFailure, index, index + 1})
+			}
+		}
+	}
+	return blocks
+}
+
+func (s *convSession) inputTime(request string) *uint64 {
+	if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == request }); at >= 0 {
+		return &s.sent[at].atMS
+	}
+	if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(request) }); at >= 0 {
+		return &s.outgoing[at].startedMS
+	}
+	return nil
+}
+
+func (s *convSession) replyTime(request string) *uint64 {
+	if at := slices.IndexFunc(s.finals, func(reply convReply) bool { return reply.key != nil && reply.key.request == request }); at >= 0 {
+		return s.finals[at].atMS
+	}
+	return nil
+}
+
+func (s *convSession) committedTime(block committedBlock, page *timelinePage) *uint64 {
+	switch block.kind {
+	case committedInputs:
+		for _, entry := range page.entries[block.start:block.end] {
+			if at := s.inputTime(entry.input.request); entry.kind == timelineInputKind && at != nil {
+				return at
+			}
+		}
+	case committedFinal:
+		if item, ok := page.responses[page.entries[block.start].responseID]; ok {
+			return &item.endedMS
+		}
+	case committedReply:
+		return s.replyTime(page.entries[block.start].request)
+	}
+	return nil
+}
+
+func (s *convSession) requestKeepReplyMark(request string) keepReplyMark {
+	if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == request }); at >= 0 {
+		return s.sent[at].keepReply
+	}
+	if slices.ContainsFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(request) && entry.ticket.keepReply }) {
+		return keepPending
+	}
+	return 0
+}
+
+func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
+	context := s.context
+	mark := keepReplyMark(0)
+	if request := entry.request(); request != nil {
+		mark = s.requestKeepReplyMark(*request)
+	}
+	if mark == 0 && entry.ticket.keepReply {
+		mark = keepPending
+	}
+	paint.header(exchangeSender{name: context.reader, you: true}, context.name, entryStamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
+	paint.body(entry.ticket.text, false)
+	s.timelineStatus(paint, entry)
+	if slices.ContainsFunc(s.sent, func(send restoredSend) bool {
+		return entry.requestIs(send.request) && send.capture != nil && send.capture.state == captureNoAnswer
+	}) {
+		paint.caption("No turn output was captured for this message.")
+	}
+}
+
+func (s *convSession) timelineStatus(paint *convPaint, entry *outgoingEntry) {
+	coreState := entry.outcome != nil && entry.outcome.accepted != nil && entry.outcome.accepted.messageState != nil
+	if request := entry.request(); !coreState && request != nil && slices.ContainsFunc(s.finals, func(reply convReply) bool {
+		return reply.acquired && reply.source && reply.key != nil && reply.key.kind == exchangeReply && reply.key.request == *request
+	}) {
+		return
+	}
+	start := len(paint.lines)
+	for _, line := range wrapStyled(feedbackContent(entry.status(), paint.look, paint.glyphs), max(paint.width-bodyIndent, 1)) {
+		paint.line(feedbackLineIndent(line), nil, "")
+	}
+	if len(paint.lines) == start {
+		paint.line(tui.Line{}, nil, "")
+	}
+	paint.feedback = append(paint.feedback, feedbackSpan{start, len(paint.lines), entry.ticket.sequence})
+}
+
+func (s *convSession) timelineCapture(response string) *sendCapture {
+	for _, send := range s.sent {
+		if send.capture != nil && send.capture.responseID != nil && *send.capture.responseID == response {
+			return send.capture
+		}
+	}
+	return nil
+}
+
+// timelineTranscript paints the committed stream, interleaving the legacy
+// observations by their clocks.
+func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.Glyphs, inventory *boardInventory, work workReferences) *renderedTranscript {
+	page := &timelinePage{}
+	if s.paneOutput.kind == observationObserved {
+		page = &timelinePage{coverage: s.paneOutput.page.coverage, capture: s.paneOutput.page.capture}
+		if s.paneOutput.page.timeline != nil {
+			page = s.paneOutput.page.timeline
+		}
+	}
+	context := s.context
+	paint := &convPaint{width: width, look: look, glyphs: glyphs, readOnly: context.readOnly, inventory: inventory, work: work, originals: map[string][2]int{}}
+	if page.coverage.olderDropped && s.paneOutput.kind == observationObserved && s.paneOutput.page.cursor() == nil {
+		if context.droppedAge != nil {
+			paint.notice("○ older answers not kept · at or before " + *context.droppedAge)
+		} else {
+			paint.notice("○ older answers not kept")
+		}
+	}
+	if page.capture != nil && !*page.capture {
+		paint.notice("◆ answers are not captured for this agent: run tmt setup")
+	}
+	if s.paneFailure == answerOlder {
+		paint.notice("✕ older answers unavailable · scroll up to retry")
+	} else if context.enabled && (s.paneFailure != answerOK || s.paneOutput.kind == observationUnavailable) {
+		paint.notice("Recent pane output unavailable")
+	}
+	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
+	localPendingPainted := false
+	history := newLegacyHistory(s, page)
+	// Only an own input after everything already painted can be the
+	// optimistic body's twin.
+	lastPainted := -1
+	if s.rendered != nil {
+		painted := map[string]bool{}
+		for _, id := range s.rendered.timelineEntries {
+			painted[id] = true
+		}
+		for index := len(page.entries) - 1; index >= 0; index-- {
+			if painted[page.entries[index].id] {
+				lastPainted = index
+				break
+			}
+		}
+	}
+	var inputs []timelineEntry
+	paintedInputs := map[string]bool{}
+	blocks := committedBlocks(page.entries)
+	times := make([]*uint64, len(blocks))
+	for index, block := range blocks {
+		times[index] = s.committedTime(block, page)
+	}
+	clocks := nextKnown(times)
+	for index, block := range blocks {
+		at := ^uint64(0)
+		if clocks[index] != nil {
+			at = *clocks[index]
+		}
+		history.through(s, paint, at, paintedInputs)
+		history.boundary()
+		paint.separate()
+		if paint.paneStart == nil {
+			start := len(paint.lines)
+			paint.paneStart = &start
+		}
+		switch block.kind {
+		case committedInputs:
+			inputs = page.entries[block.start:block.end]
+			var previousSender *timelineSender
+			var previousBody *string
+			for inputIndex, entry := range inputs {
+				input := entry.input
+				own := input.sender.identity != nil && context.viewer != nil && *input.sender.identity == *context.viewer
+				known := slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == input.request }) ||
+					slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) }) ||
+					s.rendered != nil && slices.Contains(s.rendered.timelineInputs, input.request)
+				trailing := lastPainted < 0 || block.start+inputIndex > lastPainted
+				if own && pending && !known && trailing {
+					if !localPendingPainted {
+						for _, send := range s.outgoing {
+							if send.pending() {
+								s.timelineLocal(paint, send)
+							}
+						}
+						localPendingPainted = true
+					}
+					continue
+				}
+				paintedInputs[input.request] = true
+				paint.inputs = append(paint.inputs, input.request)
+				paint.entries = append(paint.entries, entry.id)
+				sender := "from " + senderName(input.sender)
+				if own {
+					sender = context.reader
+				}
+				sameSender := previousSender != nil && previousSender.identity != nil && sameOptional(previousSender.identity, input.sender.identity)
+				start := len(paint.lines)
+				if !sameSender {
+					mark := keepReplyMark(0)
+					if own {
+						mark = s.requestKeepReplyMark(input.request)
+					}
+					var stamp *uint64
+					for _, next := range inputs[inputIndex:] {
+						if next.kind != timelineInputKind || next.id != entry.id && (input.sender.identity == nil || !sameOptional(next.input.sender.identity, input.sender.identity)) {
+							break
+						}
+						if stamp = s.inputTime(next.input.request); stamp != nil {
+							break
+						}
+					}
+					paint.header(exchangeSender{name: sender, you: own}, context.name, entryStamp("", stamp), !own, mark, "input "+entry.id)
+				}
+				sender0 := input.sender
+				previousSender = &sender0
+				if input.body != nil {
+					if sameSender && previousBody != nil && (strings.Contains(strings.TrimSpace(*previousBody), "\n\n") || strings.Contains(strings.TrimSpace(input.body.text), "\n\n")) {
+						paint.separate()
+						start = len(paint.lines)
+					}
+					text := input.body.text
+					previousBody = &text
+					paint.body(text, !own)
+					if input.body.truncated {
+						paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
+					}
+					paint.original(input.request, start)
+				} else {
+					paint.caption("○ input text unavailable")
+				}
+				if input.uncertain {
+					paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " delivery uncertain")
+				}
+			}
+			for index := len(inputs) - 1; index >= 0; index-- {
+				if inputs[index].kind != timelineInputKind {
+					continue
+				}
+				last := inputs[index].input.request
+				if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(last) }); at >= 0 {
+					s.timelineStatus(paint, s.outgoing[at])
+				} else if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == last }); at >= 0 {
+					if label := s.sent[at].messageState; label != nil {
+						paint.caption(feedbackLabel(*label, paint.glyphs))
+					}
+					if capture := s.sent[at].capture; capture != nil && capture.state == captureNoAnswer {
+						paint.caption("No turn output was captured for this message.")
+					}
+				}
+				break
+			}
+		case committedFinal, committedReply:
+			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
+		case committedFailure:
+			paint.entries = append(paint.entries, page.entries[block.start].id)
+			paint.caption("✕ reply not captured · see the agent's pane")
+		}
+	}
+	history.finish(s, paint)
+	// Sends not yet in the committed stream keep immediate local feedback.
+	requests := map[string]bool{}
+	for _, entry := range page.entries {
+		if entry.kind == timelineInputKind {
+			requests[entry.input.request] = true
+		}
+	}
+	for _, entry := range s.outgoing {
+		if !entry.pending() || localPendingPainted {
+			continue
+		}
+		if request := entry.request(); request != nil && requests[*request] {
+			continue
+		}
+		paint.separate()
+		s.timelineLocal(paint, entry)
+	}
+	if len(paint.lines) == 0 {
+		switch context.exchanges {
+		case exchangesKnown:
+			paint.notice("(no response in loaded history)")
+		case exchangesUnavailable:
+			paint.notice("Exchange history unavailable")
+		case exchangesPendingLoading:
+			paint.notice("Loading exchanges…")
+		default:
+			paint.notice("")
+		}
+	}
+	return paint.finish()
+}
+
+func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage, entry timelineEntry, inputs []timelineEntry, inventory *boardInventory) {
+	context := s.context
+	paint.entries = append(paint.entries, entry.id)
+	attributed := attribution(entry, inputs, context.viewer, inventory)
+	muted := attributed != nil
+	stamp := "in turn"
+	if attributed != nil {
+		stamp = "in turn · " + *attributed
+	}
+	var text *string
+	truncated := false
+	var at *uint64
+	kind := bodyTurn
+	var request *string
+	if entry.kind == timelineFinal {
+		if item, ok := page.responses[entry.responseID]; ok && entry.available {
+			text, truncated, at = &item.text, item.truncated, &item.endedMS
+		} else if capture := s.timelineCapture(entry.responseID); capture != nil && capture.state == captureAnswered {
+			text, truncated, at = &capture.text, capture.truncated, &capture.endedMS
+		}
+	} else {
+		if entry.body != nil {
+			text, truncated = &entry.body.text, entry.body.truncated
+		}
+		at, kind, request = s.replyTime(entry.request), bodyFinal, &entry.request
+	}
+	start := len(paint.lines)
+	// The key Core keeps this reply by: its request, or a terminal final.
+	keepKey := entry.responseID
+	if entry.kind != timelineFinal {
+		keepKey = ""
+		if request != nil {
+			keepKey = *request
+		}
+	}
+	kept := slices.ContainsFunc(s.keptKeys, func(held string) bool {
+		return held == keepKey || slices.ContainsFunc(entry.acknowledgements, func(ack timelineAcknowledgement) bool {
+			return ack.request == held && context.viewer != nil && ack.identity == *context.viewer
+		})
+	})
+	mark := keepReplyMark(0)
+	if kept {
+		mark = keepKept
+	}
+	paint.header(exchangeSender{name: context.name}, context.reader, entryStamp(stamp, at), muted, mark, "reply "+entry.id)
+	// Blank cells between the end of the names and the time span.
+	header := paint.lines[start]
+	cells, namesEnd := 0, 0
+	for _, span := range header.Spans[:max(len(header.Spans)-1, 0)] {
+		if trimmed := strings.TrimRight(span.Content, " "); trimmed != "" {
+			namesEnd = cells + clistyle.DisplayWidth(trimmed)
+		}
+		cells += span.Width()
+	}
+	free, headerWidth := cells-namesEnd, header.Width()
+	if text == nil {
+		paint.caption("○ reply text unavailable")
+		return
+	}
+	var source *messageKey
+	if request != nil && !truncated {
+		for _, reply := range append(slices.Clone(s.finals), s.localFinals()...) {
+			if reply.acquired && reply.source && reply.key != nil && reply.key.request == *request && context.viewer != nil &&
+				reply.key.sender == *context.viewer && reply.key.kind == exchangeReply {
+				key := *reply.key
+				source = &key
+				break
+			}
+		}
+	}
+	bodyStart, bodyEnd := paint.body(*text, muted)
+	_ = bodyStart
+	paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, acknowledgements: slices.Clone(entry.acknowledgements), kind: kind, source: source})
+	paint.truncated(truncated)
+	if entry.kind == timelineFinal {
+		paint.original(entry.responseID, start)
+	}
+	// Only the viewer's own replies can be kept.
+	if !muted && keepKey != "" {
+		stampCells := 0
+		if spans := paint.lines[start].Spans; len(spans) > 0 {
+			stampCells = spans[len(spans)-1].Width()
+		}
+		paint.keepable = append(paint.keepable, keepableReply{key: keepKey, start: start, end: len(paint.lines), buttonEnd: max(headerWidth-stampCells, 0),
+			free: free, atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
+	}
+}
+
+func keepableExcerpt(text string) string {
+	words := strings.Join(strings.Fields(text), " ")
+	runes := []rune(words)
+	return string(runes[:min(len(runes), 160)])
+}
+
+// fenceKeys numbers fence strips, as FenceKey::next does.
+var fenceKeys uint64
+
+// buildFenceStrip is the code block's controls row: its language, Run when
+// it is a command and copy.
+func buildFenceStrip(fence mdFence, bodyWidth, columnOffset int, look Look, talk bool) ([]tui.Span, []paintedLink, bool) {
+	if fence.body == nil {
+		return nil, nil, false
+	}
+	bodyWidth = max(bodyWidth, 1)
+	fenceKeys++
+	key := fenceKeys
+	code := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack))
+	keycap := code.Patch(look.role(clistyle.RoleKeycap))
+	copyLabel := "⎘"
+	if bodyWidth >= 8 {
+		copyLabel = "  ⎘ copy"
+	}
+	copyWidth := clistyle.DisplayWidth(copyLabel)
+	runLabel := "▶ Run…"
+	if talk {
+		runLabel = "▶ Run"
+	}
+	var command *string
+	if fence.command != nil && bodyWidth >= copyWidth+clistyle.DisplayWidth(runLabel)+2 && (talk || ptyprotocol.ValidCommand(*fence.command)) {
+		command = fence.command
+	}
+	runWidth := 0
+	if command != nil {
+		runWidth = clistyle.DisplayWidth(runLabel) + 2
+	}
+	left := bodyWidth - copyWidth - runWidth
+	language := ""
+	if fence.language != "" && clistyle.DisplayWidth(fence.language)+1 < left {
+		language = " " + fence.language
+	}
+	spans := []tui.Span{tui.StyledSpan(language, code.Patch(look.role(clistyle.RoleDim))), tui.StyledSpan(strings.Repeat(" ", left-clistyle.DisplayWidth(language)), code)}
+	var links []paintedLink
+	if command != nil {
+		spans = append(spans, tui.StyledSpan(runLabel, keycap), tui.StyledSpan("  ", code))
+		links = append(links, paintedLink{column: columnOffset + left, width: clistyle.DisplayWidth(runLabel),
+			target: linkTarget{kind: linkFenceRun, value: *command, fence: key, talk: talk}})
+	}
+	spans = append(spans, tui.StyledSpan(copyLabel, keycap))
+	links = append(links, paintedLink{column: columnOffset + left + runWidth, width: copyWidth, target: linkTarget{kind: linkFenceCopy, value: *fence.body, fence: key}})
+	return spans, links, true
+}
+
+// legacyKind is one borrowed, unlinked observation.
+type legacyKind int
+
+const (
+	legacyInput legacyKind = iota
+	legacyLocal
+	legacyCapture
+	legacyReply
+	legacyRecent
+)
+
+type legacyEntry struct {
+	kind      legacyKind
+	send      restoredSend
+	local     *outgoingEntry
+	request   string
+	capture   *sendCapture
+	reply     convReply
+	placement *[3]uint64
+	item      recentItem
+	anchor    string
+	index     int
+}
+
+func (e legacyEntry) time() uint64 {
+	switch e.kind {
+	case legacyInput:
+		return e.send.atMS
+	case legacyLocal:
+		return e.local.startedMS
+	case legacyCapture:
+		if e.capture.state == captureAnswered {
+			return e.capture.endedMS
+		}
+		return 0
+	case legacyReply:
+		if e.placement != nil {
+			return e.placement[0]
+		}
+		if e.reply.atMS != nil {
+			return *e.reply.atMS
+		}
+		return 0
+	}
+	return e.item.endedMS
+}
+
+func (e legacyEntry) follows() *string {
+	switch {
+	case e.kind == legacyCapture:
+		return &e.request
+	case e.kind == legacyReply && e.reply.key != nil && e.reply.key.kind == exchangeReply:
+		return &e.reply.key.request
+	}
+	return nil
+}
+
+// legacyHistory paints observations the committed stream does not link.
+type legacyHistory struct {
+	events          []legacyEntry
+	committedInputs map[string]bool
+}
+
+func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
+	inputs, replies, finals := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, entry := range page.entries {
+		switch entry.kind {
+		case timelineInputKind:
+			inputs[entry.input.request] = true
+		case timelineReply:
+			replies[entry.request] = true
+		case timelineFinal:
+			finals[entry.responseID] = true
+		}
+	}
+	var events []legacyEntry
+	for _, send := range s.restoredSends() {
+		if !inputs[send.request] {
+			events = append(events, legacyEntry{kind: legacyInput, send: send})
+		}
+	}
+	for _, entry := range s.outgoing {
+		if request := entry.request(); !entry.pending() && (request == nil || !inputs[*request]) {
+			events = append(events, legacyEntry{kind: legacyLocal, local: entry})
+		}
+	}
+	// A capture is an independent answer; its request copy survives pruning.
+	for _, send := range s.sent {
+		if send.capture != nil && send.capture.state == captureAnswered && (send.capture.responseID == nil || !finals[*send.capture.responseID]) {
+			if send.capture.responseID != nil {
+				finals[*send.capture.responseID] = true
+			}
+			events = append(events, legacyEntry{kind: legacyCapture, request: send.request, capture: send.capture})
+		}
+	}
+	var candidates []convReply
+	candidates = append(candidates, s.finals...)
+	candidates = append(candidates, s.localFinals()...)
+	for _, held := range []*convReply{s.beforeSend, s.tail, s.reply} {
+		if held != nil {
+			candidates = append(candidates, *held)
+		}
+	}
+	for _, entry := range s.outgoing {
+		if entry.leadIn != nil {
+			candidates = append(candidates, *entry.leadIn)
+		}
+	}
+	var seen []convReply
+	for _, reply := range candidates {
+		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind != exchangeReply && inputs[reply.key.request])
+		if linked || slices.ContainsFunc(seen, func(held convReply) bool { return sameReplySource(held, reply) }) {
+			continue
+		}
+		seen = append(seen, reply)
+		// Unknown clocks stay unknown; arrival boundaries only place a live
+		// question relative to the send around it.
+		var placement *[3]uint64
+		if reply.atMS == nil {
+			for _, entry := range s.outgoing {
+				if entry.leadIn != nil && sameReplySource(*entry.leadIn, reply) {
+					placement = &[3]uint64{entry.startedMS, entry.ticket.sequence, 0}
+					break
+				}
+			}
+			if placement == nil && s.tail != nil && sameReplySource(*s.tail, reply) && len(s.outgoing) > 0 {
+				last := s.outgoing[len(s.outgoing)-1]
+				placement = &[3]uint64{last.startedMS, last.ticket.sequence, 2}
+			}
+			if placement == nil && reply.key != nil && reply.key.kind == exchangeReply {
+				if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(reply.key.request) }); at >= 0 {
+					placement = &[3]uint64{s.outgoing[at].startedMS, s.outgoing[at].ticket.sequence, 2}
+				}
+			}
+		}
+		events = append(events, legacyEntry{kind: legacyReply, reply: reply, placement: placement})
+	}
+	order := func(event legacyEntry) [3]uint64 {
+		switch {
+		case event.kind == legacyLocal:
+			return [3]uint64{event.local.startedMS, event.local.ticket.sequence, 1}
+		case event.kind == legacyReply && event.placement != nil:
+			return *event.placement
+		}
+		return [3]uint64{event.time(), 0, 1}
+	}
+	slices.SortStableFunc(events, func(a, b legacyEntry) int {
+		x, y := order(a), order(b)
+		for index := range x {
+			if x[index] != y[index] {
+				if x[index] < y[index] {
+					return -1
+				}
+				return 1
+			}
+		}
+		return 0
+	})
+	var items []recentItem
+	if s.paneOutput.kind == observationObserved && s.paneOutput.page.timeline == nil {
+		items = s.paneOutput.page.items
+	}
+	// Anchors name each pane answer by its content and occurrence.
+	anchors := make([]string, len(items))
+	occurrences := map[uint64]int{}
+	for index := len(items) - 1; index >= 0; index-- {
+		hash := fnv.New64a()
+		item := items[index]
+		response, session := "", ""
+		if item.responseID != nil {
+			response = "+" + *item.responseID
+		}
+		if item.session != nil {
+			session = "+" + *item.session
+		}
+		fmt.Fprintf(hash, "%s|%s|%s|%d|%t|%d|%s", response, item.text, item.provider, item.endedMS, item.truncated, item.originalBytes, session)
+		id := hash.Sum64()
+		occurrences[id]++
+		anchors[index] = fmt.Sprintf("legacy-answer:%016x:%d", id, occurrences[id])
+	}
+	times := make([]uint64, len(events))
+	for index, event := range events {
+		times[index] = event.time()
+	}
+	var ordered []legacyEntry
+	for _, source := range mergeSources(times, items) {
+		if !source.pane {
+			ordered = append(ordered, events[source.index])
+			continue
+		}
+		item := items[source.index]
+		if item.responseID == nil || !finals[*item.responseID] {
+			if item.responseID != nil {
+				finals[*item.responseID] = true
+			}
+			ordered = append(ordered, legacyEntry{kind: legacyRecent, item: item, anchor: anchors[source.index], index: source.index})
+		}
+	}
+	return &legacyHistory{events: ordered, committedInputs: inputs}
+}
+
+func (h *legacyHistory) boundary() {}
+
+func (h *legacyHistory) through(s *convSession, paint *convPaint, through uint64, painted map[string]bool) {
+	for len(h.events) > 0 {
+		event := h.events[0]
+		follows := event.follows()
+		if event.time() > through || follows != nil && h.committedInputs[*follows] && !painted[*follows] {
+			return
+		}
+		h.paintNext(s, paint)
+	}
+}
+
+func (h *legacyHistory) finish(s *convSession, paint *convPaint) {
+	for len(h.events) > 0 {
+		h.paintNext(s, paint)
+	}
+}
+
+func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
+	context := s.context
+	event := h.events[0]
+	h.events = h.events[1:]
+	paint.separate()
+	switch event.kind {
+	case legacyInput:
+		send := event.send
+		start := len(paint.lines)
+		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, 0, "request "+send.request)
+		paint.inputs = append(paint.inputs, send.request)
+		paint.body(send.text, false)
+		paint.original(send.request, start)
+		if send.truncated {
+			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
+		}
+		if send.messageState != nil {
+			paint.caption(feedbackLabel(*send.messageState, paint.glyphs))
+		} else if send.capture != nil {
+			paint.caption(feedbackLabel(send.capture.deliveryFallback(), paint.glyphs))
+		}
+		if send.capture != nil && send.capture.state == captureNoAnswer {
+			paint.caption("No turn output was captured for this message.")
+		}
+	case legacyLocal:
+		s.timelineLocal(paint, event.local)
+	case legacyCapture:
+		capture := event.capture
+		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
+		start, end := paint.body(capture.text, false)
+		span := bodySpan{start: start, end: end, legacySource: true, kind: bodyTurn}
+		if capture.settledMS != nil {
+			span.legacy = &struct {
+				request string
+				at      uint64
+			}{event.request, *capture.settledMS}
+		}
+		paint.bodies = append(paint.bodies, span)
+		paint.truncated(capture.truncated)
+	case legacyReply:
+		reply := event.reply
+		asked := reply.key != nil && reply.key.kind == exchangeAsked
+		answer := reply.key != nil && reply.key.kind == exchangeReply
+		sender, recipient := exchangeSender{name: reply.from}, context.reader
+		if asked {
+			sender, recipient = exchangeSender{name: context.reader, you: true}, context.name
+		}
+		stamp := entryStamp("", reply.atMS)
+		if at := slices.IndexFunc(s.finals, func(held convReply) bool { return sameReplySource(held, reply) }); at >= 0 && s.change != changeCurrent && at < len(context.finalAges) {
+			stamp = context.finalAges[at]
+		}
+		anchor := "unlinked message"
+		if reply.key != nil {
+			anchor = "request " + reply.key.request
+		}
+		paint.header(sender, recipient, stamp, false, 0, anchor)
+		acquired := reply.acquired && reply.source
+		start, end := paint.body(reply.body, false)
+		span := bodySpan{start: start, end: end, legacySource: acquired, kind: bodyFinal}
+		if acquired && reply.key != nil {
+			key := *reply.key
+			span.source = &key
+			if answer && reply.atMS != nil {
+				span.legacy = &struct {
+					request string
+					at      uint64
+				}{key.request, *reply.atMS}
+			}
+		}
+		paint.bodies = append(paint.bodies, span)
+	case legacyRecent:
+		item := event.item
+		start := len(paint.lines)
+		if paint.paneStart == nil {
+			paint.paneStart = &start
+		}
+		var ended *uint64
+		if item.endedMS > 0 {
+			ended = &item.endedMS
+		}
+		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", ended), false, 0, event.anchor)
+		bodyStart, bodyEnd := paint.body(item.text, false)
+		paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, kind: bodyTurn})
+		paint.truncated(item.truncated)
+		if item.responseID != nil {
+			paint.original(*item.responseID, start)
+		}
+	}
+}

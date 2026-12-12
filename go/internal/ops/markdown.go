@@ -1131,3 +1131,18 @@ func wrapBlock(block mdBlock, width int) []wrappedRow {
 	rows = append(rows, wrappedRow{line: tui.LineFromSpans(line...), source: sourceLine, links: links})
 	return rows
 }
+
+// wrapStyled wraps application-authored spans with the Markdown cell and
+// word rules; literal status text carries no links or markup.
+func wrapStyled(line tui.Line, width int) []tui.Line {
+	block := mdBlock{}
+	for _, span := range line.Spans {
+		block.parts = append(block.parts, newPart(span.Content, line.Style.Patch(span.Style), 0, nil, 0))
+	}
+	rows := wrapBlock(block, max(width, 1))
+	lines := make([]tui.Line, len(rows))
+	for index, row := range rows {
+		lines[index] = row.line
+	}
+	return lines
+}

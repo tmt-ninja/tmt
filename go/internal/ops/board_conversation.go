@@ -1,0 +1,684 @@
+package ops
+
+import (
+	"reflect"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// One selected-agent conversation (board/conversation.rs, history.rs,
+// transcript.rs, exchange.rs): identity owns the reading state, the scroll
+// owner the viewport, and acquisition stays on the lane.
+
+// sessionKey is a conversation's viewer and agent.
+type sessionKey struct {
+	viewer, agent string
+	hasViewer     bool
+}
+
+func keyOf(viewer *string, agent string) sessionKey {
+	if viewer == nil {
+		return sessionKey{agent: agent}
+	}
+	return sessionKey{viewer: *viewer, agent: agent, hasViewer: true}
+}
+
+// convState is every held conversation and the frame's painted owners.
+type convState struct {
+	sessions    map[sessionKey]*convSession
+	active      *sessionKey
+	sequence    uint64
+	pendingSend *sendTicket
+	// sendNowPending is the request a send-now runs for; sendNowHit the
+	// chip painted this frame.
+	sendNowPending *string
+	sendNowHit     *sendNowHit
+	responseArea   *tui.Rect
+}
+
+func (s *convState) session(key sessionKey) *convSession {
+	if s.sessions == nil {
+		s.sessions = map[sessionKey]*convSession{}
+	}
+	session := s.sessions[key]
+	if session == nil {
+		session = &convSession{follow: true}
+		s.sessions[key] = session
+	}
+	return session
+}
+
+type convChange int
+
+const (
+	changeCurrent convChange = iota
+	changeNewOutput
+	changeUnavailable
+)
+
+type answerFailure int
+
+const (
+	answerOK answerFailure = iota
+	answerLatest
+	answerOlder
+)
+
+// feedbackSpan is the transcript rows one send's status occupies.
+type feedbackSpan struct {
+	start, end int
+	sequence   uint64
+}
+
+// keepableReply is one of the agent's replies the viewer can keep.
+type keepableReply struct {
+	key        string
+	start, end int
+	buttonEnd  int
+	free       int
+	atMS       *uint64
+	excerpt    string
+	kept       bool
+}
+
+// renderedTranscript is the session's painted transcript and the inputs
+// it was built for.
+type renderedTranscript struct {
+	paneStart       *int
+	width           int
+	look            Look
+	glyphs          clistyle.Glyphs
+	identities      *boardInventory
+	work            workReferences
+	mapped          mdMapped
+	anchorText      string
+	anchorSources   []int
+	timelineSpans   []bodySpan
+	timelineInputs  []string
+	timelineEntries []string
+	originals       map[string][2]int
+	feedback        []feedbackSpan
+	keepable        []keepableReply
+}
+
+// exchangesState is what the transcript may say about exchanges it lacks.
+type exchangesState int
+
+const (
+	exchangesPendingQuiet exchangesState = iota
+	exchangesPendingLoading
+	exchangesKnown
+	exchangesUnavailable
+)
+
+// transcriptContext is acquired metadata the transcript paints with.
+type transcriptContext struct {
+	enabled, readOnly bool
+	name              string
+	exchanges         exchangesState
+	outputAges        []string
+	finalAges         []string
+	sentAges          []string
+	reader            string
+	viewer            *string
+	member            string
+	droppedAge        *string
+}
+
+func (c transcriptContext) equal(other transcriptContext) bool {
+	return c.enabled == other.enabled && c.readOnly == other.readOnly && c.name == other.name && c.exchanges == other.exchanges &&
+		slices.Equal(c.outputAges, other.outputAges) && slices.Equal(c.finalAges, other.finalAges) && slices.Equal(c.sentAges, other.sentAges) &&
+		c.reader == other.reader && sameOptional(c.viewer, other.viewer) && c.member == other.member && sameOptional(c.droppedAge, other.droppedAge)
+}
+
+// convSession is one viewer's conversation with one agent.
+type convSession struct {
+	reply    *convReply
+	finals   []convReply
+	rendered *renderedTranscript
+	// stale: content changed after rendered was built; pointer events keep
+	// the last painted frame until the next prepare (#4344).
+	stale  bool
+	follow bool
+	seen   map[string]bool
+	change convChange
+	// outgoing are this session's sends; beforeSend the question before the
+	// first, tail a question that arrived after them.
+	outgoing       []*outgoingEntry
+	beforeSend     *convReply
+	tail           *convReply
+	pendingReplies map[string]bool
+	paneOutput     paneObservation
+	paneFresh      bool
+	olderDemand    bool
+	keptKeys       []string
+	paneRebuild    bool
+	paneFailure    answerFailure
+	context        transcriptContext
+	pendingSinceMS *uint64
+	refreshingMS   *uint64
+	// sent are the viewer's durable sends to this agent.
+	sent []restoredSend
+}
+
+func sameReplySource(old, new convReply) bool {
+	if old.key == nil || new.key == nil {
+		return old.key == nil && new.key == nil
+	}
+	return old.key.sameSource(*new.key)
+}
+
+// setFollow: Jump to latest counts from what was painted when the reader
+// left the bottom (#5920).
+func (s *convSession) setFollow(follow bool) {
+	s.follow = follow
+	if follow {
+		s.seen = nil
+	} else if s.seen == nil && s.rendered != nil {
+		s.seen = map[string]bool{}
+		for _, entry := range s.rendered.timelineEntries {
+			s.seen[entry] = true
+		}
+	}
+}
+
+// update admits the newest message; a replaced request never steals the
+// text somebody is reading.
+func (s *convSession) update(incoming *convReply) {
+	question := incoming != nil && incoming.key != nil && incoming.key.kind == exchangeQuestion
+	if question && (s.reply == nil || !sameReplySource(*s.reply, *incoming)) {
+		if slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending) || !s.follow && s.reply != nil {
+			s.change = changeNewOutput
+			return
+		}
+		if len(s.outgoing) > 0 {
+			// Settled sends are the viewer's side: the question goes below them.
+			reply, tail := *incoming, *incoming
+			s.reply, s.tail = &reply, &tail
+			s.stale = true
+			return
+		}
+		s.beforeSend = nil
+	}
+	if len(s.outgoing) > 0 {
+		s.correlate(incoming)
+		return
+	}
+	// A loading placeholder for the same request never erases known source.
+	if s.reply != nil && incoming != nil && s.reply.source && !incoming.acquired && sameReplySource(*s.reply, *incoming) {
+		return
+	}
+	var changed bool
+	switch {
+	case s.reply != nil && incoming != nil:
+		changed = !sameReplySource(*s.reply, *incoming) || s.reply.body != incoming.body
+	default:
+		changed = (s.reply == nil) != (incoming == nil)
+	}
+	if !changed {
+		if s.change == changeUnavailable && incoming != nil {
+			s.change = changeCurrent
+		}
+		s.reply = incoming
+		return
+	}
+	if !s.follow && s.reply != nil {
+		s.change = changeUnavailable
+		if incoming != nil {
+			s.change = changeNewOutput
+		}
+		if incoming == nil || !sameReplySource(*s.reply, *incoming) {
+			return
+		}
+	}
+	s.reply = incoming
+	s.stale = true
+}
+
+// placeholderHoldMS: a reply to a session send whose body is still being
+// read stays hidden this long, so no placeholder flashes.
+const placeholderHoldMS = 15_000
+
+// observeFinals keeps storage-backed finals as distinct messages.
+func (s *convSession) observeFinals(next []convReply) {
+	now := nowMS()
+	s.pendingReplies = map[string]bool{}
+	next = slices.DeleteFunc(slices.Clone(next), func(reply convReply) bool {
+		held := !reply.acquired && reply.atMS != nil && satSub(now, *reply.atMS) < placeholderHoldMS && reply.key != nil &&
+			slices.ContainsFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(reply.key.request) })
+		if held {
+			s.pendingReplies[reply.key.request] = true
+		}
+		return held
+	})
+	for index := range next {
+		reply := &next[index]
+		// A body refresh never erases a source already acquired for this ID.
+		if !reply.acquired {
+			if at := slices.IndexFunc(s.finals, func(old convReply) bool { return old.acquired && sameReplySource(old, *reply) }); at >= 0 {
+				reply.body, reply.acquired, reply.source = s.finals[at].body, s.finals[at].acquired, s.finals[at].source
+			}
+		}
+	}
+	for _, retained := range s.localFinals() {
+		if !slices.ContainsFunc(next, func(reply convReply) bool { return sameReplySource(retained, reply) }) {
+			next = append(next, retained)
+		}
+	}
+	byTime := func(a, b convReply) int {
+		switch {
+		case optionalLess(a.atMS, b.atMS):
+			return -1
+		case optionalLess(b.atMS, a.atMS):
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(next, byTime)
+	// Keep the message being read when the bounded page rolls over.
+	if !s.follow && s.reply != nil && s.reply.key != nil && s.reply.key.kind == exchangeReply &&
+		!slices.ContainsFunc(next, func(reply convReply) bool { return sameReplySource(*s.reply, reply) }) {
+		next = append(next, *s.reply)
+		slices.SortStableFunc(next, byTime)
+	}
+	changed := len(s.finals) != len(next)
+	for index := 0; !changed && index < len(next); index++ {
+		old, new := s.finals[index], next[index]
+		changed = !sameReplySource(old, new) || old.body != new.body || old.from != new.from || !sameU64(old.atMS, new.atMS) ||
+			old.acquired != new.acquired || old.source != new.source
+	}
+	s.finals = next
+	if changed {
+		s.stale = true
+	}
+}
+
+func sameU64(a, b *uint64) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
+
+// observeContext is the acquired-context update every placement shares.
+func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object) {
+	detail := a.conversationDetail(target)
+	if detail == nil {
+		detail = &convDetail{}
+	}
+	s.observeFinals(detail.finals)
+	sent := slices.Clone(detail.sent)
+	for _, held := range s.sent {
+		if slices.ContainsFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(held.request) }) &&
+			!slices.ContainsFunc(sent, func(send restoredSend) bool { return send.request == held.request }) {
+			sent = append(sent, held)
+		}
+	}
+	if !slices.EqualFunc(s.sent, sent, restoredSendEqual) {
+		s.sent = sent
+		s.observeCaptures()
+		s.stale = true
+	}
+	s.update(detail.reply)
+	name, ok := Str(row.Get("name"))
+	if !ok {
+		name = "unknown agent"
+	}
+	var observation *ObservedActivity
+	snapshot := a.snapshot()
+	projected := snapshot.Roster.memberTargetRow(target)
+	stale := a.loading || a.err != nil || snapshot.Roster.Observation != ObservationComplete || !snapshot.Roster.MembershipComplete
+	if !stale && target.HasRoom {
+		squad := slices.IndexFunc(snapshot.Roster.Squads, func(squad OpsSquad) bool { return squad.RoomID == target.Room })
+		stale = squad < 0 || snapshot.Roster.Squads[squad].Observation != ObservationComplete
+	}
+	if projected != nil && projected.Activity != nil && !stale && !a.activityStale() {
+		activity := projected.Activity.Activity
+		observation = &activity
+	}
+	s.observeProgress(name, observation, nowMS(), a.motionAllowed(target))
+	s.correlateLoaded(a, sanitize(name))
+	s.transcriptContext(a, row, detail.agent)
+}
+
+func restoredSendEqual(a, b restoredSend) bool {
+	return a.request == b.request && a.atMS == b.atMS && a.text == b.text && a.truncated == b.truncated &&
+		equalCapture(a.capture, b.capture) && optionalFeedbackEqual(a.messageState, b.messageState) &&
+		a.canSendNow == b.canSendNow && a.working == b.working && a.keepReply == b.keepReply
+}
+
+func equalCapture(a, b *sendCapture) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.state == b.state && sameOptional(a.responseID, b.responseID) && a.text == b.text && a.truncated == b.truncated &&
+		a.provider == b.provider && a.endedMS == b.endedMS && sameU64(a.boundMS, b.boundMS) && sameU64(a.settledMS, b.settledMS)
+}
+
+// motionAllowed: spinners turn unless glyphs, colour or the squad's
+// reduced motion say otherwise.
+func (a *boardApp) motionAllowed(target OpsTarget) bool {
+	if a.asciiGlyphs || a.look.Depth == clistyle.NoColor || a.view == nil {
+		return false
+	}
+	if target.HasRoom && a.view.home != nil {
+		for _, squad := range a.view.home.workspace.Roster.Squads {
+			if rate, ok := a.view.homeRate[squad.Name]; squad.RoomID == target.Room && ok {
+				return !rate.settings.ReducedMotion
+			}
+		}
+	}
+	return a.view.home != nil && !a.view.home.reducedMotion
+}
+
+// readerKey is the reader binding's label for a UI action, the first
+// bound key in order.
+func (a *boardApp) readerKey(name string) string {
+	host := ""
+	if selected := a.workspace.Selected; selected != nil {
+		host, _ = Str(Path(a.targetRow(*selected), "pane", "location", "host"))
+	}
+	keys := a.contextKeys(a.workspace.Selected, ScopeReader, host).Bindings
+	for _, event := range sortedEvents(keys) {
+		if uiIs(keys[event], name) {
+			return keyLabel(event)
+		}
+	}
+	return ""
+}
+
+// prepare rebuilds the transcript when its content or inputs changed.
+func (s *convSession) prepare(a *boardApp, width int) bool {
+	kept := a.keptReplyKeys(s.context.member)
+	if !slices.Equal(kept, s.keptKeys) {
+		s.keptKeys = kept
+		s.stale = true
+	}
+	look, glyphs, inventory, work := a.look, a.glyphs(), a.view.references, a.work.references()
+	rendered := s.rendered
+	changed := s.stale || rendered == nil || rendered.width != width || rendered.look != look || rendered.glyphs != glyphs ||
+		rendered.identities != inventory || !sameWork(rendered.work, work)
+	if !changed {
+		return false
+	}
+	transcript := s.timelineTranscript(width, look, glyphs, inventory, work)
+	anchorSources := slices.Clone(transcript.mapped.sources)
+	transcript.mapped.sources = make([]int, len(transcript.mapped.lines))
+	for index := range transcript.mapped.sources {
+		transcript.mapped.sources[index] = index
+	}
+	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
+	transcript.anchorSources = anchorSources
+	s.rendered = transcript
+	s.stale = false
+	return true
+}
+
+// sameWork: the same held reference listing, as Rust compares its Arc.
+func sameWork(a, b workReferences) bool {
+	return a == nil && b == nil || a != nil && b != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+// keptReplyKeys are this agent's kept replies; kept replies join with
+// their feature, so none are known yet.
+func (a *boardApp) keptReplyKeys(member string) []string { return nil }
+
+// conversationRefresh is whether the selected conversation shows held,
+// loading or current content.
+type conversationRefreshState int
+
+const (
+	refreshCurrent conversationRefreshState = iota
+	refreshLoading
+	refreshRetained
+)
+
+func (a *boardApp) conversationRefresh(target OpsTarget) conversationRefreshState {
+	current := a.conversationTarget()
+	if !a.selected.managed || current == nil || *current != target {
+		return refreshCurrent
+	}
+	id, ok := Str(a.targetRow(target).Get("id"))
+	if !ok {
+		return refreshCurrent
+	}
+	session := a.conversation.sessions[keyOf(a.viewerID(), id)]
+	panePending := a.paneOutputEnabled() && canonicalIdentity(id) && (session == nil || !session.paneFresh)
+	sources := a.loading || a.conversationSourcesPending(target)
+	switch {
+	case !sources && !panePending:
+		return refreshCurrent
+	case session != nil && (session.rendered != nil || len(session.outgoing) > 0):
+		// The per-refresh pane read is silent: only a source read marks held content.
+		if sources {
+			return refreshRetained
+		}
+		return refreshCurrent
+	}
+	return refreshLoading
+}
+
+// conversationSourcesPending: the painted conversation still waits for
+// its finals, sends or bodies.
+func (a *boardApp) conversationSourcesPending(target OpsTarget) bool {
+	detail := a.conversationDetail(target)
+	if detail == nil || detail.agent == nil {
+		return false
+	}
+	owner := *detail.agent
+	held := a.heldConversationTimeline(keyOf(&owner.sender, owner.agent))
+	var timeline *timelinePage
+	if held != nil {
+		timeline = held.timeline
+	}
+	sends := sentKey(owner)
+	return !a.rowDetails.hasFinals(owner) ||
+		!a.awaitsSendReceipt(sends) && (a.rowDetails.sentStale || !a.rowDetails.hasSent(sends)) ||
+		slices.ContainsFunc(detail.messages(), func(message convReply) bool {
+			return !message.acquired && (message.key == nil || needsRequestBody(*message.key, timeline))
+		})
+}
+
+// conversationSpinner is the held content's refresh glyph, once the read
+// outlasted the spinner delay.
+func (a *boardApp) conversationSpinner(target OpsTarget) *string {
+	retained := a.conversationRefresh(target) == refreshRetained
+	id, ok := Str(a.targetRow(target).Get("id"))
+	if !ok {
+		return nil
+	}
+	session := a.conversation.sessions[keyOf(a.viewerID(), id)]
+	if session == nil {
+		return nil
+	}
+	if !retained {
+		session.refreshingMS = nil
+		return nil
+	}
+	now := nowMS()
+	if session.refreshingMS == nil {
+		session.refreshingMS = &now
+	}
+	if now < *session.refreshingMS+uint64(spinnerDelay.Milliseconds()) {
+		return nil
+	}
+	glyph := feedbackGlyph(now, a.motionAllowed(target))
+	return &glyph
+}
+
+// paintConversationLoading registers the viewport before content exists,
+// then centres one loading mark.
+func (a *boardApp) paintConversationLoading(buffer *tui.Buffer, area tui.Rect) {
+	a.showLines(buffer, PaneReplies, area, []tui.Line{{}})
+	text := "Loading conversation…"
+	width := uint16(min(clistyle.DisplayWidth(text), int(area.Width)))
+	row := tui.NewRect(area.X+(area.Width-width)/2, area.Y+satSub16(area.Height, 1)/2, width, min(area.Height, 1))
+	tui.PaintLeft(buffer, row, tui.StyledLine(fit(text, int(width)), a.look.role(clistyle.RoleMuted)))
+}
+
+// exchangeHeight measures the held group with the painter's wrapped body.
+func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
+	row := a.targetRow(target)
+	id, ok := Str(row.Get("id"))
+	if row == nil || !ok {
+		return 1
+	}
+	refresh := a.conversationRefresh(target)
+	if refresh == refreshLoading {
+		return ^uint16(0)
+	}
+	session := a.conversation.session(keyOf(a.viewerID(), id))
+	if refresh == refreshCurrent {
+		session.observeContext(a, target, row)
+	}
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.rendered == nil {
+		session.prepare(a, int(width))
+	}
+	waiting := (len(session.outgoing) == 0 || session.tail != nil) && session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
+	height := len(session.rendered.mapped.lines)
+	if waiting {
+		height++
+	}
+	if session.sendNowRequest() != nil {
+		height++
+	}
+	return uint16(min(height, int(^uint16(0))))
+}
+
+// renderExchange paints the selected conversation (conversation/exchange.rs render).
+func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsTarget, interactive bool) {
+	look := a.look
+	a.conversation.responseArea, a.conversation.sendNowHit = nil, nil
+	row := a.targetRow(target)
+	id, ok := Str(row.Get("id"))
+	if row == nil || !ok {
+		a.conversation.active = nil
+		paintEmptyState(buffer, area, "Selected agent unavailable.", nil, look)
+		return
+	}
+	identity := keyOf(a.viewerID(), id)
+	var earlierKey *string
+	if a.input == nil && !a.modalOpen() && !a.loading {
+		if key := a.readerKey("ScrollPageUp"); key != "" {
+			earlierKey = &key
+		}
+	}
+	refresh := a.conversationRefresh(target)
+	if refresh == refreshLoading {
+		a.conversation.active = &identity
+		a.conversation.session(identity)
+		a.paintConversationLoading(buffer, area)
+		return
+	}
+	switched := a.conversation.active == nil || *a.conversation.active != identity
+	a.conversation.active = &identity
+	session := a.conversation.session(identity)
+	if refresh == refreshCurrent {
+		session.observeContext(a, target, row)
+	}
+	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
+	rebuilt := (refresh == refreshCurrent || session.needsOutgoingPrepare()) && session.prepare(a, int(area.Width))
+	if session.rendered == nil {
+		session.prepare(a, int(area.Width))
+	}
+	sendNow := session.sendNowRequest()
+	chipRows := uint16(0)
+	if sendNow != nil && area.Height >= 3 {
+		chipRows = 1
+	}
+	footerRows := uint16(0)
+	if question && (len(session.outgoing) == 0 || session.tail != nil) && area.Height >= 3 {
+		footerRows = 1
+	}
+	// The optional waiting caption yields before the response or the input.
+	lines := session.rendered.mapped.lines
+	if len(lines)+int(footerRows+chipRows) > int(area.Height) {
+		footerRows = 0
+	}
+	body := tui.NewRect(area.X, area.Y, area.Width, satSub16(area.Height, footerRows+chipRows))
+	if body.IsEmpty() {
+		return
+	}
+	if session.follow {
+		a.scrolls[PaneReplies] = len(lines)
+	} else if switched || rebuilt {
+		a.scrolls[PaneReplies] = a.scrollOffset(PaneReplies)
+	}
+	offset, shown := a.showExchange(buffer, body, lines, earlierKey, func(index int, line tui.Line) tui.Line {
+		return session.feedbackLine(index, line, nowMS())
+	})
+	if interactive {
+		a.paintTranscriptLinks(buffer, body, offset, shown, session.rendered.mapped.mentions, identity)
+	}
+	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
+		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
+	}
+	if chipRows > 0 {
+		name, ok := Str(row.Get("name"))
+		if !ok {
+			name = "unknown agent"
+		}
+		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), *sendNow, name)
+	}
+	a.conversation.responseArea = &body
+}
+
+// paintTranscriptLinks registers and styles the shown rows' links.
+func (a *boardApp) paintTranscriptLinks(buffer *tui.Buffer, body tui.Rect, offset, shown int, mentions [][]paintedLink, transcript sessionKey) {
+	a.paintLinkHits(buffer, body, offset, shown, mentions, linkPaint{reader: true, role: clistyle.RoleText, transcript: &transcript})
+}
+
+// sendNowKeyHint is the chip's key, listed beside it and in the key help.
+const sendNowKeyHint = "Ctrl-S"
+
+// sendNowHit is the painted Send now chip a click or its key acts on.
+type sendNowHit struct {
+	area    tui.Rect
+	request string
+	to      string
+}
+
+// paintSendNowChip paints the chip right-aligned, keeping its key hint
+// readable on the left (conversation.rs send_now_chip).
+func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request, name string) {
+	busy := a.conversation.sendNowPending != nil && *a.conversation.sendNowPending == request
+	name = sanitize(name)
+	labels := []string{"Send now · " + name, "Send now"}
+	if busy {
+		labels = []string{"Sending now…"}
+	}
+	keep := uint16(len(sendNowKeyHint) + 2)
+	room := satSub16(footer.Width, keep)
+	taken := uint16(0)
+	for _, label := range labels {
+		if uint16(clistyle.DisplayWidth(label))+2 > room {
+			continue
+		}
+		active := !a.modal && !a.searching
+		row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignRight, Active: active}
+		if painted := row.Paint(buffer, footer, []tui.Button{tui.SecondaryButton(label).WithEnabled(!busy)})[0]; painted != nil {
+			taken = painted.Width + 1
+			if !busy && active {
+				a.conversation.sendNowHit = &sendNowHit{area: *painted, request: request, to: name}
+			}
+		}
+		break
+	}
+	tui.PaintLeft(buffer, tui.NewRect(footer.X, footer.Y, satSub16(footer.Width, taken), 1), tui.StyledLine(sendNowKeyHint, a.look.role(clistyle.RoleDim)))
+}
+
+// renderedSelectionHint is the focused conversation's guidance
+// (conversation/source.rs rendered_selection_hint).
+func (a *boardApp) renderedSelectionHint(width int) string {
+	if a.focused() != PaneReplies || a.input != nil || a.modalOpen() || a.searching {
+		return ""
+	}
+	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
+		return ""
+	}
+	const (
+		selectHint = "select text to copy · Shift+arrows select · Esc back"
+		withScreen = "select text to copy · Shift+arrows select · v live screen · Esc back"
+	)
+	if len([]rune(withScreen)) <= width {
+		return withScreen
+	}
+	return selectHint
+}
