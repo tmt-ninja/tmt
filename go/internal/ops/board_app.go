@@ -107,6 +107,8 @@ type boardApp struct {
 	terminalSendState terminalSends
 	// standalone is the Run command controller.
 	standalone standaloneState
+	// runWorker holds the run session for the run lane.
+	runWorker *runWorker
 	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
 	// it; unreadSession numbers openings.
 	unreadOverlay *unreadOverlay
