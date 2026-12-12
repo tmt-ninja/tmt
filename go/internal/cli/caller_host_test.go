@@ -85,14 +85,21 @@ func TestRequireIndependentHostMatchesNativeAllowHost(t *testing.T) {
 	}
 }
 
-// Native Failure::storage_access with Codex's sandbox refusal.
 func TestStorageNotWritableCarriesTheCodexSandboxRefusal(t *testing.T) {
 	t.Setenv("CODEX_SANDBOX", "seatbelt")
-	failure := identityStorageNotWritable(home.Root{Dir: t.TempDir()}, "Nothing was changed.")
-	if failure.Code != "STORAGE_NOT_WRITABLE" || failure.Refusal == nil || failure.Refusal.Reason != "codex-sandbox" ||
-		failure.Refusal.Fix != flavor.Binary+" run <name> codex" ||
-		!strings.HasPrefix(failure.Message, "This Codex runs commands in its sandbox, which blocks writes to TMT storage.\nThis agent can still receive") ||
-		!strings.Contains(failure.Message, "\nTMT data directory: ") || !strings.HasSuffix(failure.Message, ". Nothing was changed.") {
-		t.Fatalf("failure = %+v", failure)
+	root := home.Root{Dir: t.TempDir()}
+	for _, command := range []string{"reply", "x ack", "talk"} {
+		failure := commandStorageNotWritable(root, command, "retry")
+		label := flavor.Binary + " " + command
+		why := "This Codex sandbox does not let commands write TMT data, so " + label + " cannot save."
+		fix := "You do not need it: TMT records your final message in this turn as your reply."
+		if command == "talk" {
+			why = "This Codex sandbox blocks writes to TMT data at " + root.Dir + ", so " + label + " did not run."
+			fix = "Approve running it outside the sandbox when Codex asks; if your policy does not allow that, this command is not available in this Codex."
+		}
+		var buf strings.Builder
+		if err := failure.Human(&buf); err != nil || failure.Code != "STORAGE_NOT_WRITABLE" || failure.Refusal == nil || failure.Refusal.Reason != "codex-sandbox" || failure.Refusal.Fix != fix || failure.Message != why || buf.String() != "error: "+strings.TrimSuffix(why, ".")+"\nfix: "+strings.TrimSuffix(fix, ".")+"\n" {
+			t.Fatalf("%s refusal: %+v %q %v", command, failure, buf.String(), err)
+		}
 	}
 }

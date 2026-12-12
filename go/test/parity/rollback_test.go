@@ -22,7 +22,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -340,4 +344,96 @@ func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
 			t.Errorf("no pin for %s", key)
 		}
 	}
+}
+
+func TestRollbackAfterManagedCodexCapture(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires shipped nativecompat database")
+	}
+	root := t.TempDir()
+	database := filepath.Join(root, "tmt.db")
+	store, err := storage.Open(t.Context(), home.Root{Dir: root, Database: database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	agent := core.Identity{ID: "f54672ae-5a6f-4d3b-92a6-bfef8480d66c", Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}
+	reservation := core.BindingReservation{
+		Target: core.Binding{ID: "6c57fcc9-96b1-4022-b071-870b81288814", IdentityID: agent.ID, PaneID: "%1", PanePID: 789, PaneIncarnation: new("fixture-pane"),
+			Server: core.ServerEvidence{Host: "tmux", ID: "fixture", Socket: filepath.Join(root, "unused.sock"), PID: 456, StartTime: "fixture-server"}},
+		Publisher: core.ProcessIncarnation{PID: 123, StartIdentity: "fixture-publisher"}, CreatedAtMs: 2000, ExpiresAtMs: 3000}
+	start := ports.CodexHookObservation{
+		Owner:   core.ProcessIncarnation{PID: 601, StartIdentity: "fixture-owner"},
+		Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "fixture-provider"},
+		Session: "dbe69285-6405-4f2b-a643-755b742f5a8e", Kind: core.CodexHookStarted,
+		Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: 2600,
+	}
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(agent, 1000); err != nil {
+			return err
+		}
+		repo := tx.Bindings()
+		if ok, err := repo.Reserve(reservation, nil); err != nil || !ok {
+			return fmt.Errorf("reserve: %v", err)
+		}
+		b, err := repo.Activate(reservation, nil, 2100)
+		if err != nil || b == nil {
+			return fmt.Errorf("activate: %v", err)
+		}
+		intent := ports.LaunchIntent{Expected: *b, Driver: core.DriverCodex, Owner: start.Owner, CreatedAtMs: 2500, ExpiresAtMs: 3000}
+		if ok, err := repo.CreateLaunchIntent(intent); err != nil || !ok {
+			return fmt.Errorf("launch: %v", err)
+		}
+		start.Expected = *b
+		if ok, err := repo.ObserveCodexHook(start); err != nil || !ok {
+			return fmt.Errorf("start: %v", err)
+		}
+		admitted, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: start.Runtime, ObservedAtMs: 2800})
+		if err != nil || admitted == nil {
+			return fmt.Errorf("admit: %v", err)
+		}
+		start.Expected, start.Kind, start.Turn, start.ObservedAtMs = *admitted, core.CodexHookTurnStarted, "fixture-turn", 2900
+		if ok, err := repo.ObserveCodexHook(start); err != nil || !ok {
+			return fmt.Errorf("prompt: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	event, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+		Expected: start.Expected, Owner: start.Owner, Runtime: start.Runtime,
+		Driver: core.DriverCodex, ProviderSession: start.Session, Turn: &start.Turn,
+		ObservedAtMs: 3000, Final: &core.HookFinalText{Text: "saved", OriginalBytes: 5},
+	})
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Batch == nil || !core.ValidUUID(*event.Capture.Batch) || (*event.Capture.Batch)[14] != '5' {
+		t.Fatalf("prepared Codex capture: %+v %v", event, err)
+	}
+	if receipt, err := store.CommitCapture(t.Context(), *event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("capture: %+v %v", receipt, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkCapture := func() {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+database+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var body string
+		if err := db.QueryRowContext(t.Context(), `SELECT r.text FROM recent_responses r
+			JOIN capture_entries e ON e.response_sequence=r.sequence AND e.kind='final'
+			JOIN capture_batches b ON b.id=e.batch_id
+			JOIN hook_capture_receipts h ON h.batch_id=b.id
+			WHERE b.id=? AND b.driver='codex' AND h.event_id=?`, *event.Capture.Batch, event.ID).Scan(&body); err != nil || body != "saved" {
+			t.Fatalf("stored Codex final = %q, %v", body, err)
+		}
+	}
+	checkCapture()
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only: downloads the pinned Rust release")
+	}
+	runNative(t, fetchRollbackRelease(t, filepath.Join(t.TempDir(), "rust")), root, "identity", "show", "Member", "--json")
+	checkCapture()
 }

@@ -558,3 +558,88 @@ func TestExchangeReadHidesExpiredContentAndMetadataWithoutCleanup(t *testing.T) 
 		t.Fatalf("expiry observation changed stored state: cursor %d to %d, %v", before, after, err)
 	}
 }
+
+func TestCodexCaptureFirstFinalWinsOnItsOwnTurn(t *testing.T) {
+	for _, first := range []string{"explicit", "capture"} {
+		for _, same := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/same=%t", first, same), func(t *testing.T) {
+				store, service, clock := seedRequestService(t)
+				ctx := t.Context()
+				in := inboxRequest(sendNowID)
+				prepared, err := service.Enqueue(ctx, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const prompt = "delivered request"
+				if ok, err := service.StartChecklistReplyCapture(ctx, in.RequestID, prompt); err != nil || !ok {
+					t.Fatalf("capture start %t %v", ok, err)
+				}
+				stop := func(turn, text string) {
+					t.Helper()
+					c := core.HookPendingCapture{Identity: "receiver", Provider: "codex", Session: "session", Turn: &turn, NowMs: uint64(clock.ms)}
+					var seq uint64
+					if text != "" {
+						c.Response = &core.HookFinalText{Text: text, OriginalBytes: uint64(len(text))}
+						seq = 1
+					}
+					if err := store.transact(ctx, false, func(r records) error { return settleHookPassthrough(r, &c, seq, c.NowMs) }); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check := func(state, want string) {
+					t.Helper()
+					var got string
+					if err := store.db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", in.RequestID).Scan(&got); err != nil || got != state {
+						t.Fatalf("state=%s want=%s err=%v", got, state, err)
+					}
+					if err := store.transact(ctx, true, func(r records) error {
+						final, err := r.Responses().FindByRequest(in.RequestID)
+						if (want == "" && final != nil) || (want != "" && (final == nil || final.Body != want)) {
+							t.Fatalf("final=%+v want=%q", final, want)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				stop("previous", "unrelated")
+				check("pending", "")
+				if err := store.transact(ctx, false, func(r records) error {
+					ok, err := bindPassthroughPrompt(r, "receiver", "session", new("answer"), prompt, uint64(clock.ms))
+					if !ok {
+						t.Fatal("exact prompt was not bound")
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				stop("previous", "late")
+				stop("answer", "")
+				check("bound", "")
+				reply := core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "explicit"}
+				hook := "capture"
+				if same {
+					hook = first
+					reply.Body = first
+				}
+				if first == "explicit" {
+					if _, err := service.SubmitResponse(ctx, reply); err != nil {
+						t.Fatal(err)
+					}
+				}
+				clock.ms++
+				stop("answer", hook)
+				check("answered", first)
+				if first == "capture" {
+					if got, err := service.SubmitResponse(ctx, reply); err != nil || got.Body != first {
+						t.Fatalf("late reply %+v %v", got, err)
+					}
+				}
+				reply.Receipt = core.EncodeReceipt(in.RequestID, "wrong", in.Route)
+				_, err = service.SubmitResponse(ctx, reply)
+				requireRequestFailure(t, err, "RESPONSE_RECEIPT_MISMATCH", 1)
+				check("answered", first)
+			})
+		}
+	}
+}

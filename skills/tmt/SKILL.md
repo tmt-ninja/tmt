@@ -84,7 +84,13 @@ such as adding a note to a row on the Squad board, has no command.
 
 ### Caller identity
 
-If an error has reason `codex-shared-server` or `codex-sandbox`, stop and tell
+For a Codex request that says your final message is the reply, answer in that
+turn. TMT records the final message at Stop. If `reply` or `x ack` fails with
+`codex-sandbox`, finish the answer in chat. For other authorized writes, use
+Codex's normal approval prompt. If policy forbids approval, report that the
+command is unavailable. Never change provider configuration to gain access.
+
+If an error has reason `codex-shared-server`, stop and tell
 the user: "Exit Codex and restart it with `tmt run <name> codex`." Use the
 error's exact `fix` command when it supplies the name. This agent can still
 receive messages, but cannot name itself, send as itself or reply; anyone
@@ -165,8 +171,8 @@ handling; localized diagnostic wording does not establish a denial by itself.
 For other sandbox failures, the provider's normal escalation may be needed for the
 same authorized command. An identical `reply` retry is safe only when the error says nothing was
 stored; keep the request ID, receipt and body unchanged. Never delete storage or
-invent tmux caller variables. TMT-managed Codex launches allow the TMT data directory
-through launch arguments; they never edit provider configuration.
+invent tmux caller variables. TMT leaves Codex sandbox permissions and
+provider configuration unchanged.
 
 `help`, `-V`/`--version`, `learn` and `run` reject
 `--json` with `JSON_UNSUPPORTED`; run them without that flag.

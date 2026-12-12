@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -38,6 +39,55 @@ describe(
   'runtime-owned caller attribution through real process ancestry',
   { concurrent: false },
   () => {
+    it('explains capture and approval when the Codex command sandbox refuses writes', async () => {
+      await withE2EFixture(async (fixture) => {
+        const cli = fixture.executables.cli;
+        const root = path.join(fixture.root, 'refusing-sandbox');
+        mkdirSync(root, { mode: 0o500 });
+        const denied = (args: string[]) => {
+          const result = spawnSync(cli.executable, [...cli.args, '--json', ...args], {
+            encoding: 'utf8',
+            timeout: 5000,
+            env: {
+              PATH: process.env.PATH,
+              HOME: fixture.root,
+              TMT_HOME: root,
+              CODEX_SANDBOX: 'fixture',
+            },
+          });
+          expect(result.status, result.stderr + result.stdout).toBe(1);
+          expect(result.stderr).toBe('');
+          return JSON.parse(result.stdout).error;
+        };
+        try {
+          expect(
+            denied([
+              'reply',
+              'req_12345678-0000-4000-8000-000000000000',
+              '--receipt',
+              'v2_AAAAAAAAAAAAAAAAAAAAAA',
+              '--message',
+              'private',
+            ])
+          ).toMatchObject({
+            code: 'STORAGE_NOT_WRITABLE',
+            reason: 'codex-sandbox',
+            message:
+              'This Codex sandbox does not let commands write TMT data, so tmt reply cannot save.',
+            fix: 'You do not need it: TMT records your final message in this turn as your reply.',
+          });
+          expect(denied(['talk', 'Member', 'private', '--detach'])).toMatchObject({
+            code: 'STORAGE_NOT_WRITABLE',
+            reason: 'codex-sandbox',
+            message: `This Codex sandbox blocks writes to TMT data at ${root}, so tmt talk did not run.`,
+            fix: 'Approve running it outside the sandbox when Codex asks; if your policy does not allow that, this command is not available in this Codex.',
+          });
+        } finally {
+          chmodSync(root, 0o700);
+        }
+      });
+    });
+
     it('launches and resumes the managed provider embedded without changing provider configuration', async () => {
       await withE2EFixture(async (fixture) => {
         const pane = fixture.createShellPane('managed-runtime').pane;
@@ -45,7 +95,7 @@ describe(
         const fake = path.join(fixture.wrapperDir, 'codex');
         writeExecutable(
           fake,
-          `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(process.argv.slice(2)) + String.fromCharCode(10));\n`,
+          `#!${process.execPath}\nif (process.argv.slice(2).includes('--add-dir')) process.exit(77);\nrequire('node:fs').appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(process.argv.slice(2)) + String.fromCharCode(10));\n`,
           0o700
         );
         const home = path.join(fixture.root, 'managed-home');
@@ -105,11 +155,7 @@ describe(
         expect(calls).toHaveLength(2);
         for (const args of calls) {
           expect(args.filter((word) => word === '--no-daemon')).toHaveLength(1);
-          // No sandbox_mode is set, so Codex picks its own policy and TMT keeps its
-          // storage grant (#6269); the provider configuration is still not changed.
-          const grant = args.indexOf('--add-dir');
-          expect(args.slice(grant, grant + 2)).toEqual(['--add-dir', fixture.globalDir]);
-          expect(args.filter((word) => word === '--add-dir')).toHaveLength(1);
+          expect(args).not.toContain('--add-dir');
         }
         expect(calls[0]).toContain('fixture-model');
         expect(calls[1][0]).toBe('resume');

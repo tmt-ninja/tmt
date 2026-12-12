@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -793,7 +794,9 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 
 			interrupted := prepare(2900, false, true)
 			editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?`, bindingOwnerID)
-			commit(interrupted)
+			if receipt, err := store.CommitCapture(t.Context(), *interrupted); err != nil || receipt.Outcome != core.HookCaptureNotApplicable {
+				t.Fatalf("channel changed after preparation: %+v %v", receipt, err)
+			}
 			turn.Turn, turn.ObservedAtMs = "turn-three", 2910
 			observeCodexFixture(t, store, turn, false) // Capture did not bless the independent preference change.
 		})
@@ -823,5 +826,118 @@ func TestCodexHookStagedForeignThreadIsAdmittedLikeNative(t *testing.T) {
 	if snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID); snapshot.Selected == nil ||
 		snapshot.Selected.ProviderSession != other.Session {
 		t.Fatalf("remembered after the staged foreign thread = %+v", snapshot.Selected)
+	}
+}
+
+func TestCodexSelectionAcrossUsageWrites(t *testing.T) {
+	for _, name := range []string{"usage only", "channel changed", "legacy batch"} {
+		t.Run(name, func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			createCodexHookIntent(t, store, intent)
+			observeCodexFixture(t, store, event, true)
+			admitted := admitCodexFixture(t, store, intent, event.Runtime)
+			if admitted == nil {
+				t.Fatal("launch not admitted")
+			}
+			event.Expected = *admitted
+			event.Kind = core.CodexHookTurnStarted
+			sample := func(at uint64) {
+				t.Helper()
+				target, err := store.ReadRuntimeUsageTarget(t.Context(), bindingOwnerID)
+				if err != nil || target == nil || target.State == nil {
+					t.Fatalf("read usage: %+v %v", target, err)
+				}
+				next := *target.State
+				var doc map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(next.JSON), &doc); err != nil {
+					t.Fatal(err)
+				}
+				doc["usage"] = json.RawMessage(`{"tokens":1,"windowTokens":100,"observedAtMs":` + strconv.FormatUint(at, 10) + `}`)
+				next.JSON, err = encodeDriverState(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := store.CommitRuntimeUsage(t.Context(), core.RuntimeUsageObservation{Expected: *target, NextState: &next, ObservedAtMs: at}); err != nil || !ok {
+					t.Fatalf("usage commit %t %v", ok, err)
+				}
+			}
+			for i, turn := range []string{"first", "second"} {
+				driver, err := NewRequestService(store, &requestClock{ms: 2840}).ReplyCapturingDriver(t.Context(), bindingOwnerID)
+				if err != nil || driver != core.DriverCodex {
+					t.Fatalf("before %s talk: driver=%q err=%v", turn, driver, err)
+				}
+				event.Turn, event.Prompt, event.ObservedAtMs = turn, &turn, 2850+uint64(i)*50
+				seedPiPromptRequest(t, store, turn, turn, event.ObservedAtMs-1)
+				editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply) VALUES (?,?,'pending',?,1)`, turn, event.ObservedAtMs-1, turn)
+				observeCodexFixture(t, store, event, true)
+				switch name {
+				case "channel changed":
+					editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?", bindingOwnerID)
+				case "legacy batch":
+					editResumeFixture(t, store, "UPDATE capture_batches SET closed_ms=2851 WHERE closed_ms IS NULL")
+					editResumeFixture(t, store, `INSERT INTO capture_batches
+						(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms)
+						SELECT '03aa3566-b560-46bb-b929-68490b91926d',identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms
+						FROM capture_batches WHERE closed_ms=2851`)
+				default:
+					if i == 0 {
+						sample(2851)
+					}
+				}
+				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Expected: event.Expected, Owner: event.Owner, Runtime: event.Runtime, Driver: core.DriverCodex,
+					ProviderSession: event.Session, Turn: &turn, ObservedAtMs: event.ObservedAtMs + 5, Final: &core.HookFinalText{Text: turn, OriginalBytes: uint64(len(turn))}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name != "usage only" {
+					if capture != nil {
+						t.Fatal("unverified batch admitted Stop")
+					}
+					driver, err = NewRequestService(store, &requestClock{ms: 2856}).ReplyCapturingDriver(t.Context(), bindingOwnerID)
+					if err != nil || driver != "" {
+						t.Fatalf("expected receipt prompt, driver=%q err=%v", driver, err)
+					}
+					return
+				}
+				if capture == nil {
+					t.Fatal("usage update dropped Stop")
+				}
+				if receipt, err := store.CommitCapture(t.Context(), *capture); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+					t.Fatalf("receipt %+v %v", receipt, err)
+				}
+				var body string
+				if err := store.db.QueryRowContext(t.Context(), "SELECT body FROM request_responses WHERE request_id=?", turn).Scan(&body); err != nil || body != turn {
+					t.Fatalf("reply %q for %q: %v", body, turn, err)
+				}
+				if i == 0 {
+					sample(2860)
+				}
+			}
+		})
+	}
+}
+
+func TestCodexReceiptUnlessVerifiedManagedStart(t *testing.T) {
+	for name, mutation := range map[string]string{
+		"unmanaged":           "UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL",
+		"launch missing":      "DELETE FROM launch_observations",
+		"stale launch":        "UPDATE launch_observations SET preferences_fingerprint=lower(hex(zeroblob(32)))",
+		"other runtime":       "UPDATE bindings SET runtime_start_identity='replacement'",
+		"session not started": "UPDATE identity_session_preferences SET driver_state=NULL,driver_state_version=NULL",
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			createCodexHookIntent(t, store, intent)
+			observeCodexFixture(t, store, event, true)
+			if admitCodexFixture(t, store, intent, event.Runtime) == nil {
+				t.Fatal("launch not admitted")
+			}
+			editResumeFixture(t, store, mutation)
+			service := NewRequestService(store, &requestClock{ms: 2850})
+			if driver, err := service.ReplyCapturingDriver(t.Context(), bindingOwnerID); err != nil || driver != "" {
+				t.Fatalf("expected receipt prompt, got %q %v", driver, err)
+			}
+		})
 	}
 }

@@ -445,20 +445,12 @@ func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, 
 		AND session_id=? AND runtime_pid=? AND runtime_start=? AND closed_ms IS NULL`, binding.IdentityID, binding.ID,
 		*recipient.driver, activity.Session, activity.PID, activity.Start).Scan(&batch)
 	if isNoRows(err) {
-		batch, err = newStorageUUID()
+		batch, err = beginPromptBatch(r, promptBoundary{
+			binding: *binding, driver: *recipient.driver,
+			runtime: core.ProcessIncarnation{PID: activity.PID, StartIdentity: activity.Start},
+			session: activity.Session, turn: activity.Turn, now: now,
+		})
 		if err != nil {
-			return err
-		}
-		if _, err := r.exec("UPDATE capture_batches SET closed_ms=?2 WHERE identity_id=?1 AND closed_ms IS NULL",
-			binding.IdentityID, now); err != nil {
-			return err
-		}
-		if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,
-			provider_turn,created_ms) VALUES(?,?,?,?,?,?,?,?,?)`, batch, binding.IdentityID, binding.ID, *recipient.driver,
-			activity.Session, activity.PID, activity.Start, activity.Turn, now); err != nil {
-			return err
-		}
-		if err := pruneCaptureTimeline(r, binding.IdentityID, now); err != nil {
 			return err
 		}
 	} else if err != nil {

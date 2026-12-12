@@ -30,8 +30,7 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 		effort string
 		extra  []string
 		args   []string
-		// managed is the fresh Codex argv after the managed launch step, the
-		// native prepare_managed_launch order (drivers/codex.rs tests).
+		// managed is the fresh Codex argv after the managed launch step.rs tests).
 		managed []string
 	}{
 		{"claude exact resume", claude.Driver{Executable: fake}, session, "high", []string{"--", "literal prompt"},
@@ -42,10 +41,10 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 			[]string{"-m", "chosen", "--remote", "endpoint"}, []string{"-m", "chosen", "--remote", "endpoint"}},
 		{"codex flag-looking prompt", codex.Driver{Executable: fake}, "", "", []string{"--", "--remote"},
 			[]string{"-m", "chosen", "--", "--remote"},
-			[]string{"--no-daemon", "--add-dir", "/state", "-m", "chosen", "--", "--remote"}},
+			[]string{"--no-daemon", "-m", "chosen", "--", "--remote"}},
 		{"codex flag-looking value", codex.Driver{Executable: fake}, "", "", []string{"--profile", "--remote"},
 			[]string{"-m", "chosen", "--profile", "--remote"},
-			[]string{"--no-daemon", "--add-dir", "/state", "-m", "chosen", "--profile", "--remote"}},
+			[]string{"--no-daemon", "-m", "chosen", "--profile", "--remote"}},
 		{"gemini", gemini.Driver{Executable: fake}, "", "", []string{"--", "literal prompt"},
 			[]string{"--model", "chosen", "--", "literal prompt"}, nil},
 	} {
@@ -61,7 +60,7 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 				t.Fatalf("launch path %q, cwd %q, argv %q", got.Path, got.Dir, got.Args)
 			}
 			if tc.managed != nil {
-				if managed := codex.PrepareManagedLaunch(got, "/state", false); !slices.Equal(managed.Args, tc.managed) {
+				if managed := codex.PrepareManagedLaunch(got, false); !slices.Equal(managed.Args, tc.managed) {
 					t.Fatalf("managed argv %q, want %q", managed.Args, tc.managed)
 				}
 			}

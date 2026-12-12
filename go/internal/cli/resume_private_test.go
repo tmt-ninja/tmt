@@ -239,7 +239,10 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		// writes as its printf makes, so readiness is the record being
 		// the expected text; the bound is waitForPrivateFake's. Any other
 		// record is still read and reported below when the bound ends.
-		want := "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
+		want := "resume\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
+		if native != "" {
+			want = "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
+		}
 		for ready := time.Now().Add(5 * time.Second); time.Now().Before(ready) && ctx.Err() == nil; {
 			if written, err := os.ReadFile(wrapperRecord); err == nil && string(written) == want {
 				break

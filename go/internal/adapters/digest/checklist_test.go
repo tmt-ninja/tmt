@@ -159,7 +159,28 @@ func (f *capturedChecklistFixture) StartDigestReplyCapture(_ context.Context, re
 	return f.startErr == nil, f.startErr
 }
 
-func TestAgyIdleChecklistFitsOneReplyAndStartsCaptureBeforePaste(t *testing.T) {
+func TestCodexBoundaryLeavesReplyableWorkForAPrompt(t *testing.T) {
+	input := ClaimInput{Opportunity: core.DigestOpportunityTurnBoundary, Launch: &core.DigestLaunchFence{Driver: core.DriverCodex}, IdentityID: "worker", NowMs: 5000}
+	first := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, Source: core.DigestSourceIncoming, Kind: core.DigestKindFyi, Prompt: new("notice")}
+	second := first
+	second.Sequence, second.Reply = 2, &core.DigestReplyProof{Receipt: "v2_fixture"}
+	f := &checklistFixture{items: []core.DigestItem{first, second}, readSize: 1}
+	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim == nil || claim.Batch.ThroughSequence != 1 || !strings.Contains(claim.Text, "notice") {
+		t.Fatalf("notice prefix %+v %v", claim, err)
+	}
+	f = &checklistFixture{items: []core.DigestItem{second}}
+	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim != nil || f.claim.ThroughLimit != nil {
+		t.Fatalf("reply claimed before prompt %+v %v", claim, err)
+	}
+}
+
+func TestIdleChecklistFitsOneReplyAndStartsCaptureBeforePaste(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverAgy, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) { checkIdleCapture(t, driver) })
+	}
+}
+
+func checkIdleCapture(t *testing.T, driver core.DriverName) {
 	const id = core.RequestID("req_09175482-a733-409c-b94e-05f93de8e1a8")
 	first := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: id,
 		Source: core.DigestSourceIncoming, Kind: core.DigestKindReview, Prompt: new("first request"),
@@ -171,7 +192,7 @@ func TestAgyIdleChecklistFitsOneReplyAndStartsCaptureBeforePaste(t *testing.T) {
 		if fail {
 			f.startErr = errors.New("fixture capture unavailable")
 		}
-		target := &PreparedDelivery{Launch: core.DigestLaunchFence{Driver: core.DriverAgy}}
+		target := &PreparedDelivery{Launch: core.DigestLaunchFence{Driver: driver}}
 		target.sendAfterProof = func(ctx context.Context, text string, before func(context.Context) error) (ports.DeliveryOutcome, bool, error) {
 			if f.request != "" {
 				t.Fatal("capture ran before the final proof")

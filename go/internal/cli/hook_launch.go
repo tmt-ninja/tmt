@@ -158,8 +158,8 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverCodex:
 		if unavailable != nil {
-			// The state-root grant is CodexLifecycle::prepare_launch, not a hook.
-			command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
+			// Embedded mode is independent of hook composition.
+			command = codex.PrepareManagedLaunch(command, expectation != nil)
 			break
 		}
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
@@ -169,10 +169,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		before := command.Args
 		if expectation != nil {
-			// Native run.rs prepares an exact resume's session hooks
-			// (prepare_launch_hooks) before CodexLifecycle::prepare_launch
-			// splices the state-root grant after 'resume' (codex.rs:505-513):
-			// 'resume --add-dir <root> -c hooks=... <thread>'.
+			// Preserve the positional session before the embedded mode flag.
 			composed, err := codex.ComposeEmbeddedObservers(command, executable)
 			if err != nil {
 				// Native run.rs prepare_launch_hooks (codex.rs:690): the
@@ -182,9 +179,9 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			}
 			command = composed
 			hooksInstalled = !slices.Equal(before, command.Args)
-			command = codex.PrepareManagedLaunch(command, root.Dir, true)
+			command = codex.PrepareManagedLaunch(command, true)
 		} else {
-			command = codex.PrepareManagedLaunch(command, root.Dir, false)
+			command = codex.PrepareManagedLaunch(command, false)
 			before = command.Args
 			composed, err := codex.ComposeEmbeddedObservers(command, executable)
 			if err != nil {

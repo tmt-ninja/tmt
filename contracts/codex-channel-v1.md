@@ -138,7 +138,8 @@ and product-routing evidence remain separate from live provider qualification.
 
 One delivery creates one immutable `thread/queue/add` request for the enrolled
 thread. A correlated response with the exact caller ID and input echo records
-queue acceptance, not processing or completion. Only a durable `tmt reply`
+queue acceptance, not processing or completion. Only a durable reply from the
+[matching turn or an explicit reply](driver-protocol-v1.md#runtime-operations)
 completes the TMT request. Caller IDs are not provider deduplication keys.
 
 A correlated error alone cannot prove absence of queue side effects. The adapter
@@ -299,7 +300,8 @@ Fresh permission options go to the TUI that creates the new thread and to the
 app-server defaults. `-s`/`--sandbox` accepts `read-only`, `workspace-write` or
 `danger-full-access`; `-a`/`--ask-for-approval` accepts `untrusted`, `on-request`
 or `never`. Exact remote resume never receives permission overrides. Absent
-flags preserve provider defaults. Unsupported values are refused before spawn.
+flags preserve provider defaults. TMT never adds a writable state root with
+`--add-dir` or consults sandbox profiles to grant access. Unsupported values are refused before spawn.
 
 Generic `-c`/`--config` permission roots (`approval_policy`, `approvals_reviewer`,
 `sandbox_mode`, `default_permissions`, `permissions`, `network`, and
@@ -470,8 +472,8 @@ UserPromptSubmit emits context only for incoming attention or extension
 contributions; a verified prompt with neither produces empty stdout.
 
 A verified main-thread Stop hook means common Idle activity while the runtime
-remains Running. A queue receipt means queued only; only a durable `tmt reply`
-settles a TMT request. A timeout never cancels, resends, pastes or infers
+remains Running. A queue receipt means queued only; only a durable reply from a matched
+Stop or explicit reply settles a TMT request. A timeout never cancels, resends, pastes or infers
 completion. TMT does not add an observer thread subscription or use an
 unsubscribed observer's missing `turn/completed` as completion evidence.
 

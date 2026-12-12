@@ -372,7 +372,7 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	// consented usage follow-up (provider_hook_command.rs:400-403, :504-507,
 	// :537-541).
 	usage := !activityOnly && !event.Interrupted && codex.UsageConsented(root)
-	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly, usage)
+	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, usage)
 	if err != nil || prepared == nil {
 		return false, err
 	}
@@ -380,14 +380,15 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 }
 
 func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
-	event codex.ActivityHook, activityOnly, usage bool,
+	event codex.ActivityHook, usage bool,
 ) (*core.HookCaptureEvent, error) {
 	var model *string
 	if event.Model != "" {
 		model = &event.Model
 	}
 	final := event.Final
-	if activityOnly || event.Interrupted {
+	// The launch observer owns final capture when setup has no Stop observer.
+	if event.Interrupted {
 		final = nil
 	}
 	preparation := ports.HookCapturePreparation{

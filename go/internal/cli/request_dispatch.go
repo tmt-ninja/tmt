@@ -126,6 +126,9 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			if flow {
 				return exchangeFlowFailure(err)
 			}
+			if command == "x" && len(inv.path) == 2 && inv.path[1] == "ack" && storage.IsNotWritable(err) {
+				return commandStorageNotWritable(root, "x ack", "No exchange attention was changed.")
+			}
 			return requestOpenFailure(root, command, err)
 		}
 		app.store = store
@@ -159,7 +162,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 		return app.reply(ctx, root, inv, body)
 	case "result":
 		return app.resultWithFailure(ctx, inv.operands[0], func(err error) *output.Failure {
-			return responseStorageFailure(root, err, "No result was changed; retrying the identical command is safe.")
+			return responseStorageFailure(root, command, err, "No result was changed; retrying the identical command is safe.")
 		})
 	case "x":
 		if flow {
@@ -179,13 +182,13 @@ func requestOpenFailure(root home.Root, command string, err error) *output.Failu
 	if storage.IsNotWritable(err) {
 		switch command {
 		case "x":
-			return identityStorageNotWritable(root, "No exchange attention was changed.")
+			return commandStorageNotWritable(root, command, "No exchange attention was changed.")
 		case "reply":
-			return identityStorageNotWritable(root, "Nothing was stored; retrying the identical reply command is safe.")
+			return commandStorageNotWritable(root, command, "Nothing was stored; retrying the identical reply command is safe.")
 		case "result":
-			return identityStorageNotWritable(root, "No result was changed; retrying the identical command is safe.")
+			return commandStorageNotWritable(root, command, "No result was changed; retrying the identical command is safe.")
 		case "talk":
-			return identityStorageNotWritable(root, "No message was sent; retrying the identical command is safe.")
+			return commandStorageNotWritable(root, command, "No message was sent; retrying the identical command is safe.")
 		}
 	}
 	switch command {

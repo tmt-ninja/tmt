@@ -114,6 +114,14 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	if err != nil {
 		return false, err
 	}
+	if turnStart && digest != launch.digest {
+		matches, err := codexPromptSelectionMatches(r.records, binding.ID, event.Runtime, event.Session, nil)
+		if err != nil || !matches {
+			return false, err
+		}
+		// Do not promote the narrower prompt proof to a launch fingerprint.
+		return r.observeCodexTurnStart(event, "")
+	}
 	if digest != launch.digest {
 		ok, err := r.matchingResumeObservation(binding.IdentityID, core.DriverCodex, event.Mode, event.Session, launch.digest, launch.starts, !turnStart)
 		if err != nil || !ok {

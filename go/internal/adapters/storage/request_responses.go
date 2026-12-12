@@ -72,6 +72,18 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 			return core.FinalResponse{}, nil, responseExpired()
 		}
 		if body != existing.Body {
+			// Receipt and expiry are checked first. Only a confirmed Codex
+			// hook final can turn a different late explicit reply into a no-op.
+			var captured bool
+			if err := r.one(`SELECT EXISTS(SELECT 1 FROM request_passthrough
+				WHERE request_id=? AND state='answered' AND records_reply=1
+				AND answer_provider='codex' AND reply_refusal IS NULL
+				AND answer_ended_ms=?)`, id, existing.SubmittedAtMs).Scan(&captured); err != nil {
+				return core.FinalResponse{}, nil, err
+			}
+			if captured {
+				return *existing, nil, nil
+			}
 			return core.FinalResponse{}, nil, requestFailure("RESPONSE_CONFLICT", "Request already has a different final response.", 5)
 		}
 		return *existing, nil, nil

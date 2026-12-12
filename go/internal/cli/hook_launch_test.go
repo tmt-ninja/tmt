@@ -151,7 +151,7 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 					t.Fatalf("wrong bridge readiness: %v", err)
 				}
 			}
-			if tc.provider == core.DriverCodex && !slices.Equal(command.Args, []string{"--add-dir", root.Dir, "--no-daemon"}) {
+			if tc.provider == core.DriverCodex && !slices.Equal(command.Args, []string{"--no-daemon"}) {
 				t.Fatalf("managed Codex launch = %q", command.Args)
 			}
 		})
@@ -440,10 +440,7 @@ func isResumeDrift(err error) bool {
 	return errors.As(err, &failure) && failure.Code == "RUNTIME_CONFLICT" && failure.Status == 5 && failure.Reason == "resume_drift"
 }
 
-// direct-session.e2e.test.ts:622-632: native prepares an exact Codex
-// resume's session hooks before CodexLifecycle::prepare_launch splices the
-// state-root grant after 'resume' (codex.rs:505-513).
-func TestHookLaunchCodexResumeGrantsStateBeforeSessionHooks(t *testing.T) {
+func TestHookLaunchCodexResumeKeepsSessionHooksWithoutGrant(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	executable := filepath.Join(root.Dir, flavor.Binary)
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
@@ -460,8 +457,8 @@ func TestHookLaunchCodexResumeGrantsStateBeforeSessionHooks(t *testing.T) {
 		&core.ResumeExpectation{Driver: core.DriverCodex, ProviderSession: thread})
 	command, hooks := prep.Spec, prep.HooksInstalled
 	args := command.Args
-	if err != nil || !hooks || len(args) != 7 || !slices.Equal(args[:4], []string{"resume", "--add-dir", root.Dir, "-c"}) ||
-		!strings.HasPrefix(args[4], "hooks=") || !slices.Equal(args[5:], []string{thread, "--no-daemon"}) {
+	if err != nil || !hooks || len(args) != 5 || !slices.Equal(args[:2], []string{"resume", "-c"}) ||
+		!strings.HasPrefix(args[2], "hooks=") || !slices.Equal(args[3:], []string{thread, "--no-daemon"}) {
 		t.Fatalf("resume argv = %q hooks=%t err=%v", args, hooks, err)
 	}
 }
@@ -504,7 +501,7 @@ func TestHookLaunchUnavailableExecutableKeepsTheOriginalCommand(t *testing.T) {
 		hookEnv := slices.ContainsFunc(prep.Spec.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") })
 		wantArgs := input.Args
 		if provider == core.DriverCodex {
-			wantArgs = codex.PrepareManagedLaunch(input, root.Dir, false).Args
+			wantArgs = codex.PrepareManagedLaunch(input, false).Args
 		}
 		if err != nil || prep.HooksUnavailable == nil || prep.Intent == nil || prep.HooksInstalled || hookEnv ||
 			!slices.Equal(prep.Spec.Args, wantArgs) {
@@ -515,8 +512,7 @@ func TestHookLaunchUnavailableExecutableKeepsTheOriginalCommand(t *testing.T) {
 }
 
 // codex-channel.e2e.test.ts:1194-1223: native codex/digest.rs prepare
-// refuses unsafe hook sources; run launches the original command (with
-// only the state-root grant) behind the hooks-unavailable diagnostic.
+// refuses unsafe hook sources; run launches the original command behind the hooks-unavailable diagnostic.
 func TestHookLaunchCodexRefusedCompositionKeepsTheOriginalCommand(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	executable := filepath.Join(root.Dir, flavor.Binary)
@@ -532,7 +528,7 @@ func TestHookLaunchCodexRefusedCompositionKeepsTheOriginalCommand(t *testing.T) 
 			core.DriverCodex, input, core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, executable, true, nil)
 		hookEnv := slices.ContainsFunc(prep.Spec.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") })
 		if err != nil || prep.HooksUnavailable == nil || prep.Intent == nil || prep.HooksInstalled || hookEnv ||
-			!slices.Equal(prep.Spec.Args, codex.PrepareManagedLaunch(input, root.Dir, false).Args) {
+			!slices.Equal(prep.Spec.Args, codex.PrepareManagedLaunch(input, false).Args) {
 			t.Fatalf("%q: argv=%q hooks=%t hookEnv=%t unavailable=%v err=%v", args, prep.Spec.Args, prep.HooksInstalled, hookEnv, prep.HooksUnavailable, err)
 		}
 	}

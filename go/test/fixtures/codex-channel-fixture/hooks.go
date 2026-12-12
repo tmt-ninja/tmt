@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -184,6 +185,9 @@ func digestSteps(args []string, session func() string) {
 }
 
 func runDigestSteps(args []string, session func() string) error {
+	if os.Getenv("MOCK_SANDBOX_MODE") == "read-only" && slices.Contains(args, "--add-dir") {
+		return errors.New("read-only sandbox refused a write grant")
+	}
 	definitions, err := digestDefinitions(args)
 	if err != nil {
 		return err
@@ -228,11 +232,15 @@ func runDigestStep(data []byte, definitions map[string][]hookGroup, current stri
 	}
 	name := value("hookEvent", "Stop")
 	active, _ := step["active"].(bool)
-	payload, err := json.Marshal(object{
+	event := object{
 		"hook_event_name": name, "source": value("source", "startup"), "session_id": value("session", current),
 		"turn_id": value("turn", "fixture-turn"), "stop_hook_active": active,
-		"transcript_path": nil, "model": "fixture-digest-model", "prompt": "fixture prompt",
-	})
+		"transcript_path": nil, "model": "fixture-digest-model", "prompt": value("prompt", "fixture prompt"),
+	}
+	if final, ok := step["final"].(string); ok {
+		event["last_assistant_message"] = final
+	}
+	payload, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}

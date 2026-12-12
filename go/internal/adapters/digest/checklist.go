@@ -81,6 +81,16 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 	if err != nil || len(page.Items) == 0 {
 		return nil, ChecklistFitting, err
 	}
+	// A Stop continuation has no new UserPromptSubmit to bind the answer.
+	// Leave replyable Codex work for a separately verified idle paste.
+	if input.Opportunity == core.DigestOpportunityTurnBoundary && input.Launch != nil && input.Launch.Driver == core.DriverCodex {
+		for i, item := range page.Items {
+			if item.Reply != nil {
+				page.Items = page.Items[:i]
+				break
+			}
+		}
+	}
 	request.Kind = core.DigestProjectionFull
 	claimThrough := func(through uint64, wakeLine bool) (*ClaimedChecklist, ChecklistStage, error) {
 		if through == 0 {
@@ -312,15 +322,15 @@ func DeliverChecklist(ctx context.Context, store ports.DigestStore, input ClaimI
 	return &outcome, SettleClaim(ctx, store, claim.Batch, outcome, started, uint64(time.Now().UnixMilli()))
 }
 
-// DeliverIdleChecklist starts an Agy reply capture after the fresh launch
+// DeliverIdleChecklist starts a reply capture after the fresh launch
 // proof and before the host sees any of the exact rendered checklist.
 func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput, target *PreparedDelivery) (*ports.DeliveryOutcome, error) {
 	input.Launch = &target.Launch
-	if target.Launch.Driver != core.DriverAgy {
+	if !target.Launch.Driver.CapturesReplies() {
 		return DeliverChecklist(ctx, store, input, target.Send)
 	}
 	if target.sendAfterProof == nil {
-		return nil, errors.New("Agy Digest reply capture unavailable")
+		return nil, errors.New("Digest reply capture unavailable")
 	}
 	input.capturesReplies = true
 	claim, err := ClaimChecklist(ctx, store, input)
@@ -330,7 +340,11 @@ func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input Cl
 	var captureErr error
 	start := func(ctx context.Context) error {
 		if claim.replyRequest != "" {
-			_, captureErr = store.StartDigestReplyCapture(ctx, claim.replyRequest, claim.Text, uint64(time.Now().UnixMilli()))
+			var admitted bool
+			admitted, captureErr = store.StartDigestReplyCapture(ctx, claim.replyRequest, claim.Text, uint64(time.Now().UnixMilli()))
+			if captureErr == nil && !admitted {
+				captureErr = errors.New("Digest request is no longer open")
+			}
 		}
 		return captureErr
 	}

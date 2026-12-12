@@ -638,19 +638,28 @@ for the built-in drivers' hooks.
 
 Built-in runtime drivers own interactive launch policy and refusal explanations;
 this adds no external driver wire operation. TMT-managed Codex run/resume (including
-Ops launches) uses embedded `--no-daemon`. Its synthetic `--add-dir` grants only the
-selected TMT data directory, except when a narrow config/argv check positively identifies
-explicit read-only/full-access policy. Inherited workspace-write, an unset mode and
-ambiguous/unreadable policy keep the grant; user roots and provider
-defaults are never rewritten. Explicit remote connections, utility commands and
-the private enrolled channel retain their existing connection modes; provider
-configuration is never edited. A positively identified shared Codex caller keeps
-`CALLER_IDENTITY_AMBIGUOUS`; confirmed storage write denial with `CODEX_SANDBOX` set
-keeps `STORAGE_NOT_WRITABLE`. Their JSON `error` adds `reason` (`codex-shared-server`
-or `codex-sandbox`) and the copyable `fix` command `tmt run <name> codex`, using a
-requested caller name when known. Human output renders the driver's why, consequence
-and `fix:` instruction. The agent must stop and tell the user to restart; it must
-not silently send anonymously or suggest an identity or escalation workaround.
+Ops launches) uses embedded `--no-daemon`. TMT never adds `--add-dir` or reads
+sandbox settings from profiles to decide launch permissions. User roots and
+options stay intact. Remote connections, utilities and enrolled channels keep
+their connection modes. TMT does not edit provider configuration.
+
+Codex binds a delivered request to its matching UserPromptSubmit. A Stop for
+that session and turn can store the final message as the reply. A queued
+request waits for its own turn. An empty Stop supplies no answer. A managed Codex
+batch ID commits to the prompt selection as a UUIDv5 over a versioned JSON
+tuple of domain, selection fingerprint, binding, session, runtime PID and start,
+provider turn and creation time. A mismatch indicates changed selection or
+unverified older evidence. TMT refuses capture and keeps the receipt prompt.
+Usage updates alone do not change selection. A valid explicit reply and a captured reply compete for one durable result. The first
+wins even if the second body differs. Receipt validation still applies.
+
+A shared Codex caller keeps `CALLER_IDENTITY_AMBIGUOUS` and reason
+`codex-shared-server` with the restart command `tmt run <name> codex`.
+A confirmed storage write denial with `CODEX_SANDBOX` set keeps
+`STORAGE_NOT_WRITABLE` and reason `codex-sandbox`. The human and JSON fixes
+for `reply` and `x ack` explain final-message capture. For other writes TMT
+names the data directory and directs the user to Codex approval if policy
+allows it. Never retry anonymously or change provider configuration.
 
 Failed caller-process observation keeps `CALLER_IDENTITY_AMBIGUOUS` (exit 1),
 with bounded plain-English context in the human and JSON message. The context names
