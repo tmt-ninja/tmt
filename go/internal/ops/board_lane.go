@@ -44,6 +44,9 @@ func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerOfflineResume()
 	a.offerWorkRead()
 	a.offerSkillsRead()
+	if job, ok := a.unread.writer.offer(); ok {
+		a.jobs = append(a.jobs, job)
+	}
 	jobs := a.track(a.jobs)
 	a.jobs = nil
 	// The loop paints a placeholder while the person waits on a job.

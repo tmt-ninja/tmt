@@ -99,7 +99,10 @@ type boardApp struct {
 	// held finals, sends and bodies; kept the kept-reply marks.
 	leads leadsState
 	// leadsDue: a view arrived and its originator read is still to offer.
-	leadsDue   bool
+	leadsDue bool
+	// unread is the acknowledgment writer and the answers the last frame
+	// painted.
+	unread     unreadSession
 	rowDetails rowDetailState
 	kept       keptState
 	// conversation holds each conversation; selected is the selected read

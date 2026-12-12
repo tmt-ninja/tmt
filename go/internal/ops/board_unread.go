@@ -327,7 +327,13 @@ func (a *boardApp) finishedUnread(completed *ackCompleted, failure string) {
 	if completed != nil {
 		a.leads.acknowledged(*completed)
 	}
+	if page := a.unreadPage(); page != nil {
+		a.unread.writer.observed(page)
+	}
+	if held := a.unread.writer.failure(); held != "" {
+		failure = held
+	}
 	if failure != "" {
-		a.notice = &boardNotice{text: "Unread update failed: " + failure + " Reopen the conversation or use Mark read to retry.", failed: true}
+		a.notice = &boardNotice{text: "Unread update failed: " + failure + " " + a.unread.writer.recovery(), failed: true}
 	}
 }
