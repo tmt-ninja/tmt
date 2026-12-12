@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"errors"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -54,6 +55,35 @@ func enqueueHookFlushTestEvent(t *testing.T, queue *storage.HookQueue, event cor
 	t.Helper()
 	if publication, err := queue.Enqueue(t.Context(), event); err != nil || publication.Status != core.HookPublicationQueued {
 		t.Fatalf("enqueue = %+v, %v", publication, err)
+	}
+}
+
+func TestLegacyAgyStopQueuePayload(t *testing.T) {
+	// Freeze the event from before pending-final support, including a nil
+	// response with usage enabled. It must not schedule a transcript read.
+	const payload = `{"version":1,"id":"11111111-1111-4111-8111-111111111111",
+	"capture":{"identity":"22222222-2222-4222-8222-222222222222","binding":"fixture",
+	"binding_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	"batch":"33333333-3333-4333-8333-333333333333","provisional":false,"provider":"agy",
+	"session":"fixture-session","pid":1,"start":"fixture-start","turn":null,"continuation":false,
+	"model":null,"interrupted":false,"response":null,"now_ms":1,"admitted":"committed"},
+	"diagnostic_fence":null,"follow_up":{"usage":true,"transcript":null,"learning":null}}`
+	var event core.HookCaptureEvent
+	if err := json.Unmarshal([]byte(payload), &event, json.RejectUnknownMembers(true)); err != nil || !event.Valid() {
+		t.Fatalf("legacy Stop: %+v %v", event, err)
+	}
+	root, queue := hookFlushFixture(t)
+	enqueueHookFlushTestEvent(t, queue, event)
+	var calls int
+	err := (application{}).drainHookCaptures(t.Context(), root, nil, hookDrainReserve, func(_ context.Context, got core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+		calls++
+		if got.ID != event.ID || got.Capture == nil || got.Capture.Response != nil || got.Capture.Admitted != core.HookCaptureCommitted || !got.FollowUp.Usage {
+			t.Fatalf("legacy Stop changed: %+v", got)
+		}
+		return core.HookCaptureReceipt{EventID: got.ID}, nil
+	})
+	if err != nil || calls != 1 {
+		t.Fatalf("legacy Stop committed %d times: %v", calls, err)
 	}
 }
 
