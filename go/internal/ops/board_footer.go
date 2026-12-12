@@ -294,6 +294,21 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(note, a.role(clistyle.RoleMuted)))
 		area = tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
 	}
+	// A message input without a band of its own edits on the key line.
+	if input := a.input; input != nil && input.compose == composeTalk && a.inputBand == nil && a.err == nil {
+		prompt := input.prompt + " › "
+		width := uint16(min(clistyle.DisplayWidth(prompt), int(area.Width/3)))
+		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(prompt, a.role(clistyle.RoleAccent)))
+		editor := tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
+		if !editor.IsEmpty() {
+			base := a.role(clistyle.RoleText)
+			layout := input.text.Layout(editor.Width)
+			skip := layout.Reveal(0, editor.Height)
+			layout.Paint(buffer, editor, skip, input.text.Selection(), base, base.WithModifier(tui.ModifierReversed))
+			a.inputViewport = &editor
+		}
+		return
+	}
 	var line tui.Line
 	switch {
 	case a.composerFocused():
