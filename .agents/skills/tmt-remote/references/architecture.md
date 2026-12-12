@@ -209,6 +209,14 @@ rechecks disclosure before signing. After commit, `Devices` ends affected
 sessions and wakes device snapshot delivery. The serve owner supplies the
 bounded mount callback and joins the worker before closing the store.
 
+The staged Go adapter in `go/internal/adapters/remote/mount` owns the Colab
+socket check, public reader projection, private callbacks and tunnel lifetime.
+The HTTP door owns request framing and acquisition. It must release its edge
+slot on hijack. The handler retains the separate tunnel slot through relay and
+cleanup. Shutdown interrupts retained sockets and joins their handlers. The
+shell owner supplies validated display data, and the object service owns proof
+checks and response commitment for object reads.
+
 `members::service` owns bounded person and machine projections over that same
 Store. Roster-only `PersonObservation` adds association-bounded durable accepted use;
 `Person` remains the immutable mutation/receipt shape. The signed-browser-only `remote.members.summary` aggregate uses the existing person mapping
