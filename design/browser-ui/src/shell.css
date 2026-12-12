@@ -578,7 +578,6 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   display: flex;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  visibility: hidden;
 }
 .tmt-ui-rail-menu-row[data-actions] .tmt-ui-shell-counts {
   min-width: 24px;
@@ -612,42 +611,45 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
    :has(:focus-visible) would hide the actions while Tab moves from the link to them. Only the
    row's own line counts: a parent row stays at rest while the pointer or focus is in its open
    children (#7522). */
-.tmt-ui-rail-menu-row:is(
-    :hover:not(:has(> ul:hover)),
-    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
-    [data-dragging]
-  )
-  > .tmt-ui-rail-row-actions {
-  visibility: visible;
-}
-.tmt-ui-rail-menu-row:is(
-    :hover:not(:has(> ul:hover)),
-    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
-    [data-dragging]
-  )
-  > .tmt-ui-swap {
-  --tmt-ui-swap-progress: 1;
-  --tmt-ui-swap-reveal-visibility: visible;
-}
-@media (pointer: coarse) {
+@media not (pointer: coarse) {
+  .tmt-ui-rail-row-actions {
+    visibility: hidden;
+  }
+  .tmt-ui-rail-menu-row:is(
+      :hover:not(:has(> ul:hover)),
+      :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
+      [data-dragging]
+    )
+    > .tmt-ui-rail-row-actions {
+    visibility: visible;
+  }
   .tmt-ui-rail-menu-row:is(
       :hover:not(:has(> ul:hover)),
       :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
       [data-dragging]
     )
     > .tmt-ui-swap {
-    --tmt-ui-swap-progress: 0;
-    --tmt-ui-swap-reveal-visibility: hidden;
+    --tmt-ui-swap-progress: 1;
+    --tmt-ui-swap-reveal-visibility: visible;
+  }
+  .tmt-ui-rail-menu-row[data-actions]:is(
+      :hover:not(:has(> ul:hover)),
+      :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
+      [data-dragging]
+    )
+    > a
+    .tmt-ui-shell-counts {
+    visibility: hidden;
   }
 }
-.tmt-ui-rail-menu-row[data-actions]:is(
-    :hover:not(:has(> ul:hover)),
-    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
-    [data-dragging]
-  )
-  > a
-  .tmt-ui-shell-counts {
-  visibility: hidden;
+@media (pointer: coarse) {
+  /* Keep counts beside the always-visible commands. Reserve each 28px target and a gap. */
+  .tmt-ui-rail-menu-row[data-actions] > a .tmt-ui-shell-counts {
+    padding-inline-end: calc(28px + var(--tmt-ui-space-xs));
+  }
+  .tmt-ui-rail-menu-row[data-actions='2'] > a .tmt-ui-shell-counts {
+    padding-inline-end: calc(2 * (28px + var(--tmt-ui-space-xs)));
+  }
 }
 .tmt-ui-rail-menu-row[data-dragging] > a {
   background: var(--tmt-ui-surface-hover);

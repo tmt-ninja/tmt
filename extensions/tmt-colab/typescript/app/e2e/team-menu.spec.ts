@@ -86,3 +86,25 @@ for (const width of [1440, 390])
       await expect(page).toHaveURL(/view=team/);
       await expect(page).not.toHaveURL(/create=/);
     });
+
+test.describe('Teams on touch', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('the New team page action is visible before touching the Teams row', async ({ page }) => {
+    const menu = await mount(page, 390, 'light');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const row = menu.locator('li[data-menu-item="teams"]');
+    const dot = row.locator(':scope > a .tmt-ui-attention-dot');
+    const add = row.getByRole('button', { name: 'New team page', exact: true });
+    const disclosure = row.locator(':scope > .tmt-ui-rail-disclosure');
+    await expect(add).toBeVisible();
+    await expect(dot).toBeVisible();
+    const mark = (await dot.boundingBox())!;
+    const button = (await add.boundingBox())!;
+    expect(mark.x + mark.width).toBeLessThanOrEqual(button.x);
+    expect(button.x + button.width).toBeLessThanOrEqual((await disclosure.boundingBox())!.x);
+    await add.tap();
+    await expect(page.getByRole('dialog', { name: 'New page' })).toBeVisible();
+    await expect(page).toHaveURL(/view=team/);
+  });
+});

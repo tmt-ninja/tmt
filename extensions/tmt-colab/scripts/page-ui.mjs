@@ -50,7 +50,9 @@ import { readFile } from 'node:fs/promises';
 // #7522: the rail's deeper branches, a branch's filter field, and a parent row's actions and reveal
 // on its own line: 139,145 -> 139,649 (+504), exact, no headroom (GUI lead approval on #7522). A
 // page frame draws no rail, so #5809 recovers these too.
-export const PAGE_UI_LIMIT = 139_649;
+// #7532: visible rail commands beside counts on coarse pointers, 139,649 -> 139,729 (+80).
+// GUI lead approved the exact measurement with no headroom.
+export const PAGE_UI_LIMIT = 139_729;
 
 export async function buildPageUi() {
   // The author-facing part of the leaf is injected in the `tmt-ui` layer with the page host profile. The layer order is declared first, so the frame's own
