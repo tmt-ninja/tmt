@@ -105,6 +105,10 @@ func (c *CoreClient) Agents(stop func() bool) (jsontext.Value, error) {
 // Check captures an agent's pane by its canonical identity UUID; names grant
 // no authority.
 func (c *CoreClient) Check(agent string, lines *uint64, stop func() bool) (jsontext.Value, error) {
+	return c.checkUntil(agent, lines, stop, time.Now().Add(CoreCall))
+}
+
+func (c *CoreClient) checkUntil(agent string, lines *uint64, stop func() bool, deadline time.Time) (jsontext.Value, error) {
 	if !remoteprotocol.CoreID(agent) {
 		return nil, coreFailure("Agent capture requires a canonical identity UUID.")
 	}
@@ -113,7 +117,7 @@ func (c *CoreClient) Check(agent string, lines *uint64, stop func() bool) (jsont
 		argv = append(argv, "--lines", strconv.FormatUint(*lines, 10))
 	}
 	argv = append(argv, "--", agent)
-	reply, err := c.call(argv, nil, stop, time.Now().Add(CoreCall), OutputLimit)
+	reply, err := c.call(argv, nil, stop, deadline, OutputLimit)
 	switch errorCode(err) {
 	case "IDENTITY_CHANGED":
 		return nil, remoteprotocol.NewError("REMOTE_AGENT_STALE", "The recipient identity changed.")
