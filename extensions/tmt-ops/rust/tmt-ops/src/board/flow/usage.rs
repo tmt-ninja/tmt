@@ -467,7 +467,7 @@ impl Usage {
             let title = if name_width >= 13 && g.members > 0 {
                 format!("{} ×{}", name, g.members)
             } else {
-                name.into()
+                name
             };
             buf.set_string(x, row, fit(&title, name_width as usize - 1), hue);
             let ratio = |n: u128| {
