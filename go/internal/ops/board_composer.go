@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -36,12 +37,27 @@ func composerEditorWidth(bandWidth uint16) uint16 {
 	return satSub16(bandWidth, inset*2)
 }
 
-// composerRows is the empty box plus the info line.
-func composerRows(padded bool) uint16 { return 1 + composerPadding(padded) + 1 }
+// composerBoxRows is one text row when empty, then one per wrapped or
+// explicit line up to six, plus the padding.
+func composerBoxRows(text *tui.Editor, bandWidth uint16, padded bool) uint16 {
+	lines := 1
+	if width := composerEditorWidth(bandWidth); text != nil && width > 0 {
+		lines = len(*text.Layout(width).Lines)
+	}
+	return uint16(min(max(lines, 1), composerMaxText)) + composerPadding(padded)
+}
+
+// composerRows is the box plus the info line.
+func composerRows(text *tui.Editor, bandWidth uint16, padded bool) uint16 {
+	return composerBoxRows(text, bandWidth, padded) + 1
+}
 
 type composerProjection struct {
 	recipient string
 	hasKey    bool
+	// text is the focused draft; focused when the Talk input owns the keys.
+	text    *tui.Editor
+	focused bool
 }
 
 // composerProjection is the conversation the composer writes to, while no
@@ -49,8 +65,14 @@ type composerProjection struct {
 func (a *boardApp) composerProjection() *composerProjection {
 	target := a.messageTarget()
 	snapshot := a.snapshot()
-	if target == nil || snapshot == nil || a.input != nil || !snapshot.Roster.contains(*target) {
+	if target == nil || snapshot == nil || !snapshot.Roster.contains(*target) {
 		return nil
+	}
+	if input := a.input; input != nil {
+		if input.compose != composeTalk || input.target == nil || *input.target != *target {
+			return nil
+		}
+		return &composerProjection{recipient: input.to, hasKey: input.draftKey != nil, text: &input.text, focused: true}
 	}
 	row := snapshot.Rows[*target]
 	if row == nil {
@@ -96,17 +118,22 @@ func inputMutedStyle(look Look, focused bool) tui.Style {
 	return base.Patch(look.role(clistyle.RoleMuted))
 }
 
-// paintComposerBox paints the empty box and its placeholder.
-func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab bool, start string, padded bool, look Look) {
+// paintComposerBox paints the box, and its placeholder while it has no
+// draft rows; it returns the editor area (input_field.rs paint).
+func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab bool, start string, focused bool, draftRows *uint16, padded bool, look Look) tui.Rect {
 	infoRows := uint16(0)
 	if area.Height >= 2 {
 		infoRows = 1
 	}
-	wanted := min(max(1+composerPadding(padded), 1), composerMaxText+2*composerPadRows)
+	wanted := 1 + composerPadding(padded)
+	if draftRows != nil {
+		wanted = *draftRows
+	}
+	wanted = min(max(wanted, 1), composerMaxText+2*composerPadRows)
 	rows := min(satSub16(area.Height, infoRows), wanted)
 	bottom := satSub16(area.Bottom(), infoRows)
 	box := tui.NewRect(area.X, satSub16(bottom, rows), area.Width, rows)
-	base := inputFieldStyle(look, false)
+	base := inputFieldStyle(look, focused)
 	for y := box.Y; y < box.Bottom(); y++ {
 		tui.PaintLeft(buffer, tui.NewRect(box.X, y, box.Width, 1), tui.StyledLine(strings.Repeat(" ", int(box.Width)), base))
 	}
@@ -116,10 +143,10 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab
 		pad = min(satSub16(rows, wanted-composerPadding(padded))/2, composerPadRows)
 	}
 	editor := tui.NewRect(box.X+inset, box.Y+pad, satSub16(box.Width, inset*2), box.Height-2*pad)
-	if editor.IsEmpty() {
-		return
+	if draftRows != nil || editor.IsEmpty() {
+		return editor
 	}
-	muted, key := inputMutedStyle(look, false), base.WithModifier(tui.ModifierBold)
+	muted, key := inputMutedStyle(look, focused), base.WithModifier(tui.ModifierBold)
 	line := tui.LineFromSpans(tui.StyledSpan(start, key), tui.StyledSpan(" to message "+singleLine(recipient), muted))
 	for _, entry := range []struct {
 		symbol       string
@@ -147,47 +174,32 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab
 		}
 	}
 	tui.PaintLeft(buffer, tui.NewRect(editor.X, editor.Y, editor.Width, 1), line)
+	return editor
 }
 
-// paintComposerInfo is the unfocused info line: the recipient, then the
-// mention and checklist keys.
-func paintComposerInfo(buffer *tui.Buffer, area tui.Rect, name string, checklist bool, look Look) {
-	if area.IsEmpty() || area.Height < 2 {
-		return
+// composerViewport keeps the overflow label outside the editable rectangle;
+// narrowing can add lines, so it converges while the width only shrinks
+// (input_field.rs viewport).
+func composerViewport(area tui.Rect, text *tui.Editor) (tui.Rect, tui.Rect, string) {
+	if area.IsEmpty() {
+		return area, tui.Rect{}, ""
 	}
-	line := tui.NewRect(area.X, area.Bottom()-1, area.Width, 1)
-	dim := look.role(clistyle.RoleDim)
-	left := tui.LineFromSpans(tui.StyledSpan(singleLine(name), dim.WithModifier(tui.ModifierBold)))
-	hints := func(words bool, gap string) tui.Line {
-		items := [][2]string{{"@", " mention"}}
-		if checklist {
-			items = append(items, [2]string{"^L", " checklist"})
+	width := area.Width
+	for {
+		count := len(*text.Layout(width).Lines)
+		if count <= int(area.Height) {
+			return area, tui.Rect{}, ""
 		}
-		var spans []tui.Span
-		for index, item := range items {
-			if index > 0 {
-				spans = append(spans, tui.RawSpan(gap))
-			}
-			spans = append(spans, tui.StyledSpan(item[0], dim))
-			if words {
-				spans = append(spans, tui.StyledSpan(item[1], dim))
-			}
+		label := strconv.Itoa(count-int(area.Height)) + " more ↑"
+		reserved := uint16(min(clistyle.DisplayWidth(label)+1, int(satSub16(area.Width, 1))))
+		if next := area.Width - reserved; next < width {
+			width = next
+			continue
 		}
-		return tui.LineFromSpans(spans...)
+		editor := tui.Rect{X: area.X, Y: area.Y, Width: width, Height: area.Height}
+		hintX := min(editor.Right()+1, area.Right())
+		return editor, tui.NewRect(hintX, area.Bottom()-1, area.Right()-hintX, 1), label
 	}
-	right := hints(false, "  ")
-	switch width := int(line.Width); {
-	case left.Width()+hints(true, "    ").Width()+2 <= width:
-		right = hints(true, "    ")
-	case left.Width()+hints(true, "  ").Width()+2 <= width:
-		right = hints(true, "  ")
-	case left.Width()+right.Width()+2 <= width:
-	case right.Width()+2 > width:
-		right = tui.StyledLine("@", dim)
-	}
-	rightWidth := uint16(min(right.Width(), int(line.Width)))
-	tui.PaintLeft(buffer, tui.NewRect(line.X, line.Y, satSub16(line.Width, rightWidth+2), 1), left)
-	tui.PaintLeft(buffer, tui.NewRect(line.Right()-rightWidth, line.Y, rightWidth, 1), right)
 }
 
 // paintComposer is final_input for the unfocused composer.
@@ -197,8 +209,8 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	band := a.inputBand.Intersect(body)
-	// A modal hides the unfocused composer; a focused one is Talk's (S5).
-	if band.IsEmpty() || a.modalOpen() {
+	// A modal hides the composer, except a focused one on the Agents tab.
+	if band.IsEmpty() || a.modalOpen() && (a.tab != TabAgents || !projection.focused) {
 		return
 	}
 	start := "click"
@@ -207,7 +219,29 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	checklist := a.conversationChecklistKey() != nil
 	padded := composerPadded(a.screen.Height)
+	var draftRows *uint16
+	if projection.text != nil && !projection.text.IsEmpty() {
+		rows := composerBoxRows(projection.text, band.Width, padded)
+		draftRows = &rows
+	}
 	// # completes Colab pages only once work references are known (#7500).
-	paintComposerBox(buffer, band, projection.recipient, a.work.references() != nil, start, padded, a.look)
-	paintComposerInfo(buffer, band, projection.recipient, !a.modalOpen() && a.ctrlLIsChecklist() && checklist, a.look)
+	content := paintComposerBox(buffer, band, projection.recipient, a.work.references() != nil, start, projection.focused, draftRows, padded, a.look)
+	editor, overflow, label := content, tui.Rect{}, ""
+	if projection.text != nil {
+		editor, overflow, label = composerViewport(content, projection.text)
+	}
+	if projection.text != nil && (projection.focused || !projection.text.IsEmpty()) {
+		base := inputFieldStyle(a.look, projection.focused)
+		layout := projection.text.Layout(editor.Width)
+		skip := layout.Reveal(0, editor.Height)
+		selected := tui.ByteRange{}
+		if projection.focused {
+			selected = projection.text.Selection()
+		}
+		layout.Paint(buffer, editor, skip, selected, base, base.WithModifier(tui.ModifierReversed))
+	}
+	a.composerInfo(projection, checklist).paint(buffer, band, a.look)
+	if label != "" {
+		tui.PaintRight(buffer, overflow, tui.StyledLine(label, inputMutedStyle(a.look, projection.focused)))
+	}
 }

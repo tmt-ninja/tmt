@@ -215,7 +215,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	reserved := uint16(2)
 	padded := composerPadded(a.screen.Height)
 	if admitted {
-		reserved = composerRows(padded) + 3
+		reserved = composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded) + 3
 	}
 	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), reserved))
 	w.y = metadata.Y
@@ -247,7 +247,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	if admitted {
-		input := min(composerRows(padded), satSub16(area.Bottom(), w.y))
+		input := min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded), satSub16(area.Bottom(), w.y))
 		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
 		a.inputBand = &band
 	}

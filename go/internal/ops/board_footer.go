@@ -296,6 +296,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	}
 	var line tui.Line
 	switch {
+	case a.composerFocused():
+		// Conversation editing keys live in its stable information line.
 	case a.input != nil:
 		// An open editor without a band of its own reads on the key line;
 		// the conversation's input band joins with the composer.

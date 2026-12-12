@@ -17,7 +17,24 @@ import (
 type boardInput struct {
 	prompt string
 	text   tui.Editor
+	// compose is what the input writes: a workspace field, or a message to
+	// `to` at target in squad, its draft kept under draftKey (App.input).
+	compose  inputCompose
+	to       string
+	squad    string
+	target   *OpsTarget
+	draftKey *draftKey
 }
+
+type inputCompose int
+
+const (
+	composeWorkspace inputCompose = iota
+	composeTalk
+)
+
+// draftKey is a draft's sender and recipient identities.
+type draftKey struct{ sender, recipient string }
 
 type workspaceKind int
 
