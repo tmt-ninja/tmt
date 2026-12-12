@@ -2480,7 +2480,6 @@ function OpenPage({
   const wholeBlocks = useRef(new Set<string>());
   // A block page's text is its editor, in the parent document: a text selection in one block
   // offers the same Annotate control an HTML page's selection does, without Selection mode (#6611).
-  const workspace = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!blockPage || !canSelect) return;
     let reported = false;
@@ -2844,17 +2843,19 @@ function OpenPage({
   }, []);
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
   const [htmlStripFits, setHtmlStripFits] = useState(false);
+  // The workspace and side rail both attach through callback refs. In their next commit the
+  // rail's layout effect reserves its lane before this parent measures the workspace (#7523).
+  const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   // The title eases between outline lanes only once the first lane is set (#7519).
   const [pinSettled, setPinSettled] = useState(false);
   // Measured before the first paint: the outline opens pinned or in its strip, never moving there.
   useLayoutEffect(() => {
-    const node = workspace.current;
-    if (!node) return;
+    if (!workspace) return;
     const kind = embedded ? 'structured-embedded' : 'structured-shell';
-    const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
+    const measure = () => setStructuredPinFits(pinnedOutlineFits(workspace.clientWidth, kind));
     const observer = new ResizeObserver(measure);
-    observer.observe(node);
+    observer.observe(workspace);
     measure();
     // Reading the width styles the title in the strip's lane before the measured lane lands. The
     // title's transition starts a frame after that first lane has been drawn, so the correction is
@@ -2866,7 +2867,7 @@ function OpenPage({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [embedded]);
+  }, [embedded, workspace]);
   useLayoutEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
@@ -2955,7 +2956,7 @@ function OpenPage({
     return () => window.removeEventListener('scroll', update);
   }, []);
   useEffect(() => {
-    const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
+    const heading = workspace?.querySelector<HTMLElement>('.page-mobile-title h1');
     if (!heading) {
       setHeadingInView(false);
       return;
@@ -2968,7 +2969,7 @@ function OpenPage({
     );
     observer.observe(heading);
     return () => observer.disconnect();
-  }, [snapshot.id, view.title, renaming, pageHead]);
+  }, [workspace, snapshot.id, view.title, renaming, pageHead]);
   // The page summary counts its to-dos from the visible block projection.
   const pageTodos = useMemo(
     () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
@@ -4067,7 +4068,7 @@ function OpenPage({
           <p>{text.warning}</p>
         </section>
       </BrowserDrawer>
-      <div className="workspace" ref={workspace} data-pin-settled={pinSettled ? '' : undefined}>
+      <div className="workspace" ref={setWorkspace} data-pin-settled={pinSettled ? '' : undefined}>
         {workControls && (
           <>
             <MobileWorkTitle
