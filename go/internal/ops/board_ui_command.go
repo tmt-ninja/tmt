@@ -3,8 +3,8 @@ package ops
 import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 // runUI is `tmt ops ui`: the board for a person at a terminal, otherwise
-// the member list `ls` prints (main.rs). A terminal-less --squad list stays
-// unported.
+// the member list `ls` prints (main.rs); with --squad, those squads'
+// listing.
 func (a *app) runUI(sub *Matches) int {
 	if sub.Flag("reload-all") {
 		return a.requestReloadAll()
@@ -16,9 +16,6 @@ func (a *app) runUI(sub *Matches) int {
 	if _, ok := sub.Value("tabs"); ok {
 		return a.finish(nil, hintedError("SQUAD_UI_TABS_RETIRED", "ui --tabs belongs to the retired squad-tab layout", "; use ",
 			"Hide squad or ui --squad NAME (repeatable), with 1/2/3 for the shell tabs."), nil)
-	}
-	if !interactive && len(sub.Values("squad")) > 0 {
-		return notPorted(a.streams, "ui --squad without a terminal")
 	}
 	if !interactive {
 		// ui's --tab is the startup tab, not ls's aggregate tab.
@@ -33,6 +30,14 @@ func (a *app) runUI(sub *Matches) int {
 			}
 			if err := MigrateMe(core, config); err != nil {
 				return nil, err
+			}
+			// A --squad scope lists those squads, one squad as its own document.
+			if names := sub.Values("squad"); len(names) > 0 {
+				squads, err := launchSquads(core, names)
+				if err != nil {
+					return nil, err
+				}
+				return squadsDocument(core, config, squads, len(squads) == 1, false)
 			}
 			return lsDocument(core, config, nil, false)
 		}()
