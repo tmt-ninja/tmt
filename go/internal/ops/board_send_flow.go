@@ -5,13 +5,13 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
 // The Talk send (app.rs submit, conversation/outgoing.rs begin_outgoing
 // and finished_send): Enter freezes the body, opens an outgoing entry in
 // the session, sends on the action lane and settles the entry and its
-// draft by ticket. Talk runs, notes, quotes and Ask lead join with their
-// features.
+// draft by ticket. A `!` draft runs as a Talk run (board_standalone.go).
 
 // sendCompleted is Core's answer for one send (outgoing.rs Completed).
 type sendCompleted struct {
@@ -141,6 +141,23 @@ func (a *boardApp) submitTalk() {
 		a.say("Nothing sent.")
 		return
 	}
+	if _, command, shell := shellPrefix(input.text.String()); shell {
+		if input.draftKey == nil {
+			a.say("Select a member; nothing was run.")
+			return
+		}
+		script, ok := ptyprotocol.Script(command)
+		if !ok || len(input.text.Folds()) > 0 || len(input.inlineQuotes) > 0 {
+			a.say("Enter a script of at most 4,096 bytes without attachments; nothing was run.")
+			return
+		}
+		if !a.runDraftValid(input) {
+			a.say("The member changed; nothing was run. Draft retained.")
+			return
+		}
+		a.openTalkRun(script, *input)
+		return
+	}
 	if input.target != nil {
 		if id, ok := Str(a.targetRow(*input.target).Get("id")); ok && a.outgoingPendingTo(id) {
 			a.say("A message to this member is still sending. Draft retained.")
@@ -225,6 +242,11 @@ func (a *boardApp) submitTalk() {
 // beginOutgoing opens the send's entry in its session and holds its draft
 // until Core answers; nil without a draft identity.
 func (a *boardApp) beginOutgoing(input *boardInput, text string) *sendTicket {
+	return a.beginOutgoingRun(input, text, nil)
+}
+
+// beginOutgoingRun is beginOutgoing for a Talk run's result when run is set.
+func (a *boardApp) beginOutgoingRun(input *boardInput, text string, run *uint64) *sendTicket {
 	if input.draftKey == nil {
 		return nil
 	}
@@ -240,7 +262,7 @@ func (a *boardApp) beginOutgoing(input *boardInput, text string) *sendTicket {
 	state := &a.conversation
 	state.sequence++
 	ticket := sendTicket{sender: key.sender, agent: key.recipient, sequence: state.sequence, text: text,
-		squad: input.squad, keepReply: input.keepReply}
+		squad: input.squad, keepReply: input.keepReply, run: run}
 	session := state.session(keyOf(&key.sender, key.recipient))
 	var leadIn *convReply
 	if len(session.outgoing) == 0 {
@@ -306,7 +328,14 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 		return
 	}
 	notice := completed.notice(a.glyphs())
-	a.finishDraft(ticket.sequence, completed.sendAccepted())
+	if ticket.run != nil {
+		accepted := completed.outcome.accepted
+		delivered := completed.outcome.err == nil && accepted != nil && accepted.disposition == dispositionSent && accepted.warning == ""
+		a.standalone.resultSent(*ticket.run, notice, delivered)
+		a.syncTalkRunCard()
+	} else {
+		a.finishDraft(ticket.sequence, completed.sendAccepted())
+	}
 	a.notice = &boardNotice{text: notice}
 	entry.feedback = sendProgress{kind: progressSent}.feedback(completed.to, nowMS())
 	outcome := completed.outcome

@@ -40,6 +40,8 @@ type convState struct {
 	jumpHit      *tui.Rect
 	pane         *tui.Rect
 	responseArea *tui.Rect
+	// activeTalkRun is the card the Run controller still drives.
+	activeTalkRun *activeTalkRun
 }
 
 func (s *convState) session(key sessionKey) *convSession {
@@ -161,6 +163,7 @@ type convSession struct {
 	keptKeys       []string
 	keptAnchor     *keptAnchor
 	terminal       terminalShown
+	talkRuns       []talkRunCard
 	paneRebuild    bool
 	paneFailure    answerFailure
 	context        transcriptContext
@@ -455,7 +458,7 @@ func (a *boardApp) conversationRefresh(target OpsTarget) conversationRefreshStat
 	switch {
 	case !sources && !panePending:
 		return refreshCurrent
-	case session != nil && (session.rendered != nil || len(session.outgoing) > 0):
+	case session != nil && (session.rendered != nil || len(session.outgoing) > 0 || len(session.talkRuns) > 0):
 		// The per-refresh pane read is silent: only a source read marks held content.
 		if sources {
 			return refreshRetained
@@ -586,7 +589,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	// A terminal send's card asks for its own answer (#7184).
 	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
 		session.terminal.send(session.reply.key.request) == nil
-	rebuilt := (refresh == refreshCurrent || session.needsOutgoingPrepare()) && session.prepare(a, int(area.Width))
+	rebuilt := (refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0) && session.prepare(a, int(area.Width))
 	if session.rendered == nil {
 		session.prepare(a, int(area.Width))
 	}

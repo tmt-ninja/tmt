@@ -142,7 +142,7 @@ func plural(count int, one, many string) string {
 
 // memberOpenHint is `z open` beside the selected live member.
 func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
-	if !a.stripEnabled() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
+	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
 		return nil
 	}
 	snapshot := a.snapshot()
