@@ -61,6 +61,11 @@ impl Config {
         if let Some(notice) = notice {
             out.notices.push(notice);
         }
+        out.push(
+            "board.live_board",
+            json!(self.live_board()?),
+            self.source(&["board", "live_board"], "default:true"),
+        );
         self.row_settings(key, &mut out)?;
         self.notebook_settings(key, &mut out)?;
         self.meter_settings(key, &mut out)?;

@@ -225,6 +225,7 @@ pub struct OpsPreferences {
     pub tok_range: TokRange,
     pub activity_window: ActivityWindow,
     pub motion_off: bool,
+    pub live_board_off: bool,
     pub savings_unit: super::SavingsUnit,
     pub overview_panels: Option<PanelSetting<OverviewPanel>>,
     pub digest_panels: Option<PanelSetting<DigestPanel>>,
@@ -902,14 +903,27 @@ impl Config {
         notices
     }
 
+    pub(super) fn live_board(&self) -> Result<bool, SquadError> {
+        self.document
+            .get("board")
+            .and_then(|b| b.get("live_board"))
+            .map_or(Ok(true), |item| {
+                item.as_bool()
+                    .ok_or_else(|| invalid("`board.live_board` must be true or false."))
+            })
+    }
+
     pub fn workspace_preferences(&self) -> Result<OpsPreferences, SquadError> {
+        let mut result = OpsPreferences {
+            live_board_off: !self.live_board()?,
+            ..Default::default()
+        };
         let Some(item) = self.document.get("workspace") else {
-            return Ok(OpsPreferences::default());
+            return Ok(result);
         };
         let table = item
             .as_table_like()
             .ok_or_else(|| invalid("`workspace` must be a table."))?;
-        let mut result = OpsPreferences::default();
         for (key, item) in table.iter() {
             match key {
                 "read_markers" => {
@@ -1019,6 +1033,19 @@ impl Config {
             return Err(invalid(
                 "Workspace preferences changed; reload before saving.",
             ));
+        }
+        // A board toggle edits only this global key, preserving the workspace table.
+        if expected.live_board_off != next.live_board_off {
+            let mut toggled = expected.clone();
+            toggled.live_board_off = next.live_board_off;
+            if &toggled != next {
+                return Err(invalid(
+                    "Save Live board separately from workspace settings.",
+                ));
+            }
+            let mut draft = self.clone();
+            draft.insert_setting(&["board", "live_board"], value(!next.live_board_off))?;
+            return self.write(|document| *document = draft.document);
         }
         if next.hidden.len() > 1024 || next.hidden.iter().any(|id| !canonical_room_id(id)) {
             return Err(invalid(
@@ -2387,6 +2414,43 @@ mod tests {
         assert_eq!(fs::read(config.path()).unwrap(), before);
     }
     #[test]
+    fn live_board_defaults_on_and_toggles_only_the_board_key() {
+        let fixture = FileFixture::new();
+        let mut config = fixture.config();
+        let on = config.workspace_preferences().unwrap();
+        assert!(!on.live_board_off);
+        let mut off = on.clone();
+        off.live_board_off = true;
+        config.save_workspace_preferences(&on, &off).unwrap();
+        let authored = fs::read_to_string(config.path()).unwrap();
+        assert!(authored.contains("# preserve user text"));
+        assert!(!authored.contains("[workspace]"));
+        let mut fresh = fixture.config();
+        assert_eq!(fresh.workspace_preferences().unwrap(), off);
+        assert!(!fresh.can_edit_setting("board.live_board", Some("other")));
+        assert!(
+            fresh
+                .preview_setting(None, "board.live_board", "yes")
+                .is_err()
+        );
+        assert!(
+            !fresh
+                .preview_setting(None, "board.live_board", "true")
+                .unwrap()
+                .workspace_preferences()
+                .unwrap()
+                .live_board_off
+        );
+        assert!(fresh.save_workspace_preferences(&on, &off).is_err());
+        fresh.save_workspace_preferences(&off, &on).unwrap();
+        assert_eq!(fixture.config().workspace_preferences().unwrap(), on);
+        assert!(
+            self::config("[board]\nlive_board = 'off'")
+                .workspace_preferences()
+                .is_err()
+        );
+    }
+    #[test]
     fn preferences_reload_without_mutating_membership_or_unrelated_user_scopes() {
         let fixture = FileFixture::new();
         let mut config = fixture.config();
@@ -2399,6 +2463,7 @@ mod tests {
             tok_range: TokRange::default(),
             activity_window: ActivityWindow::default(),
             motion_off: false,
+            live_board_off: false,
             savings_unit: super::super::SavingsUnit::Cost,
             overview_panels: None,
             digest_panels: None,

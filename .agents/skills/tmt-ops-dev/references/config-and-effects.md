@@ -232,7 +232,7 @@ is inferred. Form/worker ownership is in [the board reference](board.md).
 
 ## Settings inspection and editing
 
-The `?` panel settings rows offer workspace layout, the Digest window, Bindings (with z presets),
+The `?` panel settings rows offer workspace layout, Motion, Live board, the Digest window, Bindings (with z presets),
 Theme, Token window and Actions. It does not expose the former general
 configuration-inspection overlay. Bindings reuses the Settings list, editor and
 Config CAS writer for every admitted event, including unassigned keys; z presets

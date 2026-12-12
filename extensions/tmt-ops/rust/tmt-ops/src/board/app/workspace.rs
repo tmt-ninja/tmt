@@ -224,6 +224,15 @@ impl App {
                 .is_some_and(|home| home.reduced_motion)
     }
 
+    pub(super) fn toggle_live_board(&mut self) -> Effect {
+        let Some(snapshot) = self.workspace_snapshot() else {
+            return Effect::None;
+        };
+        let mut next = snapshot.preferences.clone();
+        next.live_board_off = !next.live_board_off;
+        self.workspace_save(next)
+    }
+
     pub(in crate::board) fn toggle_motion(&mut self) -> Effect {
         let Some(snapshot) = self.workspace_snapshot() else {
             return self.say("The workspace has not loaded.");
@@ -949,6 +958,14 @@ impl App {
             .unwrap_or_default()
     }
     pub(in crate::board) fn workspace_reconcile(&mut self) {
+        if self.flow.open
+            && self
+                .workspace_snapshot()
+                .is_some_and(|s| s.preferences.live_board_off)
+        {
+            self.flow = Default::default();
+            self.invalidate_frame_geometry();
+        }
         self.digest_rows.get_mut().clear();
         if self
             .search_preview_tab
@@ -1730,6 +1747,20 @@ impl App {
                 }
             ),
             choice: Choice::Motion,
+        });
+        entries.push(MenuEntry {
+            chip: None,
+            separator: false,
+            key: String::new(),
+            label: format!(
+                "Live board: {}",
+                if snapshot.preferences.live_board_off {
+                    "off"
+                } else {
+                    "on"
+                }
+            ),
+            choice: Choice::LiveBoard,
         });
         for window in crate::config::DigestWindow::ALL {
             entries.push(MenuEntry {

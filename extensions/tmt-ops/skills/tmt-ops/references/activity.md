@@ -2,6 +2,17 @@
 
 Read when you use the Home dashboard, the Activity tab, Digest time or its owner, observed token usage or observed age.
 
+## Live board
+
+Unicode terminals show Flow by default. At 88 columns and 35 rows or more,
+Agents and Activity also show a 60-second usage panel. Click Providers or Agents
+or press `4` to switch rankings. Provider quota and exhaustion estimates depend
+on available readings. A missing reading does not mean zero.
+
+Press `3` to open Flow when the key is unbound. The live view shows observed
+increases over two minutes. Press `H` for the past hour, use ←/→ to page,
+and press Esc to return. Use [Settings](keys.md) for the classic layout.
+
 ## Home dashboard
 
 The Agents Usage band and Measure view are the shell's dashboard. The flat agent rows and Digest counts follow

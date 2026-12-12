@@ -312,12 +312,9 @@ fn summary_lines(app: &App, width: u16, height: u16) -> Vec<String> {
 
 #[test]
 fn burn_chart_tracks_real_used_and_saved_bars() {
-    let app = capture_case("digest-chart-week", crate::look::Look::default());
+    let mut app = capture_case("digest-chart-week", crate::look::Look::default());
+    crate::board::pulse::tests::live(&mut app);
     let lines = summary_lines(&app, 160, 8);
-    if !crate::board::pulse::dashboard(&app) {
-        assert!(app.flow.chart.borrow().is_empty());
-        return;
-    }
     println!("Usage bars\n{}", lines.join("\n"));
     let chart = app.flow.chart.borrow();
     for saved in [false, true] {

@@ -56,6 +56,11 @@ pub(in crate::board) fn help_lists(app: &App, keys: &str) -> bool {
 }
 
 pub(in crate::board) fn board() -> App {
+    // The original workspace cases exercise the classic layout.
+    board_with_config("[board]\nlive_board = false\n")
+}
+
+fn board_with_config(text: &str) -> App {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut loaded = crate::board::app::tests::snapshot(crate::board::ALL, json!([]));
     loaded.tabs.push(crate::board::ALL.into());
@@ -120,7 +125,7 @@ pub(in crate::board) fn board() -> App {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::write(&path, "").unwrap();
+    std::fs::write(&path, text).unwrap();
     let config = Config::read(path.clone()).unwrap();
     workspace.configure(&config).unwrap();
     std::fs::remove_file(path).unwrap();
@@ -2526,6 +2531,46 @@ fn the_default_host_action_is_listed_in_help_and_left_out_of_the_one_line_footer
     assert!(!lines.last().unwrap().contains("J host"));
     assert!(!lines.last().unwrap().contains("z open"));
     assert!(help_lists(&app, "z"));
+}
+
+#[test]
+fn settings_toggle_the_live_board_without_changing_motion() {
+    for width in [160, 100, 80, 60] {
+        let mut app = board_with_config("");
+        let selected = app.workspace.selected.clone();
+        assert!(paint(&app, width, 36).join("\n").contains("Flow"));
+        key(&mut app, KeyCode::Char(','));
+        for _ in 0..4 {
+            key(&mut app, KeyCode::Down);
+        }
+        assert!(paint(&app, width, 36).join("\n").contains("Live board: on"));
+        for off in [true, false] {
+            let Effect::Act(Request::WorkspacePreferences { expected, next, .. }) =
+                key(&mut app, KeyCode::Enter)
+            else {
+                panic!("live board save")
+            };
+            assert_eq!(next.live_board_off, off);
+            assert_eq!(expected.motion_off, next.motion_off);
+            assert_eq!(app.workspace_snapshot().unwrap().preferences, expected);
+            app.finished_workspace_preferences(next, "Saved".into());
+            let lines = paint(&app, width, 36).join("\n");
+            assert!(lines.contains(if off {
+                "Live board: off"
+            } else {
+                "Live board: on"
+            }));
+        }
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.workspace.selected, selected);
+        key(&mut app, KeyCode::Char('3'));
+        assert!(app.flow.open);
+        let mut prefs = app.workspace_snapshot().unwrap().preferences.clone();
+        prefs.live_board_off = true;
+        app.finished_workspace_preferences(prefs, "Saved".into());
+        assert!(!app.flow.open);
+        assert!(!paint(&app, width, 36).join("\n").contains("Flow"));
+    }
 }
 
 #[test]

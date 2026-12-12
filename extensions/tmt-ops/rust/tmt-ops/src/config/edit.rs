@@ -4,7 +4,7 @@ use crate::split::{Size, Split};
 
 impl Config {
     fn setting_key_in_scope(key: &str, squad: Option<&str>) -> bool {
-        if matches!(key, "board.startup_tab" | "opener") {
+        if matches!(key, "board.startup_tab" | "board.live_board" | "opener") {
             return squad.is_none();
         }
         matches!(
@@ -82,7 +82,10 @@ impl Config {
                     invalid("`board.startup_tab` must be last, agents or activity (overview opens agents).")
                 });
         }
-        if matches!(key, "reminders.enabled" | "idle_alert.enabled") {
+        if matches!(
+            key,
+            "board.live_board" | "reminders.enabled" | "idle_alert.enabled"
+        ) {
             return text
                 .parse::<bool>()
                 .map(value)
