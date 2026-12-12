@@ -276,3 +276,57 @@ func TestSessionLimitSetterPreservesOtherSettings(t *testing.T) {
 		t.Fatalf("zero limit = %v", err)
 	}
 }
+
+// Native tests/state.rs schema6_session_row_and_grant_survive_multi_session_migration.
+func TestSchema6SessionRowAndGrantSurviveMultiSessionMigration(t *testing.T) {
+	db := openLedgerFixture(t, 6)
+	const client = "60000000-0000-4000-8000-000000000006"
+	execLedgerFixture(t, db, `INSERT INTO grants VALUES (?1,?2,'cli','cli','Migration device','all','talk','direct',100,NULL,1,0)`,
+		client, make([]byte, 32))
+	execLedgerFixture(t, db, "INSERT INTO sessions VALUES (?1,'session','window',1,'7','9')", client)
+	execLedgerFixture(t, db, `INSERT INTO operations(id,client_id,operation,digest,frozen,phase,receipt,updated_ms)
+		VALUES ('held',?1,'dispatch.create',X'00',X'01','held','{}',100)`, client)
+	grantRow := func() string {
+		var row string
+		if err := db.QueryRow(`SELECT quote(client_id)||quote(public_key)||quote(kind)||quote(origin)||quote(name)||quote(agents)||
+			quote(scopes)||quote(mode)||quote(issued_at_ms)||quote(expires_at_ms)||quote(revision)||quote(disabled) FROM grants`).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	before := grantRow()
+	if err := migrate(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	if after := grantRow(); after != before {
+		t.Fatalf("grant changed by migration:\n%s\n%s", before, after)
+	}
+	var revision int64
+	if err := db.QueryRow("SELECT grant_revision FROM operations WHERE id='held'").Scan(&revision); err != nil || revision != 1 {
+		t.Fatalf("held operation revision = %d, %v", revision, err)
+	}
+	var next, server string
+	if err := db.QueryRow("SELECT next_client_sequence,next_server_sequence FROM sessions WHERE session_id='session'").Scan(&next, &server); err != nil ||
+		next != "7" || server != "9" {
+		t.Fatalf("migrated counters = %q %q, %v", next, server, err)
+	}
+	execLedgerFixture(t, db, `INSERT INTO sessions(client_id,session_id,window_id,grant_revision,next_client_sequence,next_server_sequence)
+		VALUES (?1,'second','window',1,'1','2')`, client)
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM sessions WHERE client_id=?1", client).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("sessions per device = %d, %v", count, err)
+	}
+	// A database that already has cloud history still opens for its direct sessions.
+	carrier := []byte("test-only archived cloud carrier")
+	execLedgerFixture(t, db, `INSERT INTO cloud_transport (peer_id, kind, id, carrier, created_ms)
+		VALUES ('retired-peer', 'inbox', 'archived-request', ?1, 1)`, carrier)
+	if err := migrate(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	var saved []byte
+	if err := db.QueryRow(`SELECT sessions.next_server_sequence, cloud_transport.carrier FROM sessions, cloud_transport
+		WHERE sessions.session_id='session' AND cloud_transport.id='archived-request'`).Scan(&server, &saved); err != nil ||
+		server != "9" || string(saved) != string(carrier) {
+		t.Fatalf("after reopen = %q %q, %v", server, saved, err)
+	}
+}
