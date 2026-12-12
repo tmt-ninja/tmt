@@ -44,11 +44,13 @@ func withIdentityStoreError(ctx context.Context, root home.Root, store ports.Sto
 }
 
 func identityStorageNotWritable(root home.Root, effect string) *output.Failure {
-	// Native Failure::storage_access: a runtime's storage refusal (Codex's
-	// sandbox) explains the unwritable directory.
-	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv); refused {
+	return commandStorageNotWritable(root, "", effect)
+}
+
+func commandStorageNotWritable(root home.Root, command, effect string) *output.Failure {
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, root.Dir, command); refused {
 		failure := (&output.Failure{Code: "STORAGE_NOT_WRITABLE", Status: 1}).WithRuntimeRefusal(refusal)
-		failure.Message += fmt.Sprintf("\nTMT data directory: %s. %s", root.Dir, effect)
+		failure.Message = refusal.Why
 		return failure
 	}
 	return bindingFailure("STORAGE_NOT_WRITABLE", fmt.Sprintf(

@@ -720,9 +720,9 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 // sandbox) when there is one, else the generic sandbox explanation.
 func storageNotWritable(dir string) *Fault {
 	const effect = "No API operation was performed."
-	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv); refused {
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, dir, "api"); refused {
 		return &Fault{Code: "STORAGE_NOT_WRITABLE", Reason: refusal.Reason, Fix: refusal.Fix,
-			Message: refusal.Why + "\n" + refusal.Consequence + "\nTMT data directory: " + dir + ". " + effect}
+			Message: refusal.Why + " " + effect}
 	}
 	return &Fault{Code: "STORAGE_NOT_WRITABLE", Message: fmt.Sprintf(
 		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", dir, effect)}

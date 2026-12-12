@@ -660,14 +660,10 @@ User-edited launch defaults and the read-only inspection surface are owned by
 
 The runtime lifecycle owns final foreground argv policy, after optional hooks and
 channel composition, so plain fallbacks retain it. Managed Codex interactive launches
-use `--no-daemon`. Their `--add-dir` grant names only `ConfigPaths.global_dir`, including
-exact resume and Ops launches through Core. A narrow read-only sandbox-mode check omits
-that synthetic grant only for explicit read-only or full-access policy. Inherited
-workspace-write retains it. An unset mode is left to Codex, which ignores an unusable
-root with a warning, so it, unknown policy, config-read failure and ambiguous overrides
-retain the existing grant; no provider defaults are rewritten.
-Selected profile reads follow the child's replayed provider home and are local evidence,
-not a copy of the provider's config resolver.
+use `--no-daemon`. TMT never adds `--add-dir` or reads sandbox policy from
+profiles to decide permissions. The verified Stop hook records the final
+message for the request bound to the matching prompt. Queued text waits for
+its own turn. See [runtime operations](../../../../contracts/driver-protocol-v1.md#runtime-operations).
 User-supplied roots and options remain unchanged. Explicit remote connections and provider
 utility commands retain their mode; an enrolled channel retains its private attributed
 endpoint. No launch edits provider configuration. Drivers also own typed refusal

@@ -37,11 +37,8 @@ func (s *RequestService) ClaimPassthroughWake(ctx context.Context, requestID cor
 	})
 }
 
-// ReplyCapturingDriver is native Storage::reply_capturing_driver
-// (storage/requests.rs:46): the recipient's verified activity driver
-// (delivery.rs verified_activity: the remembered harness whose driver_state
-// activity matches the binding's session and incarnation) when that driver
-// captures replies; "" otherwise.
+// ReplyCapturingDriver selects a verified recipient before rendering its prompt.
+// A managed Codex start can prove the first turn before activity exists.
 func (s *RequestService) ReplyCapturingDriver(ctx context.Context, id core.IdentityID) (core.DriverName, error) {
 	var driver core.DriverName
 	err := s.store.transact(ctx, true, func(r records) error {
@@ -52,6 +49,13 @@ func (s *RequestService) ReplyCapturingDriver(ctx context.Context, id core.Ident
 		if err != nil {
 			return err
 		}
+		if recipient.rememberedDriver != nil && *recipient.rememberedDriver == core.DriverCodex {
+			verified, err := managedCodexReplyTarget(r, recipient)
+			if verified {
+				driver = core.DriverCodex
+			}
+			return err
+		}
 		if recipient.activity() != nil && recipient.rememberedDriver != nil {
 			if name := core.DriverName(*recipient.rememberedDriver); name.CapturesReplies() {
 				driver = name
@@ -60,6 +64,32 @@ func (s *RequestService) ReplyCapturingDriver(ctx context.Context, id core.Ident
 		return nil
 	})
 	return driver, err
+}
+
+func managedCodexReplyTarget(r records, d digestRecipient) (bool, error) {
+	if d.binding == nil || !d.currentUsage {
+		return false, nil
+	}
+	b := d.binding
+	s := b.Session
+	if s.LaunchOwner == nil || s.Runtime == nil || s.RuntimeState != "running" || s.PlainProgram != nil || s.ProviderSessionID == nil {
+		return false, nil
+	}
+	launch, err := (bindingRows{r}).findLaunchIntent(ports.LaunchIntent{Expected: *b, Owner: *s.LaunchOwner})
+	if err != nil || launch == nil || launch.status != "admitted" || launch.driver != core.DriverCodex {
+		return false, err
+	}
+	if d.activity() != nil {
+		return codexPromptSelectionMatches(r, b.ID, *s.Runtime, *s.ProviderSessionID, nil)
+	}
+	// The startup marker comes from the verified SessionStart callback. A
+	// lease, resumed thread ID or preferred driver alone is insufficient.
+	start := d.state.NoStartupIdle
+	if start == nil || !d.matchesSession(start.Session, start.PID, start.Start) {
+		return false, nil
+	}
+	fingerprint, err := launchPreferencesFingerprint(r, b.ID)
+	return err == nil && launch.digest == fingerprint, err
 }
 
 // StartReplyCapture records the exact text before a claimed wake types it.

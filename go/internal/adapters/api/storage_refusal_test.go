@@ -24,8 +24,8 @@ func TestStorageNotWritableFaultCarriesTheCodexSandboxRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(refused.Body)
-	if !strings.HasPrefix(body, `{"error":{"code":"STORAGE_NOT_WRITABLE","message":"This Codex runs commands in its sandbox, which blocks writes to TMT storage.\nThis agent can still receive messages`) ||
-		!strings.HasSuffix(body, `\nTMT data directory: /private/root. No API operation was performed.","reason":"codex-sandbox","fix":"`+flavor.Binary+` run <name> codex"}}`) || refused.Status != 1 {
+	if !strings.HasPrefix(body, `{"error":{"code":"STORAGE_NOT_WRITABLE","message":"This Codex sandbox blocks writes to TMT data at /private/root, so `+flavor.Binary+` api did not run. No API operation was performed.","reason":"codex-sandbox","fix":"Approve running it outside the sandbox when Codex asks;`) ||
+		!strings.HasSuffix(body, `this command is not available in this Codex."}}`) || refused.Status != 1 {
 		t.Fatalf("refused = %s (status %d)", body, refused.Status)
 	}
 }

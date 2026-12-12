@@ -175,7 +175,12 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		return nil, err
 	}
 	if capture.Provisional {
-		batch, err := newStorageUUID()
+		var batch string
+		if p.Driver == core.DriverCodex {
+			batch, err = codexBatchID(r, p.Expected.ID, p.Runtime, p.ProviderSession, p.Turn, p.ObservedAtMs)
+		} else {
+			batch, err = newStorageUUID()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -308,7 +313,16 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	if err != nil {
 		return nil, err
 	}
+	if p.Driver == core.DriverCodex && !p.UsageOnly && batch != nil {
+		matches, err := codexPromptSelectionMatches(r, binding.ID, p.Runtime, p.ProviderSession, batch)
+		if err != nil || !matches {
+			return nil, err
+		}
+	}
 	admitted := captureAdmission(activity, p, batch != nil)
+	if p.Driver == core.DriverCodex && !unowned && batch == nil && admitted == core.HookCaptureCommitted {
+		return nil, nil
+	}
 	provisional := batch == nil && admitted == core.HookCaptureCommitted
 	fingerprint, err := captureBindingFingerprint(r, binding.IdentityID)
 	if err != nil {

@@ -322,7 +322,19 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 	if err != nil {
 		return "", err
 	}
+	if batchExists && c.Provider == string(core.DriverCodex) {
+		matches, err := codexPromptSelectionMatches(r, c.Binding, core.ProcessIncarnation{PID: c.PID, StartIdentity: c.Start}, c.Session, c.Batch)
+		if err != nil || !matches {
+			return core.HookCaptureNotApplicable, err
+		}
+	}
 	if !batchExists {
+		if c.Provisional && c.Provider == string(core.DriverCodex) {
+			expected, err := codexBatchID(r, c.Binding, core.ProcessIncarnation{PID: c.PID, StartIdentity: c.Start}, c.Session, c.Turn, c.NowMs)
+			if err != nil || c.Batch == nil || expected != *c.Batch {
+				return core.HookCaptureNotApplicable, err
+			}
+		}
 		if !c.Provisional {
 			// Native associates a refused stale-turn diagnostic with the
 			// currently recorded batch, even when its turn differs. This

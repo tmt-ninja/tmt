@@ -152,10 +152,10 @@ func TestCodexLaunchLeavesSkillDiscoveryToProvider(t *testing.T) {
 			t.Fatal(err)
 		}
 		resuming := len(args) != 0
-		prepared := PrepareManagedLaunch(withHooks, state, resuming)
-		want := []string{"--no-daemon", "--add-dir", state, "-c", withHooks.Args[1]}
+		prepared := PrepareManagedLaunch(withHooks, resuming)
+		want := []string{"--no-daemon", "-c", withHooks.Args[1]}
 		if resuming {
-			want = []string{"resume", "--add-dir", state, "-c", withHooks.Args[2], args[1], "--no-daemon"}
+			want = []string{"resume", "-c", withHooks.Args[2], args[1], "--no-daemon"}
 		}
 		if !slices.Equal(prepared.Args, want) || !slices.Equal(prepared.Env, env) || prepared.Dir != repo {
 			t.Fatalf("launch changed Codex skill discovery: args=%q env=%q dir=%q", prepared.Args, prepared.Env, prepared.Dir)

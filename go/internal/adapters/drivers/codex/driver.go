@@ -54,10 +54,7 @@ func (d Driver) launchCommand(launch ports.AgentLaunch, embedded bool) (ports.Pr
 	if launch.Resume != "" {
 		args = append(args, launch.Resume)
 	}
-	// Only an exact resume names its embedded mode here, after the session
-	// (native CodexRuntime::resume). A fresh managed launch gets --no-daemon and
-	// then the state root from the managed launch step (native
-	// prepare_managed_launch, PrepareManagedLaunch), in that order.
+	// Exact resume keeps --no-daemon after the session. Fresh launches add it during preparation.
 	if embedded && launch.Resume != "" && embeddedByDefault(launch.Extra) {
 		args = append(args, "--no-daemon")
 	}
@@ -75,6 +72,9 @@ func (d Driver) launchCommand(launch ports.AgentLaunch, embedded bool) (ports.Pr
 func embeddedByDefault(extra []string) bool {
 	for i := 0; i < len(extra); i++ {
 		arg := extra[i]
+		if arg == "resume" || arg == "fork" {
+			continue
+		}
 		if arg == "--" {
 			break
 		}

@@ -1,6 +1,10 @@
 package storage
 
 import (
+	"crypto/sha1"
+	"encoding/json"
+	"fmt"
+
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -72,7 +76,7 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 	}, event.Prompt, event.KeepOwner); err != nil {
 		return false, err
 	}
-	if independent {
+	if independent || fence == "" {
 		return true, nil
 	}
 	err = refreshCodexActivityFence(r.records, binding.ID, event.Owner, fence)
@@ -107,4 +111,41 @@ func refreshCodexActivityFence(r records, binding core.BindingID, owner core.Pro
 		WHERE binding_id=? AND owner_pid=? AND owner_start=? AND status='admitted'
 		AND driver=? AND preferences_fingerprint=?`, digest, binding, owner.PID, owner.StartIdentity, core.DriverCodex, previous))
 	return requiredMutation(ok, err, "launch changed during Codex activity observation")
+}
+
+// A managed Codex batch ID commits to the prompt's selection. A mismatch
+// means the selection changed or the batch predates this proof. UUIDv5 uses
+// the URL namespace and a versioned JSON array so fields cannot run together.
+// SHA-1 is the UUIDv5 name algorithm, not a substitute for runtime admission.
+func codexBatchID(r records, binding core.BindingID, runtime core.ProcessIncarnation, session string, turn *string, created uint64) (string, error) {
+	selection, err := captureSelectionFingerprint(r, binding)
+	if err != nil {
+		return "", err
+	}
+	name, err := json.Marshal([]any{"tmt/codex/capture/v1", selection, binding, session, runtime.PID, runtime.StartIdentity, turn, created})
+	if err != nil {
+		return "", err
+	}
+	namespace := []byte{0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8}
+	id := sha1.Sum(append(namespace, name...))
+	id[6] = (id[6] & 0x0f) | 0x50
+	id[8] = (id[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]), nil
+}
+
+func codexPromptSelectionMatches(r records, binding core.BindingID, runtime core.ProcessIncarnation, session string, batch *string) (bool, error) {
+	var stored string
+	var turn *string
+	var created uint64
+	err := r.one(`SELECT id,provider_turn,created_ms FROM capture_batches
+  WHERE binding_id=?1 AND driver='codex' AND runtime_pid=?2 AND runtime_start=?3 AND session_id=?4
+    AND ((?5 IS NULL AND closed_ms IS NULL) OR id=?5)`, binding, runtime.PID, runtime.StartIdentity, session, batch).Scan(&stored, &turn, &created)
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	expected, err := codexBatchID(r, binding, runtime, session, turn, created)
+	return err == nil && stored == expected, err
 }

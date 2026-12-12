@@ -2237,7 +2237,7 @@ func TestOrdinaryCodexStopAndInterruptKeepCaptureResults(t *testing.T) {
 			root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
 			got, err := (application{}).commitCodexActivity(t.Context(), root, store, evidence, event, tc.activityOnly)
 			final := event.Final
-			if tc.interrupt || tc.activityOnly {
+			if tc.interrupt {
 				final = nil
 			}
 			want := ports.HookCapturePreparation{Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,

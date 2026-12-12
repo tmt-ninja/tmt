@@ -15,11 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// A fresh managed Codex launch hands the provider native's exact argv: native
-// prepare_managed_launch puts --no-daemon and then the state root first, and the
-// invocation hook override keeps native's insertion order (serde_json
-// preserve_order: type, command, timeout). The provider is a private fake that
-// records its argv; colab-parity's Codex Ask case found the Go order reversed.
+// Preserve native hook order and check the frozen Rust grant separately.
 func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -51,7 +47,7 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 					tc.executable, tc.rootKey, row.extra)
 			}
 
-			// Native's bytes, checked on the Go arm even when no native oracle is present.
+			// Expected bytes, checked on the Go arm even when no native oracle is present.
 			want := func(launcher string) string {
 				observer := func(args string) string {
 					return `{"hooks"=[{"type"="command","command"="'` + launcher + `' ` + args + `","timeout"=3}]}`
@@ -65,15 +61,15 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 						`],"PreToolUse"=[{"matcher"="Bash","hooks"=[{"type"="command","command"="/caller/pre"}]}],` +
 						lifecycle + `,"Interrupt"=[` + observer("__hook codex") + `]}`
 				}
-				args := append([]string{"--no-daemon", "--add-dir", "<private>/state"}, row.extra...)
+				args := append([]string{"--no-daemon"}, row.extra...)
 				args = append(args, "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c", hooks)
 				return strings.Join(args, "\n") + "\n"
 			}
 			// Which launcher path the hooks name is settled by the native comparison.
 			if got := results["go"]; got != want("<private>/bin/tmt") && got != want("<target>") {
-				t.Fatalf("Go fresh managed Codex argv:\n%s\nwant native bytes:\n%s", got, want("<target>"))
+				t.Fatalf("Go fresh managed Codex argv:\n%s\nwant Go bytes:\n%s", got, want("<target>"))
 			}
-			if native, ok := results["native"]; ok && native != results["go"] {
+			if native, ok := results["native"]; ok && native != strings.Replace(results["go"], "--no-daemon\n", "--no-daemon\n--add-dir\n<private>/state\n", 1) {
 				t.Fatalf("fresh managed Codex argv differs:\ngo:\n%s\nnative:\n%s", results["go"], native)
 			}
 		})

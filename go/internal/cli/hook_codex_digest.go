@@ -206,7 +206,7 @@ func (app application) captureCodexBeforeDigest(ctx context.Context, root home.R
 				if !ok {
 					return nil
 				}
-				prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, false, false)
+				prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, false)
 				if err != nil || prepared == nil {
 					return nil
 				}

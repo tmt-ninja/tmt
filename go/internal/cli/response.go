@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -70,7 +71,7 @@ func (app application) reply(ctx context.Context, root home.Root, inv invocation
 		final, err = app.requests.SubmitResponse(ctx, input)
 	}
 	if err != nil {
-		return responseStorageFailure(root, err, "Nothing was stored; retrying the identical reply command is safe.")
+		return responseStorageFailure(root, "reply", err, "Nothing was stored; retrying the identical reply command is safe.")
 	}
 	return responseReport{
 		Status: "submitted", RequestID: final.RequestID,
@@ -147,13 +148,16 @@ func (app application) resultWithFailure(ctx context.Context, input string, fail
 
 // Native response_command.rs::response_failure distinguishes service rejects
 // from repository errors after storage has already opened.
-func responseStorageFailure(root home.Root, err error, effect string) *output.Failure {
+func responseStorageFailure(root home.Root, command string, err error, effect string) *output.Failure {
 	failure := responseServiceFailure(err)
 	var rejected *core.RequestFailure
 	if errors.As(err, &rejected) && rejected != nil {
 		return failure
 	}
-	return storageAccessFailure(root, err, effect, failure)
+	if storage.IsNotWritable(err) {
+		return commandStorageNotWritable(root, command, effect)
+	}
+	return failure
 }
 
 func responseServiceFailure(err error) *output.Failure {

@@ -22,7 +22,13 @@ type promptBoundary struct {
 
 func beginPromptBatch(r records, boundary promptBoundary) (string, error) {
 	id := boundary.binding.IdentityID
-	batch, err := newStorageUUID()
+	var batch string
+	var err error
+	if boundary.driver == core.DriverCodex {
+		batch, err = codexBatchID(r, boundary.binding.ID, boundary.runtime, boundary.session, boundary.turn, boundary.now)
+	} else {
+		batch, err = newStorageUUID()
+	}
 	if err != nil {
 		return "", err
 	}

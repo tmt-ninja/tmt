@@ -557,7 +557,6 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
         await ready(f, worker);
         expect(events(worker, 'started')[0].args).toEqual([
           '--no-daemon',
-          ...(mode === 'workspace-write' ? ['--add-dir', f.globalDir] : []),
           '--add-dir',
           userRoot,
           '-c',
@@ -579,8 +578,6 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       expect(events(worker, 'attached')).toEqual([]);
       expect(events(worker, 'started')[0].args).toEqual([
         '--no-daemon',
-        '--add-dir',
-        f.globalDir,
         '-c',
         expect.stringContaining(' __digest-hook codex --discover-launch'),
       ]);
@@ -717,8 +714,6 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
           expect(records(f)).toEqual([]);
           expect(events(resumed, 'started')[0].args).toEqual([
             'resume',
-            '--add-dir',
-            f.globalDir,
             '-c',
             expect.stringContaining(' __digest-hook codex --discover-launch'),
             original,
@@ -775,8 +770,6 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
         await ready(f, plain);
         expect(events(plain, 'started')[0].args).toEqual([
           'resume',
-          '--add-dir',
-          f.globalDir,
           '-c',
           expect.stringContaining(' __digest-hook codex --discover-launch'),
           original,
@@ -936,7 +929,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       { setup: true, legacy: false },
       { setup: false, legacy: true },
     ]) {
-      it(`Digest Codex channel=${channel} setup=${setup} legacy=${legacy} fresh/resume hands one Stop checklist without double observations`, async () => {
+      it(`Digest Codex channel=${channel} setup=${setup} legacy=${legacy} fresh/resume delivers each held request on its own prompt without double observations`, async () => {
         await withE2EFixture(async (f) => {
           const name = 'FocusedCodex';
           const created = await f.runJsonCli<{ identity: { id: string } }>([
@@ -949,6 +942,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
           let prior: Session | undefined;
           let definitions: unknown;
           let remembered: string | undefined;
+          const trace = channel ? installTmuxTrace(f) : undefined;
           for (const resume of [false, true]) {
             const s = start(
               f,
@@ -993,6 +987,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
               hookEvent: 'SessionStart',
               source: resume ? 'resume' : 'startup',
             });
+            trace?.clear();
             const session = events(s, 'digest-step-done')[0].session as string;
             if (resume) expect(session).toBe(remembered);
             else remembered = session;
@@ -1008,7 +1003,11 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                   input: JSON.stringify({ version: 1, operation, input }),
                   encoding: 'utf8',
                   timeout: 5000,
-                  env: { PATH: process.env.PATH, HOME: f.root, TMT_HOME: f.globalDir },
+                  env: {
+                    PATH: f.wrapperDir + ':' + process.env.PATH,
+                    HOME: f.root,
+                    TMT_HOME: f.globalDir,
+                  },
                 })
               );
             const policy = {
@@ -1058,7 +1057,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
             expect(notices()).toEqual([]);
             // An ordinary Stop observer is still allowed to record idle. Start
             // the next turn before testing bypasses, keeping verified-idle delivery separate.
-            await step('working-again', { hookEvent: 'UserPromptSubmit' });
+            await step('working-again', { hookEvent: 'UserPromptSubmit', turn: 'working-again' });
             const bypass = await f.runJsonCli<Record<string, unknown>>([
               'talk',
               name,
@@ -1097,49 +1096,84 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
               10000,
               'bypass talks settled with no claimed Digest checklist'
             );
-            await step('boundary');
+            await step('boundary', { turn: 'working-again' });
             const continuations = events(s, 'digest-continuation');
             const diagnostics = () =>
               `Digest boundary: ${JSON.stringify(digestStopDiagnostics({ provider: 'codex', channel, setup, resume, legacy, step: 'boundary' }, sessionLearning(f), events(s, 'digest-handler')))}`;
-            // The held items are delivered exactly once, by the turn boundary or by a bypass
-            // talk's idle handoff, never both and never neither.
-            expect(continuations.length, diagnostics()).toBeLessThanOrEqual(1);
+            // A continuation has no new prompt. It must not consume either reply.
+            expect(continuations, diagnostics()).toEqual([]);
             expect(notices()).toHaveLength(legacy && !resume ? 1 : 0);
             if (legacy && !resume)
-              expect(notices()[0]).toMatchObject({
-                decision: 'block',
+              expect(notices()[0]).toEqual({
                 systemMessage:
                   'tmt: This session was started by an older tmt. Restart it to use the current hooks.',
               });
-            const byBoundary = continuations.length === 1;
-            if (byBoundary) {
-              const reason = continuations[0].reason as string;
-              expect(reason.match(/TMT Digest checklist/g)).toHaveLength(1);
-              expect(reason.indexOf(requests[0])).toBeLessThan(reason.indexOf(requests[1]));
-              expect(reason).toContain('First ordered decision');
-              expect(reason).toContain('Second ordered review');
+            // Release the two requests to verified idle delivery. A bypass may
+            // already have handed one off, so only flush outstanding work.
+            api('digest.checklist.dueNow', { identityId: identity.id });
+            const captured = (id: string) =>
+              sql(f, (db) =>
+                db
+                  .prepare(
+                    'SELECT prompt_text FROM request_passthrough WHERE request_id=? AND records_reply=1'
+                  )
+                  .get(id)
+              ) as { prompt_text: string } | undefined;
+            for (const [index, id] of requests.entries()) {
+              if (!captured(id)) {
+                expect(
+                  api('digest.checklist.flush', { identityId: identity.id }),
+                  diagnostics()
+                ).toMatchObject({ state: 'delivered' });
+              }
+              const text = captured(id)!.prompt_text;
+              if (channel) {
+                expect(events(s, 'queue').filter((event) => event.content === text)).toHaveLength(
+                  1
+                );
+              }
+              expect(text.match(/TMT Digest checklist/g)).toHaveLength(1);
+              expect(text).toContain(
+                index === 0 ? 'First ordered decision' : 'Second ordered review'
+              );
+              expect(text).not.toContain(
+                index === 0 ? 'Second ordered review' : 'First ordered decision'
+              );
+              expect(text).toContain('your final message is recorded as the reply');
+              expect(text).not.toContain('--receipt');
+              const turn = 'held-' + index;
+              await step(turn, { hookEvent: 'UserPromptSubmit', turn, prompt: text });
+              await step(turn + '-stop', { turn });
             }
-            expect(batch().slice(before), diagnostics()).toEqual([{ state: 'delivered' }]);
+            if (trace) {
+              expect(trace.commands()).toContain('list-panes');
+              expect(writes(trace, s.pane)).toEqual([]);
+              expect(events(s, 'paste')).toEqual([]);
+            }
+            expect(batch().slice(before), diagnostics()).toEqual([
+              { state: 'delivered' },
+              { state: 'delivered' },
+            ]);
             const history = api('digest.checklist.history', {
               identityId: identity.id,
               after: historyCheckpoint,
             });
-            expect(history.checklists).toHaveLength(1);
-            expect(history.checklists[0]).toMatchObject({
-              settlementSequence: expect.any(Number),
-              claimedAtMs: expect.any(Number),
-              settledAtMs: expect.any(Number),
-              outcome: 'delivered',
-              opportunity: byBoundary ? 'turn_boundary' : 'idle',
-              sealedCount: 2,
-              retainedCount: 2,
-              membershipComplete: true,
-              nextItemAfter: null,
-            });
-            expect(history.checklists[0].settlementSequence).toBeGreaterThan(historyCheckpoint);
-            expect(history.checklists[0].items).toHaveLength(2);
-            for (const item of history.checklists[0].items) {
-              expect(Object.keys(item).sort()).toEqual([
+            expect(history.checklists).toHaveLength(2);
+            for (const checklist of history.checklists) {
+              expect(checklist).toMatchObject({
+                settlementSequence: expect.any(Number),
+                claimedAtMs: expect.any(Number),
+                settledAtMs: expect.any(Number),
+                outcome: 'delivered',
+                opportunity: 'idle',
+                sealedCount: 1,
+                retainedCount: 1,
+                membershipComplete: true,
+                nextItemAfter: null,
+              });
+              expect(checklist.settlementSequence).toBeGreaterThan(historyCheckpoint);
+              expect(checklist.items).toHaveLength(1);
+              expect(Object.keys(checklist.items[0]).sort()).toEqual([
                 'contextObservedAtMs',
                 'contextTokensAtArrival',
                 'createdAtMs',
@@ -1147,6 +1181,9 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                 'sequence',
               ]);
             }
+            expect(history.checklists[0].items[0].sequence).toBeLessThan(
+              history.checklists[1].items[0].sequence
+            );
             expect(
               api('digest.checklist.history', {
                 identityId: identity.id,
@@ -1174,7 +1211,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                 .get(identity.id)
             ) as { driver_state: string };
             if (!setup) expect(JSON.parse(saved.driver_state).consumption).toBeUndefined();
-            await step('empty');
+            await step('empty', { turn: 'held-1' });
             expect(notices()).toHaveLength(legacy && !resume ? 1 : 0);
             expect(events(s, 'digest-continuation')).toHaveLength(continuations.length);
             expect(
@@ -1209,12 +1246,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
           args
         );
         await ready(f, s);
-        expect(events(s, 'started')[0].args).toEqual([
-          '--no-daemon',
-          '--add-dir',
-          f.globalDir,
-          ...args,
-        ]);
+        expect(events(s, 'started')[0].args).toEqual(['--no-daemon', ...args]);
         expect(
           f
             .capture(200, s.pane)
@@ -1300,6 +1332,64 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       }
     });
   });
+
+  it('captures only the answering Codex turn without a write grant or an explicit reply', async () => {
+    await withE2EFixture(async (f) => {
+      const worker = start(f, 'Readonly', true, {
+        MOCK_AUTOREPLY: '0',
+        MOCK_DIGEST_HOOKS: '1',
+        MOCK_TRUST_HOOKS: '1',
+        MOCK_SANDBOX_MODE: 'read-only',
+      });
+      await ready(f, worker);
+      expect(events(worker, 'started')[0].args).not.toContain('--add-dir');
+      const step = async (name: string, turn: string, fields: Record<string, string>) => {
+        publishDigestStep(worker, { name, turn, ...fields });
+        await f.waitFor(
+          () => events(worker, 'digest-step-done').some((e) => e.step === name),
+          10000,
+          name
+        );
+        const handlers = events(worker, 'digest-handler').filter((e) => e.step === name);
+        expect(handlers.length).toBeGreaterThan(0);
+        expect(handlers.every((e) => e.ok === true && e.stderr === '')).toBe(true);
+      };
+      await step('start', 'previous', { hookEvent: 'SessionStart' });
+      await step('working', 'previous', { hookEvent: 'UserPromptSubmit' });
+      const sent = await talk(f, 'Readonly', 'queued while working');
+      expect(sent.json).toMatchObject({ status: 'sent' });
+      const id = sent.json!.requestId as string;
+      const state = () =>
+        sql(f, (db) =>
+          db
+            .prepare(
+              'SELECT p.state,r.body FROM request_passthrough p LEFT JOIN request_responses r USING(request_id) WHERE p.request_id=?'
+            )
+            .get(id)
+        );
+      const queued = () =>
+        events(worker, 'channel').find((e) => e.content?.includes('queued while working'));
+      await f.waitFor(() => !!queued(), 10000, 'queued channel input');
+      const prompt = queued()!.content!;
+      expect(prompt).toContain('your final message is recorded as the reply');
+      expect(prompt).not.toContain('--receipt');
+      await step('old-stop', 'previous', { final: 'unrelated' });
+      expect(state()).toEqual({ state: 'pending', body: null });
+      await step('answer', 'answering', { hookEvent: 'UserPromptSubmit', prompt });
+      expect(state()).toEqual({ state: 'bound', body: null });
+      await step('empty-stop', 'answering', {});
+      expect(state()).toEqual({ state: 'bound', body: null });
+      await step('answer-stop', 'answering', { final: 'captured by Stop' });
+      await f.waitFor(
+        () => (state() as { body?: string })?.body === 'captured by Stop',
+        10000,
+        'durable captured reply'
+      );
+      expect(state()).toEqual({ state: 'answered', body: 'captured by Stop' });
+      await quit(worker);
+      await f.waitFor(() => records(f).length === 0, 5000, 'read-only channel cleanup');
+    });
+  }, 60000);
 
   it('queue receipt is delivery only; durable reply completes and name/raw sends never paste', async () => {
     await withE2EFixture(async (f) => {

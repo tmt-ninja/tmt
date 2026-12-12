@@ -15,15 +15,30 @@ func CallerRefusal(quotedName string) output.RuntimeRefusal {
 		quotedName)
 }
 
-// StorageRefusal is native codex.rs storage_refusal through sandbox_refusal
-// (:320-330): a Codex whose sandbox is set (CODEX_SANDBOX present) blocks
-// writes to TMT storage.
-func StorageRefusal(lookup func(string) (string, bool)) (output.RuntimeRefusal, bool) {
+// StorageRefusal never includes operands, message bodies or receipts.
+// command is a parsed command path, or empty for shared storage operations.
+func StorageRefusal(lookup func(string) (string, bool), root, command string) (output.RuntimeRefusal, bool) {
 	if _, sandboxed := lookup("CODEX_SANDBOX"); !sandboxed {
 		return output.RuntimeRefusal{}, false
 	}
-	return runtimeRefusal("codex-sandbox",
-		"This Codex runs commands in its sandbox, which blocks writes to TMT storage.", ""), true
+	label := "this command"
+	if command != "" {
+		label = flavor.Binary + " " + command
+	}
+	if command == "reply" || command == "x ack" {
+		const fix = "You do not need it: TMT records your final message in this turn as your reply."
+		return output.RuntimeRefusal{
+			Reason: "codex-sandbox",
+			Why:    "This Codex sandbox does not let commands write TMT data, so " + label + " cannot save.",
+			Fix:    fix, Instruction: fix,
+		}, true
+	}
+	const fix = "Approve running it outside the sandbox when Codex asks; if your policy does not allow that, this command is not available in this Codex."
+	return output.RuntimeRefusal{
+		Reason: "codex-sandbox",
+		Why:    "This Codex sandbox blocks writes to TMT data at " + root + ", so " + label + " did not run.",
+		Fix:    fix, Instruction: fix,
+	}, true
 }
 
 func runtimeRefusal(reason, why, quotedName string) output.RuntimeRefusal {

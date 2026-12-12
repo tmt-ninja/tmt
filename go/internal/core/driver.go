@@ -26,11 +26,10 @@ func (d DriverName) Valid() bool {
 // with a runtime. Go launch admission has its own supported-driver set.
 var nativeResumeRuntimes = [...]DriverName{DriverClaude, DriverCodex, "agy", "pi"}
 
-// CapturesReplies is native driver/descriptor.rs captures_replies (#7126):
-// a request typed to this driver carries no reply command, and the final of
-// the turn its text starts is the reply. Only agy declares it.
+// CapturesReplies selects drivers whose verified turn-end hook answers a
+// delivered request without giving the model a reply command or receipt.
 func (d DriverName) CapturesReplies() bool {
-	return d == DriverAgy
+	return d == DriverAgy || d == DriverCodex
 }
 
 func (d DriverName) HasNativeResumeRuntime() bool {

@@ -308,3 +308,14 @@ func assertResponse(t *testing.T, app application, args []string, status int, wa
 		t.Fatalf("stdout = %q, want %+v, decode error = %v", &stdout, want, err)
 	}
 }
+
+func TestCodexReplyDenialGivesFinalMessageGuidance(t *testing.T) {
+	t.Setenv(flavor.EnvHome, t.TempDir())
+	t.Setenv("CODEX_SANDBOX", "seatbelt")
+	service := responseFake{submit: func(core.SubmitResponse) (core.FinalResponse, error) { return core.FinalResponse{}, os.ErrPermission }}
+	assertResponse(t, application{requests: service}, []string{"reply", "req_12345678-0000-4000-8000-000000000000", "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA", "--message", "private", "--json"}, 1, map[string]any{
+		"error": map[string]any{"code": "STORAGE_NOT_WRITABLE", "reason": "codex-sandbox",
+			"message": "This Codex sandbox does not let commands write TMT data, so " + flavor.Binary + " reply cannot save.",
+			"fix":     "You do not need it: TMT records your final message in this turn as your reply."},
+	})
+}

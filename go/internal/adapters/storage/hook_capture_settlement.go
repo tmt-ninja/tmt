@@ -66,6 +66,12 @@ func settleHookPassthrough(r records, c *core.HookPendingCapture, sequence, now 
 	}
 	const inTurn = "state='bound' AND bound_session=?2 AND (?3 IS NULL OR bound_turn IS NULL OR bound_turn=?3) AND " + ofAgent
 	if sequence == 0 {
+		// An empty Codex Stop cannot answer a bound request. Keep its
+		// exact turn eligible for a final until superseded or interrupted.
+		if c.Provider == string(core.DriverCodex) && !c.Interrupted {
+			_, err := r.exec("UPDATE request_passthrough SET state='no_answer',settled_at_ms=?4 WHERE records_reply=0 AND "+inTurn, c.Identity, c.Session, c.Turn, c.NowMs)
+			return err
+		}
 		_, err := r.exec("UPDATE request_passthrough SET state='no_answer',settled_at_ms=?4 WHERE "+inTurn, c.Identity, c.Session, c.Turn, c.NowMs)
 		return err
 	}
