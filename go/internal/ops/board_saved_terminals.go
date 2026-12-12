@@ -567,9 +567,11 @@ func (a *boardApp) savedRowKey(key tui.KeyEvent) bool {
 		}
 	case 'x':
 		a.savedAction("terminal.saved.remove", held, Obj("force", false))
+	case 't':
+		// A shell framed on the saved terminal's socket joins with the terminal frame.
+		a.say("A saved terminal's shell opens from the native board for now.")
 	default:
-		// The saved output page and its shell join with the Run pages.
-		a.say("Saved terminal output and shells open from the native board for now.")
+		a.savedAction("terminal.saved.get", held, nil)
 	}
 	return true
 }
@@ -661,9 +663,12 @@ func slicesReversed(rows []OpsTreeRow) []OpsTreeRow {
 // savedAction is one revision-guarded write on the action lane.
 func (a *boardApp) savedAction(operation string, row savedRow, extra *Object) {
 	a.standalone.pending = true
-	input := row.expected()
-	for _, key := range extra.Keys() {
-		input.Set(key, extra.Get(key))
+	input := Obj("terminalId", row.terminalID)
+	if extra != nil {
+		input = row.expected()
+		for _, key := range extra.Keys() {
+			input.Set(key, extra.Get(key))
+		}
 	}
 	a.submit("", func(core *Core) func(*boardApp) {
 		value, err := core.API(operation, input)
@@ -674,11 +679,27 @@ func (a *boardApp) savedAction(operation string, row savedRow, extra *Object) {
 func (a *boardApp) savedActed(operation string, row savedRow, value any, err *SquadError) {
 	a.standalone.pending = false
 	s := &a.saved
+	removing := a.standalone.page != nil && a.standalone.page.kind == runPageRemove
 	switch {
+	case operation == "terminal.saved.get" && err == nil:
+		if selected := a.workspace.Selected; selected != nil && *selected == row.target() {
+			if object, ok := value.(*Object); ok {
+				a.standalone.show(&runPage{kind: runPageSaved, result: object})
+			}
+		}
+	case operation == "terminal.saved.remove" && err != nil && err.Code == "TERMINAL_SAVED_SHELL_BUSY" && !removing:
+		held := row
+		a.standalone.show(&runPage{kind: runPageRemove, saved: &held})
+	case err != nil && removing:
+		a.standalone.notice = &err.Message
+		s.refreshDue = true
 	case err != nil:
 		a.say(err.Message)
 		s.refreshDue = true
 	case operation == "terminal.saved.remove":
+		if removing {
+			a.standalone.close()
+		}
 		kept := s.rows[:0]
 		for _, saved := range s.rows {
 			if saved.terminalID != row.terminalID {
