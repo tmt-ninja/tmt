@@ -232,6 +232,7 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 		return buffer
 	}
 	b.app.renderFrame(buffer)
+	b.app.unreadDrawn()
 	return buffer
 }
 
@@ -302,6 +303,9 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.err, a.view = nil, view
 			a.snapshotApplied()
 			a.leadsDue = true
+			if view.meID != nil && view.home != nil {
+				a.unread.writer.legacy(*view.meID, view.home.workspace.ReadMarkers)
+			}
 			// A failed listing keeps the last good one, so resolved mentions keep
 			// their links (#6398); with none yet, the failure is kept.
 			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
