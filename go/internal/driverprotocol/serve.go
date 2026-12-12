@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Handler is implemented by a host driver. Embed BaseHandler to inherit default
@@ -179,7 +180,8 @@ func serveDispatch(args []string, input io.Reader, output io.Writer, driver disp
 	var status int
 	var reply []byte
 	if len(args) == 3 && args[0] == Subcommand {
-		proto, err := strconv.ParseUint(args[1], 10, 32)
+		// Rust unsigned parsing accepts an optional leading plus.
+		proto, err := strconv.ParseUint(strings.TrimPrefix(args[1], "+"), 10, 32)
 		if err != nil || uint32(proto) != Protocol {
 			status = 2
 			reply = encodeError(badRequest(fmt.Sprintf("protocol %s is not spoken", args[1])))

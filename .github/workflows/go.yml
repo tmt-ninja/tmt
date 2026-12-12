@@ -353,7 +353,9 @@ jobs:
           start=$(date +%s)
           mkdir -p "$RUNNER_TEMP/pair-oracles"
           tmt=$(sh scripts/native-release-oracle.sh "$RUNNER_TEMP/native-release")
-          cp "$tmt" "$RUNNER_TEMP/pair-oracles/tmt"
+          driver="$(dirname "$tmt")/tmt-driver-herdr"
+          test -f "$driver" && test ! -L "$driver" && test -x "$driver"
+          cp "$tmt" "$driver" "$RUNNER_TEMP/pair-oracles/"
           "$RUNNER_TEMP/pair-oracles/tmt" --version
           echo "native release: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - *parity-cli-version
@@ -2606,8 +2608,6 @@ jobs:
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: 1.97.0
     defaults:
       run:
         working-directory: .
@@ -2621,24 +2621,6 @@ jobs:
           cache: false
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-      - name: Install native build dependencies
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/apt-install
-        with:
-          packages: musl-tools
-      - name: Install pinned Rust
-        run: sh scripts/retry-command.sh 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.target }}'
-      - name: Restore pinned packaging tools
-        id: tools
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.tmt-packaging
-          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
-      - name: Build pinned packaging tools
-        if: steps.tools.outputs.cache-hit != 'true'
-        run: |
-          cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
-          cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
       - &inject-version
         # Native's own preparation never packages the committed -dev version:
         # with an empty tag this injects the synthetic proof version (for
@@ -2664,9 +2646,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           set -euo pipefail
-          export PATH="$HOME/.tmt-packaging/bin:$PATH"
           started=$SECONDS
-          sh scripts/retry-command.sh 3 30 cargo +1.97.0 fetch --manifest-path rust/Cargo.toml --locked
           go/scripts/go-native-artifact.sh "$TARGET" "$RELEASE_VERSION" "$RUNNER_TEMP/distrib"
           ls -l "$RUNNER_TEMP/distrib"
           echo "Built the Go CLI archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"

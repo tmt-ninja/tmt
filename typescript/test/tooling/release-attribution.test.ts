@@ -142,8 +142,8 @@ it('does not attribute a dev-only crate to CLI', () => {
 it('preserves Herdr attribution and CI selection', () => {
   expect(
     affectedProducts(['drivers/herdr/rust/tmt-driver-herdr/src/lib.rs'], map, workspace).products
-    // The cli archive builds the Herdr companion from source until B4 (#7485), so it also cuts cli.
-  ).toEqual(['cli', 'driver-herdr']);
+    // The cli archive ships the Go Herdr companion (#7485): the Rust driver cuts only its product.
+  ).toEqual(['driver-herdr']);
   const before = JSON.parse(source);
   delete before.components['browser-addon'].releaseStatus;
   delete before.components['tmt-test-support'].releaseStatus;
