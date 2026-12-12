@@ -156,6 +156,7 @@ export function TemplatesPage() {
         </>
       )}
       <NewPageDialog
+        transport={transport}
         open={creating !== null}
         onClose={() => setCreating(null)}
         focusFallback={() => opener.current}

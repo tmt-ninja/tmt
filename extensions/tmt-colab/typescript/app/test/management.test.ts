@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vite-plus/test';
 import * as c from '@tmt/colab-client';
 import {
   ManagementClient,
+  newPageId,
   managementFailure,
   managementLog,
   newLink,
@@ -737,4 +738,47 @@ it('projectPolicies reads no chain for a space with no page to project', () => {
   // An empty space, or Home after the last page's deletion is still unconfirmed, has no log to
   // fold; nothing asks for a policy, so nothing is refused.
   expect(projectPolicies([], []).size).toBe(0);
+});
+
+it('signs the initial binding and preserves the created ID when only the link fails', async () => {
+  const { client } = await fixture();
+  const operationId = crypto.randomUUID();
+  const pageId = await newPageId(v.space, operationId);
+  const fields = {
+    title: 'My team',
+    team: 'alpha',
+    kind: 'html' as const,
+    parentPageId: v.page,
+    owner: { id: v.device, name: 'lead' },
+  };
+  const fetcher = vi.fn(async (_url: URL, _init: RequestInit) =>
+    Response.json({
+      operationId,
+      pageId,
+      membershipHead: { revision: '3' },
+      parentAttached: false,
+    }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  await expect(client.newPage({ operationId, ...fields })).rejects.toMatchObject({
+    pageId,
+    message: 'PARENT_NOT_ATTACHED',
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const envelope = JSON.parse(String(fetcher.mock.calls[0]![1].body));
+  expect(JSON.parse(c.decodeText(c.binary(envelope.payload, 16384)))).toEqual({
+    pageId,
+    ...fields,
+  });
+  expect(
+    await c.strictVerify(
+      hex(v.public),
+      c.binary(envelope.signature, 64, 64),
+      c.binary(envelope.request, 1024),
+    ),
+  ).toBe(true);
+  vi.stubGlobal('fetch', async () => new Response('COLAB_TEAM_TAKEN', { status: 409 }));
+  await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({
+    code: 'COLAB_TEAM_TAKEN',
+  });
 });

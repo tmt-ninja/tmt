@@ -14,6 +14,7 @@ use crate::{
 use tmt_colab_model::{crypto, object, values, wrap};
 
 pub(super) struct Selection<'a> {
+    pub work_fields: Option<&'a serde_json::Value>,
     pub creator: Option<&'a serde_json::Value>,
     pub template: Option<&'a str>,
     /// The page of the user template `template` names; `None` for a compiled one.
@@ -51,6 +52,7 @@ impl Engine {
         now: u64,
     ) -> Result<(Vec<u8>, bool)> {
         let Selection {
+            work_fields,
             creator,
             template,
             template_page,
@@ -160,6 +162,9 @@ impl Engine {
             crate::question_registry::admit_source(source, &meta, page, None)?;
         }
         let mut selection = serde_json::json!({"pageId":page,"title":title,"source":source});
+        if let Some(fields) = work_fields {
+            selection["workFields"] = fields.clone();
+        }
         if let Some(project) = project {
             selection["project"] = serde_json::json!(project);
         }
@@ -238,7 +243,7 @@ impl Engine {
                     page_state: None,
                     icon: None,
                     resources: None,
-                    work_fields: None,
+                    work_fields,
                     converted_at: None,
                     legacy_layout: None,
                     creator: creator.as_ref(),

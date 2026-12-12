@@ -3898,6 +3898,7 @@ function OpenPage({
         }}
       />
       <NewPageDialog
+        transport={transport}
         open={usingTemplate}
         onClose={() => setUsingTemplate(false)}
         focusFallback={() => null}
@@ -3919,9 +3920,15 @@ function OpenPage({
           view={view}
           binding={snapshot.binding}
           onDismiss={() => setTeamDialog(undefined)}
-          onConfirm={(chooseParent) => {
+          transport={transport}
+          pageId={snapshot.id}
+          onOpen={(id) => {
             setTeamDialog(undefined);
-            if (chooseParent) setChoosingParent('team');
+            routing.open('/pages/' + id);
+          }}
+          onMove={(target, title, expected) => movePage(target, title, { expected })}
+          onConfirm={() => {
+            setTeamDialog(undefined);
             void transport.spaceHome().then(
               (home) => rememberPages(transport, space, home.pages),
               () => {},
@@ -3960,11 +3967,7 @@ function OpenPage({
         <AddSubpageDialog
           mode="parent"
           title={view.title || snapshot.title}
-          pages={
-            choosingParent === 'team'
-              ? parentPages?.filter((page) => page.summary?.fields?.team)
-              : parentPages
-          }
+          pages={parentPages}
           nowUnder={
             parentPages
               ? pageLocation(
@@ -3979,7 +3982,7 @@ function OpenPage({
           onClose={() => setChoosingParent(false)}
           onChoose={(choice) =>
             choice.kind === 'attach'
-              ? movePage(choice.pageId, choice.title, choosingParent === 'team')
+              ? movePage(choice.pageId, choice.title)
               : Promise.resolve(text.workBand.moveUnknown)
           }
         />

@@ -4,7 +4,8 @@ import { useAgentDirectory } from './agent-directory.js';
 import { Listbox } from './components/listbox.js';
 import { QuestionRegistryView } from './question-registry-view.js';
 import { SaveRefused, type MetadataAction } from './save.js';
-import { validTeam } from './team.js';
+import { TeamFields, useTeamFields } from './team-fields.js';
+import type { PageTransport } from './transport.js';
 import type { PageBinding, PageView } from './transport.js';
 import { useNotificationModalPresence } from './reply-notification-context.js';
 import { creatorName } from './page-attribution.js';
@@ -237,9 +238,19 @@ export function TeamWorkDialog({
   binding,
   onDismiss,
   onConfirm,
-}: Props & { onConfirm(chooseParent: boolean): void }) {
+  transport,
+  pageId,
+  onOpen,
+  onMove,
+}: Props & {
+  transport: PageTransport;
+  pageId: string;
+  onOpen(id: string): void;
+  onMove(target: string, title: string, expected: string | undefined): Promise<string | undefined>;
+  onConfirm(): void;
+}) {
   const labels = text.teamWorkPage;
-  const fieldId = useId();
+
   const shown = useRef(view).current;
   const lock = useRef(false);
   const alive = useRef(false);
@@ -249,12 +260,14 @@ export function TeamWorkDialog({
       alive.current = false;
     };
   }, []);
-  const [draft, setDraft] = useState(shown.team ?? '');
-  const [chooseParent, setChooseParent] = useState(false);
+  const form = useTeamFields(transport, transport.management, { id: pageId, view: shown });
+  const ownerChanged = form.ownerId !== (shown.owner?.id ?? '');
+  const parentChanged = form.parent !== (form.original ?? '');
+  const changed = form.team !== (shown.team ?? '') || ownerChanged || parentChanged;
   const [pending, setPending] = useState<'save' | 'clear'>();
   const [error, setError] = useState<string>();
   const owner = binding?.canMetadata?.() === true && !view.archived;
-  const valid = validTeam(draft);
+
   async function submit(team: string | null) {
     if (lock.current || !owner || !binding?.metadataRevision || !binding.metadata) return;
     lock.current = true;
@@ -262,8 +275,23 @@ export function TeamWorkDialog({
     setError(undefined);
     try {
       const revision = await binding.metadataRevision(shown, 'team');
-      if (team !== (shown.team ?? null)) await binding.metadata('page.set', { team }, revision);
-      if (alive.current) onConfirm(team !== null && chooseParent);
+      const fields = {
+        ...(team !== (shown.team ?? null) ? { team } : {}),
+        ...(team !== null && ownerChanged ? { owner: form.ownerId || null } : {}),
+      };
+      if (Object.keys(fields).length) await binding.metadata('page.set', fields, revision);
+      if (team !== null && parentChanged && alive.current) {
+        const failure = await onMove(
+          form.parent,
+          form.parents.find((p) => p.id === form.parent)?.label ?? '',
+          form.original,
+        );
+        if (failure) {
+          if (alive.current) setError(Object.keys(fields).length ? labels.moveFailed : failure);
+          return;
+        }
+      }
+      if (alive.current) onConfirm();
     } catch (failure) {
       if (alive.current)
         setError(
@@ -287,13 +315,6 @@ export function TeamWorkDialog({
       }}
       actions={
         <>
-          <BrowserAction
-            type="button"
-            variant="secondary"
-            label={t.cancel}
-            disabled={!!pending}
-            onActivate={onDismiss}
-          />
           {shown.team && (
             <BrowserAction
               type="button"
@@ -306,41 +327,35 @@ export function TeamWorkDialog({
           )}
           <BrowserAction
             type="button"
+            variant="secondary"
+            label={t.cancel}
+            disabled={!!pending}
+            onActivate={onDismiss}
+          />
+          <BrowserAction
+            type="button"
             variant="primary"
             label={labels.save}
-            disabled={!owner || !valid || !!pending || (draft === shown.team && !chooseParent)}
+            disabled={
+              !owner ||
+              !form.ready ||
+              !form.valid ||
+              !!pending ||
+              !changed ||
+              (!form.team && !!shown.team)
+            }
             busy={pending === 'save'}
-            onActivate={() => void submit(draft)}
+            onActivate={() => void submit(form.team)}
           />
         </>
       }
     >
-      <BrowserField
-        controlId={fieldId}
-        label={labels.name}
-        description={labels.invalid}
-        descriptionId={`${fieldId}-description`}
-        renderControl={(field) => (
-          <input
-            {...field}
-            className="tmt-ui-field-control"
-            value={draft}
-            maxLength={64}
-            disabled={!owner || !!pending}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-          />
-        )}
-      />
-      <label>
-        <input
-          type="checkbox"
-          checked={chooseParent}
-          disabled={!owner || !!pending}
-          onChange={(event) => setChooseParent(event.currentTarget.checked)}
-        />
-        {labels.parentAfterSave}
-      </label>
-      {error && <p role="alert">{error}</p>}
+      <div className="metadata-editor">
+        <p className="new-page-note">{labels.page(shown.title ?? '')}</p>
+        <TeamFields form={form} existing disabled={!owner || !!pending} onOpen={onOpen} />
+        {shown.pageType !== 'blocks' && <p className="new-page-note">{labels.htmlNote}</p>}
+        {error && !form.holder && <p role="alert">{error}</p>}
+      </div>
     </BrowserDialog>
   );
 }

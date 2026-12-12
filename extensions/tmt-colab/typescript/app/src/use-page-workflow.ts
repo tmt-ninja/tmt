@@ -27,7 +27,7 @@ export function usePageWorkflow(
     text: string;
     failed: boolean;
   }>();
-  const [choosingParent, setChoosingParent] = useState<boolean | 'team'>(false);
+  const [choosingParent, setChoosingParent] = useState(false);
   const [parentPages, setParentPages] = useState<readonly PageSummary[]>();
   const [moveFailure, setMoveFailure] = useState<{ target: string; title: string }>();
   const [moveUncertain, setMoveUncertain] = useState(false);
@@ -94,7 +94,7 @@ export function usePageWorkflow(
   const movePage = async (
     target: string,
     title: string,
-    teamParent = false,
+    teamParent?: { expected?: string },
   ): Promise<string | undefined> => {
     if (moveLock.current) return text.workBand.moveUnknown;
     moveLock.current = true;
@@ -103,6 +103,16 @@ export function usePageWorkflow(
       const pages = await refreshParentPages();
       if (!isCurrent()) return undefined;
       const current = pages.find((page) => page.id === snapshot.id);
+      if (teamParent && current?.summary?.parent?.page !== teamParent.expected)
+        return text.workBand.moveUnknown;
+      if (current && teamParent && !target && teamParent.expected) {
+        await onPage(transport, teamParent.expected, async (binding) => {
+          if (!binding.work) throw new Error(text.workBand.moveUnknown);
+          await binding.work('subpage.detach', { pageId: snapshot.id });
+        });
+        await refreshParentPages().catch(() => {});
+        return undefined;
+      }
       if (
         !current ||
         !pages.some(

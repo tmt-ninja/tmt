@@ -175,6 +175,7 @@ export function WorkFrame() {
         <Outlet />
       </WorkFrameContext>
       <NewPageDialog
+        transport={transport}
         open={creating !== undefined}
         onClose={() => setCreating(undefined)}
         management={transport.management}

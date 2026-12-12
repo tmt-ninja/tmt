@@ -97,7 +97,7 @@ enum Action {
     MemberRole(RoleScope),
     LinkAdd(Link),
     LinkRemove(Reset),
-    /// The owner device's new top-level page from a template (#5076): the serve resolves the
+    /// The owner device's new page (#5076): the serve resolves the
     /// template, and its source and layout, itself.
     New(NewPage),
     /// The serving machine's default template (#5077): a selector, or none for `starter`.
@@ -124,10 +124,31 @@ fn nullable_text<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Option<String>, D::Error> {
     Option::<String>::deserialize(d)
 }
+fn optional_string<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+fn new_owner<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    let owner = Value::deserialize(d)?;
+    crate::question_registry::validate_agent(&owner)
+        .map_err(|_| serde::de::Error::custom("invalid owner"))?;
+    Ok(Some(owner))
+}
 /// The payload of `page.new`: what the browser chooses, and nothing the template brings.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct NewPage {
+    #[serde(default, deserialize_with = "optional_string")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "optional_string")]
+    team: Option<String>,
+    #[serde(default, deserialize_with = "optional_string")]
+    parent_page_id: Option<String>,
+    #[serde(default, deserialize_with = "new_owner")]
+    owner: Option<Value>,
     page_id: String,
     title: String,
     /// A template selector: a compiled name, a user template's name, or a template page's ID.
@@ -542,7 +563,17 @@ fn action(operation: &str, bytes: &[u8], page: &str) -> Syntax<Action> {
             value.title = crate::subpage_create::title(&Value::String(value.title))
                 .map_err(|_| tmt_colab_model::Invalid)?
                 .to_owned();
-            if value.title.len() > crate::decoder::BASELINE_TITLE_BYTES
+            if let Some(parent) = &value.parent_page_id {
+                values::generated_id(parent)?;
+            }
+            if value
+                .kind
+                .as_deref()
+                .is_some_and(|k| !matches!(k, "blocks" | "html") || value.template.is_some())
+                || value.team.as_ref().is_some_and(|team| {
+                    !crate::page_state::valid_team(&Value::String(team.clone()))
+                })
+                || value.title.len() > crate::decoder::BASELINE_TITLE_BYTES
                 || value
                     .template
                     .as_ref()
@@ -722,7 +753,11 @@ pub fn status(code: Code) -> u16 {
     match code {
         Code::Invalid => 400,
         Code::Denied | Code::Expired => 403,
-        Code::Conflict | Code::StaleHead | Code::TemplateChanged | Code::PrefixIssued => 409,
+        Code::TeamTaken
+        | Code::Conflict
+        | Code::StaleHead
+        | Code::TemplateChanged
+        | Code::PrefixIssued => 409,
         Code::Capacity | Code::Unavailable => 503,
     }
 }
@@ -895,6 +930,7 @@ fn apply(
                 (v.publisher_agent.as_deref(), v.creation_recipient.as_ref());
             if v.page_type.as_deref() == Some("blocks") {
                 OwnerAction::CreateBlocks {
+                    work_fields: None,
                     creator: None,
                     page,
                     title,
@@ -912,6 +948,7 @@ fn apply(
             }
         }
         Action::Create(v) => OwnerAction::Create {
+            work_fields: None,
             page: &v.page_id,
             title: &v.title,
             project: v.project.as_deref(),
@@ -1059,89 +1096,177 @@ fn new_page(
     if new.page_id != crate::subpage_create::new_page_id(&space, &command.operation_id) {
         return Err(Code::Invalid);
     }
-    let reply = |head: tmt_colab_model::statement::Head| -> Result<Applied> {
-        let reply = serde_json::json!({"operationId":command.operation_id,"pageId":new.page_id,
+    let reply = |head: tmt_colab_model::statement::Head,
+                 attached: bool,
+                 changed: bool|
+     -> Result<Applied> {
+        let mut reply = serde_json::json!({"operationId":command.operation_id,"pageId":new.page_id,
             "membershipHead":{"revision":head.revision.to_string(),"statementHash":values::encode_binary(&head.hash)}});
+        if new.parent_page_id.is_some() {
+            reply["parentAttached"] = Value::Bool(attached);
+        }
         Ok(Applied {
             body: serde_json::to_vec(&reply).map_err(|_| Code::Unavailable)?,
-            resync_page: None,
+            resync_page: new.parent_page_id.clone().filter(|_| changed),
             deleted_page: None,
             touched: Vec::new(),
         })
     };
-    // A device that signed this request is registered, so the space has a head.
-    let head = || service.owner_head().ok().flatten().ok_or(Code::Unavailable);
+    let head = service
+        .owner_head()
+        .ok()
+        .flatten()
+        .ok_or(Code::Unavailable)?;
     if service.page_epoch(&new.page_id).is_some() {
-        return reply(head()?);
+        // A replay only observes the link. Never reattach a child moved since creation.
+        let attached = new.parent_page_id.as_ref().is_some_and(|parent| {
+            service
+                .save_source()
+                .and_then(|open| open().ok())
+                .and_then(|mut src| {
+                    crate::page::read_work(&src.store, &src.keyring, parent, &mut src.decoder).ok()
+                })
+                .is_some_and(|work| work.children.contains(&new.page_id))
+        });
+        return reply(head, attached, false);
     }
-    // No template: a page of blocks, as `page create` makes by default (#6707).
-    let Some(template_selector) = &new.template else {
-        let expected = head()?.revision;
-        let applied = service
-            .apply_owner(
-                OwnerRequest {
-                    operation_id: &crate::subpage_create::new_page_create_id(
-                        &space,
-                        &command.operation_id,
-                    ),
-                    expected_revision: expected,
-                    action: OwnerAction::CreateBlocks {
-                        creator: new.creator.as_ref(),
-                        page: &new.page_id,
-                        title: &new.title,
-                        project: new.project.as_deref(),
-                        publisher_agent: None,
-                        creation_recipient: None,
-                    },
-                    transport_digest: Some(command.transport_digest),
-                    scope: None,
-                },
-                now,
+    let mut fields = serde_json::json!({});
+    if let Some(owner) = &new.owner {
+        fields["owner"] = owner.clone();
+    }
+    if new.team.is_some() || new.parent_page_id.is_some() {
+        let open = service.save_source().ok_or(Code::Unavailable)?;
+        let mut src = open().map_err(|_| Code::Unavailable)?;
+        if let Some(team) = &new.team {
+            crate::work_admission::admit_team(
+                &src.layout,
+                &src.store,
+                &src.keyring,
+                &mut src.decoder,
+                &new.page_id,
+                team,
             )
-            .map_err(|error| error.code)?;
-        return reply(applied.head);
-    };
-    let creator = new
-        .creator
-        .as_ref()
-        .and_then(|creator| creator["agent"]["name"].as_str());
-    let open = service.save_source().ok_or(Code::Unavailable)?;
-    let (template, template_page, source, layout) = {
-        let mut space = open().map_err(|_| Code::Unavailable)?;
-        let catalog = template_catalog::catalog(
-            &space.layout,
-            &space.store,
-            &space.keyring,
-            &mut space.decoder,
-        )
-        .map_err(|_| Code::Unavailable)?;
-        let found = catalog.find(template_selector).map_err(find_refusal)?;
-        match found {
-            Found::BuiltIn(template) => (
-                template.name.to_owned(),
-                None,
-                crate::templates::source_for_creator(
-                    &template.source().map_err(|_| Code::Unavailable)?,
-                    creator,
-                ),
-                template.layout(),
-            ),
-            Found::User(user) => {
-                let content = template_catalog::read_user(
-                    &space.store,
-                    &space.keyring,
-                    &mut space.decoder,
-                    &user,
-                )
-                .map_err(|_| Code::TemplateChanged)?;
-                let layout = content.layout.ok_or(Code::Invalid)?;
-                let source = crate::templates::rewrite_question_agents(&content.source, creator)
-                    .ok_or(Code::Invalid)?;
-                (user.name, Some(user.page), source, layout)
+            .map_err(|error| {
+                if crate::work_admission::reason(error.as_ref()) == Some("team-taken") {
+                    Code::TeamTaken
+                } else {
+                    Code::Unavailable
+                }
+            })?;
+            fields["team"] = Value::String(team.clone());
+        }
+        if let Some(parent) = &new.parent_page_id {
+            let live = crate::inspection::active_page_ids(&src.store, &src.keyring)
+                .map_err(|_| Code::Unavailable)?;
+            if !live.contains(parent)
+                || !crate::page::read_work(&src.store, &src.keyring, parent, &mut src.decoder)
+                    .map_err(|_| Code::Unavailable)?
+                    .fields["team"]
+                    .is_string()
+            {
+                return Err(Code::Invalid);
             }
+            crate::work_admission::admit_creation(
+                &crate::work_admission::Space {
+                    root: &src.root,
+                    layout: &src.layout,
+                    store: &src.store,
+                    key: &src.keyring,
+                },
+                &mut src.decoder,
+                parent,
+            )
+            .map_err(|_| Code::Conflict)?;
+        }
+    }
+    let work_fields = (new.team.is_some() || new.owner.is_some()).then_some(&fields);
+    let html;
+    let selected;
+    let action = if let Some(template_selector) = &new.template {
+        let creator = new
+            .creator
+            .as_ref()
+            .and_then(|creator| creator["agent"]["name"].as_str());
+        let open = service.save_source().ok_or(Code::Unavailable)?;
+        selected = {
+            let mut space = open().map_err(|_| Code::Unavailable)?;
+            let catalog = template_catalog::catalog(
+                &space.layout,
+                &space.store,
+                &space.keyring,
+                &mut space.decoder,
+            )
+            .map_err(|_| Code::Unavailable)?;
+            let found = catalog.find(template_selector).map_err(find_refusal)?;
+            match found {
+                Found::BuiltIn(template) => (
+                    template.name.to_owned(),
+                    None,
+                    crate::templates::source_for_creator(
+                        &template.source().map_err(|_| Code::Unavailable)?,
+                        creator,
+                    ),
+                    template.layout(),
+                ),
+                Found::User(user) => {
+                    let content = template_catalog::read_user(
+                        &space.store,
+                        &space.keyring,
+                        &mut space.decoder,
+                        &user,
+                    )
+                    .map_err(|_| Code::TemplateChanged)?;
+                    let layout = content.layout.ok_or(Code::Invalid)?;
+                    let source =
+                        crate::templates::rewrite_question_agents(&content.source, creator)
+                            .ok_or(Code::Invalid)?;
+                    (user.name, Some(user.page), source, layout)
+                }
+            }
+        };
+        let (template, template_page, source, layout) = &selected;
+        OwnerAction::Create {
+            work_fields,
+            page: &new.page_id,
+            title: &new.title,
+            project: new.project.as_deref(),
+            source,
+            publisher_agent: None,
+            creation_recipient: None,
+            creator: new.creator.as_ref(),
+            template: Some(template),
+            template_page: template_page.as_deref(),
+            layout: Some(layout),
+        }
+    } else if new.kind.as_deref() == Some("html") {
+        html = crate::subpage_create::child_source(&new.title);
+        OwnerAction::Create {
+            work_fields,
+            page: &new.page_id,
+            title: &new.title,
+            project: new.project.as_deref(),
+            source: &html,
+            publisher_agent: None,
+            creation_recipient: None,
+            creator: new.creator.as_ref(),
+            template: None,
+            template_page: None,
+            layout: Some(&crate::decoder::PageLayout {
+                kind: crate::decoder::LayoutKind::Column,
+                reason: None,
+            }),
+        }
+    } else {
+        OwnerAction::CreateBlocks {
+            work_fields,
+            page: &new.page_id,
+            title: &new.title,
+            project: new.project.as_deref(),
+            publisher_agent: None,
+            creation_recipient: None,
+            creator: new.creator.as_ref(),
         }
     };
-    let expected = head()?.revision;
     let applied = service
         .apply_owner(
             OwnerRequest {
@@ -1149,28 +1274,56 @@ fn new_page(
                     &space,
                     &command.operation_id,
                 ),
-                expected_revision: expected,
-                action: OwnerAction::Create {
-                    page: &new.page_id,
-                    title: &new.title,
-                    project: new.project.as_deref(),
-                    source: &source,
-                    publisher_agent: None,
-                    creation_recipient: None,
-                    creator: new.creator.as_ref(),
-                    template: Some(&template),
-                    template_page: template_page.as_deref(),
-                    layout: Some(&layout),
-                },
+                expected_revision: head.revision,
+                action,
                 transport_digest: Some(command.transport_digest),
                 scope: None,
             },
             now,
         )
         .map_err(|error| error.code)?;
-    reply(applied.head)
+    let Some(parent) = &new.parent_page_id else {
+        return reply(applied.head, false, false);
+    };
+    // Creation is durable. Return its ID even if publishing the independent parent edit fails.
+    let attached =
+        attach_new_page(service, parent, &new.page_id, &command.operation_id, now).unwrap_or(false);
+    reply(applied.head, attached, attached)
 }
 
+fn attach_new_page(
+    service: &mut crate::registration::Registration,
+    parent: &str,
+    page: &str,
+    operation: &str,
+    now: u64,
+) -> crate::Result<bool> {
+    let open = service
+        .save_source()
+        .ok_or(crate::page::Fault::Unavailable)?;
+    let edit = crate::page::subpage::SubpageEdit {
+        page: parent.to_owned(),
+        operation_id: crate::subpage_create::new_page_attach_id(service.space_id(), operation),
+        action: "subpage.attach".into(),
+        body: serde_json::json!({"pageId":page}),
+    };
+    let crate::page::save::Prepared::Write(write) =
+        crate::page::subpage::prepare(&open, &edit, &|| Ok(now))?
+    else {
+        return Ok(false);
+    };
+    let commit = service.publish(
+        write.job(),
+        write.packet(),
+        write.chain(),
+        now,
+        std::time::Instant::now() + crate::limits::PUBLISH_COMBINE,
+    )?;
+    Ok(matches!(
+        commit.committed.record.outcome,
+        crate::publication::Outcome::Committed { .. }
+    ))
+}
 /// `template.default` (#5077): the serving machine's default template, written where `template
 /// default` writes it. A selector that names no template writes nothing; `starter`, or none, clears
 /// the setting. Setting it again is the same change, so a replay answers the same.

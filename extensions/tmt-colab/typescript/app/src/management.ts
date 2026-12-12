@@ -124,7 +124,7 @@ export interface ManagementPort {
   workOrder?(name: string, move?: OrderMove): Promise<OrderResult>;
   /** One display-only `page.pin` request: pin or unpin a page, no view or revision (contract: Pins). */
   setPinned(pageId: string, pinned: boolean): Promise<void>;
-  /** One `page.new` (#5076): the owner makes a top-level page from a template and answers its ID. A
+  /** One `page.new` (#5076): the owner creates a page with its optional work fields and answers its ID. A
    * resend of the same `request` finds the page it made. */
   newPage(request: NewPageRequest): Promise<string>;
   /** One `template.default` (#5077): the serving machine's default template; `null` is `starter`.
@@ -136,7 +136,17 @@ export interface ManagementPort {
   agents?(): Promise<{ id: string; name: string }[]>;
 }
 /** A browser's new page: the template and nothing it brings. `operationId` names the page. */
+export class ParentNotAttached extends Error {
+  constructor(readonly pageId: string) {
+    super('PARENT_NOT_ATTACHED');
+  }
+}
+
 export interface NewPageRequest {
+  kind?: 'blocks' | 'html';
+  team?: string;
+  parentPageId?: string;
+  owner?: { id: string; name: string };
   operationId: string;
   title: string;
   /** Absent: a page of blocks (#6707). */
@@ -699,6 +709,10 @@ export class ManagementClient implements ManagementPort {
       {
         pageId,
         title,
+        ...(request.kind ? { kind: request.kind } : {}),
+        ...(request.team ? { team: request.team } : {}),
+        ...(request.parentPageId ? { parentPageId: request.parentPageId } : {}),
+        ...(request.owner ? { owner: request.owner } : {}),
         ...(request.template === undefined ? {} : { template: request.template }),
         ...(request.project === undefined ? {} : { project: request.project }),
         ...(request.creator ? { creator: request.creator } : {}),
@@ -706,11 +720,18 @@ export class ManagementClient implements ManagementPort {
       request.operationId,
     );
     try {
-      exactKeys(v, ['operationId', 'pageId', 'membershipHead']);
+      exactKeys(v, [
+        'operationId',
+        'pageId',
+        'membershipHead',
+        ...(request.parentPageId ? ['parentAttached'] : []),
+      ]);
       requireValue(v.operationId === request.operationId && v.pageId === pageId);
+      if (request.parentPageId) requireValue(typeof v.parentAttached === 'boolean');
     } catch {
       throw new ManagementError('UNKNOWN');
     }
+    if (request.parentPageId && !v.parentAttached) throw new ParentNotAttached(pageId);
     return pageId;
   }
   readTemplates(signal?: AbortSignal): Promise<TemplateListing> {
@@ -843,6 +864,7 @@ export class ManagementClient implements ManagementPort {
           EXPIRED: 403,
           CONFLICT: 409,
           STALE_HEAD: 409,
+          COLAB_TEAM_TAKEN: 409,
           TEMPLATE_CHANGED: 409,
           PROJECT_PREFIX_ISSUED: 409,
           CAPACITY: 503,

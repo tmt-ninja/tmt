@@ -257,11 +257,15 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
   const dialog = page.getByRole('dialog', { name: 'New page' });
   const title = dialog.getByRole('textbox', { name: 'Title' });
   await expect(title).toBeFocused();
+  await dialog.getByText('Choose a template', { exact: true }).click();
   const cards = dialog.getByRole('listbox', { name: 'Template' });
-  // Blank page first (#6707), then the default, TMT's next, then this space's; the default is
-  // chosen until another is.
+  // Blocks are the default. A deliberate template choice switches to HTML.
   await expect(cards.getByRole('option').first()).toContainText('Blank page');
   await expect(cards.getByRole('option').nth(1)).toContainText('starter');
+  await expect(cards.getByRole('option', { selected: true })).toContainText('Blank page');
+  await expect(dialog.getByRole('radio', { name: 'Blocks', exact: true })).toBeChecked();
+  await cards.getByRole('option').nth(1).click();
+  await expect(dialog.getByRole('radio', { name: 'HTML page', exact: true })).toBeChecked();
   await expect(cards.getByRole('option', { selected: true })).toContainText('starter');
   // The terminal command follows the choice: a template is an HTML page, the CLI's default is not.
   await dialog.getByText('Or create from a terminal').click();
@@ -304,9 +308,12 @@ test('the template cards move with the arrow keys and Enter creates (#5077)', as
   await app(page).getByRole('button', { name: 'New page', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'New page' });
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Notes');
+  await dialog.getByText('Choose a template', { exact: true }).click();
   const cards = dialog.getByRole('listbox', { name: 'Template' });
   await cards.focus();
   const selected = () => cards.getByRole('option', { selected: true });
+  await expect(selected()).toContainText('Blank page');
+  await page.keyboard.press('ArrowRight');
   await expect(selected()).toContainText('starter');
   // Two columns: right is the next card, down is the one below it.
   await page.keyboard.press('ArrowRight');
@@ -339,6 +346,7 @@ test('the template cards move with the arrow keys and Enter creates (#5077)', as
   await expect.poll(() => new URL(page.url()).hash).toContain('/pages/');
   await page.goBack();
   await app(page).getByRole('button', { name: 'New page', exact: true }).click();
+  await dialog.getByText('Choose a template', { exact: true }).click();
   await expect(dialog.getByRole('option').nth(2)).toContainText('weekly-review');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -408,6 +416,7 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   await opener.click();
   const projectField = dialog.getByRole('combobox', { name: 'Project' });
   await expect(projectField).toHaveText('blog');
+  await dialog.getByText('Choose a template', { exact: true }).click();
   const cards = dialog.getByRole('listbox', { name: 'Template' }).getByRole('option');
   await expect(cards.first()).toContainText('Blank page');
   await cards.first().click();
@@ -427,6 +436,7 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   await projectField.click();
   await page.getByRole('option', { name: 'No project' }).click();
   await expect(projectField).toHaveText('No project');
+  await dialog.getByText('Choose a template', { exact: true }).click();
   await cards.filter({ hasText: 'report' }).click();
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Plain report');
   await dialog.getByRole('button', { name: 'Create page' }).click();
@@ -447,6 +457,7 @@ for (const width of [1586, 390])
       await expect(
         create.locator('footer').getByRole('button', { name: 'Cancel', exact: true }),
       ).toBeVisible();
+      await create.getByText('Choose a template', { exact: true }).click();
       await expect(create.getByRole('option').first()).toBeVisible();
       await create.getByText('Or create from a terminal').click();
       await expect(

@@ -6106,7 +6106,7 @@ and payload is canonical base64url of the same typed JSON.
 The root-only `page.create` selection is `{pageId,title,source}` with optional bounded `publisherAgent`, optional complete `creationRecipient`, an optional `creator` selection `{agent,machineId?}` (the owner supplies attribution), optional `template` name (a compiled template's, or a user template's with `templatePage`, the page that carries that name) and, for an HTML page, an optional `layout` `{kind,reason?}` (the `kind`, and for a `canvas` its `reason`, as `meta.layout` and `meta.layoutReason` define; a dashboard has none) as defined
 in the content-root definition above; it accepts
 revision `"0"` only when initializing owner genesis. Browser-signed management
-creates pages only through `page.new`, which names a template and never a source. Its source/title bounds are 2 MiB/256 KiB in UTF-8; the
+creates pages only through `page.new`, which may name a template but never a source. Its source/title bounds are 2 MiB/256 KiB in UTF-8; the
 local route has a separate body cap for worst-case JSON escaping plus base64
 (`LOCAL_CREATE_PAYLOAD_BYTES = 6 * (2 MiB + 256 KiB) + 1024`, body cap
 `ceil(payloadCap / 3) * 4 + 2048`). Other management selections retain 16 KiB
@@ -6125,7 +6125,7 @@ Sync rechecks live subscriptions after the callback before sending queued data.
 Success is JSON `{operationId, membershipHead:{revision, statementHash}}`, using the
 operation's committed head even after later mutations. Clients refresh and verify
 the owner log/wraps through bounded catchup; this reply is not authority. Errors are
-400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/TEMPLATE_CHANGED and 503 CAPACITY/UNAVAILABLE.
+400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN and 503 CAPACITY/UNAVAILABLE.
 `TEMPLATE_CHANGED` is a pre-write user-template copy refusal; the CLI maps it to
 `COLAB_TEMPLATE_CHANGED` with a hint to retry the same create command.
 The unsuccessful body of the browser `POST /api/management` is the same as the reserved
@@ -7263,8 +7263,14 @@ paths refuse the same input with the same code.
   within the page title bound, `template` a selector of at most 64 bytes (a compiled name, a user
   template's name, or its page's ID), and `project` a project name under the [Projects](#projects-3747)
   rules, which the page starts in (the page list sends the one project its view is filtered to).
-  Without `template` the page is a page of blocks with no blocks yet, as `page create` makes by
-  default; its creator selection is recorded as for a template's page. `pageId` must be the name-based ID over the space and the operation ID: SHA-256 of
+  For a blank page, optional `kind` is `blocks` (default, empty) or `html` (explicit only, column
+  layout with the escaped title as its heading, as for an HTML sub-page). A template and `kind`
+  together are invalid. Creator selection is independent of the optional `owner` agent `{id,name}`.
+  The new page may also name `team` and `parentPageId`. Owner and team follow the work-field
+  grammars and enter the first signed update. The serve checks team uniqueness before creating
+  (`COLAB_TEAM_TAKEN` on a live conflict, archived holders ignored), and preflights a parent as
+  an active team Work page that can accept a new child. No reader or link gains this authority.
+  `pageId` must be the name-based ID over the space and the operation ID: SHA-256 of
   `tmt-colab/page-new/v1`, a zero byte, the space ID, a zero byte and the operation ID, the first 16
   bytes with UUID version 4 and variant 10 bits, as a lowercase UUID. The creation is recorded under
   the ID derived the same way from `tmt-colab/page-new-create/v1`. The serve checks the signature
@@ -7272,11 +7278,18 @@ paths refuse the same input with the same code.
   `DENIED`), recomputes `pageId` (`INVALID` on a mismatch), resolves the template itself, and runs
   `page.create` (in `project` when named) with the template's source, with its question agents set to the creator (none
   when anonymous), the template's layout, and `fromTemplate` as a CLI create from it records. The
-  caller never sends a source or a layout; a payload that does is `INVALID`. An unknown or
+  caller never sends source bytes or a document layout object; a payload that does is `INVALID`. An unknown or
   ambiguous template, or a bad title, is `INVALID`; a user template that changed while it was read
   is `TEMPLATE_CHANGED`; each writes nothing. The reply is `{operationId, pageId, membershipHead}`.
-  When the page already exists, the operation was made before: the reply names it and nothing is
-  read or written again, so a lost reply is resent with the same operation ID.
+  When a parent was requested, the serve next publishes `subpage.attach` on that parent using the
+  same ID derivation with domain `tmt-colab/page-new-attach/v1`. The reply adds `parentAttached`,
+  true on confirmed attachment. A false result still names the saved page. Open that page to
+  check or finish the link. A retry with the same operation ID finds the existing page and checks
+  the requested link without creating or attaching again, even if the page has since moved.
+- The owner browser's Team Work page dialog checks live team names against the catalog, excluding
+  this page. It writes changed team and owner fields in one expected-revision `page.set` (owner
+  by identity selector), then moves the page through the existing sub-page actions when needed.
+  A failed move does not undo saved metadata. Clear team sends only `team: null`.
 - `template.default` is the same kind of request with the payload exactly `{template}`: a selector,
   or `null` for `starter`. It writes the serving machine's default through the setting `template
 default` writes (below); it is that machine's default, not a space-wide value. A selector that
