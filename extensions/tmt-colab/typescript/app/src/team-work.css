@@ -1,4 +1,4 @@
-/* The team tree on Work home and a Work page's My team (#7314). Tokens only; no top band. */
+/* The team tree on Work home (#7314). Tokens only; no top band. */
 .team-work-tree,
 .team-work-tree ul {
   margin: 0;
@@ -79,9 +79,7 @@
 .team-work-leads,
 .team-work-detail,
 .team-work-age,
-.team-work-caption,
-.team-work-up,
-.team-work-mine h2 > span {
+.team-work-caption {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-2);
   font-weight: 400;
@@ -117,50 +115,11 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.team-work-mine {
-  display: grid;
-  gap: var(--tmt-ui-space-s);
-  margin-block: var(--tmt-ui-space-m);
-}
-/* The flat card has no expandable rows. Only the Work home tree reserves a toggle column. */
-.team-work-mine .team-work-row {
-  grid-template-columns: var(--team-work-member-columns);
-}
-.team-work-mine .team-work-toggle {
-  display: none;
-}
-.team-work-mine .team-work-name {
-  flex-wrap: nowrap;
-}
-.team-work-mine .team-work-leads {
-  flex: none;
-  white-space: nowrap;
-}
-/* On a Work page, My team keeps the blocks' column: their inset and their comment lane. It sits one
-   block gap (blocks.css) above a plain first block, as blocks sit apart (#7543). */
-.structured-page-stage > .team-work-mine {
-  margin-inline: var(--colab-block-inset) var(--colab-lane);
-  margin-block-end: 14px;
-}
-/* A first block in a topic has its surface reaching TOPIC_INSET (12px, structured-page.tsx) above
-   it. Two topics' surfaces stand a heading's 32px gap (blocks.css) less two insets apart, 8px; My
-   team keeps that space above the surface with a heading's gap less one inset (#7543). */
-.structured-page-stage:has(
-    .tmt-block-doc-body > .structured-topic-surfaces:first-child + [data-topic]
-  )
-  > .team-work-mine {
-  margin-block-end: calc(32px - 12px);
-}
 /* The cards, the caption and the tree stand apart, as on the rest of Work home. */
 .team-work[data-team-tree] {
   display: grid;
   gap: var(--tmt-ui-space-s);
 }
-.team-work-mine h2 {
-  margin: 0;
-  font-size: var(--tmt-ui-ref-size-5);
-}
-.team-work-up,
 .team-work-caption {
   margin: 0;
 }

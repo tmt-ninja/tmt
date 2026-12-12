@@ -868,3 +868,81 @@ test('a phone keeps the status under the title and projects in More', async ({ p
     'true',
   );
 });
+
+for (const width of [1440, 901, 390])
+  test(`#7570 Related keeps its ordered full list and keyboard navigation at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'tree', true, true);
+    const bar = page.getByRole('region', { name: 'Related' });
+    const count = width === 390 ? 2 : 4;
+    const titles = [
+      'Remote pages v2',
+      'Invites tab',
+      'Machines list',
+      'Release notes draft',
+      'Remote launch',
+    ];
+    await expect(bar.getByRole('heading')).toContainText('5 pages');
+    await expect(bar.locator('.page-hierarchy-title')).toHaveText(titles.slice(0, count));
+    const more = bar.getByRole('button', { name: 'All 5 related pages' });
+    await expect(more).toHaveText('+' + (5 - count));
+    const menu = page.locator('.related-menu');
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      await page.screenshot({ path: capturePath(`7570-bar-${width}-${theme}.png`) });
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await expect(menu.locator('.page-hierarchy-title')).toHaveText(titles);
+      await expect(menu.locator('.related-kind')).toHaveText([
+        'Sub-page',
+        'Sub-page',
+        'Sub-page',
+        'Sub-page',
+        'Parent',
+      ]);
+      expect(
+        await menu.evaluate(
+          (node) =>
+            node.getBoundingClientRect().right <= innerWidth &&
+            node.getBoundingClientRect().left >= 0,
+        ),
+      ).toBe(true);
+      await page.screenshot({ path: capturePath(`7570-list-${width}-${theme}.png`) });
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+    }
+    const original = page.url();
+    await page.evaluate(() => window.scrollTo(0, 48));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
+    await bar.getByRole('link').first().click();
+    await expect(page).toHaveURL(new RegExp(PAGE.remote));
+    await page.goBack();
+    await expect(page).toHaveURL(original);
+    await expect(bar.getByRole('heading')).toContainText('5 pages');
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
+    await more.click();
+    await menu.getByRole('menuitem').last().click();
+    await expect(page).toHaveURL(new RegExp(PAGE.launch));
+  });
+
+test('#7570 Related truncates long titles, skips archived pages and leaves no empty bar', async ({
+  page,
+}) => {
+  await mount(page, 'filled');
+  const bar = page.locator('.related-pages');
+  await expect(bar.getByRole('heading')).toContainText('4 pages');
+  await expect(bar).not.toContainText('Release notes draft');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`7570-long-${width}.png`) });
+  }
+  await mount(page, 'empty');
+  await expect(bar.getByRole('link')).toHaveAccessibleName('Remote launch Parent');
+  await page.evaluate((id) => window.__workPage!.setArchived!(id, true), PAGE.launch);
+  await expect(bar).toHaveCount(0);
+  await page.screenshot({ path: capturePath('7570-empty.png') });
+});

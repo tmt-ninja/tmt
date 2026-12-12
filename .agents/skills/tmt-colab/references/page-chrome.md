@@ -483,20 +483,22 @@ Close/Escape restores the trigger's focus. Safety details
 remain available from About this page, reader Page information and blocked views; visibility never
 substitutes for writer admission.
 
-The Comments region (one selected Discussion or an empty filter) and Chat use non-modal
-`BrowserPanel` windows: no scrim, focus trap or page inertness. Both float above the dock,
-share one position and size, and remain mutually exclusive with the other panel surfaces.
-The page does not reflow. The width uses `dock-width` on wide screens and `space-m` side
-gutters on narrow screens; height fills the available viewport between the top-bar clearance
-and measured dock clearance. History scrolls internally above the pinned composer.
-The dock opens a single Discussion,
-initially the first Needs-you thread or the first matching thread by number.
+Related (#7570) sits below an ordinary page's title when the owner catalog
+identifies a parent, direct sub-page, active conversation link or document link.
+Each target appears once, newest first by message time or target update time.
+Four chips (two on phones) precede an overflow control listing all targets.
+The team tree remains in Work → Team.
+
+The side panel starts closed. Explicit tab and close choices follow this window
+across pages (#7572). A thread address opens its discussion without saving a
+panel choice. Comments starts on the Open list unless a filter was chosen.
+A link to a filtered-out thread reveals it in All for that discussion only.
 `comments-listing.ts` owns the Open / Needs you / Resolved / All sequence from the verified
 threads and existing attention metadata. Deleted
 and Chat records stay excluded. `use-thread-filter.ts` keeps the filter on this
 device, accepting the previous Show-resolved preference as All when no filter is
 stored. The static position `n / m` and Previous / Next follow that sequence;
-the dock count remains the canonical pending count. When an Open thread resolves, it leaves the filter and the next matching thread is selected.
+the rail count remains the canonical pending count. When an Open thread resolves, it leaves the filter and the next matching thread is selected.
 An agent resolution is announced in the panel. The same mounted window
 retains its draft, input node and Not-notified warning. A reserved status line
 keeps the quote, messages and composer still through a status change. The reply composer stays last and pinned. Page-level comments are sent from Chat;

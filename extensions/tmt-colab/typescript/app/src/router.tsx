@@ -33,13 +33,13 @@ import {
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
-import { usePageHierarchy } from './page-hierarchy.js';
+import { RelatedPages, usePageHierarchy } from './page-hierarchy.js';
 import { nearestWorkPage, type WorkPageRef } from './team-work-model.js';
 import { useWorkChat } from './work-chat.js';
 import { subpages } from './work.js';
 import type { CommentView } from './thread-records.js';
 import { useLinkedPages } from './work-stages.js';
-import { PageMyTeam } from './team-work.js';
+import { documentLinks, relatedPages } from './related-pages.js';
 import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
@@ -1608,7 +1608,7 @@ function OpenPage({
     pageSurface: () => linkCanvas.current,
   });
   const needsYouMenuFocus = useRef(false);
-  const panels = usePagePanels(snapshot.id, snapshot.binding);
+  const panels = usePagePanels(snapshot.id, snapshot.binding, embedded);
   const sidePanelId = useId();
   const resourcesPanelId = useId();
   // While Comments is open, a selection's new thread and its window sit at the top of the tab
@@ -2110,7 +2110,9 @@ function OpenPage({
     null,
   );
   const [batchGeneration, setBatchGeneration] = useState(0);
-  const [threadFilter, setThreadFilter] = useThreadFilter();
+  const [threadFilter, setThreadFilter, revealThread] = useThreadFilter(
+    panel === 'comments' && !listing && activeThread !== null,
+  );
   const [agentResolutionNotice, setAgentResolutionNotice] = useState<string>();
   const viewedStatus = useRef<{ id: string; resolved: boolean } | undefined>(undefined);
   useEffect(() => {
@@ -2161,7 +2163,7 @@ function OpenPage({
   const openReferenced = useRef(openThread);
   openReferenced.current = (ref, options) => {
     const key = `${ref.writer}:${ref.id}`;
-    if (!listed.some((item) => threadKey(item) === key)) setThreadFilter('all');
+    if (!listed.some((item) => threadKey(item) === key)) revealThread();
     openThread(ref, options);
   };
   // Publication may acknowledge the new thread before it arrives in the admitted live projection.
@@ -2184,7 +2186,7 @@ function OpenPage({
     )
       return;
     if (projectedHandoff && !projectedHandoff.deleted) {
-      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) setThreadFilter('all');
+      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) revealThread();
       binding.current?.markThreadStatusSeen?.(projectedHandoff.ref);
       // The old composer took focus with it. Do not move focus from a control the reader chose
       // while publication was pending.
@@ -2207,7 +2209,7 @@ function OpenPage({
     handoffSelected,
     projectedHandoff,
     listed,
-    setThreadFilter,
+    revealThread,
     setAnnotationHandoff,
   ]);
   useEffect(() => {
@@ -3463,16 +3465,60 @@ function OpenPage({
       ? readNeedsYouAcknowledgements(view.own ?? {}, attentionScope, attentionBinding.deviceId)
       : new Set(),
   );
-  const hierarchy = usePageHierarchy({
+  // One owner catalog for hierarchy, Related and team Chat, including a direct page visit.
+  const { pages: linkedPages } = useLinkedPages(
     transport,
     space,
+    view.work,
+    pageHead || panel === 'chat',
+  );
+  const hierarchy = usePageHierarchy({
+    pages: linkedPages,
     pageId: snapshot.id,
     work: view.work,
     pageHref: (pageId) => routing.pageHref(pageId),
   });
+  const links = useMemo(() => {
+    if (!pageHead) return new Set<string>();
+    const html =
+      !blockPage && new TextEncoder().encode(view.source).length <= MAX_RENDER_SOURCE_BYTES
+        ? view.source
+        : '';
+    return documentLinks(structuredBlocks, html, resourceContext);
+  }, [pageHead, blockPage, structuredBlocks, view.source, resourceContext]);
+  const relatedRows = useMemo(
+    () =>
+      pageHead && linkedPages
+        ? relatedPages(
+            linkedPages,
+            snapshot.id,
+            hierarchy.parentPage?.id,
+            hierarchy.children,
+            links,
+            pageResources?.active ?? [],
+            resourceContext,
+          )
+        : [],
+    [
+      pageHead,
+      linkedPages,
+      snapshot.id,
+      hierarchy.parentPage?.id,
+      hierarchy.children,
+      links,
+      pageResources?.active,
+      resourceContext,
+    ],
+  );
+  const related = relatedRows.length > 0 && (
+    <RelatedPages
+      rows={relatedRows}
+      pageHref={routing.pageHref}
+      openPage={(id) => routing.open(`/pages/${id}`)}
+    />
+  );
   // A page under a team's Work page joins that page's one Chat (#7314). Its binding opens with the
   // Chat window and closes with it or the route; its unread stays the Work page's own.
-  const { pages: linkedPages } = useLinkedPages(transport, space, view.work, panel === 'chat');
   const teamChat = useMemo(
     () => (linkedPages ? nearestWorkPage(snapshot.id, linkedPages) : undefined),
     [linkedPages, snapshot.id],
@@ -3652,6 +3698,7 @@ function OpenPage({
   }
   const toggleComments = () => {
     if (selectionRequested) setSelectionMode(false);
+    if (panel !== 'comments') panels.remember('comments');
     discussionMarkerOpener.current = null;
     // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
     // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
@@ -4259,6 +4306,7 @@ function OpenPage({
           {!embedded && view.pageType !== 'blocks' && (
             <span className="html-shell-column" data-shell-content-column="padded" aria-hidden />
           )}
+          {!blockPage && related}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
           {/* A page of blocks draws its layout, the outline's place and the block column, from its
               first paint, and its blocks when they are read: the title's column comes from this
@@ -4299,14 +4347,7 @@ function OpenPage({
                   }
                 }}
               >
-                {view.team && (
-                  <PageMyTeam
-                    transport={transport}
-                    space={space}
-                    pageId={snapshot.id}
-                    work={view.work}
-                  />
-                )}
+                {related}
                 {view.blocks && (
                   <Suspense fallback={null}>
                     <LazyStructuredPage
@@ -5448,9 +5489,9 @@ export function createAppRouter(
       designPage,
     ]),
     history,
-    // Back and Forward return to where a list was scrolled (#6612). Each history entry has its own
+    // Back and Forward restore list and page positions (#6612, #7570). Each history entry has its own
     // place, so a new visit to the same address starts at the top as before.
-    scrollRestoration: inShell(),
+    scrollRestoration: inShell() || (({ location }) => location.pathname.startsWith('/pages/')),
     getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
     // Design and Work each keep their scroll element across views. Start a new view at the top
     // while preserving each history entry's position on Back and Forward.

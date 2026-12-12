@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ThreadFilter } from './comments-listing.js';
 
 const KEY = 'colab.comments.filter';
@@ -13,9 +13,16 @@ function read(): ThreadFilter {
   }
 }
 /** A device-local viewing preference, never synced page data or authority. */
-export function useThreadFilter() {
+export function useThreadFilter(viewingThread: boolean) {
   const [filter, setFilter] = useState(read);
+  // A link can reveal a filtered-out thread without choosing All for future visits (#7572).
+  const [revealing, setRevealing] = useState(false);
+  const reveal = useCallback(() => setRevealing(true), []);
+  useEffect(() => {
+    if (!viewingThread) setRevealing(false);
+  }, [viewingThread]);
   const set = useCallback((next: ThreadFilter) => {
+    setRevealing(false);
     setFilter(next);
     try {
       localStorage.setItem(KEY, next);
@@ -23,5 +30,5 @@ export function useThreadFilter() {
       /* Holds for this visit only. */
     }
   }, []);
-  return [filter, set] as const;
+  return [viewingThread && revealing ? 'all' : filter, set, reveal] as const;
 }

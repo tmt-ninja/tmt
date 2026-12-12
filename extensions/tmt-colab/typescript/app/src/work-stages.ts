@@ -13,8 +13,8 @@ function followed(work: StoredWork | undefined): string {
  * list the space home last loaded, followed as other views refresh it. A page without sub-pages
  * reads nothing extra; a page with some makes one fresh read so their titles and states are known.
  * Deeper levels come from the same list's parent links, never from a read of another page.
- * `ancestors` asks for that one read on a page without sub-pages too: its Chat needs to know the
- * Work page above it (#7314).
+ * `ancestors` asks for that one read on a page without sub-pages too: Related and team Chat need to
+ * know the parent on a direct visit (#7570, #7314).
  */
 export function useLinkedPages(
   transport: PageTransport,

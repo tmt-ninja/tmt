@@ -19,6 +19,40 @@ async function run(page: Page, method: string, argument?: unknown) {
 const sidePanel = (page: Page) =>
   page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]');
 
+for (const width of [1440, 390])
+  for (const structured of [false, true])
+    test(`#7572 ${structured ? 'blocks' : 'HTML'} starts closed with Open and remembers choices at ${width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const visit = async () => {
+        await page.goto('/');
+        await run(page, 'mount', { creator: true, structured });
+        const host = page.locator('#ask-page-fixture');
+        await expect(
+          structured
+            ? host.locator('[data-block-id]').first()
+            : host.frameLocator('iframe').locator('#selected'),
+        ).toBeVisible();
+      };
+      const filter = commentsRegion(page).getByRole('button', {
+        name: 'Thread filter',
+        exact: true,
+      });
+      await visit();
+      await expect(sidePanel(page)).toBeHidden();
+      await commentsAction(page).click();
+      await expect(filter).toHaveText('Open');
+      await chooseThreadFilter(page, 'All');
+      await visit();
+      await expect(filter).toHaveText('All');
+      await commentsClose(page, 'empty').click();
+      await visit();
+      await expect(sidePanel(page)).toBeHidden();
+      await commentsAction(page).click();
+      await expect(filter).toHaveText('All');
+    });
+
 /** Five numbered threads; the fifth is resolved. A marker opens the first one's Discussion view. */
 async function openFirst(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
