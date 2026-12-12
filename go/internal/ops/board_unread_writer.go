@@ -386,6 +386,7 @@ func (w answerWalk) step(core *Core) (*ackCompleted, *answerWalk, string) {
 // unreadSession is the writer and the answer bodies the reader painted.
 type unreadSession struct {
 	writer             unreadWriter
+	local              unreadLocal
 	painted, displayed []answerBody
 }
 
@@ -463,6 +464,15 @@ func (a *boardApp) unreadDrawn() {
 	if a.loading {
 		return
 	}
+	// The Unread overlay paints answers itself and feeds the writer.
+	if a.unreadOverlay != nil {
+		if a.help == nil && a.menu == nil && a.confirm == nil {
+			a.unreadOverlayDrawn()
+		} else {
+			a.unread.displayed = nil
+		}
+		return
+	}
 	if a.modalOpen() || a.tab != TabAgents {
 		return
 	}
@@ -486,4 +496,48 @@ func (a *boardApp) unreadDrawn() {
 		}
 	}
 	a.unread.displayed = next
+}
+
+func (a *boardApp) finishUnread(core *Core) *SquadError {
+	a.unreadObserved()
+	w := &a.unread.writer
+	w.queued = false
+	failure := ""
+	for w.ready && len(w.updates) > 0 && failure == "" {
+		before := len(w.updates)
+		job, ok := w.offer()
+		if !ok || job.work == nil {
+			break
+		}
+		job.work(core)(a)
+		if len(w.updates) >= before {
+			break
+		}
+		if held := w.failure(); held != "" {
+			failure = held
+		}
+	}
+	if failure == "" {
+		failure = w.failure()
+	}
+	var problem *SquadError
+	if failure != "" {
+		problem = newError("SQUAD_ACK_FAILED", "Unread update failed: "+failure+" "+w.recovery())
+	}
+	local := &a.unread.local
+	for {
+		id, changes, ok := local.offer(nil)
+		if !ok {
+			break
+		}
+		marks, err := publishMarks(id, changes)
+		local.settle(id, changes, marks, err)
+	}
+	for _, id := range slices.Sorted(maps.Keys(local.viewers)) {
+		if cause := local.viewers[id].failed; cause != "" && problem == nil {
+			// Native reports it as a terminal failure (board/mod.rs failed).
+			problem = newError("SQUAD_TERMINAL_FAILED", "The board could not use the terminal: Local unread update failed: "+cause+" "+localUnreadText)
+		}
+	}
+	return problem
 }

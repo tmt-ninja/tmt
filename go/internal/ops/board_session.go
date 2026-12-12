@@ -280,6 +280,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	if job, ok := b.app.leadsJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.unreadOverlayJob(); ok {
+		jobs = append(jobs, job)
+	}
 	return jobs
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
@@ -402,4 +405,11 @@ func (b *BoardSession) Close() {
 	if b.view != nil {
 		b.view.flush(b.app)
 	}
+}
+
+// FinishUnread drains, after the lanes joined, the acknowledgments a frame
+// already admitted and the pending local marks; a failure says how to
+// retry. A walk continuation is a new read and waits for the next start.
+func (b *BoardSession) FinishUnread(core *Core) *SquadError {
+	return b.app.finishUnread(core)
 }
