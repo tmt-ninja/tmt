@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { fileURLToPath } from 'node:url';
 import { readCargoWorkspace } from '../../scripts/cargo-workspace.mjs';
-import { parseComponentMap, readGoTmtSources } from '../../scripts/ci-scope.mjs';
+import { parseComponentMap } from '../../scripts/ci-scope.mjs';
 import {
   affectedProducts,
   applyUpdates,
@@ -38,14 +38,11 @@ const map = {
   ),
 };
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-// The release workspace readReleaseSourceAtRef builds: Cargo plus the CLI's Go tmt closure.
+// The release workspace readReleaseSourceAtRef builds: Cargo plus the CLI's Go tmt closure,
+// synthetic so this suite needs no host Go toolchain (ci-scope.test.ts pins the real read).
 const workspace = {
   ...readCargoWorkspace(repositoryRoot),
-  goTmt: readGoTmtSources(repositoryRoot, undefined, [
-    'linux/amd64',
-    'linux/arm64',
-    'darwin/arm64',
-  ]),
+  goTmt: { packages: ['go/cmd/tmt'], embedded: [] },
 };
 // Synthetic files live only in temporary repositories; derive the product root from the map.
 const opsRoot = map.components.find((component) => component.name === 'ops')!.owns[0];
