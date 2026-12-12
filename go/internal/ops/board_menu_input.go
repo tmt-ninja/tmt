@@ -121,6 +121,8 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 	case id == "host-action":
 		// Change what z does: the binding editor for the selected occurrence.
 		a.openSettingsJob(nil, true)
+	case strings.HasPrefix(id, "label:"):
+		a.saveMemberLabel(strings.TrimPrefix(id, "label:"))
 	case id == "edit-labels":
 		a.openLabelEditor()
 	case strings.HasPrefix(id, "label-definition:"):
@@ -128,4 +130,36 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 	default:
 		a.say("This choice is not available in this build yet.")
 	}
+}
+
+// saveMemberLabel assigns the chosen label to the selected agent, or
+// clears it with "", on the lane (app/labels.rs save_member_label).
+func (a *boardApp) saveMemberLabel(id string) {
+	selected, snapshot := a.workspace.Selected, a.snapshot()
+	if selected == nil || selected.Kind != TargetMember || snapshot == nil {
+		a.say("Select an agent to label.")
+		return
+	}
+	expected, member := snapshot.Preferences.Labels, selected.Identity
+	var label *string
+	if id != "" {
+		label = &id
+	}
+	a.submit("Saving label…", func(core *Core) func(a *boardApp) {
+		config, err := LoadConfig(core)
+		if err == nil {
+			err = config.SaveMemberLabel(expected, member, label)
+		}
+		var preferences OpsPreferences
+		if err == nil {
+			preferences, err = config.WorkspacePreferences()
+		}
+		return func(a *boardApp) {
+			if err != nil {
+				a.notice = &boardNotice{text: err.Message, failed: true}
+				return
+			}
+			a.finishedWorkspacePreferences(preferences, "Label saved.")
+		}
+	})
 }
