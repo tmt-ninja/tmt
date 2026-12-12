@@ -49,3 +49,54 @@ func TestTalkKeepsTheDraftPerRecipientAcrossEscAndReopen(t *testing.T) {
 		t.Fatal("an empty draft is dropped")
 	}
 }
+
+// mentionPickerCase is mentions/tests.rs capture_case: three night agents
+// in product, tmt/ni typed and the second chosen.
+func mentionPickerCase(t *testing.T, look Look) *boardApp {
+	app := sceneCase(t, "conversation", look)
+	roster := &app.view.home.workspace.Roster
+	agents := []struct {
+		id, name string
+		phase    Phase
+		waiting  bool
+	}{
+		{"66666666-6666-4666-8666-000000000001", "night-lead", PhaseWorking, false},
+		{"66666666-6666-4666-8666-000000000002", "night-1", PhaseIdle, false},
+		{"66666666-6666-4666-8666-000000000003", "night-2", PhaseWorking, true},
+	}
+	var identities []any
+	for _, agent := range agents {
+		roster.Members[agent.id] = &OpsMember{ID: agent.id, Name: agent.name, Waiting: agent.waiting, Presence: ptr(true), Activity: ObservedActivity{Phase: agent.phase}}
+		squad := &roster.Squads[0]
+		squad.Members = append(squad.Members, agent.id)
+		squad.MemberStates[agent.id] = OpsMembershipState{Waiting: agent.waiting}
+		identities = append(identities, Obj("id", agent.id, "name", agent.name, "canonicalName", agent.name))
+	}
+	roster.Squads[0].Lead = ptr(agents[0].id)
+	app.references = inventoryFromListed(Obj("identities", identities))
+	app.input.text = tui.Editor{}
+	typeText(app, "tmt/ni")
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+	if !app.mentions.completion.Open() {
+		t.Fatal("the scene shows the picker")
+	}
+	return app
+}
+
+func TestAChosenMentionIsAnExpandedFoldNamingTheIdentityAndEscDismissesIt(t *testing.T) {
+	app := mentionPickerCase(t, boardLooks()[0].look)
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyTab}))
+	folds := app.input.text.Folds()
+	if app.input.text.String() != "tmt/night-2 " || app.mentions.completion.Open() || len(folds) != 1 || !folds[0].Expanded ||
+		folds[0].Label != mentionIdentity+"66666666-6666-4666-8666-000000000003" {
+		t.Fatalf("%q %+v", app.input.text.String(), folds)
+	}
+	typeText(app, "@ni")
+	if !app.mentions.completion.Open() {
+		t.Fatal("@ opens the picker too")
+	}
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	if app.mentions.completion.Open() || app.input == nil {
+		t.Fatal("Esc closes the picker, not the composer")
+	}
+}

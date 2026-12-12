@@ -1,6 +1,13 @@
 package ops
 
-import "github.com/tmt-ninja/tmt/go/internal/clistyle"
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
 
 // boardInventory is the global identity listing the refresh worker holds
 // (board/inventory.rs): each agent's public parameters. Its reader and the
@@ -8,6 +15,8 @@ import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 type boardInventory struct {
 	agents map[string]inventoryAgent
 	err    *string
+	// candidates are the mention picker's agents, sorted by label, kind and id.
+	candidates []tui.Candidate
 }
 
 type inventoryAgent struct {
@@ -36,6 +45,7 @@ var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume",
 // inventoryFromListed reads `identities` rows with an id and a name.
 func inventoryFromListed(listed *Object) boardInventory {
 	inventory := boardInventory{agents: map[string]inventoryAgent{}}
+	candidates := map[string]tui.Candidate{}
 	rows, _ := listed.Get("identities").([]any)
 	for _, value := range rows {
 		row, ok := value.(*Object)
@@ -62,8 +72,23 @@ func inventoryFromListed(listed *Object) boardInventory {
 			agent.model = &model
 		}
 		inventory.agents[id] = agent
+		candidates["agent:"+id] = tui.Candidate{ID: "agent:" + id, Kind: "agent", Label: name, Insertion: mentionTrigger + agent.mention()}
 	}
+	for _, candidate := range candidates {
+		inventory.candidates = append(inventory.candidates, candidate)
+	}
+	slices.SortFunc(inventory.candidates, func(a, b tui.Candidate) int {
+		return cmp.Or(strings.Compare(a.Label, b.Label), strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID))
+	})
 	return inventory
+}
+
+// mention is the name a mention uses: Core's canonical name, else the name.
+func (a inventoryAgent) mention() string {
+	if a.canonical == "" {
+		return a.name
+	}
+	return a.canonical
 }
 
 // sessionEvidence is a member's read-only public session observation

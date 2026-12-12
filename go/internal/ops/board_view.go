@@ -170,6 +170,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderSettings(buffer, body)
 	a.renderThemePicker(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
+	a.paintMentions(buffer)
 	if a.modalOpen() {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
