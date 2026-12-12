@@ -316,3 +316,13 @@ func takeServeLease(dir *os.File, create bool) (*os.File, error) {
 	}
 	return file, nil
 }
+
+// WithServingDirectory protects owner socket binding against lease release.
+func (s *Store) WithServingDirectory(bind func(string) error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.lease == nil {
+		return errNoLease
+	}
+	return bind(s.directory)
+}

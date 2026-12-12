@@ -322,3 +322,6 @@ func RevokeIn(ctx context.Context, tx *sql.Tx, id string) error {
 	}
 	return revokeIn(ctx, tx, id, now)
 }
+
+// Person is the immutable member projection shared with terminal resolution.
+func (m Member) Person() map[string]any { return m.person() }

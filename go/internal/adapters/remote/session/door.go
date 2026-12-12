@@ -772,13 +772,13 @@ func (s *Sessions) WhileIdle(ctx context.Context, deadline time.Time, action fun
 
 // lockBy acquires mu unless deadline passes first.
 func lockBy(mu *sync.Mutex, deadline time.Time) bool {
-	for !mu.TryLock() {
-		if !time.Now().Before(deadline) {
-			return false
+	for time.Now().Before(deadline) {
+		if mu.TryLock() {
+			return true
 		}
 		runtime.Gosched()
 	}
-	return true
+	return false
 }
 
 // Current reports whether binding's session is still the live one with the

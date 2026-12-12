@@ -182,3 +182,9 @@ func NewID() string {
 	text := hex.EncodeToString(id[:])
 	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
 }
+
+// ValidDoorOrigin checks the canonical loopback address in live descriptors.
+func ValidDoorOrigin(s string) bool { return doorOrigin(s) }
+
+// ValidRemoteID checks the UUIDv4 grammar used by remote machines.
+func ValidRemoteID(s string) bool { return remoteID(s) }

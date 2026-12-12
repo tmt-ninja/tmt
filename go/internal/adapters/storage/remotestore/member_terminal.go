@@ -32,16 +32,32 @@ func (s *Store) ResolveMember(ctx context.Context, reference string) (Member, er
 
 func (s *Store) ResolveMachine(ctx context.Context, id string) (MachineTarget, error) {
 	return writeLocal(ctx, s, func(tx *sql.Tx, _ uint64) (MachineTarget, error) {
-		g, ok, err := grantIn(ctx, tx, id)
-		if err != nil {
-			return MachineTarget{}, err
-		}
-		if !ok {
-			return MachineTarget{}, remoteprotocol.NewError("REMOTE_MACHINE_NOT_FOUND", "No matching machine.")
-		}
-		m, err := memberOf(ctx, tx, id)
-		return MachineTarget{m.Target(), id, g.Revision}, err
+		return machineTarget(ctx, tx, id)
 	})
+}
+
+// DesignatedMachine resolves the current designation and both revisions in
+// one store snapshot. An absent designation has no target.
+func (s *Store) DesignatedMachine(ctx context.Context) (*MachineTarget, error) {
+	return writeLocal(ctx, s, func(tx *sql.Tx, _ uint64) (*MachineTarget, error) {
+		id, err := designated(tx)
+		if err != nil || id == "" {
+			return nil, err
+		}
+		target, err := machineTarget(ctx, tx, id)
+		return &target, err
+	})
+}
+func machineTarget(ctx context.Context, tx *sql.Tx, id string) (MachineTarget, error) {
+	g, ok, err := grantIn(ctx, tx, id)
+	if err != nil {
+		return MachineTarget{}, err
+	}
+	if !ok {
+		return MachineTarget{}, remoteprotocol.NewError("REMOTE_MACHINE_NOT_FOUND", "No matching machine.")
+	}
+	m, err := memberOf(ctx, tx, id)
+	return MachineTarget{m.Target(), id, g.Revision}, err
 }
 
 func designated(tx *sql.Tx) (string, error) {

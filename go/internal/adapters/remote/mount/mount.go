@@ -394,3 +394,12 @@ func (m *Mounts) shell(w http.ResponseWriter, r *http.Request, owner *session.Ad
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
 }
+
+// Registrations describes the static mounted extensions for restart
+// comparison. The values come from the same limits enforced by the mount.
+func Registrations() []map[string]any {
+	return []map[string]any{{
+		"name": extension, "tunnels": maxTunnels, "bodyBytes": maxBody,
+		"replyBytes": maxReply, "tunnelIdleMs": tunnelIdle.Milliseconds(), "objects": "local",
+	}}
+}
