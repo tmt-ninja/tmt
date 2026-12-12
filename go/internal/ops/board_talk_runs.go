@@ -448,6 +448,7 @@ func (s *convSession) timelineRun(paint *convPaint, card talkRunCard) {
 		return
 	}
 	outline.line(paint, outline.top, nil)
+	paint.chrome()
 	start := 0
 	if !card.expanded {
 		start = max(len(card.output)-3, 0)
@@ -489,6 +490,7 @@ func (s *convSession) timelineRun(paint *convPaint, card talkRunCard) {
 		outline.actions(paint, &spans, &links)
 	}
 	outline.line(paint, outline.bottom, nil)
+	paint.chrome()
 }
 
 // talkRunReader: the focused Talk conversation holds run cards.

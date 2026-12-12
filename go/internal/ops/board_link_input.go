@@ -135,6 +135,11 @@ func (a *boardApp) memberLinkMouse(event tui.MouseEvent) bool {
 				a.links.pressed = &linkPress{hit: hit, at: at}
 				return true
 			}
+			if surface := a.conversation.surface; hit.reader && !a.modalOpen() && surface != nil && surface.area.Contains(at) {
+				// A conversation link stays clickable, but a drag selects its text.
+				a.links.pressed = &linkPress{hit: hit, at: at}
+				return false
+			}
 			a.openMemberLink(hit)
 			return true
 		}
@@ -153,6 +158,7 @@ func (a *boardApp) memberLinkMouse(event tui.MouseEvent) bool {
 			held := pressed.hit
 			held.surface.Height = current.surface.Height
 			if current.equal(held) {
+				a.conversation.selection = nil
 				a.openMemberLink(current)
 				return true
 			}

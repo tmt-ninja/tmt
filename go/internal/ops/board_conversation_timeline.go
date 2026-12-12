@@ -67,6 +67,10 @@ type convPaint struct {
 	keepable  []keepableReply
 	paneStart *int
 	nextLink  int
+	// copy is where each row came from, for copying a selection as source;
+	// authors who wrote each message row, where the transcript knows.
+	copy    copyMap
+	authors []string
 }
 
 func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
@@ -76,6 +80,14 @@ func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
 	p.anchors = append(p.anchors, anchor)
 	p.lines = append(p.lines, line)
 	p.mentions = append(p.mentions, links)
+	p.copy.rows = append(p.copy.rows, newCopyRow(nil, lineText(line), links))
+	p.authors = append(p.authors, "")
+}
+
+// chrome marks the last row as a control row a copy skips.
+func (p *convPaint) chrome() {
+	row := &p.copy.rows[len(p.copy.rows)-1]
+	row.chrome, row.shown = true, ""
 }
 
 func (p *convPaint) caption(text string) {
@@ -135,12 +147,19 @@ func (p *convPaint) fenceStrip(fence mdFence) {
 	spans, links, ok := buildFenceStrip(fence, max(p.width-bodyIndent, 1), bodyIndent, p.look, !p.readOnly)
 	if ok {
 		p.line(exchangeBody(tui.LineFromSpans(spans...), p.look), links, "code block controls")
+		p.chrome()
 	}
 }
 
 // body paints a message with the shared gutter; it returns its rows.
-func (p *convPaint) body(text string, muted bool) (int, int) {
+func (p *convPaint) body(text string, muted bool) (int, int) { return p.bodyBy(text, muted, "") }
+
+// bodyBy is body written by author, whom a quote of its rows credits.
+func (p *convPaint) bodyBy(text string, muted bool, author string) (int, int) {
 	mapped := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+	message := len(p.copy.messages)
+	p.copy.messages = append(p.copy.messages, sanitize(text))
+	codes := mapped.codeOrigins
 	start := len(p.lines)
 	base := p.nextLink
 	for _, links := range mapped.mentions {
@@ -163,7 +182,18 @@ func (p *convPaint) body(text string, muted bool) (int, int) {
 			links[at].column += bodyIndent
 			links[at].occurrence += base
 		}
+		shown := lineText(mapped.lines[index])
 		p.line(line, links, "")
+		row := &p.copy.rows[len(p.copy.rows)-1]
+		row.at, row.shown = &copyAt{message, mapped.sources[index]}, shown
+		if len(codes) > 0 && codes[0].row == index {
+			origin := codes[0].origin
+			row.codeOrigin = &origin
+			codes = codes[1:]
+		}
+	}
+	for row := start; row < len(p.lines); row++ {
+		p.authors[row] = author
 	}
 	return start, len(p.lines)
 }
@@ -187,7 +217,7 @@ func (p *convPaint) finish() *renderedTranscript {
 	}
 	return &renderedTranscript{paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
-		originals: p.originals, feedback: p.feedback, keepable: p.keepable}
+		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors}
 }
 
 // nextKnown is, at each position, the first known clock at or after it.
@@ -365,7 +395,7 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 		mark = keepPending
 	}
 	paint.header(exchangeSender{name: context.reader, you: true}, context.name, entryStamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
-	paint.body(entry.ticket.text, false)
+	paint.bodyBy(entry.ticket.text, false, context.reader)
 	s.timelineStatus(paint, entry)
 	if slices.ContainsFunc(s.sent, func(send restoredSend) bool {
 		return entry.requestIs(send.request) && send.capture != nil && send.capture.state == captureNoAnswer
@@ -534,7 +564,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					}
 					text := input.body.text
 					previousBody = &text
-					paint.body(text, !own)
+					paint.bodyBy(text, !own, senderName(input.sender))
 					if input.body.truncated {
 						paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 					}
@@ -990,7 +1020,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		start := len(paint.lines)
 		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, 0, "request "+send.request)
 		paint.inputs = append(paint.inputs, send.request)
-		paint.body(send.text, false)
+		paint.bodyBy(send.text, false, context.reader)
 		paint.original(send.request, start)
 		if send.truncated {
 			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")

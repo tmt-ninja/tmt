@@ -39,9 +39,11 @@ func TestReaderLinksOpenTheirPopoverAndMenus(t *testing.T) {
 	if mention == nil {
 		t.Fatal("the mention is painted")
 	}
+	// In the transcript a press may start a selection; its release on the link opens it.
 	app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: mention.area.X, Row: mention.area.Y})
+	app.mouse(tui.MouseEvent{Kind: tui.MouseUp, Button: tui.MouseLeft, Column: mention.area.X, Row: mention.area.Y})
 	if app.menu == nil || app.menu.title != "worker" || app.menu.entries[len(app.menu.entries)-1].label != "Show in Agents" {
-		t.Fatalf("a press opens the member's menu: %+v", app.menu)
+		t.Fatalf("a click opens the member's menu: %+v", app.menu)
 	}
 	app.menu.selected = len(app.menu.entries) - 1
 	pressKey(app, tui.KeyEnter, 0)

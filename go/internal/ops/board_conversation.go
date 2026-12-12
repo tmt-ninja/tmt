@@ -44,6 +44,11 @@ type convState struct {
 	activeTalkRun *activeTalkRun
 	// screenMode: the Talk pane shows the live screen in place of the chat.
 	screenMode bool
+	// selection is the transcript selection; surface the transcript this
+	// frame painted; click the last press, for double and triple clicks.
+	selection *anchoredSelection
+	surface   *selectionSurface
+	click     *selectionClick
 }
 
 func (s *convState) session(key sessionKey) *convSession {
@@ -110,6 +115,8 @@ type renderedTranscript struct {
 	originals       map[string][2]int
 	feedback        []feedbackSpan
 	keepable        []keepableReply
+	copy            copyMap
+	authors         []string
 }
 
 // exchangesState is what the transcript may say about exchanges it lacks.
@@ -713,6 +720,9 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	}
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
+	}
+	if selection := a.conversation.selection; selection != nil && selection.hasRange() {
+		return "select text to copy · y copy · q quote · Esc clear"
 	}
 	// The live screen joins only when all of it fits; keeping a recent
 	// reply joins first when Core can keep it.

@@ -201,6 +201,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
+	a.paintSelection(buffer)
 	a.paintJumpOver(buffer)
 	a.paintUnreadHover(buffer)
 }
