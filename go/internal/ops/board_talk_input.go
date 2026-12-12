@@ -131,6 +131,11 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 	if key.Code.Kind == tui.KeyEnter && key.Modifiers == 0 && key.Kind != tui.KeyPress && input.draftKey != nil {
 		return
 	}
+	a.updateMentions()
+	if a.mentionKey(key) {
+		return
+	}
+	defer a.updateMentions()
 	if key.Code.Kind == tui.KeyEsc || key.Code.Kind == tui.KeyEnter {
 		a.rememberDraft()
 	}

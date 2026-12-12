@@ -284,6 +284,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				return
 			}
 			a.err, a.view = nil, view
+			// A failed listing keeps the last good one, so resolved mentions keep
+			// their links (#6398); with none yet, the failure is kept.
+			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
+				a.references = *references
+			}
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil
 			}
@@ -312,6 +317,13 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 		return nil, err
 	}
 	view := &boardView{home: home, homeRate: rates}
+	if listedErr != nil {
+		message := listedErr.Message
+		view.references = &boardInventory{agents: map[string]inventoryAgent{}, err: &message}
+	} else if object, ok := listed.(*Object); ok {
+		inventory := inventoryFromListed(object)
+		view.references = &inventory
+	}
 	if me != nil {
 		view.me, view.meID = &me.Name, &me.ID
 	}
