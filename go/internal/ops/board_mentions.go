@@ -78,6 +78,7 @@ func (a *boardApp) messageField() bool { return a.input != nil && a.input.compos
 
 // updateMentions recomputes the completion for the token before the caret.
 func (a *boardApp) updateMentions() {
+	a.updateSkills()
 	if !a.messageField() {
 		a.mentions = mentionState{}
 		return
