@@ -291,6 +291,11 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	if job, ok := b.app.unreadOverlayJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.savedListJob(); ok {
+		jobs = append(jobs, job)
+	} else if job, ok := b.app.savedPreviewJob(); ok {
+		jobs = append(jobs, job)
+	}
 	return jobs
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
@@ -314,6 +319,8 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.applyProviderForms(view)
 			a.err, a.view = nil, view
 			a.snapshotApplied()
+			// Each view brings the saved terminal list read again.
+			a.saved.refreshDue = true
 			a.leadsDue = true
 			if view.meID != nil && view.home != nil {
 				a.unread.writer.legacy(*view.meID, view.home.workspace.ReadMarkers)
