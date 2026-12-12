@@ -144,9 +144,10 @@ func overMark(glyphs clistyle.Glyphs, look Look) tui.Span {
 }
 
 type stripMember struct {
-	id    string
-	state *string
-	over  bool
+	id     string
+	state  *string
+	over   bool
+	unread unreadCount
 }
 
 // teamStrip is each observed member's mark once, the lead first, then the
@@ -187,9 +188,14 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 	var spans []tui.Span
 	used, running := 0, false
 	for index, member := range ordered {
-		entry := stateMark(member.state, look, glyphs)
-		if member.over {
-			entry = overMark(glyphs, look)
+		var entry tui.Line
+		switch {
+		case member.unread.total > 0:
+			entry = *unreadLine(member.unread, look, glyphs)
+		case member.over:
+			entry = tui.LineFromSpans(overMark(glyphs, look))
+		default:
+			entry = tui.LineFromSpans(stateMark(member.state, look, glyphs))
 		}
 		gap := 0
 		if len(spans) > 0 {
@@ -211,14 +217,15 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 		if gap > 0 {
 			spans = append(spans, tui.RawSpan(" "))
 		}
-		if !member.over && member.state != nil && *member.state == "working" {
+		// The unread override uses the same dot as the running state.
+		if member.unread.total > 0 || !member.over && member.state != nil && *member.state == "working" {
 			running = true
 			if emphasize {
-				entry.Style = entry.Style.WithModifier(tui.ModifierBold)
+				entry.Spans[0].Style = entry.Spans[0].Style.WithModifier(tui.ModifierBold)
 			}
 		}
 		used += gap + entry.Width()
-		spans = append(spans, entry)
+		spans = append(spans, entry.Spans...)
 	}
 	if tag != nil {
 		spans = append(spans, tui.RawSpan("  "), *tag)
@@ -250,6 +257,38 @@ func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, widt
 		return nil, nil, a.todoSpan(row, 0, width)
 	}
 	glyphs := a.glyphs()
+	if unread := unreadLine(a.unreadTarget(row.Target), a.look, glyphs); unread != nil {
+		used := 0
+		for index, part := range unread.Spans {
+			content := fit(part.Content, min(clistyle.DisplayWidth(part.Content), max(width-used, 0)))
+			if content == "" {
+				break
+			}
+			used += clistyle.DisplayWidth(content)
+			role := clistyle.RoleMuted
+			if index == 0 {
+				role = clistyle.RoleUnread
+			}
+			primary = append(primary, tui.StyledSpan(content, a.role(role)))
+		}
+		// The unread words replace the activity word, so a task equal to that
+		// word still follows; only a repeat of the shown words is left out.
+		shown := ""
+		for _, part := range primary[min(1, len(primary)):] {
+			shown += part.Content
+		}
+		if label.task != nil && *label.task != strings.TrimSpace(shown) {
+			// A suffix that does not fit whole is dropped, never cut inside a word.
+			if tail := " · " + *label.task; clistyle.DisplayWidth(tail) <= width-used {
+				span := tui.StyledSpan(tail, a.role(taskRole(row)))
+				task = &span
+			}
+		}
+		if task != nil {
+			used += task.Width()
+		}
+		return primary, task, a.todoSpan(row, used, width)
+	}
 	symbol := stateGlyph(&label.state, glyphs)
 	role := activityRole(label.state)
 	switch {

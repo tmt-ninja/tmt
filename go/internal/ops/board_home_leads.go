@@ -187,18 +187,25 @@ func (k messageKey) body(detail any) (string, *SquadError) {
 type leadsRead struct {
 	sender  *string
 	replies []*Object
+	// unread is the sender's answers page; nil leaves the held one.
+	unread  *unreadPage
 	failure *string
 	calls   int
 }
 
 // readLeadResults reads the viewer's originator results page.
 func readLeadResults(core *Core, sender *string) leadsRead {
+	return readLeadPages(func(input *Object) (any, *SquadError) { return core.API("requests.list", input) }, sender)
+}
+
+// readLeadPages is readLeadResults over one requests.list reader.
+func readLeadPages(list func(*Object) (any, *SquadError), sender *string) leadsRead {
 	read := leadsRead{sender: sender}
 	if sender == nil {
 		return read
 	}
 	read.calls++
-	document, err := core.API("requests.list", Obj("originatorId", *sender, "view", "results", "limit", Num(leadsLimit)))
+	document, err := list(Obj("originatorId", *sender, "view", "results", "limit", Num(leadsLimit)))
 	var results []*Object
 	if err == nil {
 		results, err = requestsPage(document)
@@ -206,6 +213,12 @@ func readLeadResults(core *Core, sender *string) leadsRead {
 	if err != nil {
 		text := err.Error()
 		read.failure = &text
+	}
+	// What answered the sender's messages, finals and captured turns alike,
+	// for the unread counts.
+	read.calls++
+	if answers, err := list(Obj("originatorId", *sender, "view", "answers", "limit", Num(unreadAnswersLimit))); err == nil {
+		read.unread = readUnreadPage(*sender, answers)
 	}
 	collectReplies(&read.replies, results, *sender)
 	sort.SliceStable(read.replies, func(i, j int) bool {
@@ -222,7 +235,16 @@ type leadsState struct {
 	resultsObserved bool
 	// replies are bounded result metadata from the originator read.
 	replies []*Object
+	unread  *unreadPage
 	failure *string
+}
+
+// unreadFor is the answers page of exactly this actor.
+func (s *leadsState) unreadFor(actor string) *unreadPage {
+	if s.sender == nil || *s.sender != actor || s.unread == nil || s.unread.actor != actor {
+		return nil
+	}
+	return s.unread
 }
 
 func (s *leadsState) resultsObservedFor(sender *string) bool {
@@ -245,6 +267,10 @@ func (s *leadsState) replace(read leadsRead) {
 	}
 	if s.sender != nil && read.calls > 0 && read.failure == nil {
 		s.resultsObserved = true
+	}
+	if read.unread != nil {
+		read.unread.retainAcknowledged(s.unread)
+		s.unread = read.unread
 	}
 	if read.failure == nil {
 		s.replies = read.replies
@@ -277,4 +303,23 @@ func requestsPage(value any) ([]*Object, *SquadError) {
 		page = append(page, object)
 	}
 	return page, nil
+}
+
+// leadsJob reads the viewer's originator results and answers once per
+// arrived view; the result applies only for the same viewer.
+func (a *boardApp) leadsJob() (LaneJob, bool) {
+	if !a.leadsDue || a.view == nil {
+		return LaneJob{}, false
+	}
+	a.leadsDue = false
+	sender := a.view.meID
+	a.leads.setSender(sender)
+	if sender == nil {
+		return LaneJob{}, false
+	}
+	held := *sender
+	return LaneJob{work: func(core *Core) func(a *boardApp) {
+		read := readLeadResults(core, &held)
+		return func(a *boardApp) { a.leads.replace(read) }
+	}}, true
 }

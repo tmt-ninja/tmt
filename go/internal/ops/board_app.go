@@ -95,7 +95,9 @@ type boardApp struct {
 	scrollFrame scrollFrame
 	// leads is the originator results page; rowDetails the conversation's
 	// held finals, sends and bodies; kept the kept-reply marks.
-	leads      leadsState
+	leads leadsState
+	// leadsDue: a view arrived and its originator read is still to offer.
+	leadsDue   bool
 	rowDetails rowDetailState
 	kept       keptState
 	// conversation holds each conversation; selected is the selected read
