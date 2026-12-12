@@ -25,6 +25,15 @@ type idleEditor struct {
 	pending       bool
 	reopened      bool
 	notice        *string
+	// owner tells a stale lane result from this editor's; shown is false
+	// while a kept draft or a running save is closed.
+	owner uint64
+	shown bool
+	// readable, hits, area and editorWidth are this frame's paint records.
+	readable    bool
+	hits        []idleHit
+	area        *tui.Rect
+	editorWidth uint16
 }
 
 // draft is the edited setting, or why it is invalid.
@@ -122,21 +131,38 @@ func (a *boardApp) idleImpact(e *idleEditor, draft IdleAlert, valid bool) []stri
 }
 
 // idleChips paints the editor's chips; the overlay owns them.
-func (a *boardApp) idleChips(buffer *tui.Buffer, area tui.Rect, options []chipChoice) {
+func (a *boardApp) idleChips(buffer *tui.Buffer, area tui.Rect, options []chipChoice) []tui.Rect {
 	for index := range options {
 		options[index].id = "choice-" + strconv.Itoa(index)
 		options[index].text = " " + options[index].text + " "
 		options[index].gap = " "
 		options[index].actionable = true
 	}
-	a.paintChips(buffer, area, []chipGroup{{choices: options}}, a.role(clistyle.RoleMuted), true)
+	painted := a.paintChips(buffer, area, []chipGroup{{choices: options}}, a.role(clistyle.RoleMuted), true)
+	rects := make([]tui.Rect, len(options))
+	for _, hit := range painted {
+		if index, err := strconv.Atoi(strings.TrimPrefix(hit.id, "choice-")); err == nil && index < len(rects) {
+			rects[index] = hit.area
+		}
+	}
+	return rects
+}
+
+// idleHits publishes painted chips as controls; unpainted ones are skipped.
+func (e *idleEditor) idleHits(rects []tui.Rect, control func(index int) idleControl) {
+	for index, area := range rects {
+		if area.Width > 0 && area.Height > 0 {
+			e.hits = append(e.hits, idleHit{area: area, control: control(index)})
+		}
+	}
 }
 
 func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	e := a.idleEditor
-	if e == nil {
+	if e == nil || !e.shown {
 		return
 	}
+	e.hits, e.readable = nil, false
 	look := a.look
 	escaped := sanitize(clistyle.Escape(e.name))
 	modal := tui.Modal{Title: "Idle alert · " + escaped, Placement: tui.PlacementCenter}
@@ -176,6 +202,7 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	}
 	modal.Paint(areas, buffer, look.Theme, look.Depth)
 	band := areas.Outer
+	e.area = &band
 	a.inputBand = &band
 	content := areas.Content
 	complete := content.Width >= 40 && int(content.Height) >= demand
@@ -192,16 +219,20 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	if available {
 		paint(line(0), "Alert", clistyle.RoleText)
 		row := line(0)
-		a.idleChips(buffer, tui.NewRect(row.X+9, row.Y, satSub16(row.Width, 9), row.Height), []chipChoice{
+		e.idleHits(a.idleChips(buffer, tui.NewRect(row.X+9, row.Y, satSub16(row.Width, 9), row.Height), []chipChoice{
 			{text: "● On", selected: e.enabled, cursor: e.focus == 0 && e.enabled, disabled: e.pending},
 			{text: "○ Off", selected: !e.enabled, cursor: e.focus == 0 && !e.enabled, disabled: e.pending},
-		})
+		}), func(index int) idleControl { return idleControl{kind: idleControlOn, index: index} })
 		paint(line(1), "After", clistyle.RoleText)
 		row = line(1)
 		editor := tui.NewRect(row.X+9, row.Y, min(12, satSub16(row.Width, 9)), row.Height)
 		field := inputFieldStyle(look, false)
 		tui.PaintLeft(buffer, editor, tui.StyledLine(strings.Repeat(" ", int(editor.Width)), field))
 		inner := tui.NewRect(editor.X+1, editor.Y, satSub16(editor.Width, 2), editor.Height)
+		e.editorWidth = max(inner.Width, 1)
+		if editor.Width > 0 && editor.Height > 0 {
+			e.hits = append(e.hits, idleHit{area: editor, control: idleControl{kind: idleControlAfter}})
+		}
 		layout := e.after.Layout(inner.Width)
 		layout.Paint(buffer, inner, 0, e.after.Selection(), field, look.selection())
 		after := uint64(0)
@@ -213,7 +244,8 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 			options = append(options, chipChoice{text: label, selected: valid && after == [4]uint64{900, 1800, 3600, 7200}[index],
 				cursor: e.focus == 1 && e.choice == index+1, disabled: e.pending})
 		}
-		a.idleChips(buffer, tui.NewRect(editor.Right()+1, row.Y, satSub16(row.Right(), editor.Right()+1), row.Height), options)
+		e.idleHits(a.idleChips(buffer, tui.NewRect(editor.Right()+1, row.Y, satSub16(row.Right(), editor.Right()+1), row.Height), options),
+			func(index int) idleControl { return idleControl{kind: idleControlPreset, index: index} })
 		if invalid {
 			paint(line(2), idleInvalid, clistyle.RoleBlocked)
 		}
@@ -240,6 +272,7 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 			text = "⠋ Saving idle alert…"
 		}
 		paint(areas.Footer, text, clistyle.RoleMuted)
+		e.readable = complete && available
 		return
 	}
 	buttons := []chipChoice{
@@ -251,7 +284,10 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	if e.reopened {
 		count = 3
 	}
-	a.idleChips(buffer, line(demand-1), buttons[:count])
+	e.idleHits(a.idleChips(buffer, line(demand-1), buttons[:count]), func(index int) idleControl {
+		return idleControl{kind: [...]idleControlKind{idleControlSave, idleControlCancel, idleControlDiscard}[index]}
+	})
+	e.readable = complete && available
 	footer := "Esc close"
 	if available {
 		footer = "↑↓ row · ←→ choose · type a time · Enter save · Esc cancel"
