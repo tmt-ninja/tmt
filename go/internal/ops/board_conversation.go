@@ -159,6 +159,7 @@ type convSession struct {
 	olderDemand    bool
 	keptKeys       []string
 	keptAnchor     *keptAnchor
+	terminal       terminalShown
 	paneRebuild    bool
 	paneFailure    answerFailure
 	context        transcriptContext
@@ -322,6 +323,13 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 		s.stale = true
 	}
 	s.update(detail.reply)
+	var terminal terminalShown
+	if agent, ok := Str(row.Get("id")); ok {
+		terminal = a.terminalSendsShown(agent)
+	}
+	if !s.terminal.equal(terminal) {
+		s.terminal, s.stale = terminal, true
+	}
 	name, ok := Str(row.Get("name"))
 	if !ok {
 		name = "unknown agent"
@@ -574,7 +582,9 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if refresh == refreshCurrent {
 		session.observeContext(a, target, row)
 	}
-	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
+	// A terminal send's card asks for its own answer (#7184).
+	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
+		session.terminal.send(session.reply.key.request) == nil
 	rebuilt := (refresh == refreshCurrent || session.needsOutgoingPrepare()) && session.prepare(a, int(area.Width))
 	if session.rendered == nil {
 		session.prepare(a, int(area.Width))

@@ -113,47 +113,55 @@ func hiddenFormat(r rune) bool {
 
 // visibleUnits is terminal_send::visible: the line as typed, with every
 // control or hidden format character and an edge space as a stand-in.
-func visibleUnits(line string) []string {
+func visibleUnits(line string) []sendUnit {
 	lead := len(line) - len(strings.TrimLeft(line, " "))
 	trail := 0
 	if strings.Trim(line, " ") != "" {
 		trail = len(line) - len(strings.TrimRight(line, " "))
 	}
 	runes := []rune(line)
-	units := make([]string, 0, len(runes))
+	units := make([]sendUnit, 0, len(runes))
 	for index, r := range runes {
 		switch {
 		case r == ' ' && (index < lead || index >= len(runes)-trail):
-			units = append(units, "␠")
+			units = append(units, sendUnit{"␠", true})
 		case r == '\r' || r == '\n':
-			units = append(units, "⏎")
+			units = append(units, sendUnit{"⏎", true})
 		case r == '\t':
-			units = append(units, "⇥")
+			units = append(units, sendUnit{"⇥", true})
 		case r < 0x20 || r == 0x7f:
-			units = append(units, fmt.Sprintf("\\x%02x", r))
+			units = append(units, sendUnit{fmt.Sprintf("\\x%02x", r), true})
 		case r >= 0x80 && r <= 0x9f || hiddenFormat(r):
-			units = append(units, fmt.Sprintf("\\u{%x}", r))
+			units = append(units, sendUnit{fmt.Sprintf("\\u{%x}", r), true})
 		default:
-			units = append(units, string(r))
+			units = append(units, sendUnit{string(r), false})
 		}
 	}
 	return units
 }
 
 // hardWrap cuts units into rows of at most width cells, never inside one.
-func hardWrap(units []string, width int) []string {
-	rows := []string{""}
+func hardWrap(units []sendUnit, width int) [][]sendUnit {
+	rows := [][]sendUnit{nil}
 	used := 0
 	for _, unit := range units {
-		cells := clistyle.DisplayWidth(unit)
+		cells := clistyle.DisplayWidth(unit.text)
 		if used+cells > max(width, 1) && used > 0 {
-			rows = append(rows, "")
+			rows = append(rows, nil)
 			used = 0
 		}
-		rows[len(rows)-1] += unit
+		rows[len(rows)-1] = append(rows[len(rows)-1], unit)
 		used += cells
 	}
 	return rows
+}
+
+func unitsText(units []sendUnit) string {
+	text := ""
+	for _, unit := range units {
+		text += unit.text
+	}
+	return text
 }
 
 func (p settingsProvider) row(width int) map[string]any {
@@ -164,7 +172,7 @@ func (p settingsProvider) row(width int) map[string]any {
 		if index == 0 {
 			source = p.commandSource
 		}
-		entries = append(entries, entry{line, source})
+		entries = append(entries, entry{unitsText(line), source})
 	}
 	for _, name := range sortedKeys(p.env) {
 		for index, line := range noteWrap(singleLine(name)+" · hidden", width) {

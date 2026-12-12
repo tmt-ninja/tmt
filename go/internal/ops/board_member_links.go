@@ -244,6 +244,9 @@ const (
 	linkCommand
 	linkFenceRun
 	linkFenceCopy
+	// linkTerminalSend is a terminal send card's action: value is the
+	// request, fence the action.
+	linkTerminalSend
 )
 
 // linkTarget is a member, address, inert path or command (member_links.rs Target).

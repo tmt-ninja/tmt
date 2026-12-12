@@ -28,6 +28,9 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 			return false
 		}
 	}
+	if a.focus == 1 && a.input == nil && a.terminalSendKey(key) {
+		return true
+	}
 	if code == tui.CharKey('@') && a.focus == 0 && a.input == nil && (key.Modifiers == 0 || key.Modifiers == tui.KeyModShift) && a.bindings()["@"] == nil {
 		hits := a.rowNameHits()
 		if len(hits) == 0 {
@@ -172,6 +175,8 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 		a.openURLLink(hit)
 	case linkWork:
 		a.openWorkLink(target.value, hit.area)
+	case linkTerminalSend:
+		a.terminalSendAction(target.value, terminalSendAction(target.fence))
 	case linkMember:
 		a.openMemberMenu(target.value, hit.area)
 	default:
