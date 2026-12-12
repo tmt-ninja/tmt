@@ -73,7 +73,13 @@ func TestNativeDecoderRows(t *testing.T) {
 			fields := got.(map[string]any)
 			native, _ := base64.RawURLEncoding.DecodeString(row.Merged)
 			mine, _ := base64.RawURLEncoding.DecodeString(fields["merged"].(string))
-			if !bytes.Equal(mine, native) && !sameUpdate(t, mine, native) {
+			if request.Records != nil {
+				// A native edit is written by a random client: its effect is
+				// compared, on the document it was prepared against.
+				if a, b := editedProjection(t, request, mine), editedProjection(t, request, native); !bytes.Equal(a, b) {
+					t.Errorf("edits differ:\n go     %s\n native %s", a, b)
+				}
+			} else if !bytes.Equal(mine, native) && !sameUpdate(t, mine, native) {
 				t.Errorf("merged bytes differ:\n go     %x\n native %x", mine, native)
 			}
 			want, err := decodeProjectionJSON(row.Projection)
@@ -105,4 +111,24 @@ func sameUpdate(t *testing.T, mine, native []byte) bool {
 	}
 	t.Logf("native bytes differ only in hash order")
 	return true
+}
+
+// editedProjection applies a prepared own edit to the document it was
+// prepared against and projects the result.
+func editedProjection(t *testing.T, request Request, edit []byte) []byte {
+	t.Helper()
+	doc := crdt.New(crdt.WithGC(false))
+	declare(doc, "own")
+	for _, update := range append(append([][]byte{request.Baseline}, request.Updates...), edit) {
+		if len(update) != 0 {
+			if err := crdt.ApplyUpdateV1(doc, update, nil); err != nil {
+				t.Fatalf("edit does not apply: %v", err)
+			}
+		}
+	}
+	projection, err := project(doc, "own")
+	if err != nil {
+		t.Fatalf("edited document is refused: %v", err)
+	}
+	return appendJSON(nil, projection)
 }
