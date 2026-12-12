@@ -2,12 +2,14 @@ import type { attachment } from '@tmt/colab-client';
 import type { AttachmentBinding } from './attachment-service.js';
 import { RASTER_TYPES } from './attachment-file.js';
 import { rasterDataUrl } from './attachment-raster.js';
-import { readFailure } from './attachments.js';
+import { readFailure, type ReadFailure } from './attachments.js';
 
 export const IMAGE_BYTES = 64 * 1024 * 1024;
 export const IMAGE_REFERENCES = 128;
-/** Reads of one image while the page keeps moving under it. */
-const CHANGED_READS = 3;
+/** A moving revision or a temporary loss of service can clear between image reads. */
+export function imageRetryDelay(failure: ReadFailure, attempt: number): number | undefined {
+  if (failure === 'changed' || failure === 'unavailable') return [100, 300][attempt];
+}
 export const IMAGE_REFERENCE =
   /^colab-attachment:(?:[0-9a-f]{8}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 export type ImageReason = 'unavailable' | 'unsupported' | 'not-here' | 'limit';
@@ -34,8 +36,9 @@ export class DocumentImages {
   private bytes = 0;
   private closed = false;
   private tail = Promise.resolve();
-  /** What the frame asked for before the page could read its attachments (#7402). */
-  private waiting: { references: readonly string[]; publish(image: DocumentImage): void }[] = [];
+  // Only the head of the serial queue can be waiting for readiness or a retry.
+  private resume?: () => void;
+  private backoff?: ReturnType<typeof setTimeout>;
   constructor(
     private input: DocumentImageInput,
     private standing: () => boolean,
@@ -45,7 +48,8 @@ export class DocumentImages {
   close(): void {
     this.closed = true;
     this.cache.clear();
-    this.waiting = [];
+    clearTimeout(this.backoff);
+    this.resume?.();
   }
   /** Only whether the page can read its attachments changed: the request stands. What was asked
    * while it could not is answered once it can, in the placeholders the frame already drew. False
@@ -61,23 +65,40 @@ export class DocumentImages {
     )
       return false;
     this.input = next;
-    if (waited)
-      for (const { references, publish } of this.waiting.splice(0))
-        void this.resolve(references, publish);
+    if (waited && this.backoff === undefined) this.resume?.();
     return true;
   }
   private current(): boolean {
     return !this.closed && this.standing() && (this.input.binding?.scope?.() ?? '') === this.scope;
   }
-  resolve(references: readonly string[], publish: (image: DocumentImage) => void): Promise<void> {
-    // A read before the page's attachments are ready would fail, and that failure is not an
-    // answer: the image stays as the frame drew it until `follow` (#7402).
-    if (this.input.ready === false) {
-      if (!this.closed) this.waiting.push({ references, publish });
-      return this.tail;
+  private async wait(delay?: number) {
+    await new Promise<void>((resolve) => {
+      this.resume = resolve;
+      if (delay !== undefined) this.backoff = setTimeout(resolve, delay);
+    });
+    this.resume = undefined;
+    this.backoff = undefined;
+  }
+  private async read(binding: AttachmentBinding, descriptor: attachment.AttachmentDescriptor) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await binding.open({ kind: 'document' }, descriptor);
+      } catch (error) {
+        const delay = imageRetryDelay(readFailure(error), attempt);
+        if (!this.current()) return;
+        if (delay === undefined) throw error;
+        await this.wait(delay);
+        // A disconnect during backoff must not consume another attempt.
+        while (this.input.ready === false && this.current()) await this.wait();
+        if (!this.current()) return;
+      }
     }
+  }
+  resolve(references: readonly string[], publish: (image: DocumentImage) => void): Promise<void> {
+    if (this.closed) return Promise.resolve();
     this.tail = this.tail.then(async () => {
       for (const reference of references) {
+        while (this.input.ready === false && this.current()) await this.wait();
         if (!this.current()) return;
         if (this.seen.has(reference) || this.seen.size >= IMAGE_REFERENCES) continue;
         this.seen.add(reference);
@@ -100,18 +121,8 @@ export class DocumentImages {
             this.bytes += Number(descriptor.plaintextBytes);
             let bytes: Uint8Array | undefined;
             try {
-              // A read names the page's revision when it starts; one that moves before the read is
-              // admitted ('changed') is read again at the new revision, a bounded few times.
-              for (let attempt = 1; ; attempt++) {
-                try {
-                  bytes = await this.input.binding.open({ kind: 'document' }, descriptor);
-                  break;
-                } catch (error) {
-                  if (readFailure(error) !== 'changed' || attempt === CHANGED_READS) throw error;
-                  if (!this.current()) return;
-                }
-              }
-              if (!this.current()) return;
+              bytes = await this.read(this.input.binding, descriptor);
+              if (!bytes || !this.current()) return;
               result = { url: await rasterDataUrl(descriptor.mediaType, bytes) };
             } catch {
               result = { reason: 'unavailable' };
@@ -124,6 +135,7 @@ export class DocumentImages {
         if (this.current()) publish({ reference, ...result });
       }
     });
-    return this.tail;
+    // A request made while offline is queued for follow(), not a refusal (#7402).
+    return this.input.ready === false ? Promise.resolve() : this.tail;
   }
 }

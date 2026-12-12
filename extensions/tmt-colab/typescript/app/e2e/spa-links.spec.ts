@@ -892,6 +892,42 @@ test.describe('the door serving the TMT app', () => {
       ).toBe(true);
     });
 
+    test('picking Colab again while Work loads leaves one Back to Digest (#7465)', async ({
+      page,
+    }) => {
+      await door!.pair(page);
+      await page.goto(`${door!.origin}/digest/`);
+      const digest = page.locator('.tmt-ui-shell-main[data-route="digest"]');
+      await expect(digest).toBeVisible();
+      // Let the paired mount discover the space, then hold the Work loader's catalog read.
+      const catalog = `${door!.mount}api/pages`;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(catalog, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.route(catalog, (route) => route.continue(), { times: 1 });
+      try {
+        await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
+        await expect.poll(() => here(page)).toBe('/colab/');
+        await expect(page.locator('.colab-route [data-page-list]')).toBeVisible();
+        const menu = await openShellMenu(page);
+        // The module has installed its own handler, but Work has not finished mounting.
+        await expect(menu.locator('a[data-id="colab-settings"]')).toBeVisible();
+        await expect(workTabs(page)).toHaveCount(0);
+        await menu.locator('a[data-id="colab"]').click();
+      } finally {
+        release();
+      }
+      await expect(workTabs(page)).toBeVisible();
+      await page.goBack();
+      await expect(digest).toBeVisible();
+      await expect.poll(() => here(page)).toBe('/digest/');
+    });
+
     test('the rail remembers a page when browser history leaves its module', async ({ page }) => {
       const id = await door!.createPage('History page', '<h1>History content</h1>');
       await door!.pair(page);

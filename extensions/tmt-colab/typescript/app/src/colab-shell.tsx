@@ -293,7 +293,14 @@ export function ColabShell({
     teamsOpen,
   ]);
   const select = (id: string) => {
-    if (id === 'colab') return (void router.navigate({ to: WORK_HOME_PATH }), true);
+    if (id === 'colab') {
+      // The host already pushed Work before mounting Colab. A second pick while its loader
+      // runs must leave Back pointing at the previous module (#7465).
+      const home = { to: WORK_HOME_PATH } as const;
+      if (router.history.location.href !== router.buildLocation(home).publicHref)
+        void router.navigate(home);
+      return true;
+    }
     if (id === 'colab-settings') return (void router.navigate({ to: '/settings' }), true);
     if (id === 'templates') return (void router.navigate({ to: '/templates' }), true);
     if (id === TEAMS_ROW)
