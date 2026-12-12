@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { composeChat, openChat, openPage, run, sendChat } from './harness/ask.js';
+import { composeChat, createPage, openChat, openPage, run, sendChat } from './harness/ask.js';
 import { pageAction } from '../test/page-actions.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
@@ -289,5 +289,36 @@ test('Related keeps the page rhythm above a plain first block and a first topic 
         }
       await page.close();
     }
+  });
+});
+
+test('#7570 Back from a Related page restores the exact scroll position through the real door', async () => {
+  await withWorld(async (world) => {
+    const target = createPage(world, 'Reference notes', '<p id="target">Reference content</p>');
+    const origin = createPage(
+      world,
+      'Reading list',
+      `<a href="/p/${target.pageId}">Notes</a>${'<p>Reading list entry</p>'.repeat(100)}`,
+    );
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'related-owner');
+    const page = await openPage(door, browser, origin);
+    const entries = page.frameLocator('iframe').locator('p');
+    await expect(entries).toHaveCount(100);
+    const chip = page
+      .locator('.related-pages')
+      .getByRole('link', { name: 'Reference notes Page link' });
+    await expect(chip).toBeVisible();
+    const original = page.url();
+    await page.evaluate(() => window.scrollTo(0, 48));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
+    await expect(chip).toBeInViewport({ ratio: 1 });
+    await chip.click();
+    await expect(page.frameLocator('iframe').locator('#target')).toHaveText('Reference content');
+    await page.goBack();
+    await expect(page).toHaveURL(original);
+    await expect(entries).toHaveCount(100);
+    await expect(chip).toBeVisible();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
   });
 });
