@@ -758,6 +758,7 @@ renameSync(output+'.tmp',output);
           JSON.stringify([
             {
               args: ['__hook', provider],
+              codexReply: provider === 'codex' ? 'Notes saved' : undefined,
               input: {
                 hook_event_name: 'SessionStart',
                 session_id: sessions[provider],
@@ -851,38 +852,48 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       );
       // Down stops at the footer; Save is the primary action.
       fixture.tmux(['send-keys', '-t', board, 'Down', 'Down', 'Down', 'Down', 'Enter']);
-      // The old peer records the actual handoff request. Answer its receipt rather
-      // than making this switch scenario exercise the separate 30-second timeout.
+      // The live Codex peer submits the actual delivered prompt and its Stop.
       const handoff = path.join(fixture.root, 'switch-codex.report.input.json');
-      let reply: RegExpMatchArray | null = null;
-      await fixture.waitFor(
-        () => {
-          try {
-            const lines = JSON.parse(fs.readFileSync(handoff, 'utf8')) as string[];
-            reply = lines
-              .join('\n')
-              .match(
-                /^tmt reply (req_[0-9a-f-]+) --receipt (v2_[A-Za-z0-9_-]{22}) --message <text>$/m
-              );
-            return reply !== null;
-          } catch (error) {
-            if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
-              return false;
-            throw error;
-          }
-        },
-        15_000,
-        'receipt-bound handoff request'
+      const lines = JSON.parse(
+        await waitForFileContent(handoff, {
+          timeoutMs: 15_000,
+          description: 'Codex handoff prompt',
+        })
+      ) as string[];
+      const prompt = lines.join('\n');
+      expect(prompt).toContain('TMT is switching the agent behind this identity.');
+      expect(prompt).toContain(
+        'Write your current work, exact next steps and open request references into your identity notebook'
       );
-      expect(reply).not.toBeNull();
-      const [, requestId, receipt] = reply!;
-      const answered = expectJsonResult<{ status: string; requestId: string }>(
-        await fixture.runJsonCli(
-          ['reply', requestId!, '--receipt', receipt!, '--message', 'Notes saved'],
-          { outsideTmux: true }
-        )
-      );
-      expect(answered).toMatchObject({ status: 'submitted', requestId });
+      expect(prompt).toContain(`Identity UUID: ${identity.id}.`);
+      expect(prompt).toContain('your final message is recorded as the reply');
+      expect(prompt).not.toContain('--receipt');
+      const handoffDB = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
+      try {
+        const captured =
+          handoffDB.prepare(`SELECT p.request_id AS requestId, p.bound_session AS session,
+          p.bound_turn AS turn, p.answer_provider AS provider, p.answer_text AS answer, r.body
+          FROM request_passthrough p JOIN request_responses r USING(request_id)
+          JOIN request_attempts a USING(request_id)
+          WHERE a.recipient_identity_id=? AND p.prompt_text=? AND p.state='answered'`);
+        await fixture.waitFor(
+          () => !!captured.get(identity.id, prompt),
+          15000,
+          'stored Codex handoff reply'
+        );
+        expect(captured.all(identity.id, prompt)).toEqual([
+          {
+            requestId: expect.stringMatching(/^req_[0-9a-f-]+$/),
+            session: sessions.codex,
+            turn: 'handoff-turn',
+            provider: 'codex',
+            answer: 'Notes saved',
+            body: 'Notes saved',
+          },
+        ]);
+      } finally {
+        handoffDB.close();
+      }
       try {
         await fixture.waitFor(
           () => fixture.capture(100, board).includes('worker is running claude'),
@@ -960,6 +971,44 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture((screen) => !screen.includes('Edit member'), board);
       fixture.tmux(['send-keys', '-t', board, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('SWITCH_BOARD_EXIT=0'), board);
+      // The replacement Claude peer still receives a receipt and can submit it.
+      const followup = expectJsonResult<{ requestId: string }>(
+        await fixture.runJsonCli(
+          ['talk', 'worker', 'Confirm the handoff', '--urgent', '--detach'],
+          { outsideTmux: true }
+        )
+      );
+      const delivery = path.join(fixture.root, 'switch-claude.report.input.json');
+      let reply: RegExpMatchArray | null = null;
+      await fixture.waitFor(
+        () => {
+          try {
+            const lines = JSON.parse(fs.readFileSync(delivery, 'utf8')) as string[];
+            reply = lines
+              .join('\n')
+              .match(
+                /^tmt reply (req_[0-9a-f-]+) --receipt (v2_[A-Za-z0-9_-]{22}) --message <text>$/m
+              );
+            return reply !== null;
+          } catch (error) {
+            if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
+              return false;
+            throw error;
+          }
+        },
+        15_000,
+        'receipt-bound delivery request'
+      );
+      expect(reply).not.toBeNull();
+      const [, requestId, receipt] = reply!;
+      expect(requestId).toBe(followup.requestId);
+      const answered = expectJsonResult<{ status: string; requestId: string }>(
+        await fixture.runJsonCli(
+          ['reply', requestId!, '--receipt', receipt!, '--message', 'Notes saved'],
+          { outsideTmux: true }
+        )
+      );
+      expect(answered).toMatchObject({ status: 'submitted', requestId });
     });
   }, 120_000);
 

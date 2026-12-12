@@ -24,6 +24,7 @@ type step struct {
 	Measure      bool
 	WaitForFlush *flushWait
 	Checkpoint   string
+	CodexReply   string
 }
 
 type flushWait struct {
@@ -148,11 +149,39 @@ func runScenario(executable, scenario, report string, listen bool) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(lines)
-	if err != nil {
+	if err := writeJSONWithRename(extension(report, ".input.json"), extension(report, ".input.pending"), lines); err != nil {
 		return err
 	}
-	return os.WriteFile(extension(report, ".input.json"), data, 0o666)
+	if len(steps) == 0 || steps[0].CodexReply == "" {
+		return nil
+	}
+	var start struct {
+		Session string `json:"session_id"`
+	}
+	if err := json.Unmarshal(steps[0].Input, &start); err != nil || start.Session == "" {
+		return errors.New("Codex delivery requires a SessionStart")
+	}
+	// Run both callbacks under the same foreground process that announced the session.
+	for _, event := range []map[string]string{
+		{"hook_event_name": "UserPromptSubmit", "prompt": strings.Join(lines, "\n")},
+		{"hook_event_name": "Stop", "last_assistant_message": steps[0].CodexReply},
+	} {
+		event["session_id"], event["turn_id"] = start.Session, "handoff-turn"
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		result, err := runStep(executable, step{Args: []string{"__hook", "codex"}, Input: payload})
+		if err != nil {
+			return err
+		}
+		if result["code"] != 0 || result["stderr"] != "" {
+			return fmt.Errorf("Codex %s failed: %v", event["hook_event_name"], result)
+		}
+	}
+	// Remain available until the switch stops the verified old provider.
+	_, err = io.Copy(io.Discard, os.Stdin)
+	return err
 }
 
 func runStep(executable string, step step) (map[string]any, error) {
@@ -240,7 +269,8 @@ func receiveDelivery(input io.Reader) ([]string, error) {
 		if len(line) != 0 {
 			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 			lines = append(lines, line)
-			if strings.HasPrefix(line, "Submit your response with the command above.") ||
+			if strings.HasPrefix(line, "<tmt-request ") && strings.HasSuffix(line, "</tmt-request>") ||
+				strings.HasPrefix(line, "Submit your response with the command above.") ||
 				strings.HasPrefix(line, "Submit each response with the reply command in its own item above.") {
 				return lines, nil
 			}

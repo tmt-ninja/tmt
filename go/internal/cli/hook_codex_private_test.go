@@ -334,7 +334,8 @@ IFS= read -r keep
 		initial.ID); err != nil {
 		t.Fatal(err)
 	}
-	seedPrivateDigestItem(t, ctx, store, db, initial.IdentityID)
+	// A continuation has no new prompt to bind a reply. Exercise it with a notice.
+	seedPrivateDigestItemKind(t, ctx, store, db, initial.IdentityID, core.RequestKindAnnouncement)
 	send("digest-offer")
 	raw := readStage("digest-offer")
 	var notice struct{ Decision, Reason string }
@@ -416,7 +417,8 @@ func assertPrivateCodexDigest(t *testing.T, ctx context.Context, store *storage.
 	if output := run("digest-prompt"); output != "" {
 		t.Fatalf("Codex prompt output = %q", output)
 	}
-	seedPrivateDigestItem(t, ctx, store, db, worker)
+	// A continuation has no new prompt to bind a reply. Exercise it with a notice.
+	seedPrivateDigestItemKind(t, ctx, store, db, worker, core.RequestKindAnnouncement)
 	raw := run("digest-offer")
 	var output struct{ Decision, Reason string }
 	if err := json.Unmarshal([]byte(raw), &output); err != nil || output.Decision != "block" ||

@@ -166,6 +166,18 @@ func TestLegacyCaptureDriversIgnorePiSelection(t *testing.T) {
 			store, input := capturePreparationFixture(t)
 			input.Driver = driver
 			editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness=?1,remembered_harness=?1", driver)
+			if driver == core.DriverCodex {
+				// The Codex batch proves its own selection independently of the Pi field.
+				if err := store.transact(t.Context(), false, func(r records) error {
+					_, err := beginPromptBatch(r, promptBoundary{
+						binding: input.Expected, driver: driver, runtime: input.Runtime,
+						session: input.ProviderSession, turn: input.Turn, now: input.ObservedAtMs - 1,
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, fingerprint := range []string{"", "not a Pi selection"} {
 				input.CaptureSelectionFingerprint = fingerprint
 				event, err := store.PrepareHookCapture(t.Context(), input)

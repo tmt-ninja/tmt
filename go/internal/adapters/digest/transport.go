@@ -33,7 +33,7 @@ func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context
 	}
 }
 
-// TmuxIdleLaunchGuard uses native's ordinary channel route for idle Claude
+// TmuxIdleLaunchGuard uses the enrolled Claude or Codex channel for idle
 // checklists, while keeping the claim tied to the exact admitted binding.
 func TmuxIdleLaunchGuard(root home.Root, client tmux.Client,
 	readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
@@ -45,7 +45,7 @@ func TmuxIdleLaunchGuard(root home.Root, client tmux.Client,
 		return client.ProbeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
 	}
 	guard.send = func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
-		if launch.Driver != core.DriverClaude {
+		if launch.Driver != core.DriverClaude && launch.Driver != core.DriverCodex {
 			return paste(ctx, launch, text, recheck)
 		}
 		binding := launch.Expected
@@ -53,7 +53,7 @@ func TmuxIdleLaunchGuard(root home.Root, client tmux.Client,
 		if err != nil {
 			return ports.DeliveryNotStarted, false, err
 		}
-		if enrolled != core.DriverClaude {
+		if enrolled != launch.Driver {
 			return paste(ctx, launch, text, recheck)
 		}
 		target, err := readTarget(ctx, binding.IdentityID)
@@ -61,7 +61,7 @@ func TmuxIdleLaunchGuard(root home.Root, client tmux.Client,
 			!reflect.DeepEqual(target.PriorBinding, &binding) {
 			return ports.DeliveryNotStarted, false, err
 		}
-		result := sendIdleAdvisory(ctx, root, client.Process, probe, target.Identity, binding, core.DriverClaude, "", text)
+		result := sendIdleAdvisory(ctx, root, client.Process, probe, target.Identity, binding, enrolled, "", text)
 		outcome, started, fallback := idleAdvisoryOutcome(result)
 		if !fallback {
 			return outcome, started, nil

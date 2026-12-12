@@ -942,6 +942,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
           let prior: Session | undefined;
           let definitions: unknown;
           let remembered: string | undefined;
+          const trace = channel ? installTmuxTrace(f) : undefined;
           for (const resume of [false, true]) {
             const s = start(
               f,
@@ -986,6 +987,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
               hookEvent: 'SessionStart',
               source: resume ? 'resume' : 'startup',
             });
+            trace?.clear();
             const session = events(s, 'digest-step-done')[0].session as string;
             if (resume) expect(session).toBe(remembered);
             else remembered = session;
@@ -1001,7 +1003,11 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                   input: JSON.stringify({ version: 1, operation, input }),
                   encoding: 'utf8',
                   timeout: 5000,
-                  env: { PATH: process.env.PATH, HOME: f.root, TMT_HOME: f.globalDir },
+                  env: {
+                    PATH: f.wrapperDir + ':' + process.env.PATH,
+                    HOME: f.root,
+                    TMT_HOME: f.globalDir,
+                  },
                 })
               );
             const policy = {
@@ -1098,8 +1104,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
             expect(continuations, diagnostics()).toEqual([]);
             expect(notices()).toHaveLength(legacy && !resume ? 1 : 0);
             if (legacy && !resume)
-              expect(notices()[0]).toMatchObject({
-                decision: 'block',
+              expect(notices()[0]).toEqual({
                 systemMessage:
                   'tmt: This session was started by an older tmt. Restart it to use the current hooks.',
               });
@@ -1122,6 +1127,11 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                 ).toMatchObject({ state: 'delivered' });
               }
               const text = captured(id)!.prompt_text;
+              if (channel) {
+                expect(events(s, 'queue').filter((event) => event.content === text)).toHaveLength(
+                  1
+                );
+              }
               expect(text.match(/TMT Digest checklist/g)).toHaveLength(1);
               expect(text).toContain(
                 index === 0 ? 'First ordered decision' : 'Second ordered review'
@@ -1134,6 +1144,11 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
               const turn = 'held-' + index;
               await step(turn, { hookEvent: 'UserPromptSubmit', turn, prompt: text });
               await step(turn + '-stop', { turn });
+            }
+            if (trace) {
+              expect(trace.commands()).toContain('list-panes');
+              expect(writes(trace, s.pane)).toEqual([]);
+              expect(events(s, 'paste')).toEqual([]);
             }
             expect(batch().slice(before), diagnostics()).toEqual([
               { state: 'delivered' },
@@ -1196,7 +1211,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
                 .get(identity.id)
             ) as { driver_state: string };
             if (!setup) expect(JSON.parse(saved.driver_state).consumption).toBeUndefined();
-            await step('empty');
+            await step('empty', { turn: 'held-1' });
             expect(notices()).toHaveLength(legacy && !resume ? 1 : 0);
             expect(events(s, 'digest-continuation')).toHaveLength(continuations.length);
             expect(
