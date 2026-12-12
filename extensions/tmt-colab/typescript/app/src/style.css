@@ -391,7 +391,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   justify-content: center;
 }
 @media (max-width: 760px) {
-  .tmt-side-rail-end > .page-header-actions {
+  .tmt-side-rail-end > .page-header-actions,
+  .tmt-side-rail-end > .page-header-actions > .tmt-ui-menu {
     flex: 1;
   }
 }
