@@ -72,6 +72,8 @@ pub(in crate::board) struct Row<'a> {
     /// An effective open hint in the name cell; it yields to the existing name.
     pub open_hint: Option<Line<'static>>,
     pub work_hint: Option<Line<'static>>,
+    /// How many squads the agent is in; more than one marks the name `×N` (#7534).
+    pub squads: usize,
     pub query: &'a str,
 }
 #[derive(Default)]
@@ -292,7 +294,10 @@ pub(in crate::board) fn paint(
                 let name_width = usize::from(cell.width).saturating_sub(
                     1 + branch.width() + usize::from(row.source.lead) + 4 * usize::from(show_label),
                 );
-                let name = crate::board::notes::single_line(&row.source.title);
+                let mut name = crate::board::notes::single_line(&row.source.title);
+                if member && row.squads > 1 {
+                    name = format!("{name} ×{}", row.squads);
+                }
                 open_hint = row.open_hint.as_ref().filter(|hint| {
                     let available = name_width.saturating_sub(hint.width() + 1);
                     let first = name
@@ -507,6 +512,7 @@ mod tests {
                     in_conversation: false,
                     open_hint: None,
                     work_hint: None,
+                    squads: 0,
                     query: "",
                 };
                 let mut buffer = Buffer::empty(Rect::new(0, 0, 30, 1));
@@ -607,6 +613,7 @@ mod tests {
                 in_conversation: false,
                 open_hint: None,
                 work_hint: None,
+                squads: 0,
                 query: "",
             },
             look,
@@ -645,6 +652,7 @@ mod tests {
             in_conversation: false,
             open_hint: None,
             work_hint: None,
+            squads: 0,
             query: "",
         };
         for width in 1..=40 {
@@ -742,6 +750,7 @@ mod tests {
                 in_conversation: false,
                 open_hint: None,
                 work_hint: None,
+                squads: 0,
                 query: "",
             },
             look,
@@ -814,6 +823,7 @@ mod tests {
                         in_conversation,
                         open_hint: None,
                         work_hint: None,
+                        squads: 0,
                         query: "",
                     },
                     look,
