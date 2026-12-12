@@ -1216,3 +1216,185 @@ func TestClassifiedReadCannotBeAdoptedIntoTheJournal(t *testing.T) {
 		t.Fatalf("adopt = %v", err)
 	}
 }
+
+const dayMs = 86_400_000
+
+func (d *ownerDoor) fillStream(entries, now int64) {
+	d.oracle("INSERT INTO streams(client_id,incarnation,key,tip,last_ms) VALUES (?1,?2,zeroblob(32),?3,?4)", d.grant.ClientID, remoteprotocol.NewID(), entries, now)
+	d.oracle(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?2) INSERT INTO entries(client_id,position,envelope,at_ms)
+		SELECT ?1,x,CAST('{}' AS BLOB),?3 FROM n`, d.grant.ClientID, entries, now)
+}
+
+// fillOperations adds rows first..first+count-1; the older the row, the
+// smaller its updated_ms.
+func (d *ownerDoor) fillOperations(first, count int64, operation, phase string, baseMs int64) {
+	d.oracle(`WITH RECURSIVE n(x) AS (VALUES(?2) UNION ALL SELECT x+1 FROM n WHERE x<?3) INSERT INTO operations(id,client_id,operation,digest,phase,receipt,updated_ms,references_json,member_id)
+		SELECT printf('00000000-0000-4000-8000-%012x',x),?1,?4,zeroblob(32),?5,'{}',?6+x,'[]',(SELECT member_id FROM member_machines WHERE client_id=?1) FROM n`,
+		d.grant.ClientID, first, first+count-1, operation, phase, baseMs)
+}
+
+// Native a_full_stream_drops_its_oldest_entries_and_never_refuses_a_send.
+func TestAFullStreamDropsItsOldestEntriesAndNeverRefusesASend(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	now := time.Now().UnixMilli()
+	door.fillStream(1000, now)
+	session := door.open()
+	if sent := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "stream over its limit")); sent["state"] != "accepted" || core.sends() != 1 {
+		t.Fatalf("sent = %v", sent)
+	}
+	// The adoption and its settlement each dropped one entry, oldest first.
+	if door.count("SELECT COUNT(*) FROM entries") != 1000 || door.count("SELECT MIN(position) FROM entries") != 3 ||
+		door.count("SELECT MAX(position) FROM entries") != 1002 || door.count("SELECT floor FROM streams") != 2 {
+		t.Fatal("entries were not dropped oldest first")
+	}
+	// A subscriber starting from the beginning still reads the retained entries.
+	err := door.sessions.WithStoreOnly(func(store *remotestore.Store) error {
+		page, err := store.JournalPage(t.Context(), door.grant, nil, 50, uint64(now))
+		if err == nil && len(page.Entries) != 50 {
+			t.Errorf("page has %d entries", len(page.Entries))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Native read_leftovers_and_expired_finished_records_make_room_and_live_work_does_not.
+func TestReadLeftoversAndExpiredFinishedRecordsMakeRoomAndLiveWorkDoesNot(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	now := time.Now().UnixMilli()
+	door.fillOperations(1, 400, "agents.list", "observed", now)
+	door.fillOperations(401, 300, "dispatch.create", "accepted", now-31*dayMs)
+	door.fillOperations(701, 300, "dispatch.create", "held", now)
+	if door.count("SELECT COUNT(*) FROM operations") != 1000 {
+		t.Fatal("fill")
+	}
+	session := door.open()
+	if sent := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "device that was locked out")); sent["state"] != "accepted" || core.sends() != 1 {
+		t.Fatalf("sent = %v", sent)
+	}
+	// Only the 300 live records and the new, finished one remain.
+	if door.count("SELECT COUNT(*) FROM operations WHERE operation<>'dispatch.create'") != 0 ||
+		door.count("SELECT COUNT(*) FROM operations WHERE phase='held'") != 300 || door.count("SELECT COUNT(*) FROM operations") != 301 {
+		t.Fatal("room was not made from leftovers and expired records only")
+	}
+}
+
+// Native over_the_limit_the_oldest_finished_record_goes_first_and_live_work_stays.
+func TestOverTheLimitTheOldestFinishedRecordGoesFirstAndLiveWorkStays(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	base := time.Now().UnixMilli() - dayMs
+	door.fillOperations(1, 10, "dispatch.create", "accepted", base)
+	door.fillOperations(11, 990, "dispatch.create", "held", base)
+	session := door.open()
+	if sent := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "one over the limit")); sent["state"] != "accepted" {
+		t.Fatalf("sent = %v", sent)
+	}
+	if door.count("SELECT COUNT(*) FROM operations") != 1000 || door.count("SELECT COUNT(*) FROM operations WHERE phase='held'") != 990 ||
+		door.count("SELECT COUNT(*) FROM operations WHERE id='00000000-0000-4000-8000-000000000001'") != 0 ||
+		door.count("SELECT COUNT(*) FROM operations WHERE id='00000000-0000-4000-8000-000000000002'") != 1 {
+		t.Fatal("the oldest finished record did not go first")
+	}
+}
+
+// Native only_live_work_refuses_a_send_and_changes_nothing.
+func TestOnlyLiveWorkRefusesASendAndChangesNothing(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	now := time.Now().UnixMilli()
+	door.fillStream(1000, now)
+	door.fillOperations(1, 1000, "dispatch.create", "held", now)
+	session := door.open()
+	before := door.journalTables()
+	if sent := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "everything is live")); path(sent, "error", "code") != "REMOTE_STATE_UNAVAILABLE" || core.sends() != 0 {
+		t.Fatalf("sent = %v", sent)
+	}
+	// The refusal is audited; entries, streams and records are rolled back.
+	if after := door.journalTables(); fmt.Sprint(after[:3]) != fmt.Sprint(before[:3]) {
+		t.Fatal("the refusal did not roll back")
+	}
+}
+
+// Native a_send_under_a_dropped_id_asks_core_first_and_never_resends.
+func TestASendUnderADroppedIDAsksCoreFirstAndNeverResends(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	session := door.open()
+	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+	accepted := door.append(operations, door.sendWire(session, 1, id, recipient, "delivered once"))
+	if accepted["state"] != "accepted" || core.sends() != 1 {
+		t.Fatalf("accepted = %v", accepted)
+	}
+	// The finished record is dropped, as eviction does; the same intent comes again.
+	door.oracle("DELETE FROM operations WHERE id=?1", id)
+	if again := door.append(operations, door.sendWire(session, 2, id, recipient, "delivered once")); !equalJSON(t, again, accepted) ||
+		core.sends() != 1 || core.asked("dispatch.show") < 1 {
+		t.Fatalf("again = %v, sends %d; Core's receipt answers and nothing is sent", again, core.sends())
+	}
+}
+
+func (d *ownerDoor) terminalSends(operations *Operations, session string, sequence int, operation string, input any) map[string]any {
+	d.t.Helper()
+	return d.append(operations, d.wire(session, sequence, operation, mustJSON(object_("version", 1, "operation", operation, "input", input))))
+}
+
+// Native only_the_owner_browser_lists_and_answers_terminal_sends_and_its_name_is_where.
+func TestOnlyTheOwnerBrowserListsAndAnswersTerminalSendsAndItsNameIsWhere(t *testing.T) {
+	send := "req_" + remoteprotocol.NewID()
+	offered := func(capabilities map[string]any) (list, answer bool) {
+		operations := capabilities["operations"].([]any)
+		return slices.Contains(operations, any("terminalSends.list")), slices.Contains(operations, any("terminalSends.answer"))
+	}
+	// A cli or addon device is never the person, even with every scope.
+	for _, kind := range []string{"cli", "addon"} {
+		core := newCoreFixture(t)
+		door, session, _, operations := sender(t, kind, core)
+		before := len(core.calls())
+		if list, answer := offered(door.append(operations, door.wire(session, 2, "capabilities", []byte("{}")))); list || answer {
+			t.Fatalf("%s: offered", kind)
+		}
+		listed := door.terminalSends(operations, session, 3, "terminalSends.list", object_())
+		answered := door.terminalSends(operations, session, 4, "terminalSends.answer", object_("sendId", send, "allow", true))
+		if path(listed, "error", "code") != "REMOTE_SCOPE_DENIED" || path(answered, "error", "code") != "REMOTE_SCOPE_DENIED" || len(core.calls()) != before {
+			t.Fatalf("%s: %v / %v", kind, listed, answered)
+		}
+	}
+	// Without talk neither is admitted, even on the owner's browser.
+	core := newCoreFixture(t)
+	restricted := newOwnerDoor(t, doorOptions{scopes: []string{"results.read"}, kind: "browser"})
+	sid := restricted.open()
+	if denied := restricted.terminalSends(core.operations(), sid, 1, "terminalSends.list", object_()); path(denied, "error", "code") != "REMOTE_SCOPE_DENIED" || len(core.calls()) != 0 {
+		t.Fatalf("no talk: %v", denied)
+	}
+	// The owner's browser lists, and answers with its own name as where.
+	core = newCoreFixture(t)
+	door, session, _, operations := sender(t, "browser", core)
+	if list, answer := offered(door.append(operations, door.wire(session, 2, "capabilities", []byte("{}")))); !list || !answer {
+		t.Fatal("not offered to the owner's browser")
+	}
+	if listed := door.terminalSends(operations, session, 3, "terminalSends.list", object_()); !equalJSON(t, listed, object_("sends", []any{})) {
+		t.Fatalf("listed = %v", listed)
+	}
+	before := len(core.calls())
+	if claimed := door.terminalSends(operations, session, 4, "terminalSends.answer", object_("sendId", send, "allow", true, "via", "someone else")); !has(claimed, "error") ||
+		len(core.calls()) != before {
+		t.Fatalf("a client's via = %v; a refused input asks Core nothing", claimed)
+	}
+	if answered := door.terminalSends(operations, session, 5, "terminalSends.answer", object_("sendId", send, "allow", false)); answered["state"] != "denied" {
+		t.Fatalf("answered = %v", answered)
+	}
+	calls := core.calls()
+	call := calls[slices.IndexFunc(calls, func(call map[string]any) bool { return call["operation"] == "terminalSends.answer" })]
+	if !equalJSON(t, call["input"], object_("sendId", send, "allow", false, "via", door.grant.Name)) {
+		t.Fatalf("Core is told this device's name, never the client's: %v", call)
+	}
+	if audited := door.count(`SELECT count(*) FROM audit WHERE operation='terminalSends.answer' AND client_id=?1 AND decision='dispatching' AND resources_json=?2`,
+		door.grant.ClientID, `["`+send[4:]+`"]`); audited != 1 {
+		t.Fatalf("audited = %d", audited)
+	}
+}
