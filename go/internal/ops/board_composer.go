@@ -212,6 +212,7 @@ func composerViewport(area tui.Rect, text *tui.Editor) (tui.Rect, tui.Rect, stri
 
 // paintComposer is final_input for the unfocused composer.
 func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
+	a.composer.pasteHits = nil
 	projection := a.composerProjection()
 	if projection == nil || a.inputBand == nil {
 		return
@@ -248,6 +249,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		}
 		layout.Paint(buffer, editor, skip, selected, base, base.WithModifier(tui.ModifierReversed))
 		a.inputViewport = &editor
+		a.paintPasteChips(buffer, projection, editor, skip)
 	} else {
 		a.inputViewport = &editor
 	}
