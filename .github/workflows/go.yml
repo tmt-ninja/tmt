@@ -2608,8 +2608,6 @@ jobs:
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: 1.97.0
     defaults:
       run:
         working-directory: .
@@ -2623,9 +2621,6 @@ jobs:
           cache: false
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-      # The release-version action still uses the reviewed Cargo TOML and lock tool.
-      - name: Install pinned Rust for release version verification
-        run: sh scripts/retry-command.sh 3 30 rustup toolchain install 1.97.0 --profile minimal
       - &inject-version
         # Native's own preparation never packages the committed -dev version:
         # with an empty tag this injects the synthetic proof version (for
