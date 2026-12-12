@@ -1,0 +1,199 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+)
+
+// Ports of staleness/tests.rs reminder and preflight tests, and reminder.rs.
+
+func (f *staleFixture) claim(members []*Member, notes any, now uint64) *StaleReminder {
+	_, reminder := f.observer().RecordForReminder(members, nil, &ProviderCache{document: Obj()}, notes, nil, now, staleLead)
+	return reminder
+}
+
+func (f *staleFixture) writeConfig(t *testing.T, text string) {
+	if err := os.WriteFile(f.config, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReminderRequiresEligibleAgeAndCommitsEachGenerationBeforeReturning(t *testing.T) {
+	f := newStaleFixture(t)
+	rows := staleMembers()
+	if f.claim(rows, nil, 1000) != nil || f.claim(rows, nil, 61_000) != nil {
+		t.Fatal("age alone qualified a row")
+	}
+	rows[1].Fields["pr_link"] = "https://example.com/1"
+	if got := f.claim(rows, nil, 62_000); !reflect.DeepEqual(got, &StaleReminder{Members: []string{staleMember}}) {
+		t.Fatal(got)
+	}
+	observer := f.observer()
+	claimed := Path(observer.document, "members", staleMember, "claimed")
+	observer.Close()
+	if claimed != true {
+		t.Fatal("not committed")
+	}
+	if f.claim(rows, nil, 63_000) != nil {
+		t.Fatal("claimed twice")
+	}
+	rows[1].Fields["pr_link"] = "https://example.com/2"
+	f.record(rows, nil, nil, 64_000)
+	if f.claim(rows, nil, 65_000) != nil {
+		t.Fatal("an ordinary observation dropped the claim")
+	}
+	rows[1].Fields["task"] = "new task"
+	if f.claim(rows, nil, 66_000) != nil {
+		t.Fatal("a new generation was already stale")
+	}
+	rows[1].Fields["pr_link"] = "https://example.com/3"
+	if got := f.claim(rows, nil, 126_000); !reflect.DeepEqual(got, &StaleReminder{Members: []string{staleMember}}) {
+		t.Fatal(got)
+	}
+}
+
+func TestNoteClaimsAreIndependentAndRequireReadableCurrentLeadContent(t *testing.T) {
+	f := newStaleFixture(t)
+	rows := staleMembers()
+	notesOnly := &StaleReminder{Notes: true}
+	if f.claim(rows, staleNotes("one"), 1000) != nil || f.claim(rows, nil, 61_000) != nil {
+		t.Fatal("claimed early")
+	}
+	if got := f.claim(rows, staleNotes("one"), 62_000); !reflect.DeepEqual(got, notesOnly) {
+		t.Fatal(got)
+	}
+	f.record(rows, staleNotes("one"), nil, 63_000)
+	if f.claim(rows, staleNotes("one"), 64_000) != nil || f.claim(rows, staleNotes("two"), 65_000) != nil {
+		t.Fatal("claimed again")
+	}
+	if got := f.claim(rows, staleNotes("two"), 125_000); !reflect.DeepEqual(got, notesOnly) {
+		t.Fatal(got)
+	}
+}
+
+func TestNonleadDisabledAndContendedClaimsDoNotPublishOrConsumeAGeneration(t *testing.T) {
+	f := newStaleFixture(t)
+	rows := staleMembers()
+	content := staleNotes("one")
+	f.record(rows, content, nil, 1000)
+	observer := f.observer()
+	path := observer.path
+	before, _ := os.ReadFile(path)
+	if _, got := observer.RecordForReminder(rows, nil, &ProviderCache{document: Obj()}, content, nil, 61_000, staleMember); got != nil {
+		t.Fatal(got)
+	}
+	unchanged := func() {
+		t.Helper()
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Fatal("published")
+		}
+	}
+	unchanged()
+	f.settings.Enabled = false
+	if f.claim(rows, content, 61_000) != nil {
+		t.Fatal("disabled claimed")
+	}
+	unchanged()
+	f.settings.Enabled = true
+	owner := f.observer()
+	if f.claim(rows, content, 61_000) != nil {
+		t.Fatal("contender claimed")
+	}
+	unchanged()
+	if _, got := owner.RecordForReminder(rows, nil, &ProviderCache{document: Obj()}, content, nil, 61_000, staleLead); !reflect.DeepEqual(got, &StaleReminder{Notes: true}) {
+		t.Fatal(got)
+	}
+}
+
+func TestPreflightIsReadOnlyForColdOffFreshClaimedAndForeignObservations(t *testing.T) {
+	f := newStaleFixture(t)
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = true\nstale_after = \"1m\"\n")
+	directory := filepath.Join(f.root, "cache")
+	due := func(lead string, now uint64) []reminderCandidate {
+		return reminderCandidates(directory, lead, now, time.Now().Add(time.Second), reminderTrace{})
+	}
+	if len(due(staleLead, 61_000)) != 0 {
+		t.Fatal("cold")
+	}
+	if _, err := os.Stat(directory); err == nil {
+		t.Fatal("cold preflight created the cache")
+	}
+	rows, content := staleMembers(), staleNotes("one")
+	f.record(rows, content, nil, 1000)
+	owner := f.observer()
+	before, _ := os.ReadFile(owner.path)
+	if len(due(staleLead, 60_999)) != 0 || len(due(staleMember, 61_000)) != 0 {
+		t.Fatal("fresh or foreign")
+	}
+	candidates := due(staleLead, 61_000)
+	if len(candidates) != 1 || candidates[0].config != f.config || candidates[0].squad.RoomID != f.squad.RoomID {
+		t.Fatal(candidates)
+	}
+	if after, _ := os.ReadFile(owner.path); string(after) != string(before) {
+		t.Fatal("preflight wrote")
+	}
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = false\n")
+	if len(due(staleLead, 61_000)) != 0 {
+		t.Fatal("current config did not override the cache")
+	}
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = true\nstale_after = \"1m\"\n")
+	owner.Close()
+	if f.claim(rows, content, 61_000) == nil {
+		t.Fatal("no claim")
+	}
+	if len(due(staleLead, 62_000)) != 0 {
+		t.Fatal("claimed content left the cheap path")
+	}
+}
+
+func TestPreflightRequiresActivityForRowsAndRejectsInvalidScopeTimeAndBudget(t *testing.T) {
+	f := newStaleFixture(t)
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = true\nstale_after = \"1m\"\n")
+	directory := filepath.Join(f.root, "cache")
+	due := func(now uint64) []reminderCandidate {
+		return reminderCandidates(directory, staleLead, now, time.Now().Add(time.Second), reminderTrace{})
+	}
+	rows := staleMembers()
+	f.record(rows, nil, nil, 1000)
+	if len(due(61_000)) != 0 {
+		t.Fatal("a stale row alone is ineligible")
+	}
+	rows[1].Fields["pr_link"] = "https://example.com/1"
+	f.record(rows, nil, nil, 61_000)
+	if len(due(62_000)) != 1 || len(due(60_000)) != 0 {
+		t.Fatal("activity or rollback")
+	}
+	if len(reminderCandidates(directory, staleLead, 62_000, time.Now(), reminderTrace{})) != 0 {
+		t.Fatal("past the budget")
+	}
+	owner := f.observer()
+	document := owner.document.Clone()
+	path := owner.path
+	owner.Close()
+	Path(document, "source").(*Object).Set("roomId", "44444444-4444-4444-8444-444444444444")
+	os.WriteFile(path, []byte(Encode(document)), 0o600)
+	if len(due(62_000)) != 0 {
+		t.Fatal("cache filename must match its scope")
+	}
+	os.WriteFile(path, []byte("broken"), 0o600)
+	if len(due(62_000)) != 0 {
+		t.Fatal("broken cache")
+	}
+}
+
+func TestReminderLineRepresentsEveryClaimAndSanitizesNames(t *testing.T) {
+	claim := &StaleReminder{Members: []string{strings.Repeat("悪\n\x1b[0m‮", 80), strings.Repeat("β", 80), "third"}, Notes: true}
+	line := reminderLine(strings.Repeat("s", 24), claim, nil)
+	if len([]rune(line)) > 240 || strings.IndexFunc(line, unicode.IsControl) >= 0 || strings.ContainsRune(line, '‮') ||
+		!strings.Contains(line, "stale lead notes") || !strings.Contains(line, "3 stale member rows") || !strings.Contains(line, "+1 others") {
+		t.Fatal(line)
+	}
+	if got := reminderLine("s", &StaleReminder{Members: []string{"\n‮"}}, nil); !strings.Contains(got, "unnamed member") {
+		t.Fatal(got)
+	}
+}
