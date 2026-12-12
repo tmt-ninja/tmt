@@ -1,4 +1,4 @@
-package colabdecoder
+package colabschema
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ func TestStructuredMetadataMatchesNativeAndBrowserVectors(t *testing.T) {
 		{"work-v2.json", validWorkMetadata},
 	} {
 		t.Run(schema.file, func(t *testing.T) {
-			path := filepath.Join("../../../../extensions/tmt-colab/contracts/vectors", schema.file)
+			path := filepath.Join("../../../extensions/tmt-colab/contracts/vectors", schema.file)
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)

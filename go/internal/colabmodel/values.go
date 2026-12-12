@@ -100,3 +100,15 @@ func decodeBinary(value string, max int) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+// Decimal reads a canonical decimal string; zero only when allowZero.
+func Decimal(value string, allowZero bool) (uint64, bool) {
+	n, err := parseDecimal(value, allowZero)
+	return n, err == nil
+}
+
+// Binary decodes canonical unpadded URL-safe base64 of at most max bytes.
+func Binary(value string, max int) ([]byte, bool) {
+	raw, err := decodeBinary(value, max)
+	return raw, err == nil && len(raw) <= max
+}

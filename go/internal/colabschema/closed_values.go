@@ -1,4 +1,4 @@
-package colabdecoder
+package colabschema
 
 import (
 	"encoding/json"
@@ -157,4 +157,10 @@ func projectionWithinBytes(value any, maximum int) bool {
 	}
 	encoded, err := jsonv2.Marshal(normalized)
 	return err == nil && len(encoded) <= maximum
+}
+
+// marshalProjection encodes a projection value for a typed model parser.
+func marshalProjection(value any) ([]byte, bool) {
+	encoded, err := jsonv2.Marshal(value)
+	return encoded, err == nil
 }

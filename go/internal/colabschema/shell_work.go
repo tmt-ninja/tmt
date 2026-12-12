@@ -1,4 +1,4 @@
-package colabdecoder
+package colabschema
 
 func validShellMetadata(value any) bool {
 	shell, ok := closedObject(value, []string{"version", "items", "order"}, []string{"summary"})

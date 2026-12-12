@@ -63,3 +63,15 @@ func encodeIDList(ids []string, core bool) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// Fields splits exactly count length-prefixed fields filling input.
+func Fields(input []byte, count, max int) ([][]byte, bool) {
+	fields, err := splitFields(input, count, max)
+	return fields, err == nil
+}
+
+// IDList frames an ascending list of generated (or, when core, Core) IDs.
+func IDList(ids []string, core bool) ([]byte, bool) {
+	list, err := encodeIDList(ids, core)
+	return list, err == nil
+}

@@ -1,4 +1,4 @@
-package colabdecoder
+package colabschema
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestTemplateMarksMatchNativeAndBrowserVectors(t *testing.T) {
-	data, err := os.ReadFile("../../../../extensions/tmt-colab/contracts/vectors/template-marks-v1.json")
+	data, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/template-marks-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

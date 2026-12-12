@@ -1,4 +1,4 @@
-package colabdecoder
+package colabschema
 
 import (
 	"strings"
