@@ -212,7 +212,7 @@ func timelineSetup(t *testing.T, look Look, document *Object) *boardApp {
 	}
 	app.references.agents[timelineOther] = inventoryAgent{name: "core-1", canonical: "core-1"}
 	app.focus = 1
-	drawScene(app)
+	drawTimeline(app)
 	owner := app.conversationFinals()
 	if owner == nil {
 		t.Fatal("the painted conversation has an owner")
@@ -273,6 +273,46 @@ func timelineCase(t *testing.T, scene string, look Look) *boardApp {
 		for _, session := range app.conversation.sessions {
 			session.sent, session.stale = nil, true
 		}
+	}
+	return app
+}
+
+// drawTimeline is conversation/timeline/tests.rs draw: 50 rows.
+func drawTimeline(app *boardApp) { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 50))) }
+
+// jumpDocument is turns question/answer turns of the Jump to latest scenes.
+func jumpDocument(turns int) *Object {
+	var entries, responses []any
+	for index := range turns {
+		request, answer := fmt.Sprintf("ask-%d", index), fmt.Sprintf("rsp-%d", index)
+		entries = append(entries, incidentInput(request, timelineViewer, "Ben", fmt.Sprintf("Question %d about the release", index)),
+			timelineFinalEntry(fmt.Sprintf("stop-%d", index), answer, timelineViewer, request, uint64(index)+1))
+		responses = append(responses, timelineResponse(answer, fmt.Sprintf("Answer %d: the checks passed.\nNothing else changed.", index), oracleNow-60_000+uint64(index)*1_000))
+	}
+	return Obj("identityId", sceneMember, "entries", entries, "responses", responses,
+		"coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+}
+
+// applyTimeline is a newer read of the committed timeline.
+func applyTimeline(t *testing.T, app *boardApp, document *Object) {
+	for _, session := range app.conversation.sessions {
+		session.paneFresh = false
+	}
+	read := app.paneOutputPlan()
+	timeline := parseTimeline(sceneMember, document)
+	if read == nil || timeline == nil {
+		t.Fatal("the newer timeline page is admitted")
+	}
+	app.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: timelineObservation(timeline)})
+}
+
+// jumpCase is conversation/timeline/tests.rs jump_capture.
+func jumpCase(t *testing.T, scene string, look Look) *boardApp {
+	app := timelineSetup(t, look, jumpDocument(8))
+	drawTimeline(app)
+	app.scrollPane(PaneReplies, scrollStep{top: true})
+	if scene == "jump-latest-new" {
+		applyTimeline(t, app, jumpDocument(9))
 	}
 	return app
 }

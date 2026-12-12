@@ -35,7 +35,9 @@ type convState struct {
 	// chip painted this frame.
 	sendNowPending *string
 	sendNowHit     *sendNowHit
-	responseArea   *tui.Rect
+	// jumpHit is the Jump to latest button painted this frame.
+	jumpHit      *tui.Rect
+	responseArea *tui.Rect
 }
 
 func (s *convState) session(key sessionKey) *convSession {
@@ -545,7 +547,7 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 // renderExchange paints the selected conversation (conversation/exchange.rs render).
 func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsTarget, interactive bool) {
 	look := a.look
-	a.conversation.responseArea, a.conversation.sendNowHit = nil, nil
+	a.conversation.responseArea, a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil, nil
 	row := a.targetRow(target)
 	id, ok := Str(row.Get("id"))
 	if row == nil || !ok {
