@@ -16,6 +16,8 @@ func (a *boardApp) paste(text string) {
 	switch {
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+	case a.confirm == nil && a.providerAnswer.shown():
+		a.providerAnswerEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberPaste(text)
 	case a.switchTool != nil && a.switchTool.shown:
