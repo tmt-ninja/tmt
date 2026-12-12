@@ -110,6 +110,8 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
       }
     await up.click();
     await expect(page).toHaveURL(pageAt(page, subId, lead.pageId));
+    await expect(page.locator('.page-mobile-title:visible h1')).toContainText('GUI squad');
+    await expect(related.getByRole('link')).toHaveCount(1);
     await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
     // The team tree follows the shared Work header: 24 px below the pill on desktop
     // and flush with the bottom of the bar on a phone.
