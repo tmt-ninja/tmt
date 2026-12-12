@@ -193,6 +193,12 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		slotArea.Width = satSub16(slotArea.Width, 1)
 	}
 	slots := agentsSlots(slotArea, snapshot.LabelsPresent)
+	squadCount := func(target OpsTarget) int {
+		if target.Kind != TargetMember {
+			return 0
+		}
+		return len(squadsOf(&snapshot.Roster, target.Identity))
+	}
 	var totals tui.Line
 	switch {
 	case a.moving != nil:
@@ -417,7 +423,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
-				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
+				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
 			}, look)
 			if row.Target.Kind == TargetMember {
 				waiting := row.Activity != nil && row.Activity.Waiting

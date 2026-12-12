@@ -638,3 +638,26 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 	app.recovery, app.modal = c, true
 	return app
 }
+
+// multiSquadCase is workspace::moving::tests::multi_squad_board: worker in
+// infra and product, selected in product, with spare in Common pool (#7534).
+func multiSquadCase(t *testing.T, look Look) *boardApp {
+	const infra, spare = "77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888"
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	row, _ := Decode([]byte(`{"name":"infra","roomId":"` + infra + `","revision":4}`))
+	workspace.Rows[squadTarget(infra)] = row.(*Object)
+	workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: infra, Name: "infra", Members: []string{sceneMember},
+		MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
+	workspace.Roster.Members[spare] = &OpsMember{ID: spare, Name: "spare", State: ptr("idle"), Presence: ptr(true)}
+	workspace.SquadLooks = nil
+	app.tab = TabAgents
+	if app.workspace.Expanded == nil {
+		app.workspace.Expanded = map[string]bool{}
+	}
+	app.workspace.Expanded[sceneRoom], app.workspace.Expanded[infra] = true, true
+	app.workspace.PoolExpanded = true
+	target := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &target
+	return app
+}

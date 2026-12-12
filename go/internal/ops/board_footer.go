@@ -1,6 +1,9 @@
 package ops
 
 import (
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -262,6 +265,14 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	if a.notice != nil && a.err == nil {
 		area = a.notice.paint(buffer, area, a.look)
 	}
+	// An agent in several squads says where it is, before the row's keys (#7534).
+	if note := a.multiSquadNote(); note != "" && a.tab == TabAgents && a.notice == nil && a.err == nil && !a.input &&
+		!a.searching && !a.modal && a.moving == nil {
+		note = " " + note + "  "
+		width := min(uint16(clistyle.DisplayWidth(note)), area.Width)
+		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(note, a.role(clistyle.RoleMuted)))
+		area = tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
+	}
 	var line tui.Line
 	switch {
 	case a.searching:
@@ -334,4 +345,34 @@ func (n *boardNotice) paint(buffer *tui.Buffer, area tui.Rect, look Look) tui.Re
 	tui.PaintLeft(buffer, chip, line)
 	area.Width = satSub16(area.Width, width+1)
 	return area
+}
+
+// squadsOf are the names of the squads id is in, sorted.
+func squadsOf(roster *OpsRoster, id string) []string {
+	var names []string
+	for _, squad := range roster.Squads {
+		if slices.Contains(squad.Members, id) {
+			names = append(names, squad.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// multiSquadNote is "worker is in 2 squads: infra, product" for a selected
+// agent in more than one squad.
+func (a *boardApp) multiSquadNote() string {
+	selected, snapshot := a.workspace.Selected, a.snapshot()
+	if selected == nil || selected.Kind != TargetMember || snapshot == nil {
+		return ""
+	}
+	member := snapshot.Roster.Members[selected.Identity]
+	squads := squadsOf(&snapshot.Roster, selected.Identity)
+	if member == nil || len(squads) < 2 {
+		return ""
+	}
+	for i := range squads {
+		squads[i] = singleLine(squads[i])
+	}
+	return singleLine(member.Name) + " is in " + strconv.Itoa(len(squads)) + " squads: " + strings.Join(squads, ", ")
 }
