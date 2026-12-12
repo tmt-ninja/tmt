@@ -40,6 +40,16 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 			}
 		}
 	case code.Kind == tui.KeyEsc || code == tui.CharKey('q'):
+		// Esc on a full view goes back to its popover.
+		if target, anchor, ok := a.destinationFullMenu(); ok && code.Kind == tui.KeyEsc {
+			a.menu = nil
+			if target.kind == linkURL {
+				a.linkPopover(target.value, anchor)
+			} else {
+				a.filePopover(target.value, anchor)
+			}
+			return
+		}
 	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):
 		menu.step(-1)
 		return
@@ -112,6 +122,9 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 
 // menuChoose runs one entry (App::choose for the menus this board builds).
 func (a *boardApp) menuChoose(entry boardMenuEntry) {
+	if a.destinationChoice(entry) {
+		return
+	}
 	switch id := entry.id; {
 	case entry.kind == choiceRule || entry.kind == choiceHeading:
 	case strings.HasPrefix(id, "edit-driver-key:"):
