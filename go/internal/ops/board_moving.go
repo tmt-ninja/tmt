@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -251,15 +252,20 @@ func completeForPlacement(roster *OpsRoster, room *string) bool {
 	return false
 }
 
-// admittedMemberOrder is the group's order over its live members. With no
-// saved placement, unread members first joins with the unread counts (S5).
+// admittedMemberOrder is the group's order over its live members; with no
+// saved placement, unread members first.
 func (a *boardApp) admittedMemberOrder(room *string) (MemberOrder, bool) {
 	snapshot := a.snapshot()
 	if snapshot == nil || !completeForPlacement(&snapshot.Roster, room) {
 		return nil, false
 	}
-	group, _ := a.workspace.Placements.group(room)
-	return group.admitted(placementMembers(&snapshot.Roster, room)), true
+	members := placementMembers(&snapshot.Roster, room)
+	group, placed := a.workspace.Placements.group(room)
+	if !placed {
+		unread := a.unreadIdentities()
+		slices.SortStableFunc(members, func(x, y string) int { return boolRank(unread[y]) - boolRank(unread[x]) })
+	}
+	return group.admitted(members), true
 }
 
 // beginMembershipMove lifts the selected agent to choose another squad

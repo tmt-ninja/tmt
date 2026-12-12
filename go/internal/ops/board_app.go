@@ -1,9 +1,11 @@
 package ops
 
 import (
+	"slices"
+	"time"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"time"
 )
 
 // The board's state (board/app.rs App): the frame reads it, input changes
@@ -254,7 +256,54 @@ func (a *boardApp) rows() []OpsTreeRow {
 	if snapshot == nil {
 		return nil
 	}
-	return a.withTerminalRows(a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft()))
+	draft := a.moving.draft()
+	rows := a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, draft)
+	// Unread members lead their siblings where no saved or drafted order
+	// owns the group.
+	if unread := a.unreadIdentities(); len(unread) > 0 {
+		group := func(row OpsTreeRow) (*string, bool) {
+			if row.Target.Kind != TargetMember {
+				return nil, false
+			}
+			var room *string
+			if row.Target.HasRoom {
+				room = &row.Target.Room
+			}
+			if _, placed := a.workspace.Placements.group(room); placed {
+				return nil, false
+			}
+			if draft != nil && sameOptional(draft.room, room) {
+				return nil, false
+			}
+			return room, true
+		}
+		for start := 0; start < len(rows); {
+			room, ok := group(rows[start])
+			end := start + 1
+			for ok && end < len(rows) {
+				next, sibling := group(rows[end])
+				if !sibling || !sameOptional(room, next) {
+					break
+				}
+				end++
+			}
+			if ok {
+				siblings := rows[start:end]
+				slices.SortStableFunc(siblings, func(x, y OpsTreeRow) int {
+					return boolRank(unread[y.Target.Identity]) - boolRank(unread[x.Target.Identity])
+				})
+			}
+			start = end
+		}
+	}
+	return a.withTerminalRows(rows)
+}
+
+func boolRank(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func (a *boardApp) selectionState() SelectionState {
