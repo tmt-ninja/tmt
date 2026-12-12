@@ -28,7 +28,7 @@ OR (phase='committed' AND staged=1) ORDER BY adopted_ms,extension,intent`))
 		if err := pending.Scan(&ext, &ns); err != nil {
 			return err
 		}
-		if !validExtension(ext) || len(ns) != 32 {
+		if !ValidExtension(ext) || len(ns) != 32 {
 			return ErrUnavailable
 		}
 		fences = append(fences, scoped{ext, ID(ns)})
