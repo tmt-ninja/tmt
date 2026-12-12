@@ -289,7 +289,18 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
   );
   let previous = null;
   let previousAllocated = null;
+  // Main cuts usually lie on one chain. Its first-parent order proves ancestry in
+  // both directions, unlike a topological sort of a DAG. Bound stdout (< 1 MiB)
+  // and ask Git directly for side branches, older history and missing objects.
+  const spine = new Map(
+    git(['rev-list', '--first-parent', '--max-count=20000', cut])
+      .trim()
+      .split('\n')
+      .map((sha, index) => [sha, index])
+  );
   const isAncestor = (ancestor, descendant) => {
+    if (spine.has(ancestor) && spine.has(descendant))
+      return spine.get(ancestor) >= spine.get(descendant);
     try {
       git(['merge-base', '--is-ancestor', ancestor, descendant]);
       return true;
