@@ -6,6 +6,7 @@ import {
   BrowserTable,
   BrowserVisuallyHidden,
 } from '../src/react.js';
+import { BrowserTree } from '../src/tree.js';
 import { Pair, Section } from './kit.js';
 
 export function PageSectionsSection() {
@@ -80,6 +81,36 @@ export function VisuallyHiddenSection() {
           <p>
             Saved<BrowserVisuallyHidden> — the draft is stored</BrowserVisuallyHidden>
           </p>
+        )}
+      </Pair>
+    </Section>
+  );
+}
+
+/** The capsule menu's teams and their agents (#7522), as the design system's tree. */
+const TEAM_ROWS = [
+  { id: 'core', label: 'tmt-core', depth: 0, count: 1, note: 'Core: discussion and tracking' },
+  { id: 'pm', label: 'tmt-core-pm', depth: 1, count: 1 },
+  { id: 'pm-1', label: 'pm-1', depth: 2, agent: true, count: 1 },
+  { id: 'gui', label: 'tmt-gui', depth: 0, count: 2, note: 'GUI: tracking' },
+  { id: 'gui-4', label: 'gui-4', depth: 1, agent: true, count: 1 },
+  { id: 'gui-6', label: 'gui-6', depth: 1, agent: true },
+  { id: 'gui-agy', label: 'gui-agy', depth: 1, agent: true, count: 1 },
+  { id: 'tui', label: 'tmt-tui', depth: 0 },
+  { id: 'go', label: 'tmt-go', depth: 0 },
+];
+export function TreeSection() {
+  return (
+    <Section id="tree">
+      <Pair title="BrowserTree" note="The current row's parents start open; a filter from 8 rows.">
+        {() => (
+          <BrowserTree
+            label="Teams"
+            rows={TEAM_ROWS}
+            current="gui-4"
+            filterFrom={8}
+            filterLabel="Filter teams and agents"
+          />
         )}
       </Pair>
     </Section>

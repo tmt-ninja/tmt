@@ -107,6 +107,84 @@ for (const renderer of ['native', 'react'])
         await expect(selected).toHaveAttribute('data-id', 'night-lead');
       });
 
+for (const theme of ['light', 'dark'])
+  for (const width of [1440, 390])
+    test(`rail deep tree ${theme} ${width} (#7522)`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/?frame=rail&tree=deep&renderer=native&theme=${theme}`);
+      await openSideMenu(page);
+      const menu = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
+      const link = (id: string) => menu.locator(`a[data-id="${id}"]`);
+      const disclosure = (id: string) =>
+        menu.locator(`li[data-menu-item="${id}"] > .tmt-ui-rail-disclosure`);
+      const hostOpen = page.locator('[data-host-open]');
+      const label = async (id: string) =>
+        (await link(id).locator('.tmt-ui-module-menu-label').boundingBox())!.x;
+      const capture = async (state: string) =>
+        testInfo.attach(`rail-deep-tree-${theme}-${width}-${state}`, {
+          body: await page.screenshot(),
+          contentType: 'image/png',
+        });
+
+      // Teams and tmt-core are open; tmt-core-pm is folded, so its agent is not drawn.
+      await expect(link('team-core-pm')).toBeVisible();
+      await expect(link('pm-1')).toHaveCount(0);
+      await expect(disclosure('team-core-pm')).toHaveAttribute('aria-expanded', 'false');
+      await disclosure('team-core-pm').click();
+      await expect(hostOpen).toHaveAttribute(
+        'data-host-open',
+        'tmt-gui,teams,team-core,team-core-pm',
+      );
+      await expect(link('pm-1')).toBeVisible();
+      // Each level hangs one rule under its parent's label, further in.
+      for (const [parent, child] of [
+        ['teams', 'team-core'],
+        ['team-core', 'team-core-pm'],
+        ['team-core-pm', 'pm-1'],
+      ] as const) {
+        const rule = menu.locator(`li[data-menu-item="${parent}"] > .tmt-ui-rail-sub-children`);
+        await expect(rule).toHaveCSS('border-left-width', '1px');
+        expect(await label(child)).toBeGreaterThan(await label(parent));
+      }
+      await expect(link('pm-1')).toHaveAccessibleName(/^pm-1\b/);
+      await capture('open');
+
+      // Keyboard at the third level: Left leaves to the parent, Left folds it, Right opens and
+      // enters, Up/Down walk the drawn rows.
+      await link('pm-1').focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(link('team-core-pm')).toBeFocused();
+      await page.keyboard.press('ArrowLeft');
+      await expect(hostOpen).toHaveAttribute('data-host-open', 'tmt-gui,teams,team-core');
+      await expect(link('team-core-pm')).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(link('team-core-pm')).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(link('pm-1')).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(link('tmt-lead')).toBeFocused();
+      await page.keyboard.press('ArrowUp');
+      await expect(link('pm-1')).toBeFocused();
+
+      // The filter keeps a match and every parent above it; Escape clears it, the menu stays.
+      const filter = menu.getByRole('searchbox', { name: 'Filter teams and agents' });
+      await filter.fill('gui-6');
+      await expect(
+        menu.locator(
+          'li[data-menu-item="teams"] > .tmt-ui-rail-sub-children a.tmt-ui-rail-sub-item',
+        ),
+      ).toHaveText(['tmt-gui', 'gui-6']);
+      await expect(menu.locator('.tmt-ui-rail-filter-count')).toHaveText('2 of 9');
+      await capture('filtered');
+      await page.keyboard.press('ArrowDown');
+      await expect(link('team-gui')).toBeFocused();
+      await filter.focus();
+      await page.keyboard.press('Escape');
+      await expect(filter).toHaveValue('');
+      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-nav-open', '');
+      await expect(link('team-tui')).toBeVisible();
+    });
+
 test('flat menus draw no tree markup', async ({ page }) => {
   await page.goto('/?frame=rail&interactive=true&renderer=native');
   await openSideMenu(page);

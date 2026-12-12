@@ -30,6 +30,7 @@ export const sections = [
   ['table', 'Table'],
   ['editorial', 'Editorial'],
   ['disclosure', 'Disclosure'],
+  ['tree', 'Tree'],
   ['visually-hidden', 'Visually hidden'],
   ['command', 'Command'],
   ['notice', 'Notice'],

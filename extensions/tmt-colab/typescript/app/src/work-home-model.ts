@@ -67,6 +67,8 @@ export interface WorkSearch {
   order?: true;
   /** The team tree's expanded Work pages (#7314), by page ID. */
   open?: string[];
+  /** Opens New page on arrival, once (#7522: the capsule menu's New team page). */
+  create?: true;
 }
 const projectName = (name: unknown): name is string =>
   typeof name === 'string' && projectNameError(name) === undefined;
@@ -81,8 +83,10 @@ export function validateWorkSearch(search: Record<string, unknown>): WorkSearch 
     more: undefined,
     order: undefined,
     open: undefined,
+    create: undefined,
   };
   if (search.order === true) out.order = true;
+  if (search.create === true) out.create = true;
   if (projectName(search.project)) out.project = search.project;
   if (search.period === 'today' || search.period === 'month') out.period = search.period;
   out.status = OVERVIEW.find((status) => status === search.status);

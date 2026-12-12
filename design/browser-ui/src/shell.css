@@ -513,8 +513,11 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 .tmt-ui-rail-menu-row[data-disclosure] > a {
   padding-inline-end: var(--tmt-ui-rail-disclosure-end);
 }
+/* A parent row's actions stay on its own line, never centred over its open children (#7522). */
 .tmt-ui-rail-menu-row[data-disclosure] > .tmt-ui-rail-row-actions {
   right: var(--tmt-ui-rail-disclosure-end);
+  bottom: auto;
+  height: var(--tmt-ui-rail-sub-height);
 }
 .tmt-ui-rail-disclosure {
   position: absolute;
@@ -533,6 +536,24 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 .tmt-ui-rail-sub-children .tmt-ui-rail-sub-item {
   padding-inline-start: var(--tmt-ui-rail-sub-padding-inline);
+}
+/* A deeper branch hangs from its parent's label, which has no glyph column (#7522). */
+.tmt-ui-rail-sub-children .tmt-ui-rail-sub-children {
+  margin-left: var(--tmt-ui-rail-sub-padding-inline);
+}
+/* A branch's filter (#7522): the menu's search field over its rows, the kept count beside it. */
+.tmt-ui-rail-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-ui-rail-filter > input {
+  cursor: text;
+  color: var(--tmt-ui-color-text);
+}
+.tmt-ui-rail-filter > span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
 }
 /* Optional row commands share one reserved area with the counts; neither state shifts the label. */
 .tmt-ui-rail-menu-row {
@@ -588,18 +609,20 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 /* Hover, keyboard focus or a drag reveals a row's grip and actions. A row link a tap or click
    focused (the menu focuses the current row when it opens) keeps the row at rest; plain
-   :has(:focus-visible) would hide the actions while Tab moves from the link to them. */
+   :has(:focus-visible) would hide the actions while Tab moves from the link to them. Only the
+   row's own line counts: a parent row stays at rest while the pointer or focus is in its open
+   children (#7522). */
 .tmt-ui-rail-menu-row:is(
-    :hover,
-    :focus-within:not(:has(> a:focus:not(:focus-visible))),
+    :hover:not(:has(> ul:hover)),
+    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
     [data-dragging]
   )
   > .tmt-ui-rail-row-actions {
   visibility: visible;
 }
 .tmt-ui-rail-menu-row:is(
-    :hover,
-    :focus-within:not(:has(> a:focus:not(:focus-visible))),
+    :hover:not(:has(> ul:hover)),
+    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
     [data-dragging]
   )
   > .tmt-ui-swap {
@@ -608,8 +631,8 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 @media (pointer: coarse) {
   .tmt-ui-rail-menu-row:is(
-      :hover,
-      :focus-within:not(:has(> a:focus:not(:focus-visible))),
+      :hover:not(:has(> ul:hover)),
+      :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
       [data-dragging]
     )
     > .tmt-ui-swap {
@@ -618,10 +641,11 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   }
 }
 .tmt-ui-rail-menu-row[data-actions]:is(
-    :hover,
-    :focus-within:not(:has(> a:focus:not(:focus-visible))),
+    :hover:not(:has(> ul:hover)),
+    :focus-within:not(:has(> a:focus:not(:focus-visible), > ul :focus)),
     [data-dragging]
   )
+  > a
   .tmt-ui-shell-counts {
   visibility: hidden;
 }

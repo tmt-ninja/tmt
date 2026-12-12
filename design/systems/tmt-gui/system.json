@@ -134,6 +134,9 @@
       "doc": "components/disclosure.json"
     },
     {
+      "doc": "components/tree.json"
+    },
+    {
       "doc": "components/ds-scope.json"
     },
     {

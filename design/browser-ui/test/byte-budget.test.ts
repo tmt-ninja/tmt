@@ -22,7 +22,9 @@ import { gzipSync } from 'node:zlib';
 // #7305: a hosted route's head top is the pill's row by default, and a view with no head row opts
 // out, 27,596 to 27,604.
 // #7415: the shell's notices row, moved from Colab, 27,604 to 27,608.
-const approvedGzipBytes = 27_608;
+// #7522: the rail's deeper branches, a branch's filter field, and a parent row's actions and reveal
+// on its own line, 27,608 to 27,671 (GUI lead approval on #7522).
+const approvedGzipBytes = 27_671;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */

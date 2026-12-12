@@ -45,6 +45,7 @@ import {
   DisclosureSection,
   PageSectionsSection,
   TablesSection,
+  TreeSection,
   VisuallyHiddenSection,
 } from '../gallery/layout.js';
 import {
@@ -425,6 +426,14 @@ export const browserDocs: BrowserDoc[] = [
     description: 'A summary that opens more detail in place.',
     Demo: DisclosureSection,
     css: ['disclosure'],
+  },
+  {
+    slug: 'tree',
+    name: 'Tree',
+    section: 'tree',
+    description: 'Rows that fold, such as teams and their agents, with a filter when long.',
+    Demo: TreeSection,
+    css: ['tree'],
   },
   {
     slug: 'visually-hidden',

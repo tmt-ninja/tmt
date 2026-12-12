@@ -47,7 +47,10 @@ import { readFile } from 'node:fs/promises';
 // #7235: a table heading wraps only between words, 139,011 -> 139,053 (+42), exact.
 // #7243: the topic surface token in both themes, which an exported page's topic section draws from:
 // 139,053 -> 139,145 (+92), exact, no headroom (GUI lead approval on #7243).
-export const PAGE_UI_LIMIT = 139_145;
+// #7522: the rail's deeper branches, a branch's filter field, and a parent row's actions and reveal
+// on its own line: 139,145 -> 139,649 (+504), exact, no headroom (GUI lead approval on #7522). A
+// page frame draws no rail, so #5809 recovers these too.
+export const PAGE_UI_LIMIT = 139_649;
 
 export async function buildPageUi() {
   // The author-facing part of the leaf is injected in the `tmt-ui` layer with the page host profile. The layer order is declared first, so the frame's own

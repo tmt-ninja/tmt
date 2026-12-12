@@ -48,6 +48,7 @@ import {
   WorkFieldChips,
   WorkNextLine,
 } from '@tmt/browser-ui/work-display';
+import { BrowserTree } from '@tmt/browser-ui/tree';
 registerChunk('browser', {
   ui: {
     BrowserMessageRow,
@@ -89,6 +90,7 @@ registerChunk('browser', {
     BrowserChart,
     BrowserCheckbox,
     BrowserDisclosure,
+    BrowserTree,
     BrowserSection,
     BrowserStatusTile,
     BrowserToggle,

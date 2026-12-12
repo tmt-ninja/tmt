@@ -16,7 +16,12 @@ import {
   ToggleSection,
   CheckboxSection,
 } from './components.js';
-import { PageSectionsSection, TablesSection, VisuallyHiddenSection } from './layout.js';
+import {
+  PageSectionsSection,
+  TablesSection,
+  TreeSection,
+  VisuallyHiddenSection,
+} from './layout.js';
 import { NotificationsSection, OverlaysSection, ShellSection } from './frames.js';
 import { ChartsSection } from './charts.js';
 import { UiLayerSection } from './ui-layer.js';
@@ -62,6 +67,7 @@ export function GallerySections() {
       <PageSectionsSection />
       <TablesSection />
       <EditorialSection />
+      <TreeSection />
       <VisuallyHiddenSection />
       <CommandSection />
       <NoticeSection />

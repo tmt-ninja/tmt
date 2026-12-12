@@ -1688,15 +1688,73 @@ function attention(document) {
 	return dot;
 }
 /**
-* The one selected row a menu shows: the first current entry, where a current child selects
-* itself while its parent is expanded and selects its parent while collapsed.
+* Refuses a menu the rail cannot draw as given: rows nested deeper than `MAX_MENU_DEPTH`, more than
+* `MAX_MENU_ROWS` rows, a row inside itself, or two rows with one id path. It throws rather than
+* draw part of the menu.
+*/
+function checkShellMenu(menu) {
+	let rows = 0;
+	const parents = /* @__PURE__ */ new Set();
+	const visit = (items, depth, where) => {
+		const ids = /* @__PURE__ */ new Set();
+		for (const item of items) {
+			const path = `${where}/${item.id}`;
+			if (parents.has(item)) throw new Error(`Shell menu: ${path} contains itself`);
+			if (ids.has(item.id)) throw new Error(`Shell menu: two rows at ${path}`);
+			ids.add(item.id);
+			if (++rows > 500) throw new Error(`Shell menu: more than 500 rows`);
+			if (!item.children?.length) continue;
+			if (depth >= 4) throw new Error(`Shell menu: ${path} nests deeper than 4 levels`);
+			parents.add(item);
+			visit(item.children, depth + 1, path);
+			parents.delete(item);
+		}
+	};
+	menu.groups.forEach((group, index) => visit(group.items, 0, `group ${index}`));
+	if (menu.settings) visit([menu.settings], 0, "settings");
+}
+/** The row at `path` (ids from a group's row down), or undefined once one is gone. */
+function itemAt(items, path) {
+	let item;
+	for (const id of path) {
+		item = items?.find((entry) => entry.id === id);
+		items = item?.children;
+	}
+	return item;
+}
+/** Every row below `item`, at any depth. */
+function below(item) {
+	return (item.children ?? []).reduce((sum, child) => sum + 1 + below(child), 0);
+}
+/**
+* The rows of `items` a query keeps: a row whose label contains it (case-insensitive), and every
+* parent of one, each with the kept rows under it.
+*/
+function kept(items, query) {
+	return items.flatMap((item) => {
+		const children = kept(item.children ?? [], query);
+		return children.length || item.label.toLowerCase().includes(query) ? [{
+			item,
+			children
+		}] : [];
+	});
+}
+/**
+* The one selected row a menu shows: the first current entry, where a current row inside a folded
+* branch selects the nearest folded parent, and an open branch lets its current row show itself.
 */
 function visibleCurrent(menu) {
 	if (!menu) return void 0;
+	const visible = (item) => {
+		for (const child of item.children ?? []) {
+			const shown = visible(child);
+			if (shown) return item.expanded ? shown : item;
+		}
+		return item.current ? item : void 0;
+	};
 	for (const item of [...menu.groups.flatMap((group) => group.items), ...menu.settings ? [menu.settings] : []]) {
-		const child = item.children?.find((entry) => entry.current);
-		if (child) return item.expanded ? child : item;
-		if (item.current) return item;
+		const shown = visible(item);
+		if (shown) return shown;
 	}
 }
 var branchIds = 0;
@@ -1919,10 +1977,12 @@ function mountShell(root, view, select, layerHost) {
 			if (!tip.matches(":popover-open")) tip.showPopover();
 		}
 		const box = anchor.getBoundingClientRect();
-		const bounds = scope?.getBoundingClientRect();
+		const bounds = scope?.getBoundingClientRect() ?? new DOMRect(0, 0, document.documentElement.clientWidth, document.documentElement.clientHeight);
 		const origin = scope ? tip.offsetParent?.getBoundingClientRect() ?? bounds : void 0;
-		const left = bounds ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth)) : box.right;
-		const top = bounds ? Math.max(bounds.top, Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight)) : box.top + (box.height - tip.offsetHeight) / 2;
+		const size = tip.getBoundingClientRect();
+		const gap = Number.parseFloat(getComputedStyle(tip).marginLeft) || 0;
+		const left = Math.max(bounds.left, Math.min(box.right, bounds.right - size.width - gap));
+		const top = Math.max(bounds.top, Math.min(box.top + (box.height - size.height) / 2, bounds.bottom - size.height));
 		tip.style.left = `${left - (origin?.left ?? 0)}px`;
 		tip.style.top = `${top - (origin?.top ?? 0)}px`;
 	};
@@ -2028,7 +2088,7 @@ function mountShell(root, view, select, layerHost) {
 			anchor.append(counts);
 		}
 		if (item.leading || badges.length || shown.length) {
-			const summary = badges.length ? badges.join(", ") : [total && (item.totalLabel ?? `${item.total ?? total.text} total`), waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
+			const summary = badges.length ? badges.join(", ") : [total && (item.totalLabel ?? `${item.total ?? total.text} total`), waiting && `${waiting.text} ${waiting.text === "1" ? "needs" : "need"} you`].filter(Boolean).join(", ");
 			const details = [
 				item.leading?.label,
 				summary,
@@ -2071,6 +2131,8 @@ function mountShell(root, view, select, layerHost) {
 	announcement.setAttribute("aria-live", "polite");
 	announcement.setAttribute("aria-atomic", "true");
 	let menuInteractions = [];
+	/** Each filtered branch's query, by group index and id path. */
+	const filters = /* @__PURE__ */ new Map();
 	const interactions = (current) => {
 		const controls = createShellMenuInteractions(current, (name) => icon(document, name), (action) => {
 			setOpen(false);
@@ -2081,8 +2143,8 @@ function mountShell(root, view, select, layerHost) {
 		menuInteractions.push(controls);
 		return controls;
 	};
-	const disclose = (row, item, index, selected) => {
-		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
+	const disclose = (row, item, index, selected, path = [item.id]) => {
+		const live = () => itemAt(latest.menu?.groups[index]?.items, path);
 		const expanded = item.expanded === true;
 		row.classList.add("tmt-ui-rail-menu-row");
 		row.dataset.disclosure = expanded ? "open" : "closed";
@@ -2101,20 +2163,79 @@ function mountShell(root, view, select, layerHost) {
 		children.id = `tmt-ui-rail-children-${++branchIds}`;
 		children.setAttribute("aria-label", item.label);
 		button.setAttribute("aria-controls", children.id);
-		for (const child of item.children) {
-			const childRow = document.createElement("li");
+		const childRow = (child, branch, found) => {
+			const entry = document.createElement("li");
 			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
-			childRow.classList.add("tmt-ui-rail-menu-row");
-			childRow.dataset.menuItem = child.id;
-			childRow.dataset.menuGroup = String(index);
+			entry.classList.add("tmt-ui-rail-menu-row");
+			entry.dataset.menuItem = child.id;
+			entry.dataset.menuGroup = String(index);
 			link.dataset.railPart = "link";
-			childRow.append(link);
+			entry.append(link);
 			if (child.actions?.length) interactions(() => {
-				const branch = live()?.children;
-				return branch ? { items: [...branch] } : void 0;
-			}).decorate(childRow, link, child);
-			children.append(childRow);
+				const siblings = itemAt(latest.menu?.groups[index]?.items, branch)?.children;
+				return siblings ? { items: [...siblings] } : void 0;
+			}).decorate(entry, link, child);
+			if (found?.length) {
+				const nested = document.createElement("ul");
+				nested.className = "tmt-ui-rail-sub-children";
+				nested.setAttribute("aria-label", child.label);
+				for (const match of found) nested.append(childRow(match.item, [...branch, child.id], match.children));
+				entry.append(nested);
+			} else if (!found && child.children?.length) disclose(entry, child, index, selected, [...branch, child.id]);
+			return entry;
+		};
+		const draw = (query) => {
+			if (!query) for (const child of item.children) children.append(childRow(child, path));
+			else for (const match of kept(item.children, query)) children.append(childRow(match.item, path, match.children));
+		};
+		const filter = item.filter && below(item) >= item.filter.from ? item.filter : void 0;
+		if (!filter) {
+			draw("");
+			row.append(children);
+			return;
 		}
+		const key = `${index}/${path.join("/")}`;
+		const search = document.createElement("li");
+		search.className = "tmt-ui-rail-filter";
+		const input = document.createElement("input");
+		input.type = "search";
+		input.className = "tmt-ui-rail-search tmt-ui-rail-filter-input";
+		input.placeholder = filter.label;
+		input.setAttribute("aria-label", filter.label);
+		input.autocomplete = "off";
+		input.spellcheck = false;
+		input.dataset.railPart = "filter";
+		input.value = filters.get(key) ?? "";
+		const status = document.createElement("span");
+		status.className = "tmt-ui-rail-filter-count";
+		status.setAttribute("aria-live", "polite");
+		search.append(input, status);
+		const refresh = () => {
+			const query = input.value.trim().toLowerCase();
+			while (search.nextSibling) search.nextSibling.remove();
+			draw(query);
+			const shown = children.querySelectorAll("a.tmt-ui-rail-sub-item").length;
+			status.textContent = query ? `${shown} of ${below(item)}` : "";
+			children.toggleAttribute("data-filtered", Boolean(query));
+		};
+		input.oninput = () => {
+			if (input.value) filters.set(key, input.value);
+			else filters.delete(key);
+			refresh();
+		};
+		input.onkeydown = (event) => {
+			if (event.key === "ArrowDown") {
+				event.preventDefault();
+				children.querySelector("a.tmt-ui-rail-sub-item")?.focus();
+			} else if (event.key === "Escape" && input.value) {
+				event.stopPropagation();
+				input.value = "";
+				filters.delete(key);
+				refresh();
+			}
+		};
+		children.append(search);
+		refresh();
 		row.append(children);
 	};
 	const walk = (list) => list.addEventListener("keydown", (event) => {
@@ -2225,7 +2346,7 @@ function mountShell(root, view, select, layerHost) {
 			anchor.append(icon(document, item.icon), label);
 			if (badge) {
 				anchor.append(attention(document));
-				tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ""}`);
+				tipFor(anchor, `${item.label}, ${badge.text} ${badge.text === "1" ? "needs" : "need"} you${item.note ? `: ${item.note}` : ""}`);
 			}
 			const row = document.createElement("li");
 			row.append(anchor);
@@ -2236,6 +2357,7 @@ function mountShell(root, view, select, layerHost) {
 	};
 	let shown = "";
 	const render = (next) => {
+		if (next.menu) checkShellMenu(next.menu);
 		latest = next;
 		const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
 		openModule.textContent = here?.label ?? "Home";
@@ -2352,19 +2474,16 @@ var tall = (element) => units(element.getBoundingClientRect().height);
 * any children) and depth, and the settings row. Heading-less groups draw their rows straight into
 * the list, so a run of them is one group here; it draws the same. */
 function geometryOf(list) {
-	const rows = (items) => [...items].flatMap((row) => {
+	const rows = (items, depth = 0) => [...items].flatMap((row) => {
 		const children = row.querySelector(":scope > .tmt-ui-rail-sub-children");
 		if (!children) return [{
 			height: tall(row),
-			depth: 0
+			depth
 		}];
 		return [{
 			height: units(children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop) - row.getBoundingClientRect().top),
-			depth: 0
-		}, ...[...children.children].map((child) => ({
-			height: tall(child),
-			depth: 1
-		}))];
+			depth
+		}, ...rows(children.children, depth + 1)];
 	});
 	const groups = [];
 	let settings = null;
@@ -2417,24 +2536,27 @@ function blankMenu(geometry) {
 			section.append(sized("div", group.head, "tmt-ui-rail-sub-group"), entries);
 			list.append(section);
 		}
-		const branches = [];
-		for (const { height, depth } of group.rows) if (depth === 1 && branches.length) branches.at(-1).children.push(height);
-		else branches.push({
-			height,
-			children: []
-		});
-		for (const { height, children } of branches) {
-			if (!children.length) {
-				entries.append(sized("li", height));
-				continue;
-			}
+		const roots = [];
+		const open = [];
+		for (const { height, depth } of group.rows) {
+			const branch = {
+				height,
+				children: []
+			};
+			open.length = Math.min(depth, open.length);
+			(open.at(-1)?.children ?? roots).push(branch);
+			open.push(branch);
+		}
+		const draw = ({ height, children }) => {
+			if (!children.length) return sized("li", height);
 			const row = document.createElement("li");
 			const nested = document.createElement("ul");
 			nested.className = "tmt-ui-rail-sub-children";
-			nested.append(...children.map((child) => sized("li", child)));
+			nested.append(...children.map(draw));
 			row.append(sized("div", height), nested);
-			entries.append(row);
-		}
+			return row;
+		};
+		for (const branch of roots) entries.append(draw(branch));
 	}
 	if (geometry.settings !== null) list.append(sized("li", geometry.settings, "tmt-ui-rail-settings"));
 	return list;
@@ -4448,7 +4570,11 @@ function menuShape(value) {
 	if (!plain$1(value) || !exactly(value, "groups", "settings") || !Array.isArray(value.groups) || value.groups.length > MENU_GROUPS || value.settings !== null && !height(value.settings)) return void 0;
 	for (const group of value.groups) {
 		if (!plain$1(group) || !exactly(group, "head", "rows") || group.head !== null && !height(group.head) || !Array.isArray(group.rows) || group.rows.length > MENU_ROWS) return void 0;
-		for (const [index, row] of group.rows.entries()) if (!plain$1(row) || !exactly(row, "height", "depth") || !height(row.height) || row.depth !== 0 && row.depth !== 1 || index === 0 && row.depth === 1) return void 0;
+		let above = -1;
+		for (const row of group.rows) {
+			if (!plain$1(row) || !exactly(row, "height", "depth") || !height(row.height) || !Number.isInteger(row.depth) || row.depth < 0 || row.depth > 4 || row.depth > above + 1) return void 0;
+			above = row.depth;
+		}
 	}
 	return value;
 }

@@ -577,8 +577,9 @@ for (const width of [1440, 390])
         'colab',
       );
       await expect(submenu).toHaveAttribute('aria-label', 'Work');
-      await expect(submenu.locator('a[data-id]')).toHaveCount(2);
+      await expect(submenu.locator('a[data-id]')).toHaveCount(3);
       await expect(submenu.locator('a[data-id="templates"]')).toBeVisible();
+      await expect(submenu.locator('a[data-id="teams"]')).toBeVisible();
       await expect(submenu.locator('a[data-id="colab-settings"]')).toBeVisible();
       expect((await submenu.boundingBox())!.y).toBeGreaterThan(
         (await modules.last().boundingBox())!.y,

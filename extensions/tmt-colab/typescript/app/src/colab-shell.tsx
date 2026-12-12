@@ -34,10 +34,28 @@ import type { PageSummary, PageTransport } from './transport.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
 import { ShellNotices } from './shell-notices.js';
+import { TEAMS_ROW, teamMenu, teamMenuPath } from './team-menu.js';
+import { teamTree } from './team-work-model.js';
 
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
 export const ShellHostSlot = createContext<ShellSlot | null>(null);
 const NO_PAGES: readonly PageSummary[] = [];
+/** The Teams rows open in this browser (#7522): row ids, Teams open until first closed. */
+const TEAMS_OPEN_KEY = 'tmt:colab:teams-open';
+function readTeamsOpen(): ReadonlySet<string> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(TEAMS_OPEN_KEY) ?? 'null') as unknown;
+    if (Array.isArray(stored))
+      return new Set(
+        stored
+          .filter((id): id is string => typeof id === 'string' && id.length <= 64)
+          .slice(0, 256),
+      );
+  } catch {
+    // An unreadable value is the default.
+  }
+  return new Set([TEAMS_ROW]);
+}
 /** The Shortcuts group's rows: each saved shortcut, opening the list with its filters. */
 export function shortcutRows(
   items: readonly Shortcut[],
@@ -92,6 +110,28 @@ export function ColabShell({
   // The menu reads nothing itself: it shows the list the routes already read (the space home, a
   // link-opened page's chip read, the quick switcher), so it never adds a list request.
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
+  const tree = useMemo(() => teamTree(listed ?? NO_PAGES), [listed]);
+  // The Teams rows open in this browser (#7522); arriving on a page opens the rows above it.
+  const [teamsOpen, setTeamsOpen] = useState(readTeamsOpen);
+  const keepTeamsOpen = (next: ReadonlySet<string>) => {
+    setTeamsOpen(next);
+    try {
+      localStorage.setItem(TEAMS_OPEN_KEY, JSON.stringify([...next]));
+    } catch {
+      // Without storage the rows stay open for this tab only.
+    }
+  };
+  const currentPage = location.pathname.startsWith('/pages/')
+    ? location.pathname.slice('/pages/'.length).split('/')[0]
+    : undefined;
+  useEffect(() => {
+    if (!currentPage) return;
+    const above = teamMenuPath(tree, currentPage);
+    if (above.every((id) => teamsOpen.has(id))) return;
+    keepTeamsOpen(new Set([...teamsOpen, ...above]));
+    // Only an arrival opens rows; a row the reader then closes stays closed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, tree]);
   const templates = useSyncExternalStore(onTemplateCount, templateCount);
   useEffect(() => {
     if (hostSlot) return;
@@ -184,6 +224,36 @@ export function ColabShell({
               },
             ]
           : []),
+        ...(transport.management
+          ? [
+              {
+                items: [
+                  teamMenu({
+                    tree,
+                    currentPage,
+                    teamView: workRoute && (location.search as { view?: string }).view === 'team',
+                    open: teamsOpen,
+                    pageHref: (pageId) =>
+                      router.history.createHref(
+                        router.buildLocation({ to: '/pages/$pageId', params: { pageId } })
+                          .publicHref,
+                      ),
+                    teamHref: href(WORK_HOME_PATH, { view: 'team' }),
+                    toggle: (id) => {
+                      const next = new Set(teamsOpen);
+                      if (!next.delete(id)) next.add(id);
+                      keepTeamsOpen(next);
+                    },
+                    newTeamPage: () =>
+                      void router.navigate({
+                        to: WORK_HOME_PATH,
+                        search: { view: 'team', create: true },
+                      }),
+                  }),
+                ],
+              },
+            ]
+          : []),
       ],
       settings: {
         id: 'colab-settings',
@@ -216,13 +286,23 @@ export function ColabShell({
     manageable,
     transport.management,
     location.pathname,
+    location.search,
     shortcutId,
     templates,
+    tree,
+    teamsOpen,
   ]);
   const select = (id: string) => {
     if (id === 'colab') return (void router.navigate({ to: WORK_HOME_PATH }), true);
     if (id === 'colab-settings') return (void router.navigate({ to: '/settings' }), true);
     if (id === 'templates') return (void router.navigate({ to: '/templates' }), true);
+    if (id === TEAMS_ROW)
+      return (void router.navigate({ to: WORK_HOME_PATH, search: { view: 'team' } }), true);
+    if (id.startsWith('team:') || id.startsWith('agent:')) {
+      const pageId = id.slice(id.indexOf(':') + 1);
+      void router.navigate({ to: '/pages/$pageId', params: { pageId } });
+      return true;
+    }
     if (id.startsWith('shell:')) {
       const pageId = id.slice('shell:'.length);
       void router.navigate({ to: '/pages/$pageId', params: { pageId } });

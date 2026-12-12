@@ -114,12 +114,16 @@ export interface ShellMenuItem {
   note?: string;
   /** Bold label, never a colour; the count slot is unchanged. */
   emphasis?: 'unread';
-  /** One nested level (a child's own children are not drawn), shown while `expanded`. */
+  /** Rows under this one, shown while `expanded`. A child may be a parent in turn, down to
+   * `MAX_MENU_DEPTH` levels (#7522). */
   children?: readonly ShellMenuItem[];
   /** Host-owned disclosure state; the rail never flips it itself. */
   expanded?: boolean;
   /** Requests the opposite `expanded`; the host answers with a new view. */
   toggle?(): void;
+  /** A search field over this row's open children, drawn once it has `from` rows below it. The
+   * rail owns the query: it keeps the rows whose label matches and every parent of a match. */
+  filter?: { label: string; from: number };
 }
 /** A host-owned command, never a navigation destination or current row. */
 export interface ShellMenuAction {
@@ -151,11 +155,11 @@ export interface ShellMenuGroup {
  * height (14px at a 1.3 line height is 18.2px) is kept exactly and never adds up rounding. */
 export const LAYOUT_UNIT = 64;
 /** A drawn module menu's geometry, in layout units (#6757): per group the height of its heading
- * (null: it has none), per row its height above any children and its depth (1: a child of the
- * last row of depth 0), and the settings row's height (null: none). Nothing else: no label, glyph
+ * (null: it has none), per row its height above any children and its depth (n: a child of the
+ * last row of depth n - 1), and the settings row's height (null: none). Nothing else: no label, glyph
  * or kind of row, so it matches every present and future row by construction. */
 export interface ShellMenuGeometry {
-  groups: { head: number | null; rows: { height: number; depth: 0 | 1 }[] }[];
+  groups: { head: number | null; rows: { height: number; depth: number }[] }[];
   settings: number | null;
 }
 export interface ShellMenu {
@@ -501,19 +505,90 @@ export interface ShellControls {
   dispose(): void;
 }
 
+/** Levels of children a menu row may have (#7522): a group's row is depth 0. */
+export const MAX_MENU_DEPTH = 4;
+/** Rows in one menu, every level, group and the settings row counted. */
+export const MAX_MENU_ROWS = 500;
+
 /**
- * The one selected row a menu shows: the first current entry, where a current child selects
- * itself while its parent is expanded and selects its parent while collapsed.
+ * Refuses a menu the rail cannot draw as given: rows nested deeper than `MAX_MENU_DEPTH`, more than
+ * `MAX_MENU_ROWS` rows, a row inside itself, or two rows with one id path. It throws rather than
+ * draw part of the menu.
+ */
+export function checkShellMenu(menu: ShellMenu): void {
+  let rows = 0;
+  const parents = new Set<ShellMenuItem>();
+  const visit = (items: readonly ShellMenuItem[], depth: number, where: string) => {
+    const ids = new Set<string>();
+    for (const item of items) {
+      const path = `${where}/${item.id}`;
+      if (parents.has(item)) throw new Error(`Shell menu: ${path} contains itself`);
+      if (ids.has(item.id)) throw new Error(`Shell menu: two rows at ${path}`);
+      ids.add(item.id);
+      if (++rows > MAX_MENU_ROWS) throw new Error(`Shell menu: more than ${MAX_MENU_ROWS} rows`);
+      if (!item.children?.length) continue;
+      if (depth >= MAX_MENU_DEPTH)
+        throw new Error(`Shell menu: ${path} nests deeper than ${MAX_MENU_DEPTH} levels`);
+      parents.add(item);
+      visit(item.children, depth + 1, path);
+      parents.delete(item);
+    }
+  };
+  menu.groups.forEach((group, index) => visit(group.items, 0, `group ${index}`));
+  if (menu.settings) visit([menu.settings], 0, 'settings');
+}
+
+/** The row at `path` (ids from a group's row down), or undefined once one is gone. */
+function itemAt(
+  items: readonly ShellMenuItem[] | undefined,
+  path: readonly string[],
+): ShellMenuItem | undefined {
+  let item: ShellMenuItem | undefined;
+  for (const id of path) {
+    item = items?.find((entry) => entry.id === id);
+    items = item?.children;
+  }
+  return item;
+}
+
+/** Every row below `item`, at any depth. */
+function below(item: ShellMenuItem): number {
+  return (item.children ?? []).reduce((sum, child) => sum + 1 + below(child), 0);
+}
+
+/**
+ * The rows of `items` a query keeps: a row whose label contains it (case-insensitive), and every
+ * parent of one, each with the kept rows under it.
+ */
+function kept(
+  items: readonly ShellMenuItem[],
+  query: string,
+): { item: ShellMenuItem; children: ReturnType<typeof kept> }[] {
+  return items.flatMap((item) => {
+    const children = kept(item.children ?? [], query);
+    return children.length || item.label.toLowerCase().includes(query) ? [{ item, children }] : [];
+  });
+}
+
+/**
+ * The one selected row a menu shows: the first current entry, where a current row inside a folded
+ * branch selects the nearest folded parent, and an open branch lets its current row show itself.
  */
 export function visibleCurrent(menu: ShellMenu | undefined): ShellMenuItem | undefined {
   if (!menu) return undefined;
+  const visible = (item: ShellMenuItem): ShellMenuItem | undefined => {
+    for (const child of item.children ?? []) {
+      const shown = visible(child);
+      if (shown) return item.expanded ? shown : item;
+    }
+    return item.current ? item : undefined;
+  };
   for (const item of [
     ...menu.groups.flatMap((group) => group.items),
     ...(menu.settings ? [menu.settings] : []),
   ]) {
-    const child = item.children?.find((entry) => entry.current);
-    if (child) return item.expanded ? child : item;
-    if (item.current) return item;
+    const shown = visible(item);
+    if (shown) return shown;
   }
   return undefined;
 }
@@ -770,17 +845,25 @@ export function mountShell(
       if (!tip.matches(':popover-open')) tip.showPopover();
     }
     const box = anchor.getBoundingClientRect();
-    const bounds = scope?.getBoundingClientRect();
+    // The tip stays inside its scope, or the viewport: a full-width phone menu has no room beside
+    // its rows (#7522).
+    const bounds =
+      scope?.getBoundingClientRect() ??
+      new DOMRect(
+        0,
+        0,
+        document.documentElement.clientWidth,
+        document.documentElement.clientHeight,
+      );
     const origin = scope ? (tip.offsetParent?.getBoundingClientRect() ?? bounds) : undefined;
-    const left = bounds
-      ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth))
-      : box.right;
-    const top = bounds
-      ? Math.max(
-          bounds.top,
-          Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight),
-        )
-      : box.top + (box.height - tip.offsetHeight) / 2;
+    // The tip's own box, fractions and its gap from the row included, is what must fit.
+    const size = tip.getBoundingClientRect();
+    const gap = Number.parseFloat(getComputedStyle(tip).marginLeft) || 0;
+    const left = Math.max(bounds.left, Math.min(box.right, bounds.right - size.width - gap));
+    const top = Math.max(
+      bounds.top,
+      Math.min(box.top + (box.height - size.height) / 2, bounds.bottom - size.height),
+    );
     tip.style.left = `${left - (origin?.left ?? 0)}px`;
     tip.style.top = `${top - (origin?.top ?? 0)}px`;
   };
@@ -908,7 +991,7 @@ export function mountShell(
         ? badges.join(', ')
         : [
             total && (item.totalLabel ?? `${item.total ?? total.text} total`),
-            waiting && `${waiting.text} need you`,
+            waiting && `${waiting.text} ${waiting.text === '1' ? 'needs' : 'need'} you`,
           ]
             .filter(Boolean)
             .join(', ');
@@ -963,6 +1046,8 @@ export function mountShell(
   announcement.setAttribute('aria-live', 'polite');
   announcement.setAttribute('aria-atomic', 'true');
   let menuInteractions: ShellMenuInteractions[] = [];
+  /** Each filtered branch's query, by group index and id path. */
+  const filters = new Map<string, string>();
   const interactions = (current: () => ShellMenuGroup | undefined) => {
     const controls = createShellMenuInteractions(
       current,
@@ -978,14 +1063,16 @@ export function mountShell(
     menuInteractions.push(controls);
     return controls;
   };
-  // A parent row: its link, a disclosure beside it and, while expanded, one level of children.
+  // A parent row: its link, a disclosure beside it and, while expanded, its children, each of which
+  // may be a parent in turn (#7522). `path` is the ids from the group's row down to this one.
   const disclose = (
     row: HTMLLIElement,
     item: ShellMenuItem,
     index: number,
     selected: ShellMenuItem | undefined,
+    path: readonly string[] = [item.id],
   ) => {
-    const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
+    const live = () => itemAt(latest.menu?.groups[index]?.items, path);
     const expanded = item.expanded === true;
     row.classList.add('tmt-ui-rail-menu-row');
     row.dataset.disclosure = expanded ? 'open' : 'closed';
@@ -1005,21 +1092,92 @@ export function mountShell(
     children.id = `tmt-ui-rail-children-${++branchIds}`;
     children.setAttribute('aria-label', item.label);
     button.setAttribute('aria-controls', children.id);
-    for (const child of item.children!) {
-      const childRow = document.createElement('li');
+    // One child row; a parent draws its own branch, or with a query every kept row under it.
+    const childRow = (
+      child: ShellMenuItem,
+      branch: readonly string[],
+      found?: ReturnType<typeof kept>,
+    ) => {
+      const entry = document.createElement('li');
       const link = menuEntry('tmt-ui-module-menu-item tmt-ui-rail-sub-item', child, selected);
-      childRow.classList.add('tmt-ui-rail-menu-row');
-      childRow.dataset.menuItem = child.id;
-      childRow.dataset.menuGroup = String(index);
+      entry.classList.add('tmt-ui-rail-menu-row');
+      entry.dataset.menuItem = child.id;
+      entry.dataset.menuGroup = String(index);
       link.dataset.railPart = 'link';
-      childRow.append(link);
+      entry.append(link);
       if (child.actions?.length)
         interactions(() => {
-          const branch = live()?.children;
-          return branch ? { items: [...branch] } : undefined;
-        }).decorate(childRow, link, child);
-      children.append(childRow);
+          const siblings = itemAt(latest.menu?.groups[index]?.items, branch)?.children;
+          return siblings ? { items: [...siblings] } : undefined;
+        }).decorate(entry, link, child);
+      if (found?.length) {
+        const nested = document.createElement('ul');
+        nested.className = 'tmt-ui-rail-sub-children';
+        nested.setAttribute('aria-label', child.label);
+        for (const match of found)
+          nested.append(childRow(match.item, [...branch, child.id], match.children));
+        entry.append(nested);
+      } else if (!found && child.children?.length)
+        disclose(entry, child, index, selected, [...branch, child.id]);
+      return entry;
+    };
+    const draw = (query: string) => {
+      if (!query) for (const child of item.children!) children.append(childRow(child, path));
+      else
+        for (const match of kept(item.children!, query))
+          children.append(childRow(match.item, path, match.children));
+    };
+    const filter = item.filter && below(item) >= item.filter.from ? item.filter : undefined;
+    if (!filter) {
+      draw('');
+      row.append(children);
+      return;
     }
+    // The query is the rail's: it outlives a repaint of the same branch, and a new view redraws it.
+    const key = `${index}/${path.join('/')}`;
+    const search = document.createElement('li');
+    search.className = 'tmt-ui-rail-filter';
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.className = 'tmt-ui-rail-search tmt-ui-rail-filter-input';
+    input.placeholder = filter.label;
+    input.setAttribute('aria-label', filter.label);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.dataset.railPart = 'filter';
+    input.value = filters.get(key) ?? '';
+    const status = document.createElement('span');
+    status.className = 'tmt-ui-rail-filter-count';
+    status.setAttribute('aria-live', 'polite');
+    search.append(input, status);
+    const refresh = () => {
+      const query = input.value.trim().toLowerCase();
+      // The rows go and the field stays: removing it would drop the focus of whoever is typing.
+      while (search.nextSibling) search.nextSibling.remove();
+      draw(query);
+      const shown = children.querySelectorAll('a.tmt-ui-rail-sub-item').length;
+      status.textContent = query ? `${shown} of ${below(item)}` : '';
+      children.toggleAttribute('data-filtered', Boolean(query));
+    };
+    input.oninput = () => {
+      if (input.value) filters.set(key, input.value);
+      else filters.delete(key);
+      refresh();
+    };
+    input.onkeydown = (event) => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        children.querySelector<HTMLAnchorElement>('a.tmt-ui-rail-sub-item')?.focus();
+      } else if (event.key === 'Escape' && input.value) {
+        // A query clears before Escape closes the menu.
+        event.stopPropagation();
+        input.value = '';
+        filters.delete(key);
+        refresh();
+      }
+    };
+    children.append(search);
+    refresh();
     row.append(children);
   };
   // Up/Down walk the visible rows; Right/Left open, enter, close or leave a branch. Alt+Up/Down
@@ -1182,7 +1340,10 @@ export function mountShell(
       anchor.append(icon(document, item.icon), label);
       if (badge) {
         anchor.append(attention(document));
-        tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ''}`);
+        tipFor(
+          anchor,
+          `${item.label}, ${badge.text} ${badge.text === '1' ? 'needs' : 'need'} you${item.note ? `: ${item.note}` : ''}`,
+        );
       }
       const row = document.createElement('li');
       row.append(anchor);
@@ -1204,6 +1365,7 @@ export function mountShell(
   // rows patches them in place, so a press in progress, hover, keyboard focus and an open tip survive.
   let shown = '';
   const render = (next: ShellView) => {
+    if (next.menu) checkShellMenu(next.menu);
     latest = next;
     const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
     openModule.textContent = here?.label ?? 'Home';
@@ -1352,15 +1514,15 @@ const tall = (element: Element) => units(element.getBoundingClientRect().height)
  * any children) and depth, and the settings row. Heading-less groups draw their rows straight into
  * the list, so a run of them is one group here; it draws the same. */
 function geometryOf(list: Element): ShellMenuGeometry {
-  const rows = (items: Iterable<Element>) =>
+  const rows = (items: Iterable<Element>, depth = 0): ShellMenuGeometry['groups'][number]['rows'] =>
     [...items].flatMap((row) => {
       const children = row.querySelector(':scope > .tmt-ui-rail-sub-children');
-      if (!children) return [{ height: tall(row), depth: 0 as const }];
+      if (!children) return [{ height: tall(row), depth }];
       const top =
         children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop);
       return [
-        { height: units(top - row.getBoundingClientRect().top), depth: 0 as const },
-        ...[...children.children].map((child) => ({ height: tall(child), depth: 1 as const })),
+        { height: units(top - row.getBoundingClientRect().top), depth },
+        ...rows(children.children, depth + 1),
       ];
     });
   const groups: ShellMenuGeometry['groups'] = [];
@@ -1405,22 +1567,30 @@ function blankMenu(geometry: ShellMenuGeometry) {
       section.append(sized('div', group.head, 'tmt-ui-rail-sub-group'), entries);
       list.append(section);
     }
-    const branches: { height: number; children: number[] }[] = [];
-    for (const { height, depth } of group.rows)
-      if (depth === 1 && branches.length) branches.at(-1)!.children.push(height);
-      else branches.push({ height, children: [] });
-    for (const { height, children } of branches) {
-      if (!children.length) {
-        entries.append(sized('li', height));
-        continue;
-      }
+    // Each row holds the deeper rows that follow it; a row deeper than any open parent joins the
+    // deepest one.
+    interface Branch {
+      height: number;
+      children: Branch[];
+    }
+    const roots: Branch[] = [];
+    const open: Branch[] = [];
+    for (const { height, depth } of group.rows) {
+      const branch: Branch = { height, children: [] };
+      open.length = Math.min(depth, open.length);
+      (open.at(-1)?.children ?? roots).push(branch);
+      open.push(branch);
+    }
+    const draw = ({ height, children }: Branch): HTMLLIElement => {
+      if (!children.length) return sized('li', height);
       const row = document.createElement('li');
       const nested = document.createElement('ul');
       nested.className = 'tmt-ui-rail-sub-children';
-      nested.append(...children.map((child) => sized('li', child)));
+      nested.append(...children.map(draw));
       row.append(sized('div', height), nested);
-      entries.append(row);
-    }
+      return row;
+    };
+    for (const branch of roots) entries.append(draw(branch));
   }
   if (geometry.settings !== null)
     list.append(sized('li', geometry.settings, 'tmt-ui-rail-settings'));

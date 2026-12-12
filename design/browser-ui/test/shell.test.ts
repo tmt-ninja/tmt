@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import {
+  checkShellMenu,
   describedMenu,
   entryCounts,
+  MAX_MENU_DEPTH,
+  MAX_MENU_ROWS,
   mountShell,
   moduleMount,
   shellAddress,
@@ -297,11 +300,160 @@ it('selects one visible row: a current child while its parent is open, else the 
   expect(visibleCurrent(undefined)).toBeUndefined();
 });
 
+/** A three-level menu (#7522): teams > core > pm > its agent, gui beside core. */
+function deepMenu(current: string, open: readonly string[]): ShellMenu {
+  const entry = (id: string, children?: ShellMenuItem[]): ShellMenuItem => ({
+    id,
+    label: id,
+    href: `/colab/pages/${id}`,
+    current: id === current,
+    ...(children ? { children, expanded: open.includes(id), toggle: () => {} } : {}),
+  });
+  return {
+    title: 'Colab',
+    groups: [
+      {
+        items: [
+          entry('teams', [
+            entry('tmt-core', [entry('tmt-core-pm', [entry('pm-1')])]),
+            entry('tmt-gui', [entry('gui-4'), entry('gui-6')]),
+          ]),
+        ],
+      },
+    ],
+  };
+}
+
+it('selects the nearest folded parent of a current row at any depth (#7522)', () => {
+  const all = ['teams', 'tmt-core', 'tmt-core-pm', 'tmt-gui'];
+  expect(visibleCurrent(deepMenu('pm-1', all))?.id).toBe('pm-1');
+  expect(visibleCurrent(deepMenu('pm-1', ['teams', 'tmt-core']))?.id).toBe('tmt-core-pm');
+  expect(visibleCurrent(deepMenu('pm-1', ['teams']))?.id).toBe('tmt-core');
+  expect(visibleCurrent(deepMenu('pm-1', []))?.id).toBe('teams');
+  expect(visibleCurrent(deepMenu('gui-6', all))?.id).toBe('gui-6');
+});
+
+it('refuses a menu it cannot draw whole: depth, rows, a cycle or a repeated id path (#7522)', () => {
+  expect(() => checkShellMenu(deepMenu('none', []))).not.toThrow();
+  const row = (id: string, children?: ShellMenuItem[]): ShellMenuItem => ({
+    id,
+    label: id,
+    href: `/${id}`,
+    current: false,
+    ...(children ? { children } : {}),
+  });
+  const menu = (items: ShellMenuItem[]): ShellMenu => ({ title: 'Colab', groups: [{ items }] });
+  // MAX_MENU_DEPTH levels of children draw; one more is refused.
+  const chain = (depth: number): ShellMenuItem =>
+    depth ? row(`level-${depth}`, [chain(depth - 1)]) : row('leaf');
+  expect(() => checkShellMenu(menu([chain(MAX_MENU_DEPTH)]))).not.toThrow();
+  expect(() => checkShellMenu(menu([chain(MAX_MENU_DEPTH + 1)]))).toThrow(
+    `nests deeper than ${MAX_MENU_DEPTH} levels`,
+  );
+  // Rows count across levels, groups and the settings row.
+  const many = (count: number) => Array.from({ length: count }, (_, index) => row(`r${index}`));
+  expect(() => checkShellMenu(menu([row('parent', many(MAX_MENU_ROWS - 1))]))).not.toThrow();
+  expect(() =>
+    checkShellMenu({ ...menu([row('parent', many(MAX_MENU_ROWS - 1))]), settings: row('s') }),
+  ).toThrow(`more than ${MAX_MENU_ROWS} rows`);
+  // A row inside itself.
+  const loop = row('loop', []);
+  (loop.children as ShellMenuItem[]).push(loop);
+  expect(() => checkShellMenu(menu([loop]))).toThrow('group 0/loop/loop contains itself');
+  // One id twice under one parent is refused; the same id under two parents is two paths.
+  expect(() => checkShellMenu(menu([row('a', [row('x'), row('x')])]))).toThrow(
+    'two rows at group 0/a/x',
+  );
+  expect(() => checkShellMenu(menu([row('a', [row('x')]), row('b', [row('x')])]))).not.toThrow();
+  expect(() => checkShellMenu(menu([row('a'), row('a')]))).toThrow('two rows at group 0/a');
+});
+
+it('draws open branches at any depth and filters a branch once it is long (#7522)', () => {
+  const root = document.createElement('div');
+  const content = document.createElement('div');
+  content.className = 'tmt-ui-shell-content';
+  const bar = document.createElement('div');
+  bar.className = 'tmt-ui-shell-bar';
+  content.append(bar);
+  root.append(content);
+  // In the document, so focus is real.
+  document.body.append(root);
+  const rail = {
+    main: [
+      { id: 'colab', label: 'Colab', icon: 'file-text' as const, href: '/colab', current: true },
+    ],
+    bottom: [],
+  };
+  const all = ['teams', 'tmt-core', 'tmt-core-pm', 'tmt-gui'];
+  const shell = mountShell(root, { rail, menu: deepMenu('pm-1', all) });
+  try {
+    const labels = () =>
+      [...root.querySelectorAll<HTMLAnchorElement>('a.tmt-ui-rail-sub-item')].map((link) => {
+        let depth = 0;
+        let at = link.closest('ul');
+        while (at?.classList.contains('tmt-ui-rail-sub-children')) {
+          depth += 1;
+          at = at.parentElement!.closest('ul');
+        }
+        return `${'>'.repeat(depth)}${link.dataset.id}`;
+      });
+    expect(labels()).toEqual([
+      'teams',
+      '>tmt-core',
+      '>>tmt-core-pm',
+      '>>>pm-1',
+      '>tmt-gui',
+      '>>gui-4',
+      '>>gui-6',
+    ]);
+    expect(root.querySelector('a[data-id="pm-1"]')?.getAttribute('aria-current')).toBe('page');
+    // A folded middle branch hides what is under it and selects itself.
+    shell.update({ rail, menu: deepMenu('pm-1', ['teams', 'tmt-core']) });
+    expect(labels()).toEqual(['teams', '>tmt-core', '>>tmt-core-pm', '>tmt-gui']);
+    expect(root.querySelector('a[data-id="tmt-core-pm"]')?.getAttribute('aria-current')).toBe(
+      'page',
+    );
+    // No field until the branch has `from` rows below it.
+    const filtered = (from: number) => {
+      const menu = deepMenu('pm-1', ['teams']);
+      menu.groups[0]!.items[0]!.filter = { label: 'Filter teams and agents', from };
+      return menu;
+    };
+    shell.update({ rail, menu: filtered(7) });
+    expect(root.querySelector('.tmt-ui-rail-filter')).toBeNull();
+    shell.update({ rail, menu: filtered(6) });
+    const input = root.querySelector<HTMLInputElement>('.tmt-ui-rail-filter-input')!;
+    expect(input.getAttribute('aria-label')).toBe('Filter teams and agents');
+    // A match keeps every parent above it, open, whatever their own state; typing keeps the field.
+    input.focus();
+    input.value = 'PM-';
+    input.dispatchEvent(new Event('input'));
+    expect(document.activeElement).toBe(input);
+    expect(labels()).toEqual(['teams', '>tmt-core', '>>tmt-core-pm', '>>>pm-1']);
+    expect(root.querySelector('.tmt-ui-rail-filter-count')?.textContent).toBe('3 of 6');
+    // The query outlives a new view; Escape clears it before it closes the menu.
+    shell.update({ rail, menu: { ...filtered(6), title: 'Colab work' } });
+    expect(root.querySelector<HTMLInputElement>('.tmt-ui-rail-filter-input')!.value).toBe('PM-');
+    expect(labels()).toEqual(['teams', '>tmt-core', '>>tmt-core-pm', '>>>pm-1']);
+    const again = root.querySelector<HTMLInputElement>('.tmt-ui-rail-filter-input')!;
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+    again.dispatchEvent(escape);
+    expect(again.value).toBe('');
+    expect(labels()).toEqual(['teams', '>tmt-core', '>tmt-gui']);
+    expect(root.querySelector('.tmt-ui-rail-filter-count')?.textContent).toBe('');
+  } finally {
+    shell.dispose();
+    root.remove();
+  }
+});
+
 it('draws a remembered menu geometry only when every part of it is well formed (#6750, #6757)', () => {
-  const row = (height: number, depth: 0 | 1 = 0) => ({ height, depth });
+  const row = (height: number, depth = 0) => ({ height, depth });
   const shape = {
     groups: [
       { head: null, rows: [row(2176), row(2304), row(2240, 1), row(1984, 1)] },
+      // Any depth up to MAX_MENU_DEPTH, a child after the row it belongs to (#7522).
+      { head: 1792, rows: [row(2176), row(2240, 1), row(2240, 2), row(1984, 3), row(1984, 1)] },
       { head: 1792, rows: [] },
     ],
     settings: 2304,
@@ -326,13 +478,26 @@ it('draws a remembered menu geometry only when every part of it is well formed (
     },
     { colab: { groups: [{ head: null, rows: ['list'] }], settings: null } },
     { colab: { groups: [{ head: null, rows: [{ icon: 'list', child: false }] }], settings: null } },
-    // A height that is not a whole layout unit, negative, past 1000px or text; a depth past 1; a
-    // child first; another key; a missing part.
+    // A height that is not a whole layout unit, negative, past 1000px or text; a depth that skips a
+    // level, is not whole or is past MAX_MENU_DEPTH; a child first; another key; a missing part.
     { colab: { groups: [{ head: null, rows: [row(21.5)] }], settings: null } },
     { colab: { groups: [{ head: null, rows: [row(-64)] }], settings: null } },
     { colab: { groups: [{ head: null, rows: [row(64_001)] }], settings: null } },
     { colab: { groups: [{ head: null, rows: [{ height: '34px', depth: 0 }] }], settings: null } },
     { colab: { groups: [{ head: null, rows: [{ height: 64, depth: 2 }] }], settings: null } },
+    { colab: { groups: [{ head: null, rows: [row(64), row(64, 2)] }], settings: null } },
+    { colab: { groups: [{ head: null, rows: [row(64), row(64, 0.5)] }], settings: null } },
+    {
+      colab: {
+        groups: [
+          {
+            head: null,
+            rows: Array.from({ length: MAX_MENU_DEPTH + 2 }, (_, depth) => row(64, depth)),
+          },
+        ],
+        settings: null,
+      },
+    },
     { colab: { groups: [{ head: null, rows: [row(64, 1)] }], settings: null } },
     {
       colab: {

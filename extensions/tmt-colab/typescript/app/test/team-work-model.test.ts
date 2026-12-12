@@ -92,6 +92,15 @@ it('keeps the tree expansion in the Work URL and drops what is not a page ID (#7
   });
 });
 
+it('opens New page from the Work URL only for create=true (#7522)', () => {
+  expect(validateWorkSearch({ view: 'team', create: true })).toMatchObject({
+    view: 'team',
+    create: true,
+  });
+  for (const create of ['true', 1, false, undefined])
+    expect(validateWorkSearch({ create }).create).toBeUndefined();
+});
+
 it('a page joins the Chat of the nearest Work page above it (#7314)', () => {
   const pages = [
     page('lead', { team: 'tmt-gui' }),

@@ -2871,6 +2871,95 @@ a.tmt-block-mention:focus-visible {
 
 }
 
+/* src/tree.css */
+
+@scope (.tmt-design-docs) {
+
+.tmt-ui-tree {
+  display: grid;
+  gap: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-text);
+  font-family: var(--tmt-ui-font-body);
+  font-size: 14px;
+}
+.tmt-ui-tree-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-ui-tree-filter > input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tmt-ui-control-size);
+  box-sizing: border-box;
+  padding: 0 var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-field);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.tmt-ui-tree-filter-count,
+.tmt-ui-tree-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+}
+.tmt-ui-tree-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tmt-ui-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--tmt-ui-space-s) 0 var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-card);
+  cursor: default;
+}
+.tmt-ui-tree-row:hover,
+.tmt-ui-tree-row[aria-selected='true'] {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-selected-text);
+}
+.tmt-ui-tree-row[aria-selected='true'] {
+  font-weight: 600;
+}
+.tmt-ui-tree-row:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.tmt-ui-tree-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--tmt-ui-color-secondary);
+}
+svg.tmt-ui-tree-chevron {
+  cursor: pointer;
+}
+.tmt-ui-tree-row[aria-expanded='true'] > .tmt-ui-tree-chevron {
+  rotate: 90deg;
+}
+.tmt-ui-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+}
+
 /* src/chat/chat.css */
 @keyframes tmt-chat-dot {
   from {

@@ -154,6 +154,7 @@
         "BrowserChart",
         "BrowserCheckbox",
         "BrowserDisclosure",
+        "BrowserTree",
         "BrowserSection",
         "BrowserStatusTile",
         "BrowserToggle",

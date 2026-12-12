@@ -90,6 +90,8 @@ const entries: Record<string, string> = {
   './page-list.css': 'Styles for the page-list parts',
   './blocks': 'Components entries for structured blocks',
   './blocks.css': 'Styles for structured block entries',
+  './tree': 'Components entry for the tree (BrowserTree)',
+  './tree.css': 'Styles for the tree (BrowserTree)',
   './manage-list': 'Browser entry shell (ordered management list and dialog)',
   './gallery/frames': 'the gallery itself',
   './docs-embed': 'the docs site itself, hosted by Colab Design',

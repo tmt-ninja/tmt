@@ -6282,6 +6282,12 @@ and the Next line using the Work home stylesheet. They accept display values onl
 and ordered titles are JSON arrays in attributes. Their catalog entries give examples and list the
 enumerated values. They request no host data and create no navigation or order writes.
 
+The tmt GUI tree tag (`tmt-ui-tree`, #7522) renders authored rows that fold, such as teams and their
+agents: depth-first entries with a depth, a label, an optional agent mark and a needs-you count, the
+current row with its parents open, and a filter field from a row count. Its stylesheet is
+`@tmt/browser-ui/tree.css`, loaded only by a frame that declares the part. It accepts display values
+only, requests no host data and creates no navigation.
+
 The tmt GUI's block and structured-page tags (question, image, mockup, work bundle and page view
 among them) render their browser-ui part through `ui`; the `page` data and `PageListTable` slot
 capabilities above stay declared by the tags that need them, and a page view with authored `rows`

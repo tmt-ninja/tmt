@@ -28,6 +28,8 @@ export interface TeamNode extends TeamCounts {
   parent?: string;
   children: TeamNode[];
   members: TeamMember[];
+  /** Pages an agent owns whose nearest Work page is this one (#7522), in list order. */
+  agents: PageSummary[];
 }
 
 export interface TeamTree {
@@ -150,12 +152,18 @@ export function teamTree(pages: readonly PageSummary[]): TeamTree {
       parent: workAncestor(page, byId),
       children: [],
       members: assignees(page),
+      agents: [],
       // Its own to-dos and waiting questions; the subtree is added below.
       done: page.summary?.todoCount?.done ?? 0,
       total: page.summary?.todoCount?.total ?? 0,
       needsYou: page.summary?.needsYou ?? 0,
       lastMs: page.lastUpdateAtMs ?? undefined,
     });
+  }
+  for (const page of live) {
+    if (byPage.has(page.id) || !page.summary?.fields?.owner) continue;
+    const work = workAncestor(page, byId);
+    if (work) byPage.get(work)!.agents.push(page);
   }
   const roots: TeamNode[] = [];
   for (const node of byPage.values())

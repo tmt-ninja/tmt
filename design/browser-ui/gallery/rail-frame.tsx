@@ -61,11 +61,13 @@ function NativeRail({
 /** Sample domain data; only the shared rail is under review, not a product menu adoption. */
 export function RailFrame({ params }: { params: URLSearchParams }) {
   const interactive = params.get('interactive') === 'true';
-  const tree = params.get('tree') === 'true';
+  // `tree=deep` adds a Teams branch three levels deep with a filter (#7522).
+  const deep = params.get('tree') === 'deep';
+  const tree = params.get('tree') === 'true' || deep;
   const icons = params.get('icons') === 'true';
   const dashboardDefaults = params.get('dashboard-defaults') === 'true';
   const [selected, setSelected] = useState(interactive ? 'project' : tree ? 'night-1' : 'all');
-  const [open, setOpen] = useState(['tmt-gui']);
+  const [open, setOpen] = useState(deep ? ['tmt-gui', 'teams', 'team-core'] : ['tmt-gui']);
   const [order, setOrder] = useState(['project', 'empty', 'notes']);
   const [holdMoves, setHoldMoves] = useState(false);
   const [reorderEnabled, setReorderEnabled] = useState(true);
@@ -225,6 +227,43 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
         ],
         settings: entry('colab-settings', 'Colab settings'),
       };
+      if (deep) {
+        const agent = (id: string, extra: Partial<ShellMenuItem> = {}) =>
+          entry(id, id, { icon: 'user', ...extra });
+        result.menu.groups.push({
+          items: [
+            squad(
+              'teams',
+              [
+                squad(
+                  'team-core',
+                  [
+                    squad('team-core-pm', [agent('pm-1')], { label: 'tmt-core-pm' }),
+                    agent('tmt-lead'),
+                  ],
+                  {
+                    label: 'tmt-core',
+                    note: 'Core: discussion and tracking',
+                    count: shellCount(1),
+                  },
+                ),
+                squad('team-gui', [agent('gui-4', { count: shellCount(1) }), agent('gui-6')], {
+                  label: 'tmt-gui',
+                  count: shellCount(2),
+                }),
+                entry('team-tui', 'tmt-tui'),
+                entry('team-go', 'tmt-go'),
+              ],
+              {
+                label: 'Teams',
+                icon: 'users',
+                count: shellCount(3),
+                filter: { label: 'Filter teams and agents', from: 8 },
+              },
+            ),
+          ],
+        });
+      }
     }
     if (interactive) {
       const group = result.menu!.groups[1]!;
@@ -314,6 +353,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
     revision,
     interactive,
     tree,
+    deep,
     icons,
     dashboardDefaults,
     open,
