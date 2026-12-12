@@ -412,7 +412,25 @@ for (const renderer of ['native', 'react'])
       const page = await context.newPage();
       await page.goto(`/?frame=rail&interactive=true&icons=true&renderer=${renderer}`);
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      await sideMenuOpener(page).click();
+      await sideMenuOpener(page).tap();
+      // A non-current row must expose both commands before the first touch or focus.
+      const remote = page.locator('li[data-menu-item="empty"]');
+      const edit = remote.getByRole('button', { name: 'Edit Remote', exact: true });
+      const remove = remote.getByRole('button', { name: 'Delete Remote', exact: true });
+      const count = remote.locator('.tmt-ui-shell-count');
+      await expect(edit).toBeVisible();
+      await expect(remove).toBeVisible();
+      await expect(count).toHaveText('4');
+      await expect(count).toBeVisible();
+      const total = (await count.boundingBox())!;
+      expect(total.x + total.width).toBeLessThanOrEqual((await edit.boundingBox())!.x);
+      const status = page.locator('[data-host-status]');
+      await edit.tap();
+      await expect(status).toHaveText('Edit empty 0');
+      await sideMenuOpener(page).tap();
+      await remove.tap();
+      await expect(status).toHaveText('Delete empty 0');
+      await sideMenuOpener(page).tap();
       const row = page.locator('li[data-menu-item="project"]');
       await row.locator(':scope > a').focus();
       await expect(row.locator(':scope > .tmt-ui-swap > svg[data-swap=rest]')).toHaveCSS(

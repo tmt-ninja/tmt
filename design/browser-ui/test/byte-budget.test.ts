@@ -26,7 +26,9 @@ import { gzipSync } from 'node:zlib';
 // on its own line, 27,608 to 27,671 (GUI lead approval on #7522).
 // #7544: a page's head row matches the bar's top row, never its notices row, 27,671 to 27,672
 // (GUI lead approval on #7544).
-const approvedGzipBytes = 27_672;
+// #7532: visible rail commands beside counts on coarse pointers, 27,672 to 27,718 (+46).
+// GUI lead approved the exact measurement with no headroom.
+const approvedGzipBytes = 27_718;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */

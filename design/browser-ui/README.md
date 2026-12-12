@@ -67,11 +67,9 @@ is excluded from formatting; authored CSS remains formatted. Source-level policy
 the assembled source, byte checks inspect the distribution, and browser comparisons verify
 that compilation preserves computed paint and layout. The check compares expected bytes without writing. `test/byte-budget.test.ts` holds the gzip
 size (level 9) of `generated/static.css` plus `generated/ui.css` to the approved figure in that
-test, and `generated/editorial.css` to its own. The current shared cap is 23,006 bytes
-(22,685 + 321 for the shared rail, attention dot, metric roles and grip interaction), measured by
-[Linux CI](https://github.com/tmt-ninja/tmt/actions/runs/41228247407/job/124619513775).
-The test comment records the current owner-approved measurement without headroom;
-the editorial cap and UI foundation budget are unchanged. Overlapping changes rebase
+test, and `generated/editorial.css` to its own.
+The test records the current owner-approved measurement without headroom and the
+history of changes to each cap. Overlapping changes rebase
 and re-measure rather than adding allowances.
 Class encapsulation is retained, and further increases return to the lead. Each pull request
 that changes these stylesheets reports their raw sizes. Consumers embed checked CSS;
@@ -247,8 +245,9 @@ The shell keeps the key through the current task because native listeners can ru
 between handlers; #6016 tracks sharing this lifetime with the UI menu helper.
 
 A `ShellMenuItem.actions` list provides up to two labelled icon commands. They are siblings
-of the navigation link and never activate it. On hover or focus within the row, commands
-replace the visible total and attention dot in their reserved trailing area; their icons are 16px with 1.75
+of the navigation link and never activate it. On coarse pointers, commands are visible as soon as
+the menu opens, beside the total and attention dot. On other pointers, hovering or keyboard-focusing
+the row reveals its commands in place of the total and dot. Command icons are 16px with 1.75
 stroke and the button targets are at least 28px. Labels and row geometry do not shift. The left reorder handle uses the shared `.tmt-ui-swap` slot: its decorative leading
 icon is the `data-swap="rest"` child and the grip is the `data-swap="reveal"` child.
 The slot owns opacity/visibility transitions on the fast motion token, instant under
