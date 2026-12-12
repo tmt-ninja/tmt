@@ -197,15 +197,30 @@ func (a *boardApp) existingLanding(rows []OpsTreeRow) (int, bool) {
 }
 
 func (a *boardApp) paintLifted(buffer *tui.Buffer, area tui.Rect, rows []OpsTreeRow, depth int) {
-	m := a.moving
-	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "⇅ " + shortName(m.name) + "  → " + m.targetName(rows)
+	title, ok := a.savedMovingTitle(rows)
+	if m := a.moving; !ok && m != nil {
+		title, ok = shortName(m.name)+"  → "+m.targetName(rows), true
+	}
+	if !ok {
+		return
+	}
+	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "⇅ " + title
 	style := a.look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
 	fill := max(int(area.Width)-clistyle.DisplayWidth(text), 0)
 	tui.PaintLeft(buffer, area, tui.LineFromSpans(tui.StyledSpan(text, style), tui.RawSpan(strings.Repeat(" ", fill))))
 }
 
 func (a *boardApp) paintPlaceholder(buffer *tui.Buffer, area tui.Rect, depth int) {
-	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "┆ " + shortName(a.moving.name) + " · moving"
+	var name string
+	switch {
+	case a.saved.moving != nil:
+		name = a.saved.moving.row.command
+	case a.moving != nil:
+		name = a.moving.name
+	default:
+		return
+	}
+	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "┆ " + shortName(name) + " · moving"
 	tui.PaintLeft(buffer, area, tui.StyledLine(text, a.look.role(clistyle.RoleDim)))
 }
 

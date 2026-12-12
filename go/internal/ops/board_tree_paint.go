@@ -238,7 +238,10 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
 	rows := a.rows()
 	// Only a lifted agent adds a line; otherwise every row is its own line.
-	placement := a.movingPlacement(rows)
+	placement := a.savedMovingPlacement(rows)
+	if placement == nil {
+		placement = a.movingPlacement(rows)
+	}
 	landing, landed := -1, false
 	if placement != nil {
 		landing, landed = a.existingLanding(rows)
@@ -296,6 +299,11 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
+				a.addHit(stripe, hitRow, at)
+				continue
+			}
+			if row.Target.Kind == TargetLocalTerminals || row.Target.Kind == TargetSavedTerminal {
+				a.paintSavedRow(buffer, stripe, slots, rows, at, selected)
 				a.addHit(stripe, hitRow, at)
 				continue
 			}
@@ -470,7 +478,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				// A member's terminals and standalone saved children join with S6.
-				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
+				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && (a.workspace.memberHasChildren(row.Target, &snapshot.Roster) || a.hasSavedChildren(row.Target, rows))), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected, unread: a.unreadTarget(row.Target).total > 0,
 				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), workHint: workHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
 			}, look)

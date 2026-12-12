@@ -46,9 +46,16 @@ func lastSessionRun(t *testing.T, app *boardApp) uint64 {
 func runCommandCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.home.workspace.SquadLooks = nil
+	local := scene == "run-command-kept" || scene == "run-command-moving"
+	if local {
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+	}
 	app.standalone.launchDirectory = ptr("/work/core-ops-spinner")
 	app.key(tui.KeyEvent{Code: tui.CharKey('!'), Kind: tui.KeyPress})
-	resolveRunTarget(t, app)
+	if !local {
+		resolveRunTarget(t, app)
+	}
 	// A bracketed paste reaches the open form, as typed keys do (#7444).
 	app.paste("make test")
 	if scene == "run-command" {
@@ -62,6 +69,24 @@ func runCommandCase(t *testing.T, scene string, look Look) *boardApp {
 		return app
 	}
 	app.standaloneFinished(run, runSceneResult(), nil)
+	if scene == "run-command-result" {
+		return app
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	if tasks := app.standalone.session; len(tasks) == 0 || tasks[len(tasks)-1].kind != taskKeep {
+		t.Fatalf("Enter keeps the result: %+v", tasks)
+	}
+	app.standaloneKept(runSceneResult(), nil)
+	target := OpsTarget{Kind: TargetSavedTerminal, Terminal: runSceneTerminal}
+	app.workspace.Selected = &target
+	app.savedPreviewed(savedKey{runSceneTerminal, 1}, runSceneResult(), nil)
+	if scene == "run-command-moving" {
+		app.key(plainKey(tui.CharKey('m')))
+		pressKey(app, tui.KeyDown, 0)
+		if app.saved.moving == nil {
+			t.Fatal("m lifts the saved terminal")
+		}
+	}
 	return app
 }
 

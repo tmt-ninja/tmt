@@ -109,6 +109,8 @@ type boardApp struct {
 	standalone standaloneState
 	// providerAnswer is the provider form answer dialog and its drafts.
 	providerAnswer providerAnswerState
+	// saved is the saved terminals: their rows, preview and move.
+	saved savedTerminals
 	// runWorker holds the run session for the run lane.
 	runWorker *runWorker
 	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
@@ -321,7 +323,7 @@ func (a *boardApp) rows() []OpsTreeRow {
 			start = end
 		}
 	}
-	return a.withTerminalRows(rows)
+	return a.withSavedRows(a.withTerminalRows(rows))
 }
 
 func boolRank(value bool) int {

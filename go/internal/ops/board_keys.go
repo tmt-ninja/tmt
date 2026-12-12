@@ -293,6 +293,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.keepPickerKey(key) {
 		return
 	}
+	if a.saved.moving != nil && a.savedMovingKey(key) {
+		return
+	}
 	if a.moving != nil && a.movingKey(key) {
 		return
 	}
@@ -324,6 +327,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if !a.modalOpen() && a.providerAnswerKey(key) {
+		return
+	}
+	if !a.modalOpen() && a.input == nil && !a.searching && a.savedRowKey(key) {
 		return
 	}
 	a.workspaceKey(key)

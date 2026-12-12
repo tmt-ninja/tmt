@@ -158,6 +158,12 @@ func (a *boardApp) hintWord(action *Action) string {
 // search, help and quit. Moving, terminal and saved-terminal legends join
 // with their surfaces.
 func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
+	if a.saved.moving != nil {
+		return []keyHint{{"↑↓", "choose"}, {"←→", "outdent/nest"}, {"⏎", "drop"}}, []keyHint{{"Esc", "cancel"}}, true
+	}
+	if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetSavedTerminal {
+		return []keyHint{{"⏎", "Output"}, {"r", "Run again"}, {"t", "Open a shell here"}, {"m", "Move"}, {"x", "Remove"}}, nil, true
+	}
 	if m := a.moving; m != nil {
 		cancel := []keyHint{{"Esc", "cancel"}}
 		if m.order != nil {
