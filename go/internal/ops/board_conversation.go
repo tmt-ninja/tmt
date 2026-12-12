@@ -391,7 +391,7 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		s.keptKeys = kept
 		s.stale = true
 	}
-	look, glyphs, inventory, work := a.look, a.glyphs(), a.view.references, a.work.references()
+	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	changed := s.stale || rendered == nil || rendered.width != width || rendered.look != look || rendered.glyphs != glyphs ||
 		rendered.identities != inventory || !sameWork(rendered.work, work)
