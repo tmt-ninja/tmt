@@ -80,7 +80,9 @@ type linkPaint struct {
 	transcript *sessionKey
 }
 
-func (t linkTarget) inlineButton() bool { return t.kind == linkFenceCopy || t.kind == linkFenceRun }
+func (t linkTarget) inlineButton() bool {
+	return t.kind == linkFenceCopy || t.kind == linkFenceRun || t.kind == linkTerminalSend
+}
 
 // paintLinkHits clips each link to the cells the viewport shows, styles it
 // and records its hit.
