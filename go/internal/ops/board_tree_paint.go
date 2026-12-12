@@ -199,6 +199,17 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		}
 		return len(squadsOf(&snapshot.Roster, target.Identity))
 	}
+	bound := a.work.bindings(&snapshot.Roster)
+	workHint := func(target OpsTarget) *tui.Line {
+		entry, ok := bound[target.Identity]
+		if target.Kind != TargetMember || !ok {
+			return nil
+		}
+		// The native chip is a Line styled muted whose spans tree_row copies
+		// without the line style, so it draws in the terminal's default.
+		line := tui.LineFromSpans(tui.RawSpan(entry.binding.chip(entry.count)))
+		return &line
+	}
 	var totals tui.Line
 	switch {
 	case a.moving != nil:
@@ -435,7 +446,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
-				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
+				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), workHint: workHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
 			}, look)
 			if row.Target.Kind == TargetMember {
 				waiting := row.Activity != nil && row.Activity.Waiting
