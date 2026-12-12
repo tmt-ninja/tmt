@@ -81,13 +81,6 @@ type Signer interface {
 	Sign(message []byte) [64]byte
 }
 
-// Holds cancels held sends when their device's sessions or authority end.
-// The operation owner supplies it; without one no send can be held.
-type Holds interface {
-	CancelPending(ctx context.Context, store *remotestore.Store, client *string, now uint64) error
-	CancelInvalid(ctx context.Context, store *remotestore.Store, now uint64) error
-}
-
 // Config is what a door's session owner is built from.
 type Config struct {
 	MachineID  string
@@ -102,7 +95,6 @@ type Config struct {
 	Clock Clock
 	// SessionLimit reads the current per-device session cap; nil means none.
 	SessionLimit func() *int
-	Holds        Holds
 }
 
 // Sessions owns the live door sessions. Lock order is the live fence, then
@@ -440,8 +432,8 @@ func (s *Sessions) EndDevice(ctx context.Context, client string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.storeMu.Lock()
-	if now, ok := wallNow(); ok && s.cfg.Holds != nil {
-		_ = s.cfg.Holds.CancelPending(ctx, s.cfg.Store, &client, now)
+	if now, ok := wallNow(); ok {
+		_ = s.cfg.Store.CancelPendingHolds(ctx, &client, now)
 	}
 	s.storeMu.Unlock()
 	for id, session := range s.live.bySession {
@@ -705,10 +697,8 @@ func (s *Sessions) Maintain(ctx context.Context) error {
 	}
 	s.storeMu.Lock()
 	defer s.storeMu.Unlock()
-	if s.cfg.Holds != nil {
-		if err := s.cfg.Holds.CancelInvalid(ctx, s.cfg.Store, now); err != nil {
-			return err
-		}
+	if err := s.cfg.Store.CancelInvalidHolds(ctx, now); err != nil {
+		return err
 	}
 	return s.cfg.Store.PruneSessions(ctx, s.cfg.WindowID, now)
 }
@@ -719,8 +709,8 @@ func (s *Sessions) Shutdown(ctx context.Context) {
 	defer s.mu.Unlock()
 	s.live.stopped = true
 	s.storeMu.Lock()
-	if now, ok := wallNow(); ok && s.cfg.Holds != nil {
-		_ = s.cfg.Holds.CancelPending(ctx, s.cfg.Store, nil, now)
+	if now, ok := wallNow(); ok {
+		_ = s.cfg.Store.CancelPendingHolds(ctx, nil, now)
 	}
 	s.storeMu.Unlock()
 	for id := range s.live.bySession {
