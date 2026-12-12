@@ -1,4 +1,4 @@
-import type { CargoWorkspace } from './cargo-workspace.mjs';
+import type { ReleaseWorkspace } from './ci-scope.mjs';
 import type { ComponentMap } from './ci-scope.mjs';
 export const REQUIRED_CONTEXTS: readonly string[];
 export const EARLY_GATES: readonly string[];
@@ -51,7 +51,7 @@ export function releaseCommits(
     to: string;
     product: string;
     map: ComponentMap;
-    workspace?: CargoWorkspace;
+    workspace?: ReleaseWorkspace;
   },
   readGit?: (args: string[]) => string
 ): { sha: string; subject: string; body: string; breaking: boolean }[];
