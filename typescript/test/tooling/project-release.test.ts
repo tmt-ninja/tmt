@@ -470,7 +470,7 @@ describe('full repository-state release sweep', () => {
     }));
 
   it.each(['tmt-cli-style', 'tmt-invoke'])(
-    'adds released extension consumers for %s; the Go CLI keeps it only through Herdr',
+    'adds released extension consumers for %s; the Go CLI no longer reads it',
     (leaf) => {
       const file = `rust/crates/${leaf}/src/lib.rs`;
       const before = {
@@ -480,9 +480,9 @@ describe('full repository-state release sweep', () => {
       expect(affectedProducts([file], before)).toEqual({ products: ['cli'], unpublished: [] });
       expect(affectedProducts([file], map, workspace)).toEqual({
         products:
-          // rust/crates counts for the Go CLI only through its shipped Herdr companion (#6938).
+          // rust/crates counts for the Go CLI only through its Go commands (#6938, #7485).
           leaf === 'tmt-invoke'
-            ? ['cli', 'colab', 'digest', 'driver-herdr', 'ops', 'remote']
+            ? ['colab', 'digest', 'driver-herdr', 'ops', 'remote']
             : ['colab', 'digest', 'ops', 'remote'],
         unpublished: [],
       });
@@ -495,7 +495,7 @@ describe('full repository-state release sweep', () => {
 
   it('requires activated Ops publication for shared leaves and attributes TUI only to Ops', () => {
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['cli', 'colab', 'digest', 'driver-herdr', 'ops', 'remote'],
+      products: ['colab', 'digest', 'driver-herdr', 'ops', 'remote'],
       unpublished: [],
     });
     expect(affectedProducts(['rust/crates/tmt-tui/src/lib.rs'], actualMap, workspace)).toEqual({
@@ -526,13 +526,7 @@ describe('full repository-state release sweep', () => {
           text: 'tmt-ops 0.1.0-alpha.1',
           waiting:
             leaf === 'tmt-invoke'
-              ? [
-                  'Awaiting cli',
-                  'Awaiting colab',
-                  'Awaiting digest',
-                  'Awaiting driver-herdr',
-                  'Awaiting remote',
-                ]
+              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr', 'Awaiting remote']
               : ['Awaiting colab', 'Awaiting digest', 'Awaiting remote'],
         });
         releases.push(release('v5.0.0-alpha.2', 1));
@@ -559,10 +553,8 @@ describe('full repository-state release sweep', () => {
         }
         const row = reconcile(input).rows[0];
         expect(row.status).toBe('Released');
-        if (leaf === 'tmt-invoke') {
-          expect(row.text).toContain('tmt-driver-herdr 0.1.0-alpha.1');
-          expect(row.text).toContain('tmt-cli 5.0.0-alpha.2');
-        } else expect(row.text).not.toContain('tmt-cli');
+        if (leaf === 'tmt-invoke') expect(row.text).toContain('tmt-driver-herdr 0.1.0-alpha.1');
+        expect(row.text).not.toContain('tmt-cli');
         expect(row.text).toContain('tmt-ops 0.1.0-alpha.1');
         expect(row.text).toContain('tmt-digest 0.1.0-alpha.1');
         expect(row.waiting).toEqual([]);

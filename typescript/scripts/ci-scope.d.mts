@@ -13,6 +13,8 @@ export interface ComponentMap {
     readonly go?: {
       readonly platforms: readonly string[];
       readonly files: readonly string[];
+      /** The archive's Go executables; ./cmd/tmt alone in snapshots that predate #7485. */
+      readonly commands: readonly string[];
       readonly cargoCompanions: readonly string[];
       readonly closureOnly: readonly string[];
     };
@@ -148,7 +150,9 @@ export function readGoTmtSources(
     options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
   ) => string,
   /** Release platforms (GOOS/GOARCH) read offline and unioned; absent reads the host. */
-  platforms?: readonly string[]
+  platforms?: readonly string[],
+  /** The Go packages built; ./cmd/tmt when absent. */
+  commands?: readonly string[]
 ): GoTmtSources;
 export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
