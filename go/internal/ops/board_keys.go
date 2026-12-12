@@ -365,6 +365,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.closeMemberFrame()
 	case "NewMember":
 		a.openNewMember()
+	case "MemberLabel":
+		a.openMemberLabel()
 	case "Rename":
 		a.openMemberEdit()
 		if c := a.newMember; c != nil && c.edit != nil {
