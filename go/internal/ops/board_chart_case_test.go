@@ -5,6 +5,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -663,7 +664,7 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 
 // multiSquadCase is workspace::moving::tests::multi_squad_board: worker in
 // infra and product, selected in product, with spare in Common pool (#7534).
-func multiSquadCase(t *testing.T, look Look) *boardApp {
+func multiSquadCase(t *testing.T, scene string, look Look) *boardApp {
 	const infra, spare = "77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888"
 	app := sceneBoard(t, look)
 	workspace := &app.view.home.workspace
@@ -681,6 +682,24 @@ func multiSquadCase(t *testing.T, look Look) *boardApp {
 	app.workspace.PoolExpanded = true
 	target := memberTarget(ptr(sceneRoom), sceneMember)
 	app.workspace.Selected = &target
+	if scene == "agents-multi-squad" {
+		return app
+	}
+	// m lifts worker in product; Up targets infra; Enter opens the leave review.
+	for _, code := range []tui.KeyCode{tui.CharKey('m'), {Kind: tui.KeyUp}, {Kind: tui.KeyEnter}} {
+		app.key(plainKey(code))
+	}
+	if scene == "agents-move-left" {
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36)))
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+		app.TakeJobs()
+		app.finishedMembershipMove(Outcome{Document: Obj(), Complete: true}, nil)
+		for index := range workspace.Roster.Squads {
+			if squad := &workspace.Roster.Squads[index]; squad.RoomID == sceneRoom {
+				squad.Members = slices.DeleteFunc(squad.Members, func(id string) bool { return id == sceneMember })
+			}
+		}
+	}
 	return app
 }
 
