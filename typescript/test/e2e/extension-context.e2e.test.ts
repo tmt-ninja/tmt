@@ -123,6 +123,15 @@ it.each(['claude', 'codex'] as const)(
       const foreign = '22222222-2222-4222-8222-222222222222';
       const hook = (event: string, id = session) => ({
         args: ['__hook', provider],
+        // Stop queues work. Observe its acknowledgement before changing hook consent.
+        waitForFlush:
+          event === 'Stop'
+            ? {
+                node: process.execPath,
+                script: path.resolve('test/support/wait-hook-flush.mjs'),
+                directory: fixture.globalDir,
+              }
+            : undefined,
         input: {
           hook_event_name: event,
           session_id: id,
@@ -176,27 +185,34 @@ it.each(['claude', 'codex'] as const)(
       }>;
       expect(results).toHaveLength(14);
       expect(results.every((item) => item.code === 0)).toBe(true);
-      // The first admitted prompt, SessionStart and enabled prompts invoke the callback. Keep
-      // repeated latency sampling out of this required correctness scenario.
-      expect(fs.readFileSync(path.join(fixture.wrapperDir, 'ctxfix-calls'), 'utf8')).toBe(
-        'context\n'.repeat(4)
-      );
       expect(results.every((item) => item.stderr === '')).toBe(true);
       expect(results[4]).not.toHaveProperty('elapsedMs');
       const id = JSON.parse(results[1].stdout).id;
-      const startup = JSON.parse(results[3].stdout).hookSpecificOutput;
+      const contribution =
+        'Extension ctxfix (informational): "Next turn: \\"quoted\\"\\nsecond line"\n';
+      // Attribute missing context before checking the aggregate append count.
+      const reportAt = (index: number, step: string) => {
+        expect(results[index].stdout, `${provider} ${step} (step ${index})`).not.toBe('');
+        return JSON.parse(results[index].stdout);
+      };
+      const startup = reportAt(3, 'SessionStart').hookSpecificOutput;
       expect(startup.hookEventName).toBe('SessionStart');
       expect(startup.additionalContext).toContain('TMT identity: "Prompt Reader"');
-      expect(JSON.parse(results[4].stdout)).toEqual({
+      expect(startup.additionalContext, 'SessionStart contribution').toContain(contribution);
+      expect(reportAt(4, 'prompt after SessionStart'), 'prompt after SessionStart').toEqual({
         hookSpecificOutput: {
           hookEventName: 'UserPromptSubmit',
-          additionalContext:
-            'Extension ctxfix (informational): "Next turn: \\"quoted\\"\\nsecond line"\n',
+          additionalContext: contribution,
         },
       });
-      expect(results[2].stdout).toBe(results[4].stdout);
-      expect(results[11].stdout).toBe(results[4].stdout);
-      for (const index of [0, 5, 6, 9, 12, 13]) expect(results[index].stdout).toBe('');
+      expect(results[2].stdout, 'first admitted prompt').toBe(results[4].stdout);
+      expect(results[11].stdout, 'prompt after re-enabling ctxfix').toBe(results[4].stdout);
+      expect(fs.readFileSync(path.join(fixture.wrapperDir, 'ctxfix-calls'), 'utf8')).toBe(
+        'context\n'.repeat(4)
+      );
+      for (const index of [0, 5, 6, 9, 12, 13]) {
+        expect(results[index].stdout, `${provider} silent step ${index}`).toBe('');
+      }
       expect(JSON.parse(results[7].stdout)).toMatchObject({ id, sessionState: 'running' });
       expect(
         JSON.parse(fs.readFileSync(path.join(fixture.wrapperDir, 'ctxfix-input'), 'utf8'))
