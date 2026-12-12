@@ -36,8 +36,8 @@ var (
 // Store owns both the SQLite connection and its Remote serving lease. Closing
 // the database first prevents a successor taking the lease while it is in use.
 type Store struct {
-	db    *sql.DB
-	lease *os.File
+	db *sql.DB
+	*serving
 }
 
 // OpenServing acquires the exclusive serve lease before opening or migrating
@@ -57,22 +57,45 @@ func OpenServing(ctx context.Context, dataRoot string) (*Store, error) {
 		lease.Close()
 		return nil, err
 	}
-	return &Store{db: db, lease: lease}, nil
+	return &Store{db: db, serving: &serving{lease: lease, directory: path}}, nil
 }
 
 func (s *Store) Close() error {
-	return errors.Join(s.db.Close(), s.lease.Close())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lease == nil {
+		return nil
+	}
+	var err error
+	if s.objects != nil {
+		err = s.objects.closeLocked()
+	}
+	err = errors.Join(err, s.db.Close(), s.lease.Close())
+	s.lease = nil
+	return err
 }
 
 func openServingDatabase(ctx context.Context, dir *os.File, directory string) (*sql.DB, error) {
-	file, err := openPrivateFile(dir, storeLeaf, os.O_RDWR|os.O_CREATE)
+	db, err := openPrivateDatabase(ctx, dir, directory, storeLeaf)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func openPrivateDatabase(ctx context.Context, dir *os.File, directory, leaf string) (*sql.DB, error) {
+	file, err := openPrivateFile(dir, leaf, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := openRemoteSQLite(ctx, directory, false)
+	db, err := openRemoteSQLite(ctx, directory, leaf, false)
 	if err != nil {
 		return nil, err
 	}
@@ -84,10 +107,6 @@ func openServingDatabase(ctx context.Context, dir *os.File, directory string) (*
 	if mode != "delete" {
 		db.Close()
 		return nil, fmt.Errorf("SQLite did not enable DELETE journaling: %s", mode)
-	}
-	if err := migrate(ctx, db); err != nil {
-		db.Close()
-		return nil, err
 	}
 	return db, nil
 }
@@ -126,7 +145,7 @@ func StoppedPort(ctx context.Context, dataRoot string) (uint16, bool, error) {
 	if err := file.Close(); err != nil {
 		return 0, false, err
 	}
-	db, err := openRemoteSQLite(ctx, directory, true)
+	db, err := openRemoteSQLite(ctx, directory, storeLeaf, true)
 	if err != nil {
 		return 0, false, err
 	}
@@ -179,7 +198,7 @@ func (s *Store) Machine(ctx context.Context) (Machine, error) {
 	return machine, tx.Commit()
 }
 
-func openRemoteSQLite(ctx context.Context, directory string, readOnly bool) (*sql.DB, error) {
+func openRemoteSQLite(ctx context.Context, directory, leaf string, readOnly bool) (*sql.DB, error) {
 	// Keep the complete admission on every replacement database/sql connection.
 	query := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(" + strconv.FormatInt(authorityWait.Milliseconds(), 10) + ")"}}
 	if !readOnly {
@@ -188,7 +207,7 @@ func openRemoteSQLite(ctx context.Context, directory string, readOnly bool) (*sq
 		query.Add("_pragma", "foreign_keys(ON)")
 		query.Add("_pragma", "synchronous(FULL)")
 	}
-	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: filepath.Join(directory, storeLeaf),
+	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: filepath.Join(directory, leaf),
 		RawQuery: query.Encode()}, sqliteopen.Options{NoFollow: true})
 	if err != nil {
 		return nil, err
