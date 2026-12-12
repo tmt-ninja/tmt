@@ -69,7 +69,20 @@ func resolveLaunch(core *Core, name string) (*Squad, *SquadError) {
 
 // launchScope resolves --squad names once, in order, without repeats.
 func launchScope(core *Core, names []string) ([]string, *SquadError) {
+	squads, err := launchSquads(core, names)
+	if err != nil {
+		return nil, err
+	}
 	var scope []string
+	for _, squad := range squads {
+		scope = append(scope, squad.RoomID)
+	}
+	return scope, nil
+}
+
+// launchSquads are the --squad names' squads, in order, without repeats.
+func launchSquads(core *Core, names []string) ([]Squad, *SquadError) {
+	var scope []Squad
 	seen := map[string]bool{}
 	for _, name := range names {
 		squad, err := resolveLaunch(core, name)
@@ -92,7 +105,7 @@ func launchScope(core *Core, names []string) ([]string, *SquadError) {
 		}
 		if !seen[squad.RoomID] {
 			seen[squad.RoomID] = true
-			scope = append(scope, squad.RoomID)
+			scope = append(scope, *squad)
 		}
 	}
 	return scope, nil

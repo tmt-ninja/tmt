@@ -31,6 +31,15 @@ func TestUIWithoutATerminalPrintsWhatLsPrints(t *testing.T) {
 		if uiStatus != lsStatus || uiOut != lsOut || !strings.Contains(uiOut, "product") {
 			t.Fatalf("json=%v: ui %d %q %q, ls %d %q", json, uiStatus, uiOut, uiErr, lsStatus, lsOut)
 		}
+		// A --squad scope (named twice, listed once) prints that squad's own listing.
+		uiStatus, uiOut, uiErr = run(t, append([]string{"ui", "--squad", "product", "--squad", "product"}, suffix...)...)
+		want := "squad product · no lead"
+		if json {
+			want = `"squad":{`
+		}
+		if uiStatus != 0 || !strings.Contains(uiOut, want) || strings.Contains(uiOut, `"squads"`) {
+			t.Fatalf("json=%v --squad: ui %d %q %q", json, uiStatus, uiOut, uiErr)
+		}
 	}
 }
 
