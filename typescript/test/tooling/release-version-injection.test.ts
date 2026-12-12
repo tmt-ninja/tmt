@@ -102,18 +102,17 @@ function fixture(product = 'cli', releaseHerdr = false) {
     ...metadata,
     packages: metadata.packages.map((p) => ({
       ...p,
-      version: snapshot.packages.includes(p.name) ? snapshot.version : p.version,
+      version: snapshot.packages?.includes(p.name) ? snapshot.version : p.version,
     })),
   });
+  // A cli injection leaves Cargo untouched; only extensions imply a lock entry.
   const updateLock = () =>
     writeFileSync(
       join(root, 'rust/Cargo.lock'),
-      product === 'cli'
-        ? files['rust/Cargo.lock'].replaceAll('5.0.0-dev', snapshot.version)
-        : files['rust/Cargo.lock'].replace(
-            `name = "tmt-${product}"\nversion = "0.1.0-dev"`,
-            `name = "tmt-${product}"\nversion = "${snapshot.version}"`
-          )
+      files['rust/Cargo.lock'].replace(
+        `name = "tmt-${product}"\nversion = "0.1.0-dev"`,
+        `name = "tmt-${product}"\nversion = "${snapshot.version}"`
+      )
     );
   return { root, files: Object.keys(files), snapshot, metadata, resolveMetadata, updateLock, map };
 }
@@ -150,13 +149,13 @@ describe('mechanical version injection', () => {
     );
   });
   it('gives the TOML helper a bounded 60 seconds for cold process startup', () => {
-    const f = fixture();
+    const f = fixture('ops');
     const spawn = vi.spyOn(childProcess, 'spawnSync');
     syncBuiltinESMExports();
     injectVersion(f.root, f.snapshot);
     expect(spawn).toHaveBeenCalledWith(
       expect.stringMatching(/\/debug\/release-version$/),
-      ['edit', f.snapshot.section, f.snapshot.oldVersion, f.snapshot.version],
+      ['edit', 'package', f.snapshot.oldVersion, f.snapshot.version],
       expect.objectContaining({ stdio: [expect.any(Number), 'pipe', 'pipe'], timeout: 60_000 })
     );
     expect(readFileSync(join(f.root, f.snapshot.manifest), 'utf8')).toBe(
@@ -164,7 +163,7 @@ describe('mechanical version injection', () => {
     );
   });
   it('feeds stdin from a file, so an input above the 64 KiB pipe buffer never uses a pipe write', () => {
-    const f = fixture();
+    const f = fixture('ops');
     // A real Cargo.lock-sized input: more than 64 KiB of packages, parsed by the real helper.
     const filler = Array.from(
       { length: 2500 },
@@ -180,8 +179,8 @@ describe('mechanical version injection', () => {
       root: f.root,
       files: f.files,
       metadata: f.metadata,
-      product: 'cli',
-      tag: 'v5.0.0-alpha.999',
+      product: 'ops',
+      tag: 'tmt-ops-v0.1.0-alpha.999',
       cut: 'a'.repeat(40),
       map: f.map,
     });
@@ -189,7 +188,10 @@ describe('mechanical version injection', () => {
     injectVersion(f.root, snapshot);
     writeFileSync(
       lockPath,
-      readFileSync(lockPath, 'utf8').replaceAll(snapshot.oldVersion, snapshot.version)
+      readFileSync(lockPath, 'utf8').replace(
+        'name = "tmt-ops"\nversion = "0.1.0-dev"',
+        `name = "tmt-ops"\nversion = "${snapshot.version}"`
+      )
     );
     // The final verification parses the full-size lock through the helper again.
     verifyVersionState(f.root, snapshot, f.resolveMetadata());
@@ -204,7 +206,7 @@ describe('mechanical version injection', () => {
     }
   });
   it('logs the duration and input size of every helper call, including a timed-out one', () => {
-    const f = fixture();
+    const f = fixture('ops');
     const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     injectVersion(f.root, f.snapshot);
     const lines = write.mock.calls.map(([line]) => String(line));
@@ -216,7 +218,7 @@ describe('mechanical version injection', () => {
       ),
     ]);
     write.mockClear();
-    const g = fixture();
+    const g = fixture('ops');
     vi.spyOn(childProcess, 'spawnSync').mockReturnValueOnce({
       pid: 0,
       output: [],
@@ -235,7 +237,7 @@ describe('mechanical version injection', () => {
   it.each(['timeout', 'exit', 'signal'])(
     'keeps the source unchanged and fails loudly on TOML helper %s',
     (failure) => {
-      const f = fixture();
+      const f = fixture('ops');
       const error = Object.assign(new Error('TOML helper timed out'), { code: 'ETIMEDOUT' });
       vi.spyOn(childProcess, 'spawnSync').mockReturnValueOnce({
         pid: 0,
@@ -269,10 +271,12 @@ describe('mechanical version injection', () => {
       Object.assign(f.snapshot, snapshot);
       expect(snapshot.version).toBe(syntheticAlphaVersion(snapshot.oldVersion));
       injectVersion(f.root, snapshot);
-      expect(() => verifyVersionState(f.root, snapshot, f.metadata)).toThrow('implied lock');
-      f.updateLock();
+      if (product !== 'cli') {
+        expect(() => verifyVersionState(f.root, snapshot, f.metadata)).toThrow('implied lock');
+        f.updateLock();
+      }
       expect(verifyVersionState(f.root, snapshot, f.resolveMetadata()).changed).toEqual(
-        ['rust/Cargo.lock', snapshot.manifest, ...(product === 'cli' ? ['go/VERSION'] : [])].sort()
+        product === 'cli' ? ['go/VERSION'] : ['rust/Cargo.lock', snapshot.manifest].sort()
       );
       writeFileSync(join(f.root, 'rust/crates/tmt-cli/src/main.rs'), 'fn unreviewed() {}\n');
       expect(() => verifyVersionState(f.root, snapshot, f.resolveMetadata())).toThrow(
@@ -280,59 +284,44 @@ describe('mechanical version injection', () => {
       );
     }
   );
-  it('edits go/VERSION, the Go CLI version source, only for a cli cut', () => {
+  it('edits only go/VERSION, the Go CLI version source, for a cli cut', () => {
     const cli = fixture();
+    expect(cli.snapshot).toMatchObject({ manifest: 'go/VERSION', oldVersion: '5.0.0-dev' });
+    expect(cli.snapshot).not.toHaveProperty('lock');
     injectVersion(cli.root, cli.snapshot);
-    cli.updateLock();
     expect(readFileSync(join(cli.root, 'go/VERSION'), 'utf8')).toBe('5.0.0-alpha.999\n');
-    expect(verifyVersionState(cli.root, cli.snapshot, cli.resolveMetadata()).changed).toEqual([
-      'go/VERSION',
-      'rust/Cargo.lock',
-      'rust/Cargo.toml',
-    ]);
+    expect(verifyVersionState(cli.root, cli.snapshot, null).changed).toEqual(['go/VERSION']);
     writeFileSync(join(cli.root, 'go/VERSION'), '5.0.0-alpha.998\n');
-    expect(() => verifyVersionState(cli.root, cli.snapshot, cli.resolveMetadata())).toThrow(
+    expect(() => verifyVersionState(cli.root, cli.snapshot, null)).toThrow(
       'go/VERSION differs from tag'
     );
     const ops = fixture('ops');
-    expect(ops.snapshot.goVersion).toBeUndefined();
     injectVersion(ops.root, ops.snapshot);
     expect(readFileSync(join(ops.root, 'go/VERSION'), 'utf8')).toBe('5.0.0-dev\n');
   });
-  it('refuses a go/VERSION that differs from the Cargo version or changes before injection', () => {
+  it('refuses an untracked or malformed go/VERSION and one changed before injection', () => {
     const f = fixture();
-    const capture = () =>
+    const capture = (files = f.files) =>
       captureVersionState({
         root: f.root,
-        files: f.files,
-        metadata: f.metadata,
+        files,
+        metadata: null,
         product: 'cli',
         tag: f.snapshot.tag,
         cut: f.snapshot.cut,
         map: f.map,
       });
-    writeFileSync(join(f.root, 'go/VERSION'), '5.0.1-dev\n');
-    expect(capture).toThrow('go/VERSION must equal the captured Cargo version.');
-    writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-dev');
-    expect(capture).toThrow('go/VERSION must equal the captured Cargo version.');
+    expect(() => capture(f.files.filter((file) => file !== 'go/VERSION'))).toThrow(
+      'go/VERSION must be tracked.'
+    );
+    for (const malformed of ['5.0.0-dev', '5.0.0-dev\n\n', 'v5.0.0\n', '5.0\n']) {
+      writeFileSync(join(f.root, 'go/VERSION'), malformed);
+      expect(capture).toThrow('go/VERSION must hold one version line.');
+    }
     writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-dev\n');
     const snapshot = capture();
     writeFileSync(join(f.root, 'go/VERSION'), '5.0.1-dev\n');
     expect(() => injectVersion(f.root, snapshot)).toThrow('changed before injection');
-  });
-  it('captures a cli cut that predates go/VERSION from the Cargo source alone', () => {
-    const f = fixture();
-    const snapshot = captureVersionState({
-      root: f.root,
-      files: f.files.filter((file) => file !== 'go/VERSION'),
-      metadata: f.metadata,
-      product: 'cli',
-      tag: f.snapshot.tag,
-      cut: f.snapshot.cut,
-      map: f.map,
-    });
-    expect(snapshot.goVersion).toBeUndefined();
-    expect(snapshot.hashes).not.toHaveProperty('go/VERSION');
   });
   it.each(['5.0.0-dev', '0.1.0-dev', '5.0.0', '5.0.0-alpha.42'])(
     'uses only the committed core of %s for synthetic preparation',
@@ -347,14 +336,14 @@ describe('mechanical version injection', () => {
     }
   );
   it('reproves already-versioned historical reruns without rewriting the manifest or lock', () => {
-    const f = fixture();
+    const f = fixture('ops');
     injectVersion(f.root, f.snapshot);
     f.updateLock();
     const snapshot = captureVersionState({
       root: f.root,
       files: Object.keys(f.snapshot.hashes),
       metadata: f.resolveMetadata(),
-      product: 'cli',
+      product: 'ops',
       tag: f.snapshot.tag,
       cut: f.snapshot.cut,
       map: f.map,
@@ -375,25 +364,19 @@ describe('mechanical version injection', () => {
     (product) => {
       const f = fixture(product);
       injectVersion(f.root, f.snapshot);
-      f.updateLock();
+      if (product !== 'cli') f.updateLock();
       const gate = verifyVersionState(f.root, f.snapshot, f.resolveMetadata());
-      expect(gate.packages).toEqual(
-        product === 'cli' ? ['tmt-cli', 'tmt-core'] : [`tmt-${product}`]
-      );
+      expect(gate.packages).toEqual(product === 'cli' ? undefined : [`tmt-${product}`]);
       expect(
         readFileSync(join(f.root, 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml'), 'utf8')
       ).toContain('version = "0.1.0-dev"');
       expect(gate.changed).toEqual(
-        [
-          'rust/Cargo.lock',
-          f.snapshot.manifest,
-          ...(product === 'cli' ? ['go/VERSION'] : []),
-        ].sort()
+        product === 'cli' ? ['go/VERSION'] : ['rust/Cargo.lock', f.snapshot.manifest].sort()
       );
     }
   );
   it('rejects a stale lock and stale resolved package versions', () => {
-    const f = fixture();
+    const f = fixture('ops');
     injectVersion(f.root, f.snapshot);
     expect(() => verifyVersionState(f.root, f.snapshot, f.metadata)).toThrow('implied lock');
     f.updateLock();
@@ -401,56 +384,28 @@ describe('mechanical version injection', () => {
       'Resolved product version'
     );
   });
-  it('rejects a newly inherited workspace member whose captured lock row is not the dev version', () => {
-    const f = fixture();
-    const manifest = 'rust/crates/new-member/Cargo.toml';
-    mkdirSync(dirname(join(f.root, manifest)), { recursive: true });
+  it('refuses a released extension package that inherits the workspace version', () => {
+    const f = fixture('ops');
     writeFileSync(
-      join(f.root, manifest),
-      '[package]\nname = "new-member"\nversion.workspace = true\n'
+      join(f.root, 'extensions/ops/Cargo.toml'),
+      '[package]\nname = "tmt-ops"\nversion.workspace = true\n'
     );
-    const lock = `${readFileSync(join(f.root, 'rust/Cargo.lock'), 'utf8')}\n[[package]]\nname = "new-member"\nversion = "5.0.0-alpha.49"\n`;
-    writeFileSync(join(f.root, 'rust/Cargo.lock'), lock);
-    const metadata = {
-      workspace_members: [...f.metadata.workspace_members, 'new-member'],
-      packages: [
-        ...f.metadata.packages,
-        {
-          id: 'new-member',
-          name: 'new-member',
-          version: '5.0.0-dev',
-          manifest_path: join(f.root, manifest),
-        },
-      ],
-    };
-    const snapshot = captureVersionState({
-      root: f.root,
-      files: [...Object.keys(f.snapshot.hashes), manifest],
-      metadata,
-      product: 'cli',
-      tag: f.snapshot.tag,
-      cut: f.snapshot.cut,
-      map: f.map,
-    });
-    expect(snapshot.packages).toContain('new-member');
-    injectVersion(f.root, snapshot);
-    writeFileSync(
-      join(f.root, 'rust/Cargo.lock'),
-      lock.replaceAll('5.0.0-dev', snapshot.version).replace('5.0.0-alpha.49', snapshot.version)
-    );
-    const resolved = {
-      ...metadata,
-      packages: metadata.packages.map((p) => ({
-        ...p,
-        version: snapshot.packages.includes(p.name) ? snapshot.version : p.version,
-      })),
-    };
-    expect(() => verifyVersionState(f.root, snapshot, resolved)).toThrow('5.0.0-alpha.49');
+    expect(() =>
+      captureVersionState({
+        root: f.root,
+        files: f.files,
+        metadata: f.metadata,
+        product: 'ops',
+        tag: f.snapshot.tag,
+        cut: f.snapshot.cut,
+        map: f.map,
+      })
+    ).toThrow('Product package must own its version.');
   });
   it.each(['source', 'dependency', 'checksum', 'manifest', 'comment', 'driver'])(
     'rejects unrelated %s changes',
     (change) => {
-      const f = fixture();
+      const f = fixture('ops');
       injectVersion(f.root, f.snapshot);
       f.updateLock();
       const edit = (file: string, transform: (s: string) => string) =>
@@ -475,12 +430,12 @@ describe('mechanical version injection', () => {
     }
   );
   it('refuses a version source changed after capture and an ambiguous declaration', () => {
-    const f = fixture();
+    const f = fixture('ops');
     writeFileSync(join(f.root, f.snapshot.manifest), f.snapshot.source + '# changed\n');
     expect(() => injectVersion(f.root, f.snapshot)).toThrow('changed before injection');
     f.snapshot.source = f.snapshot.source.replace(
-      'version = "5.0.0-dev"',
-      'version = "5.0.0-dev"\nversion = "5.0.0-dev"'
+      'version = "0.1.0-dev"',
+      'version = "0.1.0-dev"\nversion = "0.1.0-dev"'
     );
     writeFileSync(join(f.root, f.snapshot.manifest), f.snapshot.source);
     expect(() => injectVersion(f.root, f.snapshot)).toThrow('duplicate key');

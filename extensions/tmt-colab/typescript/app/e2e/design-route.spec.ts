@@ -304,15 +304,42 @@ test('a system opens at its overview: tabs keep their place in the address and a
   const corner = 18 * (1 - Math.SQRT1_2);
   expect(caption.x - chartBox.x).toBeGreaterThanOrEqual(corner);
   expect(caption.y - chartBox.y).toBeGreaterThanOrEqual(corner);
+  // Wait until the frame has drawn: no part is waiting for its first paint over two frames (the
+  // renderer's own settle signal, renderer.html), its fonts are in, and the choice has run after
+  // that (#7506). Before that, a part that paints late still changes its card's choice.
+  await designFrame(page)
+    .locator('.docs-overview-cards')
+    .evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const next = () => new Promise((done) => requestAnimationFrame(done));
+          let quiet = 0;
+          const frame = async () => {
+            const pending = (globalThis as { __tmtPartsPending?: number }).__tmtPartsPending ?? 0;
+            quiet = pending > 0 ? 0 : quiet + 1;
+            if (quiet < 2) return void requestAnimationFrame(frame);
+            await document.fonts.ready;
+            await next();
+            await next();
+            resolve();
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
   // The choice settles once made, the chart's redraws included: no card changes its shown example
-  // or its empty mark over the next second.
+  // or its empty mark over the next second. A change names its card, so a failure says which.
   const changes = await designFrame(page)
     .locator('.docs-overview-cards')
     .evaluate(
       (cards) =>
-        new Promise<number>((resolve) => {
-          let count = 0;
-          const observer = new MutationObserver((records) => (count += records.length));
+        new Promise<string[]>((resolve) => {
+          const changed: string[] = [];
+          const observer = new MutationObserver((records) => {
+            for (const record of records) {
+              const card = (record.target as Element).closest('.docs-overview-card');
+              changed.push(`${card?.querySelector('a')?.textContent}: ${record.attributeName}`);
+            }
+          });
           observer.observe(cards, {
             subtree: true,
             attributes: true,
@@ -320,11 +347,11 @@ test('a system opens at its overview: tabs keep their place in the address and a
           });
           setTimeout(() => {
             observer.disconnect();
-            resolve(count);
+            resolve(changed);
           }, 1000);
         }),
     );
-  expect(changes).toBe(0);
+  expect(changes.length, changes.join('; ')).toBe(0);
   // A preview is inert: its controls take no focus, so Tab goes from card link to card link.
   const send = button.locator('.docs-overview-preview button', { hasText: 'Send' });
   await expect(button.locator('.docs-overview-preview')).toHaveAttribute('inert', '');

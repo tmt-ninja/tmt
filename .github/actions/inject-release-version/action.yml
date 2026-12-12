@@ -1,5 +1,5 @@
 name: Inject and verify a release version
-description: Edit only the selected version and implied offline Cargo lock entries at the exact cut
+description: Edit only the selected version (go/VERSION for cli; else Cargo and implied lock entries) at the exact cut
 inputs:
   product:
     description: Released component
@@ -65,7 +65,8 @@ runs:
         sh "$tooling_checkout/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --locked --manifest-path "$source_checkout/rust/Cargo.toml"
         snapshot="$RUNNER_TEMP/release-version-state.json"
         node "$tooling_checkout/typescript/scripts/release-version-injection.mjs" prepare "$source_checkout" "$snapshot" "$PRODUCT" "$RELEASE_TAG"
-        if node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(s.oldVersion === s.version ? 1 : 0)' "$snapshot"; then
+        # A cli snapshot has no Cargo lock: the Go CLI's only version source is go/VERSION (#6938).
+        if node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(s.lock !== undefined && s.oldVersion !== s.version ? 0 : 1)' "$snapshot"; then
           # The changed source must reject the stale lock before its implied update.
           if cargo +1.97.0 metadata --offline --locked --manifest-path "$source_checkout/rust/Cargo.toml" --format-version 1 > "$RUNNER_TEMP/stale-lock.json" 2> "$RUNNER_TEMP/stale-lock.log"; then
             echo 'Injected version incorrectly accepted a stale lockfile.' >&2

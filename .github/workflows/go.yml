@@ -2134,9 +2134,30 @@ jobs:
           image="$PARITY_IMAGE-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
           expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
+          # The cli injection edits go/VERSION only (#6938), so this Rust fixture takes the same
+          # version in a private copy of the workspace manifest and its implied lock entries;
+          # --locked below refuses any other lock change.
+          manifests="$RUNNER_TEMP/native-cli-manifests"
+          mkdir -p "$manifests"
+          python3 -I - "$expected" "$manifests" <<'PY'
+          import pathlib, re, sys
+          new, out = sys.argv[1], pathlib.Path(sys.argv[2])
+          toml = pathlib.Path("rust/Cargo.toml").read_text()
+          found = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"$', toml, re.M)
+          if not found:
+              raise SystemExit("rust/Cargo.toml has no [workspace.package] version line")
+          old = found.group(1)
+          (out / "Cargo.toml").write_text(
+              toml.replace(found.group(0), f'[workspace.package]\nversion = "{new}"', 1)
+          )
+          lock = pathlib.Path("rust/Cargo.lock").read_text()
+          (out / "Cargo.lock").write_text(
+              lock.replace(f'version = "{old}"', f'version = "{new}"').replace(f' {old}"', f' {new}"')
+          )
+          PY
           docker run --rm --network none \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.toml,target=/native/rust/Cargo.toml,readonly" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.lock,target=/native/rust/Cargo.lock,readonly" \
+            --mount "type=bind,source=$manifests/Cargo.toml,target=/native/rust/Cargo.toml,readonly" \
+            --mount "type=bind,source=$manifests/Cargo.lock,target=/native/rust/Cargo.lock,readonly" \
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
               cargo build --locked --offline -p tmt-cli --bin tmt
@@ -2152,7 +2173,7 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock go/VERSION
+          git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
       - name: Pack and checksum the test image and native fixtures
         run: |
@@ -2621,7 +2642,7 @@ jobs:
       - &inject-version
         # Native's own preparation never packages the committed -dev version:
         # with an empty tag this injects the synthetic proof version (for
-        # example 5.0.0-alpha.999999) into the source and lock, as the release
+        # example 5.0.0-alpha.999999) into go/VERSION, as the release
         # rehearsal does.
         name: Inject the synthetic release version with native's own action
         id: version

@@ -153,7 +153,8 @@ jobs:
           if [ "$PRODUCT" = cli ]; then
             # The CLI is the Go build (#6938), with the release pipeline's archive and manifest.
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
-            python3 -I go/scripts/go-dist-plan.py "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
+            # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
             go/scripts/go-native-artifact.sh "$TARGET" "${tag#v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"

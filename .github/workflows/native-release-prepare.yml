@@ -157,7 +157,8 @@ jobs:
           export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
           if [ "$PRODUCT" = cli ]; then
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
-            python3 -I go/scripts/go-dist-plan.py "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
+            # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
             # The CLI is the Go build (#6938): the same archive, inventory and notices file
             # under native's names, from the nativecompat tmt and the Rust Herdr companion.
             # cargo-dist cannot build a Go executable, so the target manifest is its plan
@@ -333,7 +334,8 @@ jobs:
           fi
           if [ "$PRODUCT" = cli ]; then
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
-            python3 -I go/scripts/go-dist-plan.py "$tag" > "$RUNNER_TEMP/plan.json"
+            # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$tag" > "$RUNNER_TEMP/plan.json"
             # cargo-dist's global build merges the manifests of its own builds, which the Go
             # CLI does not have: the manifest and sha256.sum come from the plan and the three
             # verified Go archives (go-dist-manifest.py), checked against the plan below.
