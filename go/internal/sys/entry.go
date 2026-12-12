@@ -11,10 +11,44 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// MakeDirectoryEntry and LinkEntry operate only on single names under
+// already admitted directories. LinkEntry never replaces a destination.
+func MakeDirectoryEntry(dir *os.File, name string, mode os.FileMode) error {
+	if !validEntry(name) {
+		return os.ErrInvalid
+	}
+	return withDirectory(dir, func(fd int) error { return unix.Mkdirat(fd, name, uint32(mode.Perm())) })
+}
+
+func LinkEntry(dir *os.File, name string, to *os.File, target string) error {
+	if !validEntry(name) || !validEntry(target) {
+		return os.ErrInvalid
+	}
+	return withDirectory(dir, func(fd int) error {
+		return withDirectory(to, func(other int) error { return unix.Linkat(fd, name, other, target, 0) })
+	})
+}
+
+func withDirectory(dir *os.File, f func(int) error) error {
+	conn, err := dir.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var result error
+	if err := conn.Control(func(fd uintptr) { result = f(int(fd)) }); err != nil {
+		return err
+	}
+	return result
+}
+
+func validEntry(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
 // OpenEntryNoFollow opens a single child relative to an already-open
 // directory. It does not follow symlinks or wait on a substituted FIFO.
 func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (*os.File, error) {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+	if !validEntry(name) {
 		return nil, errors.New("invalid directory entry")
 	}
 	conn, err := dir.SyscallConn()
@@ -80,7 +114,7 @@ func SocketConnectionRefused(err error) bool {
 // UnlinkEntry removes a single directory-relative name without following links.
 // The directory flag selects rmdir semantics and refuses files and symlinks.
 func UnlinkEntry(dir *os.File, name string, directory bool) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+	if !validEntry(name) {
 		return errors.New("invalid directory entry")
 	}
 	flags := 0

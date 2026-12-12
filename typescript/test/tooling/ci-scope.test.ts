@@ -4370,6 +4370,7 @@ describe('required CI gate', () => {
     );
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
+      "Verify Rust and Go can reopen each other's Remote stores",
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
     const goFixtures = steps(job('native-process-build')).find(

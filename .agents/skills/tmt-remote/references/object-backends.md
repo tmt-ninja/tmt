@@ -14,6 +14,17 @@ a #1852 delivery requirement; a transport-only fixture is not that proof.
 
 ## Modules
 
+The Go backend in `go/internal/adapters/remote/objects` uses the same ledger
+and payload layout. Its only opener takes a live `remotestore.Store`, which
+supplies the root and a separate SQLite connection. Closing either owner
+drains object operations and invalidates existing handles before another
+opener can take over. The Go service in `go/internal/adapters/remote/objecthub`
+owns activation, origin tickets, admission, dispatch, readiness and mounted
+read permits. It shares the installation budget across `extobjects/carrier`
+buses. The door supplies the trusted host, prefix and live owner check, and
+must stop its HTTP and tunnel workers before closing the service and releasing
+the serving lease. The shipped Remote service still uses Rust.
+
 | Path                                                           | Owns                                                                                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `objects.rs`                                                   | Opaque IDs, `BeginSpec`, `OriginalIntent`, `Receipt`, `TransferState`, `IoBudget`, `BackendError`, `Quotas`, the `ObjectBackend` trait |

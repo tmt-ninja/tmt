@@ -411,6 +411,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | Go open site | Go options | Corresponding native Rust open and flags |
   | --- | --- | --- |
   | `store.go:openSQLite` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open`: rusqlite default `READ_WRITE, CREATE, URI, NO_MUTEX`, then `NO_CKPT_ON_CLOSE`. |
+  | `store.go:openRemoteSQLite` | `NoFollow` | Remote `store.rs::open_connection` opens `READ_WRITE, NOFOLLOW` with `DELETE` journaling and `FULL` synchronization. `Store::stopped_port` uses `READ_ONLY, NOFOLLOW` under the existing serve lease. |
   | `history.go:openHistorySQLite` | `NoFollow` | `extensions/tmt-digest/rust/tmt-digest/src/history/store.rs::Store::open`: private extension history with NOFOLLOW, read-only for reports and read-write for ticks. |
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |

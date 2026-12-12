@@ -30,19 +30,27 @@ func FingerprintPath(path string) (FileFingerprint, error) {
 
 // FingerprintFile observes the descriptor without reopening its path.
 func FingerprintFile(file *os.File) (FileFingerprint, error) {
+	info, err := statFile(file)
+	return fingerprint(info), err
+}
+
+// FileAllocation reports hard link count and allocated 512-byte blocks.
+func FileAllocation(file *os.File) (links uint64, blocks int64, err error) {
+	info, err := statFile(file)
+	return uint64(info.Nlink), info.Blocks, err
+}
+
+func statFile(file *os.File) (unix.Stat_t, error) {
 	conn, err := file.SyscallConn()
 	if err != nil {
-		return FileFingerprint{}, err
+		return unix.Stat_t{}, err
 	}
 	var info unix.Stat_t
 	var statErr error
 	if err := conn.Control(func(fd uintptr) { statErr = unix.Fstat(int(fd), &info) }); err != nil {
-		return FileFingerprint{}, err
+		return unix.Stat_t{}, err
 	}
-	if statErr != nil {
-		return FileFingerprint{}, statErr
-	}
-	return fingerprint(info), nil
+	return info, statErr
 }
 
 func fingerprint(info unix.Stat_t) FileFingerprint {
