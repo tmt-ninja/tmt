@@ -79,7 +79,7 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	for index, control := range controls {
 		buttons[index] = tui.SecondaryButton(control.label).WithIdle(a.role(clistyle.RoleMuted)).WithEnabled(enabled)
 	}
-	row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modal && !a.searching}
+	row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modalOpen() && !a.searching}
 	for index, rect := range row.Paint(buffer, *painted.control, buttons) {
 		if rect == nil || controls[index].key == "" {
 			continue

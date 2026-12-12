@@ -198,7 +198,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	band := a.inputBand.Intersect(body)
 	// A modal hides the unfocused composer; a focused one is Talk's (S5).
-	if band.IsEmpty() || a.modal {
+	if band.IsEmpty() || a.modalOpen() {
 		return
 	}
 	start := "click"
@@ -210,5 +210,5 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	// # completes Colab pages only once work references are known (#7500);
 	// the board reads none until the work snapshot is ported.
 	paintComposerBox(buffer, band, projection.recipient, false, start, padded, a.look)
-	paintComposerInfo(buffer, band, projection.recipient, !a.modal && a.ctrlLIsChecklist() && checklist, a.look)
+	paintComposerInfo(buffer, band, projection.recipient, !a.modalOpen() && a.ctrlLIsChecklist() && checklist, a.look)
 }

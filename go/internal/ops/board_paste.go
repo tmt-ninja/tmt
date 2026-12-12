@@ -26,7 +26,7 @@ func (a *boardApp) paste(text string) {
 		a.recoveryEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
-	case a.modal:
+	case a.modalOpen():
 	case a.input != nil:
 		if !a.input.text.Insert(text, inputLimit) {
 			a.say("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes; draft unchanged.")
