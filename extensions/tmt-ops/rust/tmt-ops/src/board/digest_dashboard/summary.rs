@@ -387,6 +387,42 @@ fn paint_chart(
             ))
         })
         .collect();
+    if crate::board::pulse::dashboard(app) {
+        let mut chart = app.flow.chart.borrow_mut();
+        for &(rect, index) in &columns {
+            let Some(group) = bars.get(index) else {
+                continue;
+            };
+            let area = rect.intersection(plot);
+            if area.is_empty() {
+                continue;
+            }
+            let saved = area.y == plot.y + 2;
+            let bar = &group.bar;
+            let ink = look.role(if saved { Role::Working } else { Role::Link });
+            buffer.set_style(
+                Rect::new(plot.x, area.y, NAME_WIDTH.min(plot.width), 1),
+                ink,
+            );
+            let Some(value) = (if saved { bar.saved } else { bar.used }) else {
+                continue;
+            };
+            if value > 0 {
+                buffer.set_style(area, ink);
+                if area.width >= 6 && index + 1 < bars.len() {
+                    buffer[(area.right() - 1, area.y)].set_char(' ');
+                }
+            }
+            chart.push(crate::board::pulse::ChartBar {
+                area,
+                saved,
+                from: bar.from_ms,
+                to: bar.to_ms,
+                value,
+                selected: selected == Some(index),
+            });
+        }
+    }
     crate::board::overview::chart::host::mark_selected(
         &mut buffer,
         look,

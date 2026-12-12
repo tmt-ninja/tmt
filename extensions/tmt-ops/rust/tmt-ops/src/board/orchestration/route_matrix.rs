@@ -100,7 +100,7 @@ fn scope(app: &App) -> Option<(MatrixScope, String)> {
         .cloned()
 }
 
-pub(super) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> {
+pub(in crate::board) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> {
     let Some((scope, _)) = scope(app) else {
         return snapshot.document.members.iter().collect();
     };
@@ -459,7 +459,14 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         // The gutter fits the `from ↓   to →` header as well as the longest name.
         let gutter = (widest + 4).clamp(15, 24).min(area.width / 2);
         // Columns are headed by agent names, cut to fit at most nine cells.
-        let stride = (widest + 2).clamp(5, 10);
+        let mut stride = (widest + 2).clamp(5, 10);
+        let pulse = crate::board::pulse::dashboard(app);
+        if pulse {
+            // Spend spare space on full names and pair volume. Never lose a
+            // visible column just to fit a meter.
+            let available = usize::from(area.width - gutter) / members.len();
+            stride = stride.max(available.min(24) as u16);
+        }
         let count = usize::from((area.width - gutter) / stride);
         let start = c.saturating_sub(count.saturating_sub(1));
         let left = |y| Rect {
@@ -498,7 +505,12 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                     ),
                 );
             };
-            header(frame, rect, &label, Role::Text);
+            header(
+                frame,
+                rect,
+                &label,
+                crate::board::pulse::harness(app, &member.identity_id),
+            );
             state.hits.borrow_mut().push((
                 rect,
                 Control::MatrixCell(r, column, Some(Header::Recipient)),
@@ -520,7 +532,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 rect,
                 Line::styled(
                     fit(&label, usize::from(gutter), Align::Left),
-                    look.selected(focused && ri == r, look.role(Role::Text)),
+                    look.selected(
+                        focused && ri == r,
+                        look.role(crate::board::pulse::harness(app, &member.identity_id)),
+                    ),
                 ),
             );
             state
@@ -552,6 +567,24 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 } else {
                     base
                 };
+                let mark = if pulse
+                    && !stale
+                    && stride >= 13
+                    && state.follow_now
+                    && matches!(role, Role::Working | Role::Accent | Role::MatrixBatch)
+                    && let Some(pair) = snapshot
+                        .sending
+                        .pair(&member.identity_id, &target.identity_id)
+                    && pair.count > 0
+                    && mark.width() + 7 <= usize::from(stride)
+                {
+                    // A log ladder gives small counts a visible step. The
+                    // numeric value beside it remains exact, even above 16.
+                    let level = (pair.count.ilog2() as usize + 1).min(5);
+                    format!("{mark}  {}{}", "▰".repeat(level), "▱".repeat(5 - level))
+                } else {
+                    mark
+                };
                 strip::paint_left(
                     frame.buffer_mut(),
                     rect,
@@ -567,6 +600,97 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     }
     if show_legend {
         single(frame, top, legend.into(), Role::Muted);
+    }
+}
+
+/// Use only spare rows below the behaviour card. Talks are unordered:
+/// two symmetric matrix cells contribute one bar. No inference from routes.
+pub(super) fn traffic(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
+    let state = &app.orchestration;
+    let sending = &snapshot.sending;
+    if area.width < 49
+        || area.height < 3
+        || !state.follow_now
+        || state.failure.is_some()
+        || state.unavailable
+        || sending.talks_truncated
+        || sending.truncated
+    {
+        return;
+    }
+    let Some(talks) = &sending.talks else { return };
+    let roster = members(app, snapshot);
+    let names: std::collections::BTreeMap<_, _> = roster
+        .iter()
+        .map(|m| (m.identity_id.as_str(), m.name.as_str()))
+        .collect();
+    let mut traffic: Vec<_> = talks
+        .iter()
+        .filter_map(|pair| {
+            if pair.count == 0 || pair.ids.0 == pair.ids.1 {
+                return None;
+            }
+            Some((
+                pair,
+                *names.get(pair.ids.0.as_str())?,
+                *names.get(pair.ids.1.as_str())?,
+            ))
+        })
+        .collect();
+    traffic.sort_by_key(|(p, _, _)| std::cmp::Reverse(p.count));
+    let Some((peak, _, _)) = traffic.first() else {
+        return;
+    };
+    let look = app.look();
+    let heading = scope(app).map_or_else(|| "all agents".to_owned(), |(_, name)| name);
+    let caption = format!("Top pairs · {heading} · this hour");
+    super::super::section_rule::paint(
+        frame.buffer_mut(),
+        row(area, 0),
+        &caption,
+        Line::styled("both directions", look.role(Role::Muted)),
+        false,
+        look,
+    );
+    let name_width = (usize::from(area.width) / 5).min(22);
+    let name = |s: &str, align| {
+        grid::fit(
+            &crate::board::notes::single_line(s),
+            name_width,
+            align,
+            Truncate::End,
+        )
+    };
+    let digits = peak.count.to_string().len().max(4);
+    let width = usize::from(area.width).saturating_sub(2 * name_width + digits + 10);
+    if width < 4 {
+        return;
+    }
+    for (i, (pair, a, b)) in traffic
+        .iter()
+        .take(usize::from(area.height - 1).min(8))
+        .enumerate()
+    {
+        let fill =
+            (u128::from(pair.count) * width as u128).div_ceil(u128::from(peak.count)) as usize;
+        let ink = look.role(if pair.held { Role::Waiting } else { Role::Link });
+        write_row(
+            frame,
+            row(area, i as u16 + 1),
+            vec![
+                Span::styled(name(a, Align::Right), look.role(Role::Text)),
+                Span::styled(" ↔ ", look.role(Role::Muted)),
+                Span::styled(name(b, Align::Left), look.role(Role::Text)),
+                Span::raw("  "),
+                Span::styled("▰".repeat(fill), ink),
+                Span::styled("╌".repeat(width - fill), look.role(Role::Dim)),
+                Span::styled(
+                    format!("  {:>digits$}", pair.count),
+                    ink.add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(if pair.held { " ◷" } else { "  " }, ink),
+            ],
+        );
     }
 }
 

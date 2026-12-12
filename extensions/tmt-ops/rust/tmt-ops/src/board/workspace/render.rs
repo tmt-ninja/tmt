@@ -49,7 +49,13 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
     use crate::action::OpsUiAction;
     let keys = [(OpsUiAction::Agents, "1"), (OpsUiAction::Activity, "2")]
         .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
-    let labels = tabs.map(OpsTab::label);
+    let mut labels = tabs.map(OpsTab::label).to_vec();
+    let mut keys = keys.to_vec();
+    if crate::board::pulse::dashboard(app) {
+        labels.push("Flow");
+        keys.push((!app.bindings().contains_key("3")).then(|| "3".into()));
+    }
+    let selected = if app.flow.open { 2 } else { selected };
     let paint = |compact| {
         crate::board::tab_strip::line(&labels, &keys, selected, area, app.look(), compact)
     };
@@ -1139,9 +1145,11 @@ fn tree(
                         let buffer = frame.buffer_mut();
                         // Activity is painted over the uniform row stripe. Keep
                         // its background and NO_COLOR selection as already painted.
-                        let row = &buffer[(cell.x, cell.y)];
-                        let bg = row.bg;
-                        let reversed = row.modifier.contains(ratatui::style::Modifier::REVERSED);
+                        let stripe_cell = &buffer[(cell.x, cell.y)];
+                        let bg = stripe_cell.bg;
+                        let reversed = stripe_cell
+                            .modifier
+                            .contains(ratatui::style::Modifier::REVERSED);
                         tmt_tui::components::design_system_ratatui::paint(
                             &grid,
                             cell,
@@ -1156,6 +1164,15 @@ fn tree(
                                 .modifier
                                 .set(ratatui::style::Modifier::REVERSED, reversed);
                         }
+                        if let OpsTarget::Member { identity_id, .. } = &row.target {
+                            crate::board::pulse::member_bar(
+                                app,
+                                buffer,
+                                cell,
+                                identity_id,
+                                selected,
+                            );
+                        }
                     }
                 }
             }
@@ -1168,6 +1185,18 @@ fn tree(
                     .push((area, Choice::LabelTarget(row.target.clone())));
             }
             if let Some(area) = painted.tokens {
+                if crate::board::pulse::dashboard(app)
+                    && !selected
+                    && let OpsTarget::Member { identity_id, .. } = &row.target
+                    && let Some(fg) = look.role(crate::board::pulse::harness(app, identity_id)).fg
+                {
+                    for x in area.x..area.right() {
+                        let c = &mut frame.buffer_mut()[(x, area.y)];
+                        if c.symbol() != "—" {
+                            c.fg = fg;
+                        }
+                    }
+                }
                 app.workspace_strip_hits
                     .borrow_mut()
                     .push((area, Choice::TokMoney));

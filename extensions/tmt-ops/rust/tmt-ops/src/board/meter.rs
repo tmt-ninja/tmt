@@ -197,7 +197,7 @@ impl Meter {
         now.saturating_duration_since(self.sampled) >= self.settings.every
     }
 
-    fn milliseconds(&self, now: Instant) -> u64 {
+    pub(in crate::board) fn milliseconds(&self, now: Instant) -> u64 {
         self.origin_ms.saturating_add(
             now.saturating_duration_since(self.origin)
                 .as_millis()

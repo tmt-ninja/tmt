@@ -311,6 +311,33 @@ fn summary_lines(app: &App, width: u16, height: u16) -> Vec<String> {
 }
 
 #[test]
+fn burn_chart_tracks_real_used_and_saved_bars() {
+    let app = capture_case("digest-chart-week", crate::look::Look::default());
+    let lines = summary_lines(&app, 160, 8);
+    if !crate::board::pulse::dashboard(&app) {
+        assert!(app.flow.chart.borrow().is_empty());
+        return;
+    }
+    println!("Usage bars\n{}", lines.join("\n"));
+    let chart = app.flow.chart.borrow();
+    for saved in [false, true] {
+        let bars = chart
+            .iter()
+            .filter(|bar| bar.saved == saved)
+            .collect::<Vec<_>>();
+        assert!(
+            bars.iter().any(|bar| bar.value > 0),
+            "saved {saved}, {} bars",
+            bars.len()
+        );
+        assert!(
+            bars.iter()
+                .all(|bar| bar.from < bar.to && bar.area.y == if saved { 4 } else { 3 })
+        );
+    }
+}
+
+#[test]
 fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart() {
     let _no_commands = crate::runner::forbid_commands();
     for scene in SCENES.iter().filter(|scene| **scene != "impact-basis") {

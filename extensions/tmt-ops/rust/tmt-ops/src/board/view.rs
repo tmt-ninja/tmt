@@ -37,7 +37,7 @@ pub(super) fn opening(frame: &mut Frame<'_>, look: crate::look::Look, tab: Optio
         return;
     }
     let row = |y| Rect::new(area.x, y, area.width, 1);
-    let [header, _, tabs, _, _, body, footer] = workspace_bands(area);
+    let [header, _, tabs, _, _, body, footer] = workspace_bands(area, false);
     if area.height > 1 {
         super::top_bar::paint_attention(
             frame.buffer_mut(),
@@ -99,6 +99,10 @@ pub fn render(frame: &mut Frame, app: &App) {
     } else {
         super::home::limits_of(app, frame.area().width, app.look())
     };
+    app.flow.meters.borrow_mut().clear();
+    app.flow.burn.area.set(Rect::default());
+    app.flow.chart.borrow_mut().clear();
+    app.flow.counters.borrow_mut().clear();
     render_frame(frame, app, home_usage, home_limits);
     // In a member's frame its program has the caret; a hidden one is moved after the draw by
     // the board loop.
@@ -124,8 +128,15 @@ pub(super) fn prepare(app: &mut App, area: Rect) {
 }
 
 /// The workspace body band of a frame of this size.
-pub(super) fn workspace_body(area: Rect) -> Rect {
-    workspace_bands(area)[5]
+pub(super) fn instruments(app: &App, area: Rect) -> bool {
+    area.width >= 88
+        && area.height >= 35
+        && super::pulse::dashboard(app)
+        && !app.flow.open
+        && app.workspace_snapshot().is_some()
+}
+pub(super) fn workspace_body(app: &App, area: Rect) -> Rect {
+    workspace_bands(area, instruments(app, area))[5]
 }
 
 fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {
@@ -151,20 +162,25 @@ fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {
     .areas(area)
 }
 
-fn workspace_bands(area: Rect) -> [Rect; 7] {
+fn workspace_bands(area: Rect, instruments: bool) -> [Rect; 7] {
     let shell_gap = u16::from(area.height >= 24);
     // Hidden squads live in the Agents list and the scope on the tab strip,
     // so the workspace has no boundary band.
-    Layout::vertical([
+    let mut bands: [Rect; 7] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(0),
         Constraint::Length(1),
         Constraint::Length(shell_gap),
-        Constraint::Length(0),
+        Constraint::Length(if instruments { 5 } else { 0 }),
         Constraint::Min(1),
         Constraint::Length(1),
     ])
-    .areas(area)
+    .areas(area);
+    if instruments {
+        bands[4].y = bands[3].y;
+        bands[3].y = bands[4].bottom();
+    }
+    bands
 }
 
 /// The x of the divider between the body's two columns, when the tab draws two.
@@ -258,7 +274,7 @@ pub(in crate::board) fn render_frame(
             .is_some_and(|view| view.home.is_some() && view.history_pending);
     let workspace = app.workspace_snapshot().is_some() || app.view.is_none();
     let [tabs, boundary, summary, limits, meter_status, body, footer] = if workspace {
-        workspace_bands(frame.area())
+        workspace_bands(frame.area(), instruments(app, frame.area()))
     } else {
         bands(
             app,
@@ -269,10 +285,30 @@ pub(in crate::board) fn render_frame(
     };
     app.conversation.borrow_mut().area = body;
     if workspace {
-        header::render_shell(frame, app, tabs);
+        if app.flow.open {
+            strip::paint_left(
+                frame.buffer_mut(),
+                tabs,
+                ratatui::text::Line::styled(
+                    " ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic",
+                    app.look().role(tmt_cli_style::Role::Text),
+                ),
+            );
+        } else {
+            header::render_shell(frame, app, tabs);
+        }
         let line = tabs::paint(app, summary);
         let used = line.width() as u16;
         strip::paint_left(frame.buffer_mut(), summary, line);
+        if app.flow.open {
+            super::flow::paint(frame, app, body, footer);
+            app.member_links.borrow_mut().finish_frame();
+            return;
+        }
+        // Compact workspaces omit the instruments that normally refresh the palette.
+        if super::pulse::dashboard(app) && !instruments(app, frame.area()) {
+            super::pulse::update_palette(app, std::iter::empty());
+        }
         if matches!(
             app.shell.tab,
             super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
@@ -314,7 +350,11 @@ pub(in crate::board) fn render_frame(
         strip::paint_left(frame.buffer_mut(), Rect { height: 1, ..body }, summary_text);
     }
     header::render_meter(frame, app, summary);
-    header::render_meter_status(frame, app, meter_status);
+    if workspace && meter_status.height == 5 {
+        super::flow::instruments(frame, app, meter_status);
+    } else {
+        header::render_meter_status(frame, app, meter_status);
+    }
     let usage = if home_history_pending {
         Some(ratatui::text::Line::styled(
             "  Updating usage…",

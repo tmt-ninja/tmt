@@ -253,7 +253,7 @@ impl App {
             && matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity)
             && self.focused() == Pane::Rows
     }
-    fn usage_series(&self, selection: Selection, now: u64) -> Series {
+    pub(in crate::board) fn usage_series(&self, selection: Selection, now: u64) -> Series {
         let grid = Grid::new(
             u64::from(selection.each_minutes) * 60_000,
             u64::from(selection.range_minutes) * 60_000,

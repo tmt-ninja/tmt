@@ -532,6 +532,15 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         false,
         look,
     );
+    let spare = area.y.saturating_add(rows.len() as u16).saturating_add(2);
+    if crate::board::pulse::dashboard(app) && spare < area.bottom() {
+        route_matrix::traffic(
+            frame,
+            app,
+            snapshot,
+            Rect::new(area.x, spare, area.width, area.bottom() - spare),
+        );
+    }
     for (offset, row) in rows.into_iter().enumerate() {
         let line = Rect::new(
             area.x + 2,

@@ -259,7 +259,7 @@ impl Worker {
                     })
                     .is_ok()
                 },
-                CHECK_EVERY,
+                super::pulse::check_every(CHECK_EVERY),
                 &read_generation.number,
                 |generation, automatic| {
                     if automatic {

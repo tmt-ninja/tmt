@@ -947,6 +947,11 @@ pub(super) struct WorkspaceStartup {
 
 #[derive(Default)]
 pub struct App {
+    pub(super) pulse_only: bool,
+    pub(super) flow: super::flow::State,
+    pub(super) pulse_running: bool,
+    pub(super) pulse_sample: bool,
+    pub(super) pulse_data: bool,
     pub(super) selected_request: super::refresh::SelectedRequest,
     pub(super) buttons: super::buttons::State,
     pub(super) pane_resize: super::pane_resize::State,
@@ -3839,6 +3844,9 @@ impl App {
     }
 
     pub(super) fn paste(&mut self, text: &str) -> Effect {
+        if self.flow.open {
+            return Effect::None;
+        }
         if self.terminal_rename.is_some() {
             return self
                 .overlay_event(&Event::Paste(text.to_owned()))
@@ -4789,6 +4797,22 @@ impl App {
         (effect, repaint)
     }
 
+    fn flow_tab(&mut self, tab: usize) -> Effect {
+        self.invalidate_frame_geometry();
+        let burn = std::mem::take(&mut self.flow.burn);
+        let palette = std::mem::take(&mut self.flow.palette);
+        self.flow = Default::default();
+        self.flow.burn = burn;
+        self.flow.palette = palette;
+        match tab {
+            0 => self.workspace_action(crate::action::OpsUiAction::Agents),
+            1 => self.workspace_action(crate::action::OpsUiAction::Activity),
+            _ => {
+                self.flow.open = tab == 2;
+                Effect::None
+            }
+        }
+    }
     fn key_effect(&mut self, key: KeyEvent, repaint: &mut bool) -> Effect {
         self.buttons.clear_hover();
         self.meter_hover = None;
@@ -4799,6 +4823,31 @@ impl App {
         self.kept_replies.hover = None;
         if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
             return Effect::None;
+        }
+        if self.flow.open {
+            return match key.code {
+                KeyCode::Char('4')
+                    if key.modifiers.is_empty() && !self.flow.burn.area.get().is_empty() =>
+                {
+                    self.flow.burn.toggle();
+                    Effect::None
+                }
+                KeyCode::Char('1') => self.flow_tab(0),
+                KeyCode::Char('2') => self.flow_tab(1),
+                KeyCode::Char('h' | 'H') => {
+                    self.flow.history = !self.flow.history;
+                    self.flow.page.set(0);
+                    Effect::None
+                }
+                KeyCode::Left | KeyCode::Right => {
+                    self.flow.turn(key.code == KeyCode::Right);
+                    Effect::None
+                }
+                KeyCode::Esc => self.flow_tab(3),
+                KeyCode::Char('q') => Effect::Quit,
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Effect::Quit,
+                _ => Effect::None,
+            };
         }
         if self.terminal_rename.is_some() {
             return self.overlay_event(&Event::Key(key)).unwrap_or(Effect::None);
@@ -4849,6 +4898,28 @@ impl App {
                 | super::shell::OpsInputOwner::Search
                 | super::shell::OpsInputOwner::Completion
         );
+        if key.code == KeyCode::Char('4')
+            && key.modifiers.is_empty()
+            && !typing
+            && !self.modal_open()
+            && !self.help
+            && !self.bindings().contains_key("4")
+            && !self.flow.burn.area.get().is_empty()
+        {
+            self.flow.burn.toggle();
+            return Effect::None;
+        }
+        if key.code == KeyCode::Char('3')
+            && key.modifiers.is_empty()
+            && !typing
+            && !self.modal_open()
+            && !self.help
+            && self.workspace_snapshot().is_some()
+            && super::pulse::dashboard(self)
+            && !self.bindings().contains_key("3")
+        {
+            return self.flow_tab(2);
+        }
         // The painted Send now chip's key. It does nothing while no chip is painted. In the
         // message editor it is the chip's key, as no binding is active while typing; elsewhere an
         // authored binding on the same key wins, so it never swallows a chord others could read.
@@ -5098,6 +5169,8 @@ impl App {
     }
 
     fn invalidate_geometry(&self) {
+        self.flow.burn.area.set(Default::default());
+        self.flow.heat.invalidate();
         self.standalone.invalidate();
         self.provider_answer.invalidate();
         self.orchestration.invalidate();
@@ -5244,6 +5317,9 @@ impl App {
     /// A left click focuses the pane under it and selects the row under it, then runs its `click` binding;
     /// a second click on the same row soon after runs `double-click`.
     pub(super) fn move_pointer(&mut self, event: MouseEvent) -> bool {
+        if self.flow.open {
+            return self.flow.heat.hover(event);
+        }
         let next = if self.loading()
             || self.overlay().is_some()
             || self.menu.is_some()
@@ -5417,6 +5493,26 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent, now: Instant) -> Effect {
+        if self.flow.open {
+            if self.flow.burn.mouse(event) || self.flow.heat.click(event) {
+                return Effect::None;
+            }
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                let tab = self
+                    .tab_hits
+                    .borrow()
+                    .iter()
+                    .find(|h| {
+                        h.y == event.row
+                            && (h.x..h.x.saturating_add(h.width)).contains(&event.column)
+                    })
+                    .map(|h| h.tab);
+                if let Some(t @ 0..=1) = tab {
+                    return self.flow_tab(t);
+                }
+            }
+            return Effect::None;
+        }
         if self.terminal_rename.is_some() {
             return self
                 .overlay_event(&Event::Mouse(event))
@@ -5474,6 +5570,9 @@ impl App {
         }
         if let Some(effect) = self.provider_answer_mouse(event) {
             return effect;
+        }
+        if !self.help && !self.is_searching() && !self.modal_open() && self.flow.burn.mouse(event) {
+            return Effect::None;
         }
         // Jump to latest (#5920) sits over the reader's body, so it takes a press anywhere in its
         // box before any handler of what lies beneath it (#6051).
@@ -5804,6 +5903,9 @@ impl App {
             let action = match hit.tab {
                 0 => crate::action::OpsUiAction::Agents,
                 1 => crate::action::OpsUiAction::Activity,
+                2 if super::pulse::dashboard(self) && self.workspace_snapshot().is_some() => {
+                    return self.flow_tab(2);
+                }
                 _ => return Effect::None,
             };
             self.focus = 0;

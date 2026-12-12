@@ -96,6 +96,10 @@ impl Projection {
         }
     }
 
+    pub fn last_burn(&self, id: &str) -> Option<Instant> {
+        self.burn.get(id)?.checked_sub(Duration::from_secs(30))
+    }
+
     pub fn burning(&self, id: &str, now: Instant) -> bool {
         let Some(until) = self.burn.get(id).copied().filter(|until| *until > now) else {
             return false;

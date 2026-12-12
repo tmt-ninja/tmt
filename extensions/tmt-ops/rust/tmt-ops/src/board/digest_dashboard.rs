@@ -7,6 +7,7 @@ pub(in crate::board) mod model;
 mod render;
 mod summary;
 pub(in crate::board) use allowance::Scroll as AllowanceScroll;
+pub(in crate::board) use allowance::{clock as provider_clock, rows as provider_rows};
 pub(in crate::board) use details::Basis as EstimateBasis;
 pub(in crate::board) use render::open_basis;
 mod table;
