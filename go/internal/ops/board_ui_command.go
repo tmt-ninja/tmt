@@ -57,6 +57,9 @@ func (a *app) runUI(sub *Matches) int {
 		return a.finish(nil, err, nil)
 	}
 	status := a.ui(core, board, a.streams)
+	if err := board.FinishUnread(core); err != nil {
+		return a.finish(nil, err, nil)
+	}
 	if err := board.Restart(); err != nil {
 		return a.finish(nil, err, nil)
 	}

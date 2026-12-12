@@ -256,7 +256,10 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	} else {
 		a.inputViewport = &editor
 	}
-	a.composerInfo(projection, checklist).paint(buffer, band, a.look)
+	a.composerUnreadHit = nil
+	if area := a.composerInfo(projection, checklist).paint(buffer, band, a.look, a.composerUnreadHover); area != nil && projection.key != nil {
+		a.composerUnreadHit = &composerUnreadHit{area: *area, key: *projection.key}
+	}
 	if projection.key != nil && band.Height >= 2 {
 		if fallback := a.chatFallback(*projection.key, projection.recipient); fallback != "" {
 			tui.PaintLeft(buffer, tui.NewRect(band.X, band.Bottom()-1, band.Width, 1), tui.StyledLine(fit(fallback, int(band.Width)), a.look.role(clistyle.RoleMuted)))

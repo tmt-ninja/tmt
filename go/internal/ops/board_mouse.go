@@ -73,6 +73,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.memberLinkMouse(event) {
 		return
 	}
+	if a.unreadCountMouse(event) || a.composerUnreadMouse(event) {
+		return
+	}
 	at := tui.Position{X: event.Column, Y: event.Row}
 	if left(event, tui.MouseDown) {
 		for _, hit := range a.tabHits {
@@ -204,6 +207,15 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 	}
 	if a.form != nil && a.form.shown && a.form.close != nil {
 		a.closeMemberEvent(nil, &event)
+		return true
+	}
+	if o := a.unreadOverlay; o != nil && a.help == nil {
+		// An outside press closes Unread and takes it.
+		if left(event, tui.MouseDown) && (o.outer == nil || !o.outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+			a.closeUnread()
+			return true
+		}
+		a.unreadOverlayEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return true
 	}
 	if c := a.recovery; c != nil && c.active {

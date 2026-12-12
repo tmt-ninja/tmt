@@ -44,6 +44,7 @@ func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerOfflineResume()
 	a.offerWorkRead()
 	a.offerSkillsRead()
+	a.offerLocalUnread()
 	if job, ok := a.unread.writer.offer(); ok {
 		a.jobs = append(a.jobs, job)
 	}
