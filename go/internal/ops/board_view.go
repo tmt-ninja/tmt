@@ -192,6 +192,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
+	a.paintJumpOver(buffer)
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the
