@@ -19,6 +19,10 @@ func markdownEventName(e mdEvent) string {
 		mdLink: "Link", mdImage: "Image"}
 	switch e.kind {
 	case mdStart:
+		if e.tag == mdLink {
+			// The destination decides whether the board opens the link.
+			return "+Link(" + e.text + ")"
+		}
 		return "+" + tags[e.tag]
 	case mdEnd:
 		return "-" + tags[e.tag]
@@ -46,18 +50,25 @@ type rangedName struct {
 var fixtureEvent = regexp.MustCompile(`^(.*) (\d+)\.\.(\d+)$`)
 
 // parseFixtureEvent reads "+Heading1 0..4" as +Heading and its range.
+var rustUnicodeEscape = regexp.MustCompile(`\\u\{[0-9a-f]+\}`)
+
 func parseFixtureEvent(text string) rangedName {
 	match := fixtureEvent.FindStringSubmatch(text)
 	start, _ := strconv.Atoi(match[2])
 	end, _ := strconv.Atoi(match[3])
 	name := match[1]
-	if strings.HasPrefix(name, "+") {
+	if strings.HasPrefix(name, "+") && !strings.HasPrefix(name, "+Link(") {
 		if index := strings.IndexFunc(name[1:], func(r rune) bool { return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') }); index >= 0 {
 			name = name[:index+1]
 		}
 	}
 	if strings.HasPrefix(name, "text ") {
-		unquoted, err := strconv.Unquote(name[5:])
+		// Rust's Debug writes \u{a0}; Go reads \u00a0.
+		quoted := rustUnicodeEscape.ReplaceAllStringFunc(name[5:], func(escape string) string {
+			value, _ := strconv.ParseUint(escape[3:len(escape)-1], 16, 32)
+			return string(rune(value))
+		})
+		unquoted, err := strconv.Unquote(quoted)
 		if err == nil {
 			name = "text " + strconv.Quote(unquoted)
 		}
@@ -67,20 +78,13 @@ func parseFixtureEvent(text string) rangedName {
 
 // canonicalMarkdown is what the renderer reads of an event stream: every
 // event's start line; a block shown as written by its source, without the
-// events inside it; texts joined between other events, with their bytes;
+// events inside it; each text with its range, as the renderer wraps it;
 // code, inline HTML and footnote references with their exact range.
 func canonicalMarkdown(events []rangedName, source string) []string {
 	lineOf := func(at int) int { return strings.Count(source[:min(at, len(source))], "\n") }
 	raw := []string{"+HtmlBlock", "+FootnoteDefinition", "+Table", "+CodeBlock", "+Image"}
 	var out []string
 	skip := ""
-	text, textStart, textEnd := "", -1, 0
-	flush := func() {
-		if textStart >= 0 {
-			out = append(out, fmt.Sprintf("text %q @%d..%d", text, textStart, textEnd))
-			textStart = -1
-		}
-	}
 	for _, e := range events {
 		if skip != "" {
 			if e.name == "-"+skip {
@@ -91,27 +95,18 @@ func canonicalMarkdown(events []rangedName, source string) []string {
 		}
 		switch {
 		case slices.Contains(raw, e.name):
-			flush()
 			out = append(out, fmt.Sprintf("%s L%d %q", e.name, lineOf(e.start), strings.TrimRight(source[e.start:e.end], "\n")))
 			if e.name != "+Table" {
 				skip = e.name[1:]
 			}
 		case strings.HasPrefix(e.name, "text "):
-			value, _ := strconv.Unquote(e.name[5:])
-			if textStart < 0 {
-				text, textStart = "", e.start
-			}
-			text += value
-			textEnd = e.end
+			out = append(out, fmt.Sprintf("%s @%d..%d", e.name, e.start, e.end))
 		case strings.HasPrefix(e.name, "code "), strings.HasPrefix(e.name, "fnref "), strings.HasPrefix(e.name, "inlinehtml "):
-			flush()
 			out = append(out, fmt.Sprintf("%s @%d..%d", e.name, e.start, e.end))
 		default:
-			flush()
 			out = append(out, fmt.Sprintf("%s L%d", e.name, lineOf(e.start)))
 		}
 	}
-	flush()
 	return out
 }
 
@@ -129,7 +124,7 @@ func TestTheMarkdownAdapterReadsWhatPulldownCmarkGivesTheRenderer(t *testing.T) 
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.Cases) < 75 {
+	if len(fixture.Cases) < 133 {
 		t.Fatal("the corpus is read", len(fixture.Cases))
 	}
 	for _, c := range fixture.Cases {
