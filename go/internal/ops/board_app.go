@@ -13,6 +13,8 @@ import (
 // boardHome is a loaded workspace view (board/home Home).
 type boardHome struct {
 	workspace OpsWorkspaceSnapshot
+	// reducedMotion is [board.token_rate] reduced_motion.
+	reducedMotion bool
 }
 
 // boardView is the shown view (board/app View).
@@ -22,6 +24,8 @@ type boardView struct {
 	// references is the identity listing this read took (refresh.rs).
 	references     *boardInventory
 	historyPending bool
+	// replies is the view's bounded reply metadata (refresh.rs View.replies).
+	replies []*Object
 	// homeRate is each squad's held rate observation, by squad name.
 	homeRate map[string]rateView
 }
@@ -85,9 +89,21 @@ type boardApp struct {
 	// terminals are the built-in members\' extra terminals.
 	terminals memberTerminals
 	// confirm is the open confirm dialog.
-	confirm          *boardConfirm
-	chart            *usageChart
-	scrolls          scrollOffsets
+	confirm     *boardConfirm
+	chart       *usageChart
+	scrolls     scrollOffsets
+	scrollFrame scrollFrame
+	// leads is the originator results page; rowDetails the conversation's
+	// held finals, sends and bodies; kept the kept-reply marks.
+	leads      leadsState
+	rowDetails rowDetailState
+	kept       keptState
+	// conversation holds each conversation; selected is the selected read
+	// the loop keeps current; sentTexts caches prompt bodies across reads.
+	conversation     convState
+	links            linkState
+	selected         selectedState
+	sentTexts        sentTexts
 	follow           bool
 	driver           string // hosted, tmux or herdr
 	rightTab         rightTab
