@@ -128,7 +128,7 @@ func scan(s interface{ Scan(...any) error }) (row, error) {
 	if err != nil {
 		return row{}, err
 	}
-	if !validExtension(r.ext) || len(i) != 32 || len(n) != 32 || len(k) != 32 || len(d) != 32 {
+	if !ValidExtension(r.ext) || len(i) != 32 || len(n) != 32 || len(k) != 32 || len(d) != 32 {
 		return row{}, ErrUnavailable
 	}
 	r.Intent, r.Key, r.Digest = ID(i), Key{ID(n), ID(k)}, [32]byte(d)

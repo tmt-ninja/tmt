@@ -154,14 +154,17 @@ func Open(ctx context.Context, store *remotestore.Store, q Quotas, nowMS func() 
 
 func (l *Local) Close() error { return l.inner.lease.Close() }
 
+// DataRoot anchors extension sockets to the same serving lease as the ledger.
+func (l *Local) DataRoot() string { return l.inner.root }
+
 func (l *Local) Handle(ext string) (Handle, error) {
-	if !validExtension(ext) {
+	if !ValidExtension(ext) {
 		return Handle{}, ErrInvalid
 	}
 	return Handle{l.inner, ext}, nil
 }
 
-func validExtension(ext string) bool { return ext != "remote" && extensionName.MatchString(ext) }
+func ValidExtension(ext string) bool { return ext != "remote" && extensionName.MatchString(ext) }
 
 func classify(err error) error {
 	var limit Capacity

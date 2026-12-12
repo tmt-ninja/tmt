@@ -23,6 +23,7 @@ var concurrentPackages = []string{
 	"internal/adapters/channel",
 	"internal/adapters/tick",
 	"internal/adapters/release",
+	"internal/adapters/remote/objecthub",
 	// The object channel bus: one reader goroutine per opened channel.
 	"internal/extobjects/carrier",
 }
