@@ -43,6 +43,10 @@ type linkState struct {
 	hovered         *linkHit
 	// copiedFence is the fence strip whose copy just succeeded.
 	copiedFence *uint64
+	// linkNote is the conversation link the open popover can add to the
+	// checklist; popoverAnchor is where its popover hangs.
+	linkNote      *string
+	popoverAnchor tui.Rect
 }
 
 func (s *linkState) beginFrame() { s.hits = nil }

@@ -230,5 +230,59 @@ func fileLinkCase(t *testing.T, scene string, look Look, width, height uint16) *
 		app.applySent(sentKey(*owner), []*Object{send.(*Object)}, nil)
 		drawSized(app, width, height)
 	}
+	if scene == "file-popover" || scene == "file-full" {
+		var hit *linkHit
+		for index := range app.links.hits {
+			if app.links.hits[index].target.kind == linkFile {
+				hit = &app.links.hits[index]
+				break
+			}
+		}
+		if hit == nil {
+			t.Fatal("the file link is painted")
+		}
+		if scene == "file-full" {
+			app.showDestination(hit.target, hit.area)
+		} else {
+			app.filePopover(hit.target.value, hit.area)
+		}
+	}
+	return app
+}
+
+// linkPopoverCase is member_links/popover.rs capture_case for link-*.
+func linkPopoverCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	url := "https://docs.example.com/guides/getting-started/installing-the-board?ref=chat&section=links"
+	app := sceneBoard(t, look)
+	app.opener = []string{"oracle-open", "{url}"}
+	app.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "link-scene", "response", "Read [the install guide]("+url+") before you start.")}
+	if app.view.home.workspace.SquadLooks == nil {
+		app.view.home.workspace.SquadLooks = map[string]Look{}
+	}
+	for _, squad := range app.view.home.workspace.Roster.Squads {
+		app.view.home.workspace.SquadLooks[squad.RoomID] = look
+	}
+	app.focus = 1
+	drawSized(app, width, height)
+	var area *tui.Rect
+	for _, hit := range app.links.hits {
+		if hit.target.kind == linkURL {
+			area = &hit.area
+			break
+		}
+	}
+	if area == nil {
+		t.Fatal("the link is painted at this width")
+	}
+	app.openURLLink(linkHit{area: *area, surface: *area, target: linkTarget{kind: linkURL, value: url}, reader: true})
+	switch scene {
+	case "link-no-browser":
+		app.menu.entries = app.linkEntries(url, false)
+		app.menu.selected = 2
+	case "link-full":
+		app.menu = nil
+		app.showDestination(linkTarget{kind: linkURL, value: url}, *area)
+	}
+	drawSized(app, width, height)
 	return app
 }
