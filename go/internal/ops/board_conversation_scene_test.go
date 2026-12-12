@@ -316,3 +316,88 @@ func jumpCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+const (
+	sentQuestion = "Can you rerun the picker tests on main?"
+	sentReply    = "Yes. All 14 picker tests pass on main 6899a9f2."
+	sentRequest  = "req_55555555-5555-4555-8555-555555555555"
+)
+
+// beginSend is conversation/outgoing/tests.rs begin at the frozen clock at:
+// Talk, paste, Enter, and the send's ticket.
+func beginSend(t *testing.T, app *boardApp, text string, at uint64) sendTicket {
+	t.Helper()
+	held := frozenNowMS
+	frozenNowMS = at
+	defer func() { frozenNowMS = held }()
+	app.perform(mustParseAction("talk"))
+	if app.input == nil || app.input.compose != composeTalk {
+		t.Fatal("Talk opens the composer")
+	}
+	app.paste(text)
+	app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEnter}})
+	if len(app.jobs) == 0 {
+		t.Fatalf("Enter sends: %+v", app.notice)
+	}
+	app.jobs = app.jobs[:len(app.jobs)-1]
+	for _, session := range app.conversation.sessions {
+		if count := len(session.outgoing); count > 0 {
+			return session.outgoing[count-1].ticket
+		}
+	}
+	t.Fatal("the send opened an outgoing entry")
+	return sendTicket{}
+}
+
+func observeProvider(app *boardApp, phase Phase, since uint64) {
+	app.view.home.workspace.Roster.Members[sceneMember].Activity = ObservedActivity{Phase: phase, SinceMS: &since, LastMS: &since}
+}
+
+// sentCase is outgoing/tests/captures.rs fixture for the six sent-* scenes.
+func sentCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	name := "night-2"
+	if scene == "sent-unknown" {
+		name = "mkt-gemini"
+	}
+	app.view.me = ptr("you")
+	app.view.home.workspace.SquadLooks = nil
+	app.view.home.workspace.Rows[*app.workspace.Selected].Set("name", name)
+	app.view.home.workspace.Roster.Members[sceneMember].Name = name
+	sent := oracleNow - 180_000
+	switch scene {
+	case "sent-sending":
+		sent = oracleNow - 1_000
+	case "sent-earlier", "sent-working":
+		sent = oracleNow - 42_000
+	}
+	ticket := beginSend(t, app, sentQuestion, sent)
+	if scene != "sent-sending" {
+		app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: &accepted{request: sentRequest, disposition: dispositionSent}},
+			what: "Message", to: name})
+		app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEsc}})
+		if app.input != nil {
+			t.Fatal("accepted-send captures use the idle input")
+		}
+		app.notice = nil
+	}
+	app.focus = 1
+	switch scene {
+	case "sent-working":
+		observeProvider(app, PhaseWorking, oracleNow-42_000)
+	case "sent-earlier":
+		observeProvider(app, PhaseWorking, oracleNow-180_000)
+	case "sent-replied":
+		app.view.replies = append(app.view.replies, Obj("recipientId", sceneMember, "requestId", sentRequest, "submittedAtMs", Num(oracleNow), "response", sentReply))
+	case "sent-finished":
+		observeProvider(app, PhaseWorking, sent)
+		held := frozenNowMS
+		frozenNowMS = sent
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 148, 51)))
+		frozenNowMS = held
+		observeProvider(app, PhaseIdle, oracleNow-120_000)
+	default:
+		app.view.home.workspace.Roster.Members[sceneMember].Activity = ObservedActivity{}
+	}
+	return app
+}
