@@ -99,3 +99,65 @@ func slicesRepeat(text string, count int) []string {
 	}
 	return out
 }
+
+// quoteCase is composer/tests.rs quote_capture_case.
+func quoteCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	pressKey(app, tui.KeyEnter, 0)
+	switch scene {
+	case "quote-caret-middle", "quote-tiny":
+		app.paste("aaaa\nlater line kept")
+		pressKey(app, tui.KeyHome, tui.KeyModControl)
+		pressKey(app, tui.KeyRight, 0)
+		app.addChatQuote("worker", "First question?\nThe complete selected passage.")
+	case "quote-two", "quote-three", "quote-remove-middle":
+		count := 3
+		if scene == "quote-two" {
+			count = 2
+		}
+		for n := 1; n <= count; n++ {
+			app.addChatQuote("worker", "Question "+itoa(n)+": keep the reply inline?")
+			if scene != "quote-remove-middle" && n < count {
+				app.paste("Answer " + itoa(n) + ".")
+			}
+		}
+	case "quote-exact":
+		author, ok := app.quoteAuthor(sceneMember)
+		if !ok {
+			author = "response"
+		}
+		text := "Exact **raw** source\n\n漢字 é\n"
+		key := messageKey{sender: "owner", lead: sceneMember, squad: "team", request: "req-private-quote-source", kind: exchangeReply}
+		if !app.input.insertQuote(text, author, quoteSource{exact: true, key: key, end: len(text)}) {
+			t.Fatal("the exact quote inserts")
+		}
+		app.paste("My note on this passage.")
+	case "quote-preview":
+		var lines strings.Builder
+		for n := 1; n <= 30; n++ {
+			lines.WriteString("Full selected source line " + itoa(n) + "\r\n")
+		}
+		app.addChatQuote("worker", lines.String())
+	case "quote-empty":
+		app.addChatQuote("worker", "A selected passage with its full source.")
+	default:
+		t.Fatalf("unknown quote capture %s", scene)
+	}
+	drawSized(app, width, height)
+	if scene == "quote-preview" || scene == "quote-remove-middle" {
+		hits := app.composer.pasteHits
+		hit := hits[0]
+		area := hit.area
+		if scene == "quote-remove-middle" {
+			for _, each := range hits {
+				if strings.Contains(each.label, "Question 2") {
+					hit = each
+				}
+			}
+			area = hit.remove
+		}
+		app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: area.X, Row: area.Y})
+	}
+	return app
+}

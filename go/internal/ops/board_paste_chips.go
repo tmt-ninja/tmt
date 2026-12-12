@@ -155,7 +155,7 @@ func (a *boardApp) pasteChipMouse(event tui.MouseEvent) bool {
 		a.focusComposer()
 	}
 	if input := a.input; input != nil && input.draftKey != nil && *input.draftKey == hit.key {
-		input.text.ReplaceRange(hit.source, "", messageLimit)
+		input.removeFold(hit.id, hit.source)
 		a.rememberDraft()
 		a.updateMentions()
 	}

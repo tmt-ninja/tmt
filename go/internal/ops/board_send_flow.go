@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -95,8 +96,21 @@ func (a *boardApp) sentBody(input *boardInput) string {
 				body.WriteString(text[end:fold.Source.Start])
 				body.WriteString(mentionTrigger + agent.mention())
 				end = fold.Source.End
+				continue
 			}
 		}
+		source, quote := input.inlineQuotes[fold.ID]
+		if !quote {
+			continue
+		}
+		body.WriteString(text[end:fold.Source.Start])
+		if source.exact {
+			body.WriteString(blockquote(text[fold.Source.Start:fold.Source.End]))
+		} else {
+			body.WriteString(inlineQuote(text[fold.Source.Start:fold.Source.End]))
+		}
+		end = fold.Source.End
+		body.WriteString(quoteEnd(text[end:]))
 	}
 	body.WriteString(text[end:])
 	return body.String()
@@ -163,7 +177,13 @@ func (a *boardApp) submitTalk() {
 		}
 		body = *expanded
 	}
-	fallback := inlineBody(&shownSquad, &name, body, false)
+	startsQuote := false
+	for _, fold := range input.text.Folds() {
+		if _, quote := input.inlineQuotes[fold.ID]; quote && fold.Source.Start == 0 {
+			startsQuote = true
+		}
+	}
+	fallback := inlineBody(&shownSquad, &name, body, startsQuote)
 	recipient, hasRecipient := Str(row.Get("id"))
 	chat := hasRecipient && input.draftKey != nil
 	text := fallback
@@ -186,7 +206,7 @@ func (a *boardApp) submitTalk() {
 	ticket := a.beginOutgoing(input, text)
 	sent := *input
 	a.input.text.Clear()
-	a.input.keepReply = false
+	a.input.keepReply, a.input.inlineQuotes = false, nil
 	me := *a.view.me
 	a.submit("", func(core *Core) func(a *boardApp) {
 		completed := sendCompleted{ticket: ticket, what: "Message", to: name}
@@ -238,7 +258,7 @@ func (a *boardApp) beginOutgoing(input *boardInput, text string) *sendTicket {
 	if a.composer.pending == nil {
 		a.composer.pending = map[uint64]pendingDraft{}
 	}
-	a.composer.pending[ticket.sequence] = pendingDraft{key, composerDraft{text: input.text.Clone(), keepReply: input.keepReply}}
+	a.composer.pending[ticket.sequence] = pendingDraft{key, composerDraft{text: input.text.Clone(), inlineQuotes: cloneQuotes(input.inlineQuotes), keepReply: input.keepReply}}
 	return &ticket
 }
 
@@ -251,13 +271,13 @@ func (a *boardApp) finishDraft(sequence uint64, success bool) {
 	}
 	delete(a.composer.pending, sequence)
 	if success {
-		if held, kept := a.composer.drafts[pending.key]; kept && held.text.Equal(&pending.draft.text) && held.keepReply == pending.draft.keepReply {
+		if held, kept := a.composer.drafts[pending.key]; kept && held.text.Equal(&pending.draft.text) && maps.Equal(held.inlineQuotes, pending.draft.inlineQuotes) && held.keepReply == pending.draft.keepReply {
 			delete(a.composer.drafts, pending.key)
 		}
 		return
 	}
 	if input := a.input; input != nil && input.draftKey != nil && *input.draftKey == pending.key && input.text.IsEmpty() && !input.keepReply {
-		input.text, input.keepReply = pending.draft.text.Clone(), pending.draft.keepReply
+		input.text, input.inlineQuotes, input.keepReply = pending.draft.text.Clone(), cloneQuotes(pending.draft.inlineQuotes), pending.draft.keepReply
 	}
 	if a.composer.drafts == nil {
 		a.composer.drafts = map[draftKey]composerDraft{}

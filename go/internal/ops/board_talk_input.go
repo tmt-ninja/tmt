@@ -10,8 +10,9 @@ import (
 
 // composerDraft is a kept, unsent message (composer.rs Draft).
 type composerDraft struct {
-	text      tui.Editor
-	keepReply bool
+	text         tui.Editor
+	inlineQuotes map[uint64]quoteSource
+	keepReply    bool
 }
 
 type composerState struct {
@@ -110,7 +111,11 @@ func (a *boardApp) composerFocused() bool {
 
 // rememberDraft keeps the open message under its key; an empty one is dropped.
 func (a *boardApp) rememberDraft() {
+	a.composer.pastePreview = nil
 	input := a.input
+	if input != nil {
+		input.retainQuoteSources()
+	}
 	if input == nil || input.draftKey == nil {
 		return
 	}
@@ -121,7 +126,7 @@ func (a *boardApp) rememberDraft() {
 	if a.composer.drafts == nil {
 		a.composer.drafts = map[draftKey]composerDraft{}
 	}
-	a.composer.drafts[*input.draftKey] = composerDraft{text: input.text.Clone(), keepReply: input.keepReply}
+	a.composer.drafts[*input.draftKey] = composerDraft{text: input.text.Clone(), inlineQuotes: cloneQuotes(input.inlineQuotes), keepReply: input.keepReply}
 }
 
 // restoreDraft fills an empty input from its kept draft.
@@ -131,7 +136,7 @@ func (a *boardApp) restoreDraft() {
 		return
 	}
 	if draft, ok := a.composer.drafts[*input.draftKey]; ok {
-		input.text, input.keepReply = draft.text.Clone(), draft.keepReply
+		input.text, input.inlineQuotes, input.keepReply = draft.text.Clone(), cloneQuotes(draft.inlineQuotes), draft.keepReply
 	}
 }
 
