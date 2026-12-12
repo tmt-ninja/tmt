@@ -59,6 +59,19 @@ func pasteCase(t *testing.T, scene string, look Look, width, height uint16) *boa
 	}
 	drawSized(app, width, height)
 	switch scene {
+	case "paste-preview", "paste-scrolled", "paste-preview-insert", "paste-preview-refused", "paste-preview-insert-tiny":
+		app.previewPasteAtCursor()
+		drawSized(app, width, height)
+		switch scene {
+		case "paste-scrolled":
+			pressKey(app, tui.KeyPageDown, 0)
+		case "paste-preview-refused":
+			app.paste(strings.Repeat("x", messageLimit))
+			drawSized(app, width, height)
+		case "paste-preview-insert", "paste-preview-insert-tiny":
+			app.paste(" inserted 漢字\r\n")
+			drawSized(app, width, height)
+		}
 	case "paste-removed":
 		hit := app.composer.pasteHits[len(app.composer.pasteHits)-1]
 		app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.remove.X, Row: hit.remove.Y})

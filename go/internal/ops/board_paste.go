@@ -11,6 +11,8 @@ import (
 // with their surfaces.
 
 func (a *boardApp) paste(text string) {
+	// A paste closes the paste preview and the painted chips.
+	a.composer.pastePreview, a.composer.pasteHits = nil, nil
 	switch {
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberPaste(text)

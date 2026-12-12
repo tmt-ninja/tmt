@@ -219,7 +219,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	band := a.inputBand.Intersect(body)
 	// A modal hides the composer, except a focused one on the Agents tab.
-	if band.IsEmpty() || a.modalOpen() && (a.tab != TabAgents || !projection.focused) {
+	if band.IsEmpty() || a.modalOpen() && !a.pastePreviewShown() && (a.tab != TabAgents || !projection.focused) {
 		return
 	}
 	start := "click"

@@ -128,7 +128,7 @@ func (a *boardApp) currentPasteHit(hit pasteHit) bool {
 }
 
 // pasteChipMouse: a press on a chip's mark removes its paste; elsewhere on
-// the chip opens its preview, which joins with the preview popup.
+// the chip opens its preview.
 func (a *boardApp) pasteChipMouse(event tui.MouseEvent) bool {
 	if !left(event, tui.MouseDown) {
 		return false
@@ -144,7 +144,11 @@ func (a *boardApp) pasteChipMouse(event tui.MouseEvent) bool {
 	if hit == nil {
 		return false
 	}
-	if !a.currentPasteHit(*hit) || !hit.remove.Contains(at) {
+	if !a.currentPasteHit(*hit) {
+		return true
+	}
+	if !hit.remove.Contains(at) {
+		a.openPastePreview(*hit)
 		return true
 	}
 	if a.input == nil {
