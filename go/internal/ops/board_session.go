@@ -313,7 +313,10 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			// A failed listing keeps the last good one, so resolved mentions keep
 			// their links (#6398); with none yet, the failure is kept.
 			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
+				generation := a.references.generation
 				a.references = *references
+				a.references.generation = generation + 1
+				a.syncTerminalLinks()
 			}
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil

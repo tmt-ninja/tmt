@@ -129,7 +129,12 @@ func (a *boardApp) updateMentions() {
 		if strings.HasPrefix(token, primaryTrigger) {
 			trigger = primaryTrigger
 		}
-		completion.Update(editor, a.references.candidates, trigger)
+		// Only message fields name terminals: a cron body or status reason never does.
+		candidates := a.references.candidates
+		if terminals := a.terminalCandidates(); len(terminals) > 0 {
+			candidates = append(slices.Clone(candidates), terminals...)
+		}
+		completion.Update(editor, candidates, trigger)
 	}
 	a.mentions = mentionState{completion: completion, hash: hash, work: work, todo: todo}
 }
@@ -161,6 +166,16 @@ func (a *boardApp) acceptReference() bool {
 // insertMention replaces the token with the candidate's tmt/<name> as an
 // expanded mention fold, then a space, all or nothing.
 func insertMention(editor *tui.Editor, span tui.ByteRange, candidate tui.Candidate, limit int) bool {
+	if strings.HasPrefix(candidate.ID, terminalCandidateID) {
+		// A folded terminal reads as `member > name` in the draft; the message
+		// carries the reference itself, which editing inside turns back into text.
+		next := editor.Clone()
+		if !next.ReplaceRange(span, "", limit) || !next.InsertFolded(candidate.Insertion, candidate.Label, limit) || !next.Insert(" ", limit) {
+			return false
+		}
+		*editor = next
+		return true
+	}
 	identity, ok := strings.CutPrefix(candidate.ID, "agent:")
 	if !ok {
 		return false
@@ -211,6 +226,20 @@ func (a *boardApp) mentionKey(key tui.KeyEvent) bool {
 
 // mentionDetail is a picker row's squad (with · lead) and its STATE label.
 func (a *boardApp) mentionDetail(candidate string) (string, *activityLabel) {
+	// A terminal's detail column is what runs in it; its state cell is painted apart.
+	if terminal, ok := strings.CutPrefix(candidate, terminalCandidateID); ok {
+		running := ""
+		if _, row := a.terminals.find(terminal); row != nil {
+			shown := row.shell
+			if row.busy {
+				shown = row.program
+			}
+			if shown != nil {
+				running = sanitize(*shown)
+			}
+		}
+		return running, nil
+	}
 	id, ok := strings.CutPrefix(candidate, "agent:")
 	snapshot := a.snapshot()
 	if !ok || snapshot == nil {
@@ -366,9 +395,13 @@ func (a *boardApp) mentionRow(completion *tui.Completion, index int, selected bo
 			}
 		}
 	}
+	// A terminal is not a tmt/ name: its row keeps the column without the prefix.
 	prefix := mentionTrigger
-	if a.mentions.hash {
+	switch {
+	case a.mentions.hash:
 		prefix = "#"
+	case strings.HasPrefix(candidate.ID, terminalCandidateID):
+		prefix = "    "
 	}
 	spans = append(spans, tui.StyledSpan(prefix, style))
 	at := 0
@@ -386,7 +419,16 @@ func (a *boardApp) mentionRow(completion *tui.Completion, index int, selected bo
 	spans = append(spans, tui.StyledSpan(strings.Repeat(" ", max(nameCells-shown, 0)+2), style))
 	squad, label := a.mentionDetail(candidate.ID)
 	spans = append(spans, tui.StyledSpan(squad+strings.Repeat(" ", max(squadCells-clistyle.DisplayWidth(squad), 0))+"  ", style.Patch(look.role(clistyle.RoleDim))))
-	if label != nil {
+	if terminal, ok := strings.CutPrefix(candidate.ID, terminalCandidateID); ok {
+		if _, row := a.terminals.find(terminal); row != nil {
+			// The board's terminal-row words, with the shared marks.
+			mark, word := clistyle.MarkIdle, "idle"
+			if row.busy {
+				mark, word = clistyle.MarkRunning, "running"
+			}
+			spans = append(spans, tui.StyledSpan(mark.Glyph(a.glyphs()), muted), tui.StyledSpan(" "+word, muted))
+		}
+	} else if label != nil {
 		mark := stateMark(&label.state, look, a.glyphs())
 		mark.Style = style.Patch(mark.Style)
 		words := " " + label.state
