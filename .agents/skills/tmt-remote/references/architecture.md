@@ -201,6 +201,14 @@ Member policy reuses grant scope/revocation writers, persists old-session fences
 and returns all changed clients for the existing post-commit session owner.
 The contract owns the schema, policy and outcome semantics.
 
+In the staged Go port, `go/internal/adapters/remote/operations` admits signed
+management requests through the session permit. The existing `remotestore`
+owns member projections, designation, receipt adoption and the effect transaction.
+The operations adapter samples session activity outside the store fence and
+rechecks disclosure before signing. After commit, `Devices` ends affected
+sessions and wakes device snapshot delivery. The serve owner supplies the
+bounded mount callback and joins the worker before closing the store.
+
 `members::service` owns bounded person and machine projections over that same
 Store. Roster-only `PersonObservation` adds association-bounded durable accepted use;
 `Person` remains the immutable mutation/receipt shape. The signed-browser-only `remote.members.summary` aggregate uses the existing person mapping

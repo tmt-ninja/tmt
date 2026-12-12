@@ -815,8 +815,6 @@ func TestNamedReadsProjectAuthorityAndPreserveEmptyFinalWithoutDispatch(t *testi
 }
 
 // Native another_store_revoke_times_out_without_crossing_a_blocked_core_effect.
-// Go's Revoke lands with devices (R5c); another connection's immediate
-// authority write stands in for it here and proves the same fence.
 func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.T) {
 	door := newOwnerDoor(t, doorOptions{})
 	core := newCoreFixture(t)
@@ -855,7 +853,7 @@ func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.
 		t.Fatal(err)
 	}
 	defer revoker.Close()
-	_, revokeErr := revoker.Exec("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID)
+	revokeErr := independentRevoke(t.Context(), revoker, door.grant.ClientID)
 	core.write("release", "")
 	result := <-sending
 	if revokeErr == nil || !strings.Contains(revokeErr.Error(), "locked") {
@@ -880,7 +878,7 @@ func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.
 	}
 	// After the effect finishes the authority write succeeds, and the
 	// device's next send closes without reaching Core.
-	if _, err := revoker.Exec("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID); err != nil {
+	if err := independentRevoke(t.Context(), revoker, door.grant.ClientID); err != nil {
 		t.Fatal(err)
 	}
 	after := encode(t, door.wire(session, 2, "dispatch.create", sendInput(remoteprotocol.NewID(), recipient, "after revoke")))
@@ -1004,9 +1002,7 @@ func TestHeldBoundRemainsPerDeviceAcrossSessionEviction(t *testing.T) {
 	}
 }
 
-// Native authority_loss_cancels_held_work_even_after_its_session_ended. The
-// store's revoke and talk setters land with devices (R5c); the same grant
-// changes are written directly here.
+// Native authority_loss_cancels_held_work_even_after_its_session_ended.
 func TestAuthorityLossCancelsHeldWorkEvenAfterItsSessionEnded(t *testing.T) {
 	for _, change := range []string{"revoke", "expiry", "revision"} {
 		clock := &testClock{now: time.Now()}
@@ -1036,9 +1032,13 @@ func TestAuthorityLossCancelsHeldWorkEvenAfterItsSessionEnded(t *testing.T) {
 		door.oracle("DELETE FROM sessions WHERE ended_reason IS NOT NULL")
 		switch change {
 		case "revoke":
-			door.oracle("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID)
+			if _, err := door.store.Revoke(t.Context(), door.grant.ClientID); err != nil {
+				t.Fatal(err)
+			}
 		case "revision":
-			door.oracle("UPDATE grants SET revision=revision+1 WHERE client_id=?1", door.grant.ClientID)
+			if _, err := door.store.SetTalk(t.Context(), door.grant.ClientID, false); err != nil {
+				t.Fatal(err)
+			}
 		case "expiry":
 			door.oracle("UPDATE grants SET expires_at_ms=1")
 		}
@@ -1386,4 +1386,16 @@ func TestOnlyTheOwnerBrowserListsAndAnswersTerminalSendsAndItsNameIsWhere(t *tes
 		door.grant.ClientID, `["`+send[4:]+`"]`); audited != 1 {
 		t.Fatalf("audited = %d", audited)
 	}
+}
+
+func independentRevoke(ctx context.Context, db *sql.DB, id string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := remotestore.RevokeIn(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

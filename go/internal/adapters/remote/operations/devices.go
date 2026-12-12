@@ -1,0 +1,152 @@
+package operations
+
+import (
+	"context"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+// Devices owns post-commit notification, never a live or store fence during delivery.
+// An offline terminal supplies the leased store instead of running sessions.
+type Devices struct {
+	sessions *session.Sessions
+	offline  *remotestore.Store
+	wake     chan struct{}
+}
+
+func NewDevices(sessions *session.Sessions, offline *remotestore.Store) *Devices {
+	return &Devices{sessions: sessions, offline: offline, wake: make(chan struct{}, 1)}
+}
+
+func (d *Devices) activity(v *remotestore.ManagementView) error {
+	if d.sessions == nil || len(v.Grants) == 0 {
+		return nil
+	}
+	now, err := wallNow()
+	if err != nil {
+		return err
+	}
+	for i, activity := range d.sessions.ManagementActivity(v.Grants, now) {
+		v.Rows[i]["liveSessionCount"] = activity.Sessions
+		v.Rows[i]["lastActivityAtMs"] = activity.Latest
+	}
+	return nil
+}
+
+func (d *Devices) committed(ctx context.Context, c remotestore.Change) {
+	if d.sessions != nil {
+		for _, id := range c.Clients {
+			d.sessions.EndDevice(ctx, id)
+		}
+	}
+	if c.Changed {
+		d.Wake()
+	}
+}
+
+func (d *Devices) Wake() {
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Devices) store(action func(*remotestore.Store) error) error {
+	if d.sessions != nil {
+		return d.sessions.WithStoreOnly(action)
+	}
+	return action(d.offline)
+}
+
+func (d *Devices) LocalRead(ctx context.Context, in remotestore.ManagementInput) (map[string]any, error) {
+	var v remotestore.ManagementView
+	err := d.store(func(s *remotestore.Store) error {
+		var err error
+		v, err = s.ManagementRead(ctx, nil, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := d.activity(&v); err != nil {
+		return nil, err
+	}
+	if err := d.store(func(s *remotestore.Store) error { return s.ValidateView(ctx, nil, v) }); err != nil {
+		return nil, err
+	}
+	return v.Result, nil
+}
+
+func (d *Devices) Terminal(ctx context.Context, action func(*remotestore.Store) (remotestore.Change, error)) (map[string]any, error) {
+	var change remotestore.Change
+	apply := func(s *remotestore.Store) error {
+		var err error
+		change, err = action(s)
+		return err
+	}
+	var err error
+	if d.sessions != nil {
+		err = d.sessions.WithTerminalStore(ctx, apply)
+	} else {
+		err = apply(d.offline)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.committed(ctx, change)
+	return change.Result, nil
+}
+
+func deviceEvent(g remoteprotocol.Grant) map[string]any {
+	event := map[string]any{"type": "device.revoked", "deviceId": g.ClientID, "grantRevision": g.Revision}
+	if !g.Disabled {
+		event["type"] = "device.renamed"
+		event["name"] = g.Name
+	}
+	return event
+}
+
+func replayDelay(ack bool, retry *time.Duration) time.Duration {
+	if ack {
+		*retry = time.Second
+		return 5 * time.Second
+	}
+	delay := *retry
+	*retry = min(2*delay, 30*time.Second)
+	return delay
+}
+
+// RunEvents runs synchronously in the serve owner's joined worker. R6b supplies
+// the bounded mount call. Replaying successful snapshots repairs socket swaps.
+func (d *Devices) RunEvents(ctx context.Context, deliver func(context.Context, map[string]any) bool) {
+	retry := time.Second
+	for ctx.Err() == nil {
+		var grants []remoteprotocol.Grant
+		err := d.store(func(s *remotestore.Store) error {
+			var err error
+			grants, err = s.Grants(ctx)
+			return err
+		})
+		ack := err == nil
+		for _, g := range grants {
+			if ctx.Err() != nil {
+				return
+			}
+			if !deliver(ctx, deviceEvent(g)) {
+				ack = false
+			}
+		}
+		timer := time.NewTimer(replayDelay(ack, &retry))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-d.wake:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}

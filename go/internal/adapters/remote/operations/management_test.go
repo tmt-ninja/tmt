@@ -1,11 +1,12 @@
 package operations
 
 import (
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 type browser struct {
@@ -23,12 +24,14 @@ func managed(t *testing.T, admin bool) *browser {
 	}
 	return b
 }
+
 func (b *browser) designate() {
 	b.t.Helper()
 	if _, err := b.store.Designate(b.t.Context(), b.grant.ClientID, testDoor); err != nil {
 		b.t.Fatal(err)
 	}
 }
+
 func (b *browser) request(op string, input map[string]any) map[string]any {
 	b.t.Helper()
 	b.seq++
@@ -39,6 +42,7 @@ func (b *browser) request(op string, input map[string]any) map[string]any {
 	}
 	return b.append(b.app, wire)
 }
+
 func (b *browser) pair() remoteprotocol.Grant {
 	b.t.Helper()
 	g := b.grant
@@ -49,6 +53,7 @@ func (b *browser) pair() remoteprotocol.Grant {
 	}
 	return g
 }
+
 func (b *browser) deny(op string, in map[string]any, code string) {
 	b.t.Helper()
 	before := b.count("SELECT count(*) FROM management_receipts")
@@ -57,6 +62,7 @@ func (b *browser) deny(op string, in map[string]any, code string) {
 		b.t.Fatalf("%s: %v, want %s and no adoption", op, got, code)
 	}
 }
+
 func TestSignedManagementRefusesBeforeAdoption(t *testing.T) {
 	const invalid = "REMOTE_INPUT_INVALID"
 	const owner = "REMOTE_MEMBER_OWNER_REQUIRED"
@@ -125,6 +131,7 @@ func TestSignedManagementRefusesBeforeAdoption(t *testing.T) {
 		})
 	}
 }
+
 func TestNonbrowserAgentScopesCannotReadManagement(t *testing.T) {
 	for _, op := range []string{"settings.show", "members.summary", "devices.list"} {
 		t.Run(op, func(t *testing.T) {
@@ -134,6 +141,7 @@ func TestNonbrowserAgentScopesCannotReadManagement(t *testing.T) {
 		})
 	}
 }
+
 func TestSignedOriginalRefusalStaysRefused(t *testing.T) {
 	b := managed(t, false)
 	id := remoteprotocol.NewID()
@@ -152,6 +160,7 @@ func TestSignedOriginalRefusalStaysRefused(t *testing.T) {
 	b.deny("management.operation", object_("operationId", id), "REMOTE_MANAGEMENT_UNAVAILABLE")
 	b.deny("members.rename", in, "REMOTE_INTENT_CONFLICT")
 }
+
 func TestSignedDeviceRefusedEffects(t *testing.T) {
 	for _, op := range []string{"devices.rename", "devices.talk", "devices.revoke", "devices.remove-others"} {
 		t.Run(op, func(t *testing.T) {
@@ -174,6 +183,7 @@ func TestSignedDeviceRefusedEffects(t *testing.T) {
 		})
 	}
 }
+
 func TestSignedRechecksDesignationAndScope(t *testing.T) {
 	b := managed(t, true)
 	other := b.pair()
@@ -192,6 +202,7 @@ func TestSignedRechecksDesignationAndScope(t *testing.T) {
 		t.Fatal("unaccepted device recorded")
 	}
 }
+
 func TestSignedWriterRollbackAndUnknownOriginal(t *testing.T) {
 	for _, op := range []string{"members.rename", "members.sending", "members.revoke", "devices.revoke", "devices.talk", "devices.remove-others", "settings.set", "name.set"} {
 		t.Run(op, func(t *testing.T) {
@@ -240,6 +251,7 @@ func TestSignedWriterRollbackAndUnknownOriginal(t *testing.T) {
 		})
 	}
 }
+
 func TestSignedIdentityAndBulkBounds(t *testing.T) {
 	b := managed(t, true)
 	id := remoteprotocol.NewID()
@@ -257,6 +269,7 @@ func TestSignedIdentityAndBulkBounds(t *testing.T) {
 	b.oracle("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001) INSERT INTO grants SELECT i,randomblob(32),'browser',?,'test','all','status.read','direct',1,NULL,1,0 FROM n", testDoor)
 	b.deny("devices.remove-others.preview", object_(), "REMOTE_DEVICE_REMOVAL_LIMIT")
 }
+
 func TestSignedRevokedMachineCannotRenameOrEnable(t *testing.T) {
 	b := managed(t, true)
 	g := b.pair()
@@ -275,6 +288,7 @@ func TestSignedRevokedMachineCannotRenameOrEnable(t *testing.T) {
 		}
 	}
 }
+
 func TestSignedCursorAndOriginalStayBound(t *testing.T) {
 	b := managed(t, true)
 	g := b.pair()

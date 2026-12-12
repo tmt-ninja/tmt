@@ -2,10 +2,11 @@ package remotestore
 
 import (
 	"context"
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 type family struct {
@@ -36,6 +37,7 @@ func household(t *testing.T) *family {
 	f.request = Association{remoteprotocol.NewID(), m.ID, f.a.ClientID, 1, f.b.ClientID, 1}
 	return f
 }
+
 func (f *family) reopen() {
 	if f.Store != nil {
 		if err := f.Close(); err != nil {
@@ -49,12 +51,14 @@ func (f *family) reopen() {
 	f.Store = s
 	f.t.Cleanup(func() { s.Close() })
 }
+
 func (f *family) exec(query string, args ...any) {
 	f.t.Helper()
 	if _, err := f.db.Exec(query, args...); err != nil {
 		f.t.Fatal(err)
 	}
 }
+
 func (f *family) check(query string, want int) {
 	f.t.Helper()
 	var got int
@@ -62,6 +66,7 @@ func (f *family) check(query string, want int) {
 		f.t.Fatalf("%s: got %d, want %d (%v)", query, got, want, err)
 	}
 }
+
 func (f *family) join() AssociationOutcome {
 	f.t.Helper()
 	out, err := f.Associate(f.t.Context(), nil, f.request)
@@ -70,6 +75,7 @@ func (f *family) join() AssociationOutcome {
 	}
 	return out
 }
+
 func TestAssociationRefusalsAreAtomic(t *testing.T) {
 	for _, kind := range []string{"foreign", "stale member", "stale grant", "expired", "revoked", "user", "bad ID", "receipt failure", "target revoked", "capacity"} {
 		t.Run(kind, func(t *testing.T) {
@@ -107,6 +113,7 @@ func TestAssociationRefusalsAreAtomic(t *testing.T) {
 		})
 	}
 }
+
 func TestCompetingAssociationAndExpiredOriginalCannotMoveDevice(t *testing.T) {
 	f := household(t)
 	original := f.join()
@@ -133,6 +140,7 @@ func TestCompetingAssociationAndExpiredOriginalCannotMoveDevice(t *testing.T) {
 		})
 	}
 }
+
 func TestTerminalRefusesStaleTargetsAndAmbiguousNames(t *testing.T) {
 	f := household(t)
 	ctx := t.Context()
@@ -183,6 +191,7 @@ func TestTerminalRefusesStaleTargetsAndAmbiguousNames(t *testing.T) {
 	f.check("SELECT count(*) FROM grants WHERE disabled=0", 2)
 	f.check("SELECT count(*) FROM management_receipts", 0)
 }
+
 func TestTerminalAdmissionExpiresAndLateWriterRollsBack(t *testing.T) {
 	f := household(t)
 	m := f.join().Member
@@ -205,6 +214,7 @@ func TestTerminalAdmissionExpiresAndLateWriterRollsBack(t *testing.T) {
 	f.check("SELECT count(*) FROM grants WHERE scopes='status.read'", 2)
 	f.check("SELECT count(*) FROM members WHERE sending_enabled=1", 0)
 }
+
 func TestNoRevivedGrantOrDesignation(t *testing.T) {
 	f := household(t)
 	ctx := t.Context()
@@ -239,6 +249,7 @@ func TestNoRevivedGrantOrDesignation(t *testing.T) {
 	}
 	f.check("SELECT count(*) FROM settings_designation", 0)
 }
+
 func TestDisclosureRevalidatesBrowserAndDesignation(t *testing.T) {
 	for _, change := range []string{"key", "revision", "revoke", "designation", "origin", "expired", "owner label"} {
 		t.Run(change, func(t *testing.T) {
@@ -283,6 +294,7 @@ func TestDisclosureRevalidatesBrowserAndDesignation(t *testing.T) {
 		})
 	}
 }
+
 func TestAdoptedEffectCannotOutliveDesignationOrDeadline(t *testing.T) {
 	for _, change := range []string{"deadline", "designation", "membership"} {
 		t.Run(change, func(t *testing.T) {
