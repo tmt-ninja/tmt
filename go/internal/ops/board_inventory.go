@@ -17,6 +17,10 @@ type boardInventory struct {
 	err    *string
 	// candidates are the mention picker's agents, sorted by label, kind and id.
 	candidates []tui.Candidate
+	// terminals are the listed member terminals transcripts name, and the
+	// ones the board saw end (mentions.rs sync_terminal_links).
+	terminals      map[string]terminalLink
+	endedTerminals map[string]bool
 }
 
 type inventoryAgent struct {

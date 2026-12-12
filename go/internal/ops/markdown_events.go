@@ -3,7 +3,10 @@ package ops
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -57,6 +60,8 @@ const (
 
 // mdEvent is one pulldown-cmark event and its source range.
 type mdEvent struct {
+	// prose is inline text the renderer reads (not code, HTML or a link label).
+	prose      bool
 	kind       mdKind
 	tag        mdTag
 	text       string // Text, Code, InlineHtml, FootnoteRef; a link's destination
@@ -71,10 +76,10 @@ type mdEvent struct {
 	columns int
 }
 
-// mdLine is one code body line and where it starts in the source.
+// mdLine is one code body line and its source bytes, newline included.
 type mdLine struct {
-	text  string
-	start int
+	text       string
+	start, end int
 }
 
 var markdownParser = gparser.NewParser(
@@ -97,15 +102,29 @@ type mdWalk struct {
 	defs map[int][]byte
 }
 
-// markdownEvents parses source as pulldown-cmark reads a message.
-func markdownEvents(source string) []mdEvent {
+// plainMarkdownParser is pulldown-cmark's Parser::new: no extensions.
+var plainMarkdownParser = gparser.NewParser(gparser.WithBlockParsers(gparser.DefaultBlockParsers()...),
+	gparser.WithInlineParsers(gparser.DefaultInlineParsers()...),
+	gparser.WithParagraphTransformers(gparser.DefaultParagraphTransformers()...))
+
+// markdownEvents parses source as pulldown-cmark reads a message, with
+// tables and footnotes.
+func markdownEvents(source string) []mdEvent { return parseMarkdownEvents(source, markdownParser) }
+
+// plainMarkdownEvents is Parser::new's walk, which command scans and code
+// block bodies read.
+func plainMarkdownEvents(source string) []mdEvent {
+	return parseMarkdownEvents(source, plainMarkdownParser)
+}
+
+func parseMarkdownEvents(source string, parser gparser.Parser) []mdEvent {
 	w := &mdWalk{source: []byte(source), starts: []int{0}, defs: map[int][]byte{}}
 	for index, b := range w.source {
 		if b == '\n' {
 			w.starts = append(w.starts, index+1)
 		}
 	}
-	document := markdownParser.Parse(text.NewReader(w.source))
+	document := parser.Parse(text.NewReader(w.source))
 	_ = ast.Walk(document, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if def, ok := n.(*east.Footnote); ok && entering {
 			w.defs[def.Index] = def.Ref
@@ -113,17 +132,156 @@ func markdownEvents(source string) []mdEvent {
 		return ast.WalkContinue, nil
 	})
 	w.blocks(document)
-	// Texts between other events read as one, where either parser may split.
+	// Adjacent prose texts join, then split where pulldown-cmark splits them:
+	// the renderer wraps and links each text on its own.
 	var joined []mdEvent
 	for _, event := range w.events {
-		if last := len(joined) - 1; event.kind == mdText && last >= 0 && joined[last].kind == mdText {
+		if last := len(joined) - 1; event.prose && last >= 0 && joined[last].prose {
 			joined[last].text += event.text
 			joined[last].end = event.end
 			continue
 		}
 		joined = append(joined, event)
 	}
-	return joined
+	var events []mdEvent
+	for _, event := range joined {
+		if !event.prose {
+			events = append(events, event)
+			continue
+		}
+		events = append(events, w.pulldownTexts(event.start, event.end)...)
+	}
+	return events
+}
+
+// pulldownTexts splits one prose run as pulldown-cmark's inline scanner
+// does: each unmatched bracket, '<', backtick run, entity and flanking
+// '*' or '_' is its own text, and an escape starts a new text at the
+// escaped character.
+func (w *mdWalk) pulldownTexts(start, end int) []mdEvent {
+	source := w.source
+	var out []mdEvent
+	piece := start
+	emit := func(from, to int, text string) {
+		if to > from {
+			out = append(out, mdEvent{kind: mdText, text: text, start: from, end: to, prose: true})
+		}
+	}
+	flush := func(at int) {
+		emit(piece, at, string(source[piece:at]))
+	}
+	token := func(at, size int, text string) {
+		flush(at)
+		emit(at, at+size, text)
+		piece = at + size
+	}
+	for at := start; at < end; {
+		b := source[at]
+		switch {
+		case b == '\\' && at+1 < end && source[at+1] == '`':
+			// An escaped backtick stands alone.
+			flush(at)
+			piece = at + 1
+			token(at+1, 1, "`")
+			at += 2
+		case b == '\\' && at+1 < end && util.IsPunct(source[at+1]):
+			flush(at)
+			piece = at + 1
+			at += 2
+		case b == '[' || b == ']' || b == '<':
+			token(at, 1, string(b))
+			at++
+		case b == '!' && at+1 < end && source[at+1] == '[':
+			token(at, 2, "![")
+			at += 2
+		case b == '`':
+			run := at
+			for run < end && source[run] == '`' {
+				run++
+			}
+			token(at, run-at, string(source[at:run]))
+			at = run
+		case b == '&':
+			if size, decoded := markdownEntity(source[at:end]); size > 0 {
+				token(at, size, decoded)
+				at += size
+			} else {
+				at++
+			}
+		case b == '*' || b == '_':
+			run := at
+			for run < end && source[run] == b {
+				run++
+			}
+			if delimiterRun(source, at, run, b) {
+				for index := at; index < run; index++ {
+					token(index, 1, string(b))
+				}
+			}
+			at = run
+		default:
+			at++
+		}
+	}
+	flush(end)
+	return out
+}
+
+// markdownEntity is the size and text of an entity or numeric reference
+// starting text, or 0.
+func markdownEntity(text []byte) (int, string) {
+	end := bytes.IndexByte(text, ';')
+	if end < 2 || end > 40 {
+		return 0, ""
+	}
+	name := string(text[1:end])
+	if strings.HasPrefix(name, "#") {
+		digits, base := name[1:], 10
+		if strings.HasPrefix(digits, "x") || strings.HasPrefix(digits, "X") {
+			digits, base = digits[1:], 16
+		}
+		limit := 7
+		if base == 16 {
+			limit = 6
+		}
+		value, err := strconv.ParseUint(digits, base, 32)
+		if digits == "" || len(digits) > limit || err != nil {
+			return 0, ""
+		}
+		r := rune(value)
+		if r == 0 || !utf8.ValidRune(r) {
+			r = utf8.RuneError
+		}
+		return end + 1, string(r)
+	}
+	if entity, ok := util.LookUpHTML5EntityByName(name); ok {
+		return end + 1, string(entity.Characters)
+	}
+	return 0, ""
+}
+
+// delimiterRun: a '*' or '_' run pulldown-cmark may open or close with.
+func delimiterRun(source []byte, start, end int, marker byte) bool {
+	before, after := ' ', ' '
+	if start > 0 {
+		before, _ = utf8.DecodeLastRune(source[:start])
+	}
+	if end < len(source) {
+		after, _ = utf8.DecodeRune(source[end:])
+	}
+	space := func(r rune) bool { return unicode.IsSpace(r) }
+	punct := func(r rune) bool {
+		if r < 128 {
+			return util.IsPunct(byte(r))
+		}
+		return unicode.IsPunct(r) || unicode.IsSymbol(r)
+	}
+	left := !space(after) && (!punct(after) || space(before) || punct(before))
+	right := !space(before) && (!punct(before) || space(after) || punct(after))
+	if marker == '*' {
+		return left || right
+	}
+	return left && (!right || punct(before)) || right && (!left || punct(after))
 }
 
 func (w *mdWalk) lineStart(at int) int {
@@ -419,7 +577,7 @@ func (w *mdWalk) codeLines(n ast.Node) []mdLine {
 		if segment.Padding > 0 {
 			value = strings.Repeat(" ", segment.Padding) + value
 		}
-		out = append(out, mdLine{text: strings.TrimSuffix(value, "\n"), start: segment.Start})
+		out = append(out, mdLine{text: strings.TrimSuffix(strings.TrimSuffix(value, "\n"), "\r"), start: segment.Start, end: segment.Stop})
 	}
 	return out
 }
@@ -473,12 +631,8 @@ func (w *mdWalk) inline(node ast.Node) {
 		if n.IsRaw() {
 			w.add(mdEvent{kind: mdText, text: string(value), start: n.Segment.Start, end: n.Segment.Stop})
 		} else if len(value) > 0 {
-			start := n.Segment.Start
-			// A leading escape's backslash is not part of the text.
-			if len(value) > 1 && value[0] == '\\' && util.IsPunct(value[1]) {
-				start++
-			}
-			w.add(mdEvent{kind: mdText, text: unescaped(value), start: start, end: n.Segment.Stop})
+			// pulldownTexts splits it, with escapes, from the source.
+			w.add(mdEvent{kind: mdText, start: n.Segment.Start, end: n.Segment.Stop, prose: true})
 		}
 		w.cursor = max(w.cursor, n.Segment.Stop)
 		switch {
@@ -516,11 +670,9 @@ func (w *mdWalk) inline(node ast.Node) {
 		w.add(mdEvent{kind: mdEnd, tag: mdLink, start: start, end: start})
 	case *ast.AutoLink:
 		start := w.autoLinkStart(n)
-		url := string(n.URL(w.source))
-		if n.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(url), "mailto:") {
-			url = "mailto:" + url
-		}
+		// pulldown-cmark keeps an email autolink's address without mailto:.
 		label := string(n.Label(w.source))
+		url := label
 		w.add(mdEvent{kind: mdStart, tag: mdLink, text: url, start: start, end: start + len(label) + 2})
 		w.add(mdEvent{kind: mdText, text: label, start: start + 1, end: start + 1 + len(label)})
 		w.add(mdEvent{kind: mdEnd, tag: mdLink, start: start, end: start + len(label) + 2})
