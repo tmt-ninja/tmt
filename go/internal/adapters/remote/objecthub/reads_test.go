@@ -70,7 +70,7 @@ func (p *peer) fetch(m wire.MintedRead, h http.Header, confirmations int, refuse
 	return nil, nil
 }
 
-func TestHTTPReads(t *testing.T) {
+func TestHTTPReadsReauthorizeRangesAndHoldRestartFence(t *testing.T) {
 	p := running(t)
 	data := bytes.Repeat([]byte("0123456789"), 27000)
 	b := begin(5, data)
@@ -142,7 +142,7 @@ func TestHTTPReads(t *testing.T) {
 	want(t, r.Code, 404)
 }
 
-func TestConfirmationHead(t *testing.T) {
+func TestReadConfirmationValidatesResponseHead(t *testing.T) {
 	for _, head := range []string{"HTTP/1.0 204 OK", "HTTP/1.1 200 OK", "HTTP/1.1 204 OK\r\nTransfer-Encoding: chunked", "HTTP/1.1 204 OK\r\nX: 1\r\nx: 2", "HTTP/1.1 204 OK\r\n\r\nbody", "HTTP/1.1 204 OK" + strings.Repeat("\r\nSet-Cookie: a", 33), "HTTP/1.1 204 OK\r\nx: " + strings.Repeat("x", 8192)} {
 		want(t, confirmed(strings.NewReader(head+"\r\n\r\n")), false)
 	}

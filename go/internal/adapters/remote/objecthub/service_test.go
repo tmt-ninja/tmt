@@ -15,7 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
 )
 
-func TestDeclarations(t *testing.T) {
+func TestDisabledAndInvalidDeclarationsLeaveStorageUntouched(t *testing.T) {
 	var degraded *Service
 	want(t, degraded.Snapshot(), []Status{{"colab", "unavailable", "storage"}})
 	idle, err := degraded.WhileIdle(t.Context(), func() { t.Fatal("degraded restart") })
@@ -35,7 +35,8 @@ func TestDeclarations(t *testing.T) {
 }
 
 // Keep the path below the Unix socket limit even on Darwin.
-func TestPrivateEndpoint(t *testing.T) {
+func TestOnlyDeclaredColabActivatesOnAnOwnerOnlySocket(t *testing.T) {
+	want(t, localDeclarations(), []declaration{{name: "colab", tunnels: 16, http: true}})
 	root, err := os.MkdirTemp("/tmp", "r4-")
 	check(t, err)
 	t.Cleanup(func() { check(t, os.RemoveAll(root)) })
@@ -46,7 +47,12 @@ func TestPrivateEndpoint(t *testing.T) {
 	check(t, err)
 	defer s.Close()
 	want(t, s.Snapshot(), []Status{{"colab", "unavailable", "setup"}})
-	want(t, s.Ensure(t.Context(), "alpha"), false)
+	for _, name := range []string{"alpha", "remote", "../colab", "Colab", ""} {
+		want(t, s.Ensure(t.Context(), name), false)
+		_, err = s.Activate(t.Context(), name)
+		want(t, err, ErrUnavailable)
+		want(t, s.Pending(name, nil) == nil, true)
+	}
 	dir := filepath.Join(root, "colab")
 	path := filepath.Join(dir, "door.sock")
 	check(t, os.Mkdir(dir, 0700))
@@ -89,13 +95,50 @@ func TestPrivateEndpoint(t *testing.T) {
 	want(t, bus.Supports(wire.MethodMintRead), true)
 	want(t, bus.Supports(wire.MethodList), false)
 	want(t, s.Snapshot(), []Status{{Extension: "colab", State: "ready"}})
+	p := &peer{fixture: &fixture{t: t, Service: s}, bus: bus, name: "colab"}
+	before := p.usage()
+	r := p.request(wire.ConfigInput{}, func(a *wire.Admit) wire.Decision {
+		want(t, a.Context, wire.Context{Kind: wire.ContextLocalExtension})
+		return wire.DecisionAllow
+	})
+	want(t, r.Success.(wire.ConfigResult).Limits.Local, true)
+	want(t, p.usage(), before)
 	check(t, os.Chmod(path, 0660))
 	_, err = s.Activate(t.Context(), "colab")
 	want(t, err != nil, true)
 	want(t, s.Snapshot()[0].State, "ready")
 }
 
-func TestBusLimit(t *testing.T) {
+func TestExplicitSetupFallsBackOnceWithoutSchedulingRecovery(t *testing.T) {
+	f := fresh(t, objects.ContractQuotas())
+	attempts := 0
+	f.connect = func(context.Context, string) (net.Conn, error) { attempts++; return nil, ErrUnavailable }
+	_, err := f.Activate(t.Context(), "beta")
+	want(t, err != nil, true)
+	f.mu.Lock()
+	retry := f.find("beta").retry
+	f.mu.Unlock()
+	want(t, retry.IsZero(), true)
+	check(t, f.Close())
+	want(t, attempts, 2)
+}
+
+func TestInstallationRequestBudgetIsSharedAcrossExtensions(t *testing.T) {
+	f := fresh(t, objects.ContractQuotas())
+	f.budget = carrier.NewBudget(1, 32)
+	a, b := f.pair("alpha"), f.pair("beta")
+	a.send(wire.ConfigInput{})
+	first := a.next().(*wire.Admit)
+	b.send(wire.ConfigInput{})
+	_, _, err := b.bus.Recv(time.Now().Add(3 * time.Second))
+	want(t, err != nil && b.bus.Fault() != nil, true)
+	a.answer(first, wire.DecisionAllow)
+	a.answer(a.next().(*wire.Admit), wire.DecisionAllow)
+	want(t, a.next().(*wire.ResultFrame).Failure, (*wire.ErrorCode)(nil))
+	want(t, f.budget.IsIdle(), true)
+}
+
+func TestEightCandidatesBlockANinthInstallationBus(t *testing.T) {
 	s := &Service{ctx: t.Context()}
 	for i := range 9 {
 		d := &slot{declaration: declaration{name: string(rune('a' + i)), tunnels: 1}}
@@ -107,4 +150,6 @@ func TestBusLimit(t *testing.T) {
 	_, err := s.Activate(context.Background(), "i")
 	want(t, err, ErrCapacity)
 	want(t, s.Snapshot()[8].Reason, "capacity")
+	s.slots[0].setup = nil
+	want(t, s.full(), false)
 }

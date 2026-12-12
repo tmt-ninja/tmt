@@ -28,7 +28,28 @@ func (p *peer) tab(owner *OwnerBinding) *Ticket {
 	return ticket
 }
 
-func TestOriginPhases(t *testing.T) {
+func TestUnestablishedOriginIsDeniedBeforeAnyCallback(t *testing.T) {
+	b := begin(1, []byte("x"))
+	for _, p := range []*peer{running(t), syncPair(t, true)} {
+		p.origin = wire.Origin{Mounted: true, ID: uuid()}
+		calls := []wire.Call{wire.ConfigInput{}, b, status(b), part(b, 0, []byte("x")), commit(b), discard(b), read(b), wire.NamespaceInput{Namespace: b.Namespace}, wire.UsageScope{}}
+		if p.bus.Supports(wire.MethodMintRead) {
+			calls = append(calls, wire.MintReadInput{Object: wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes, Policy: b.Policy}})
+		} else {
+			calls = append(calls, wire.ListInput{Namespace: b.Namespace, Limit: 1}, wire.RemoveInput{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes})
+		}
+		for _, call := range calls {
+			p.send(call)
+			r := p.next().(*wire.ResultFrame)
+			want(t, r.Method, call.Method())
+			want(t, r.Failure, failure(wire.CodeDenied))
+		}
+		p.origin = wire.Origin{}
+		want(t, p.usage(), wire.Usage{})
+	}
+}
+
+func TestOnlyEstablishedOriginsOnTheCurrentGenerationCanCall(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	want(t, f.Pending("alpha", nil) == nil, true)
 	p := f.pair("alpha")
@@ -53,7 +74,7 @@ func TestOriginPhases(t *testing.T) {
 		want(t, a.Context, wire.Context{Kind: wire.ContextMounted, OriginID: second.ID()})
 		return wire.DecisionAllow
 	})
-	want(t, r.Success.(wire.ConfigResult).Limits.Local, false)
+	want(t, r.Success.(wire.ConfigResult).Limits, wire.Limits{Bounds: wire.TransferBounds{PayloadBytes: objects.MaxPayloadBytes, ChunkBytes: objects.ChunkBytes}})
 	p.origin.ID = first.ID()
 	p.fails(wire.ConfigInput{}, wire.CodeDenied)
 	done := make(chan struct{})
@@ -70,7 +91,7 @@ func TestOriginPhases(t *testing.T) {
 	want(t, next.ok(wire.ConfigInput{}).(wire.ConfigResult).Limits.Local, true)
 }
 
-func TestPrincipalScope(t *testing.T) {
+func TestOwnerRecoveryFollowsDeviceAndAnonymousRecoveryEndsWithTab(t *testing.T) {
 	p := running(t)
 	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}
 	tab := p.tab(&owner)
@@ -112,7 +133,7 @@ func TestPrincipalScope(t *testing.T) {
 	want(t, p.usage().ActiveUploads, uint32(1))
 }
 
-func TestRevocation(t *testing.T) {
+func TestGrantRevocationSuppressesOwnerDisclosure(t *testing.T) {
 	p := running(t)
 	payload := begin(77, []byte("x"))
 	p.upload(payload, []byte("x"))
@@ -150,7 +171,7 @@ func TestRevocation(t *testing.T) {
 	want(t, p.usage().ActiveUploads, uint32(1))
 }
 
-func TestCloseDuringDisclosure(t *testing.T) {
+func TestClosingOriginFencesInFlightDisclosure(t *testing.T) {
 	for _, mutation := range []bool{false, true} {
 		p := running(t)
 		payload := begin(77, []byte("x"))
@@ -179,7 +200,7 @@ func TestCloseDuringDisclosure(t *testing.T) {
 	}
 }
 
-func TestSetup(t *testing.T) {
+func TestChannelLossClosesTabsAndDemandReopensWithFreshOrigins(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	want(t, f.Ensure(t.Context(), "other"), false)
 	start := make(chan bool, 2)
@@ -207,7 +228,7 @@ func TestSetup(t *testing.T) {
 	other.fails(wire.ConfigInput{}, wire.CodeDenied)
 }
 
-func TestSetupStop(t *testing.T) {
+func TestConcurrentSetupSharesOneCandidateAndStopsOnShutdown(t *testing.T) {
 	for _, shutdown := range []bool{false, true} {
 		f := fresh(t, objects.ContractQuotas())
 		done := make(chan bool, 2)
@@ -241,7 +262,7 @@ func TestSetupStop(t *testing.T) {
 	}
 }
 
-func TestRecovery(t *testing.T) {
+func TestStartupRetriesLateExtensionWithCappedExponentialBackoff(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	base := f.connect
 	var attempts atomic.Int32
@@ -256,14 +277,27 @@ func TestRecovery(t *testing.T) {
 	p := f.accept("alpha")
 	p.ok(wire.ConfigInput{})
 	want(t, attempts.Load(), int32(2))
+	p.bus.Close()
+	reopened := f.accept("alpha")
+	want(t, reopened.bus.Generation() != p.bus.Generation(), true)
+	reopened.ok(wire.ConfigInput{})
+	want(t, attempts.Load(), int32(3))
+	check(t, f.Close())
+	want(t, f.Ensure(t.Context(), "alpha"), false)
+	want(t, attempts.Load(), int32(3))
+	want(t, explicit.budget(), 15*time.Second)
+	want(t, startup.budget(), 250*time.Millisecond)
+	want(t, demand.budget(), 250*time.Millisecond)
 	d := slot{}
 	for _, seconds := range []int{1, 2, 4, 8, 16, 30, 30} {
+		before := time.Now()
 		d.recoverLater()
 		want(t, d.backoff, time.Duration(seconds)*time.Second)
+		want(t, d.retry.Before(before.Add(d.backoff)) || d.retry.After(time.Now().Add(d.backoff)), false)
 	}
 }
 
-func TestTabs(t *testing.T) {
+func TestSixteenTicketsAreIsolatedAndBounded(t *testing.T) {
 	p := running(t)
 	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 3, Current: func() bool { return true }}
 	tabs := make([]*Ticket, 16)

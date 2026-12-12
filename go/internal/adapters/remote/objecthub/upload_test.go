@@ -9,7 +9,26 @@ import (
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 )
 
-func TestInterruptedCommit(t *testing.T) {
+func TestInterruptedNamespaceRemovalKeepsChargeUntilConfirmed(t *testing.T) {
+	p := running(t)
+	data := []byte("hello")
+	b := begin(7, data)
+	p.upload(b, data)
+	before := p.usage()
+	dir := filepath.Join(p.root, "alpha", "objects", "blobs")
+	check(t, os.Chmod(dir, 0755))
+	remove := wire.NamespaceInput{Namespace: b.Namespace}
+	p.fails(remove, wire.CodeUnknown)
+	check(t, os.Chmod(dir, 0700))
+	want(t, p.usage(), before)
+	want(t, p.ok(remove), wire.Removed{})
+	after := p.usage()
+	want(t, after.Entries, uint32(0))
+	want(t, after.RetainedIdentities, before.RetainedIdentities)
+	want(t, after.ChargedBytes < before.ChargedBytes, true)
+}
+
+func TestInterruptedCommitPreservesAdoptionUntilReopen(t *testing.T) {
 	p := running(t)
 	data := []byte("hello")
 	b := begin(7, data)
@@ -38,7 +57,7 @@ func TestInterruptedCommit(t *testing.T) {
 	want(t, p.usage().RetainedIdentities, before.RetainedIdentities)
 }
 
-func TestUpload(t *testing.T) {
+func TestCommitPublishesExactBytesAndRetriesReturnSameReceipt(t *testing.T) {
 	p := running(t)
 	data := []byte("hello")
 	b := begin(7, data)
@@ -49,7 +68,7 @@ func TestUpload(t *testing.T) {
 	want(t, p.ok(commit(b)), stored(b))
 }
 
-func TestOriginal(t *testing.T) {
+func TestUploadPinsOriginalAndResumesAcrossRestartWithinOneExtension(t *testing.T) {
 	p := running(t)
 	data := []byte("hello")
 	b := begin(4, data)
@@ -103,7 +122,7 @@ func TestOriginal(t *testing.T) {
 	want(t, p.ok(read(b)).(wire.ReadResult).Bytes.Bytes(), data)
 }
 
-func TestTerminals(t *testing.T) {
+func TestTerminalTransfersDoNotReopenOnRetry(t *testing.T) {
 	p := running(t)
 	b := begin(1, []byte("hello"))
 	p.ok(b)
@@ -126,7 +145,7 @@ func TestTerminals(t *testing.T) {
 	p.upload(begin(3, nil), nil)
 }
 
-func TestFrozenExpiry(t *testing.T) {
+func TestPendingUploadExpiryCannotMoveDuringAdmission(t *testing.T) {
 	for _, at := range []wire.Checkpoint{wire.CheckpointAcquire, wire.CheckpointEffect, wire.CheckpointDisclose} {
 		p := running(t)
 		b := begin(4, []byte("x"))
@@ -157,7 +176,7 @@ func TestFrozenExpiry(t *testing.T) {
 	}
 }
 
-func TestAdmissionLoss(t *testing.T) {
+func TestUploadRefusalFencesEffectAndDisclosure(t *testing.T) {
 	p := running(t)
 	var id byte
 	for _, d := range []wire.Decision{wire.DecisionDeny, wire.DecisionUnavailable} {
@@ -190,7 +209,7 @@ func TestAdmissionLoss(t *testing.T) {
 	}
 }
 
-func TestNamespaceFence(t *testing.T) {
+func TestNamespaceRemovalAtEffectPreventsPartAndFutureUploads(t *testing.T) {
 	p := running(t)
 	b := begin(6, []byte("x"))
 	p.ok(b)
@@ -206,7 +225,7 @@ func TestNamespaceFence(t *testing.T) {
 	want(t, p.usage().Entries, uint32(0))
 }
 
-func TestCapacity(t *testing.T) {
+func TestUploadCapacityKeepsTypedLimitAndPriorUsage(t *testing.T) {
 	for _, v := range []struct {
 		limit wire.Limit
 		set   func(*objects.Quotas)
