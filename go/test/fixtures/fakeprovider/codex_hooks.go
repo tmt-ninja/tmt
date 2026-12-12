@@ -37,7 +37,11 @@ func runCodexHookFixture(dir, executable string) error {
 		"stale-fork":    `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + second + `"}`,
 		"fork":          `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + second + `"}`,
 	}
-	if err := os.WriteFile(filepath.Join(dir, "provider-ready"), nil, 0600); err != nil {
+	ready := filepath.Join(dir, "provider-ready")
+	if err := os.WriteFile(ready+".tmp", []byte(fmt.Sprintf("%d %d", os.Getpid(), os.Getppid())), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(ready+".tmp", ready); err != nil {
 		return err
 	}
 	input := bufio.NewScanner(os.Stdin)

@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,7 +144,17 @@ PATH="$5"; export PATH
 /bin/stty -echo || exit
 steps="$4"
 # Inside a function $1.. are its own arguments; the step prefix is a variable.
-gate() { until [ -e "$steps.go-$1" ]; do /bin/sleep 0.02; done; }
+settle() {
+	printf '0\n' > "$steps.settled.tmp" && /bin/mv "$steps.settled.tmp" "$steps.settled"
+	IFS= read -r keep
+	exit
+}
+gate() {
+	until [ -e "$steps.go-$1" ]; do
+		[ ! -e "$steps.abort" ] || settle
+		/bin/sleep 0.02
+	done
+}
 save=--save
 if [ "$6" != fresh ] && [ "$6" != provider-file ]; then
 	"$1" run --save Worker "$2"; printf '%s\n' "$?" > "$4.claude.tmp" && /bin/mv "$4.claude.tmp" "$4.claude"
@@ -153,8 +164,7 @@ gate codex
 "$1" run $save Worker "$3"; printf '%s\n' "$?" > "$4.codex.tmp" && /bin/mv "$4.codex.tmp" "$4.codex"
 gate switch
 "$1" resume --driver claude -- Worker 2> "$4.err"; printf '%s\n' "$?" > "$4.final.tmp" && /bin/mv "$4.final.tmp" "$4.final"
-printf '0\n' > "$4.settled.tmp" && /bin/mv "$4.settled.tmp" "$4.settled"
-IFS= read -r keep
+settle
 `, "fixture", executable, claudeFake, codexFake, steps, panePath, mode},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
@@ -173,7 +183,7 @@ IFS= read -r keep
 			}
 		}
 	})
-	t.Cleanup(func() { waitPrivateLaunchSettled(t, steps+".settled", root) })
+
 	poll := func(what string, ready func() bool) {
 		t.Helper()
 		for !ready() {
@@ -192,23 +202,89 @@ IFS= read -r keep
 		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	}
+	// A failed assertion can leave the pane waiting for input or for a
+	// gate that will never open. Stop the current fake and let the shell
+	// acknowledge its foreground launcher's return without starting another.
+	stop := "exit"
+	defer waitPrivateLaunchSettled(t, steps+".settled", root)
+	defer func() {
+		if !exists(steps + ".final")() {
+			if err := os.WriteFile(steps+".abort", nil, 0o600); err != nil {
+				t.Error(err)
+			}
+			if stop != "" {
+				send(stop)
+			}
+		}
+	}()
 	release := func(name string) {
 		if err := os.WriteFile(steps+".go-"+name, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	remembered := func(driver string) func() bool {
-		return func() bool { return rememberedDriverSession(t, ctx, root, driver) }
+	// The fake can report ready as soon as it starts. Worker is reused
+	// across launches, so require admission of this child and its owner
+	// before asking for the one SessionStart.
+	runSession := func(driver, dir, ready, start, session string) {
+		t.Helper()
+		path := filepath.Join(dir, ready)
+		poll(driver+" ready", exists(path))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var child, owner int
+		if _, err := fmt.Sscan(string(data), &child, &owner); err != nil || child <= 0 || owner <= 0 {
+			t.Fatalf("%s readiness %q: %v", driver, data, err)
+		}
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		const worker = ` FROM identities i JOIN bindings b ON b.identity_id = i.id
+			JOIN launch_observations l ON l.binding_id = b.id AND l.owner_pid = b.launch_owner_pid
+				AND l.owner_start = b.launch_owner_start_identity
+			LEFT JOIN identity_session_preferences p ON p.identity_id = i.id
+			WHERE i.canonical_name = 'worker' AND b.runtime_state = 'running'
+				AND b.runtime_pid = ?1 AND b.launch_owner_pid = ?2 AND l.driver = ?3`
+		// Native leaves a live launch at intent until learning the key
+		// (admission.rs). The running process pair proves admission.
+		poll(driver+" admitted", func() bool {
+			var admitted bool
+			err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1"+worker+
+				" AND l.status IN ('intent','admitted') AND b.observed_provider_session_id IS NULL)", child, owner, driver).Scan(&admitted)
+			if err != nil && ctx.Err() == nil {
+				t.Fatal(err)
+			}
+			return admitted
+		})
+		send(start)
+		poll(driver+" callback returned", exists(filepath.Join(dir, start)))
+		// A fail-open callback can still publish the marker. Check its
+		// durable effect before allowing the provider to exit.
+		var observed, remembered, harness, step, reason sql.NullString
+		err = db.QueryRowContext(ctx, `SELECT b.observed_provider_session_id, p.provider_session_id,
+			p.remembered_harness, l.step, l.reason`+worker, child, owner, driver).
+			Scan(&observed, &remembered, &harness, &step, &reason)
+		if err != nil || observed.String != session || remembered.String != session || harness.String != driver {
+			t.Fatalf("%s SessionStart: observed %q, remembered %q/%q, diagnostic %q/%q, err %v",
+				driver, observed.String, harness.String, remembered.String, step.String, reason.String, err)
+		}
+		send(stop)
+		stop = ""
+		path = steps + "." + driver
+		poll(driver+" run exit", exists(path))
+		if status, err := os.ReadFile(path); err != nil || string(status) != "0\n" {
+			t.Fatalf("%s run exit %q: %v", driver, status, err)
+		}
+		if !rememberedDriverSession(t, ctx, root, driver) {
+			t.Fatalf("%s session lost on launcher exit", driver)
+		}
 	}
 	// Claude first: admitted, started, exited, its session remembered.
 	if mode != "fresh" && mode != "provider-file" {
-		poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
-		poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
-		send("startup")
-		poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
-		send("exit")
-		poll("claude run exit", exists(steps+".claude"))
-		poll("claude remembered", remembered("claude"))
+		runSession("claude", claudeDir, "ready", "startup", "55555555-5555-4555-8555-555555555555")
 		for _, name := range []string{"ready", "argv", "startup"} {
 			if err := os.Remove(filepath.Join(claudeDir, name)); err != nil {
 				t.Fatal(err)
@@ -216,14 +292,9 @@ IFS= read -r keep
 		}
 	}
 	// Codex next, which retains the Claude record.
+	stop = "quit"
 	release("codex")
-	poll("codex ready", exists(filepath.Join(codexDir, "provider-ready")))
-	poll("codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
-	send("start")
-	poll("codex start", exists(filepath.Join(codexDir, "start")))
-	send("quit")
-	poll("codex run exit", exists(steps+".codex"))
-	poll("codex remembered", remembered("codex"))
+	runSession("codex", codexDir, "provider-ready", "start", "60000000-0000-4000-8000-000000000001")
 	if update := map[string]string{
 		"alive":   `UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`,
 		"channel": `UPDATE identity_resume_records SET channel = 1 WHERE harness = 'claude'`,
@@ -259,13 +330,15 @@ IFS= read -r keep
 	if mode == "provider-file" {
 		installResumeProviderDecoy(t, root.Dir, world)
 	}
+	stop = "exit"
 	release("switch")
 	poll("switch ready or exit", func() bool {
 		return exists(filepath.Join(claudeDir, "ready"))() || exists(steps+".final")()
 	})
 	argv, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
 	if exists(filepath.Join(claudeDir, "ready"))() {
-		send("exit")
+		send(stop)
+		stop = ""
 	}
 	poll("resume exit", exists(steps+".final"))
 	status, _ := os.ReadFile(steps + ".final")
