@@ -134,10 +134,10 @@ func fakeCore(root string, args []string) int {
 		return status
 	}
 	gate := func() {
-		path := filepath.Join(root, "observation.sock")
-		if _, err := os.Stat(path); err != nil {
+		if !exists("observation") {
 			return
 		}
+		path := read("observation")
 		conn, err := net.DialTimeout("unix", path, 10*time.Second)
 		if err != nil {
 			panic(err)
