@@ -34,7 +34,7 @@ func TestSignaturesCoverTheCanonicalFramingWhateverTheWireEncoding(t *testing.T)
 	for _, key := range keys {
 		parts = append(parts, `"`+key+`" :`+"\n"+string(encode(t, wire[key])))
 	}
-	reordered := strings.ReplaceAll("{ "+strings.Join(parts, " ,\t")+" }", `"capabilities"`, `"capabilities"`)
+	reordered := strings.ReplaceAll("{ "+strings.Join(parts, " ,\t")+" }", `"capabilities"`, `"\u0063apabilities"`)
 	if reordered == string(canonical) {
 		t.Fatal("the reordered text equals the canonical text")
 	}
