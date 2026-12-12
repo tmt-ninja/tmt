@@ -1281,8 +1281,10 @@ test('Turn into Question… asks for the rest in the block, writes once on Done,
   await expect(block.locator('.tmt-block-question')).toHaveCount(0);
   await expect(block).toHaveText(title);
   await expect(block.locator('strong')).toHaveText('第一批');
-  await expect.poll(() => page.evaluate(() => window.serveType('first'))).toBe('paragraph');
-  expect(await page.evaluate(() => window.serveMarks('first'))).toEqual(marks);
+  // Undo sends the retype before the operations that restore the marks.
+  await expect
+    .poll(() => page.evaluate(() => [window.serveType('first'), window.serveMarks('first')]))
+    .toEqual(['paragraph', marks]);
 });
 
 test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z turns it back', async ({
@@ -1975,6 +1977,8 @@ test.describe('on a phone', () => {
       ]),
     );
     const slash = host.locator('[data-block-id="slash"]');
+    const editor = slash.locator('[contenteditable="true"]');
+    const served = () => page.evaluate(() => window.serveText('slash'));
     const options = page.getByRole('listbox', { name: 'Insert a block' });
     for (const low of [true, false]) {
       await slash.evaluate(
@@ -1983,9 +1987,14 @@ test.describe('on a phone', () => {
         low,
       );
       await slash.click();
-      await slash.locator('[contenteditable="true"]').pressSequentially('/t', { delay: 20 });
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveText('');
+      await editor.pressSequentially('/t', { delay: 20 });
       await expect(options).toBeVisible();
-      for (const row of await options.getByRole('option').all()) {
+      const choices = options.getByRole('option');
+      await expect(options.getByRole('option', { name: /To-do/ })).toBeVisible();
+      await expect(choices.last()).toBeInViewport();
+      for (const row of await choices.all()) {
         const box = (await row.boundingBox())!;
         const hit = await page.evaluate(
           ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[role="option"]')?.textContent,
@@ -1997,15 +2006,21 @@ test.describe('on a phone', () => {
       }
       if (!low) {
         // Over the scrim: nothing but the block itself is drawn above the typed filter.
-        const typed = (await slash.locator('[contenteditable="true"]').boundingBox())!;
+        const typed = (await editor.boundingBox())!;
         expect(typed.y + typed.height).toBeLessThan((await options.boundingBox())!.y);
-        await expect(slash.locator('[contenteditable="true"]')).toHaveText('/t');
+        await expect(editor).toHaveText('/t');
       }
       await page.keyboard.press('Escape');
       await expect(options).toBeHidden();
+      // Escape keeps the filter. Let its write land before clearing it for the next slash.
+      await expect.poll(served).toBe('/t');
+      await expect(editor).toBeFocused();
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('Backspace');
+      await expect(editor).toHaveText('');
+      await expect.poll(served).toBe('');
       await page.keyboard.press('Escape');
+      await expect(editor).toHaveCount(0);
     }
   });
 });
