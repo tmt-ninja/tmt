@@ -1,14 +1,20 @@
 package operations
 
 import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	session_ "github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -710,4 +716,183 @@ func TestAgentsListObservationTimeFollowsATransitionDuringTheCoreRead(t *testing
 		t.Fatalf("owner observation must follow the Core-stamped transition: %v", row)
 	}
 	assertOneList(t, door, core, journal)
+}
+
+// Native named_reads_project_authority_and_preserve_empty_final_without_dispatch.
+func TestNamedReadsProjectAuthorityAndPreserveEmptyFinalWithoutDispatch(t *testing.T) {
+	permitted, other := remoteprotocol.NewID(), remoteprotocol.NewID()
+	door := newOwnerDoor(t, doorOptions{agents: sortedIDs(permitted)})
+	core := newCoreFixture(t)
+	core.write("agents", `{"identities":[{"id":"`+permitted+`","name":"Allowed","presence":"active","pane":"%secret","cwd":"/secret","profile":{"secret":true},"delivery":{"state":"channel"}},{"id":"`+other+`","name":"Other","presence":"offline"}]}`)
+	operations := core.operations()
+	session := door.open()
+	sequence := 0
+	read := func(operation string, payload any) map[string]any {
+		sequence++
+		return door.append(operations, door.wire(session, sequence, operation, mustJSON(payload)))
+	}
+	agents := read("agents.list", object_())
+	observed := path(agents["identities"].([]any)[0], "observedAtMs")
+	if !equalJSON(t, agents, object_("identities", []any{object_("id", permitted, "name", "Allowed", "presence", "active",
+		"delivery", object_("state", "channel"), "observedAtMs", observed)})) {
+		t.Fatalf("agents = %v", agents)
+	}
+	status := read("identities.status", object_("version", 1, "operation", "identities.status", "input", object_("identityIds", []string{permitted})))
+	if path(status["identities"].([]any)[0], "id") != permitted {
+		t.Fatalf("status = %v", status)
+	}
+	beforeCapture := len(core.calls())
+	if captured := read("check", object_("agentId", permitted, "lines", 5)); captured["output"] != "bounded capture" {
+		t.Fatalf("check = %v", captured)
+	}
+	calls := core.calls()
+	if len(calls) != beforeCapture+1 || !equalJSON(t, calls[len(calls)-1]["argv"],
+		[]string{"check", "--capture-only", "--json", "--lines", "5", "--", permitted}) {
+		t.Fatalf("calls = %v", calls)
+	}
+	for _, row := range []struct {
+		operation string
+		input     any
+	}{{"check", object_("agentId", other)},
+		{"identities.status", object_("version", 1, "operation", "identities.status", "input", object_("identityIds", []string{other}))}} {
+		if denied := read(row.operation, row.input); path(denied, "error", "code") != "REMOTE_SCOPE_DENIED" {
+			t.Fatalf("%s: %v", row.operation, denied)
+		}
+	}
+	if len(core.calls()) != len(calls) {
+		t.Fatal("a denied read called Core")
+	}
+	request := "req_" + remoteprotocol.NewID()
+	for _, row := range []struct{ final, state string }{{`{"status":"not_submitted"}`, "pending"},
+		{`{"status":"retained","response":""}`, "replied"}, {`{"status":"expired"}`, "unavailable"}} {
+		core.write("final", row.final)
+		result := read("result", object_("requestId", request))
+		if result["state"] != row.state || row.state == "replied" && result["message"] != "" {
+			t.Fatalf("%s: result %v", row.final, result)
+		}
+		shown := read("requests.show", object_("version", 1, "operation", "requests.show", "input", object_("requestId", request)))
+		var final any
+		json.Unmarshal([]byte(row.final), &final)
+		if !equalJSON(t, shown["final"], final) {
+			t.Fatalf("%s: shown %v", row.final, shown)
+		}
+	}
+	id := remoteprotocol.NewID()
+	sequence++
+	if sent := door.append(operations, door.sendWire(session, sequence, id, permitted, "owned")); sent["state"] != "accepted" {
+		t.Fatalf("sent = %v", sent)
+	}
+	if shown := read("dispatch.show", object_("version", 1, "operation", "dispatch.show", "input", object_("operationId", id))); shown["operationId"] != id || core.sends() != 1 {
+		t.Fatalf("dispatch.show = %v", shown)
+	}
+	// A second device in the same database cannot observe the first one's operation.
+	door.key = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{48}, ed25519.SeedSize))
+	door.grant.ClientID, door.grant.PublicKey = remoteprotocol.NewID(), [32]byte(door.key.Public().(ed25519.PublicKey))
+	if _, err := door.store.CommitGrant(t.Context(), door.grant, remoteprotocol.NewID(), [32]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	outside := door.open()
+	beforeOwned := len(core.calls())
+	if reply := door.append(operations, door.wire(outside, 1, "operation.show", mustJSON(object_("operationId", id)))); !has(reply, "error") {
+		t.Fatalf("outside operation.show = %v", reply)
+	}
+	if reply := door.append(operations, door.wire(outside, 2, "dispatch.show", mustJSON(object_("version", 1, "operation", "dispatch.show",
+		"input", object_("operationId", id))))); !has(reply, "error") {
+		t.Fatalf("outside dispatch.show = %v", reply)
+	}
+	if len(core.calls()) != beforeOwned {
+		t.Fatal("an outside read called Core")
+	}
+	restricted := newOwnerDoor(t, doorOptions{scopes: []string{"talk"}})
+	sid := restricted.open()
+	before := len(core.calls())
+	if denied := restricted.append(operations, restricted.wire(sid, 1, "result", mustJSON(object_("requestId", request)))); path(denied, "error", "code") != "REMOTE_SCOPE_DENIED" ||
+		len(core.calls()) != before {
+		t.Fatalf("restricted = %v", denied)
+	}
+}
+
+// Native another_store_revoke_times_out_without_crossing_a_blocked_core_effect.
+// Go's Revoke lands with devices (R5c); another connection's immediate
+// authority write stands in for it here and proves the same fence.
+func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	session := door.open()
+	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+	sent := encode(t, door.sendWire(session, 1, id, recipient, "ordered before revoke"))
+	gatePath := filepath.Join(core.root, "gate")
+	if err := syscall.Mkfifo(gatePath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := os.OpenFile(gatePath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	transport := session_.NewMessageService(door.sessions, 65536, operations)
+	type outcome struct {
+		reply []byte
+		err   error
+	}
+	sending := make(chan outcome, 1)
+	go func() {
+		reply, err := transport.Append(context.Background(), door.requestOrigin(), sent)
+		sending <- outcome{reply, err}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(core.root, "entered")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Core fixture did not reach the effect barrier")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(core.root, "receipt")); err == nil {
+		t.Fatal("receipt before the barrier")
+	}
+	// An independent connection, as an owner authority writer in another
+	// process, with its own bounded wait: it must not cross the effect.
+	revoker, err := sql.Open("sqlite", "file:"+filepath.Join(door.root, "remote", "remote.db")+"?_txlock=immediate&_pragma=busy_timeout(1000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoker.Close()
+	_, revokeErr := revoker.Exec("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID)
+	if _, err := gate.WriteString("release\n"); err != nil {
+		t.Fatal(err)
+	}
+	result := <-sending
+	if revokeErr == nil || !strings.Contains(revokeErr.Error(), "locked") {
+		t.Fatalf("authority write crossed the effect: %v", revokeErr)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	var wire map[string]any
+	json.Unmarshal(result.reply, &wire)
+	if state := door.verifyReply(wire, func() map[string]any { var m map[string]any; json.Unmarshal(sent, &m); return m }())["state"]; state != "accepted" && state != "uncertain" {
+		t.Fatalf("observed %v", state)
+	}
+	grant, _, err := door.store.Grant(t.Context(), door.grant.ClientID)
+	if err != nil || grant.Disabled || core.sends() != 1 {
+		t.Fatalf("grant %+v, %v, sends %d", grant, err, core.sends())
+	}
+	receipt := map[string]any{}
+	data, _ := os.ReadFile(filepath.Join(core.root, "receipt"))
+	if json.Unmarshal(data, &receipt); receipt["operationId"] != id {
+		t.Fatalf("receipt = %s", data)
+	}
+	// After the effect finishes the authority write succeeds, and the
+	// device's next send closes without reaching Core.
+	if _, err := revoker.Exec("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID); err != nil {
+		t.Fatal(err)
+	}
+	after := encode(t, door.wire(session, 2, "dispatch.create", sendInput(remoteprotocol.NewID(), recipient, "after revoke")))
+	if _, err := transport.Append(t.Context(), door.requestOrigin(), after); err == nil || core.sends() != 1 {
+		t.Fatalf("after revoke: %v, sends %d", err, core.sends())
+	}
 }
