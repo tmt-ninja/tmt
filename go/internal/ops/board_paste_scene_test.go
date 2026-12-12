@@ -286,3 +286,38 @@ func linkPopoverCase(t *testing.T, scene string, look Look, width, height uint16
 	drawSized(app, width, height)
 	return app
 }
+
+// commandReaderCase is member_links/command_popover.rs capture_case
+// without opening the command.
+func commandReaderCase(t *testing.T, look Look, response string) *boardApp {
+	app := sceneBoard(t, look)
+	app.references.agents = map[string]inventoryAgent{sceneMember: {name: "worker", canonical: "worker"}}
+	app.view.home.workspace.SquadLooks = nil
+	app.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "command-scene", "response", response)}
+	app.focus = 1
+	return app
+}
+
+// fenceCase is member_links/tests.rs capture_fence_case.
+func fenceCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	app := commandReaderCase(t, look, "Try this:\n\n```sh\nmake test\n```\n\nThen review the output.")
+	drawSized(app, width, height)
+	var hit *linkHit
+	for index := range app.links.hits {
+		if app.links.hits[index].target.kind == linkFenceCopy {
+			hit = &app.links.hits[index]
+			break
+		}
+	}
+	if hit == nil {
+		t.Fatal("visible fence control")
+	}
+	switch scene {
+	case "talk-fence-copy-focus":
+		focused := *hit
+		app.links.focused = &focused
+	case "talk-fence-copied":
+		app.fenceCopied(hit.target.fence, 1)
+	}
+	return app
+}
