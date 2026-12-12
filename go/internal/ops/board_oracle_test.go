@@ -201,7 +201,7 @@ func TestBoardOracleDecodes(t *testing.T) {
 	if pending != 140 {
 		t.Fatalf("unexpected Live board frame count: %d", pending)
 	}
-	if len(oracle.frames) != 9632 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9664 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
