@@ -75,6 +75,14 @@ func (a *boardApp) composerInfo(projection *composerProjection, checklist bool) 
 		shiftEnter: a.keyboardEnhanced,
 		checklist:  !a.modalOpen() && a.ctrlLIsChecklist() && checklist,
 	}
+	// The member header names a member conversation's unread count.
+	if target := a.conversationTarget(); target == nil || target.Kind != TargetMember {
+		var count unreadCount
+		if projection.key != nil {
+			count = a.unreadCount(projection.key.recipient)
+		}
+		info.unread = &count
+	}
 	talk := a.input == nil || a.input.compose == composeTalk
 	if projection.text != nil {
 		if a.input != nil && a.input.compose == composeTalk && projection.focused {

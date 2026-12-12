@@ -123,9 +123,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 			}
 			previous = frame
 			// The painted frame decides the selected conversation's read.
-			if job, ok := board.SelectedJob(); ok {
-				reads.Submit(job)
-			}
+			reads.Submit(board.ReadJobs()...)
 		}
 		select {
 		case event, ok := <-input:

@@ -359,7 +359,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				var members []stripMember
 				for _, id := range ids {
-					entry := stripMember{id: id}
+					entry := stripMember{id: id, unread: a.unreadCount(id)}
 					if member := snapshot.Roster.Members[id]; member != nil {
 						activity := MemberActivity{Activity: member.Activity, Waiting: member.Waiting}
 						if squad != nil {
@@ -448,13 +448,13 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
-				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
+				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected, unread: a.unreadTarget(row.Target).total > 0,
 				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), workHint: workHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
 			}, look)
 			if row.Target.Kind == TargetMember {
 				waiting := row.Activity != nil && row.Activity.Waiting
 				blocked := row.State != nil && *row.State == "blocked"
-				stage := a.rowFlashStage(targetKey(row.Target), waiting, blocked, 0, !snapshot.Preferences.MotionOff, a.nowMS)
+				stage := a.rowFlashStage(targetKey(row.Target), waiting, blocked, a.unreadTarget(row.Target).total, !snapshot.Preferences.MotionOff, a.nowMS)
 				if stage > 0 && look.Depth != clistyle.NoColor {
 					role := clistyle.RoleTrack
 					if stage == 2 {
