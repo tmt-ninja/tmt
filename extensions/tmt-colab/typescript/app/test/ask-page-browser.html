@@ -10,6 +10,9 @@
     <!-- Only the fixture owns the route. A hidden preview app would also restore the window's panel. -->
     <div id="root"></div>
     <script type="module">
+      // Match main.tsx's cascade without mounting the preview router.
+      import '@tmt/browser-ui/shell';
+      import '/src/router.tsx';
       import '@tmt/browser-ui/static.css';
       import '@tmt/browser-ui/shell-current-menu.css';
       import '/src/style.css';
