@@ -127,7 +127,17 @@ impl Animator {
                 .and_then(|b| b.placement.columns())
                 .map_or(area.right(), |(list, _)| list.right())
         };
-        self.record(buf, app.shell.tab, app.pulse_data && !self.flow, right, now);
+        self.record(
+            buf,
+            app.shell.tab,
+            if self.flow {
+                app.pulse_sample
+            } else {
+                app.pulse_data
+            },
+            right,
+            now,
+        );
     }
 
     fn rail(&self, buf: &mut Buffer) {
@@ -184,9 +194,11 @@ impl Animator {
                     .skip(w * 3)
                     .filter(|(i, (a, b))| {
                         i % w < usize::from(right)
+                            && (!self.flow || (3..7).contains(&(i / w)))
                             && a.symbol() != b.symbol()
                             && b.symbol().chars().any(|c| {
-                                c.is_ascii_digit() || matches!(c, '▁'..='█' | '▰' | '▱' | '▲' | '✓')
+                                c.is_ascii_digit()
+                                    || matches!(c, '▁'..='█' | '▀' | '▰' | '▱' | '▲' | '✓')
                             })
                     })
                     .map(|(i, _)| (i, now))

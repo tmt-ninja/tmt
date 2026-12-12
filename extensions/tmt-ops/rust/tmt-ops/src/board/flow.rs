@@ -4,9 +4,11 @@ use super::{app::App, notes::single_line, usage_report::model::Traffic, view::fi
 use ratatui::{Frame, layout::Rect, style::Modifier};
 use std::{cell::RefCell, collections::BTreeMap, time::Instant};
 use tmt_cli_style::Role;
+mod usage;
 
 #[derive(Default)]
 pub(super) struct State {
+    usage: RefCell<usage::Usage>,
     pub open: bool,
     traffic: Option<Traffic>,
     failed: bool,
@@ -69,7 +71,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let ink = |r| look.role(r);
     let strong = |r| ink(r).add_modifier(Modifier::BOLD);
     if footer.height > 0 {
-        buf.set_stringn(footer.x,footer.y," 1 Agents   2 Activity   Esc Back   q Quit      ● Net increase since previous read    ~ Partial TOK    · Unknown",footer.width as usize,ink(Role::Muted));
+        buf.set_stringn(footer.x,footer.y," 1 Agents   2 Activity   Esc Back   q Quit     ▰ TOK / 60s   ━ Messages / 1h   ● New traffic   ~ Partial   · Unknown",footer.width as usize,ink(Role::Muted));
     }
     if area.height < 1 || area.width == 0 {
         return;
@@ -77,6 +79,16 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let x = area.x;
     let y = area.y;
     let w = area.width;
+    let mut usage = state.usage.borrow_mut();
+    usage.refresh(app, Instant::now());
+    let messages = state
+        .traffic
+        .as_ref()
+        .filter(|_| !state.failed)
+        .map(|t| t.flows().iter().map(|f| u128::from(f.count)).sum::<u128>());
+    let top = usage.paint(buf, app, area, messages);
+    let y = y + top;
+    let area = Rect::new(x, y, w, area.height - top);
     let Some(data) = &state.traffic else {
         buf.set_stringn(
             x,
@@ -162,6 +174,9 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             w as usize,
             ink(Role::Muted),
         );
+        if area.height >= 7 {
+            usage.ranking(buf, app, Rect::new(x, y + 4, w, area.height - 4));
+        }
         return;
     }
     edges.sort_by_key(|&(i, _, _, count)| {
@@ -227,7 +242,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                 buf.set_stringn(
                     col + offset + width as u16,
                     y + 2,
-                    format!("{:>8}", format!("TOK {}", app.tok_range().argument())),
+                    " TOK 60s",
                     8,
                     ink(Role::Muted),
                 );
@@ -246,11 +261,18 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                 buf.set_stringn(col + offset, ty, label, width, strong(Role::Text));
                 let mut at = col + offset + width as u16;
                 if wide {
-                    let tok = app.overview_member_usage(id).map_or_else(
-                        || "·".into(),
-                        |v| format!("{}{}", if v.partial { "~" } else { "" }, compact(v.tokens)),
+                    let tok = usage.label(id);
+                    buf.set_stringn(
+                        at,
+                        ty,
+                        format!("{tok:>8}"),
+                        8,
+                        if usage.meter(id, 1) == Some(1) {
+                            strong(Role::Working)
+                        } else {
+                            ink(Role::Muted)
+                        },
                     );
-                    buf.set_stringn(at, ty, format!("{tok:>8}"), 8, ink(Role::Muted));
                     at += 8;
                 }
                 buf.set_stringn(at, ty, format!("{:>7}", compact(count)), 7, strong(role));
@@ -266,8 +288,34 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                     } else {
                         received[nodes[0]]
                     };
-                    let len = (count * u128::from(side - 3)).div_ceil(max) as usize;
-                    buf.set_string(col + offset, ty + 1, "━".repeat(len), ink(role));
+                    let length = if wide {
+                        usize::from(side - 4) / 2
+                    } else {
+                        usize::from(side - 3)
+                    };
+                    let len = (count * length as u128).div_ceil(max) as usize;
+                    let left = col + offset;
+                    if wide {
+                        if let Some(n) = usage.meter(id, length) {
+                            buf.set_string(left, ty + 1, "▰".repeat(n), ink(Role::Working));
+                            buf.set_string(
+                                left + n as u16,
+                                ty + 1,
+                                "╌".repeat(length - n),
+                                ink(Role::Dim),
+                            );
+                        } else {
+                            buf.set_string(left, ty + 1, "·".repeat(length), ink(Role::Dim));
+                        }
+                    }
+                    let right = if wide { left + length as u16 + 1 } else { left };
+                    buf.set_string(right, ty + 1, "━".repeat(len), ink(Role::Link));
+                    buf.set_string(
+                        right + len as u16,
+                        ty + 1,
+                        "─".repeat(length - len),
+                        ink(Role::Dim),
+                    );
                 }
             }
         }
