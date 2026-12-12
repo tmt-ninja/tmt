@@ -97,7 +97,7 @@ func inputMutedStyle(look Look, focused bool) tui.Style {
 }
 
 // paintComposerBox paints the empty box and its placeholder.
-func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, checklist bool, start string, padded bool, look Look) {
+func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab bool, start string, padded bool, look Look) {
 	infoRows := uint16(0)
 	if area.Height >= 2 {
 		infoRows = 1
@@ -124,13 +124,13 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, check
 	for _, entry := range []struct {
 		symbol       string
 		descriptions []string
-	}{{"@", []string{" mention an agent"}}, {"#", []string{" reference work or a checklist item", " reference work or checklist", " work or checklist"}}} {
-		if entry.symbol == "#" && !checklist {
+	}{{"@", []string{" mention an agent"}}, {"#", []string{" Colab pages and sections · ## to-dos", " Colab pages/sections · ## to-dos", " Colab · ## to-dos"}}} {
+		if entry.symbol == "#" && !colab {
 			break
 		}
 		found := ""
 		for _, description := range entry.descriptions {
-			if line.Width()+len(description)+4 <= int(editor.Width) {
+			if line.Width()+clistyle.DisplayWidth(description)+4 <= int(editor.Width) {
 				found = description
 				break
 			}
@@ -138,7 +138,13 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, check
 		if found == "" {
 			break
 		}
-		line.Spans = append(line.Spans, tui.StyledSpan(" · ", muted), tui.StyledSpan(entry.symbol, key), tui.StyledSpan(found, muted))
+		line.Spans = append(line.Spans, tui.StyledSpan(" · ", muted), tui.StyledSpan(entry.symbol, key))
+		// The to-do trigger is emphasized as its own key.
+		if pages, todos, ok := strings.Cut(found, "##"); ok {
+			line.Spans = append(line.Spans, tui.StyledSpan(pages, muted), tui.StyledSpan("##", key), tui.StyledSpan(todos, muted))
+		} else {
+			line.Spans = append(line.Spans, tui.StyledSpan(found, muted))
+		}
 	}
 	tui.PaintLeft(buffer, tui.NewRect(editor.X, editor.Y, editor.Width, 1), line)
 }
@@ -201,6 +207,8 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	checklist := a.conversationChecklistKey() != nil
 	padded := composerPadded(a.screen.Height)
-	paintComposerBox(buffer, band, projection.recipient, checklist, start, padded, a.look)
+	// # completes Colab pages only once work references are known (#7500);
+	// the board reads none until the work snapshot is ported.
+	paintComposerBox(buffer, band, projection.recipient, false, start, padded, a.look)
 	paintComposerInfo(buffer, band, projection.recipient, !a.modal && a.ctrlLIsChecklist() && checklist, a.look)
 }
