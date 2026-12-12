@@ -6,12 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -297,7 +299,83 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 			if again, err := c.admit(ctx, intent, child, "", nil); again != nil || !errors.Is(err, errHookLaunchChanged) {
 				t.Fatalf("repeated admit = %+v, %v", again, err)
 			}
+			if provider == core.DriverCodex {
+				t.Run("staged start cannot replace a live predecessor", func(t *testing.T) {
+					checkLiveCodexPredecessor(t, store, *got, owner, child)
+				})
+			}
 		})
+	}
+}
+
+func checkLiveCodexPredecessor(t *testing.T, store ports.Store, binding core.Binding, owner, child core.ProcessIncarnation) {
+	t.Helper()
+	ctx := t.Context()
+	start := func(expected core.Binding, launcher, provider core.ProcessIncarnation, key string, at uint64) {
+		t.Helper()
+		ok, err := commitCodexHook(ctx, store, codex.LifecycleHook{Transition: codex.HookStarted, Session: key},
+			codexHookEvidence{expected: expected, owner: launcher, main: provider, mode: core.ResumeRuntimeEmbedded, observedAt: at}, false)
+		if err != nil || !ok {
+			t.Fatalf("start %q committed=%t: %v", key, ok, err)
+		}
+	}
+	read := func(at uint64) (*core.ResumeSnapshot, *core.SessionLearningDisplay) {
+		t.Helper()
+		var snapshot *core.ResumeSnapshot
+		var learning *core.SessionLearningDisplay
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			snapshot, err = tx.Bindings().ReadResume(binding.IdentityID)
+			if err != nil {
+				return err
+			}
+			learning, err = tx.Bindings().ReadSessionLearning(binding.ID, at)
+			return err
+		})
+		if err != nil || snapshot == nil || snapshot.PriorBinding == nil {
+			t.Fatalf("snapshot %+v: %v", snapshot, err)
+		}
+		return snapshot, learning
+	}
+	start(binding, owner, child, "incumbent", 2500)
+	before, _ := read(2500)
+	prior := before.PriorBinding
+	if prior.Session.RuntimeState != "running" || prior.Session.LaunchOwner == nil || *prior.Session.LaunchOwner != owner ||
+		prior.Session.ProviderSessionID == nil || *prior.Session.ProviderSessionID != "incumbent" ||
+		before.Selected == nil || before.Selected.Driver != core.DriverCodex || before.Selected.ProviderSession != "incumbent" {
+		t.Fatalf("incumbent %+v", before)
+	}
+	// Exercise storage even with a competing intent already present. Only
+	// the foreground gate owns liveness and no admission follows its refusal.
+	other := core.ProcessIncarnation{PID: 21, StartIdentity: hookStart}
+	intent := ports.LaunchIntent{Expected: *prior, Owner: other, Driver: core.DriverCodex, CreatedAtMs: 2600, ExpiresAtMs: 3000}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().CreateLaunchIntent(intent)
+		if err == nil && !ok {
+			return errors.New("competing intent refused")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start(*prior, other, core.ProcessIncarnation{PID: 22, StartIdentity: hookStart}, "candidate", 2700)
+	staged, learning := read(2700)
+	if learning == nil || learning.Status != "pending" || !reflect.DeepEqual(before, staged) {
+		t.Fatalf("staged start %+v changed live snapshot %+v", learning, staged)
+	}
+	observe := func(_ context.Context, pid int) (runtime.Observation, error) {
+		if uint64(pid) != child.PID {
+			t.Fatalf("probed pid %d", pid)
+		}
+		return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: child.StartIdentity}}, nil
+	}
+	entry := bindingEntry{identity: &before.Identity, binding: prior}
+	if admit, failure := foregroundLaunchAdmissionWith(ctx, observe, store, &entry, false, &strings.Builder{}); admit || failure == nil || failure.Status != 5 {
+		t.Fatalf("live predecessor: admit=%v refusal=%+v", admit, failure)
+	}
+	after, learning := read(intent.ExpiresAtMs)
+	if learning != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("unadmitted start survived expiry: %+v %+v", learning, after)
 	}
 }
 
