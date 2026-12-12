@@ -284,13 +284,14 @@ func object_(pairs ...any) map[string]any {
 	return result
 }
 
-// journalSnapshot is every journal table's rows, to prove a read wrote nothing.
-func (d *ownerDoor) journalSnapshot() string {
+// journalTables is the rows of entries, streams, operations and audit, to
+// prove a read wrote nothing.
+func (d *ownerDoor) journalTables() [4][]string {
 	d.t.Helper()
 	db := d.raw()
 	defer db.Close()
-	var snapshot bytes.Buffer
-	for _, table := range []string{"entries", "streams", "operations", "audit"} {
+	var tables [4][]string
+	for index, table := range []string{"entries", "streams", "operations", "audit"} {
 		rows, err := db.Query("SELECT * FROM " + table + " ORDER BY rowid")
 		if err != nil {
 			d.t.Fatal(err)
@@ -305,13 +306,17 @@ func (d *ownerDoor) journalSnapshot() string {
 			if err := rows.Scan(pointers...); err != nil {
 				d.t.Fatal(err)
 			}
-			fmt.Fprintf(&snapshot, "%s %#v\n", table, values)
+			tables[index] = append(tables[index], fmt.Sprintf("%#v", values))
 		}
 		if err := rows.Close(); err != nil {
 			d.t.Fatal(err)
 		}
 	}
-	return snapshot.String()
+	return tables
+}
+
+func (d *ownerDoor) journalSnapshot() string {
+	return fmt.Sprint(d.journalTables())
 }
 
 func sortedIDs(ids ...string) string {

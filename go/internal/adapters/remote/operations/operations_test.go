@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1108,5 +1109,110 @@ func TestOperationShowPreservesExistingWireProjections(t *testing.T) {
 		if core.sends() != 0 {
 			t.Fatalf("%s: sent", phase)
 		}
+	}
+}
+
+// Native saturated_device_keeps_live_reads_without_changing_its_journal.
+func TestSaturatedDeviceKeepsLiveReadsWithoutChangingItsJournal(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	agent := remoteprotocol.NewID()
+	core.write("agents", `{"identities":[{"id":"`+agent+`","name":"Allowed","presence":"active"}]}`)
+	core.write("final", `{"status":"retained","response":"exact final"}`)
+	now := time.Now().UnixMilli()
+	door.oracle("INSERT INTO streams(client_id,incarnation,key,tip,last_ms) VALUES (?1,?2,zeroblob(32),1000,?3)", door.grant.ClientID, remoteprotocol.NewID(), now)
+	door.oracle(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO operations(id,client_id,operation,digest,phase,receipt,updated_ms,references_json,member_id)
+		SELECT printf('00000000-0000-4000-8000-%012x',x),?1,'dispatch.create',zeroblob(32),'held','{}',?2,'[]',(SELECT member_id FROM member_machines WHERE client_id=?1) FROM n`, door.grant.ClientID, now)
+	door.oracle(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO entries(client_id,position,envelope,at_ms)
+		SELECT ?1,x,CAST('{}' AS BLOB),?2 FROM n`, door.grant.ClientID, now)
+	original := "00000000-0000-4000-8000-000000000001"
+	request := "req_" + remoteprotocol.NewID()
+	session := door.open()
+	operations := core.operations()
+	before := door.journalTables()
+	for index, row := range []struct {
+		operation string
+		input     any
+	}{{"agents.list", object_()}, {"capabilities", object_()},
+		{"identities.status", object_("version", 1, "operation", "identities.status", "input", object_("identityIds", []string{agent}))},
+		{"check", object_("agentId", agent, "lines", 5)},
+		{"requests.show", object_("version", 1, "operation", "requests.show", "input", object_("requestId", request))},
+		{"result", object_("requestId", request)},
+		{"dispatch.show", object_("version", 1, "operation", "dispatch.show", "input", object_("operationId", original))},
+		{"operation.show", object_("operationId", original)}} {
+		result := door.append(operations, door.wire(session, index+1, row.operation, mustJSON(row.input)))
+		if has(result, "error") || row.operation == "agents.list" && path(result["identities"].([]any)[0], "id") != agent {
+			t.Fatalf("%s: %v", row.operation, result)
+		}
+		if fmt.Sprint(door.journalTables()) != fmt.Sprint(before) {
+			t.Fatalf("%s changed the journal", row.operation)
+		}
+	}
+	query := door.wire(session, 9, "agents.list", []byte("{}"))
+	door.append(operations, query)
+	calls := len(core.calls())
+	if replay := door.append(operations, query); path(replay, "error", "code") != "REMOTE_REPLAY" || len(core.calls()) != calls ||
+		fmt.Sprint(door.journalTables()) != fmt.Sprint(before) {
+		t.Fatalf("replay = %v", replay)
+	}
+	if fresh := door.append(operations, door.wire(session, 10, "agents.list", []byte("{}"))); path(fresh["identities"].([]any)[0], "id") != agent {
+		t.Fatalf("fresh = %v", fresh)
+	}
+	// A read envelope ID colliding with an owned ID does not inspect that row.
+	collision := door.wire(session, 11, "agents.list", []byte("{}"))
+	collision["id"] = original
+	door.resign(collision)
+	if reply := door.append(operations, collision); path(reply["identities"].([]any)[0], "id") != agent || fmt.Sprint(door.journalTables()) != fmt.Sprint(before) {
+		t.Fatalf("collision = %v", reply)
+	}
+	recovery := "00000000-0000-4000-8000-000000000002"
+	door.oracle("UPDATE operations SET phase='uncertain',frozen=?2,references_json=?3 WHERE id=?1", recovery,
+		sendInput(recovery, agent, "original recovery"), `["`+agent+`"]`)
+	core.write("receipt", `{"operationId":"`+recovery+`","items":[{"recipientId":"`+agent+`","requestId":"`+fixtureRequest+`","acceptance":"queued"}]}`)
+	beforeRecovery := door.journalTables()
+	accepted := object_("state", "accepted", "operationId", recovery, "requestId", fixtureRequest)
+	if reply := door.append(operations, door.wire(session, 12, "operation.show", mustJSON(object_("operationId", recovery)))); !equalJSON(t, reply, accepted) {
+		t.Fatalf("recovery = %v", reply)
+	}
+	afterRecovery := door.journalTables()
+	if len(afterRecovery[0]) != 1000 || afterRecovery[0][0] == beforeRecovery[0][0] || afterRecovery[0][999] == beforeRecovery[0][999] {
+		t.Fatal("a full stream drops its oldest entry to hold the notification")
+	}
+	if owned := door.owned(recovery); owned.Phase != "accepted" || owned.Frozen != nil || len(afterRecovery[2]) != 1000 {
+		t.Fatalf("owned %+v; read ID must not be adopted (%d)", owned, len(afterRecovery[2]))
+	}
+	if reply := door.append(operations, door.wire(session, 13, "operation.show", mustJSON(object_("operationId", recovery)))); !equalJSON(t, reply, accepted) ||
+		fmt.Sprint(door.journalTables()) != fmt.Sprint(afterRecovery) {
+		t.Fatalf("settled poll must not write: %v", reply)
+	}
+	// 1000 records, one finished: it is dropped, the live ones are not.
+	os.Remove(filepath.Join(core.root, "receipt"))
+	if sent := door.append(operations, door.sendWire(session, 14, remoteprotocol.NewID(), agent, "admitted by dropping finished work")); sent["state"] != "accepted" || core.sends() != 1 {
+		t.Fatalf("a send is admitted once finished work can be dropped: %v", sent)
+	}
+	err := door.sessions.WithStoreOnly(func(store *remotestore.Store) error {
+		_, err := store.OwnedRecord(t.Context(), door.grant, recovery, uint64(now))
+		return err
+	})
+	if err == nil {
+		t.Fatal("the finished record was not dropped")
+	}
+	if live := door.count("SELECT COUNT(*) FROM operations WHERE phase='held'"); live != 999 || len(before[0]) != 1000 || len(before[2]) != 1000 {
+		t.Fatalf("live records are never dropped: %d", live)
+	}
+}
+
+// Native classified_read_cannot_be_adopted_into_the_journal.
+func TestClassifiedReadCannotBeAdoptedIntoTheJournal(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	session := door.open()
+	before := door.journalSnapshot()
+	permit, refusal := door.sessions.Admit(t.Context(), session_.Append, door.requestOrigin(), encode(t, door.wire(session, 1, "agents.list", []byte("{}"))), 65536)
+	if refusal != nil {
+		t.Fatalf("refused: %+v", refusal)
+	}
+	defer permit.Release()
+	if _, err := permit.Adopt(t.Context(), nil, nil); errorCode(err) != "REMOTE_STATE_UNAVAILABLE" || door.journalSnapshot() != before {
+		t.Fatalf("adopt = %v", err)
 	}
 }
