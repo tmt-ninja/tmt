@@ -443,11 +443,18 @@ test('#7570 HTML links point to one admitted page and omit self, outside and rea
     <a href="/p/${second}#details">Again</a>
     <a href="/p/${first}">This page</a>
     <a href="https://outside.example/p/30000000">Outside</a>
-    <a href="/read/reader#page=${second}">Reader</a>`,
+    <a href="/read/reader#page=${second}">Reader</a><div style="height:1600px"></div>`,
   );
   const related = page.locator('#page-link-fixture .related-pages');
   await expect(related.getByRole('link')).toHaveAccessibleName('Second page Page link');
+  const original = page.url();
+  await page.evaluate(() => window.scrollTo(0, 48));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
   await related.getByRole('link').click();
   await expect(frame(page).locator('p')).toHaveText('Second page');
   await expect(related).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(original);
+  await expect(related.getByRole('link')).toHaveAccessibleName('Second page Page link');
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
 });

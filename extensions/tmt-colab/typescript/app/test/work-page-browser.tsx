@@ -585,6 +585,7 @@ export function mountWorkPage(
     // Archiving never detaches: the parent link stays, and the owner list says archived.
     rememberPages(routed, undefined, listed());
   };
+  // Start on the actual page, so the router assigns its history key to this entry (#7570).
+  history.replaceState(null, '', `#/pages/${THIS}`);
   root.render(<RouterProvider router={createAppRouter(routed)} />);
-  location.hash = `/pages/${THIS}`;
 }
