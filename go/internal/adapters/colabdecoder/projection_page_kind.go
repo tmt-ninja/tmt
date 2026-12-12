@@ -21,10 +21,13 @@ func validateContentPageKind(html string, meta map[string]any) error {
 	if !validLayoutFields(meta) {
 		return ErrRejected
 	}
-	if shell, present := meta["shell"]; present != (pageType == "shell") || present && shell == nil {
+	if shell, present := meta["shell"]; present != (pageType == "shell") || present && !validShellMetadata(shell) {
 		return ErrRejected
 	}
 
+	if work, present := meta["work"]; present && !validWorkMetadata(work) {
+		return ErrRejected
+	}
 	switch pageType {
 	case "shell":
 		if html != "" || anyPageField(meta, "layout", "attachments", "work", "creator",
