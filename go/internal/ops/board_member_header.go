@@ -81,7 +81,7 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	y := area.Y
 	tab := tui.NewRect(area.X, y, area.Width, min(area.Height, 1))
 	used := a.paintMemberTabs(buffer, tab, target)
-	if a.rightTab == RightTalk && tab.Width >= used+2 {
+	if a.rightTab == RightTalk && !a.conversation.screenMode && tab.Width >= used+2 {
 		if glyph := a.conversationSpinner(target); glyph != nil {
 			tui.PaintLeft(buffer, tui.NewRect(tab.X+used+1, tab.Y, 1, 1), neutralLine(*glyph, look))
 		}

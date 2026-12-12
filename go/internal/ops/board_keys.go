@@ -296,6 +296,12 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
+	// `v` swaps the chat and the agent's live screen, unless `v` is bound.
+	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && !a.searching && a.input == nil && !a.modalOpen() &&
+		key.Code == tui.CharKey('v') && key.Modifiers == 0 && a.bindings()["v"] == nil && a.conversationTarget() != nil {
+		a.toggleScreen()
+		return
+	}
 	if a.input == nil && !a.modalOpen() && !a.searching && a.memberLinkKey(key) {
 		return
 	}
