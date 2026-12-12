@@ -167,3 +167,19 @@ func (c DocumentAttachmentChange) Apply(current []AttachmentDescriptor) ([]Attac
 	}
 	return out, nil
 }
+
+// ValidDocumentAttachments admits a page's stored `meta.attachments` list:
+// at most DocumentAttachments valid descriptors with distinct IDs, in any
+// space and page.
+func ValidDocumentAttachments(raw []byte) bool {
+	list, err := decodeBoundedList(raw, DocumentAttachments, decodeAttachmentDescriptor)
+	return err == nil && validateAttachments(list, DocumentAttachments, "", "") == nil
+}
+
+// ValidMessageAttachments admits a comment's attachment list: at most
+// MessageAttachments valid descriptors with distinct IDs, all of the given
+// space and page.
+func ValidMessageAttachments(raw []byte, space, page string) bool {
+	list, err := decodeBoundedList(raw, MessageAttachments, decodeAttachmentDescriptor)
+	return err == nil && validateAttachments(list, MessageAttachments, space, page) == nil
+}

@@ -1,0 +1,188 @@
+package colabdecoder
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+// Deadline is one decoder child's whole budget.
+const Deadline = 2 * time.Second
+
+var (
+	// ErrInvalidOutput is a successful child whose reply breaks the contract.
+	ErrInvalidOutput = errors.New("Colab decoder returned an invalid reply")
+	// ErrCleanupBlocked is an owner whose earlier child may still run.
+	ErrCleanupBlocked = errors.New("Colab decoder cleanup is unconfirmed")
+)
+
+// Owner runs one decoder child at a time for one page owner. A child that
+// may have survived its invocation blocks every later one.
+type Owner struct {
+	program  string
+	deadline time.Duration
+	blocked  bool
+}
+
+// NewOwner owns the decoder child at an absolute program path.
+func NewOwner(program string) (*Owner, error) {
+	if !filepath.IsAbs(program) {
+		return nil, ErrInvalidInput
+	}
+	return &Owner{program: program, deadline: Deadline}, nil
+}
+
+// SetDeadline changes the next invocation's budget, not the cleanup fence.
+func (o *Owner) SetDeadline(deadline time.Duration) error {
+	if deadline <= 0 {
+		return ErrInvalidInput
+	}
+	o.deadline = deadline
+	return nil
+}
+
+// Batch is a namespace's baseline and the updates on top of it.
+type Batch struct {
+	Namespace string
+	Baseline  []byte
+	Updates   [][]byte
+}
+
+// Decoded is an admitted reply: only the supplied updates merged, and the
+// projection the owner checked again.
+type Decoded struct {
+	Merged      []byte
+	Projection  any
+	MemoryLimit string
+	ChildPID    int
+}
+
+// Decode projects a batch and merges its updates.
+func (o *Owner) Decode(batch Batch, stop func() bool) (Decoded, error) {
+	return o.request(batch, false, false, stop)
+}
+
+// Merge merges one device's updates without projecting the page.
+func (o *Owner) Merge(namespace string, updates [][]byte, stop func() bool) ([]byte, error) {
+	decoded, err := o.request(Batch{Namespace: namespace, Updates: updates}, true, false, stop)
+	return decoded.Merged, err
+}
+
+// RebuildContent re-encodes one original writer's complete content stream.
+func (o *Owner) RebuildContent(updates [][]byte, stop func() bool) (Decoded, error) {
+	return o.request(Batch{Namespace: "content", Updates: updates}, true, true, stop)
+}
+
+func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) (Decoded, error) {
+	if o.blocked {
+		return Decoded{}, ErrCleanupBlocked
+	}
+	total := len(batch.Baseline)
+	for _, update := range batch.Updates {
+		total += len(update)
+	}
+	if total > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
+		batch.Namespace != "content" && batch.Namespace != "own" {
+		return Decoded{}, ErrInvalidInput
+	}
+	input := wireBatch(batch, mergeOnly, rebuild)
+	if len(input) > MaxFrameBytes {
+		return Decoded{}, ErrInvalidInput
+	}
+	hash := sha256.Sum256(input)
+	output, failure := invoke.Run(invoke.Request{
+		Program: o.program, Args: []string{"__decoder"}, Input: input,
+		Deadline: time.Now().Add(o.deadline), MaxStreamBytes: MaxFrameBytes,
+		Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.ClearAllowlist}},
+	}, stop)
+	if failure != nil {
+		o.blocked = failure.Cleanup != invoke.CleanupNotStarted && failure.Cleanup != invoke.CleanupConfirmed
+		return Decoded{}, failure
+	}
+	if !output.Status.Success() {
+		return Decoded{}, ErrRejected
+	}
+	return admitReply(output.Stdout, batch.Namespace, hash, mergeOnly, rebuild)
+}
+
+// wireBatch is the native frame: members in the native order, the false
+// flags left out.
+func wireBatch(batch Batch, mergeOnly, rebuild bool) []byte {
+	encoded := base64.RawURLEncoding
+	out := []byte(`{"version":1,"namespace":`)
+	out = appendJSONString(out, batch.Namespace)
+	out = append(out, `,"baseline":`...)
+	out = appendJSONString(out, encoded.EncodeToString(batch.Baseline))
+	out = append(out, `,"updates":[`...)
+	for i, update := range batch.Updates {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = appendJSONString(out, encoded.EncodeToString(update))
+	}
+	out = append(out, ']')
+	if mergeOnly {
+		out = append(out, `,"merge_only":true`...)
+	}
+	if rebuild {
+		out = append(out, `,"rebuild":true`...)
+	}
+	return append(out, '}')
+}
+
+func admitReply(stdout []byte, namespace string, hash [32]byte, mergeOnly, rebuild bool) (Decoded, error) {
+	decoded, err := decodeProjectionJSON(stdout)
+	reply, ok := decoded.(map[string]any)
+	if err != nil || !ok || len(reply) != 7 {
+		return Decoded{}, ErrInvalidOutput
+	}
+	version, _ := reply["version"].(json.Number)
+	inputHash, _ := reply["input_hash"].(string)
+	merged, _ := reply["merged"].(string)
+	memory, _ := reply["memory_limit"].(string)
+	number, _ := reply["pid"].(json.Number)
+	pid, pidErr := number.Int64()
+	expected := memoryUnavailable
+	if memoryEnforcedHere() {
+		expected = memoryEnforced
+	}
+	if version != "1" || reply["namespace"] != namespace || !has(reply, "projection") ||
+		inputHash != base64.RawURLEncoding.EncodeToString(hash[:]) || pidErr != nil || pid <= 0 ||
+		memory != expected {
+		return Decoded{}, ErrInvalidOutput
+	}
+	projection := reply["projection"]
+	if mergeOnly {
+		if projection != nil && !(rebuild && projection == pendingProjection) {
+			return Decoded{}, ErrInvalidOutput
+		}
+	} else {
+		roots, ok := projection.(map[string]any)
+		if !ok {
+			return Decoded{}, ErrInvalidOutput
+		}
+		validate := colabschema.ValidateContent
+		if namespace == "own" {
+			validate = colabschema.ValidateOwn
+		}
+		if validate(roots) != nil {
+			return Decoded{}, ErrInvalidOutput
+		}
+	}
+	bytes, err := base64.RawURLEncoding.Strict().DecodeString(merged)
+	if err != nil || len(bytes) > MaxStateBytes {
+		return Decoded{}, ErrInvalidOutput
+	}
+	return Decoded{Merged: bytes, Projection: projection, MemoryLimit: memory, ChildPID: int(pid)}, nil
+}
+
+func has(object map[string]any, key string) bool {
+	_, found := object[key]
+	return found
+}
