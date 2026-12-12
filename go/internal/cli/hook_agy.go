@@ -1266,6 +1266,9 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
 		Prompt: event.Prompt, ObservedAtMs: hookNowMs(),
 	}
+	if event.Invocation > 1 {
+		observation.Prompt = event.QueuedInput
+	}
 	if event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
 		if setting, err := configuredUserNameResolver(root)(); err == nil {
 			if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {

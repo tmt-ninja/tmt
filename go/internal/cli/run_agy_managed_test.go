@@ -4726,6 +4726,9 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 			}
 		}
 		check("pending")
+		// The same text reported by a tool invocation before Stop cannot bind.
+		callback("queued-later")
+		check("pending")
 		if got := callback("digest-idle-final"); got != "{}" {
 			t.Fatalf("first Stop: %q", got)
 		}

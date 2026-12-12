@@ -643,6 +643,13 @@ sandbox settings from profiles to decide launch permissions. User roots and
 options stay intact. Remote connections, utilities and enrolled channels keep
 their connection modes. TMT does not edit provider configuration.
 
+Antigravity does not fold queued text into the running turn. A queued request
+waits for its own matching PreInvocation. After Stop, an idle session can
+start that turn even with a later invocation number if the complete normalized
+input matches a pending delivery. Repeated tool input during the previous turn
+cannot bind it. The previous Stop cannot answer it. With no matching start the
+delivery expires only after the 600-second binding window.
+
 Codex binds a delivered request to its matching UserPromptSubmit. A Stop for
 that session and turn can store the final message as the reply. A queued
 request waits for its own turn. An empty Stop supplies no answer. A managed Codex
