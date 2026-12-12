@@ -353,6 +353,9 @@ func (s *convSession) requestKeepReplyMark(request string) keepReplyMark {
 }
 
 func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
+	if s.talkRunRepresents(entry) {
+		return
+	}
 	context := s.context
 	mark := keepReplyMark(0)
 	if request := entry.request(); request != nil {
@@ -372,6 +375,9 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 }
 
 func (s *convSession) timelineStatus(paint *convPaint, entry *outgoingEntry) {
+	if s.talkRunRepresents(entry) {
+		return
+	}
 	coreState := entry.outcome != nil && entry.outcome.accepted != nil && entry.outcome.accepted.messageState != nil
 	if request := entry.request(); !coreState && request != nil && slices.ContainsFunc(s.finals, func(reply convReply) bool {
 		return reply.acquired && reply.source && reply.key != nil && reply.key.kind == exchangeReply && reply.key.request == *request
@@ -450,12 +456,17 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		times[index] = s.committedTime(block, page)
 	}
 	clocks := nextKnown(times)
+	runs := s.talkRuns
 	for index, block := range blocks {
 		at := ^uint64(0)
 		if clocks[index] != nil {
 			at = *clocks[index]
 		}
 		history.through(s, paint, at, paintedInputs)
+		for clocks[index] != nil && len(runs) > 0 && runs[0].startedMS < at {
+			s.timelineRun(paint, runs[0])
+			runs = runs[1:]
+		}
 		history.boundary()
 		paint.separate()
 		if paint.paneStart == nil {
@@ -488,6 +499,10 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				paintedInputs[input.request] = true
 				paint.inputs = append(paint.inputs, input.request)
 				paint.entries = append(paint.entries, entry.id)
+				if own && slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) && s.talkRunRepresents(send) }) {
+					previousSender, previousBody = nil, nil
+					continue
+				}
 				sender := "from " + senderName(input.sender)
 				if own {
 					sender = context.reader
@@ -556,6 +571,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	history.finish(s, paint)
+	for _, card := range runs {
+		s.timelineRun(paint, card)
+	}
 	// Sends not yet in the committed stream keep immediate local feedback.
 	requests := map[string]bool{}
 	for _, entry := range page.entries {

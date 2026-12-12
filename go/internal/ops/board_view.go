@@ -165,6 +165,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintFooter(buffer, footer)
 	// Help is the lowest overlay: dialogs opened from it paint above.
 	a.renderTerminalKeys(buffer, body)
+	a.renderStandalone(buffer, body)
 	a.renderHelp(buffer, body)
 	a.renderSwitchTool(buffer, body)
 	a.renderIdleEditor(buffer, body)

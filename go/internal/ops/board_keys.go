@@ -194,6 +194,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.confirm != nil:
 		a.confirmEvent(&key, nil)
 		return true
+	case a.standalone.shown && a.standalone.page != nil:
+		a.standaloneEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.terminalKeys != nil:
 		a.terminalKeysEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
@@ -275,6 +278,11 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	}
 	a.notice = nil
 	if key.Modifiers.Contains(tui.KeyModControl) && key.Code == tui.CharKey('c') {
+		if a.confirm == nil && a.standalone.shown && a.standalone.running() {
+			a.standaloneTaskDo(a.standalone.stop())
+			a.syncTalkRunCard()
+			return
+		}
 		a.quit = true
 		return
 	}
@@ -366,6 +374,9 @@ func (a *boardApp) workspaceAction(name string) {
 		a.focus, a.searching = 0, true
 	case "Fold", "Expand":
 		a.foldOrExpand(name == "Fold")
+	case "RunCommand":
+		a.openStandalone()
+		return
 	case "TerminalNew":
 		owner := a.terminalsOwner()
 		if owner == nil {

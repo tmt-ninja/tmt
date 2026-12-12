@@ -125,7 +125,8 @@ func (a *boardApp) overlayOpen() bool {
 		a.terminalKeys != nil || a.memberSession != nil || a.form != nil && a.form.shown ||
 		a.recovery != nil && a.recovery.active || a.newMember != nil && a.newMember.shown ||
 		a.switchTool != nil && a.switchTool.shown || a.idleEditor != nil && a.idleEditor.shown ||
-		a.offline.dialog != nil && a.offline.dialog.shown || a.pastePreviewShown() || a.unreadOverlay != nil
+		a.offline.dialog != nil && a.offline.dialog.shown || a.pastePreviewShown() || a.unreadOverlay != nil ||
+		a.standalone.shown && a.standalone.page != nil
 }
 
 // idleAlertClose is Esc, Cancel or an outside press. A running save hides

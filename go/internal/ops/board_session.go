@@ -231,6 +231,9 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 		paintOpening(buffer, b.app.look, &tab)
 		return buffer
 	}
+	if b.app.standalone.tick(time.Now()) {
+		b.app.syncTalkRunCard()
+	}
 	b.app.renderFrame(buffer)
 	b.app.unreadDrawn()
 	b.app.advanceKeptJump()

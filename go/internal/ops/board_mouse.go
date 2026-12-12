@@ -204,6 +204,16 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.confirmEvent(nil, &event)
 		return true
 	}
+	if s := &a.standalone; s.shown && s.page != nil {
+		// An outside press closes the page and lands beneath it.
+		if left(event, tui.MouseDown) && !s.hits.Outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			a.standaloneTaskDo(s.close())
+			a.syncTalkRunCard()
+		} else {
+			a.standaloneEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+			return true
+		}
+	}
 	if f := a.terminalKeys; f != nil {
 		// A dialog closes on an outside press and takes it.
 		if left(event, tui.MouseDown) && !f.hits.Outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
