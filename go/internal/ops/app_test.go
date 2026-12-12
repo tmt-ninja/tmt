@@ -25,7 +25,7 @@ func run(t *testing.T, argv ...string) (int, string, string) {
 		t.Fatal(err)
 	}
 	defer stdin.Close()
-	status := Main(append([]string{"tmt-ops"}, argv...), Streams{Stdin: stdin, Stdout: stdout, Stderr: stderr})
+	status := Main(append([]string{"tmt-ops"}, argv...), Streams{Stdin: stdin, Stdout: stdout, Stderr: stderr}, nil)
 	stdout.Close()
 	stderr.Close()
 	out, _ := os.ReadFile(filepath.Join(dir, "out"))

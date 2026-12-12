@@ -89,7 +89,8 @@ func (l *LineChannel) Exchange(payload []byte, deadline time.Time, stop func() b
 	return frame, nil
 }
 
-// Receive reads the next frame of a streaming child.
+// Receive reads the next frame of a streaming child. An interrupted receive
+// leaves the child running: the caller must Terminate or Close it.
 func (l *LineChannel) Receive(deadline time.Time, stop func() bool) ([]byte, *Error) {
 	stopped := func() bool { return stop != nil && stop() }
 	if _, err := budget(deadline, stopped()); err != nil {
@@ -99,6 +100,11 @@ func (l *LineChannel) Receive(deadline time.Time, stop func() bool) ([]byte, *Er
 		return nil, ioFailure(io.ErrClosedPipe)
 	}
 	frame, err := l.communicate(nil, false, deadline, stopped)
+	if err != nil && err.Kind == FailureInterrupted {
+		// The caller stopped waiting: the child stays for its Terminate or
+		// Close, which lets a supervisor reap its own groups (native terminate).
+		return nil, err
+	}
 	if err != nil {
 		// Native leaves this to the channel's Drop; Go has none, so a failed
 		// receive closes and reaps here, like a failed exchange.
