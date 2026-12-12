@@ -147,7 +147,7 @@ func agyUsageRoot(root home.Root) (string, bool) {
 	// Check the opened hook target as setup does, but look up consent
 	// under the configured path even when hooks.json is a link.
 	settings := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
-	if !hasSetupAgyObserverAt(settings, "Stop") || !usage.SettingsAllowed(root, "agy", settings) {
+	if !hasSetupAgyObserverAt(settings, "Stop", 0o022) || !usage.SettingsAllowed(root, "agy", settings) {
 		return "", false
 	}
 	appData := invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR")
@@ -215,10 +215,10 @@ func hasSetupAgyObserver(event string) bool {
 	if err != nil {
 		return false
 	}
-	return hasSetupAgyObserverAt(filepath.Join(homeDir, ".gemini", "config", "hooks.json"), event)
+	return hasSetupAgyObserverAt(filepath.Join(homeDir, ".gemini", "config", "hooks.json"), event, 0)
 }
 
-func hasSetupAgyObserverAt(path, event string) bool {
+func hasSetupAgyObserverAt(path, event string, forbiddenLinkMode os.FileMode) bool {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false
@@ -227,12 +227,12 @@ func hasSetupAgyObserverAt(path, event string) bool {
 	// effective-user-owned regular file. Check ownership on the opened file.
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
-		return err == nil && ownedAgyHookAt(target, event, true)
+		return err == nil && ownedAgyHookAt(target, event, true, forbiddenLinkMode)
 	}
-	return ownedAgyHookAt(path, event, false)
+	return ownedAgyHookAt(path, event, false, 0)
 }
 
-func ownedAgyHookAt(path, event string, requireOwner bool) bool {
+func ownedAgyHookAt(path, event string, requireOwner bool, forbiddenMode os.FileMode) bool {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return false
@@ -250,7 +250,10 @@ func ownedAgyHookAt(path, event string, requireOwner bool) bool {
 	defer file.Close()
 	const limit = 1024 * 1024
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit || requireOwner && !sys.FileOwnedByEffectiveUser(info) {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return false
+	}
+	if requireOwner && (!sys.FileOwnedByEffectiveUser(info) || info.Mode().Perm()&forbiddenMode != 0) {
 		return false
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))

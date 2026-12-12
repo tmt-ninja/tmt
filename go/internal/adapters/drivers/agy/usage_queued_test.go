@@ -123,9 +123,34 @@ func TestAgyStopLinkedSettings(t *testing.T) {
 		}
 	}
 	check(false, false) // dangling
+	if err := os.Symlink(settings, target); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false) // loop
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false) // directory
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
 	write(target, `{"tmt":{"Stop":[]}}`)
 	check(false, false)
 	write(target, `{"tmt":{"Stop":[{"type":"command","command":"'/private/example/tmt' __hook agy","timeout":3}]}}`)
+	// Installation detection still sees the hook, but neither group nor
+	// world write access can authorize a transcript read through a link.
+	for _, mode := range []os.FileMode{0620, 0602} {
+		if err := os.Chmod(target, mode); err != nil {
+			t.Fatal(err)
+		}
+		check(true, false)
+	}
+	if err := os.Chmod(target, 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, allow := range []bool{true, false} {
 		write(filepath.Join(root.Dir, "setup-record.json"), `{"version":1,"hooks":[{"driver":"agy","settings":`+strconv.Quote(settings)+`,"launcher":"/private/example/tmt","usage":`+strconv.FormatBool(allow)+`}]}`)
 		check(true, allow)
