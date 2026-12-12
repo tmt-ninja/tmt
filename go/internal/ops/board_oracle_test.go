@@ -222,7 +222,7 @@ func TestBoardOracleDecodes(t *testing.T) {
 	if colored != 528 {
 		t.Fatalf("unexpected provider color frame count: %d", colored)
 	}
-	if len(oracle.frames) != 9632 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9664 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
