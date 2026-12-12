@@ -1,0 +1,60 @@
+[
+  {
+    "name": "freeform HTML omits page type and layout",
+    "html": "<p>Overview</p>",
+    "meta": {},
+    "rejected": false
+  },
+  {
+    "name": "explicit freeform value is refused",
+    "meta": {"layout": "freeform"},
+    "rejected": true
+  },
+  {
+    "name": "canvas has one reason",
+    "meta": {"layout": "canvas", "layoutReason": "Room for the overview"},
+    "rejected": false
+  },
+  {
+    "name": "canvas without its reason",
+    "meta": {"layout": "canvas"},
+    "rejected": true
+  },
+  {
+    "name": "reason on column layout",
+    "meta": {"layout": "column", "layoutReason": "Room for the overview"},
+    "rejected": true
+  },
+  {
+    "name": "shell refuses authored HTML",
+    "html": "<p>Overview</p>",
+    "meta": {"pageType": "shell", "shell": {"items": {}}},
+    "rejected": true
+  },
+  {
+    "name": "a shell document requires its shell value",
+    "meta": {"pageType": "shell"},
+    "rejected": true
+  },
+  {
+    "name": "blocks keep a converted layout with the conversion time",
+    "html": "<p>Old source</p>",
+    "meta": {"pageType": "blocks", "convertedAt": 123, "legacyLayout": {"layout": "canvas", "layoutReason": "A custom frame"}},
+    "rejected": false
+  },
+  {
+    "name": "legacy layout belongs only to a conversion",
+    "meta": {"pageType": "blocks", "legacyLayout": {"layout": "full"}},
+    "rejected": true
+  },
+  {
+    "name": "blocks reject a live layout",
+    "meta": {"pageType": "blocks", "layout": "full"},
+    "rejected": true
+  },
+  {
+    "name": "converted timestamp must be an exact browser integer",
+    "meta": {"pageType": "blocks", "convertedAt": 9007199254740992},
+    "rejected": true
+  }
+]

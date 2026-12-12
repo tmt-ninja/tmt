@@ -1,0 +1,74 @@
+{
+  "sources": [
+    "extensions/tmt-colab/rust/tmt-colab/src/decoder/child.rs: project, projection_rejects_foreign_and_mixed_roots_and_is_fresh_after_edit, revert_clears_live_blocks_and_preserves_exact_legacy_html",
+    "extensions/tmt-colab/rust/tmt-colab/tests/decoder.rs: mixed_roots_wrong_types_and_incomplete_dependencies_apply_nothing",
+    "Hosted run 48858112611: valid.bin raw merge bytes"
+  ],
+  "cases": [
+    {
+      "name": "content before edit",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true, "sequenceLength": 3}, "meta": {"mapEntries": 1}}},
+      "rejected": false
+    },
+    {
+      "name": "HTML has keyed entries",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true, "sequenceLength": 7, "mapEntries": 1}, "meta": {"mapEntries": 1}}},
+      "rejected": true
+    },
+    {
+      "name": "metadata has sequence items",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {"sequenceLength": 5}}},
+      "rejected": true
+    },
+    {
+      "name": "foreign thread root on content",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {}, "threads": {"mapEntries": 1}}},
+      "rejected": true
+    },
+    {
+      "name": "archived valid.bin writes an annotations root",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {}, "annotations": {"mapEntries": 1}}},
+      "rejected": true
+    },
+    {
+      "name": "own roots before foreign edit",
+      "namespace": "own",
+      "inventory": {"roots": {"threads": {}, "messages": {}, "intents": {}, "replies": {}}},
+      "rejected": false
+    },
+    {
+      "name": "unexpected root on own",
+      "namespace": "own",
+      "inventory": {"roots": {"threads": {}, "messages": {}, "intents": {}, "replies": {}, "foreign": {"mapEntries": 1}}},
+      "rejected": true
+    },
+    {
+      "name": "empty blocks retained after reverting to HTML",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {"mapEntries": 1}, "blocks": {}}},
+      "rejected": false
+    },
+    {
+      "name": "pending structs",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {}}, "pendingUpdates": true},
+      "rejected": true
+    },
+    {
+      "name": "pending delete ranges",
+      "namespace": "content",
+      "inventory": {"roots": {"html": {"plainText": true}, "meta": {}}, "pendingDeleteRanges": true},
+      "rejected": true
+    }
+  ],
+  "archive": {
+    "file": "../../../../extensions/tmt-colab/rust/tmt-colab/tests/fixtures/hostile/valid.bin",
+    "sha256": "9da57e25232d9d2e6342eacacd937ecc588a4e9e6d3634546dd3b1fc5315b92b",
+    "mergeOnly": "AQHKAQAoAQthbm5vdGF0aW9ucwFiAXcQY29uY3VycmVudCByZXBseQFlAQEB"
+  }
+}
