@@ -1,0 +1,959 @@
+{
+ "provenance": "Events from pulldown-cmark 0.13.4 (Options::ENABLE_TABLES | ENABLE_FOOTNOTES, into_offset_iter), the parser markdown.rs reads, dumped by a scratch program outside the repository; regenerate it with the same crate version when the corpus changes.",
+ "cases": [
+  {
+   "source": "> \"1. STATE 欄是不是拿掉「Needs you」？\"\n拿掉，這沒啥用\n> \"2. 標題列要不要顯示總數（○ N todo）？\"\n要\n> \"3. 是不是只算指派給你的待辦？\"\n任何只要在清單的都算",
+   "events": [
+    "+BlockQuote 0..210",
+    "+Paragraph 2..210",
+    "text \"\\\"1. STATE 欄是不是拿掉「Needs you」？\\\"\" 2..49",
+    "softbreak 49..50",
+    "text \"拿掉，這沒啥用\" 50..71",
+    "softbreak 71..72",
+    "text \"\\\"2. 標題列要不要顯示總數（○ N todo）？\\\"\" 74..128",
+    "softbreak 128..129",
+    "text \"要\" 129..132",
+    "softbreak 132..133",
+    "text \"\\\"3. 是不是只算指派給你的待辦？\\\"\" 135..179",
+    "softbreak 179..180",
+    "text \"任何只要在清單的都算\" 180..210",
+    "-Paragraph 2..210",
+    "-BlockQuote 0..210"
+   ]
+  },
+  {
+   "source": "奇怪為什麼我剛才送給你的訊息在tui chat render出來長這樣 '/var/folders/dd/bs0t1qsx01q5tv2ft5jftw500000gn/T/TemporaryItems/NSIRD_screencaptureui_WKlpZN/Screenshot 2026-10-24 at 10.41.26.png' ",
+   "events": [
+    "+Paragraph 0..209",
+    "text \"奇怪為什麼我剛才送給你的訊息在tui chat render出來長這樣 '/var/folders/dd/bs0t1qsx01q5tv2ft5jftw500000gn/T/TemporaryItems/NSIRD_screencaptureui_WKlpZN/Screenshot 2026-10-24 at 10.41.26.png'\" 0..208",
+    "-Paragraph 0..209"
+   ]
+  },
+  {
+   "source": "```rust\n  abcdefghijk\n界界界界界\n```",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"rust\"))) 0..41",
+    "text \"  abcdefghijk\\n界界界界界\\n\" 8..38",
+    "-CodeBlock 0..41"
+   ]
+  },
+  {
+   "source": "```\na界b\n```",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"\"))) 0..13",
+    "text \"a界b\\n\" 4..10",
+    "-CodeBlock 0..13"
+   ]
+  },
+  {
+   "source": "> first **bold**",
+   "events": [
+    "+BlockQuote 0..16",
+    "+Paragraph 2..16",
+    "text \"first \" 2..8",
+    "+Strong 8..16",
+    "text \"bold\" 10..14",
+    "-Strong 8..16",
+    "-Paragraph 2..16",
+    "-BlockQuote 0..16"
+   ]
+  },
+  {
+   "source": "xhttp://x.dev",
+   "events": [
+    "+Paragraph 0..13",
+    "text \"xhttp://x.dev\" 0..13",
+    "-Paragraph 0..13"
+   ]
+  },
+  {
+   "source": "> wide words that wrap",
+   "events": [
+    "+BlockQuote 0..22",
+    "+Paragraph 2..22",
+    "text \"wide words that wrap\" 2..22",
+    "-Paragraph 2..22",
+    "-BlockQuote 0..22"
+   ]
+  },
+  {
+   "source": "[alpha\nbeta](https://example.com)",
+   "events": [
+    "+Paragraph 0..33",
+    "+Link(https://example.com) 0..33",
+    "text \"alpha\" 1..6",
+    "softbreak 6..7",
+    "text \"beta\" 7..11",
+    "-Link 0..33",
+    "-Paragraph 0..33"
+   ]
+  },
+  {
+   "source": "[evil](javascript:x)",
+   "events": [
+    "+Paragraph 0..20",
+    "+Link(javascript:x) 0..20",
+    "text \"evil\" 1..5",
+    "-Link 0..20",
+    "-Paragraph 0..20"
+   ]
+  },
+  {
+   "source": "# Title\n\nBody text",
+   "events": [
+    "+Heading1 0..8",
+    "text \"Title\" 2..7",
+    "-Heading 0..8",
+    "+Paragraph 9..18",
+    "text \"Body text\" 9..18",
+    "-Paragraph 9..18"
+   ]
+  },
+  {
+   "source": "Setext\n======\n\npara",
+   "events": [
+    "+Heading1 0..14",
+    "text \"Setext\" 0..6",
+    "-Heading 0..14",
+    "+Paragraph 15..19",
+    "text \"para\" 15..19",
+    "-Paragraph 15..19"
+   ]
+  },
+  {
+   "source": "Sub\n---\n",
+   "events": [
+    "+Heading2 0..8",
+    "text \"Sub\" 0..3",
+    "-Heading 0..8"
+   ]
+  },
+  {
+   "source": "***\n\n---\n\n___",
+   "events": [
+    "rule 0..4",
+    "rule 5..9",
+    "rule 10..13"
+   ]
+  },
+  {
+   "source": "- a\n  - b\n    - c\n- d",
+   "events": [
+    "+List(None) 0..21",
+    "+Item 0..18",
+    "text \"a\" 2..3",
+    "+List(None) 6..18",
+    "+Item 6..18",
+    "text \"b\" 8..9",
+    "+List(None) 14..18",
+    "+Item 14..18",
+    "text \"c\" 16..17",
+    "-Item 14..18",
+    "-List 14..18",
+    "-Item 6..18",
+    "-List 6..18",
+    "-Item 0..18",
+    "+Item 18..21",
+    "text \"d\" 20..21",
+    "-Item 18..21",
+    "-List 0..21"
+   ]
+  },
+  {
+   "source": "1. one\n2. two\n   1. inner\n3. three",
+   "events": [
+    "+List(Some(1)) 0..34",
+    "+Item 0..7",
+    "text \"one\" 3..6",
+    "-Item 0..7",
+    "+Item 7..26",
+    "text \"two\" 10..13",
+    "+List(Some(1)) 17..26",
+    "+Item 17..26",
+    "text \"inner\" 20..25",
+    "-Item 17..26",
+    "-List 17..26",
+    "-Item 7..26",
+    "+Item 26..34",
+    "text \"three\" 29..34",
+    "-Item 26..34",
+    "-List 0..34"
+   ]
+  },
+  {
+   "source": "3. start\n4. next",
+   "events": [
+    "+List(Some(3)) 0..16",
+    "+Item 0..9",
+    "text \"start\" 3..8",
+    "-Item 0..9",
+    "+Item 9..16",
+    "text \"next\" 12..16",
+    "-Item 9..16",
+    "-List 0..16"
+   ]
+  },
+  {
+   "source": "* x\n+ y\n- z",
+   "events": [
+    "+List(None) 0..4",
+    "+Item 0..4",
+    "text \"x\" 2..3",
+    "-Item 0..4",
+    "-List 0..4",
+    "+List(None) 4..8",
+    "+Item 4..8",
+    "text \"y\" 6..7",
+    "-Item 4..8",
+    "-List 4..8",
+    "+List(None) 8..11",
+    "+Item 8..11",
+    "text \"z\" 10..11",
+    "-Item 8..11",
+    "-List 8..11"
+   ]
+  },
+  {
+   "source": "- [ ] task\n- [x] done",
+   "events": [
+    "+List(None) 0..21",
+    "+Item 0..11",
+    "text \"[\" 2..3",
+    "text \" \" 3..4",
+    "text \"]\" 4..5",
+    "text \" task\" 5..10",
+    "-Item 0..11",
+    "+Item 11..21",
+    "text \"[\" 13..14",
+    "text \"x\" 14..15",
+    "text \"]\" 15..16",
+    "text \" done\" 16..21",
+    "-Item 11..21",
+    "-List 0..21"
+   ]
+  },
+  {
+   "source": "> q\n>\n> > nested\n> back",
+   "events": [
+    "+BlockQuote 0..23",
+    "+Paragraph 2..4",
+    "text \"q\" 2..3",
+    "-Paragraph 2..4",
+    "+BlockQuote 8..23",
+    "+Paragraph 10..23",
+    "text \"nested\" 10..16",
+    "softbreak 16..17",
+    "text \"back\" 19..23",
+    "-Paragraph 10..23",
+    "-BlockQuote 8..23",
+    "-BlockQuote 0..23"
+   ]
+  },
+  {
+   "source": "> - item in quote\n> - two",
+   "events": [
+    "+BlockQuote 0..25",
+    "+List(None) 2..25",
+    "+Item 2..18",
+    "text \"item in quote\" 4..17",
+    "-Item 2..18",
+    "+Item 20..25",
+    "text \"two\" 22..25",
+    "-Item 20..25",
+    "-List 2..25",
+    "-BlockQuote 0..25"
+   ]
+  },
+  {
+   "source": "| A | B |\n|:--|--:|\n| 1 | 2 |\n| 3 | 4 |",
+   "events": [
+    "+Table(2) 0..39",
+    "+TableHead 0..10",
+    "+TableCell 1..4",
+    "text \"A\" 2..3",
+    "-TableCell 1..4",
+    "+TableCell 5..8",
+    "text \"B\" 6..7",
+    "-TableCell 5..8",
+    "-TableHead 0..10",
+    "+TableRow 20..30",
+    "+TableCell 21..24",
+    "text \"1\" 22..23",
+    "-TableCell 21..24",
+    "+TableCell 25..28",
+    "text \"2\" 26..27",
+    "-TableCell 25..28",
+    "-TableRow 20..30",
+    "+TableRow 30..39",
+    "+TableCell 31..34",
+    "text \"3\" 32..33",
+    "-TableCell 31..34",
+    "+TableCell 35..38",
+    "text \"4\" 36..37",
+    "-TableCell 35..38",
+    "-TableRow 30..39",
+    "-Table 0..39"
+   ]
+  },
+  {
+   "source": "| only |\n|---|",
+   "events": [
+    "+Table(1) 0..14",
+    "+TableHead 0..9",
+    "+TableCell 1..7",
+    "text \"only\" 2..6",
+    "-TableCell 1..7",
+    "-TableHead 0..9",
+    "-Table 0..14"
+   ]
+  },
+  {
+   "source": "a | b\n--|--\n1 | 2",
+   "events": [
+    "+Table(2) 0..17",
+    "+TableHead 0..6",
+    "+TableCell 0..2",
+    "text \"a\" 0..1",
+    "-TableCell 0..2",
+    "+TableCell 3..5",
+    "text \"b\" 4..5",
+    "-TableCell 3..5",
+    "-TableHead 0..6",
+    "+TableRow 12..17",
+    "+TableCell 12..14",
+    "text \"1\" 12..13",
+    "-TableCell 12..14",
+    "+TableCell 15..17",
+    "text \"2\" 16..17",
+    "-TableCell 15..17",
+    "-TableRow 12..17",
+    "-Table 0..17"
+   ]
+  },
+  {
+   "source": "| a |\n|---|\n| b | c | d |",
+   "events": [
+    "+Table(1) 0..25",
+    "+TableHead 0..6",
+    "+TableCell 1..4",
+    "text \"a\" 2..3",
+    "-TableCell 1..4",
+    "-TableHead 0..6",
+    "+TableRow 12..25",
+    "+TableCell 13..16",
+    "text \"b\" 14..15",
+    "-TableCell 13..16",
+    "-TableRow 12..25",
+    "-Table 0..25"
+   ]
+  },
+  {
+   "source": "text with `code` and ``double ` tick``",
+   "events": [
+    "+Paragraph 0..38",
+    "text \"text with \" 0..10",
+    "code \"code\" 10..16",
+    "text \" and \" 16..21",
+    "code \"double ` tick\" 21..38",
+    "-Paragraph 0..38"
+   ]
+  },
+  {
+   "source": "`` `x` ``",
+   "events": [
+    "+Paragraph 0..9",
+    "code \"`x`\" 0..9",
+    "-Paragraph 0..9"
+   ]
+  },
+  {
+   "source": "a  \nb\\\nc",
+   "events": [
+    "+Paragraph 0..8",
+    "text \"a\" 0..1",
+    "hardbreak 1..4",
+    "text \"b\" 4..5",
+    "hardbreak 5..7",
+    "text \"c\" 7..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "line one\nline two",
+   "events": [
+    "+Paragraph 0..17",
+    "text \"line one\" 0..8",
+    "softbreak 8..9",
+    "text \"line two\" 9..17",
+    "-Paragraph 0..17"
+   ]
+  },
+  {
+   "source": "**bold *both* bold**",
+   "events": [
+    "+Paragraph 0..20",
+    "+Strong 0..20",
+    "text \"bold \" 2..7",
+    "+Emphasis 7..13",
+    "text \"both\" 8..12",
+    "-Emphasis 7..13",
+    "text \" bold\" 13..18",
+    "-Strong 0..20",
+    "-Paragraph 0..20"
+   ]
+  },
+  {
+   "source": "***both***",
+   "events": [
+    "+Paragraph 0..10",
+    "+Emphasis 0..10",
+    "+Strong 1..9",
+    "text \"both\" 3..7",
+    "-Strong 1..9",
+    "-Emphasis 0..10",
+    "-Paragraph 0..10"
+   ]
+  },
+  {
+   "source": "_under_ and __strong__",
+   "events": [
+    "+Paragraph 0..22",
+    "+Emphasis 0..7",
+    "text \"under\" 1..6",
+    "-Emphasis 0..7",
+    "text \" and \" 7..12",
+    "+Strong 12..22",
+    "text \"strong\" 14..20",
+    "-Strong 12..22",
+    "-Paragraph 0..22"
+   ]
+  },
+  {
+   "source": "*a **b** c*",
+   "events": [
+    "+Paragraph 0..11",
+    "+Emphasis 0..11",
+    "text \"a \" 1..3",
+    "+Strong 3..8",
+    "text \"b\" 5..6",
+    "-Strong 3..8",
+    "text \" c\" 8..10",
+    "-Emphasis 0..11",
+    "-Paragraph 0..11"
+   ]
+  },
+  {
+   "source": "[link](https://a.b \"title\")",
+   "events": [
+    "+Paragraph 0..27",
+    "+Link(https://a.b) 0..27",
+    "text \"link\" 1..5",
+    "-Link 0..27",
+    "-Paragraph 0..27"
+   ]
+  },
+  {
+   "source": "[ref][1]\n\n[1]: https://r.e",
+   "events": [
+    "+Paragraph 0..9",
+    "+Link(https://r.e) 0..8",
+    "text \"ref\" 1..4",
+    "-Link 0..8",
+    "-Paragraph 0..9"
+   ]
+  },
+  {
+   "source": "<https://auto.link> and <me@x.io>",
+   "events": [
+    "+Paragraph 0..33",
+    "+Link(https://auto.link) 0..19",
+    "text \"https://auto.link\" 1..18",
+    "-Link 0..19",
+    "text \" and \" 19..24",
+    "+Link(me@x.io) 24..33",
+    "text \"me@x.io\" 25..32",
+    "-Link 24..33",
+    "-Paragraph 0..33"
+   ]
+  },
+  {
+   "source": "![alt](i.png \"t\") after",
+   "events": [
+    "+Paragraph 0..23",
+    "+Image(i.png) 0..17",
+    "text \"alt\" 2..5",
+    "-Image 0..17",
+    "text \" after\" 17..23",
+    "-Paragraph 0..23"
+   ]
+  },
+  {
+   "source": "![](empty.png)",
+   "events": [
+    "+Paragraph 0..14",
+    "+Image(empty.png) 0..14",
+    "-Image 0..14",
+    "-Paragraph 0..14"
+   ]
+  },
+  {
+   "source": "![ref img][1]\n\n[1]: x.png",
+   "events": [
+    "+Paragraph 0..14",
+    "+Image(x.png) 0..13",
+    "text \"ref img\" 2..9",
+    "-Image 0..13",
+    "-Paragraph 0..14"
+   ]
+  },
+  {
+   "source": "<b>inline</b> html",
+   "events": [
+    "+Paragraph 0..18",
+    "inlinehtml \"<b>\" 0..3",
+    "text \"inline\" 3..9",
+    "inlinehtml \"</b>\" 9..13",
+    "text \" html\" 13..18",
+    "-Paragraph 0..18"
+   ]
+  },
+  {
+   "source": "<!-- comment -->\n\ntext",
+   "events": [
+    "+HtmlBlock 0..17",
+    "html \"<!-- comment -->\\n\" 0..17",
+    "-HtmlBlock 0..17",
+    "+Paragraph 18..22",
+    "text \"text\" 18..22",
+    "-Paragraph 18..22"
+   ]
+  },
+  {
+   "source": "<div>\n*not md*\n</div>\nafter",
+   "events": [
+    "+HtmlBlock 0..27",
+    "html \"<div>\\n\" 0..6",
+    "html \"*not md*\\n\" 6..15",
+    "html \"</div>\\n\" 15..22",
+    "html \"after\" 22..27",
+    "-HtmlBlock 0..27"
+   ]
+  },
+  {
+   "source": "<details>\n\ninner\n\n</details>",
+   "events": [
+    "+HtmlBlock 0..10",
+    "html \"<details>\\n\" 0..10",
+    "-HtmlBlock 0..10",
+    "+Paragraph 11..17",
+    "text \"inner\" 11..16",
+    "-Paragraph 11..17",
+    "+HtmlBlock 18..28",
+    "html \"</details>\" 18..28",
+    "-HtmlBlock 18..28"
+   ]
+  },
+  {
+   "source": "    code\n    more\n\ntext",
+   "events": [
+    "+CodeBlock(Indented) 4..18",
+    "text \"code\\n\" 4..9",
+    "text \"more\\n\" 13..18",
+    "-CodeBlock 4..18",
+    "+Paragraph 19..23",
+    "text \"text\" 19..23",
+    "-Paragraph 19..23"
+   ]
+  },
+  {
+   "source": "~~~\ntilde\n~~~",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"\"))) 0..13",
+    "text \"tilde\\n\" 4..10",
+    "-CodeBlock 0..13"
+   ]
+  },
+  {
+   "source": "```\nunclosed fence\nstill code",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"\"))) 0..29",
+    "text \"unclosed fence\\nstill code\" 4..29",
+    "-CodeBlock 0..29"
+   ]
+  },
+  {
+   "source": "```bash\necho hi\n```\n\n```\n$ ls\n```",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"bash\"))) 0..19",
+    "text \"echo hi\\n\" 8..16",
+    "-CodeBlock 0..19",
+    "+CodeBlock(Fenced(Borrowed(\"\"))) 21..33",
+    "text \"$ ls\\n\" 25..30",
+    "-CodeBlock 21..33"
+   ]
+  },
+  {
+   "source": "Footnote[^a] here.\n\n[^a]: The note.",
+   "events": [
+    "+Paragraph 0..19",
+    "text \"Footnote\" 0..8",
+    "fnref \"a\" 8..12",
+    "text \" here.\" 12..18",
+    "-Paragraph 0..19",
+    "+FootnoteDefinition(a) 20..35",
+    "+Paragraph 26..35",
+    "text \"The note.\" 26..35",
+    "-Paragraph 26..35",
+    "-FootnoteDefinition 20..35"
+   ]
+  },
+  {
+   "source": "[^a]: def first\n\nthen ref [^a]",
+   "events": [
+    "+FootnoteDefinition(a) 0..17",
+    "+Paragraph 6..16",
+    "text \"def first\" 6..15",
+    "-Paragraph 6..16",
+    "-FootnoteDefinition 0..17",
+    "+Paragraph 17..30",
+    "text \"then ref \" 17..26",
+    "fnref \"a\" 26..30",
+    "-Paragraph 17..30"
+   ]
+  },
+  {
+   "source": "[^1]: only def",
+   "events": [
+    "+FootnoteDefinition(1) 0..14",
+    "+Paragraph 6..14",
+    "text \"only def\" 6..14",
+    "-Paragraph 6..14",
+    "-FootnoteDefinition 0..14"
+   ]
+  },
+  {
+   "source": "x [^nodef] y",
+   "events": [
+    "+Paragraph 0..12",
+    "text \"x \" 0..2",
+    "text \"[\" 2..3",
+    "text \"^nodef\" 3..9",
+    "text \"]\" 9..10",
+    "text \" y\" 10..12",
+    "-Paragraph 0..12"
+   ]
+  },
+  {
+   "source": "[^b]: multi\n    second para\n\n    third\n\nafter",
+   "events": [
+    "+FootnoteDefinition(b) 0..40",
+    "+Paragraph 6..28",
+    "text \"multi\" 6..11",
+    "softbreak 11..12",
+    "text \"second para\" 16..27",
+    "-Paragraph 6..28",
+    "+Paragraph 33..39",
+    "text \"third\" 33..38",
+    "-Paragraph 33..39",
+    "-FootnoteDefinition 0..40",
+    "+Paragraph 40..45",
+    "text \"after\" 40..45",
+    "-Paragraph 40..45"
+   ]
+  },
+  {
+   "source": "&copy; &#169; &#xA9; &bogus;",
+   "events": [
+    "+Paragraph 0..28",
+    "text \"©\" 0..6",
+    "text \" \" 6..7",
+    "text \"©\" 7..13",
+    "text \" \" 13..14",
+    "text \"©\" 14..20",
+    "text \" &bogus;\" 20..28",
+    "-Paragraph 0..28"
+   ]
+  },
+  {
+   "source": "\\*not\\* \\_em\\_ \\`code\\`",
+   "events": [
+    "+Paragraph 0..23",
+    "text \"*not\" 1..5",
+    "text \"* \" 6..8",
+    "text \"_em\" 9..12",
+    "text \"_ \" 13..15",
+    "text \"`\" 16..17",
+    "text \"code\" 17..21",
+    "text \"`\" 22..23",
+    "-Paragraph 0..23"
+   ]
+  },
+  {
+   "source": "tab\there",
+   "events": [
+    "+Paragraph 0..8",
+    "text \"tab\\there\" 0..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "trailing spaces   ",
+   "events": [
+    "+Paragraph 0..18",
+    "text \"trailing spaces\" 0..15",
+    "-Paragraph 0..18"
+   ]
+  },
+  {
+   "source": "\n\nleading blanks",
+   "events": [
+    "+Paragraph 2..16",
+    "text \"leading blanks\" 2..16",
+    "-Paragraph 2..16"
+   ]
+  },
+  {
+   "source": "",
+   "events": []
+  },
+  {
+   "source": "> quote with `code` and **bold**\n> and [link](https://x.y)",
+   "events": [
+    "+BlockQuote 0..58",
+    "+Paragraph 2..58",
+    "text \"quote with \" 2..13",
+    "code \"code\" 13..19",
+    "text \" and \" 19..24",
+    "+Strong 24..32",
+    "text \"bold\" 26..30",
+    "-Strong 24..32",
+    "softbreak 32..33",
+    "text \"and \" 35..39",
+    "+Link(https://x.y) 39..58",
+    "text \"link\" 40..44",
+    "-Link 39..58",
+    "-Paragraph 2..58",
+    "-BlockQuote 0..58"
+   ]
+  },
+  {
+   "source": "- item\n\n  continued paragraph\n\n  ```\n  fenced in item\n  ```",
+   "events": [
+    "+List(None) 0..59",
+    "+Item 0..59",
+    "+Paragraph 2..7",
+    "text \"item\" 2..6",
+    "-Paragraph 2..7",
+    "+Paragraph 10..30",
+    "text \"continued paragraph\" 10..29",
+    "-Paragraph 10..30",
+    "+CodeBlock(Fenced(Borrowed(\"\"))) 33..59",
+    "text \"fenced in item\\n\" 39..54",
+    "-CodeBlock 33..59",
+    "-Item 0..59",
+    "-List 0..59"
+   ]
+  },
+  {
+   "source": "Please review tmt/colab/TUI-12 and #TUI-13.",
+   "events": [
+    "+Paragraph 0..43",
+    "text \"Please review tmt/colab/TUI-12 and #TUI-13.\" 0..43",
+    "-Paragraph 0..43"
+   ]
+  },
+  {
+   "source": "see /tmp/a b.png and ./rel",
+   "events": [
+    "+Paragraph 0..26",
+    "text \"see /tmp/a b.png and ./rel\" 0..26",
+    "-Paragraph 0..26"
+   ]
+  },
+  {
+   "source": "run `tmt ops sq ls`",
+   "events": [
+    "+Paragraph 0..19",
+    "text \"run \" 0..4",
+    "code \"tmt ops sq ls\" 4..19",
+    "-Paragraph 0..19"
+   ]
+  },
+  {
+   "source": "Hello tmt/worker and @night",
+   "events": [
+    "+Paragraph 0..27",
+    "text \"Hello tmt/worker and @night\" 0..27",
+    "-Paragraph 0..27"
+   ]
+  },
+  {
+   "source": "1) paren\n2) list",
+   "events": [
+    "+List(Some(1)) 0..16",
+    "+Item 0..9",
+    "text \"paren\" 3..8",
+    "-Item 0..9",
+    "+Item 9..16",
+    "text \"list\" 12..16",
+    "-Item 9..16",
+    "-List 0..16"
+   ]
+  },
+  {
+   "source": "- a\n\n\n- b",
+   "events": [
+    "+List(None) 0..9",
+    "+Item 0..6",
+    "+Paragraph 2..4",
+    "text \"a\" 2..3",
+    "-Paragraph 2..4",
+    "-Item 0..6",
+    "+Item 6..9",
+    "+Paragraph 8..9",
+    "text \"b\" 8..9",
+    "-Paragraph 8..9",
+    "-Item 6..9",
+    "-List 0..9"
+   ]
+  },
+  {
+   "source": "10. ten\n11. eleven",
+   "events": [
+    "+List(Some(10)) 0..18",
+    "+Item 0..8",
+    "text \"ten\" 4..7",
+    "-Item 0..8",
+    "+Item 8..18",
+    "text \"eleven\" 12..18",
+    "-Item 8..18",
+    "-List 0..18"
+   ]
+  },
+  {
+   "source": "> # heading in quote",
+   "events": [
+    "+BlockQuote 0..20",
+    "+Heading1 2..20",
+    "text \"heading in quote\" 4..20",
+    "-Heading 2..20",
+    "-BlockQuote 0..20"
+   ]
+  },
+  {
+   "source": "- # heading in item",
+   "events": [
+    "+List(None) 0..19",
+    "+Item 0..19",
+    "+Heading1 2..19",
+    "text \"heading in item\" 4..19",
+    "-Heading 2..19",
+    "-Item 0..19",
+    "-List 0..19"
+   ]
+  },
+  {
+   "source": "| a | `b|c` |\n|---|---|\n| x | y |",
+   "events": [
+    "+Paragraph 0..33",
+    "text \"| a | \" 0..6",
+    "code \"b|c\" 6..11",
+    "text \" |\" 11..13",
+    "softbreak 13..14",
+    "text \"|---|---|\" 14..23",
+    "softbreak 23..24",
+    "text \"| x | y |\" 24..33",
+    "-Paragraph 0..33"
+   ]
+  },
+  {
+   "source": "| a \\| b |\n|---|\n| c |",
+   "events": [
+    "+Table(1) 0..22",
+    "+TableHead 0..11",
+    "+TableCell 1..9",
+    "text \"a \" 2..4",
+    "text \"| b\" 5..8",
+    "-TableCell 1..9",
+    "-TableHead 0..11",
+    "+TableRow 17..22",
+    "+TableCell 18..21",
+    "text \"c\" 19..20",
+    "-TableCell 18..21",
+    "-TableRow 17..22",
+    "-Table 0..22"
+   ]
+  },
+  {
+   "source": "Mixed **bold\nacross** lines",
+   "events": [
+    "+Paragraph 0..27",
+    "text \"Mixed \" 0..6",
+    "+Strong 6..21",
+    "text \"bold\" 8..12",
+    "softbreak 12..13",
+    "text \"across\" 13..19",
+    "-Strong 6..21",
+    "text \" lines\" 21..27",
+    "-Paragraph 0..27"
+   ]
+  },
+  {
+   "source": "word*not emphasis*word",
+   "events": [
+    "+Paragraph 0..22",
+    "text \"word\" 0..4",
+    "+Emphasis 4..18",
+    "text \"not emphasis\" 5..17",
+    "-Emphasis 4..18",
+    "text \"word\" 18..22",
+    "-Paragraph 0..22"
+   ]
+  },
+  {
+   "source": "snake_case_word",
+   "events": [
+    "+Paragraph 0..15",
+    "text \"snake_case_word\" 0..15",
+    "-Paragraph 0..15"
+   ]
+  },
+  {
+   "source": "[^x]: a\n[^y]: b\n\n[^x] [^y]",
+   "events": [
+    "+FootnoteDefinition(x) 0..8",
+    "+Paragraph 6..8",
+    "text \"a\" 6..7",
+    "-Paragraph 6..8",
+    "-FootnoteDefinition 0..8",
+    "+FootnoteDefinition(y) 8..17",
+    "+Paragraph 14..16",
+    "text \"b\" 14..15",
+    "-Paragraph 14..16",
+    "-FootnoteDefinition 8..17",
+    "+Paragraph 17..26",
+    "fnref \"x\" 17..21",
+    "text \" \" 21..22",
+    "fnref \"y\" 22..26",
+    "-Paragraph 17..26"
+   ]
+  },
+  {
+   "source": "Text\n[^z]: interrupt\n\nmore [^z]",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"Text\" 0..4",
+    "-Paragraph 0..5",
+    "+FootnoteDefinition(z) 5..22",
+    "+Paragraph 11..21",
+    "text \"interrupt\" 11..20",
+    "-Paragraph 11..21",
+    "-FootnoteDefinition 5..22",
+    "+Paragraph 22..31",
+    "text \"more \" 22..27",
+    "fnref \"z\" 27..31",
+    "-Paragraph 22..31"
+   ]
+  }
+ ]
+}
