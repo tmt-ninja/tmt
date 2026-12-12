@@ -1029,6 +1029,18 @@ export const text = {
   anchorMissing: 'That passage is not on this page.',
   annotationUnsent: (quote: string) => `Your comment on “${quote}” was not sent.`,
   annotationUnsentOpen: 'Open',
+  related: {
+    heading: 'Related',
+    count: (n: number) => (n === 1 ? '1 page' : `${n} pages`),
+    all: (n: number) => `All ${n} related pages`,
+    kind: {
+      parent: 'Parent',
+      child: 'Sub-page',
+      chat: 'Chat',
+      comment: 'Comment',
+      link: 'Page link',
+    },
+  },
   pageHierarchy: {
     parentLabel: 'Parent ·',
     back: (title: string) => `Back to ${title}`,
@@ -1100,7 +1112,7 @@ export const text = {
       'Page created, but the parent link could not be confirmed. Open the page to check its parent.',
     moveFailed: 'Team details saved. Check the parent on the page before trying again.',
     htmlNote:
-      'This is an HTML page. Needs you and My team appear only on block pages. The team still appears in the tree.',
+      'This is an HTML page. Needs you appears only on block pages. The team still appears in the tree.',
   },
   workBand: {
     ignoreMatch: 'Ignore',
@@ -1438,7 +1450,7 @@ export const text = {
       `${team}'s Work page could not be opened for you, so this Chat stays on this page.`,
     saidOn: 'Said on',
   },
-  /** The multi-level team tree on Work home and a Work page's My team (#7314). */
+  /** The multi-level team tree on Work home (#7314). */
   teamWork: {
     view: 'Team',
     /** The capsule menu's team tree (#7522). */
@@ -1463,11 +1475,6 @@ export const text = {
     open: (name: string) => `Open ${name}'s Work page`,
     openTodos: (name: string) => `Open ${name}'s to-dos`,
     progress: (done: number, total: number) => `${done} of ${total} done`,
-    myTeam: 'My team',
-    directMembers: (count: number) => `${count} direct ${count === 1 ? 'member' : 'members'}`,
-    nobody: 'Nobody has a to-do here yet.',
-    up: 'Up:',
-    workPageOf: (team: string) => `${team}'s Work page`,
     otherPages: 'Other pages',
     noTeams: 'No team Work pages yet.',
   },

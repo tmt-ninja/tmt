@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test';
 import keyVectors from '../../../contracts/vectors/resource-keys-v1.json';
+import { documentLinks, relatedPages } from '../src/related-pages.js';
 import { projectPageResources } from '../src/page-resources.js';
 import type { CommentView, ThreadView } from '../src/thread-records.js';
 
@@ -118,4 +119,80 @@ it.each(keyVectors.cases)(
 it.each(keyVectors.refused)('refuses the shared resource URL spelling %s', async (authored) => {
   const chat = thread('Ada', true, `[Resource label](${authored})`, 100);
   expect(await projectPageResources({ threads: [chat] }, context)).toEqual([]);
+});
+
+it('#7570 ranks each page by its newest source and resolves only unambiguous live targets', async () => {
+  const child = '30000000-0000-4000-8000-000000000003';
+  const linked = '40000000-0000-4000-8000-000000000004';
+  const archived = '50000000-0000-4000-8000-000000000005';
+  const summary = (id: string, lastUpdateAtMs?: number) => ({
+    id,
+    title: id,
+    sharing: 'private' as const,
+    lastUpdateAtMs,
+  });
+  const pages = [
+    summary(page),
+    summary(otherPage, 100),
+    summary(child, 200),
+    summary(linked),
+    { ...summary(archived, 500), archived: true },
+  ];
+  const resources = await projectPageResources(
+    {
+      threads: [
+        thread('Ada', true, context.hrefForPage(child), 200),
+        thread('Lin', false, context.hrefForPage(otherPage), 300),
+        thread('Sam', true, context.hrefForPage(linked), 250),
+      ],
+    },
+    context,
+  );
+  const links = new Set([page, otherPage, '40000000', archived, '60000000']);
+  const rows = (active: typeof resources) =>
+    relatedPages(pages, page, otherPage, [{ id: child }], links, active, context).map(
+      ({ id, kind }) => [id, kind],
+    );
+  expect(rows(resources)).toEqual([
+    [otherPage, 'comment'],
+    [linked, 'chat'],
+    [child, 'child'],
+  ]);
+  expect(rows([])).toEqual([
+    [child, 'child'],
+    [otherPage, 'parent'],
+    [linked, 'link'],
+  ]);
+  expect(relatedPages(pages, page, undefined, [], new Set(['10000000']), [], context)).toEqual([]);
+});
+
+it('#7570 reads live block marks, autolinks and cells without code, deleted or external links', () => {
+  const base = {
+    id: 'a',
+    parent: '',
+    pos: 'a',
+    props: {},
+    deleted: false,
+    type: 'paragraph' as const,
+  };
+  const links = documentLinks(
+    [
+      {
+        ...base,
+        text: 'page',
+        marks: [{ from: 0, to: 4, mark: 'link', value: context.hrefForPage(otherPage) }],
+      },
+      {
+        ...base,
+        text:
+          origin + '/p/30000000 https://elsewhere.example/p/40000000 ' + origin + '/read/secret',
+      },
+      { ...base, type: 'row', cells: { a: origin + '/p/50000000' } },
+      { ...base, text: origin + '/p/60000000', deleted: true },
+      { ...base, type: 'code', text: origin + '/p/70000000' },
+    ],
+    '',
+    context,
+  );
+  expect([...links]).toEqual([otherPage, '30000000', '50000000']);
 });

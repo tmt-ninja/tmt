@@ -433,3 +433,21 @@ for (const scenario of ['one', 'latest', 'expired', 'released'] as const) {
     }
   });
 }
+
+test('#7570 HTML links point to one admitted page and omit self, outside and reader targets', async ({
+  page,
+}) => {
+  await mount(
+    page,
+    `<a href="/p/30000000">First mention</a>
+    <a href="/p/${second}#details">Again</a>
+    <a href="/p/${first}">This page</a>
+    <a href="https://outside.example/p/30000000">Outside</a>
+    <a href="/read/reader#page=${second}">Reader</a>`,
+  );
+  const related = page.locator('#page-link-fixture .related-pages');
+  await expect(related.getByRole('link')).toHaveAccessibleName('Second page Page link');
+  await related.getByRole('link').click();
+  await expect(frame(page).locator('p')).toHaveText('Second page');
+  await expect(related).toHaveCount(0);
+});

@@ -7,7 +7,7 @@ import {
   BrowserMenu,
 } from '@tmt/browser-ui/react';
 import { FileText, GitPullRequest, Link2, PanelTop, Pin } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useAttachmentOpener } from './attachment-opener.js';
 import type { AttachmentBinding } from './attachment-service.js';
 import {
@@ -102,10 +102,14 @@ export function usePageResources(
     projected.asks === asks
       ? projected
       : undefined;
+  const active = useMemo(
+    () => result?.resources?.filter((row) => !view.resources?.entries[row.key]?.removed),
+    [result, view.resources],
+  );
   if (!result) return;
   return {
     resources: result.resources,
-    active: result.resources?.filter((row) => !view.resources?.entries[row.key]?.removed),
+    active,
     failed: result.failed,
   };
 }

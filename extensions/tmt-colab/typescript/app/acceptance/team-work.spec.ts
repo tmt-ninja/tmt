@@ -33,7 +33,7 @@ function teamPages(world: AcceptanceWorld) {
 /** The same page address with another page's ID. */
 const pageAt = (page: Page, from: string, to: string) => page.url().replaceAll(from, to);
 
-test("a team's Work page lists My team, and a sub-lead's page leads back up (#7314 Ⓐ Ⓒ)", async () => {
+test('Related links a team Work page and its sub-lead in both directions (#7314 Ⓐ Ⓒ)', async () => {
   await withWorld(async (world) => {
     const captures = process.env.COLAB_7314_CAPTURE_DIR ?? path.join(world.root, 'captures');
     fs.mkdirSync(captures, { recursive: true });
@@ -53,11 +53,10 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'team-owner');
     const page = await openPage(door, browser, lead);
-    const mine = page.locator('[data-my-team]');
-    await expect(mine).toBeVisible();
-    await expect(mine.getByRole('heading')).toContainText('My team');
-    await expect(mine.locator('.team-work-name > a')).toHaveText(['gui-4']);
-    await expect(mine.locator('.team-work-up')).toHaveCount(0);
+    const related = page.locator('.related-pages');
+    await expect(page.locator('[data-my-team]')).toHaveCount(0);
+    await expect(related.getByRole('heading')).toContainText('Related');
+    await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
     const pending = page.getByRole('button', { name: 'Needs you: 1', exact: true });
     await expect(pending).toBeVisible();
     await pending.click();
@@ -73,21 +72,10 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
         await page.emulateMedia({ colorScheme: theme });
         await page.evaluate((value) => localStorage.setItem('tmt-ui-theme', value), theme);
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-        await mine.scrollIntoViewIfNeeded();
-        const memberStart = await mine.locator('.team-work-row').evaluate((row, width) => {
-          const leading = row.querySelector(width === 390 ? '.team-work-name' : '.team-work-mark')!;
-          const rect = row.getBoundingClientRect();
-          const style = getComputedStyle(row);
-          return {
-            actual: leading.getBoundingClientRect().left,
-            expected: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
-          };
-        }, width);
-        expect(memberStart.actual, 'flat My team starts at the row padding').toBe(
-          memberStart.expected,
-        );
-        // My team keeps the blocks' column: the same start and end as the page's to-do.
-        const team = (await mine.boundingBox())!;
+        await related.scrollIntoViewIfNeeded();
+        const chip = (await related.getByRole('link').boundingBox())!;
+        expect(chip.x).toBe((await related.boundingBox())!.x);
+        const team = (await related.boundingBox())!;
         // A block's content box: its edges less its padding, as the page layout spec reads it.
         const block = await page
           .locator('[data-block-id]')
@@ -98,22 +86,21 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
             const x = rect.left + parseFloat(style.paddingLeft);
             return { x, width: rect.right - parseFloat(style.paddingRight) - x };
           });
-        expect(Math.abs(team.x - block.x), `${width}px My team start`).toBeLessThanOrEqual(1);
+        expect(Math.abs(team.x - block.x), `${width}px Related start`).toBeLessThanOrEqual(1);
         expect(
           Math.abs(team.x + team.width - (block.x + block.width)),
-          `${width}px My team end`,
+          `${width}px Related end`,
         ).toBeLessThanOrEqual(1);
         await page.screenshot({
-          path: path.join(captures, `7314-a-my-team-${width}-${theme}.png`),
+          path: path.join(captures, `7570-related-${width}-${theme}.png`),
         });
       }
     await page.setViewportSize({ width: 1440, height: 900 });
-    // Its sub-lead's row opens the sub-lead's Work page, which leads back up.
-    await mine.getByRole('link', { name: /gui-4/ }).click();
+    await related.getByRole('link').click();
     await expect(page).toHaveURL(new RegExp(subId));
-    const up = page.locator('[data-my-team] .team-work-up');
-    await expect(up).toContainText("tmt-gui's Work page");
-    await expect(page.locator('[data-my-team]')).toContainText('Nobody has a to-do here yet.');
+    const up = related.getByRole('link', { name: 'GUI squad Parent' });
+    await expect(up).toBeVisible();
+    await expect(related.getByRole('link', { name: 'Composer notes Sub-page' })).toBeVisible();
     for (const width of [1440, 390])
       for (const theme of ['light', 'dark'] as const) {
         await page.setViewportSize({ width, height: 900 });
@@ -121,9 +108,9 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
         await page.screenshot({ path: path.join(captures, `7314-c-up-${width}-${theme}.png`) });
       }
-    await up.getByRole('link').click();
+    await up.click();
     await expect(page).toHaveURL(pageAt(page, subId, lead.pageId));
-    await expect(page.locator('[data-my-team] .team-work-name > a')).toHaveText(['gui-4']);
+    await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
     // The team tree follows the shared Work header: 24 px below the pill on desktop
     // and flush with the bottom of the bar on a phone.
     await page.goto(new URL('/colab/?view=team', page.url()).href);
@@ -149,6 +136,11 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
         }
         await page.screenshot({ path: path.join(captures, `7314-b-tree-${width}-${theme}.png`) });
       }
+    await tree.getByRole('button', { name: "Show tmt-gui's team" }).click();
+    await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui', 'gui-4']);
+    await expect(tree.locator('.team-work-row').last().getByRole('button')).toHaveCount(0);
+    await tree.getByRole('link', { name: "Open gui-4's Work page" }).click();
+    await expect(page).toHaveURL(new RegExp(subId));
   });
 });
 
@@ -161,7 +153,7 @@ test("a page under a team's Work page talks in that page's Chat, says where, and
     const agent = await world.startAgent('team-agent', { gated: true });
     const browser = await pairBrowser(world, 'team-owner', { talk: true });
     const first = await openPage(door, browser, lead);
-    await expect(first.locator('[data-my-team]')).toBeVisible();
+    await expect(first.locator('.related-pages')).toBeVisible();
     const noteUrl = pageAt(first, lead.pageId, noteId);
     const workUrl = pageAt(first, lead.pageId, subId);
     await first.close();
@@ -210,15 +202,18 @@ test("a page under a team's Work page talks in that page's Chat, says where, and
   });
 });
 
-// #7543 (Ben): on a team Work page, My team sat flush on a first topic. The space below My team is
-// the page's own rhythm: one block gap above a plain first block, and above a first topic the
+// #7543 (Ben): on a team Work page, Related sat flush on a first topic. The space below Related is
+// the page's own rhythm: one block gap above ${kind}, and above a first topic the
 // space two topics keep between their surfaces.
-test('My team keeps the page rhythm above a plain first block and a first topic (#7543)', async () => {
+test('Related keeps the page rhythm above a plain first block and a first topic (#7543)', async () => {
   await withWorld(async (world) => {
     const captures = process.env.COLAB_7543_CAPTURE_DIR ?? path.join(world.root, 'captures');
     fs.mkdirSync(captures, { recursive: true });
     const { lead } = teamPages(world);
     const colab = (args: string[]) => colabJson(world, args);
+    const heading = colab(['page', 'create', '--title', 'Heading first', '--no-open']);
+    colab(['subpage', 'create', heading.pageId, '--title', 'Details']);
+    colab(['block', 'insert', heading.pageId, '--type', 'heading', '--text', 'First heading']);
     const core = colab(['page', 'create', '--title', 'Core squad', '--no-open']);
     colab(['page', 'set', core.pageId, '--team', 'tmt-core']);
     const review = colab(['subpage', 'create', core.pageId, '--title', 'Core review']);
@@ -249,11 +244,12 @@ test('My team keeps the page rhythm above a plain first block and a first topic 
     const browser = await pairBrowser(world, 'team-rhythm');
     for (const [kind, target] of [
       ['plain', lead],
+      ['heading', heading],
       ['topic', core],
     ] as const) {
       const page = await openPage(door, browser, target);
-      const mine = page.locator('[data-my-team]');
-      await expect(mine.locator('.team-work-row')).toHaveCount(1);
+      const related = page.locator('.related-pages');
+      await expect(related.getByRole('link')).toHaveCount(1);
       for (const width of [1440, 901, 390])
         for (const theme of ['light', 'dark'] as const) {
           await page.setViewportSize({ width, height: 900 });
@@ -262,8 +258,9 @@ test('My team keeps the page rhythm above a plain first block and a first topic 
           await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
           if (kind === 'topic')
             await expect(page.locator('.structured-topic-surface')).toHaveCount(2);
+          await expect(page.locator('[data-block-id]').first()).toBeVisible();
           const gaps = await page.evaluate(() => {
-            const team = document.querySelector('[data-my-team]')!.getBoundingClientRect();
+            const team = document.querySelector('.related-pages')!.getBoundingClientRect();
             const body = document.querySelector<HTMLElement>('.tmt-block-doc-body')!;
             const first = body.querySelector('[data-block-id]')!.getBoundingClientRect();
             const surfaces = [...body.querySelectorAll('.structured-topic-surface')].map((node) =>
@@ -276,13 +273,13 @@ test('My team keeps the page rhythm above a plain first block and a first topic 
               blockGap: parseFloat(getComputedStyle(body).getPropertyValue('--tmt-block-gap')),
             };
           });
-          if (kind === 'plain')
-            expect(gaps.block, `${width} ${theme}: one block gap above a plain first block`).toBe(
+          if (kind !== 'topic')
+            expect(gaps.block, `${width} ${theme}: one block gap above ${kind}`).toBe(
               gaps.blockGap,
             );
           else {
             expect(gaps.topics, `${width} ${theme}: topics stand apart`).toBeGreaterThan(0);
-            expect(gaps.surface, `${width} ${theme}: My team stands apart as topics do`).toBe(
+            expect(gaps.surface, `${width} ${theme}: Related stands apart as topics do`).toBe(
               gaps.topics,
             );
           }
