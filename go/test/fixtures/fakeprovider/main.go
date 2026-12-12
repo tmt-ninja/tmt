@@ -342,12 +342,19 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
-		case "queued-preinvocation":
+		case "queued-preinvocation", "queued-later", "queued-unmatched":
 			queued, err := os.ReadFile(filepath.Join(dir, "queued-input"))
 			if err != nil {
 				return err
 			}
 			pasted = string(queued)
+			if kind == "queued-unmatched" {
+				pasted += " different"
+			}
+			if kind != "queued-preinvocation" {
+				body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":2,"lastUserInput":%q}`, session, pasted)
+				break
+			}
 			fallthrough
 		case "digest-idle-prompt", "captured-request-prompt":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":%q}`, session, pasted)
@@ -539,7 +546,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(file, `{"step":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`)
+			_, err = fmt.Fprintln(file, `{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`)
 			if closeErr := file.Close(); closeErr != nil {
 				return closeErr
 			}

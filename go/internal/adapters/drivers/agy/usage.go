@@ -81,38 +81,53 @@ func StopUsageConsented(root home.Root) bool {
 // for an already-admitted ordinary Stop. The decoded payload wins before
 // filesystem access. The caller owns the binding and capture fences.
 func ResolveStopFinal(ctx context.Context, root home.Root, stop StopCapture) (*core.HookFinalText, error) {
+	result, err := ReadStopTranscript(ctx, root, stop, nil)
+	return result.Final, err
+}
+
+// StopTranscript retains the user step number, never the user's text.
+type StopTranscript struct {
+	Final     *core.HookFinalText
+	InputStep *uint64
+}
+
+// ReadStopTranscript reads one bounded tail. A delayed read must find the
+// original USER_INPUT and cannot use a response from a later queued turn.
+func ReadStopTranscript(ctx context.Context, root home.Root, stop StopCapture, inputStep *uint64) (StopTranscript, error) {
 	if stop.Interrupted {
-		return nil, nil
+		return StopTranscript{}, nil
 	}
 	if stop.Final != nil {
-		return stop.Final, nil
+		return StopTranscript{Final: stop.Final}, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return StopTranscript{}, err
 	}
 	if stop.Session == "" || !filepath.IsAbs(root.Dir) {
-		return nil, nil
+		return StopTranscript{}, nil
 	}
 	brain, consented := agyUsageRoot(root)
 	if !consented {
-		return nil, nil
+		return StopTranscript{}, nil
 	}
 	locator := agySessionLocator(stop.Session)
 	if stop.Transcript != nil {
 		supplied := usage.RelativeLocator(brain, stop.Transcript)
 		if supplied == nil {
-			return nil, nil
+			return StopTranscript{}, nil
 		}
 		locator = *supplied
 	}
 	source, err := usage.ReadScopedSource(ctx, brain, locator)
 	if err != nil || source == nil {
-		return nil, err
+		return StopTranscript{}, err
 	}
-	return latestStopFinal(source.Tail), nil
+	return stopTranscript(source.Tail, inputStep), nil
 }
 
-func latestStopFinal(tail []byte) *core.HookFinalText {
+func stopTranscript(tail []byte, inputStep *uint64) StopTranscript {
+	var result StopTranscript
+	var modelSeen bool
 	for len(tail) > 0 {
 		end := bytes.LastIndexByte(tail, '\n')
 		line := tail[end+1:]
@@ -120,19 +135,43 @@ func latestStopFinal(tail []byte) *core.HookFinalText {
 		if !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true)) {
 			continue
 		}
-		fields, _ := agyUsageFields(line)
-		if fields == nil {
+		var step struct {
+			Type    string
+			Source  string
+			Status  string
+			Index   *uint64 `json:"step_index"`
+			Content json.RawMessage
+		}
+		if json.Unmarshal(line, &step) != nil {
 			continue
 		}
-		// A parsed model step ends the search even with only tool calls.
-		// It must not resurrect the response of an earlier turn.
-		var content string
-		if json.Unmarshal(fields["content"], &content) != nil {
-			return nil
+		if step.Type == "USER_INPUT" {
+			if inputStep == nil || step.Index != nil && *step.Index == *inputStep {
+				result.InputStep = step.Index
+				return result
+			}
+			// Walking backwards across another input discards its whole turn.
+			result = StopTranscript{}
+			modelSeen = false
+			continue
 		}
-		return stopFinalText(content)
+		if modelSeen || step.Type != "PLANNER_RESPONSE" || step.Source != "MODEL" {
+			continue
+		}
+		// A tool-only or unfinished step masks any earlier model text.
+		modelSeen = true
+		var content string
+		if (step.Status == "" || step.Status == "DONE") && json.Unmarshal(step.Content, &content) == nil {
+			result.Final = stopFinalText(content)
+		}
+		if inputStep == nil && result.Final != nil {
+			return result
+		}
 	}
-	return nil
+	if inputStep != nil {
+		return StopTranscript{}
+	}
+	return result
 }
 
 // processHome is the home native's ProviderEnvironment captures

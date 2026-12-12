@@ -2881,7 +2881,7 @@ func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
 	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, route := range []string{"stop-before-flush", "stop-empty", "queued-preinvocation", "queued-unmatched"} {
+	for _, route := range []string{"stop-before-flush", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched"} {
 		t.Run(route, func(t *testing.T) {
 			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
 		})
@@ -4620,7 +4620,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	}
 	var request core.RequestID
 	switch route {
-	case "talk", "stop-before-flush", "stop-empty", "queued-preinvocation", "queued-unmatched":
+	case "talk", "stop-before-flush", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched":
 		run("", "talk", "Member", message, "--detach", "--json")
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
@@ -4667,7 +4667,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if err := os.MkdirAll(logs, 0700); err != nil {
 			t.Fatal(err)
 		}
-		prior := `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"Old final."}` + "\n" + `{"step":40,"type":"USER_INPUT","source":"USER","content":"Captured request route"}` + "\n"
+		prior := `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"Old final."}` + "\n" + `{"step_index":40,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Captured request route"}` + "\n"
 		if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -4710,7 +4710,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		}
 		return state
 	}
-	if route == "queued-preinvocation" || route == "queued-unmatched" {
+	if strings.HasPrefix(route, "queued-") {
 		// req_2645a17c arrives while the initial prompt is already running.
 		run("", "talk", "Member", "Queued request route", "--detach", "--json")
 		queued := read("queued-input")
@@ -4734,12 +4734,11 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if first, err := service.Result(ctx, request); err != nil || first.Final == nil || first.Final.Body != "Captured Digest answer." {
 			t.Fatalf("first reply: %+v %v", first, err)
 		}
+		callback(route)
 		if route == "queued-unmatched" {
-			callback("managed-first")
 			check("pending")
 			return "unmatched"
 		}
-		callback("queued-preinvocation")
 		check("bound")
 		if got := callback("queued-final"); got != "{}" {
 			t.Fatalf("second Stop: %q", got)
@@ -4963,6 +4962,19 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(logs) == 0, err
 	})
+	if scenario == "digest running transcript tool-only" {
+		// The frozen native implementation already committed an empty
+		// receipt at BeforeDigest. Go leaves this to ordinary Stop.
+		if executable != os.Getenv("TMT_GO_PARITY_NATIVE") {
+			if got := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'"); got != "0" {
+				t.Fatalf("BeforeDigest committed empty: %s", got)
+			}
+		}
+		if got := callback("stop-empty"); got != "{}" {
+			t.Fatalf("ordinary Stop: %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+	}
 	finals, receipts := wantRunningFinal, "1"
 	if awaiting {
 		finals, receipts = "[]", "0"
