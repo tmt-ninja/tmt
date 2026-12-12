@@ -133,6 +133,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
 	a.unread.painted = nil
+	a.providerAnswer.actionHit = nil
 	a.kept.invalidateHits()
 	a.kept.keepHits = nil
 	a.unreadHits, a.unreadCounted = nil, a.unreadPending()
@@ -164,6 +165,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
 	// Help is the lowest overlay: dialogs opened from it paint above.
+	a.renderProviderAnswer(buffer, body)
 	a.renderTerminalKeys(buffer, body)
 	a.renderStandalone(buffer, body)
 	a.renderHelp(buffer, body)
