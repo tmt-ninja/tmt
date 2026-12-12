@@ -24,6 +24,8 @@ type boardInput struct {
 	squad    string
 	target   *OpsTarget
 	draftKey *draftKey
+	// keepReply asks Core to keep the reply to this message.
+	keepReply bool
 }
 
 type inputCompose int
