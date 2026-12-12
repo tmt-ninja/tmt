@@ -216,6 +216,21 @@ func (c *Core) ResumeShow(identity string) (any, *SquadError) {
 	return coreDocument(f)
 }
 
+// JSONFinished runs `tmt <args> --json` bounded by within and returns its
+// document with whether it exited zero: a partial result still prints one.
+// An error document is returned as the document.
+func (c *Core) JSONFinished(args []string, within time.Duration) (any, bool, *SquadError) {
+	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
+	if err != nil {
+		return nil, false, err
+	}
+	document, decodeErr := Decode(f.stdout)
+	if decodeErr != nil {
+		return nil, false, unavailable("tmt returned no JSON document.")
+	}
+	return document, f.success, nil
+}
+
 // JSONWithin is JSON bounded by within.
 func (c *Core) JSONWithin(args []string, within time.Duration) (any, *SquadError) {
 	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
