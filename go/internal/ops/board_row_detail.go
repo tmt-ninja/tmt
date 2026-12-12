@@ -542,7 +542,7 @@ func (a *boardApp) applySent(key sentKey, sends []*Object, err *SquadError) {
 		sends = nil
 	}
 	if a.kept.pendingKeepRequests == nil {
-		a.kept = keptState{pendingKeepRequests: map[string]bool{}, notifiedUnkept: map[string]bool{}}
+		a.kept.pendingKeepRequests, a.kept.notifiedUnkept = map[string]bool{}, map[string]bool{}
 	}
 	for _, item := range sends {
 		request, ok := Str(item.Get("requestId"))
@@ -595,10 +595,4 @@ func (a *boardApp) applyMessage(key messageKey, body string, err *SquadError) {
 		held = heldBody{key: key, text: "(" + what + " unavailable: " + sanitize(err.Error()) + ")", failed: true}
 	}
 	a.rowDetails.bodies = append(a.rowDetails.bodies, held)
-}
-
-// keptState is the kept-reply marks a send history reports.
-type keptState struct {
-	pendingKeepRequests map[string]bool
-	notifiedUnkept      map[string]bool
 }

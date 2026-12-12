@@ -52,10 +52,15 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if event.Kind == tui.MouseMoved {
+		a.keptRepliesMouse(event)
+		a.keepHover(event)
 		return
 	}
 	// Only the visible lift owns the pointer.
 	if a.moving != nil {
+		return
+	}
+	if a.keepClick(event) {
 		return
 	}
 	if a.frameMouse(event) {
@@ -74,6 +79,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if a.unreadCountMouse(event) || a.composerUnreadMouse(event) {
+		return
+	}
+	if !a.loading && a.keptRepliesMouse(event) {
 		return
 	}
 	at := tui.Position{X: event.Column, Y: event.Row}
