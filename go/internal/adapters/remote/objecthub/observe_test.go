@@ -10,7 +10,7 @@ import (
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 )
 
-func TestReadVectors(t *testing.T) {
+func TestReadAndStatusCheckOriginalMetadataAndRanges(t *testing.T) {
 	p := running(t)
 	for i, size := range []int{0, 1, 32768, 32769, 77000} {
 		payload := make([]byte, size)
@@ -62,7 +62,7 @@ func TestReadVectors(t *testing.T) {
 	}
 }
 
-func TestFreshAdmission(t *testing.T) {
+func TestEveryObservationRechecksAdmissionAndSuppressesRefusedData(t *testing.T) {
 	p := running(t)
 	b := begin(1, []byte("x"))
 	p.upload(b, []byte("x"))
@@ -87,7 +87,7 @@ func TestFreshAdmission(t *testing.T) {
 	}
 }
 
-func TestMetadataFence(t *testing.T) {
+func TestMetadataChangeAtDisclosureSuppressesStaleSnapshot(t *testing.T) {
 	for i := range 4 {
 		p := running(t)
 		b := begin(1, []byte("x"))
@@ -122,7 +122,7 @@ func TestMetadataFence(t *testing.T) {
 	}
 }
 
-func TestReadinessAndShutdown(t *testing.T) {
+func TestOutstandingReadDefersRestartUntilShutdownReleasesLease(t *testing.T) {
 	p := running(t)
 	b := begin(1, []byte("x"))
 	p.upload(b, []byte("x"))
@@ -157,7 +157,7 @@ func TestReadinessAndShutdown(t *testing.T) {
 	want(t, p.ok(status(b)), stored(b))
 }
 
-func TestLostResult(t *testing.T) {
+func TestLostMutationResultReconcilesByOriginalID(t *testing.T) {
 	for i := range 4 {
 		p := running(t)
 		b := begin(1, []byte("x"))

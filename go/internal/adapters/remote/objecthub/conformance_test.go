@@ -37,7 +37,7 @@ func syncPair(t *testing.T, start bool) *peer {
 	return p
 }
 
-func TestManagement(t *testing.T) {
+func TestListPagesCommittedKeysAndRemovalPreservesTransferIdentities(t *testing.T) {
 	p := syncPair(t, true)
 	data := []byte("x")
 	for _, i := range []byte{3, 1, 2} {
@@ -82,7 +82,56 @@ func TestManagement(t *testing.T) {
 	p.fails(begin(6, nil), wire.CodeConflict)
 }
 
-func TestSmallObjects(t *testing.T) {
+func TestOnlyLocalExtensionCanManageNamespacesEvenWithMountedOwnerGrant(t *testing.T) {
+	p := syncPair(t, true)
+	b := begin(1, []byte("x"))
+	p.upload(b, []byte("x"))
+	before := p.usage()
+	remove := wire.NamespaceInput{Namespace: b.Namespace}
+	for _, owner := range []*OwnerBinding{nil, {DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}} {
+		tab := p.tab(owner)
+		for _, call := range []wire.Call{remove, wire.UsageScope{Namespace: &b.Namespace}, wire.ListInput{Namespace: b.Namespace, Limit: 1}, wire.RemoveInput{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: 1}} {
+			p.send(call)
+			want(t, p.next().(*wire.ResultFrame).Failure, failure(wire.CodeDenied))
+		}
+		tab.Close()
+		p.notice(tab, wire.OriginClosed)
+	}
+	p.origin = wire.Origin{}
+	for _, boundary := range []wire.Checkpoint{wire.CheckpointAcquire, wire.CheckpointEffect, wire.CheckpointDisclose} {
+		r := p.request(remove, func(a *wire.Admit) wire.Decision {
+			want(t, a.Context, wire.Context{Kind: wire.ContextLocalExtension})
+			if a.Boundary == boundary {
+				return wire.DecisionDeny
+			}
+			return wire.DecisionAllow
+		})
+		if boundary == wire.CheckpointDisclose {
+			want(t, r.Failure, failure(wire.CodeUnknown))
+			break
+		}
+		want(t, r.Failure, failure(wire.CodeDenied))
+		want(t, p.usage(), before)
+		want(t, p.ok(read(b)).(wire.ReadResult).Bytes.Bytes(), []byte("x"))
+	}
+	after := p.usage()
+	want(t, after.Entries, uint32(0))
+	want(t, after.RetainedIdentities, before.RetainedIdentities)
+	want(t, p.ok(remove), wire.Removed{})
+	want(t, p.usage(), after)
+}
+
+func TestTombstoneCapacityRefusesWithoutChargingNamespace(t *testing.T) {
+	q := objects.ContractQuotas()
+	q.NamespaceBytes = 0
+	p := fresh(t, q).pair("alpha")
+	before := p.usage()
+	r := p.request(wire.NamespaceInput{Namespace: begin(1, nil).Namespace}, nil)
+	want(t, r.Failure, &wire.ErrorCode{Code: wire.CodeCapacity, Limit: wire.LimitNamespaceBytes})
+	want(t, p.usage(), before)
+}
+
+func TestSmallObjectsChargeNamespaceAndExtensionOverhead(t *testing.T) {
 	p := running(t)
 	var charge uint64 = 4608
 	for i := range 16 {
@@ -126,7 +175,7 @@ func (p *peer) race(left, right wire.Call) [2]*wire.ResultFrame {
 	return results
 }
 
-func TestConcurrentEffects(t *testing.T) {
+func TestConcurrentEffectsPreserveImmutableReceipts(t *testing.T) {
 	q := objects.ContractQuotas()
 	q.NamespaceEntries = 1
 	p := fresh(t, q).pair("alpha")
@@ -174,7 +223,7 @@ func TestConcurrentEffects(t *testing.T) {
 	}
 }
 
-func TestQueuedUploads(t *testing.T) {
+func TestEightQueuedUploadsKeepCallbackOrderAndRequestCorrelation(t *testing.T) {
 	p := running(t)
 	for i := range 8 {
 		p.send(begin(byte(i+1), nil))

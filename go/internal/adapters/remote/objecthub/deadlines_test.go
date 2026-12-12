@@ -12,7 +12,7 @@ import (
 
 // Drive dispatch at the first-prefix and result-write boundaries without
 // relying on scheduling delays. R1 still validates each request and reply.
-func TestSpentBudgets(t *testing.T) {
+func TestSpentRequestsSuppressDataAndLateEffectsStayUnknown(t *testing.T) {
 	p := syncPair(t, false)
 	c := p.find("alpha").active
 	receive := func(call wire.Call) *exchange {
@@ -32,6 +32,13 @@ func TestSpentBudgets(t *testing.T) {
 	u, err := c.backend.Usage(t.Context(), nil)
 	check(t, err)
 	want(t, u, objects.Usage{})
+	eConfig := receive(wire.ConfigInput{})
+	want(t, eConfig.prepare(), wire.Code(0))
+	cfg, problemConfig := eConfig.perform()
+	want(t, problemConfig == nil, true)
+	want(t, eConfig.ask(wire.CheckpointDisclose, disclosure(cfg)), wire.CodeUnavailable)
+	check(t, eConfig.reply(nil, failure(wire.CodeUnavailable)))
+	want(t, p.next().(*wire.ResultFrame).Failure, failure(wire.CodeUnavailable))
 	p.origin = wire.Origin{Mounted: true, ID: uuid()}
 	e := receive(status(b))
 	check(t, e.reply(nil, failure(wire.CodeDenied)))
@@ -51,7 +58,7 @@ func TestSpentBudgets(t *testing.T) {
 	want(t, p.ok(status(b)).(wire.Pending).Received, uint64(0))
 }
 
-func TestUnsentCallback(t *testing.T) {
+func TestExpiredUnsentCallbackLeavesChannelUsable(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	f.bounds.callback = -time.Second
 	p := f.pair("alpha")
@@ -62,7 +69,7 @@ func TestUnsentCallback(t *testing.T) {
 	want(t, p.Snapshot()[0].State, "ready")
 }
 
-func TestUnansweredCallback(t *testing.T) {
+func TestUnansweredCallbackEndsGeneration(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	f.bounds.callback = 500 * time.Millisecond
 	p := f.pair("alpha")
@@ -81,7 +88,7 @@ func TestUnansweredCallback(t *testing.T) {
 	want(t, p.ok(status(b)).(wire.Pending).Received, uint64(0))
 }
 
-func TestLateCandidate(t *testing.T) {
+func TestCancelledSetupCannotInstallLateCandidate(t *testing.T) {
 	f := fresh(t, objects.ContractQuotas())
 	ctx, cancel := context.WithCancel(t.Context())
 	started := make(chan struct{})
@@ -102,7 +109,7 @@ func TestLateCandidate(t *testing.T) {
 	want(t, f.Pending("alpha", nil) == nil, true)
 }
 
-func TestNoticeBound(t *testing.T) {
+func TestOverflowingOriginNoticesClosesGeneration(t *testing.T) {
 	p := syncPair(t, false)
 	c := p.find("alpha").active
 	want(t, cap(c.events), 32)
