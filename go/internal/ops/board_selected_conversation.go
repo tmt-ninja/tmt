@@ -25,7 +25,12 @@ type conversationPlan struct {
 	heldTimeline *recentPage
 	// keptSupported is what the board knows of Core's kept replies.
 	keptSupported *bool
+	// terminal asks for the agent's terminal sends, with what is known of
+	// Core's support.
+	terminal *terminalPlan
 }
+
+type terminalPlan struct{ supported *bool }
 
 type projectedBody struct {
 	key  messageKey
@@ -47,6 +52,11 @@ type conversationProjection struct {
 	keptSupported, keptAdd *bool
 	kept                   []keptSummary
 	keptRan                bool
+	// terminalSupported is learned once; terminalRan with the sends read.
+	terminalSupported *bool
+	terminalSends     []terminalSend
+	terminalFailure   string
+	terminalRan       bool
 }
 
 // needsRequestBody: a published timeline owns its request-keyed bodies;
@@ -88,11 +98,15 @@ func (a *boardApp) conversationRead() *conversationPlan {
 		messages = append(messages, planMessage{key: *reply.key, atMS: reply.atMS, acquired: reply.acquired})
 		due = due || !reply.acquired && needsRequestBody(*reply.key, timeline)
 	}
-	if !finals && !sent && pane == nil && !due {
+	var terminal *terminalPlan
+	if wanted, supported := a.terminalSendsDue(key.agent); wanted {
+		terminal = &terminalPlan{supported}
+	}
+	if !finals && !sent && pane == nil && !due && terminal == nil {
 		return nil
 	}
 	squad, _ := a.messageSquad(*target)
-	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held, keptSupported: a.kept.supported}
+	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held, keptSupported: a.kept.supported, terminal: terminal}
 }
 
 // read acquires the plan on the lane: pane output, finals, sends and the
@@ -122,6 +136,20 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 	}
 	if p.finals || p.sent {
 		p.readKept(core, call, &projection)
+	}
+	if p.terminal != nil {
+		supported := p.terminal.supported
+		if supported == nil {
+			if capabilities := call("capabilities", Obj()); capabilities != nil {
+				operations, _ := Arr(Path(capabilities, "operations"))
+				supported = ptr(terminalSendsSupported(operations))
+				projection.terminalSupported = supported
+			}
+		}
+		if supported != nil && *supported {
+			projection.terminalSends, projection.terminalFailure = readTerminalSends(core, p.key.sender, p.key.agent)
+			projection.terminalRan = true
+		}
 	}
 	sends := sentKey(p.key)
 	if timeline != nil {
@@ -234,6 +262,16 @@ func (a *boardApp) applyConversation(plan conversationPlan, projection conversat
 	if projection.keptAdd != nil {
 		a.kept.addSupport = projection.keptAdd
 	}
+	if projection.terminalSupported != nil {
+		a.terminalSendState.supported = projection.terminalSupported
+	}
+	if projection.terminalRan {
+		if projection.terminalFailure == "" {
+			a.terminalSendState.publish(plan.key.agent, projection.terminalSends, nowMS())
+		} else {
+			a.terminalSendState.failed(plan.key.agent, nowMS())
+		}
+	}
 	if projection.keptRan {
 		agent := plan.key.agent
 		a.kept.clearForSwitch(&agent)
@@ -275,7 +313,8 @@ func plansEqual(a, b *conversationPlan) bool {
 			return x.key == y.key && sameU64(x.atMS, y.atMS) && x.acquired == y.acquired
 		}) &&
 		(a.pane == nil) == (b.pane == nil) && (a.pane == nil || a.pane.equal(*b.pane)) && a.heldTimeline == b.heldTimeline &&
-		sameBool(a.keptSupported, b.keptSupported)
+		sameBool(a.keptSupported, b.keptSupported) && (a.terminal == nil) == (b.terminal == nil) &&
+		(a.terminal == nil || sameBool(a.terminal.supported, b.terminal.supported))
 }
 
 // selectedJob is the read the painted frame asks for, when it changed: a

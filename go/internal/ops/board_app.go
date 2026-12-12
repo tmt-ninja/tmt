@@ -103,6 +103,8 @@ type boardApp struct {
 	// unread is the acknowledgment writer and the answers the last frame
 	// painted.
 	unread unreadSession
+	// terminalSendState is the selected agent's terminal sends.
+	terminalSendState terminalSends
 	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
 	// it; unreadSession numbers openings.
 	unreadOverlay *unreadOverlay
