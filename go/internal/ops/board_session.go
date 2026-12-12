@@ -273,6 +273,10 @@ func (b *BoardSession) Quit() bool { return b.app.quit }
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
 
+// RunJobs are the Run command's session jobs, for their own lane: a run
+// holds its session for minutes and must not wait behind other work.
+func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
+
 // ReadJobs are the read-lane jobs the last frame asks for: the selected
 // conversation's read when it changed, and the originator results and
 // answers read after a view arrived (refresh.rs HomeLeads).

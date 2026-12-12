@@ -16,14 +16,22 @@ type LaneJob struct {
 	// progress is the placeholder notice while it runs; empty for quiet work.
 	progress string
 	work     func(core *Core) func(a *boardApp)
+	// stream is work that hands the loop updates while it runs.
+	stream func(core *Core, emit func(func(a *boardApp))) func(a *boardApp)
 }
 
 // Progress is the notice shown while the job runs; empty for quiet work.
 func (j LaneJob) Progress() string { return j.progress }
 
 // Run does the job's Core work; the result is applied on the loop.
-func (j LaneJob) Run(core *Core) BoardEvent {
-	if j.work == nil {
+func (j LaneJob) Run(core *Core) BoardEvent { return j.RunEmitting(core, func(BoardEvent) {}) }
+
+// RunEmitting is Run for a lane that delivers a streaming job's updates.
+func (j LaneJob) RunEmitting(core *Core, emit func(BoardEvent)) BoardEvent {
+	switch {
+	case j.stream != nil:
+		return BoardEvent{apply: j.stream(core, func(apply func(*boardApp)) { emit(BoardEvent{apply: apply}) })}
+	case j.work == nil:
 		return BoardEvent{}
 	}
 	return BoardEvent{apply: j.work(core)}

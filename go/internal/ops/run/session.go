@@ -62,18 +62,19 @@ func UI(core *ops.Core, board *ops.BoardSession, streams ops.Streams) int {
 	_, _ = out.WriteString(enterScreen)
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, sys.TerminalSignals()...)
-	actions, reads := StartLane(core), StartLane(core)
-	status := session(board, in, out, signals, actions, reads)
+	actions, reads, runs := StartLane(core), StartLane(core), StartLane(core)
+	status := session(board, in, out, signals, actions, reads, runs)
 	signal.Stop(signals)
 	actions.Close()
 	reads.Close()
+	runs.Close()
 	_, _ = out.WriteString(leaveScreen)
 	_ = term.Restore(int(in.Fd()), state)
 	board.Close()
 	return status
 }
 
-func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads *Lane) int {
+func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane) int {
 	// The reader stays in Read until the process exits; it only sends.
 	input := make(chan tui.Event, 64)
 	go readInput(in, input)
@@ -90,6 +91,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	var previous *tui.Buffer
 	for {
 		actions.Submit(board.TakeJobs()...)
+		runs.Submit(board.RunJobs()...)
 		if board.WantsReload() {
 			refreshed = time.Now()
 			reload()
@@ -135,6 +137,8 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		case event := <-actions.Events():
 			board.Apply(event)
 		case event := <-reads.Events():
+			board.Apply(event)
+		case event := <-runs.Events():
 			board.Apply(event)
 		case signal := <-signals:
 			if !sys.IsTerminalResize(signal) {

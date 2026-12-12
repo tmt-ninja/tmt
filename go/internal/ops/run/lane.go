@@ -29,7 +29,11 @@ func StartLane(core *ops.Core) *Lane {
 	go func() {
 		defer close(l.done)
 		for job := range l.jobs {
-			event := job.Run(reader)
+			event := job.RunEmitting(reader, func(update ops.BoardEvent) {
+				if !l.cancelled.Load() {
+					l.events <- update
+				}
+			})
 			if l.cancelled.Load() {
 				continue
 			}
