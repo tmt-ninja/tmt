@@ -3109,6 +3109,34 @@ pub(in crate::board) fn capture_case(scene: &str, look: crate::look::Look) -> Ap
             app.workspace_settings();
             idle_alert::open_squad_settings(&mut app);
         }
+        "theme-picker" | "theme-picker-preview" | "theme-picker-masked" | "theme-picker-squad" => {
+            // The picker over the squad's board: all boards on tmt; masked when the
+            // squad keeps its own base, and its own scope after →.
+            let mut text = "[board.theme]\nbase = \"tmt\"\n".to_owned();
+            if matches!(scene, "theme-picker-masked" | "theme-picker-squad") {
+                text.push_str("[squad.product.theme]\nbase = \"terminal\"\n");
+            }
+            let path = std::env::temp_dir().join(format!(
+                "ops-theme-oracle-{}.toml",
+                crate::id::new_v4().unwrap()
+            ));
+            std::fs::write(&path, text).unwrap();
+            let config = crate::config::Config::read(path.clone()).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            app.theme_picker = Some(
+                crate::board::theme_picker::Picker::open(config, Some("product".into())).unwrap(),
+            );
+            match scene {
+                "theme-picker-preview" => {
+                    key(&mut app, KeyCode::Down);
+                    key(&mut app, KeyCode::Down);
+                }
+                "theme-picker-squad" => {
+                    key(&mut app, KeyCode::Right);
+                }
+                _ => {}
+            }
+        }
         "squad-settings-keys" | "squad-settings-key-edit" => {
             app.workspace_settings();
             idle_alert::open_squad_settings(&mut app);
