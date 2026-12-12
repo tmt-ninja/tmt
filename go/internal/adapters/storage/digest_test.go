@@ -225,6 +225,9 @@ func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	if next, err := store.WakeAdmissionMs(ctx); err != nil || next != 13000 {
 		t.Fatalf("admission clock: %d %v", next, err)
 	}
+	if changed, err := store.SettleStalledIdle(ctx, bindingOwnerID, q.NowMs+staleIdleClaimMs); err != nil || changed {
+		t.Fatalf("full idle recovery touched summary: %t %v", changed, err)
+	}
 	var count int
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM capture_entries").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("summary reserved full capture: %d %v", count, err)
@@ -477,6 +480,9 @@ func TestDigestLaunchRechecksAndReapsStrandedTurn(t *testing.T) {
 		Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: 12000, Launch: &fence}
 	if got, err := store.Claim(ctx, q); err != nil || got == nil {
 		t.Fatalf("exact launch: %+v %v", got, err)
+	}
+	if changed, err := store.SettleStalledIdle(ctx, bindingOwnerID, q.NowMs+staleIdleClaimMs); err != nil || changed {
+		t.Fatalf("idle recovery touched a Stop claim: %t %v", changed, err)
 	}
 	q.ChecklistID, q.AttemptToken, q.NowMs = digestTestNext, digestTestNextToken, 21999
 	if got, err := store.Claim(ctx, q); err != nil || got != nil {

@@ -1,6 +1,7 @@
 package digestcmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,32 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 )
+
+func TestDigestStatusWarnsOnlyAfterThreeMissedMinutes(t *testing.T) {
+	doc := statusDocument{Global: statusGlobal{Enabled: true}, Tick: statusTick{Last: new(uint64(60000))}}
+	for _, tc := range []struct {
+		at   uint64
+		warn bool
+	}{{59000, false}, {240000, false}, {240001, true}, {8 * 60 * minuteMillis, true}} {
+		doc.Observed = tc.at
+		var output bytes.Buffer
+		doc.warnStalledTick(&output)
+		if bytes.Contains(output.Bytes(), []byte("tmt tick status --json")) != tc.warn {
+			t.Fatalf("at %d: %s", tc.at, output.String())
+		}
+	}
+	doc.Tick.Last = nil
+	var output bytes.Buffer
+	doc.warnStalledTick(&output)
+	if output.Len() != 0 {
+		t.Fatal("first use reported a stalled clock")
+	}
+	doc.Members = []statusMember{{Held: new(uint64(1)), Age: new(uint64(3*minuteMillis + 1))}}
+	doc.warnStalledTick(&output)
+	if !bytes.Contains(output.Bytes(), []byte("no tick record")) {
+		t.Fatal("silent backlog without a heartbeat")
+	}
+}
 
 func TestStatusSeparatesUnknownStatsAndKnownAutoCap(t *testing.T) {
 	id := "10000000-0000-4000-8000-000000000001"

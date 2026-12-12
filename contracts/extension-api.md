@@ -2549,6 +2549,11 @@ transport, or `unavailable` after definitely-unsent settlement. Errors remain
 ordinary API errors. A competing or uncertain sealed checklist is never replayed;
 the result is not a retry lease.
 
+For [stalled full idle claims](../extensions/tmt-digest/contracts/digest-tick-v1.md#stalled-idle-claims),
+flush can settle the exact sealed attempt as `uncertain` without sending,
+adding `reason: "stale_idle_claim"` to that response. The sealed membership
+remains unavailable for automatic replay.
+
 Stats contain `identityId`, `heldCount` (including active claimed membership),
 `oldestHeldAgeMs` (null with no held references), `deliveredDigests`, `dueCount`,
 `nextEligibleAtMs` and `observedAtMs`. Ages use retained timestamps, never content.

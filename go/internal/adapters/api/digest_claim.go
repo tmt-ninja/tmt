@@ -78,6 +78,20 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 	if err != nil {
 		return nil, err
 	}
+	// A claimed checklist suppresses dueCount even when the due watermark
+	// covers later arrivals. Close only a stranded full idle attempt and
+	// end this offer. The next tick evaluates independent items afresh.
+	if stats[0].HeldCount > 0 && stats[0].DueCount == 0 && stats[0].NextEligibleAtMs == nil {
+		closed, err := s.store.SettleStalledIdle(ctx, in.IdentityID, now)
+		if err != nil {
+			return nil, err
+		}
+		if closed {
+			doc["state"] = "uncertain"
+			doc["reason"] = "stale_idle_claim"
+			return doc, nil
+		}
+	}
 	pending, err := s.store.WakePending(ctx, in.IdentityID)
 	if err != nil || (stats[0].DueCount == 0 && !pending) {
 		return doc, err

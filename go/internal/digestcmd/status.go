@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,7 +102,28 @@ func (c coreClient) inventory(ctx context.Context) ([]statusIdentity, *operation
 	return doc.Identities, nil
 }
 
-func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64) ([]byte, *operationError) {
+// Match the three-minute liveness threshold on the activity board. A
+// missing record alone cannot distinguish first use from a stopped tick.
+func (s statusDocument) warnStalledTick(stderr io.Writer) {
+	if !s.Global.Enabled {
+		return
+	}
+	if s.Tick.Last == nil {
+		for _, row := range s.Members {
+			if row.Held != nil && *row.Held > 0 && row.Age != nil && *row.Age > 3*minuteMillis {
+				_, _ = fmt.Fprintln(stderr, "Digest has held messages over three minutes old and no tick record. Check the managed clock with tmt tick status --json.")
+				break
+			}
+		}
+		return
+	}
+	age := subtract(s.Observed, *s.Tick.Last)
+	if age > 3*minuteMillis {
+		_, _ = fmt.Fprintf(stderr, "Digest has no recorded tick for %d min. Check the managed clock with tmt tick status --json.\n", age/minuteMillis)
+	}
+}
+
+func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64, stderr io.Writer) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, coreCallTimeout)
 	defer cancel()
 	path, failure := c.settingsPath(ctx)
@@ -172,6 +194,7 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		}
 		result.Members = append(result.Members, row)
 	}
+	result.warnStalledTick(stderr)
 	body, err := output.Marshal(result)
 	if err != nil {
 		return nil, &operationError{"DIGEST_OUTPUT_INVALID", err.Error()}
