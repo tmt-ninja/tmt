@@ -954,6 +954,596 @@
     "fnref \"z\" 27..31",
     "-Paragraph 22..31"
    ]
+  },
+  {
+   "source": "a*b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a\" 0..1",
+    "text \"*\" 1..2",
+    "text \"b c\" 2..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a<b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a\" 0..1",
+    "text \"<\" 1..2",
+    "text \"b c\" 2..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a[b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a\" 0..1",
+    "text \"[\" 1..2",
+    "text \"b c\" 2..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a]b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a\" 0..1",
+    "text \"]\" 1..2",
+    "text \"b c\" 2..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a`b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a\" 0..1",
+    "text \"`\" 1..2",
+    "text \"b c\" 2..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a_b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a_b c\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a!b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a!b c\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a&b c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a&b c\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a * b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a * b\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a < b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a \" 0..2",
+    "text \"<\" 2..3",
+    "text \" b\" 3..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a [ b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a \" 0..2",
+    "text \"[\" 2..3",
+    "text \" b\" 3..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a ] b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a \" 0..2",
+    "text \"]\" 2..3",
+    "text \" b\" 3..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a ` b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a \" 0..2",
+    "text \"`\" 2..3",
+    "text \" b\" 3..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a _ b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a _ b\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a &amp; b",
+   "events": [
+    "+Paragraph 0..9",
+    "text \"a \" 0..2",
+    "text \"&\" 2..7",
+    "text \" b\" 7..9",
+    "-Paragraph 0..9"
+   ]
+  },
+  {
+   "source": "a&b;c",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"a&b;c\" 0..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a<b",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"a\" 0..1",
+    "text \"<\" 1..2",
+    "text \"b\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "a![b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "text \"![\" 1..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "**a",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"*\" 0..1",
+    "text \"*\" 1..2",
+    "text \"a\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "a**",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"a\" 0..1",
+    "text \"*\" 1..2",
+    "text \"*\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "__a",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"_\" 0..1",
+    "text \"_\" 1..2",
+    "text \"a\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "a__",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"a\" 0..1",
+    "text \"_\" 1..2",
+    "text \"_\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "a_ b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "text \"_\" 1..2",
+    "text \" b\" 2..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "a _b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a \" 0..2",
+    "text \"_\" 2..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "``a",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"``\" 0..2",
+    "text \"a\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "a``b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "text \"``\" 1..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "a<<b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "text \"<\" 1..2",
+    "text \"<\" 2..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "a&copy;b",
+   "events": [
+    "+Paragraph 0..8",
+    "text \"a\" 0..1",
+    "text \"©\" 1..7",
+    "text \"b\" 7..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "x\\*y z",
+   "events": [
+    "+Paragraph 0..6",
+    "text \"x\" 0..1",
+    "text \"*y z\" 2..6",
+    "-Paragraph 0..6"
+   ]
+  },
+  {
+   "source": "a\\[b] c",
+   "events": [
+    "+Paragraph 0..7",
+    "text \"a\" 0..1",
+    "text \"[b\" 2..4",
+    "text \"]\" 4..5",
+    "text \" c\" 5..7",
+    "-Paragraph 0..7"
+   ]
+  },
+  {
+   "source": "[a](b",
+   "events": [
+    "+Paragraph 0..5",
+    "text \"[\" 0..1",
+    "text \"a\" 1..2",
+    "text \"]\" 2..3",
+    "text \"(b\" 3..5",
+    "-Paragraph 0..5"
+   ]
+  },
+  {
+   "source": "a](b) c",
+   "events": [
+    "+Paragraph 0..7",
+    "text \"a\" 0..1",
+    "text \"]\" 1..2",
+    "text \"(b) c\" 2..7",
+    "-Paragraph 0..7"
+   ]
+  },
+  {
+   "source": "![x",
+   "events": [
+    "+Paragraph 0..3",
+    "text \"![\" 0..2",
+    "text \"x\" 2..3",
+    "-Paragraph 0..3"
+   ]
+  },
+  {
+   "source": "**a b**c",
+   "events": [
+    "+Paragraph 0..8",
+    "+Strong 0..7",
+    "text \"a b\" 2..5",
+    "-Strong 0..7",
+    "text \"c\" 7..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "\\\\",
+   "events": [
+    "+Paragraph 0..2",
+    "text \"\\\\\" 1..2",
+    "-Paragraph 0..2"
+   ]
+  },
+  {
+   "source": "a&#x41;b",
+   "events": [
+    "+Paragraph 0..8",
+    "text \"a\" 0..1",
+    "text \"A\" 1..7",
+    "text \"b\" 7..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "é*x",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"é\" 0..2",
+    "text \"*\" 2..3",
+    "text \"x\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "a*é",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "text \"*\" 1..2",
+    "text \"é\" 2..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "x* y",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"x\" 0..1",
+    "text \"*\" 1..2",
+    "text \" y\" 2..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "a\n*b",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "softbreak 1..2",
+    "text \"*\" 2..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "<x",
+   "events": [
+    "+Paragraph 0..2",
+    "text \"<\" 0..1",
+    "text \"x\" 1..2",
+    "-Paragraph 0..2"
+   ]
+  },
+  {
+   "source": "a <http://x.y> b",
+   "events": [
+    "+Paragraph 0..16",
+    "text \"a \" 0..2",
+    "+Link(http://x.y) 2..14",
+    "text \"http://x.y\" 3..13",
+    "-Link 2..14",
+    "text \" b\" 14..16",
+    "-Paragraph 0..16"
+   ]
+  },
+  {
+   "source": "a <b> c",
+   "events": [
+    "+Paragraph 0..7",
+    "text \"a \" 0..2",
+    "inlinehtml \"<b>\" 2..5",
+    "text \" c\" 5..7",
+    "-Paragraph 0..7"
+   ]
+  },
+  {
+   "source": "tab\tx*y",
+   "events": [
+    "+Paragraph 0..7",
+    "text \"tab\\tx\" 0..5",
+    "text \"*\" 5..6",
+    "text \"y\" 6..7",
+    "-Paragraph 0..7"
+   ]
+  },
+  {
+   "source": "「強調」*中文*，好",
+   "events": [
+    "+Paragraph 0..26",
+    "text \"「強調」\" 0..12",
+    "+Emphasis 12..20",
+    "text \"中文\" 13..19",
+    "-Emphasis 12..20",
+    "text \"，好\" 20..26",
+    "-Paragraph 0..26"
+   ]
+  },
+  {
+   "source": "中文_底線_字",
+   "events": [
+    "+Paragraph 0..17",
+    "text \"中文_底線_字\" 0..17",
+    "-Paragraph 0..17"
+   ]
+  },
+  {
+   "source": "[文字](https://x.y/路徑)",
+   "events": [
+    "+Paragraph 0..28",
+    "+Link(https://x.y/路徑) 0..28",
+    "text \"文字\" 1..7",
+    "-Link 0..28",
+    "-Paragraph 0..28"
+   ]
+  },
+  {
+   "source": "see https://github.com/o/r/pull/9) and #42.",
+   "events": [
+    "+Paragraph 0..43",
+    "text \"see https://github.com/o/r/pull/9) and #42.\" 0..43",
+    "-Paragraph 0..43"
+   ]
+  },
+  {
+   "source": "`! tmt ops sq ls` then run",
+   "events": [
+    "+Paragraph 0..26",
+    "code \"! tmt ops sq ls\" 0..17",
+    "text \" then run\" 17..26",
+    "-Paragraph 0..26"
+   ]
+  },
+  {
+   "source": "```sh\n! echo hi\n```",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"sh\"))) 0..19",
+    "text \"! echo hi\\n\" 6..16",
+    "-CodeBlock 0..19"
+   ]
+  },
+  {
+   "source": "```console\n$ ls -la\nout\n$ pwd\n```",
+   "events": [
+    "+CodeBlock(Fenced(Borrowed(\"console\"))) 0..33",
+    "text \"$ ls -la\\nout\\n$ pwd\\n\" 11..30",
+    "-CodeBlock 0..33"
+   ]
+  },
+  {
+   "source": "> - [link](https://a.b) *em*\n>   cont",
+   "events": [
+    "+BlockQuote 0..37",
+    "+List(None) 2..37",
+    "+Item 2..37",
+    "+Link(https://a.b) 4..23",
+    "text \"link\" 5..9",
+    "-Link 4..23",
+    "text \" \" 23..24",
+    "+Emphasis 24..28",
+    "text \"em\" 25..27",
+    "-Emphasis 24..28",
+    "softbreak 28..29",
+    "text \"cont\" 33..37",
+    "-Item 2..37",
+    "-List 2..37",
+    "-BlockQuote 0..37"
+   ]
+  },
+  {
+   "source": "| **h** | _i_ |\n|---|---|\n| [l](https://u.v) | `c` |",
+   "events": [
+    "+Table(2) 0..52",
+    "+TableHead 0..16",
+    "+TableCell 1..8",
+    "+Strong 2..7",
+    "text \"h\" 4..5",
+    "-Strong 2..7",
+    "-TableCell 1..8",
+    "+TableCell 9..14",
+    "+Emphasis 10..13",
+    "text \"i\" 11..12",
+    "-Emphasis 10..13",
+    "-TableCell 9..14",
+    "-TableHead 0..16",
+    "+TableRow 26..52",
+    "+TableCell 27..45",
+    "+Link(https://u.v) 28..44",
+    "text \"l\" 29..30",
+    "-Link 28..44",
+    "-TableCell 27..45",
+    "+TableCell 46..51",
+    "code \"c\" 47..50",
+    "-TableCell 46..51",
+    "-TableRow 26..52",
+    "-Table 0..52"
+   ]
+  },
+  {
+   "source": "a\\\nb",
+   "events": [
+    "+Paragraph 0..4",
+    "text \"a\" 0..1",
+    "hardbreak 1..3",
+    "text \"b\" 3..4",
+    "-Paragraph 0..4"
+   ]
+  },
+  {
+   "source": "\\# not heading",
+   "events": [
+    "+Paragraph 0..14",
+    "text \"# not heading\" 1..14",
+    "-Paragraph 0..14"
+   ]
+  },
+  {
+   "source": "1\\. not list",
+   "events": [
+    "+Paragraph 0..12",
+    "text \"1\" 0..1",
+    "text \". not list\" 2..12",
+    "-Paragraph 0..12"
+   ]
+  },
+  {
+   "source": "x&nbsp;y",
+   "events": [
+    "+Paragraph 0..8",
+    "text \"x\" 0..1",
+    "text \"\\u{a0}\" 1..7",
+    "text \"y\" 7..8",
+    "-Paragraph 0..8"
+   ]
+  },
+  {
+   "source": "&#0; &#1234567; &#x110000;",
+   "events": [
+    "+Paragraph 0..26",
+    "text \"�\" 0..4",
+    "text \" \" 4..5",
+    "text \"�\" 5..15",
+    "text \" \" 15..16",
+    "text \"�\" 16..26",
+    "-Paragraph 0..26"
+   ]
   }
  ]
 }
