@@ -612,8 +612,10 @@ func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
 // whose schema Go sources define, by exact source path: each names its
 // database and the test that checks that schema. No pattern exemptions.
 var separateSQLiteStores = map[string]string{
-	"go/internal/extstate/store.go": "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
-	"go/internal/ops/state.go":      "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
+	"go/internal/adapters/storage/digesthistory/history.go": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
+	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
+	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
+	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
 }
 
 func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
@@ -670,11 +672,6 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
-		switch relative {
-		case storagePath + "digesthistory/history.go", storagePath + "digesthistory/schema.sql":
-			// Digest owns digest/history/history.sqlite, outside the application handoff.
-			return nil
-		}
 		switch {
 		case strings.HasSuffix(path, ".sql"):
 			want[relative] = true
