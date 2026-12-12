@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -24,6 +25,12 @@ type BoardSession struct {
 	reading bool
 	// view is the layer's view hint and writer; nil without a cache directory.
 	view *viewSession
+	// layer is the admitted view layer a reload carries; restart is the
+	// state of a reload that ended the session, nil otherwise.
+	layer   string
+	restart *boardResume
+	// exec replaces the process (execLauncher; a fake in tests).
+	exec func(*reloadLauncher) error
 }
 
 // envDepth is Depth::from_env for the board's own terminal.
@@ -46,6 +53,8 @@ type BoardOptions struct {
 	ResetView  bool
 	// Popup closes the board after a successful jump.
 	Popup bool
+	// Launcher is the argv that started this board, which a reload runs again.
+	Launcher []string
 }
 
 // resolveLaunch is Squad::resolve_launch: a squad by name through its room.
@@ -93,9 +102,22 @@ func launchScope(core *Core, names []string) ([]string, *SquadError) {
 // of its layer, the member placements and the squad scope. The first view
 // arrives from Reload.
 func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
-	scope, err := launchScope(core, options.Squads)
-	if err != nil {
-		return nil, err
+	// The state a reload left for this pid, consumed whether or not it is used.
+	now := nowMS()
+	var resume *boardResume
+	if directory := reloadDirectory(); directory != "" {
+		resume = takeResume(directory, os.Getpid(), now)
+	}
+	var scope []string
+	if resume != nil {
+		// An exec continues the admitted layer and scope, never the original
+		// reset, and a renamed launch name cannot stop it.
+		options.Layer, options.ResetView, options.Tab = resume.layer, false, ""
+	} else {
+		var err *SquadError
+		if scope, err = launchScope(core, options.Squads); err != nil {
+			return nil, err
+		}
 	}
 	config, err := LoadConfig(core)
 	if err != nil {
@@ -137,7 +159,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	app.terminals.automatic = true
 	preference, startupNotice := config.StartupTab()
 	tab := options.Tab
-	if tab == "" && preference != "last" {
+	if tab == "" && preference != "last" && resume == nil {
 		tab = preference
 	}
 	switch tab {
@@ -160,9 +182,23 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 			break
 		}
 	}
-	board := &BoardSession{app: app, refresh: refresh}
+	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher}
+	if board.layer == "" {
+		board.layer = "default"
+	}
+	app.reload = startReloadWatch(options.Launcher, now)
+	if resume != nil {
+		app.workspace.Visibility = resume.visibility
+		app.pendingResume = resume
+		if app.notice == nil {
+			app.notice = &boardNotice{text: reloadedNotice()}
+		}
+	}
 	if directory := cacheDirectory("board"); directory != "" {
 		board.view = openViewSession(viewLayerPath(directory, options.Layer), tab != "", options.ResetView)
+		if resume != nil {
+			board.view.hint = nil
+		}
 		if hint := board.view.hint; hint != nil && hint.controls != nil {
 			// The restored Digest window is the app's from the start.
 			app.digestWindow = hint.controls.digestWindow
@@ -272,6 +308,7 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 // ViewJob restores a pending view hint once a complete view exists and
 // names the quiet write of the current view, at most every 2s.
 func (b *BoardSession) ViewJob(now time.Time) (LaneJob, bool) {
+	b.app.restorePending()
 	if b.view == nil {
 		return LaneJob{}, false
 	}
@@ -283,6 +320,34 @@ func (b *BoardSession) WantsReload() bool {
 	wanted := b.app.refreshWanted
 	b.app.refreshWanted = false
 	return wanted
+}
+
+// ReloadDue polls for a replaced launcher or a reload request and, once
+// one is pending, nothing holds it back and no input came for a second,
+// keeps the state to carry and reports that the session should end.
+func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
+	a := b.app
+	a.reload.poll(now)
+	if !a.reload.pending() || a.reloadBlocked() || now.Sub(lastInput) < a.reload.idle {
+		return false
+	}
+	var ratios map[string]uint16
+	var order []string
+	if b.view != nil {
+		ratios, order = b.view.ratios, b.view.ratioOrder
+	}
+	b.restart = a.resume(ratios, order, b.layer)
+	return b.restart != nil
+}
+
+// Restart runs the command that started the board again in this process,
+// after the terminal is restored; it returns only why it could not, and
+// nil when the session did not end for a reload.
+func (b *BoardSession) Restart() *SquadError {
+	if b.restart == nil {
+		return nil
+	}
+	return b.app.reload.restart(b.restart, nowMS(), b.exec)
 }
 
 // Close writes the latest view once, after the lanes joined.

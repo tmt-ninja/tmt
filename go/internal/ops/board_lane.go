@@ -42,12 +42,34 @@ func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardAp
 func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerTerminals()
 	a.offerOfflineResume()
-	jobs := a.jobs
+	jobs := a.track(a.jobs)
 	a.jobs = nil
 	// The loop paints a placeholder while the person waits on a job.
 	for _, job := range jobs {
 		if job.progress != "" {
 			a.notice = &boardNotice{text: job.progress}
+		}
+	}
+	return jobs
+}
+
+// track counts each job in flight until its result is applied, which a
+// reload waits for (lane.rs in_flight).
+func (a *boardApp) track(jobs []LaneJob) []LaneJob {
+	for i, job := range jobs {
+		work := job.work
+		if work == nil {
+			continue
+		}
+		a.inFlight++
+		jobs[i].work = func(core *Core) func(a *boardApp) {
+			apply := work(core)
+			return func(a *boardApp) {
+				a.inFlight = max(a.inFlight-1, 0)
+				if apply != nil {
+					apply(a)
+				}
+			}
 		}
 	}
 	return jobs
