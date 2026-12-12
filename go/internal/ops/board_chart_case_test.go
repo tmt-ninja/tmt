@@ -652,7 +652,7 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 		case "snapshots-save-reopened":
 			// A typed name kept by Esc and reopened: Back · Discard · Save.
 			c.choose("save")
-			c.name = "night"
+			c.name = tui.NewEditor("night")
 			c.close()
 			c.open()
 		}
