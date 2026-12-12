@@ -2,6 +2,7 @@ package ops
 
 import (
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -66,16 +67,23 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.frameMouse(event) {
 		return
 	}
+	a.selectionOutsidePress(event)
 	if a.overlayMouse(event) {
 		return
 	}
 	if a.panelMouse(event) {
 		return
 	}
+	if !a.modalOpen() && a.selectionMenuMouse(event) {
+		return
+	}
 	if a.pasteChipMouse(event) {
 		return
 	}
 	if a.memberLinkMouse(event) {
+		return
+	}
+	if !a.modalOpen() && a.selectionMouse(event, time.Now()) {
 		return
 	}
 	if a.unreadCountMouse(event) || a.composerUnreadMouse(event) {

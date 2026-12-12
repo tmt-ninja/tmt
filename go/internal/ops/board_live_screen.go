@@ -121,6 +121,8 @@ func (s *liveScreen) title(width int, now uint64) string {
 func (a *boardApp) toggleScreen() {
 	state := &a.conversation
 	state.screenMode = !state.screenMode
+	// A text selection belongs to the chat; the screen is not selectable.
+	state.selection = nil
 	if state.active != nil {
 		if session := state.sessions[*state.active]; session != nil {
 			session.screen.dueMS, session.screen.pin = 0, true
