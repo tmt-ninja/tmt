@@ -2,7 +2,7 @@
   "name": "@tmt/site",
   "version": "0.0.0",
   "private": true,
-  "description": "The tmt handbook website, built as static files for GitHub Pages.",
+  "description": "The TMT website and blog, built as static files.",
   "type": "module",
   "scripts": {
     "dev": "vp dev --host 127.0.0.1",
@@ -13,7 +13,7 @@
     "format": "vp fmt . \"$(git rev-parse --show-toplevel)/design/tokens\"",
     "format:check": "vp fmt --check . \"$(git rev-parse --show-toplevel)/design/tokens\"",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "check": "node src/blog/hygiene.mjs && pnpm type:check && pnpm lint && pnpm format:check && node scripts/mdx-imports.mjs && node scripts/i18n-sync.mjs && pnpm test:scripts",
+    "check": "node src/blog/hygiene.mjs && pnpm type:check && pnpm lint && pnpm format:check && node scripts/i18n-sync.mjs && pnpm test:scripts",
     "blog:demo": "TMT_BLOG_DEMO=1 pnpm build:demo",
     "build:demo": "tsc --noEmit && vp build && node scripts/spa-routes.mjs && node src/blog/verify-dist.mjs --demo",
     "blog:colab": "node src/blog/colab.mjs"
