@@ -43,10 +43,13 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 		// Esc on a full view goes back to its popover.
 		if target, anchor, ok := a.destinationFullMenu(); ok && code.Kind == tui.KeyEsc {
 			a.menu = nil
-			if target.kind == linkURL {
+			switch target.kind {
+			case linkURL:
 				a.linkPopover(target.value, anchor)
-			} else {
+			case linkFile:
 				a.filePopover(target.value, anchor)
+			case linkCommand:
+				a.commandPopover(*target.command, anchor)
 			}
 			return
 		}
