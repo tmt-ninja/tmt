@@ -278,6 +278,12 @@ func TestLayerRules(t *testing.T) {
 				if internal && !under(target, "internal/sys") && target != sqliteOpenPackage && !under(target, f.pkg) && !(f.test && under(target, "test")) {
 					fail("extstate imports only internal/sys and internal/sqliteopen")
 				}
+			case under(f.pkg, "internal/extobjects"):
+				// The extension object channel wire shared by Remote and Colab:
+				// no product, Core or state package.
+				if internal && !under(target, "internal/extobjects") {
+					fail("extobjects imports only itself")
+				}
 			case under(f.pkg, "internal/adapters"):
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
 					fail("adapters never import the application layer")
