@@ -308,7 +308,9 @@ var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golan
 	// generated messages and Connect handlers under internal/wire.
 	"google.golang.org/protobuf/", "connectrpc.com/connect",
 	// internal/colabmodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
-	"filippo.io/edwards25519"}
+	"filippo.io/edwards25519",
+	// The isolated Colab decoder is the only Go Yjs reader (#6938).
+	"github.com/reearth/ygo/"}
 
 func TestApprovedDependencies(t *testing.T) {
 	for _, f := range load(t) {
@@ -320,6 +322,11 @@ func TestApprovedDependencies(t *testing.T) {
 			for _, allowed := range allowedModules {
 				if strings.HasPrefix(imp, allowed) {
 					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/colabmodel") {
+						continue
+					}
+					if allowed == "github.com/reearth/ygo/" &&
+						(f.pkg != "internal/adapters/colabdecoder" ||
+							(imp != allowed+"crdt" && imp != allowed+"encoding")) {
 						continue
 					}
 					ok = true

@@ -1,0 +1,41 @@
+{
+  "source": "Native arm of hosted decoder spike 48858112611 and native decoder/child.rs project",
+  "cases": [
+    {
+      "file": "valid.bin",
+      "sha256": "9da57e25232d9d2e6342eacacd937ecc588a4e9e6d3634546dd3b1fc5315b92b",
+      "projection": "rejected",
+      "mergeOnly": "AQHKAQAoAQthbm5vdGF0aW9ucwFiAXcQY29uY3VycmVudCByZXBseQFlAQEB"
+    },
+    {
+      "file": "26.bin",
+      "sha256": "249541196bc1a9bd584f05b1c0dc8255c7b77b0b2f6b489abaf9b102f4187a4b",
+      "projection": "rejected"
+    },
+    {
+      "file": "60.bin",
+      "sha256": "12d0ff2099a8e1dc696575c1d991dd9ce97fd48424cc4351288b7d26d55e8bb1",
+      "projection": "rejected"
+    },
+    {
+      "file": "106.bin",
+      "sha256": "c6557e71b6da6e6a0491f73491421d9f3dc6e48bedd333d4b004b5e482d02d32",
+      "projection": "rejected"
+    },
+    {
+      "file": "147.bin",
+      "sha256": "38894190d6ece562b631ebf1eb57259d471ccb71405df257f3e449fa1aa6e1fb",
+      "projection": "rejected"
+    },
+    {
+      "file": "157.bin",
+      "sha256": "3d9596ca1bc9561b76f9331a0fd24f9506094ef2a1343a66ea9548e4ef45f860",
+      "projection": "rejected"
+    },
+    {
+      "file": "192.bin",
+      "sha256": "72e788684460294ac59d9cea6bbbd6654d9fc3d8e914954ed499d8a9c967f343",
+      "projection": "rejected"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
   "sources": [
     "extensions/tmt-colab/rust/tmt-colab/src/decoder/child.rs: project, projection_rejects_foreign_and_mixed_roots_and_is_fresh_after_edit, revert_clears_live_blocks_and_preserves_exact_legacy_html",
     "extensions/tmt-colab/rust/tmt-colab/tests/decoder.rs: mixed_roots_wrong_types_and_incomplete_dependencies_apply_nothing",
-    "Hosted run 48858112611: valid.bin raw merge bytes"
+    "archived-root-verdicts-v1.json: valid.bin native verdict"
   ],
   "cases": [
     {
@@ -65,10 +65,5 @@
       "inventory": {"roots": {"html": {"plainText": true}, "meta": {}}, "pendingDeleteRanges": true},
       "rejected": true
     }
-  ],
-  "archive": {
-    "file": "../../../../extensions/tmt-colab/rust/tmt-colab/tests/fixtures/hostile/valid.bin",
-    "sha256": "9da57e25232d9d2e6342eacacd937ecc588a4e9e6d3634546dd3b1fc5315b92b",
-    "mergeOnly": "AQHKAQAoAQthbm5vdGF0aW9ucwFiAXcQY29uY3VycmVudCByZXBseQFlAQEB"
-  }
+  ]
 }
