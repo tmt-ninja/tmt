@@ -186,6 +186,20 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 	case key.Code.Kind == tui.KeyEnter:
 		a.submitTalk()
 		return
+	case control && key.Code.Kind == tui.KeyChar && key.Code.Char == 'p':
+		if input.draftKey != nil {
+			a.previewPasteAtCursor()
+			return
+		}
+		// A chosen mention stays text; only pasted and quoted ranges fold.
+		cursor := input.text.Cursor()
+		for _, fold := range input.text.Folds() {
+			if _, mention := mentioned(fold); mention && (fold.Source.Start <= cursor && cursor < fold.Source.End || fold.Source.End == cursor) {
+				return
+			}
+		}
+		input.text.ToggleFold()
+		return
 	}
 	width := uint16(80)
 	if a.inputViewport != nil {
