@@ -52,6 +52,12 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   per ticket 1.44 → 1.23, reviews per 1,000 lines 1.84 → 1.29) under the headline Ben
   chose on 29 November 2026, "What did bundling PRs improve?", in the same palette.
   SHA-256: `aeb22c8eeb53b75168338f270bb288a61bce336e5778ffea8168b1de082841e5`.
+  `what-one-percent-buys-two-reset-weeks.png` charts that article's API-equivalent
+  dollars per 1% for 25 November to 9 December 2026 (Claude Ultra 11/25 $34.29,
+  12/02 pre/post reset $34.04 / $34.66; Codex Pro Lite 11/25 Windows B–D $5.46–5.54,
+  12/02 full $5.30 into paid credits 12/06) in the same palette, approved by Ben on
+  Colab page `d535a817` (W-323) on 12 December 2026.
+  SHA-256: `15abe72ed00cb51ec8e077cab32ddd5233156c7fb8238a36a87c736b402295d4`.
 
 The owner-approved blog home mock (1 November 2026, #5908) supplies the shared
 sticky header/footer, index questions, statistics and date/article/key-number rows.

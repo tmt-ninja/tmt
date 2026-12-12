@@ -1,0 +1,256 @@
+<article id="blog-article">
+<style>
+#blog-article > .usage-chart, #blog-article > .usage-table, #blog-article > .usage-legend, #blog-article > .usage-key { max-width: 760px; margin: 36px auto; }
+#blog-article .usage-chart svg { display: block; max-width: 100%; height: auto; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+#blog-article .usage-chart .g { stroke: #2b2b2b; }
+#blog-article .usage-chart text { fill: #c9c5bd; text-anchor: middle; }
+#blog-article .usage-chart .ax { text-anchor: end; fill: #8a857c; }
+#blog-article .usage-chart .pl { fill: #8a857c; font-size: 10px; }
+#blog-article .usage-chart .ut { fill: #f1ede4; font-size: 11px; }
+#blog-article .usage-chart .sw { stroke: #e2452c; stroke-dasharray: 4 3; }
+#blog-article .usage-chart .ln-ultra { fill: none; stroke: #f1ede4; stroke-width: 2; }
+#blog-article .usage-chart .ln-p200 { fill: none; stroke: #e2452c; stroke-width: 2; }
+#blog-article .usage-chart .ln-p100 { fill: none; stroke: #f0a08f; stroke-width: 2; }
+#blog-article .usage-chart rect:hover, #blog-article .usage-chart circle:hover { opacity: .82; }
+#blog-article .usage-legend { margin-top: -24px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #8a857c; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+#blog-article .usage-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1px solid #2b2b2b; }
+#blog-article .usage-key { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: #2b2b2b; border: 1px solid #2b2b2b; }
+#blog-article .usage-key div { background: #0a0a0a; padding: 18px; }
+#blog-article .usage-key b { display: block; font-size: 28px; line-height: 1.1; font-weight: 700; color: #f1ede4; }
+#blog-article .usage-key span { display: block; margin-top: 8px; font-size: 13px; line-height: 1.5; color: #8a857c; }
+#blog-article .usage-key .hot b { color: #e2452c; }
+#blog-article .usage-table { overflow-x: auto; }
+#blog-article details.usage-table summary { cursor: pointer; color: #c9c5bd; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 0; }
+#blog-article details.usage-table[open] summary { margin-bottom: 8px; }
+#blog-article .usage-table table { border-collapse: collapse; width: 100%; font-size: 13px; }
+#blog-article .usage-table caption { text-align: left; color: #8a857c; font-size: 12px; padding-bottom: 8px; }
+#blog-article .usage-table th, #blog-article .usage-table td { border-bottom: 1px solid #2b2b2b; padding: 6px 8px; text-align: right; white-space: nowrap; }
+#blog-article .usage-table th:first-child, #blog-article .usage-table td:first-child { text-align: left; }
+#blog-article strong.hl { color: #f1ede4; background: linear-gradient(transparent 48%, rgba(226,69,44,.52) 48%); padding: 0 2px; }
+#blog-article .callout { max-width: 760px; margin: 36px auto; padding: 18px 22px; border: 1px solid #2b2b2b; border-left: 3px solid #e2452c; background: #121212; }
+#blog-article .callout p { margin: 0; }
+#blog-article .callout .k { display: block; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; color: #e2452c; margin-bottom: 6px; }
+#blog-article ul.caveats { max-width: 760px; margin: 20px auto; padding: 0; list-style: none; }
+#blog-article ul.caveats li { padding: 10px 0; border-bottom: 1px solid #1f1f1f; }
+#blog-article ul.caveats b { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; color: #e2452c; margin-right: 10px; }
+</style>
+
+<p>Two weeks into our Go rewrite, both meters gave us clean new data: <strong class="hl">Claude Ultra jumped back to ~$34 per 1%</strong> (~$3.4k full week) and barely moved across a manual reset, while <strong class="hl">Codex Pro Lite held ~$5.30–$5.54 per 1%</strong> (~$530–$554 full week) until it hit 100% and spilled into paid credits. Here is the tracker through December 9 at 16:30 CST.</p>
+
+<div class="usage-key">
+<div><b>$34.29</b><span>per 1% on <strong>Claude Ultra</strong> for 11/25 (~$3,429 scaled; $33.70–$34.91)</span></div>
+<div><b>$34.04 / $34.66</b><span>per 1% on <strong>Claude Ultra</strong> for 12/02, before &amp; after manual reset</span></div>
+<div class="hot"><b>$5.30</b><span>per 1% on <strong>Codex Pro Lite 10x</strong> full 12/02 run (~$530 full week; $6.77 on 17-pt partial)</span></div>
+</div>
+
+<h2>Weekly tracker: API value per 100% window</h2>
+<p>Same running chart as <a href="https://tmt.ninja/blog/posts/what-one-percent-buys-after-october/">our November post</a>: each point scales that window’s API-equivalent tokens to a full 100% allowance (<code>API $ ÷ % used × 100</code>). Because 11/25 and 12/02 each split across resets, we plot their measured segments separately instead of pooling them.</p>
+
+<figure class="usage-chart">
+<svg viewBox="0 0 640 284" width="100%" role="img" aria-label="Weekly tracker of API-equivalent dollars per 100% window across 11 weeks from 09/27 to 12/02. Claude Max 5x: 1,700 (09/27). Claude Ultra: 3,030 (10/02), 2,610 (10/07), 2,750 (10/14), 2,890 (10/21), at most 3,720 (10/28), 3,230 (11/04), 2,400 (11/11), 2,050 (11/18*), 3,429 scaled (11/25*), 3,404 before manual reset and 3,466 after manual reset (12/02*). ChatGPT Pro 200: 970 (10/14), 990 (10/21), at most 1,065 (10/28), 740 (11/04), 908 (11/11). ChatGPT Pro 100 / Pro Lite: 950 (10/07), 656 (11/18*), 554 Window B and 546 Window C (11/25*), 677 partial and 530 full (12/02*). Google AI Pro: 140 to 257 (11/11).">
+<line class="g" x1="56" x2="628" y1="224.0" y2="224.0"></line><text class="ax" x="50" y="228.0">$0</text>
+<line class="g" x1="56" x2="628" y1="174.0" y2="174.0"></line><text class="ax" x="50" y="178.0">$1,000</text>
+<line class="g" x1="56" x2="628" y1="124.0" y2="124.0"></line><text class="ax" x="50" y="128.0">$2,000</text>
+<line class="g" x1="56" x2="628" y1="74.0" y2="74.0"></line><text class="ax" x="50" y="78.0">$3,000</text>
+<line class="g" x1="56" x2="628" y1="24.0" y2="24.0"></line><text class="ax" x="50" y="28.0">$4,000</text>
+<line class="sw" x1="314.5" x2="314.5" y1="18" y2="224"></line>
+<text class="pl" x="319" y="20" style="text-anchor:start;fill:#e2452c">10/29–30 plan changes</text>
+<line class="sw" x1="473.5" x2="473.5" y1="18" y2="224"></line>
+<text class="pl" x="469" y="34" style="text-anchor:end;fill:#e2452c">11/18 10x + 6.2</text>
+<polyline class="ln-ultra" points="129,72.5 182,93.5 235,86.5 288,79.5 341,38.0 394,62.5 447,104.0 500,121.5"></polyline>
+<polyline class="ln-p200" points="235,175.5 288,174.5 341,170.75 394,187.0 447,178.6"></polyline>
+<circle cx="76" cy="139.0" r="4.5" fill="#8a857c"><title>09/27 · Claude Max 5x: $1,700/wk</title></circle>
+<text class="pl" x="76" y="129.0">$1.7k</text>
+<circle cx="129" cy="72.5" r="4.5" fill="#f1ede4"><title>10/02 · Claude Ultra (C, 97%): $3,030/wk</title></circle>
+<circle cx="182" cy="93.5" r="4.5" fill="#f1ede4"><title>10/07 · Claude Ultra (D, 95%): $2,610/wk</title></circle>
+<circle cx="235" cy="86.5" r="4.5" fill="#f1ede4"><title>10/14 · Claude Ultra (E, 93%): $2,750/wk</title></circle>
+<circle cx="288" cy="79.5" r="4.5" fill="#f1ede4"><title>10/21 · Claude Ultra (G, 96%): $2,890/wk</title></circle>
+<circle cx="341" cy="38.0" r="4.5" fill="#f1ede4"><title>10/28 · Claude Ultra (C1, ≥86%): ≤$3,720/wk</title></circle>
+<circle cx="394" cy="62.5" r="4.5" fill="#f1ede4"><title>11/04 · Claude Ultra (C2, 52%): $3,230/wk</title></circle>
+<circle cx="447" cy="104.0" r="4.5" fill="#f1ede4"><title>11/11 · Claude Ultra (C3, 94%): $2,400/wk</title></circle>
+<circle cx="500" cy="121.5" r="4.5" fill="#f1ede4"><title>11/18* · Claude Ultra (C4, 59% partial): $2,050/wk</title></circle>
+<text class="pl" x="341" y="29.0">≤$3.7k</text>
+<text class="pl" x="500" y="111.5">$2.0k*</text>
+<circle cx="553" cy="52.55" r="4.5" fill="#f1ede4"><title>11/25* · Claude Ultra (57%): $3,429/wk scaled</title></circle>
+<text class="ut" x="553" y="41.55">$3.4k</text>
+<circle cx="600" cy="53.8" r="4.5" fill="#f1ede4"><title>12/02* · Claude Ultra pre-reset (90%): $3,404/wk scaled</title></circle>
+<circle cx="612" cy="50.7" r="4.5" fill="#f1ede4"><title>12/02* · Claude Ultra post-reset (60%): $3,466/wk scaled</title></circle>
+<text class="ut" x="628" y="39.7" style="text-anchor:end">$3.4k / $3.5k</text>
+<circle cx="235" cy="175.5" r="4.5" fill="#e2452c"><title>10/14 · ChatGPT Pro 200: $970/wk</title></circle>
+<circle cx="288" cy="174.5" r="4.5" fill="#e2452c"><title>10/21 · ChatGPT Pro 200: $990/wk</title></circle>
+<circle cx="341" cy="170.75" r="4.5" fill="#e2452c"><title>10/28 · ChatGPT Pro 200: ≤$1,065/wk</title></circle>
+<circle cx="394" cy="187.0" r="4.5" fill="#e2452c"><title>11/04 · ChatGPT Pro 200 (W1, 49%): $740/wk</title></circle>
+<circle cx="447" cy="178.6" r="4.5" fill="#e2452c"><title>11/11 · ChatGPT Pro 200 (W2, 86%): $908/wk</title></circle>
+<circle cx="182" cy="176.5" r="4.5" fill="#f0a08f"><title>10/07 · ChatGPT Pro 100: $950/wk</title></circle>
+<circle cx="500" cy="191.2" r="4.5" fill="#f0a08f"><title>11/18* · ChatGPT Pro Lite 10x (W3, 98%): $656/wk</title></circle>
+<text class="pl" x="500" y="181.2">$656</text>
+<circle cx="548" cy="196.3" r="4.5" fill="#f0a08f"><title>11/25* · Pro Lite (Window B, 100%): $554/wk</title></circle>
+<circle cx="558" cy="196.7" r="4.5" fill="#f0a08f"><title>11/25* · Pro Lite (Window C, 100%): $546/wk</title></circle>
+<text class="pl" x="553" y="185.3">$554 / $546</text>
+<circle cx="600" cy="190.15" r="4.5" fill="#0a0a0a" stroke="#f0a08f" stroke-width="2"><title>12/02* · Pro Lite partial (3%→20%): $677/wk scaled</title></circle>
+<circle cx="612" cy="197.5" r="4.5" fill="#f0a08f"><title>12/02* · Pro Lite full (0%→100%): $530/wk</title></circle>
+<text class="ut" x="628" y="179.15" style="text-anchor:end">$677 / $530</text>
+<line x1="447" x2="447" y1="211.15" y2="217.0" stroke="#5b7fa6" stroke-width="3"></line>
+<circle cx="447" cy="214.07" r="3.5" fill="#5b7fa6"><title>11/11 · Google AI Pro: $140–257/wk est.</title></circle>
+<text x="76" y="246">09/27</text>
+<text x="129" y="246">10/02</text>
+<text x="182" y="246">10/07</text>
+<text x="235" y="246">10/14</text>
+<text x="288" y="246">10/21</text>
+<text x="341" y="246">10/28</text>
+<text x="394" y="246">11/04</text>
+<text x="447" y="246">11/11</text>
+<text x="500" y="246">11/18*</text>
+<text x="553" y="246">11/25*</text>
+<text x="606" y="246">12/02*</text>
+<text class="pl" x="342" y="268">week starting (* partial or split window; hollow dot = 17-pt partial; credits excluded)</text>
+</svg>
+<figcaption>Estimated API-equivalent dollars per full 100% weekly window, by plan. The last two weeks plot each measured reset segment separately. Hover any dot for exact window numbers.</figcaption>
+</figure>
+<p class="usage-legend"><span><i style="background:#f1ede4"></i>Claude Ultra ($200)</span><span><i style="background:#8a857c"></i>Claude Max 5x ($100)</span><span><i style="background:#e2452c"></i>ChatGPT Pro 200 ($200)</span><span><i style="background:#f0a08f"></i>ChatGPT Pro 100 / Lite ($100)</span><span><i style="background:#5b7fa6"></i>Google AI Pro</span></p>
+
+<details class="usage-table"><summary>Show full 11-week tracker table</summary>
+<table>
+<caption>Weekly 100%-window API-equivalent USD by plan (blank = not run or unmeasured)</caption>
+<thead><tr><th scope="col">Week</th><th scope="col">Claude Max 5x</th><th scope="col">Claude Ultra</th><th scope="col">Pro 100 / Lite</th><th scope="col">Pro 200</th><th scope="col">Google AI Pro</th></tr></thead>
+<tbody>
+<tr><td>09/27</td><td>$1,700</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>10/02</td><td>—</td><td>$3,030</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>10/07</td><td>—</td><td>$2,610</td><td>$950</td><td>—</td><td>—</td></tr>
+<tr><td>10/14</td><td>—</td><td>$2,750</td><td>—</td><td>$970</td><td>—</td></tr>
+<tr><td>10/21</td><td>—</td><td>$2,890</td><td>—</td><td>$990</td><td>—</td></tr>
+<tr><td>10/28</td><td>—</td><td>≤$3,720</td><td>—</td><td>≤$1,065</td><td>—</td></tr>
+<tr><td>11/04</td><td>—</td><td>$3,230</td><td>—</td><td>$740</td><td>—</td></tr>
+<tr><td>11/11</td><td>—</td><td>$2,400</td><td>—</td><td>$908</td><td>$140–257</td></tr>
+<tr><td>11/18*</td><td>—</td><td>$2,050</td><td>$656</td><td>—</td><td>—</td></tr>
+<tr><td>11/25*</td><td>—</td><td>$3,429 (scaled)</td><td>$554 (B), $546 (C)</td><td>—</td><td>—</td></tr>
+<tr><td>12/02*</td><td>—</td><td>$3,404 pre-reset / $3,466 post-reset</td><td>$677 partial / $530 full</td><td>—</td><td>—</td></tr>
+</tbody>
+</table>
+</details>
+
+<h2>Claude Ultra: back in the $34/1% Opus band</h2>
+<p>In November, Claude dipped to $20.5/1% while Fable 5.2 made up 33% of priced spend. Over these two weeks, Fable dropped to zero in our retained logs—and Claude landed right back where Opus sat in October:</p>
+
+<figure class="usage-chart">
+<svg viewBox="0 0 640 250" width="100%" role="img" aria-label="Claude Ultra measured windows stacked by model (API-equivalent dollars): C4 11/18 partial total 1,209 dollars (Opus 805, Fable 404, $20.5 per 1%, 59% used); 11/25 total 1,955 dollars (Opus 1,951, Sonnet 4, $34.29 per 1%, 57% used); 12/02 pre-reset total 3,063 dollars (Opus 3,063, $34.04 per 1%, 90% used); 12/07 post-reset total 2,080 dollars (Opus 2,080, $34.66 per 1%, 60% used).">
+<line class="g" x1="56" x2="628" y1="204.0" y2="204.0"></line><text class="ax" x="50" y="208.0">$0</text>
+<line class="g" x1="56" x2="628" y1="154.0" y2="154.0"></line><text class="ax" x="50" y="158.0">$1,000</text>
+<line class="g" x1="56" x2="628" y1="104.0" y2="104.0"></line><text class="ax" x="50" y="108.0">$2,000</text>
+<line class="g" x1="56" x2="628" y1="54.0" y2="54.0"></line><text class="ax" x="50" y="58.0">$3,000</text>
+<line class="g" x1="56" x2="628" y1="14.0" y2="14.0"></line><text class="ax" x="50" y="18.0">$3,800</text>
+<line class="sw" x1="462" x2="462" y1="14" y2="204"></line>
+<text class="pl" x="466" y="24" style="text-anchor:start;fill:#e2452c">12/07 00:30 reset</text>
+<rect x="104" y="163.75" width="56" height="40.25" fill="#f1ede4"><title>C4 · 11/18* · Opus 5.5: $805</title></rect>
+<rect x="104" y="143.55" width="56" height="20.2" fill="#c9a24a"><title>C4 · 11/18* · Fable 5.2: $404</title></rect>
+<text class="ut" x="132" y="135.55">$20.5 / 1%</text>
+<text x="132" y="224">C4 · 11/18*</text>
+<text class="pl" x="132" y="240">59% (33% Fable)</text>
+<rect x="232" y="106.47" width="56" height="97.53" fill="#f1ede4"><title>11/25 · Opus 5.5: $1,951</title></rect>
+<rect x="232" y="106.07" width="56" height="0.4" fill="#8a857c"><title>11/25 · Sonnet 5.5: $4</title></rect>
+<text class="ut" x="260" y="98.07">$34.29 / 1%</text>
+<text x="260" y="224">11/25</text>
+<text class="pl" x="260" y="240">57% used</text>
+<rect x="360" y="50.83" width="56" height="153.17" fill="#f1ede4"><title>12/02 pre-reset · Opus 5.5: $3,063 (100%→10% left)</title></rect>
+<text class="ut" x="388" y="42.83">$34.04 / 1%</text>
+<text x="388" y="224">12/02 pre</text>
+<text class="pl" x="388" y="240">90% used</text>
+<rect x="508" y="100.01" width="56" height="103.99" fill="#f1ede4"><title>12/07 post-reset · Opus 5.5: $2,080 (90%→30% left)</title></rect>
+<text class="ut" x="536" y="92.01">$34.66 / 1%</text>
+<text x="536" y="224">12/07 post</text>
+<text class="pl" x="536" y="240">60% used</text>
+</svg>
+<figcaption>Claude Ultra, API-equivalent dollars per measured interval stacked by model; figure above each bar is dollars per 1%. Pre- and post-reset segments stay separate.</figcaption>
+</figure>
+<p class="usage-legend"><span><i style="background:#f1ede4"></i>Opus 5.5</span><span><i style="background:#c9a24a"></i>Fable 5.2</span><span><i style="background:#8a857c"></i>Sonnet 5.5</span></p>
+
+<ul>
+<li><strong>Pure Opus, familiar rate:</strong> Opus 5.5 was 99.79% of the 11/25 interval ($34.29/1%, with minor Sonnet and Haiku), over 99.99% before the Dec 7 reset (three Haiku rows), and 100% after. <strong class="hl">The drop to zero Fable and the rebound into October’s $30–35/1% range moved together</strong>—off-host usage is unmeasured, so we leave it as an observed shift rather than a causal claim.</li>
+<li><strong>Manual reset barely budged it:</strong> We reset Claude around 00:30 CST on December 7. Pre-reset (<code>12/02 16:35</code> – <code>12/06 22:35 CST</code>, 100%→10% left) came in at <strong>$34.04/1%</strong> ($33.66–$34.42); post-reset (<code>12/07 09:35</code> – <code>12/08 23:55 CST</code>, 90%→30% left) came in at <strong>$34.66/1%</strong> ($34.09–$35.25).</li>
+<li><strong>No pooling:</strong> Uncovered hours right around the reset and before the Dec 9 cutoff stay out of both numbers.</li>
+</ul>
+
+<h2>Codex Pro Lite (10x): steady ~$5.30–$5.54, then credits</h2>
+<p>Once Astra 6.2 dropped out of routine seats, four full or near-full Pro Lite windows all landed in the same tight band before our allowance ran dry on December 6:</p>
+
+<figure class="usage-chart">
+<svg viewBox="0 0 640 250" width="100%" role="img" aria-label="Codex Pro Lite 10x measured windows stacked by model (API-equivalent dollars): W3 11/18 total 643 dollars (Sol 6.2 251, Astra 6.2 352, Astra 6 29, Terra 6.1 11, $6.6 per 1%, 98% used); 11/25 B total 554 dollars (Sol 6.2 534, Astra 6.2 20, $5.54 per 1%, 100%); 11/25 C total 546 dollars (Sol 6.2 528, Astra 6.2 12, Astra 6 6, $5.46 per 1%, 100%); 11/25 D total 509 dollars (Sol 6.2 509, $5.47 per 1%, 93%); 12/02 partial total 115 dollars (Sol 6.2 115, $6.77 per 1%, 3% to 20%); 12/03 full total 530 dollars (Sol 6.2 530, $5.30 per 1%, 0% to 100%), followed by first observed paid credit draw on 12/06 at 20:31 CST.">
+<line class="g" x1="56" x2="628" y1="204.0" y2="204.0"></line><text class="ax" x="50" y="208.0">$0</text>
+<line class="g" x1="56" x2="628" y1="156.5" y2="156.5"></line><text class="ax" x="50" y="160.5">$200</text>
+<line class="g" x1="56" x2="628" y1="109.0" y2="109.0"></line><text class="ax" x="50" y="113.0">$400</text>
+<line class="g" x1="56" x2="628" y1="61.5" y2="61.5"></line><text class="ax" x="50" y="65.5">$600</text>
+<line class="g" x1="56" x2="628" y1="14.0" y2="14.0"></line><text class="ax" x="50" y="18.0">$800</text>
+<rect x="556" y="14" width="72" height="190" fill="#e2452c" style="opacity:.08"></rect>
+<line class="sw" x1="556" x2="556" y1="14" y2="204"></line>
+<text class="pl" x="552" y="24" style="text-anchor:end;fill:#e2452c">12/06 20:31</text>
+<text class="ut" x="592" y="106" style="fill:#e2452c">Credits</text>
+<text class="pl" x="592" y="122">first draw</text>
+<text class="pl" x="592" y="136">(unpriced)</text>
+<rect x="74" y="144.39" width="46" height="59.61" fill="#c7351e"><title>W3 · 11/18 · Sol 6.2: $251</title></rect>
+<rect x="74" y="60.79" width="46" height="83.6" fill="#5b7fa6"><title>W3 · 11/18 · Astra 6.2: $352</title></rect>
+<rect x="74" y="53.9" width="46" height="6.89" fill="#f1ede4"><title>W3 · 11/18 · Astra 6: $29</title></rect>
+<rect x="74" y="51.29" width="46" height="2.61" fill="#f0a08f"><title>W3 · 11/18 · Terra 6.1: $11</title></rect>
+<text class="ut" x="97" y="43.29">$6.6 / 1%</text>
+<text x="97" y="224">W3 · 11/18</text>
+<text class="pl" x="97" y="240">98%</text>
+<rect x="154" y="77.18" width="46" height="126.82" fill="#c7351e"><title>11/25 B · Sol 6.2: $534</title></rect>
+<rect x="154" y="72.5" width="46" height="4.68" fill="#5b7fa6"><title>11/25 B · Astra 6.2: $20</title></rect>
+<text class="ut" x="177" y="64.5">$5.54 / 1%</text>
+<text x="177" y="224">11/25 B</text>
+<text class="pl" x="177" y="240">100%</text>
+<rect x="234" y="78.65" width="46" height="125.35" fill="#c7351e"><title>11/25 C · Sol 6.2: $528</title></rect>
+<rect x="234" y="75.82" width="46" height="2.83" fill="#5b7fa6"><title>11/25 C · Astra 6.2: $12</title></rect>
+<rect x="234" y="74.35" width="46" height="1.47" fill="#f1ede4"><title>11/25 C · Astra 6: $6</title></rect>
+<text class="ut" x="257" y="66.35">$5.46 / 1%</text>
+<text x="257" y="224">11/25 C</text>
+<text class="pl" x="257" y="240">100%</text>
+<rect x="314" y="83.18" width="46" height="120.82" fill="#c7351e"><title>11/25 D · Sol 6.2: $509</title></rect>
+<text class="ut" x="337" y="75.18">$5.47 / 1%</text>
+<text x="337" y="224">11/25 D</text>
+<text class="pl" x="337" y="240">93%</text>
+<rect x="394" y="176.66" width="46" height="27.34" fill="#c7351e" stroke="#c7351e" stroke-width="1.5" style="fill-opacity:.35;stroke-dasharray:4 3"><title>12/02–03 partial · Sol 6.2: $115 (3%→20%, 17 pts)</title></rect>
+<text class="ut" x="417" y="168.66">$6.77 / 1%</text>
+<text x="417" y="224">12/02*</text>
+<text class="pl" x="417" y="240">3→20%</text>
+<rect x="474" y="78.2" width="46" height="125.8" fill="#c7351e"><title>12/03–06 full · Sol 6.2: $530 (0%→100%)</title></rect>
+<text class="ut" x="497" y="70.2">$5.30 / 1%</text>
+<text x="497" y="224">12/03–06</text>
+<text class="pl" x="497" y="240">0→100%</text>
+</svg>
+<figcaption>Codex Pro Lite (10x), API-equivalent dollars per measured window stacked by model (auto-review excluded; short 3-pt 11/25 Window E withheld); figure above each bar is dollars per 1%.</figcaption>
+</figure>
+<p class="usage-legend"><span><i style="background:#c7351e"></i>Sol 6.2</span><span><i style="background:#5b7fa6"></i>Astra 6.2</span><span><i style="background:#f1ede4"></i>Astra 6</span><span><i style="background:#f0a08f"></i>Terra 6.1</span></p>
+
+<ul>
+<li><strong>Full windows barely moved:</strong> 11/25 Windows B (<strong>$5.54/1%</strong>, 100%), C (<strong>$5.46/1%</strong>, 100%), and D (<strong>$5.47/1%</strong>, 93%) led straight into 12/02’s full 0%→100% run at <strong>$5.30/1%</strong> ($5.24–$5.35, ending <code>12/06 20:24 CST</code>). <strong class="hl">On Sol 6.2, a full Pro Lite window reliably buys ~$530–$554 in API value.</strong></li>
+<li><strong>Why the $6.77 bar looks tiny:</strong> That first 12/02 segment was already at 3% when capture started and stopped at 20% (<code>12/03 15:38 CST</code>)—only $115 across 17 points, so whole-point rounding spreads it across $6.39–$7.19.</li>
+<li><strong>Paid credits started on Dec 6:</strong> We planned to turn on credits from Dec 5, but the first observed balance draw hit on <strong class="hl">December 6 at 20:31 CST—seven minutes after the meter hit 100%</strong>. We report no dollar spend or per-1% rate for credits because we have no billing evidence for them yet.</li>
+</ul>
+
+<details class="usage-table"><summary>Show 11/25 &amp; 12/02 per-window totals</summary>
+<table>
+<caption>Direct local transcript / rollout totals (auto-review excluded; times in CST)</caption>
+<thead><tr><th scope="col">Window</th><th scope="col">Plan</th><th scope="col">Used</th><th scope="col">Total $</th><th scope="col">$/1% (rounding range)</th><th scope="col">100% eq.</th></tr></thead>
+<tbody>
+<tr><td>11/25 Claude</td><td>Ultra</td><td>57% (73→16% left)</td><td>$1,955</td><td>$34.29 ($33.70–$34.91)</td><td>$3,429</td></tr>
+<tr><td>12/02 pre-reset</td><td>Ultra</td><td>90% (100→10% left)</td><td>$3,063</td><td>$34.04 ($33.66–$34.42)</td><td>$3,404</td></tr>
+<tr><td>12/07 post-reset</td><td>Ultra</td><td>60% (90→30% left)</td><td>$2,080</td><td>$34.66 ($34.09–$35.25)</td><td>$3,466</td></tr>
+<tr><td>11/25 Window B</td><td>Pro Lite</td><td>100%</td><td>$554</td><td>$5.54</td><td>$554</td></tr>
+<tr><td>11/25 Window C</td><td>Pro Lite</td><td>100%</td><td>$546</td><td>$5.46</td><td>$546</td></tr>
+<tr><td>11/25 Window D</td><td>Pro Lite</td><td>93%</td><td>$509</td><td>$5.47</td><td>$547</td></tr>
+<tr><td>12/02–03 partial</td><td>Pro Lite</td><td>17% (3→20%)</td><td>$115</td><td>$6.77 ($6.39–$7.19)</td><td>$677</td></tr>
+<tr><td>12/03–06 full</td><td>Pro Lite</td><td>100% (0→100%)</td><td>$530</td><td>$5.30 ($5.24–$5.35)</td><td>$530</td></tr>
+</tbody>
+</table>
+</details>
+
+<div class="callout"><span class="k">TAKEAWAY</span><p><strong class="hl">Model mix still drives the weekly swing more than plan resets.</strong> Back on pure Opus, Claude Ultra held ~$34/1% (~$3.4k full week) on both sides of a manual reset, while Pro Lite on Sol 6.2 held $5.30–$5.54/1% (~$530–$554 full week) right up until paid credits took over.</p></div>
+
+<h2>Method and limits</h2>
+<ul class="caveats">
+<li><b>DATA</b>Replayed the frozen 11/25 close and extracted local logs through Dec 9 16:30 CST—deduped transcripts for Claude, cumulative token deltas for Codex—priced at API list rates and matched to meter timestamps within each segment. Ranges show whole-point meter precision.</li>
+<li><b>CODEX ROLLOUTS</b>After the PM database series ended on Dec 3 07:42 UTC, Codex meter and credit readings come from local JSONL session rollouts. Two overlapping rollouts agree on the 0%→100% reset timestamp and opening balance right before the first draw, supporting one account (snapshots carry no stable account ID).</li>
+<li><b>WITHHELD</b>Short 11/25 Codex Window E (3 pts), uncovered reset/cutoff gaps, and credit-funded activity carry no tracker rate. Auto-review is excluded.</li>
+<li><b>GAPS</b>The Dec 6 tmux restart left gaps in PM main-seat ingest, Claude per-seat ingest is missing, and local logs do not capture off-host usage.</li>
+</ul>
+</article>
