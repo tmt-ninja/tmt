@@ -558,6 +558,7 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 	if place.list != nil {
 		a.paintTree(buffer, *place.list, split)
 	}
+	a.conversation.pane = place.conversation
 	if place.conversation != nil {
 		if a.tab == TabAgents && a.rightTab == RightMeasure {
 			a.renderMeasure(buffer, *place.conversation)
