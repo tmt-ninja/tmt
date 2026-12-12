@@ -367,7 +367,10 @@ func settleClaim(ctx context.Context, settle func(context.Context, core.DigestSe
 	case ports.DeliveryNotStarted:
 		state = core.DigestStateDefinitelyUnsent
 	}
-	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	// Let the storage writer spend its five-second SQLite busy allowance
+	// and retain the original second for settlement. Retry no transport.
+	const settlementBudget = 5*time.Second + time.Second
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), settlementBudget)
 	defer cancel()
 	_, err := settle(finish, core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID,
 		AttemptToken: batch.AttemptToken, Outcome: state, MessageStarted: started && state == core.DigestStateDelivered, NowMs: now})

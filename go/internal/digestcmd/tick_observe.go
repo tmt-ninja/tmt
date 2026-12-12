@@ -360,10 +360,20 @@ func (p *tickObserver) flush(ctx context.Context, row tickObservation, rule stri
 			failure = invalidObservation()
 		} else {
 			switch doc.text("state") {
-			case "delivered", "not_idle", "nothing_due", "unavailable":
+			case "nothing_due":
+				failure = p.checkNothingDue(ctx, row.id)
+				if failure == nil {
+					p.record(ctx, row, rule, "nothing_due")
+				}
+			case "delivered", "not_idle", "unavailable":
 				p.record(ctx, row, rule, doc.text("state"))
 			case "uncertain":
-				failure = &operationError{"DIGEST_DELIVERY_UNCERTAIN", "Core retained an uncertain checklist; inspect it before any retry"}
+				if doc.text("reason") == "stale_idle_claim" {
+					p.record(ctx, row, rule, digesthistory.StaleIdleOutcome)
+					p.fail(row.id, &operationError{"DIGEST_DELIVERY_UNCERTAIN", "Core closed a stalled idle claim as uncertain; inspect the retained input before any retry"})
+				} else {
+					failure = &operationError{"DIGEST_DELIVERY_UNCERTAIN", "Core retained an uncertain checklist; inspect it before any retry"}
+				}
 			default:
 				failure = invalidObservation()
 			}
@@ -373,6 +383,31 @@ func (p *tickObserver) flush(ctx context.Context, row tickObservation, rule stri
 		p.refuse(ctx, row, rule, failure)
 	}
 	p.collectHistory(ctx, row.id)
+}
+
+// Held includes sealed work and restricted arrivals. Only a fresh positive
+// due count contradicts nothing_due. Never retry a transport on this signal.
+func (p *tickObserver) checkNothingDue(ctx context.Context, id string) *operationError {
+	if !p.alive(ctx) {
+		return nil
+	}
+	ids := []string{id}
+	doc, failure := p.api(ctx, "digest.stats.show", map[string][]string{"identities": ids})
+	if failure != nil {
+		return failure
+	}
+	rows, failure := orderedDigestRows(doc, "stats", ids)
+	if failure != nil {
+		return failure
+	}
+	due, ok := rows[0].number("dueCount")
+	if !ok {
+		return invalidObservation()
+	}
+	if due > 0 {
+		return &operationError{"DIGEST_DUE_PENDING", "Core still reports eligible items after an empty flush"}
+	}
+	return nil
 }
 
 func (p *tickObserver) refuse(ctx context.Context, row tickObservation, rule string, failure *operationError) {

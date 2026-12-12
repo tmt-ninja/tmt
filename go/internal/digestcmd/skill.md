@@ -63,6 +63,15 @@ Successful ticks are silent unless Core needs an upgrade for orchestration recei
 
 ## Read status
 
+When Digest is enabled, status warns on standard error if the last recorded
+tick is over three minutes old or if a backlog that old has no tick record.
+Check `tmt tick status --json` for clock
+ownership. Decision rows record changes, so gaps alone do not imply missed
+ticks. A flush that finds a full idle claim stranded for two minutes records
+`uncertain` with reason `stale_idle_claim`. Inspect the input in `tmt x`.
+The sealed items stay out of later batches. Independent arrivals can proceed
+on a later tick.
+
 `tmt digest status --json` returns one read-only document for all saved identities, with resolved modes, held-message counts and ready-made labels. Use `--window 24h|7d|30d|lifetime` (default 24h) for estimated context-input tokens avoided; `savings.series` splits a recent window into the same buckets as `usage report` (hourly for 24h, daily beyond); `--max-buckets N` (1-720, recent windows only) cuts it on Core's `consumption.history` grid for the same `maxBuckets` instead, so 7d with 168 is hourly. Each row also carries Core's `nextEligibleAtMs` and `lastDelivery` (the latest delivery turn: `messages` in `batches`). Lifetime starts when Digest begins collecting; unavailable or incomplete evidence is never zero. This is a gross estimate, not billed tokens or turns saved. Additive `cost` quotes the latest evidenced model at standard base uncached input list price; label it as an estimate at list price, never money saved. `percent` matches whole closed-minute input evidence for a recent window; lifetime percent is null. Missing prices, models or coverage remain null. It does not tick, deliver messages or change settings. Prices come from one public file that `status` refetches anonymously from the repository (2 s deadline, at most every 30 s, no token) and falls back to a private cache and then the built-in table; `pricing.origin` says which. Set `TMT_DIGEST_PRICING_URL=off` to turn that request off.
 
 ## Read usage

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -160,6 +162,90 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 	if done := call(t, "digest.checklist.settle", settle); done.Status != 0 || !strings.Contains(string(done.Body), `"changed":true`) {
 		t.Fatalf("exact settlement = %s", done.Body)
 	}
+	t.Run("stalled idle paste retains sealed input and releases only later work", func(t *testing.T) {
+		ctx := t.Context()
+		claim := core.DigestClaim{IdentityID: worker, Opportunity: core.DigestOpportunityIdle, Kind: core.DigestProjectionFull,
+			ChecklistID: "00000000-0000-4000-8000-000000000001", AttemptToken: "00000000-0000-4000-8000-000000000002", NowMs: now}
+		// The next arrival is beyond the first offer's due watermark.
+		later := in
+		later.RequestID = "req_09175482-a733-409c-b94e-05f93de8e1a9"
+		later.AttemptID = core.AttemptID("a_" + string(later.RequestID))
+		later.Message = "independent arrival"
+		later.ExpiresAtMs = now + 600000
+		if got, err := storage.NewRequestService(session.store, digestTestClock(now)).Enqueue(ctx, later); err != nil || got.DigestUntilMs == nil {
+			t.Fatalf("later arrival: %+v %v", got, err)
+		}
+		// Simulate the sender disappearing just after sealing its one item.
+		reservation := core.BindingReservation{
+			Target: core.Binding{ID: "22222222-2222-4222-8222-222222222222", IdentityID: worker, PaneID: "%1", PanePID: 789, PaneIncarnation: new("pane-start"),
+				Server: core.ServerEvidence{Host: "tmux", ID: "33333333-3333-4333-8333-333333333333", Socket: filepath.Join(root.Dir, "fixture.sock"), PID: 456, StartTime: "server-start"}},
+			Publisher: core.ProcessIncarnation{PID: 123, StartIdentity: "publisher-start"}, CreatedAtMs: now, ExpiresAtMs: now + 1000,
+		}
+		if err := session.store.Write(ctx, func(tx ports.StoreTx) error {
+			if ok, err := tx.Bindings().Reserve(reservation, nil); err != nil || !ok {
+				return fmt.Errorf("reserve: %t %v", ok, err)
+			}
+			if bound, err := tx.Bindings().Activate(reservation, nil, now); err != nil || bound == nil {
+				return fmt.Errorf("activate: %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := session.store.Claim(ctx, claim)
+		if err != nil || sealed == nil {
+			t.Fatalf("initial idle claim: %+v %v", sealed, err)
+		}
+		if due, err := session.store.MarkDue(ctx, core.DigestDueQuery{IdentityID: worker, NowMs: now + 200}); err != nil || due.HeldCount != 1 || due.ThroughSequence <= sealed.ThroughSequence {
+			t.Fatalf("due: %+v %v", due, err)
+		}
+		stats := func(at, held, due uint64) {
+			t.Helper()
+			rows, err := session.store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{worker}, NowMs: at})
+			if err != nil || len(rows) != 1 || rows[0].HeldCount != held || rows[0].DueCount != due {
+				t.Fatalf("stats at %d: %+v %v", at, rows, err)
+			}
+		}
+		flush := func(at uint64, state, reason string) {
+			t.Helper()
+			result, err := session.flushChecklist(ctx, flushInput{IdentityID: worker}, at, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := result.(map[string]any)
+			if got, _ := doc["reason"].(string); got != reason || doc["state"] != state {
+				t.Fatalf("flush at %d: %+v", at, doc)
+			}
+		}
+		stats(now+119999, 2, 0)
+		flush(now+119999, "nothing_due", "")
+		stats(now+120000, 2, 0)
+		flush(now+120000, "uncertain", "stale_idle_claim")
+		stats(now+120001, 1, 1)
+		timeline, err := session.store.ReadResponseTimeline(ctx, storage.ResponseTimelineQuery{IdentityID: worker, Limit: 10, NowMs: now + 120001})
+		if err != nil || len(timeline.Entries) != 1 || timeline.Entries[0].Delivery != "uncertain" || timeline.Entries[0].RequestID == nil || *timeline.Entries[0].RequestID != in.RequestID {
+			t.Fatalf("uncertain input missing from x: %+v %v", timeline, err)
+		}
+		if changed, err := session.store.Settle(ctx, core.DigestSettlement{IdentityID: worker, ChecklistID: sealed.ID, AttemptToken: sealed.AttemptToken, Outcome: core.DigestStateDefinitelyUnsent, NowMs: now + 120002}); changed || err == nil {
+			t.Fatal("late sender released uncertain input")
+		}
+		deliveries := 0
+		send := func(_ context.Context, body string) (ports.DeliveryOutcome, bool, error) {
+			deliveries++
+			if strings.Contains(body, string(in.RequestID)) || !strings.Contains(body, string(later.RequestID)) {
+				t.Fatal("wrong sealed membership")
+			}
+			return ports.DeliveryDelivered, false, nil
+		}
+		input := digest.ClaimInput{IdentityID: worker, Opportunity: core.DigestOpportunityIdle, NowMs: now + 120003}
+		if result, err := digest.DeliverChecklist(ctx, session.store, input, send); err != nil || result == nil || *result != ports.DeliveryDelivered {
+			t.Fatalf("next offer: %v %v", result, err)
+		}
+		if result, err := digest.DeliverChecklist(ctx, session.store, input, send); err != nil || result != nil || deliveries != 1 {
+			t.Fatal("replayed checklist")
+		}
+		stats(now+120004, 0, 0)
+	})
 	t.Run("quiet result waits for a turn boundary", func(t *testing.T) {
 		in.RequestID = "req_7824dc24-aa1b-4b92-a959-4f456f058bc7"
 		in.AttemptID = core.AttemptID("a_" + string(in.RequestID))

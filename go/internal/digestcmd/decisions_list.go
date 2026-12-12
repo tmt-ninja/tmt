@@ -19,6 +19,7 @@ type decisionRow struct {
 	HeldCount       uint64  `json:"heldCount"`
 	OldestHeldAgeMs *uint64 `json:"oldestHeldAgeMs"`
 	Outcome         *string `json:"outcome"`
+	Reason          string  `json:"reason,omitempty"`
 }
 
 func (c coreClient) listDecisions(ctx context.Context, since string) ([]byte, *operationError) {
@@ -56,9 +57,14 @@ func (c coreClient) listDecisions(ctx context.Context, since string) ([]byte, *o
 			return nil, historyFailure(err)
 		}
 		for _, decision := range decisions {
+			reason := ""
+			if decision.Outcome != nil && *decision.Outcome == digesthistory.StaleIdleOutcome {
+				reason = "stale_idle_claim"
+				decision.Outcome = new("uncertain")
+			}
 			rows = append(rows, decisionRow{
 				decision.AtMs, decision.Identity, names[decision.Identity], decision.Mode(), decision.IntervalMs,
-				decision.FlushCount, decision.Rule, decision.HeldCount, decision.OldestHeldAgeMs, decision.Outcome,
+				decision.FlushCount, decision.Rule, decision.HeldCount, decision.OldestHeldAgeMs, decision.Outcome, reason,
 			})
 		}
 	}
