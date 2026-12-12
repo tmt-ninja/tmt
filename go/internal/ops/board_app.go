@@ -43,7 +43,9 @@ type boardApp struct {
 	input       *boardInput
 	err         *string
 	asciiGlyphs bool
-	look        Look
+	// keyboardEnhanced: the terminal reports Shift+Enter (App.keyboard_enhanced).
+	keyboardEnhanced bool
+	look             Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.
