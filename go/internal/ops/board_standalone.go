@@ -31,6 +31,8 @@ const (
 	taskDiscardAndTarget
 	taskRun
 	taskKeep
+	// taskSavedRemove closes a saved terminal's busy shell and removes it.
+	taskSavedRemove
 	taskDiscard
 	taskStop
 )
@@ -42,6 +44,7 @@ type standaloneTask struct {
 	run        uint64
 	request    *Object
 	runID      string
+	saved      *savedRow
 }
 
 type runTarget struct {
@@ -76,6 +79,10 @@ const (
 	runPageRunning
 	runPageFinished
 	runPageRefused
+	// runPageSaved is a saved terminal's output; runPageRemove asks to close
+	// its busy shell and remove it.
+	runPageSaved
+	runPageRemove
 )
 
 type runPage struct {
@@ -90,6 +97,8 @@ type runPage struct {
 	keeping bool
 	// refused
 	reason string
+	// remove
+	saved *savedRow
 }
 
 type runOutputLine struct {
@@ -319,7 +328,7 @@ func (s *standaloneState) progress(run uint64, text string, stderr, legacy bool)
 }
 
 func (s *standaloneState) outputPage() bool {
-	return s.page != nil && (s.page.kind == runPageRunning || s.page.kind == runPageFinished)
+	return s.page != nil && (s.page.kind == runPageRunning || s.page.kind == runPageFinished || s.page.kind == runPageSaved)
 }
 
 func (s *standaloneState) scrollOutput(key outputScroll) {
@@ -423,6 +432,9 @@ func (s *standaloneState) choose(index int) *standaloneTask {
 			return nil
 		}
 		return s.run(s.request, command, cwd)
+	case page.kind == runPageRemove && index == 1 && !s.pending:
+		s.pending = true
+		return &standaloneTask{kind: taskSavedRemove, saved: page.saved}
 	case s.finished() && index == 3 && !page.keeping:
 		if s.request != nil {
 			if _, ok := Str(s.request.Get("command")); ok {
@@ -584,6 +596,11 @@ func (s *standaloneState) presentation() (tui.Dialog, []tui.FieldKind) {
 				}
 			}
 		}
+	case page != nil && page.kind == runPageRemove:
+		dialog.Title = "Remove saved terminal"
+		dialog.Buttons = []tui.Button{tui.PrimaryButton("Cancel").WithEnabled(!s.pending),
+			tui.SecondaryButton("Close shell and remove").WithDestructive(true).WithEnabled(!s.pending)}
+		dialog.Hints = "Esc cancel"
 	default:
 		dialog.Title = "Command result"
 		dialog.Buttons = []tui.Button{tui.PrimaryButton("Close")}
@@ -769,6 +786,8 @@ func (s *standaloneState) lines() []string {
 		return []string{runCommandTitle(form.command.String()), where}
 	case page.kind == runPageRefused:
 		return rustLines(sanitize(page.reason))
+	case page.kind == runPageRemove:
+		return []string{"The shell for " + page.saved.command + " is busy.", "Close the shell and remove the saved result?"}
 	}
 	return nil
 }
@@ -803,7 +822,7 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 	var outputRows []runOutputLine
 	if output {
 		lines := s.live
-		if s.finished() {
+		if s.finished() || s.page.kind == runPageSaved {
 			lines = capturedRunOutput(s.page.result)
 		}
 		outputRows = wrappedRunRows(lines, area.Content.Width)
@@ -869,7 +888,11 @@ func (s *standaloneState) paintOutput(buffer *tui.Buffer, look Look, area tui.Mo
 	} else {
 		command, _ = Str(page.result.Get("command"))
 		cwd, _ := Str(page.result.Get("cwd"))
-		target, status = runTargetLine(s.runLabel, cwd), runResultStatus(page.result)
+		label := s.runLabel
+		if page.kind == runPageSaved {
+			label = ""
+		}
+		target, status = runTargetLine(label, cwd), runResultStatus(page.result)
 		role = clistyle.RoleBlocked
 		if code, ok := I64(page.result.Get("exitCode")); ok && code == 0 && page.result.Get("timedOut") != true {
 			role = clistyle.RoleWorking
@@ -959,6 +982,8 @@ func (a *boardApp) standaloneTaskDo(task *standaloneTask) {
 			result, err := core.API("terminal.command.target", Obj("identityId", identity))
 			return func(a *boardApp) { a.standaloneTarget(generation, identity, result, err) }
 		})
+	case taskSavedRemove:
+		a.savedAction("terminal.saved.remove", *task.saved, Obj("force", true))
 	default:
 		a.standalone.session = append(a.standalone.session, *task)
 	}
@@ -977,6 +1002,8 @@ func (a *boardApp) revealBusyRun() bool {
 		notice = "The previous result is still being sent."
 	case s.pending:
 		notice = "A saved terminal action is still in progress."
+	case s.page != nil && s.page.kind == runPageRemove:
+		notice = "Finish or cancel the saved terminal removal first."
 	default:
 		return false
 	}
