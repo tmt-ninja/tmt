@@ -3696,7 +3696,11 @@ for (const width of [1440, 390])
       expect(actions).not.toContain('ticket fixture block write');
       expect(actions.filter((action: string) => action === 'close ticket')).toHaveLength(2);
       await run(page, 'navigateTicket');
-      await expect(stage.locator('.structured-topic-chip')).toHaveText('T-0000');
+      const topic = stage.locator('.structured-topic-chip');
+      await expect(topic.locator('.tmt-ui-chip-label')).toHaveText('T-0000');
+      await expect(
+        topic.getByRole('button', { name: 'Copy reference for T-0000', exact: true }),
+      ).toBeVisible();
       await expect(
         stage.frameLocator('.tmt-block-mockup-frame iframe').getByText('Deployment'),
       ).toBeVisible();
