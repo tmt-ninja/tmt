@@ -28,6 +28,9 @@ func frame(fields ...[]byte) ([]byte, error) {
 	return out, nil
 }
 
+// Frame is the shared length-prefixed field framing of local-v1.
+func Frame(fields ...[]byte) ([]byte, error) { return frame(fields...) }
+
 func mac(key, message []byte) [sha256.Size]byte {
 	hash := hmac.New(sha256.New, key)
 	_, _ = hash.Write(message)

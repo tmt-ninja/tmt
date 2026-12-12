@@ -16,8 +16,6 @@ const grantColumns = `client_id, public_key, kind, origin, name, agents, scopes,
 	issued_at_ms, expires_at_ms, revision, disabled`
 
 const (
-	auditLimit    = 100_000
-	auditAge      = 30 * 24 * time.Hour
 	maxSafeInt    = 9_007_199_254_740_991
 	sqliteClass   = 0xff
 	sqlConstraint = 19 // SQLite primary result code SQLITE_CONSTRAINT.
@@ -83,24 +81,9 @@ func (s *Store) CommitGrant(ctx context.Context, grant remoteprotocol.Grant, off
 }
 
 func appendPairAudit(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant, offer string, digest [sha256.Size]byte) error {
-	cutoff := int64(-1)
-	if elapsed := uint64(auditAge.Milliseconds()); grant.IssuedAtMs >= elapsed {
-		cutoff = int64(grant.IssuedAtMs - elapsed)
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM audit WHERE at_ms<=?1", cutoff); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM audit WHERE position IN
-		(SELECT position FROM audit ORDER BY position DESC LIMIT -1 OFFSET ?1)`, auditLimit-1); err != nil {
-		return err
-	}
-	// The admitted client ID is a canonical UUID, so its JSON spelling is fixed.
-	resources := `["` + grant.ClientID + `"]`
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit
-		(at_ms,client_id,envelope_id,operation,operation_id,resources_json,digest,grant_revision,decision,code)
-		VALUES (?1,?2,?3,'remote.pair',NULL,?4,?5,?6,'committed','')`,
-		grant.IssuedAtMs, grant.ClientID, offer, resources, digest[:], grant.Revision)
-	return err
+	return appendAudit(ctx, tx, auditEvent{time: grant.IssuedAtMs, client: grant.ClientID, request: offer,
+		operation: "remote.pair", resources: []string{grant.ClientID}, digest: digest[:], revision: grant.Revision,
+		decision: "committed"})
 }
 
 // Grant reads one complete persisted grant through the existing serve lease.

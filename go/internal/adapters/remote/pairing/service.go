@@ -160,14 +160,7 @@ func (service *Service) Open(automatic *string) (OwnerOffer, error) {
 	return OwnerOffer{id, challenge, code, uint64(now.UnixMilli()) + uint64(lifetime.Milliseconds()), events}, nil
 }
 
-func newID() string {
-	var id [16]byte
-	_, _ = rand.Read(id[:])
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
-	text := hex.EncodeToString(id[:])
-	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
-}
+func newID() string { return remoteprotocol.NewID() }
 
 // Submit uses one admitted offer and waits only within the original offer
 // lifetime and the bounded request budget. The owner may arrive after Pending.
