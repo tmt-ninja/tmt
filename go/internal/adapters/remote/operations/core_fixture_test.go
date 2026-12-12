@@ -159,6 +159,19 @@ func fakeCore(root string, args []string) int {
 		gate()
 	}
 	switch {
+	case args[0] == "list" && exists("tick"):
+		// Stamp a transition on the next real clock tick inside the call.
+		var value map[string][]map[string]any
+		json.Unmarshal([]byte(read("agents")), &value)
+		first, until := time.Now().UnixMilli(), time.Now().Add(time.Second)
+		for time.Now().UnixMilli() <= first {
+			if time.Now().After(until) {
+				panic("clock tick not observed")
+			}
+		}
+		value["identities"][0]["session"] = map[string]any{"activity": map[string]any{"state": "working", "sinceMs": time.Now().UnixMilli()}}
+		fmt.Println(string(mustJSON(value)))
+		return 0
 	case args[0] == "list":
 		fmt.Print(read("agents"))
 		return 0

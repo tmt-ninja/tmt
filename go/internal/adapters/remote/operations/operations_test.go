@@ -1,11 +1,13 @@
 package operations
 
 import (
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
@@ -519,4 +521,193 @@ func TestLostAcceptanceAndDefinitiveAbsenceRecoverOnlyTheSameOperation(t *testin
 			}
 		}
 	}
+}
+
+func sendWithInput(d *ownerDoor, session string, sequence int, id string, payload map[string]any) map[string]any {
+	wire := d.wire(session, sequence, "dispatch.create", mustJSON(payload))
+	wire["id"] = id
+	d.resign(wire)
+	return wire
+}
+
+// Native allowlist_and_strict_intent_refuse_before_any_core_call.
+func TestAllowlistAndStrictIntentRefuseBeforeAnyCoreCall(t *testing.T) {
+	permitted := remoteprotocol.NewID()
+	door := newOwnerDoor(t, doorOptions{agents: sortedIDs(permitted)})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	session := door.open()
+	if sent := door.append(operations, door.sendWire(session, 1, remoteprotocol.NewID(), permitted, "allowed")); sent["state"] != "accepted" {
+		t.Fatalf("allowed = %v", sent)
+	}
+	calls := len(core.calls())
+	if blocked := door.append(operations, door.sendWire(session, 2, remoteprotocol.NewID(), remoteprotocol.NewID(), "blocked")); path(blocked, "error", "code") != "REMOTE_SCOPE_DENIED" ||
+		len(core.calls()) != calls {
+		t.Fatalf("blocked = %v", blocked)
+	}
+	door = newOwnerDoor(t, doorOptions{})
+	session = door.open()
+	for index, field := range []string{"identity", "kind", "fanout", "room", "operation", "extra"} {
+		id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+		var payload map[string]any
+		json.Unmarshal(sendInput(id, recipient, "valid base"), &payload)
+		input := payload["input"].(map[string]any)
+		switch field {
+		case "identity":
+			payload["identity"] = "forged"
+		case "kind":
+			input["kind"] = "unsupported"
+		case "fanout":
+			input["recipientIds"] = []string{recipient, remoteprotocol.NewID()}
+		case "room":
+			input["room"] = object_("kind", "roster", "roomId", remoteprotocol.NewID(), "revision", 1)
+		case "operation":
+			payload["operation"] = "rooms.write"
+		case "extra":
+			input["extra"] = true
+		}
+		if refused := door.append(operations, sendWithInput(door, session, index+1, id, payload)); path(refused, "error", "code") != "REMOTE_INPUT_INVALID" ||
+			len(core.calls()) != calls {
+			t.Fatalf("isolated %s: %v; must not invoke Core", field, refused)
+		}
+	}
+}
+
+// Native agents_list_forwards_only_bounded_runtime_evidence_with_one_scoped_core_read.
+func TestAgentsListForwardsOnlyBoundedRuntimeEvidenceWithOneScopedCoreRead(t *testing.T) {
+	type driverCase struct {
+		value     any
+		present   bool
+		forwarded string
+	}
+	cases := []driverCase{{"claude", true, "claude"}, {"codex", true, "codex"}, {nil, false, ""},
+		{"future-driver-2", true, "future-driver-2"}, {strings.Repeat("a", 32), true, strings.Repeat("a", 32)},
+		{strings.Repeat("a", 33), true, ""}, {"", true, ""}, {"Claude", true, ""}, {"driver_name", true, ""},
+		{"../claude", true, ""}, {"codéx", true, ""}, {nil, true, ""}, {42, true, ""}}
+	var rows, expected []map[string]any
+	var allowed []string
+	for index, row := range cases {
+		id := remoteprotocol.NewID()
+		allowed = append(allowed, id)
+		presence := "active"
+		if index == 2 {
+			presence = "offline"
+		}
+		core := object_("id", id, "name", "Remembered Claude", "presence", presence, "driver", "claude", "pane", "%secret",
+			"cwd", "/secret", "delivery", object_("state", "not_running"))
+		if row.present {
+			core["runningDriver"] = row.value
+		}
+		rows = append(rows, core)
+		want := object_("id", id, "name", "Remembered Claude", "presence", presence, "delivery", object_("state", "not_running"))
+		if row.forwarded != "" {
+			want["runningDriver"] = row.forwarded
+		}
+		expected = append(expected, want)
+	}
+	rows = append(rows, object_("id", remoteprotocol.NewID(), "name", "Denied", "presence", "active", "runningDriver", "codex"))
+	door := newOwnerDoor(t, doorOptions{scopes: []string{"agents.read"}, agents: sortedIDs(allowed...)})
+	core := newCoreFixture(t)
+	core.write("agents", string(mustJSON(object_("identities", rows))))
+	session := door.open()
+	before := door.journalSnapshot()
+	reply := door.append(core.operations(), door.wire(session, 1, "agents.list", []byte("{}")))
+	observed := path(reply["identities"].([]any)[0], "observedAtMs")
+	for _, row := range expected {
+		row["observedAtMs"] = observed
+	}
+	if !equalJSON(t, reply, object_("identities", expected)) {
+		t.Fatalf("reply = %v", reply)
+	}
+	assertOneList(t, door, core, before)
+}
+
+func assertOneList(t *testing.T, door *ownerDoor, core *coreFixture, before string) {
+	t.Helper()
+	if door.journalSnapshot() != before {
+		t.Fatal("a read changed the journal")
+	}
+	if calls := core.calls(); !equalJSON(t, calls, []any{object_("operation", "list", "argv", []string{"list", "--json"})}) || core.sends() != 0 {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// Native agents_list_forwards_only_valid_activity_and_one_owner_clock_sample.
+func TestAgentsListForwardsOnlyValidActivityAndOneOwnerClockSample(t *testing.T) {
+	type activityCase struct {
+		session   string
+		forwarded string
+	}
+	var cases []activityCase
+	for _, state := range []string{"working", "idle", "unknown", "ended"} {
+		for _, since := range []string{"null", "0", "9007199254740991"} {
+			cases = append(cases, activityCase{`{"activity":{"state":"` + state + `","sinceMs":` + since +
+				`,"lastActivityMs":17,"providers":{"secret":"not disclosed"}},"id":"private-session"}`,
+				`{"state":"` + state + `","sinceMs":` + since + `}`})
+		}
+	}
+	for _, activity := range []string{`null`, `{}`, `{"state":"future","sinceMs":1}`, `{"state":"working"}`,
+		`{"state":"idle","sinceMs":-1}`, `{"state":"ended","sinceMs":1.5}`, `{"state":"unknown","sinceMs":"1"}`,
+		`{"state":"working","sinceMs":9007199254740992}`, `{"state":"idle","sinceMs":true}`} {
+		cases = append(cases, activityCase{`{"activity":` + activity + `}`, ""})
+	}
+	cases = append(cases, activityCase{"", ""}, activityCase{"null", ""}, activityCase{"{}", ""})
+	var rows, expected []string
+	var allowed []string
+	for _, row := range cases {
+		id := remoteprotocol.NewID()
+		allowed = append(allowed, id)
+		core := `{"id":"` + id + `","name":"Allowed","presence":"active","activity":{"state":"working","sinceMs":1},"observedAtMs":1,"pane":"private","profile":{"secret":true}`
+		if row.session != "" {
+			core += `,"session":` + row.session
+		}
+		rows = append(rows, core+"}")
+		want := `{"id":"` + id + `","name":"Allowed","presence":"active"`
+		if row.forwarded != "" {
+			want += `,"activity":` + row.forwarded
+		}
+		expected = append(expected, want+"}")
+	}
+	rows = append(rows, `{"id":"`+remoteprotocol.NewID()+`","name":"Denied","presence":"active","session":{"activity":{"state":"working","sinceMs":1}}}`)
+	door := newOwnerDoor(t, doorOptions{scopes: []string{"agents.read"}, agents: sortedIDs(allowed...)})
+	core := newCoreFixture(t)
+	core.write("agents", `{"identities":[`+strings.Join(rows, ",")+`]}`)
+	session := door.open()
+	journal := door.journalSnapshot()
+	before := uint64(time.Now().UnixMilli())
+	reply := door.append(core.operations(), door.wire(session, 1, "agents.list", []byte("{}")))
+	after := uint64(time.Now().UnixMilli())
+	identities := reply["identities"].([]any)
+	observed := path(identities[0], "observedAtMs").(float64)
+	if uint64(observed) < before || uint64(observed) > after {
+		t.Fatalf("observedAtMs %v outside [%d, %d]", observed, before, after)
+	}
+	for _, row := range identities {
+		if row.(map[string]any)["observedAtMs"] != observed {
+			t.Fatalf("one owner clock sample: %v", row)
+		}
+		delete(row.(map[string]any), "observedAtMs")
+	}
+	var want []any
+	json.Unmarshal([]byte("["+strings.Join(expected, ",")+"]"), &want)
+	if !equalJSON(t, identities, want) {
+		t.Fatalf("identities = %v", identities)
+	}
+	assertOneList(t, door, core, journal)
+}
+
+// Native agents_list_observation_time_follows_a_transition_during_the_core_read.
+func TestAgentsListObservationTimeFollowsATransitionDuringTheCoreRead(t *testing.T) {
+	id := remoteprotocol.NewID()
+	door := newOwnerDoor(t, doorOptions{scopes: []string{"agents.read"}, agents: sortedIDs(id)})
+	core := newCoreFixture(t)
+	core.write("agents", `{"identities":[{"id":"`+id+`","name":"Fresh transition","presence":"active"}]}`)
+	core.write("tick", "")
+	session := door.open()
+	journal := door.journalSnapshot()
+	row := door.append(core.operations(), door.wire(session, 1, "agents.list", []byte("{}")))["identities"].([]any)[0]
+	if path(row, "observedAtMs").(float64) < path(row, "activity", "sinceMs").(float64) {
+		t.Fatalf("owner observation must follow the Core-stamped transition: %v", row)
+	}
+	assertOneList(t, door, core, journal)
 }

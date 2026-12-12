@@ -5,7 +5,9 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -277,4 +279,40 @@ func object_(pairs ...any) map[string]any {
 		result[pairs[index].(string)] = pairs[index+1]
 	}
 	return result
+}
+
+// journalSnapshot is every journal table's rows, to prove a read wrote nothing.
+func (d *ownerDoor) journalSnapshot() string {
+	d.t.Helper()
+	db := d.raw()
+	defer db.Close()
+	var snapshot bytes.Buffer
+	for _, table := range []string{"entries", "streams", "operations", "audit"} {
+		rows, err := db.Query("SELECT * FROM " + table + " ORDER BY rowid")
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		columns, _ := rows.Columns()
+		for rows.Next() {
+			values := make([]any, len(columns))
+			pointers := make([]any, len(columns))
+			for index := range values {
+				pointers[index] = &values[index]
+			}
+			if err := rows.Scan(pointers...); err != nil {
+				d.t.Fatal(err)
+			}
+			fmt.Fprintf(&snapshot, "%s %#v\n", table, values)
+		}
+		if err := rows.Close(); err != nil {
+			d.t.Fatal(err)
+		}
+	}
+	return snapshot.String()
+}
+
+func sortedIDs(ids ...string) string {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return string(mustJSON(sorted))
 }
