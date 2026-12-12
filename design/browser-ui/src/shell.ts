@@ -747,12 +747,17 @@ export function mountShell(
   // Publish the physical bar and pill geometry once for all hosted route scrollers.
   const measureChrome = () => {
     const height = bar.offsetHeight;
+    // A module's notices row is the bar's last line (topbar.ts): the head row matches the row above.
+    let notices = 0;
+    for (const row of bar.querySelectorAll<HTMLElement>(':scope > .tmt-ui-shell-notices'))
+      notices += row.offsetHeight;
     const bounds = bar.getBoundingClientRect();
     const pill = open.getBoundingClientRect();
     const legacy = !root.hasAttribute('data-topbar') && bar.querySelector('.tmt-ui-header');
     const rtl = getComputedStyle(bar).direction === 'rtl';
     const metrics = {
       '--tmt-ui-shell-bar-height': height || undefined,
+      '--tmt-ui-shell-topbar-height': height ? height - notices : undefined,
       '--tmt-ui-shell-open-width': legacy ? open.offsetWidth || undefined : undefined,
       '--tmt-ui-shell-pill-top': pill.width ? pill.top - bounds.top : undefined,
       '--tmt-ui-shell-pill-inline-end': pill.width
@@ -1491,6 +1496,7 @@ export function mountShell(
       watchChrome?.disconnect();
       watchBar.disconnect();
       root.style.removeProperty('--tmt-ui-shell-bar-height');
+      root.style.removeProperty('--tmt-ui-shell-topbar-height');
       root.style.removeProperty('--tmt-ui-shell-open-width');
       root.style.removeProperty('--tmt-ui-shell-pill-top');
       root.style.removeProperty('--tmt-ui-shell-pill-inline-end');

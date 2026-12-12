@@ -209,3 +209,88 @@ test("a page under a team's Work page talks in that page's Chat, says where, and
       }
   });
 });
+
+// #7543 (Ben): on a team Work page, My team sat flush on a first topic. The space below My team is
+// the page's own rhythm: one block gap above a plain first block, and above a first topic the
+// space two topics keep between their surfaces.
+test('My team keeps the page rhythm above a plain first block and a first topic (#7543)', async () => {
+  await withWorld(async (world) => {
+    const captures = process.env.COLAB_7543_CAPTURE_DIR ?? path.join(world.root, 'captures');
+    fs.mkdirSync(captures, { recursive: true });
+    const { lead } = teamPages(world);
+    const colab = (args: string[]) => colabJson(world, args);
+    const core = colab(['page', 'create', '--title', 'Core squad', '--no-open']);
+    colab(['page', 'set', core.pageId, '--team', 'tmt-core']);
+    const review = colab(['subpage', 'create', core.pageId, '--title', 'Core review']);
+    colab([
+      'page',
+      'set',
+      review.childPage?.pageId ?? review.childPage ?? review.pageId,
+      '--team',
+      'core-1',
+    ]);
+    for (const [type, value, props] of [
+      ['heading', 'Overview', '{"topic":true}'],
+      ['paragraph', 'What the squad owns this week.', undefined],
+      ['heading', 'Decisions', '{"topic":true}'],
+      ['paragraph', 'What we settled.', undefined],
+    ] as const)
+      colab([
+        'block',
+        'insert',
+        core.pageId,
+        '--type',
+        type,
+        '--text',
+        value,
+        ...(props ? ['--props', props] : []),
+      ]);
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'team-rhythm');
+    for (const [kind, target] of [
+      ['plain', lead],
+      ['topic', core],
+    ] as const) {
+      const page = await openPage(door, browser, target);
+      const mine = page.locator('[data-my-team]');
+      await expect(mine.locator('.team-work-row')).toHaveCount(1);
+      for (const width of [1440, 901, 390])
+        for (const theme of ['light', 'dark'] as const) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: theme });
+          await page.evaluate((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+          await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+          if (kind === 'topic')
+            await expect(page.locator('.structured-topic-surface')).toHaveCount(2);
+          const gaps = await page.evaluate(() => {
+            const team = document.querySelector('[data-my-team]')!.getBoundingClientRect();
+            const body = document.querySelector<HTMLElement>('.tmt-block-doc-body')!;
+            const first = body.querySelector('[data-block-id]')!.getBoundingClientRect();
+            const surfaces = [...body.querySelectorAll('.structured-topic-surface')].map((node) =>
+              node.getBoundingClientRect(),
+            );
+            return {
+              block: first.top - team.bottom,
+              surface: surfaces.length ? surfaces[0]!.top - team.bottom : undefined,
+              topics: surfaces.length > 1 ? surfaces[1]!.top - surfaces[0]!.bottom : undefined,
+              blockGap: parseFloat(getComputedStyle(body).getPropertyValue('--tmt-block-gap')),
+            };
+          });
+          if (kind === 'plain')
+            expect(gaps.block, `${width} ${theme}: one block gap above a plain first block`).toBe(
+              gaps.blockGap,
+            );
+          else {
+            expect(gaps.topics, `${width} ${theme}: topics stand apart`).toBeGreaterThan(0);
+            expect(gaps.surface, `${width} ${theme}: My team stands apart as topics do`).toBe(
+              gaps.topics,
+            );
+          }
+          await page.screenshot({
+            path: path.join(captures, `7543-${kind}-${width}-${theme}.png`),
+          });
+        }
+      await page.close();
+    }
+  });
+});

@@ -7,6 +7,7 @@ import {
   LocalDraftStore,
   pendingMessageStore,
   persistable,
+  type DraftStore,
 } from '../src/draft-store.js';
 import { draftKey, titleKey } from '../src/keyring.js';
 import { COMMENT_BYTES } from '../src/thread-records.js';
@@ -930,4 +931,39 @@ it('keeps the leave guard active if the block draft cannot be saved', async () =
   session.remember('block-1', undefined, 'Plan', 'Plan Friday');
   expect(await session.waitForStorage()).toBe(false);
   expect(session.unsafe()).toBe(true);
+});
+
+// #7544: a send's recovery copy is an unconfirmed message only once its send ended unrecorded, or
+// when an earlier tab left it; never while this tab still records it, nor after it recorded.
+it('lists a recovery copy as unconfirmed only after its send ends unrecorded', async () => {
+  const stored = new Map<string, unknown>();
+  const store = {
+    load: async () => undefined,
+    apply: async (_page: string, changes: ReadonlyMap<string, unknown>) => {
+      for (const [key, value] of changes)
+        if (value === null) stored.delete(key);
+        else stored.set(key, value);
+      return true;
+    },
+  } as unknown as DraftStore;
+  const pending = pendingMessageStore(store, 'page');
+  const listed = () =>
+    unconfirmedDrafts(stored as ReadonlyMap<string, ComposerEdit>, 'chat').map((item) => item.key);
+  const first = (await pending.retain('chat', { value: 'Recording', edited: true }))!;
+  expect(stored.has(first)).toBe(true);
+  expect(listed()).toEqual([]);
+  pending.settle(first);
+  expect(listed()).toEqual([first]);
+  pending.resume(first);
+  expect(listed()).toEqual([]);
+  pending.settle(first);
+  // A copy an earlier tab left is unconfirmed as soon as it is read.
+  stored.set('unconfirmed:chat:earlier', { value: 'Left behind', edited: true });
+  expect(listed()).toEqual([first, 'unconfirmed:chat:earlier']);
+  const second = (await pending.retain('chat', { value: 'Recorded', edited: true }))!;
+  // A recorded send's copy read back before its delete lands is no unconfirmed message.
+  const copy = stored.get(second);
+  await pending.clear(second);
+  stored.set(second, copy);
+  expect(listed()).toEqual([first, 'unconfirmed:chat:earlier']);
 });

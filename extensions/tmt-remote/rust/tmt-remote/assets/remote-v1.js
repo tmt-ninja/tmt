@@ -1896,12 +1896,15 @@ function mountShell(root, view, select, layerHost) {
 	bar.after(menu);
 	const measureChrome = () => {
 		const height = bar.offsetHeight;
+		let notices = 0;
+		for (const row of bar.querySelectorAll(":scope > .tmt-ui-shell-notices")) notices += row.offsetHeight;
 		const bounds = bar.getBoundingClientRect();
 		const pill = open.getBoundingClientRect();
 		const legacy = !root.hasAttribute("data-topbar") && bar.querySelector(".tmt-ui-header");
 		const rtl = getComputedStyle(bar).direction === "rtl";
 		const metrics = {
 			"--tmt-ui-shell-bar-height": height || void 0,
+			"--tmt-ui-shell-topbar-height": height ? height - notices : void 0,
 			"--tmt-ui-shell-open-width": legacy ? open.offsetWidth || void 0 : void 0,
 			"--tmt-ui-shell-pill-top": pill.width ? pill.top - bounds.top : void 0,
 			"--tmt-ui-shell-pill-inline-end": pill.width ? rtl ? bounds.right - pill.left : pill.right - bounds.left : void 0
@@ -2452,6 +2455,7 @@ function mountShell(root, view, select, layerHost) {
 			watchChrome?.disconnect();
 			watchBar.disconnect();
 			root.style.removeProperty("--tmt-ui-shell-bar-height");
+			root.style.removeProperty("--tmt-ui-shell-topbar-height");
 			root.style.removeProperty("--tmt-ui-shell-open-width");
 			root.style.removeProperty("--tmt-ui-shell-pill-top");
 			root.style.removeProperty("--tmt-ui-shell-pill-inline-end");

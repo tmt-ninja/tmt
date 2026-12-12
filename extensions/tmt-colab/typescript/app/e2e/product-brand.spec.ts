@@ -41,8 +41,12 @@ for (const width of [1440, 390])
         await page.goto(path);
         const current = page.locator('.tmt-ui-rail [aria-current="page"]');
         await expect(current).toHaveCount(1);
-        if (path.startsWith('/design')) await expect(current).toHaveText('Design');
-        else await expect(current).toHaveAttribute('data-id', 'colab');
+        if (path.startsWith('/design')) {
+          // Design marks the system it shows (#7229): its row is the page, and the Design module
+          // stays the current module, as design-route.spec reads once the menu lands.
+          await expect(current).toHaveText('tmt GUI');
+          await expect(page.locator('.tmt-ui-rail [data-module-current]')).toHaveText('Design');
+        } else await expect(current).toHaveAttribute('data-id', 'colab');
         const frame = page.locator('.design-workspace iframe').first().contentFrame();
         if (path === '/design/ds/gui')
           // The system's root is its overview (#7113): the cards draw in its frame.

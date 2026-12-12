@@ -408,3 +408,99 @@ it('names a link on a registered remote by its alias only, opens it only through
     expect(markup).not.toContain(secret);
   expect(JSON.stringify(await chatRows(reader, own))).not.toContain(seed);
 });
+
+// #7542: the spellings agents write, read in CJK text, and a target this browser cannot open.
+const pageBlock = (suffix: number, page = otherPage) => `colab://page/${page}#block-${id(suffix)}`;
+const crossScope = (settled: boolean) => ({
+  pageId,
+  blocks: new Map([[id(1), block(1, 'heading', 'Current heading')]]),
+  otherTopics: new Map([[otherPage, new Map([[id(3), 'Chat panel follow-ups']])]]),
+  ...(settled ? { settledPages: new Set([otherPage]) } : {}),
+});
+
+it('reads a Markdown-linked page#block citation in a CJK sentence as its block (#7542)', () => {
+  const source = `請看[第二段](${pageBlock(3)})，再回覆。`;
+  const result = projectReplyBlockReferences(
+    parseMarkdown(source, 'https://colab.example'),
+    crossScope(true),
+  );
+  expect(result.references).toEqual([
+    { pageId: otherPage, blockId: id(3), label: 'Chat panel follow-ups', state: 'live' },
+  ]);
+  expect(result.body).toEqual(
+    parseMarkdown('請看Chat panel follow-ups，再回覆。', 'https://colab.example'),
+  );
+});
+
+it('reads bare tokens touched by CJK text, brackets and punctuation, and inside emphasis (#7542)', () => {
+  const source = [
+    `見${token(1)}。`,
+    `（${pageBlock(1, pageId)}）`,
+    `見**${pageBlock(3)}**吧`,
+    `「${token(1)}」、`,
+  ].join('\n\n');
+  const result = projectReplyBlockReferences(
+    parseMarkdown(source, 'https://colab.example'),
+    crossScope(false),
+  );
+  expect(result.references).toEqual([
+    { blockId: id(1), label: 'Current heading', state: 'live' },
+    { pageId: otherPage, blockId: id(3), label: 'Chat panel follow-ups', state: 'live' },
+  ]);
+  expect(result.body).toEqual(
+    parseMarkdown(
+      [
+        '見Current heading。',
+        '（Current heading）',
+        '見**Chat panel follow-ups**吧',
+        '「Current heading」、',
+      ].join('\n\n'),
+      'https://colab.example',
+    ),
+  );
+});
+
+it('keeps a still-loading target literal and marks one a finished read lacks unavailable (#7542)', () => {
+  const missing = `[舊的段落](${pageBlock(9)})`;
+  const loading = projectReplyBlockReferences(
+    parseMarkdown(missing, 'https://colab.example'),
+    crossScope(false),
+  );
+  expect(loading.references).toEqual([]);
+  expect(loading.body).toEqual(parseMarkdown(missing, 'https://colab.example'));
+  const settled = projectReplyBlockReferences(
+    parseMarkdown(`見${missing}。`, 'https://colab.example'),
+    crossScope(true),
+  );
+  expect(settled.references).toEqual([
+    { pageId: otherPage, blockId: id(9), label: 'Block unavailable', state: 'unavailable' },
+  ]);
+  // In a sentence it keeps the label its author gave it.
+  expect(settled.body).toEqual(parseMarkdown('見舊的段落。', 'https://colab.example'));
+  // A malformed ID or a token touching a URL stays the text its author wrote, read or not.
+  expect(
+    blockReference(pageBlock(9).replace('-4000-', '-0000-'), crossScope(true)),
+  ).toBeUndefined();
+  expect(
+    projectReplyBlockReferences(
+      parseMarkdown(`x/${pageBlock(9)}`, 'https://colab.example'),
+      crossScope(true),
+    ).references,
+  ).toEqual([]);
+});
+
+it('names a page token from the owner page list, and marks an unlisted one unavailable once read (#7542)', () => {
+  const catalogue = new Map([[listed(5), 'Team charter']]);
+  const read = { ...pageScope, catalogue };
+  expect(pageReference(`colab://page/${listed(5)}`, read)).toEqual({
+    pageId: listed(5),
+    label: 'Team charter',
+  });
+  expect(pageReference(`colab://page/${listed(6)}`, read)).toEqual({
+    pageId: listed(6),
+    label: 'Page unavailable',
+    state: 'unavailable',
+  });
+  // Before the list is read, an unlisted token is still the text its author wrote.
+  expect(pageReference(`colab://page/${listed(6)}`, pageScope)).toBeUndefined();
+});

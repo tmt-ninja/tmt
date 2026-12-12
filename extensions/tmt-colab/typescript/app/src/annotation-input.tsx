@@ -488,6 +488,7 @@ export function AnnotationInput({
       setBusy(true);
       const oversized = byteLength(captured.value) > COMMENT_BYTES;
       retained = fromUnsentRow ? unsentRef.current?.retained : undefined;
+      if (retained) pendingMessages?.resume(retained);
       // Capture the echo once. A retry keeps its row's identity. Before retention, Chat only
       // presents the recipients' status; the composer still owns and displays the draft.
       const retried = unsentRef.current;
@@ -652,6 +653,8 @@ export function AnnotationInput({
         setRecorded(origin.thread);
       }
     } finally {
+      // Unrecorded, its recovery copy is an unconfirmed message from now on (#7544).
+      if (retained && !origin) pendingMessages?.settle(retained);
       // A refused second activation never releases the first send's busy fence.
       release();
       finishDispatch();

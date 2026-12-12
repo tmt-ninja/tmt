@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { pageAction } from '../test/page-actions.js';
+import { chatAction, pageAction } from '../test/page-actions.js';
 
 // #5870: a Chat send belongs to Chat's composer, not to the open panel, so Chat closes while the
-// send runs, and a failure after closing is said on the page, as an anchored window's is (#5816).
+// send runs. A failure after closing stays in Chat and is counted on its button (#7544).
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -48,8 +48,9 @@ for (const close of ['×', 'Escape', 'another panel'] as const)
     else if (close === 'Escape') await page.keyboard.press('Escape');
     else await (await pageAction(host(page), 'Comments')).click();
     await expect(chat(page)).toBeHidden();
-    // Nothing is said on the page while the send is still running.
+    // Nothing is said on the page or counted on Chat while the send is still running.
     await expect(notice(page)).toHaveCount(0);
+    await expect(chatAction(page).locator('.tmt-side-rail-count')).toHaveCount(0);
     await openChat(page);
     await expect(echo(page)).toHaveAttribute('data-echo', 'pending');
     await expect(echo(page)).toContainText('Held while Chat closes.');
@@ -59,7 +60,7 @@ for (const close of ['×', 'Escape', 'another panel'] as const)
     await expect.poll(async () => (await chatComments(page)).length).toBe(1);
   });
 
-test('a Chat send failing after Chat closed is said on the page; Open shows its failed row and Retry records it once', async ({
+test('a Chat send failing after Chat closed stays in Chat, counted on its button; Retry records it once (#7544)', async ({
   page,
 }) => {
   await sendHeld(page, 'Kept through a closed Chat.');
@@ -67,29 +68,64 @@ test('a Chat send failing after Chat closed is said on the page; Open shows its 
   await page.keyboard.press('Escape');
   await expect(chat(page)).toBeHidden();
   await run(page, 'releaseReply');
-  await expect(page.locator('.page-unsent')).toHaveRole('alert');
-  await expect(notice(page)).toHaveText(/^Your Chat message was not sent\.\s*Open$/);
+  // The page says nothing; the Chat button counts it (#7544).
+  const button = chatAction(page);
+  await expect(button).toHaveAccessibleName('Chat · 1 unconfirmed');
+  await expect(button.locator('.tmt-side-rail-count')).toHaveText('1');
+  await expect(page.locator('.page-unsent')).toHaveCount(0);
+  await expect(page.getByText('Your Chat message was not sent.')).toHaveCount(0);
   expect(await chatComments(page)).toHaveLength(0);
   for (const width of [390, 1440])
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.screenshot({ path: capturePath(`chat-unsent-notice-${width}-${theme}.png`) });
+      await page.screenshot({ path: capturePath(`chat-unsent-count-${width}-${theme}.png`) });
     }
-  await notice(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await button.click();
   await expect(chat(page)).toBeVisible();
-  await expect(notice(page)).toHaveCount(0);
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(echo(page)).toContainText('Kept through a closed Chat.');
-  // Closing again names it again.
-  await page.keyboard.press('Escape');
-  await expect(notice(page)).toHaveCount(1);
-  await openChat(page);
   await echo(page).getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(chat(page).getByTestId('comment-entry')).toContainText(
     'Kept through a closed Chat.',
   );
   await expect.poll(async () => (await chatComments(page)).length).toBe(1);
   await page.keyboard.press('Escape');
+  await expect(button).toHaveAccessibleName('Chat');
+  await expect(button.locator('.tmt-side-rail-count')).toHaveCount(0);
   await expect(page.locator('.page-unsent')).toHaveCount(0);
+});
+
+// #7544 (Ben, colab 622): a Chat copy left unconfirmed by an earlier visit was said across the page
+// body under the title and over the outline strip. It belongs to Chat: counted on its button and
+// listed in Chat with its actions, never on the page.
+test('a Chat copy an earlier visit left is counted on Chat and listed there, never said on the page (#7544)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      'colab-fixture-drafts:00000000-0000-4000-8000-000000000001',
+      JSON.stringify([
+        ['unconfirmed:chat:earlier', { value: 'Left by an earlier visit.', edited: true }],
+      ]),
+    ),
+  );
+  await run(page, 'mount', { drafts: 'session' });
+  await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+  const button = chatAction(page);
+  await expect(button).toHaveAccessibleName('Chat · 1 unconfirmed');
+  await expect(button.locator('.tmt-side-rail-count')).toHaveText('1');
+  await expect(page.locator('.page-unsent')).toHaveCount(0);
+  await expect(page.getByText(/may have been sent/)).toHaveCount(0);
+  await button.click();
+  const list = chat(page).getByTestId('saved-drafts');
+  await expect(list).toContainText('Left by an earlier visit.');
+  await expect(list).toContainText('This message may have been sent');
+  await expect(list.getByRole('button', { name: 'Put back in message' })).toBeVisible();
+  await list.getByRole('button', { name: 'Dismiss notice' }).click();
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(button).toHaveAccessibleName('Chat');
+  await expect(button.locator('.tmt-side-rail-count')).toHaveCount(0);
 });

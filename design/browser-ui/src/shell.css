@@ -959,7 +959,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 /* Head rows share the route's column. Only sticky tools clear the floating pill horizontally. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main [data-shell-head-row] {
   box-sizing: border-box;
-  min-block-size: calc(var(--tmt-ui-shell-bar-height) - 2 * var(--tmt-ui-shell-pill-top, 0px));
+  min-block-size: calc(var(--tmt-ui-shell-topbar-height) - 2 * var(--tmt-ui-shell-pill-top, 0px));
   margin-block-start: 0;
   align-items: center;
   padding-inline-start: 0;

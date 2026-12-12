@@ -72,6 +72,8 @@ export function mountComposer(options: { agents: string[]; pending?: 'refuse' | 
           return 'unconfirmed:chat:fixture';
         },
         async clear() {},
+        settle() {},
+        resume() {},
       }
     : undefined;
   root = createRoot(host());

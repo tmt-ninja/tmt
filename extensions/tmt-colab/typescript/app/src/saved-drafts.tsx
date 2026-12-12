@@ -1,7 +1,7 @@
 import { ArchivedDraft } from './annotation-input.js';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
-import { persistable } from './draft-store.js';
+import { persistable, sendCopies } from './draft-store.js';
 import { text } from './strings.js';
 import { anchorContext, validateAnchor, type ThreadView } from './thread-records.js';
 import { useState } from 'react';
@@ -23,7 +23,9 @@ export function unconfirmedDrafts(
 ): SavedDraft[] {
   const prefix = `unconfirmed:${kind}:`;
   return [...drafts]
-    .filter(([key, edit]) => key.startsWith(prefix) && persistable(edit))
+    .filter(
+      ([key, edit]) => key.startsWith(prefix) && persistable(edit) && sendCopies.unconfirmed(key),
+    )
     .map(([key, edit]) => ({ key, text: edit.value, unconfirmed: true }));
 }
 

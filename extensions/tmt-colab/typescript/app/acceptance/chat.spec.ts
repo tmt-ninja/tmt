@@ -548,16 +548,24 @@ test('human and agent Chat and annotation citations follow a block through delet
         .blockIds[0] as string;
     const target = insert('heading', 'Release criteria');
     const annotated = insert('paragraph', 'Could we check the launch checklist?');
+    const owners = insert('heading', 'Launch owners');
     const { reference } = cli(['block', 'link', created.pageId, target], agent.pane);
     const unknown = crypto.randomUUID();
-    const foreign = `colab://block/${crypto.randomUUID()}/${target}`;
+    const foreignBlock = crypto.randomUUID();
+    const foreign = `colab://block/${crypto.randomUUID()}/${foreignBlock}`;
+    const missingPage = crypto.randomUUID();
+    // #7542: the spelling agents write, a Markdown link to page#block in a CJK sentence.
     const body = `See the criteria.
 
 ${reference}
 
 colab://block/${created.pageId}/${unknown}
 
-${foreign}`;
+${foreign}
+
+colab://page/${missingPage}
+
+請先看[負責人](colab://page/${created.pageId}#block-${owners})，再決定。`;
     const page = await openPage(door, browser, created);
     const cited = `[data-block-reference="${target}"]`;
     const part = (panel: ReturnType<typeof page.locator>, role: 'agent' | 'user') =>
@@ -575,7 +583,22 @@ ${foreign}`;
         'data-state',
         'deleted',
       );
-      await expect(panel.getByTestId('ask-reply')).toContainText(foreign);
+      // A well-formed citation this browser cannot open is a disabled chip, never raw text.
+      const agentPart = (attribute: string) =>
+        panel.locator(`[data-turn-role="agent"] [${attribute}]`);
+      const missingBlock = agentPart(`data-block-reference="${foreignBlock}"`);
+      await expect(missingBlock).toHaveAttribute('data-state', 'unavailable');
+      await expect(missingBlock).toHaveText('Block unavailable');
+      await expect(missingBlock).toBeDisabled();
+      const missing = agentPart(`data-page-reference="${missingPage}"`);
+      await expect(missing).toHaveText('Page unavailable');
+      await expect(missing).toBeDisabled();
+      await expect(agentPart(`data-block-reference="${owners}"`)).toHaveAccessibleName(
+        'Jump to Launch owners',
+      );
+      const reply = panel.getByTestId('ask-reply');
+      await expect(reply).toContainText('請先看Launch owners，再決定。');
+      await expect(reply).not.toContainText('colab://');
     };
 
     const chat = page.getByTestId('chat-panel');
@@ -584,6 +607,28 @@ ${foreign}`;
     await sendChat(page, sent);
     await release(0, chat);
     expect(sent.delivered()).toContain(reference);
+    // #7542 review captures: live, unavailable and deleted chips in the agent's Chat reply.
+    const captures = process.env.COLAB_7542_CAPTURE_DIR;
+    if (captures) {
+      fs.mkdirSync(captures, { recursive: true });
+      const size = page.viewportSize()!;
+      for (const width of [1440, 390])
+        for (const theme of ['light', 'dark'] as const) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: theme });
+          await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+          await chat.locator('[data-turn-role="agent"]').last().scrollIntoViewIfNeeded();
+          await page.screenshot({ path: path.join(captures, `7542-chat-${width}-${theme}.png`) });
+        }
+      await page.setViewportSize(size);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.evaluate(() => delete document.documentElement.dataset.theme);
+    }
+    // The agent's page#block citation opens its block in view.
+    const ownersHeading = page.locator(`[data-block-id="${owners}"]`);
+    await chat.locator(`[data-turn-role="agent"] [data-block-reference="${owners}"]`).click();
+    await expect(ownersHeading).toHaveAttribute('data-arrived', '');
+    await expect(ownersHeading).toBeInViewport();
     const human = part(chat, 'user');
     const agentChip = part(chat, 'agent');
     await expect(human).toHaveText('Release criteria');

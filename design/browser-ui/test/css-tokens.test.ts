@@ -12,9 +12,13 @@ describe('browser-ui CSS tokens', () => {
         (match) => match[1],
       ),
     );
-    // The shell measures the pill's physical geometry and publishes it inline.
+    // The shell measures the pill's physical geometry and its bar's top row, and publishes them inline.
     const shell = read('src/shell.ts');
-    for (const token of ['--tmt-ui-shell-pill-top', '--tmt-ui-shell-pill-inline-end']) {
+    for (const token of [
+      '--tmt-ui-shell-pill-top',
+      '--tmt-ui-shell-pill-inline-end',
+      '--tmt-ui-shell-topbar-height',
+    ]) {
       expect(shell).toContain(`'${token}':`);
       defined.add(token);
     }
