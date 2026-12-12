@@ -186,12 +186,21 @@ func allocatorFrame(frame string) bool {
 // TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty runs everywhere:
 // the observed endings are accepted and every near miss is refused.
 func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
-	// First 400 bytes printed by merge group 49026092790, job 150799008687.
+	// Observed on hosted ubuntu-latest, Go 1.27.4. The crash depends on
+	// which allocation first reaches RLIMIT_DATA.
+	//
+	// MG 49026092790, job 150799008687: out of memory allocating heap arena
+	// metadata in runtime.(*mheap).sysAlloc (first 400 bytes as logged).
 	const metadata = "fatal error: out of memory allocating heap arena metadata\n\nruntime stack:\nruntime.throw({0x6ab75d?, 0x4000000?})\n\t/opt/hostedtoolcache/go/1.27.4/x64/src/runtime/panic.go:1245 +0x48 fp=0x7ffeac2a8eb0 sp=0x7ffeac2a8e80 pc=0x48aa68\nruntime.(*mheap).sysAlloc(0x9909e0, 0x7ffeac2a8ef0?, 0x9a0be8, 0x9a0c10)\n\t/opt/hostedtoolcache/go/1.27.4/x64/src/runtime/malloc.go:884 +0x32d fp=0x7ffeac2a8f60 sp=0x7ffeac"
+	// Gate 1 runs on 6ac58418d2: heap out of memory.
 	const heap = "fatal error: runtime: out of memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0x0?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.(*mheap).sysAlloc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nmain.main()\n"
+	// MG 48931615677, job 150495125601: persistentalloc cannot allocate memory.
 	const persistent = "fatal error: runtime: cannot allocate memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0xffffffffffffc040?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.persistentalloc1(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n"
+	// MG 48951381128: newArenaMayUnlock cannot allocate memory on a decoder goroutine.
 	const arena = "fatal error: runtime: cannot allocate memory\nfatal error: runtime: cannot allocate memory\n\ngoroutine 18 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.newArenaMayUnlock()\n\t/go/src/runtime/mheap.go:3013 +0xa5\nruntime.mallocgc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\ngithub.com/ygo.(*Doc).integrate(0x0)\n\t/y\n"
+	// MG 48980285721, job 150652683051: nested throws double the fatal prefix.
 	const doubled = "fatal error: fatal error: runtime: cannot allocate memory\nruntime: cannot allocate memory\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.newArenaMayUnlock()\n"
+	// Run 48934127541, job 150504122816: Green Tea GC SIGSEGV in (*spanQueue).tryDrain after a failed allocation.
 	const gc = "SIGSEGV: segmentation violation\nPC=0x434e1c m=5 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x2dfd41e43c0 m=5 mp=0x2dfd3ea3008 [idle]:\nruntime.(*spanQueue).tryDrain(0x72fd00002000?)\n\t/go/src/runtime/mgcmark_greenteagc.go:520 +0x5c\nruntime.(*spanQueue).drain(0x2dfd3e8b278, 0x80)\n\t/go/src/runtime/mgcmark_greenteagc.go:1 +0x1\n"
 	crash := invoke.ExitStatus{Code: 2}
 	for _, row := range []struct {
