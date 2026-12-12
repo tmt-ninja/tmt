@@ -104,7 +104,7 @@
 .related-chip,
 .related-more {
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: 11px;
+  border-radius: calc(var(--tmt-ui-radius-field) + var(--tmt-ui-rule-width));
   background: var(--tmt-ui-surface-sheet);
   color: inherit;
   padding: 7px 10px;
