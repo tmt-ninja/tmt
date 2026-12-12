@@ -3622,7 +3622,7 @@ describe('required CI gate', () => {
     expect(tooling).not.toContain('packages:');
     expect(shell).toContain('packages: zsh');
     expect(tooling).not.toContain('unit-test-consumers.mjs collect');
-    expect(tooling).toContain('pnpm test:run --project=tooling --maxWorkers=4');
+    expect(tooling).toContain('pnpm test:run --project=tooling --maxWorkers=3');
     expect(shell).toContain('pnpm test:run --project=shell --maxWorkers=1');
     for (const [group, consumer] of [
       ['tooling', tooling],
