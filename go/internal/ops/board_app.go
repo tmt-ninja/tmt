@@ -17,8 +17,10 @@ type boardHome struct {
 
 // boardView is the shown view (board/app View).
 type boardView struct {
-	home           *boardHome
-	me, meID       *string
+	home     *boardHome
+	me, meID *string
+	// references is the identity listing this read took (refresh.rs).
+	references     *boardInventory
 	historyPending bool
 	// homeRate is each squad's held rate observation, by squad name.
 	homeRate map[string]rateView
@@ -48,6 +50,7 @@ type boardApp struct {
 	// composer keeps unsent messages; inputViewport is the painted editor.
 	composer      composerState
 	inputViewport *tui.Rect
+	mentions      mentionState
 	look          Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
