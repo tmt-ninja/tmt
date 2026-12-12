@@ -233,7 +233,13 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if !memberHeader && w.y == area.Y+1 {
 		w.blank(area)
 	} else if !memberHeader {
-		w.rule(area, "Conversation", tui.Line{})
+		var spinner tui.Line
+		if recipient != nil {
+			if glyph := a.conversationSpinner(*recipient); glyph != nil {
+				spinner = neutralLine(*glyph, look)
+			}
+		}
+		w.rule(area, "Conversation", spinner)
 	}
 	if recipient == nil {
 		w.line(area, neutralLine(" No current recipient observed.", look))

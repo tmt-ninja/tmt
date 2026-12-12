@@ -682,3 +682,38 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	}
 	return selectHint
 }
+
+// scrollPane is every response scroll (conversation.rs scroll_pane):
+// reaching the top asks for older pane answers, and follow resumes only
+// at the bottom.
+func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
+	a.scrollBy(pane, step)
+	if pane != PaneReplies || a.conversation.active == nil {
+		return
+	}
+	var responseArea *tui.Rect
+	if a.scrollVisible(PaneReplies) {
+		responseArea = a.conversation.responseArea
+	}
+	session := a.conversation.sessions[*a.conversation.active]
+	if session == nil || !step.top && !step.bottom && step.lines == 0 && step.pages == 0 {
+		return
+	}
+	forward := step.lines > 0 || step.pages > 0
+	upward := step.top || step.lines < 0 || step.pages < 0
+	if upward && a.paneOutputEnabled() && session.paneOutput.kind == observationObserved && session.paneOutput.page.cursor() != nil && session.rendered != nil {
+		start := 0
+		if session.rendered.paneStart != nil {
+			start = *session.rendered.paneStart
+		}
+		if a.scrollOffset(pane) <= start {
+			session.olderDemand = true
+		}
+	}
+	atBottom := responseArea != nil && session.rendered != nil &&
+		a.scrollOffset(pane)+scrollViewport(*responseArea, len(session.rendered.mapped.lines)) >= len(session.rendered.mapped.lines)
+	session.setFollow(step.bottom || forward && atBottom)
+	if session.follow {
+		session.change = changeCurrent
+	}
+}
