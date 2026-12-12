@@ -655,6 +655,7 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify Rust and Go can reopen each other's Remote stores
+        if: needs.changes.outputs.native_scope == 'full'
         working-directory: go
         env:
           CGO_ENABLED: '0'
