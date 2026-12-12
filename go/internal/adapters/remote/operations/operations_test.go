@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	session_ "github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -894,5 +896,217 @@ func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.
 	after := encode(t, door.wire(session, 2, "dispatch.create", sendInput(remoteprotocol.NewID(), recipient, "after revoke")))
 	if _, err := transport.Append(t.Context(), door.requestOrigin(), after); err == nil || core.sends() != 1 {
 		t.Fatalf("after revoke: %v, sends %d", err, core.sends())
+	}
+}
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *testClock) Advance(by time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(by)
+}
+
+// Native session_eviction_preserves_grant_owned_holds_and_uncertainty.
+func TestSessionEvictionPreservesGrantOwnedHoldsAndUncertainty(t *testing.T) {
+	limit := 2
+	door := newOwnerDoor(t, doorOptions{mode: "hold", limit: &limit})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	first, second := door.open(), door.open()
+	firstID, secondID, uncertainID := remoteprotocol.NewID(), remoteprotocol.NewID(), remoteprotocol.NewID()
+	for _, row := range []struct {
+		session  string
+		sequence int
+		id       string
+	}{{first, 1, firstID}, {first, 2, uncertainID}, {second, 1, secondID}} {
+		door.append(operations, door.sendWire(row.session, row.sequence, row.id, remoteprotocol.NewID(), "Unconfirmed"))
+	}
+	// Independent preparation of a recovery-owned operation; ending a session cannot erase it.
+	door.oracle("UPDATE operations SET phase='uncertain' WHERE id=?1", uncertainID)
+	third := door.open()
+	if evicted := door.append(operations, door.wire(first, 3, "capabilities", []byte("{}"))); path(evicted, "error", "code") != "REMOTE_SESSION_EVICTED" {
+		t.Fatalf("evicted = %v", evicted)
+	}
+	uncertain := door.owned(uncertainID)
+	if door.owned(firstID).Phase != "held" || door.owned(secondID).Phase != "held" || uncertain.Phase != "uncertain" || uncertain.Frozen == nil {
+		t.Fatalf("after eviction: %+v", uncertain)
+	}
+	assertUndispatched(t, core)
+	if reply := door.append(operations, door.wire(third, 1, "capabilities", []byte("{}"))); has(reply, "error") {
+		t.Fatalf("third = %v", reply)
+	}
+	door.sessions.Shutdown(t.Context())
+	if phase := door.owned(secondID).Phase; phase != "cancelled" {
+		t.Fatalf("after shutdown: %s", phase)
+	}
+}
+
+// Native another_live_tab_recovers_uncertainty_into_the_same_device_stream_without_resending.
+func TestAnotherLiveTabRecoversUncertaintyIntoTheSameDeviceStreamWithoutResending(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	first := door.open()
+	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+	core.write("lost", "")
+	if sent := door.append(operations, door.sendWire(first, 1, id, recipient, "same intent")); sent["state"] != "uncertain" {
+		t.Fatalf("sent = %v", sent)
+	}
+	os.Remove(filepath.Join(core.root, "lost"))
+	second := door.open()
+	if observed := door.append(operations, door.wire(second, 1, "operation.show", mustJSON(object_("operationId", id)))); observed["state"] != "accepted" || core.sends() != 1 {
+		t.Fatalf("observed = %v, sends %d", observed, core.sends())
+	}
+	var page remotestore.Page
+	if err := door.sessions.WithStoreOnly(func(store *remotestore.Store) error {
+		var err error
+		page, err = store.JournalPage(t.Context(), door.grant, nil, 50, uint64(time.Now().UnixMilli()))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var last map[string]any
+	json.Unmarshal(page.Entries[len(page.Entries)-1].Envelope, &last)
+	payload := fixtureEnvelope(last).Payload
+	var settled map[string]any
+	json.Unmarshal(payload, &settled)
+	if last["sessionId"] != second || settled["state"] != "accepted" || settled["operationId"] != id {
+		t.Fatalf("last entry %v, payload %s", last, payload)
+	}
+}
+
+// Native held_bound_remains_per_device_across_session_eviction.
+func TestHeldBoundRemainsPerDeviceAcrossSessionEviction(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{mode: "hold"})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	var ids []string
+	for range remotestore.HeldBudget {
+		session := door.open()
+		id := remoteprotocol.NewID()
+		if held := door.append(operations, door.sendWire(session, 1, id, remoteprotocol.NewID(), "held across tabs")); held["state"] != "held" {
+			t.Fatalf("held = %v", held)
+		}
+		ids = append(ids, id)
+	}
+	session := door.open()
+	if over := door.append(operations, door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "over bound")); path(over, "error", "code") != "REMOTE_RATE_LIMITED" {
+		t.Fatalf("over bound = %v", over)
+	}
+	for _, id := range ids {
+		if phase := door.owned(id).Phase; phase != "held" {
+			t.Fatalf("%s: %s", id, phase)
+		}
+	}
+	if core.sends() != 0 {
+		t.Fatal("a hold was sent")
+	}
+	door.sessions.Shutdown(t.Context())
+	for _, id := range ids {
+		if phase := door.owned(id).Phase; phase != "cancelled" {
+			t.Fatalf("%s after shutdown: %s", id, phase)
+		}
+	}
+}
+
+// Native authority_loss_cancels_held_work_even_after_its_session_ended. The
+// store's revoke and talk setters land with devices (R5c); the same grant
+// changes are written directly here.
+func TestAuthorityLossCancelsHeldWorkEvenAfterItsSessionEnded(t *testing.T) {
+	for _, change := range []string{"revoke", "expiry", "revision"} {
+		clock := &testClock{now: time.Now()}
+		door := newOwnerDoor(t, doorOptions{mode: "hold", clock: clock.Now})
+		core := newCoreFixture(t)
+		session := door.open()
+		id := remoteprotocol.NewID()
+		if held := door.append(core.operations(), door.sendWire(session, 1, id, remoteprotocol.NewID(), "held")); held["state"] != "held" {
+			t.Fatalf("%s: %v", change, held)
+		}
+		clock.Advance(61 * time.Second)
+		if err := door.sessions.Maintain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		phase := func() string {
+			db := door.raw()
+			defer db.Close()
+			var phase string
+			if err := db.QueryRow("SELECT phase FROM operations WHERE id=?1", id).Scan(&phase); err != nil {
+				t.Fatal(err)
+			}
+			return phase
+		}
+		if phase() != "held" || door.count("SELECT count(*) FROM sessions WHERE ended_reason IS NOT NULL") != 1 {
+			t.Fatalf("%s: idle end changed the hold", change)
+		}
+		door.oracle("DELETE FROM sessions WHERE ended_reason IS NOT NULL")
+		switch change {
+		case "revoke":
+			door.oracle("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID)
+		case "revision":
+			door.oracle("UPDATE grants SET revision=revision+1 WHERE client_id=?1", door.grant.ClientID)
+		case "expiry":
+			door.oracle("UPDATE grants SET expires_at_ms=1")
+		}
+		clock.Advance(time.Second)
+		if err := door.sessions.Maintain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if phase() != "cancelled" || core.sends() != 0 {
+			t.Fatalf("%s: phase %s, sends %d", change, phase(), core.sends())
+		}
+	}
+}
+
+// Native operation_show_preserves_existing_wire_projections.
+func TestOperationShowPreservesExistingWireProjections(t *testing.T) {
+	for _, phase := range []string{"accepted", "held", "uncertain", "cancelled", "refused", "absent"} {
+		door := newOwnerDoor(t, doorOptions{})
+		core := newCoreFixture(t)
+		id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+		expected := `{"state":"` + phase + `","operationId":"` + id + `"}`
+		switch phase {
+		case "accepted":
+			expected = `{"state":"accepted","operationId":"` + id + `","requestId":"` + fixtureRequest + `"}`
+		case "absent":
+			expected = `{"error":{"code":"REMOTE_STATE_UNAVAILABLE","message":"Remote request refused."}}`
+		default:
+			door.oracle(`INSERT INTO operations(id,client_id,operation,digest,frozen,phase,receipt,updated_ms,references_json,member_id)
+				VALUES (?1,?2,'dispatch.create',zeroblob(32),?3,?4,?5,?6,?7,(SELECT member_id FROM member_machines WHERE client_id=?2))`,
+				id, door.grant.ClientID, sendInput(id, recipient, "frozen"), phase, expected, time.Now().UnixMilli(), `["`+recipient+`"]`)
+		}
+		if phase == "accepted" {
+			door.oracle(`INSERT INTO operations(id,client_id,operation,digest,frozen,phase,receipt,updated_ms,references_json,member_id)
+				VALUES (?1,?2,'dispatch.create',zeroblob(32),?3,?4,?5,?6,?7,(SELECT member_id FROM member_machines WHERE client_id=?2))`,
+				id, door.grant.ClientID, sendInput(id, recipient, "frozen"), phase, expected, time.Now().UnixMilli(), `["`+recipient+`"]`)
+		}
+		session := door.open()
+		before := door.journalSnapshot()
+		for sequence := 1; sequence <= 2; sequence++ {
+			wire := door.wire(session, sequence, "operation.show", mustJSON(object_("operationId", id)))
+			response, err := session_.NewMessageService(door.sessions, 65536, core.operations()).Append(t.Context(), door.requestOrigin(), encode(t, wire))
+			if err != nil {
+				t.Fatal(err)
+			}
+			door.verifyReply(door.reply(response), wire)
+			envelope := fixtureEnvelope(door.reply(response))
+			// The local door's payload bytes stay unchanged.
+			if string(envelope.Payload) != expected {
+				t.Fatalf("%s poll %d: %s", phase, sequence, envelope.Payload)
+			}
+			if phase == "absent" {
+				break
+			}
+			if door.journalSnapshot() != before {
+				t.Fatalf("%s poll %d changed the journal", phase, sequence)
+			}
+		}
+		if core.sends() != 0 {
+			t.Fatalf("%s: sent", phase)
+		}
 	}
 }

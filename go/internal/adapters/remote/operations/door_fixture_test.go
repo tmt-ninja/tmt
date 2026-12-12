@@ -46,6 +46,8 @@ type doorOptions struct {
 	mode   string
 	kind   string
 	agents string
+	limit  *int
+	clock  session.Clock
 }
 
 func newOwnerDoor(t *testing.T, options doorOptions) *ownerDoor {
@@ -90,7 +92,8 @@ func newOwnerDoor(t *testing.T, options doorOptions) *ownerDoor {
 	door := &ownerDoor{t: t, root: root, store: store, key: key, grant: grant, window: remoteprotocol.NewID(), id: machine.ID,
 		machine: machineKey{ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))}}
 	door.sessions = session.New(session.Config{MachineID: machine.ID, WindowID: door.window, DoorOrigin: testDoor,
-		CookiePath: machine.RoutePrefix + "/x/", Key: door.machine, Store: store, Idle: session.Idle})
+		CookiePath: machine.RoutePrefix + "/x/", Key: door.machine, Store: store, Idle: session.Idle, Clock: options.clock,
+		SessionLimit: func() *int { return options.limit }})
 	return door
 }
 
