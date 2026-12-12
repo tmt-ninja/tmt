@@ -117,7 +117,7 @@ func (a *boardApp) openIdleAlert(room *string) {
 
 // overlayOpen: a dialog or panel owns input (modal_open without the menu).
 func (a *boardApp) overlayOpen() bool {
-	return a.modal || a.confirm != nil || a.help != nil || a.settings != nil || a.quotaDetails != nil ||
+	return a.modal || a.confirm != nil || a.help != nil || a.settings != nil || a.themePicker != nil || a.quotaDetails != nil ||
 		a.terminalKeys != nil || a.memberSession != nil || a.form != nil && a.form.shown ||
 		a.recovery != nil && a.recovery.active || a.newMember != nil && a.newMember.shown ||
 		a.switchTool != nil && a.switchTool.shown || a.idleEditor != nil && a.idleEditor.shown ||

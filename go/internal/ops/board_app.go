@@ -110,6 +110,8 @@ type boardApp struct {
 	help *boardHelp
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
+	// themePicker is the open theme preview.
+	themePicker *themePicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
 	// idleAlertHover is the squad whose idle-alert cell is under the
