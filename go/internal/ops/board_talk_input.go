@@ -132,7 +132,7 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 		return
 	}
 	a.updateMentions()
-	if a.mentionKey(key) {
+	if a.skillKey(key) || a.mentionKey(key) {
 		return
 	}
 	defer a.updateMentions()

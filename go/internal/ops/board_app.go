@@ -51,6 +51,7 @@ type boardApp struct {
 	composer      composerState
 	inputViewport *tui.Rect
 	mentions      mentionState
+	skills        skillsState
 	look          Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab

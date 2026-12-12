@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ func typeText(app *boardApp, text string) {
 func TestTalkKeepsTheDraftPerRecipientAcrossEscAndReopen(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.tab = TabAgents
+	// A held skills read keeps the lane to the cut's copy.
+	app.skills.hold(sceneMember, nil, time.Now())
 	app.composeMessage()
 	if app.input == nil || app.input.compose != composeTalk || app.focus != 1 {
 		t.Fatalf("Talk opens the focused composer: %+v focus %d", app.input, app.focus)
@@ -127,4 +130,79 @@ func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
 		typeText(app, "#")
 	}
 	return app
+}
+
+// skillReportFixture is skills/tests.rs report: two TMT skills, one of the
+// agent's own and one of the project's.
+func skillReportFixture(syntax string) *skillReport {
+	document, _ := Decode([]byte(`{"syntax":` + syntax + `,"skills":[
+		{"name":"tmt-checklist","description":"Add an item to the conversation Checklist, or mark it done","source":{"group":"tmt"}},
+		{"name":"tmt-colab","description":"Create and update Colab pages, answer page comments","source":{"group":"tmt"}},
+		{"name":"code-review","description":"Review the current change for correctness bugs","source":{"group":"user"}},
+		{"name":"tmt-dev","description":"The development workflow to read before changing this repository","source":{"group":"project"}}],
+		"truncated":false,"rootsStamp":"` + strings.Repeat("a", 64) + `","observedAtMs":1}`))
+	return parseSkillReport(document)
+}
+
+// skillsCase is skills/tests.rs capture_case: a Talk composer with the
+// member's held report, then the scene's text.
+func skillsCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	app.tab = TabAgents
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	recipient, _ := app.skillRecipient()
+	if app.input == nil || recipient != sceneMember {
+		t.Fatal("Enter opens the member's composer")
+	}
+	switch scene {
+	case "skills-loading":
+	case "skills-empty":
+		report := skillReportFixture(`{"kind":"prefix","sigil":"/"}`)
+		report.skills = nil
+		app.skills.hold(sceneMember, report, time.Now())
+	case "skills-codex", "skills-mid-message":
+		app.skills.hold(sceneMember, skillReportFixture(`{"kind":"prefix","sigil":"$"}`), time.Now())
+	case "skills-unsupported":
+		report := skillReportFixture(`{"kind":"unsupported"}`)
+		report.skills = report.skills[:2]
+		app.skills.hold(sceneMember, report, time.Now())
+	default:
+		app.skills.hold(sceneMember, skillReportFixture(`{"kind":"prefix","sigil":"/"}`), time.Now())
+	}
+	text := map[string]string{"skills-filtered": "/colab", "skills-project": "/dev", "skills-dismissed": "/tmt-colab", "skills-mid-message": "Please /colab"}[scene]
+	if text == "" {
+		text = "/"
+	}
+	app.paste(text)
+	if scene == "skills-dismissed" {
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	}
+	return app
+}
+
+func TestSlashOpensSkillsOnlyWhileTheTokenIsSkillShapedAndTabInsertsAFold(t *testing.T) {
+	for _, typed := range []string{"/co", "ask /co", "line\n/co", "/"} {
+		app := skillsCase(t, "skills-claude", boardLooks()[0].look)
+		app.input.text = tui.Editor{}
+		app.paste(typed)
+		if !app.skills.completion.Open() {
+			t.Fatalf("%q opens", typed)
+		}
+	}
+	for _, typed := range []string{"/Users/ben", "/Users", "a/b", "$HOME", "x/co", "/co!", "//"} {
+		app := skillsCase(t, "skills-claude", boardLooks()[0].look)
+		app.input.text = tui.Editor{}
+		app.paste(typed)
+		if app.skills.completion.Open() {
+			t.Fatalf("%q stays closed", typed)
+		}
+	}
+	app := skillsCase(t, "skills-codex", boardLooks()[0].look)
+	app.input.text = tui.Editor{}
+	app.paste("ask /colab")
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyTab}))
+	if folds := app.input.text.Folds(); app.input.text.String() != "ask /tmt-colab " || len(folds) != 1 || folds[0].Label != skillFold+"tmt-colab" {
+		t.Fatalf("%q %+v", app.input.text.String(), folds)
+	}
 }
