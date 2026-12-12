@@ -312,15 +312,17 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		if a.tab == TabAgents {
 			width = int(satSub16(area.Width, 1))
 		}
-		hints, ok := a.agentsLine(width)
-		if !ok {
-			// The Activity legend and the Replies guidance join with their panes.
-			return
+		// The Activity legend and the Replies guidance join with their panes.
+		if hints, ok := a.agentsLine(width); ok {
+			line = paintHints(hints, a.look, clistyle.RoleText)
+			if a.tab == TabAgents {
+				line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
+			}
 		}
-		line = paintHints(hints, a.look, clistyle.RoleText)
-		if a.tab == TabAgents {
-			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
-		}
+	}
+	// A prompt or overlay is holding a due reload back; say so beside it.
+	if a.reloadWaiting() {
+		line.Spans = append(line.Spans, tui.StyledSpan(reloadWaiting, a.role(clistyle.RoleDim)))
 	}
 	tui.PaintLeft(buffer, area, line)
 }

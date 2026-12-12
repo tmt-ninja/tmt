@@ -388,25 +388,7 @@ func (a *boardApp) captureView(ratios map[string]uint16, ratioOrder []string) *v
 	if snapshot == nil || a.searching || a.loading || a.err != nil || !snapshot.Roster.complete() {
 		return nil
 	}
-	order := boardOrder{agents: snapshot.Preferences.Sort, reversed: snapshot.Preferences.Reversed}
-	if a.workspace.order != nil {
-		order = *a.workspace.order
-	}
-	state := &viewState{shell: a.tab, poolExpanded: a.workspace.PoolExpanded,
-		controls: &viewControls{ratios: ratios, ratioOrder: ratioOrder, query: a.workspace.Query, quotaWindow: a.chart.quotaWindow,
-			digestWindow: a.digestWindow, chartRange: a.chart.selection.rangeMinutes, chartEach: a.chart.each, order: order,
-			usageRows: append([]string(nil), a.chart.remembered...)}}
-	if state.controls.ratios == nil {
-		state.controls.ratios = map[string]uint16{}
-	}
-	var panes []Pane
-	for pane := range a.scrolls {
-		panes = append(panes, pane)
-	}
-	sort.Slice(panes, func(i, j int) bool { return panes[i] < panes[j] })
-	for _, pane := range panes {
-		state.scrolls = append(state.scrolls, paneOffset{pane, a.scrolls[pane]})
-	}
+	state := &viewState{shell: a.tab, poolExpanded: a.workspace.PoolExpanded, controls: a.controlsNow(ratios, ratioOrder), scrolls: a.scrollList()}
 	for _, squad := range snapshot.Roster.Squads {
 		if a.workspace.Expanded[squad.RoomID] {
 			state.expanded = append(state.expanded, squad.RoomID)
@@ -419,6 +401,48 @@ func (a *boardApp) captureView(ratios map[string]uint16, ratioOrder []string) *v
 		state.selected = &target
 	}
 	return state
+}
+
+// controlsNow is Controls::capture: the view's retained controls.
+func (a *boardApp) controlsNow(ratios map[string]uint16, ratioOrder []string) *viewControls {
+	order := boardOrder{}
+	if snapshot := a.snapshot(); snapshot != nil {
+		order = boardOrder{agents: snapshot.Preferences.Sort, reversed: snapshot.Preferences.Reversed}
+	}
+	if a.workspace.order != nil {
+		order = *a.workspace.order
+	}
+	if ratios == nil {
+		ratios = map[string]uint16{}
+	}
+	return &viewControls{ratios: ratios, ratioOrder: ratioOrder, query: a.workspace.Query, quotaWindow: a.chart.quotaWindow,
+		digestWindow: a.digestWindow, chartRange: a.chart.selection.rangeMinutes, chartEach: a.chart.each, order: order,
+		usageRows: append([]string(nil), a.chart.remembered...)}
+}
+
+// applyControls is Controls::apply.
+func (a *boardApp) applyControls(c *viewControls) {
+	a.workspace.Query = c.query
+	a.digestWindow = c.digestWindow
+	a.chart.quotaWindow = c.quotaWindow
+	a.chart.restoreControls(c.chartRange, c.chartEach)
+	a.chart.remembered, a.chart.reservedRows = append([]string(nil), c.usageRows...), uint16(len(c.usageRows))
+	order := c.order
+	a.workspace.order = &order
+}
+
+// scrollList is every pane's offset, in pane order.
+func (a *boardApp) scrollList() []paneOffset {
+	var panes []Pane
+	for pane := range a.scrolls {
+		panes = append(panes, pane)
+	}
+	sort.Slice(panes, func(i, j int) bool { return panes[i] < panes[j] })
+	var out []paneOffset
+	for _, pane := range panes {
+		out = append(out, paneOffset{pane, a.scrolls[pane]})
+	}
+	return out
 }
 
 func compactStrings(values []string) []string {
@@ -446,13 +470,7 @@ func (a *boardApp) restoreView(hint *viewState, explicitStartup bool) {
 	}
 	a.workspace.PoolExpanded = hint.poolExpanded
 	if c := hint.controls; c != nil {
-		a.workspace.Query = c.query
-		a.digestWindow = c.digestWindow
-		a.chart.quotaWindow = c.quotaWindow
-		a.chart.restoreControls(c.chartRange, c.chartEach)
-		a.chart.remembered, a.chart.reservedRows = append([]string(nil), c.usageRows...), uint16(len(c.usageRows))
-		order := c.order
-		a.workspace.order = &order
+		a.applyControls(c)
 	}
 	for _, each := range hint.scrolls {
 		a.scrolls[each.pane] = each.offset
