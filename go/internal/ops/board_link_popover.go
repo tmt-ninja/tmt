@@ -238,7 +238,12 @@ func onPath(program string) bool {
 // destinationChoice runs a popover entry; false for any other choice.
 func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 	id := entry.id
+	if a.memberLinkChoice(id) {
+		return true
+	}
 	switch {
+	case strings.HasPrefix(id, "work-open:"):
+		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
 	case strings.HasPrefix(id, "unavailable:"):
 		a.say(strings.TrimPrefix(id, "unavailable:"))
 	case strings.HasPrefix(id, "link-open:"):
