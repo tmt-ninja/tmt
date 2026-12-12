@@ -358,7 +358,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			fallthrough
 		case "digest-idle-prompt", "captured-request-prompt":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":%q}`, session, pasted)
-		case "stop-before-flush", "stop-empty":
+		case "stop-before-flush", "stop-past-budget", "stop-empty":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"Stop","executionNum":2,"fullyIdle":true}`, session)
 		case "queued-final":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"Stop","executionNum":3,"fullyIdle":true,"finalModelOutput":"Second reply."}`, session)
@@ -538,21 +538,6 @@ func runAgyDigestFixture(dir, executable string) error {
 		cancel()
 		if err != nil {
 			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)
-		}
-		if kind == "stop-before-flush" {
-			// Reproduce req_83ec2265: the model step becomes visible after Stop returns.
-			path := filepath.Join(dir, "..", "agy-home", "brain", session, ".system_generated", "logs", "transcript.jsonl")
-			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(file, `{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`)
-			if closeErr := file.Close(); closeErr != nil {
-				return closeErr
-			}
-			if err != nil {
-				return err
-			}
 		}
 		path := filepath.Join(dir, stage)
 		if splitOutput {

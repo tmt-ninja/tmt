@@ -1098,15 +1098,33 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 			input.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
 			// Native observe_turn reads a missing final only after proving
 			// the current session. Recheck the selection after provider I/O.
+			var transcript agy.StopTranscript
 			if input.Final == nil {
-				input.Final, err = agy.ResolveStopFinal(ctx, root, stop)
+				transcript, err = agy.ReadStopTranscript(ctx, root, stop, nil)
+				input.Final = transcript.Final
 				if err != nil {
 					return
 				}
 			}
+			initial := prepared.Capture
 			prepared, err = capture.PrepareHookCapture(ctx, input)
 			if err != nil || prepared == nil {
 				return
+			}
+			if transcript.InputStep != nil && canAwaitAgyFinal(*prepared) {
+				c := prepared.Capture
+				if initial == nil || initial.Batch == nil || *initial.Batch != *c.Batch {
+					return
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					return
+				}
+				var marker *agyFinalAnchor
+				prepared.ID, marker = agyFinalID(prepared.ID, &agyFinalAnchor{*transcript.InputStep, min(deadline.UnixMilli()-int64(c.NowMs), (hookBudget - hookParentReserve).Milliseconds())})
+				if marker == nil {
+					return
+				}
 			}
 		}
 	}

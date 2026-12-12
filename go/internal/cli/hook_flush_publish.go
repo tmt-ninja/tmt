@@ -88,7 +88,11 @@ func (app application) drainHookCaptures(ctx context.Context, root home.Root, id
 			app.startHookFlusher(ctx, root, queue)
 			return errHookCapturesRemain
 		}
-		if _, err := commit(ctx, entry.Event); err != nil {
+		event, err := readPendingAgyFinal(ctx, root, entry.Event)
+		if err != nil {
+			return err
+		}
+		if _, err := commit(ctx, event); err != nil {
 			return err
 		}
 		if err := queue.MarkCommitted(ctx, entry.Event.ID); err != nil {

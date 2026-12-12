@@ -3,12 +3,122 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+type agyFinalAnchor struct {
+	step   uint64
+	workMs int64
+}
+
+// agyFinalID stamps a fresh random v4 ID, or decodes it when anchor is nil.
+// The frozen reader denies unknown JSON members. Keep its UUID wire shape
+// and 66 random bits (one hex digit and the 62 bits below the RFC variant).
+func agyFinalID(id core.HookEventID, anchor *agyFinalAnchor) (core.HookEventID, *agyFinalAnchor) {
+	const tag = "a67901"
+	s := string(id)
+	if !core.ValidUUID(s) || !strings.ContainsRune("89ab", rune(s[19])) {
+		return id, nil
+	}
+	if anchor == nil {
+		if !strings.HasPrefix(s, tag) || s[14] != '8' {
+			return id, nil
+		}
+		step, err := strconv.ParseUint(s[6:8]+s[9:12], 16, 20)
+		work, workErr := strconv.ParseInt(s[15:18], 16, 64)
+		if err != nil || workErr != nil {
+			return id, nil
+		}
+		anchor = &agyFinalAnchor{step, work}
+	} else if s[14] != '4' {
+		return id, nil
+	}
+	if anchor.step > 999999 || anchor.workMs <= hookCommitReserve.Milliseconds() || anchor.workMs > (hookBudget-hookParentReserve).Milliseconds() {
+		return id, nil
+	}
+	return core.HookEventID(fmt.Sprintf("%s%02x-%03x%c-8%03x%s", tag, anchor.step>>12, anchor.step&0xfff, s[12], anchor.workMs, s[18:])), anchor
+}
+
+func canAwaitAgyFinal(event core.HookCaptureEvent) bool {
+	c := event.Capture
+	return event.FollowUp.Usage && c != nil && c.Provider == string(core.DriverAgy) &&
+		c.Response == nil && !c.Interrupted && c.Batch != nil && !c.Provisional && c.Admitted == core.HookCaptureCommitted
+}
+
+// readPendingAgyFinal runs before opening a writer. The original hook work
+// deadline already excludes the parent reserve. A shorter drain must leave
+// the event uncommitted for the flusher rather than spend the commit reserve.
+func readPendingAgyFinal(ctx context.Context, root home.Root, event core.HookCaptureEvent) (core.HookCaptureEvent, error) {
+	if !canAwaitAgyFinal(event) {
+		return event, nil
+	}
+	_, anchor := agyFinalID(event.ID, nil)
+	if anchor == nil {
+		return event, nil
+	}
+	workDeadline := time.UnixMilli(int64(event.Capture.NowMs) + anchor.workMs)
+	if time.Until(workDeadline) > hookBudget-hookParentReserve {
+		return event, errHookCapturesRemain
+	}
+	cutoff := workDeadline.Add(-hookCommitReserve)
+	if deadline, ok := ctx.Deadline(); ok {
+		if deadline.Before(workDeadline) || time.Until(deadline) <= hookCommitReserve {
+			return event, errHookCapturesRemain
+		}
+	}
+	// Leave the last drain window for one scoped tail read. A worker picking
+	// up an older event reads immediately with that same bounded allowance.
+	readAt := cutoff.Add(-hookDrainReserve)
+	if delay := time.Until(readAt); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return event, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	// A detached flusher can resume an expired hook. A live callback must
+	// still leave its full commit reserve, even if scheduling was delayed.
+	readUntil := time.Now().Add(hookDrainReserve)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-hookCommitReserve).Before(readUntil) {
+		readUntil = deadline.Add(-hookCommitReserve)
+	}
+	if !time.Now().Before(readUntil) {
+		return event, errHookCapturesRemain
+	}
+	read, cancel := context.WithDeadline(ctx, readUntil)
+	defer cancel()
+	current, err := storage.CurrentAgyFinal(read, root, event.Capture)
+	if err != nil || !current {
+		return event, err
+	}
+	capture := *event.Capture
+	result, err := agy.ReadStopTranscript(read, root, agy.StopCapture{Session: capture.Session, Transcript: event.FollowUp.Transcript}, &anchor.step)
+	if err != nil {
+		return event, err
+	}
+	if read.Err() != nil {
+		return event, errHookCapturesRemain
+	}
+	if result.InputStep == nil {
+		// A rotated or unreadable tail cannot prove an empty turn.
+		capture.Admitted = core.HookCaptureNotApplicable
+	} else {
+		capture.Response = result.Final
+	}
+	event.Capture = &capture
+	return event, nil
+}
 
 // publishPreparedProviderCapture preserves the prepared event across the
 // durable queue and the native missing/incompatible-queue fallback.
@@ -37,7 +147,11 @@ func (app application) publishPreparedProviderCaptureWithFailure(ctx context.Con
 	return settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 		return app.publishHookCapture(ctx, root, event)
 	}, func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
-		return commitDirectProviderCapture(ctx, event, store, openDirect, followUp)
+		resolved, err := readPendingAgyFinal(ctx, root, event)
+		if err != nil {
+			return core.HookCaptureReceipt{}, err
+		}
+		return commitDirectProviderCapture(ctx, resolved, store, openDirect, followUp)
 	}, recordFailure)
 }
 

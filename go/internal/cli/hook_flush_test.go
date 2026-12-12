@@ -58,6 +58,27 @@ func enqueueHookFlushTestEvent(t *testing.T, queue *storage.HookQueue, event cor
 	}
 }
 
+func TestAgyPendingFinalID(t *testing.T) {
+	const original core.HookEventID = "12345678-9abc-4def-8fed-cba987654321"
+	for _, want := range []agyFinalAnchor{{0, 101}, {40, 1700}, {999999, 1800}} {
+		id, ok := agyFinalID(original, &want)
+		if ok == nil || !core.ValidUUID(string(id)) || id[14] != '8' || id[12] != original[12] || id[19:] != original[19:] {
+			t.Fatalf("bad marker %q", id)
+		}
+		if want.step == 40 && id != "a6790100-028c-86a4-8fed-cba987654321" {
+			t.Fatalf("wire layout %s", id)
+		}
+		if round, got := agyFinalID(id, nil); round != id || got == nil || *got != want {
+			t.Fatalf("decode %s = %+v", id, got)
+		}
+	}
+	for _, id := range []core.HookEventID{original, "", "a6790100-028c-46a4-8fed-cba987654321", "a6790200-028c-86a4-8fed-cba987654321", "a6790100-028c-86a4-cfed-cba987654321", "a67901f4-240c-86a4-8fed-cba987654321", "a6790100-028c-8064-8fed-cba987654321", "a6790100-028c-8709-8fed-cba987654321", "a6790100-028c-86a4-8fed-cba98765432z"} {
+		if _, got := agyFinalID(id, nil); got != nil {
+			t.Fatalf("accepted foreign marker %q", id)
+		}
+	}
+}
+
 func TestLegacyAgyStopQueuePayload(t *testing.T) {
 	// Freeze the event from before pending-final support, including a nil
 	// response with usage enabled. It must not schedule a transcript read.
@@ -125,7 +146,7 @@ func TestHookFlusherResumesCommittedReceiptAndReleasesEmptyClaim(t *testing.T) {
 		t.Fatalf("claim = %t, %v", acquired, err)
 	}
 	defer claim.Close()
-	if err := flushClaimedHookQueue(ctx, queue, claim, store, nil); err != nil {
+	if err := flushClaimedHookQueue(ctx, root, queue, claim, store, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entry, err := queue.Next(ctx); err != nil || entry != nil {

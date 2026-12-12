@@ -2881,7 +2881,7 @@ func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
 	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, route := range []string{"stop-before-flush", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched"} {
+	for _, route := range []string{"stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched"} {
 		t.Run(route, func(t *testing.T) {
 			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
 		})
@@ -4620,7 +4620,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	}
 	var request core.RequestID
 	switch route {
-	case "talk", "stop-before-flush", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched":
+	case "talk", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched":
 		run("", "talk", "Member", message, "--detach", "--json")
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
@@ -4661,7 +4661,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		t.Fatalf("%s reply capture = %q, %q, %v, %v", route, bound, prompt, recordsReply, err)
 	}
 	if strings.HasPrefix(route, "stop-") {
-		// Hold the real queue claim until the fixture has published its late step.
+		// Hold the real queue claim until Stop returns without its late step.
 		// The previous turn's answer must never substitute for this one.
 		logs := filepath.Join(private, "agy-home", "brain", "agy-fixture-session", ".system_generated", "logs")
 		if err := os.MkdirAll(logs, 0700); err != nil {
@@ -4688,13 +4688,48 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if err != nil || entry == nil || entry.Event.Capture == nil || entry.Event.Capture.Response != nil {
 			t.Fatalf("missing pending final or captured older answer: %+v %v", entry, err)
 		}
+		if _, anchor := agyFinalID(entry.Event.ID, nil); anchor == nil || anchor.step != 40 {
+			t.Fatalf("missing input anchor: %s", entry.Event.ID)
+		}
 		if err := claim.Close(); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("HOME", filepath.Join(private, "home"))
 		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", filepath.Join(private, "agy-home"))
+		if route == "stop-past-budget" {
+			// A snapshot drain with less than the commit reserve must leave
+			// the event available to the worker and the request still bound.
+			short, cancel := context.WithTimeout(ctx, hookCommitReserve/2)
+			err := (application{}).drainHookCapturesBeforeSnapshot(short, root, store)
+			cancel()
+			if !errors.Is(err, errHookCapturesRemain) {
+				t.Fatalf("short drain: %v", err)
+			}
+			pending, err := queue.NextUncommitted(ctx, nil)
+			if err != nil || pending == nil || pending.Event.ID != entry.Event.ID {
+				t.Fatalf("lost pending Stop: %+v %v", pending, err)
+			}
+			var status string
+			if err := db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", request).Scan(&status); err != nil || status != "bound" {
+				t.Fatalf("premature settlement: %q %v", status, err)
+			}
+		}
+		// Inject provider latency, not a readiness wait. The consumer starts
+		// before the fake transcript writer, past the proposed 250 ms cutoff.
+		written := make(chan error, 1)
+		if route != "stop-empty" {
+			timer := time.AfterFunc(300*time.Millisecond, func() {
+				written <- os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior+`{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`+"\n"), 0600)
+			})
+			defer timer.Stop()
+		}
 		if err := runHookFlushDatabase(ctx, root); err != nil {
 			t.Fatal(err)
+		}
+		if route != "stop-empty" {
+			if err := <-written; err != nil {
+				t.Fatal(err)
+			}
 		}
 		waitPrivateHookCaptures(t, ctx, root)
 		var state, body string
