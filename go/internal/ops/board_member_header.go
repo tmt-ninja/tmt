@@ -207,6 +207,9 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		status.Spans = append(status.Spans, unread.Spans...)
 	}
 	tui.PaintLeft(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), status)
+	if width := min(unread.Width(), right); width > 0 && a.unreadTarget(target).total > 0 {
+		a.pushUnreadRowHit(tui.NewRect(area.Right()-uint16(width), y, uint16(width), 1), target)
+	}
 	return y + 1
 }
 

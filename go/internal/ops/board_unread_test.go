@@ -1,6 +1,10 @@
 package ops
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
 
 func unreadAnswerFor(request string, revision uint64) unreadAnswer {
 	return unreadAnswer{request: request, member: sceneMember, answeredAtMS: 10, kind: answerFinal, revision: revision}
@@ -80,5 +84,76 @@ func TestAcknowledgedAnswersLeaveTheCountAndAFailureSaysHowToRetry(t *testing.T)
 	if app.notice == nil || app.notice.text != "Unread update failed: Core is offline. Reopen the conversation or use Mark read to retry." ||
 		app.unread.writer.failure() != "Core is offline." {
 		t.Fatalf("notice %+v", app.notice)
+	}
+}
+
+func TestLocalMarksPersistPerViewerAndAReadRemovesThem(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	actor := "33333333-3333-4333-8333-333333333333"
+	answer := unreadAnswerFor("kept", 1)
+	var local unreadLocal
+	if err := local.mark(actor, answer); err != nil {
+		t.Fatal(err)
+	}
+	id, changes, ok := local.offer(&actor)
+	if !ok || id != actor {
+		t.Fatal("the mark publishes")
+	}
+	marks, err := publishMarks(id, changes)
+	if failure := local.settle(id, changes, marks, err); failure != "" {
+		t.Fatal(failure)
+	}
+	var restarted unreadLocal
+	restarted.started = true
+	id, changes, ok = restarted.offer(&actor)
+	if !ok || len(changes) != 0 {
+		t.Fatal("a started board loads the viewer's marks")
+	}
+	marks, err = publishMarks(id, changes)
+	restarted.settle(id, changes, marks, err)
+	if !restarted.contains(actor, answer) {
+		t.Fatal("the mark survives a restart")
+	}
+	restarted.readAfterAck(actor, answer)
+	if err := restarted.completed(ackCompleted{actor: actor, items: []ackItem{{answer, ackOutcome{kind: ackAcknowledged}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.contains(actor, answer) {
+		t.Fatal("an acknowledged explicit read removes the mark")
+	}
+	for index := 0; index < maxUnreadMarks; index++ {
+		if err := restarted.mark(actor, unreadAnswerFor("cap-"+itoa(index), 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := restarted.mark(actor, unreadAnswerFor("over", 1)); err == nil || err.Error() != "500 marks full; read one." {
+		t.Fatalf("cap %v", err)
+	}
+}
+
+func TestUnreadOverlayMarksReadAnswersUnreadAndAllReadOnConfirm(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	app := unreadOverlayCase(t, "unread-overlay-all", boardLooks()[0].look)
+	// core-ops, outside the listed rows' order, is selected first.
+	if count := app.unreadCount(otherMember); count.total != 1 {
+		t.Fatalf("count %+v", count)
+	}
+	settleSelected(t, app)
+	if count := app.unreadCount(otherMember); count.total != 0 {
+		t.Fatalf("after read %+v", count)
+	}
+	app.key(tui.KeyEvent{Code: tui.CharKey('r'), Kind: tui.KeyPress})
+	if count := app.unreadCount(otherMember); count.total != 1 {
+		t.Fatalf("r marks it unread again: %+v", count)
+	}
+	app.key(tui.KeyEvent{Code: tui.CharKey('a'), Kind: tui.KeyPress})
+	app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 40)))
+	app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEnter}, Kind: tui.KeyPress})
+	if len(app.unread.writer.updates) != 3 {
+		t.Fatalf("Mark all read admits every shown answer: %d", len(app.unread.writer.updates))
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	if app.unreadOverlay != nil || app.unreadPlace == nil {
+		t.Fatal("Esc closes and remembers the place")
 	}
 }

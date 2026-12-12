@@ -133,6 +133,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
 	a.unread.painted = nil
+	a.unreadHits, a.unreadCounted = nil, a.unreadPending()
 	a.links.beginFrame()
 	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
@@ -171,6 +172,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
+	if a.unreadOverlay != nil {
+		a.unreadOverlay.render(buffer, a, body)
+	}
 	a.renderPastePreview(buffer, body)
 	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
@@ -195,6 +199,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		}
 	}
 	a.paintJumpOver(buffer)
+	a.paintUnreadHover(buffer)
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the

@@ -322,9 +322,7 @@ func (a *boardApp) leadsJob() (LaneJob, bool) {
 		read := readLeadResults(core, &held)
 		return func(a *boardApp) {
 			a.leads.replace(read)
-			if page := a.unreadPage(); page != nil {
-				a.unread.writer.observed(page)
-			}
+			a.unreadObserved()
 		}
 	}}, true
 }

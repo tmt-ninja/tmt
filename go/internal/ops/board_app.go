@@ -102,9 +102,23 @@ type boardApp struct {
 	leadsDue bool
 	// unread is the acknowledgment writer and the answers the last frame
 	// painted.
-	unread     unreadSession
-	rowDetails rowDetailState
-	kept       keptState
+	unread unreadSession
+	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
+	// it; unreadSession numbers openings.
+	unreadOverlay *unreadOverlay
+	unreadPlace   *unreadPlace
+	unreadSession uint64
+	// unreadHits are the painted counts a press opens; unreadHover the one
+	// under the pointer; unreadCounted whether anything counted this frame.
+	unreadHits    []unreadHit
+	unreadHover   *tui.Rect
+	unreadCounted bool
+	// composerUnreadHover is the pointer over the composer's unread chip;
+	// composerUnreadHit the chip the last frame painted.
+	composerUnreadHover bool
+	composerUnreadHit   *composerUnreadHit
+	rowDetails          rowDetailState
+	kept                keptState
 	// conversation holds each conversation; selected is the selected read
 	// the loop keeps current; sentTexts caches prompt bodies across reads.
 	conversation     convState
