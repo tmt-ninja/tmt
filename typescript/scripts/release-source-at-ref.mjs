@@ -86,7 +86,7 @@ export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
       return {
         map,
         workspace: go
-          ? { ...workspace, goTmt: readGoTmtSources(root, execute, go.platforms) }
+          ? { ...workspace, goTmt: readGoTmtSources(root, execute, go.platforms, go.commands) }
           : workspace,
       };
     },

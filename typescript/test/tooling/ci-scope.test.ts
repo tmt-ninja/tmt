@@ -5193,15 +5193,16 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   const map = parseComponentMap(readFileSync(`${root}.github/components.json`, 'utf8'));
   const cargo = readCargoWorkspace(root);
-  // A synthetic Go tmt closure: one command package, one library package and one embedded tree.
+  // A synthetic closure of the archive's Go commands: tmt, its Herdr companion, one library
+  // package and one embedded tree.
   const goTmt = {
-    packages: ['go/cmd/tmt', 'go/internal/cli'],
+    packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr', 'go/internal/cli'],
     embedded: ['go/internal/cli/guides/tmt'],
   };
   const released = (path: string, workspace?: Parameters<typeof releasedComponentsForPath>[2]) =>
     releasedComponentsForPath(path, map, workspace).map(({ name }) => name);
 
-  it('counts go/ and rust/crates for the CLI only through its Go closure, build inputs or Herdr', () => {
+  it('counts go/ and rust/crates for the CLI only through its Go commands closure or build inputs', () => {
     const workspace = { ...cargo, goTmt };
     // The path rule: a commit touching only these roots cuts a CLI alpha only when the shipped
     // archive reads the path (lead and Infra approval, 2026-12-12).
@@ -5210,6 +5211,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'rust/crates',
     ]);
     expect(released('go/cmd/tmt/main.go', workspace)).toEqual(['cli']);
+    expect(released('go/cmd/tmt-driver-herdr/main.go', workspace)).toEqual(['cli']);
     expect(released('go/internal/cli/root.go', workspace)).toEqual(['cli']);
     expect(released('go/internal/cli/guides/tmt/SKILL.md', workspace)).toEqual(['cli']);
     expect(released('go/VERSION', workspace)).toEqual(['cli']);
@@ -5219,12 +5221,12 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual([]);
     expect(released('go/PORTING.md', workspace)).toEqual([]);
     expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
-    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace).sort()).toEqual(
-      expect.arrayContaining(['cli', 'driver-herdr'])
-    );
-    expect(released('drivers/herdr/rust/tmt-driver-herdr/src/main.rs', workspace)).toEqual(
-      expect.arrayContaining(['cli', 'driver-herdr'])
-    );
+    // The archive's Herdr companion is Go (#7485): the Rust driver's closure cuts only the
+    // standalone driver-herdr product.
+    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace)).not.toContain('cli');
+    expect(released('drivers/herdr/rust/tmt-driver-herdr/src/main.rs', workspace)).toEqual([
+      'driver-herdr',
+    ]);
     // Outside the closure-only roots the CLI keeps its owned roots.
     expect(released('rust/Cargo.lock', workspace)).toContain('cli');
     expect(released('skills/tmt/SKILL.md', workspace)).toEqual(['cli']);
@@ -5257,7 +5259,29 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         JSON.stringify({ components: { [name]: { package: `tmt-${name}`, owns: ['x'], go } } })
       );
     const valid = { platforms: ['linux/amd64'], files: ['go/go.mod'], closureOnly: ['go'] };
-    expect(parse('cli', valid).components[0].go).toEqual({ ...valid, cargoCompanions: [] });
+    expect(parse('cli', valid).components[0].go).toEqual({
+      ...valid,
+      commands: ['./cmd/tmt'],
+      cargoCompanions: [],
+    });
+    expect(
+      parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-driver-herdr'] }).components[0].go
+        ?.commands
+    ).toEqual(['./cmd/tmt', './cmd/tmt-driver-herdr']);
+    expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt-driver-herdr'] })).toThrow(
+      'including ./cmd/tmt'
+    );
+    // A Cargo companion survives only in historical snapshots (alpha cuts before #7485).
+    const companion = { ...valid, cargoCompanions: ['tmt-driver-herdr'] };
+    expect(() => parse('cli', companion)).toThrow('only to historical snapshots');
+    expect(
+      parseComponentMap(
+        JSON.stringify({
+          components: { cli: { package: 'tmt-cli', owns: ['x'], go: companion } },
+        }),
+        { historical: true }
+      ).components[0].go?.cargoCompanions
+    ).toEqual(['tmt-driver-herdr']);
     expect(() => parse('ops', valid)).toThrow('only the CLI');
     expect(() => parse('cli', { ...valid, command: './cmd/tmt' })).toThrow('only the CLI');
     expect(() => parse('cli', { ...valid, platforms: ['windows/amd64'] })).toThrow(
