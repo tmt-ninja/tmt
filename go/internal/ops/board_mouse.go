@@ -70,6 +70,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.pasteChipMouse(event) {
 		return
 	}
+	if a.memberLinkMouse(event) {
+		return
+	}
 	at := tui.Position{X: event.Column, Y: event.Row}
 	if left(event, tui.MouseDown) {
 		for _, hit := range a.tabHits {

@@ -47,8 +47,12 @@ type linkState struct {
 	// checklist; popoverAnchor is where its popover hangs.
 	linkNote      *string
 	popoverAnchor tui.Rect
-	// popoverCommand is the command the open popover or full view holds.
+	// popoverCommand is the command the open popover or full view holds;
+	// menuTarget the member a mention menu acts on; pressed a press held
+	// for its release.
 	popoverCommand *shownCommand
+	menuTarget     *OpsTarget
+	pressed        *linkPress
 }
 
 func (s *linkState) beginFrame() { s.hits = nil }

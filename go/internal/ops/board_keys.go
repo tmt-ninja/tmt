@@ -281,6 +281,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
+	if a.input == nil && !a.modalOpen() && !a.searching && a.memberLinkKey(key) {
+		return
+	}
 	if a.input != nil && a.input.compose == composeTalk {
 		a.talkKey(key)
 		return
