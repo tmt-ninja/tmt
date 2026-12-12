@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import type { attachment } from '@tmt/colab-client';
 import type { AttachmentBinding } from '../src/attachment-service.js';
+import { AttachmentReadError } from '../src/attachments.js';
 import { DocumentImages, IMAGE_BYTES, type DocumentImage } from '../src/document-images.js';
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -30,7 +31,10 @@ function display() {
     },
   );
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it('admits only current document descriptors, resolving unique short and full aliases once', async () => {
   display();
@@ -127,42 +131,121 @@ it('clears late plaintext and suppresses disclosure after close or admission cha
   }
 });
 
-it('reads again at the new revision when the page moves before a read is admitted, a few times', async () => {
-  display();
-  const { AttachmentReadError } = await import('../src/attachments.js');
-  const moving = vi
-    .fn<AttachmentBinding['open']>()
-    .mockRejectedValueOnce(new AttachmentReadError('changed'))
-    .mockResolvedValueOnce(PNG.slice());
-  const result: DocumentImage[] = [];
-  await new DocumentImages(
-    { binding: binding(moving), descriptors: [descriptor()] },
+it.each(['changed', 'unavailable'] as const)(
+  'retries a %s read in place with bounded backoff (#7430)',
+  async (reason) => {
+    display();
+    vi.useFakeTimers();
+    const moving = vi
+      .fn<AttachmentBinding['open']>()
+      .mockRejectedValueOnce(new AttachmentReadError(reason))
+      .mockResolvedValueOnce(PNG.slice());
+    const result: DocumentImage[] = [];
+    const recovered = new DocumentImages(
+      { binding: binding(moving), descriptors: [descriptor()] },
+      () => true,
+    ).resolve([`colab-attachment:${id}`], (image) => result.push(image));
+    await vi.advanceTimersByTimeAsync(100);
+    await recovered;
+    expect(moving).toHaveBeenCalledTimes(2);
+    expect(result).toEqual([
+      { reference: `colab-attachment:${id}`, url: 'data:image/png;base64,verified' },
+    ]);
+    const always = vi.fn<AttachmentBinding['open']>(async () => {
+      throw new AttachmentReadError(reason);
+    });
+    const failed: DocumentImage[] = [];
+    const exhausted = new DocumentImages(
+      { binding: binding(always), descriptors: [descriptor()] },
+      () => true,
+    ).resolve([`colab-attachment:${id}`], (image) => failed.push(image));
+    await vi.advanceTimersByTimeAsync(399);
+    expect(always).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await exhausted;
+    expect(always).toHaveBeenCalledTimes(3);
+    expect(failed).toEqual([{ reference: `colab-attachment:${id}`, reason: 'unavailable' }]);
+  },
+);
+
+it.each(['denied', 'not-found'] as const)('never retries a %s read', async (reason) => {
+  const open = vi.fn().mockRejectedValue(new AttachmentReadError(reason));
+  const publish = vi.fn();
+  const images = new DocumentImages(
+    { binding: binding(open), descriptors: [descriptor()] },
     () => true,
-  ).resolve([`colab-attachment:${id}`], (image) => result.push(image));
-  expect(moving).toHaveBeenCalledTimes(2);
-  expect(result).toEqual([
-    { reference: `colab-attachment:${id}`, url: 'data:image/png;base64,verified' },
-  ]);
-  const always = vi.fn<AttachmentBinding['open']>(async () => {
-    throw new AttachmentReadError('changed');
-  });
-  const failed: DocumentImage[] = [];
-  await new DocumentImages(
-    { binding: binding(always), descriptors: [descriptor()] },
-    () => true,
-  ).resolve([`colab-attachment:${id}`], (image) => failed.push(image));
-  expect(always).toHaveBeenCalledTimes(3);
-  expect(failed).toEqual([{ reference: `colab-attachment:${id}`, reason: 'unavailable' }]);
-  // Any other failure is not read again.
-  const denied = vi.fn<AttachmentBinding['open']>(async () => {
-    throw new AttachmentReadError('denied');
-  });
-  await new DocumentImages(
-    { binding: binding(denied), descriptors: [descriptor()] },
-    () => true,
-  ).resolve([`colab-attachment:${id}`], () => {});
-  expect(denied).toHaveBeenCalledTimes(1);
+  );
+  const reference = `colab-attachment:${id}`;
+  await images.resolve([reference], publish);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ reference, reason: 'unavailable' });
 });
+
+it('clears invalid raster bytes without reopening the attachment', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const open = vi.fn().mockResolvedValue(bytes);
+  const publish = vi.fn();
+  const images = new DocumentImages(
+    { binding: binding(open), descriptors: [descriptor()] },
+    () => true,
+  );
+  const reference = `colab-attachment:${id}`;
+  await images.resolve([reference], publish);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ reference, reason: 'unavailable' });
+  expect(bytes.every((byte) => byte === 0)).toBe(true);
+});
+
+it('recovers a temporary image outage once for both aliases, after reconnecting (#7430)', async () => {
+  vi.useFakeTimers();
+  display();
+  const bytes = PNG.slice();
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(new AttachmentReadError('unavailable'))
+    .mockResolvedValueOnce(bytes);
+  const input = { binding: binding(open), descriptors: [descriptor()] };
+  const images = new DocumentImages(input, () => true);
+  const refs = ['colab-attachment:11111111', `colab-attachment:${id}`];
+  const result: DocumentImage[] = [];
+  const pending = images.resolve(refs, (image) => result.push(image));
+  await vi.advanceTimersByTimeAsync(99);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(images.follow({ ...input, ready: false })).toBe(true);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(result).toEqual([]);
+  expect(images.follow(input)).toBe(true);
+  await pending;
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(result).toEqual(
+    refs.map((reference) => ({ reference, url: 'data:image/png;base64,verified' })),
+  );
+  expect(bytes.every((byte) => byte === 0)).toBe(true);
+});
+
+it.each(['close', 'scope'])('stops a pending image retry on %s', async (change) => {
+  vi.useFakeTimers();
+  let scope = 'admitted';
+  const open = vi.fn().mockRejectedValue(new Error('offline'));
+  const images = new DocumentImages(
+    { binding: binding(open, () => scope), descriptors: [descriptor()] },
+    () => true,
+  );
+  const publish = vi.fn();
+  const pending = images.resolve([`colab-attachment:${id}`], publish);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  if (change === 'close') {
+    images.close();
+    expect(vi.getTimerCount()).toBe(0);
+  } else scope = 'revoked';
+  await vi.runAllTimersAsync();
+  await pending;
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(publish).not.toHaveBeenCalled();
+});
+
 it('answers a request made before the page can read its attachments once it can (#7402)', async () => {
   display();
   let verified = false;

@@ -4,14 +4,18 @@ import type { AttachmentBinding } from './attachment-service.js';
 import { previewType, RASTER_TYPES } from './attachment-file.js';
 import { rasterDataUrl, supportsRasterBlob } from './attachment-raster.js';
 import { readFailure } from './attachments.js';
-import { IMAGE_BYTES, IMAGE_REFERENCES, type ImageDisplay } from './document-images.js';
+import {
+  IMAGE_BYTES,
+  IMAGE_REFERENCES,
+  imageRetryDelay,
+  type ImageDisplay,
+} from './document-images.js';
 
 type Descriptor = attachment.AttachmentDescriptor;
 type Listener = { priority(): number; changed(): void };
 
 // Each original has one outstanding range. Leave half of the eight-request budget for other work.
 const PARALLEL_IMAGES = 4;
-const BACKOFF_MS = [100, 300] as const;
 
 interface Entry {
   descriptor: Descriptor;
@@ -188,8 +192,8 @@ export class BlockImageSession {
     } catch (error) {
       if (!this.current(entry)) return;
       const failure = readFailure(error);
-      const delay = BACKOFF_MS[entry.attempts++];
-      if ((failure === 'unavailable' || failure === 'changed') && delay !== undefined) {
+      const delay = imageRetryDelay(failure, entry.attempts++);
+      if (delay !== undefined) {
         entry.backoff = setTimeout(() => {
           entry.backoff = undefined;
           this.schedule();
