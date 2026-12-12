@@ -23,6 +23,8 @@ type conversationPlan struct {
 	messages     []planMessage
 	pane         *answerRead
 	heldTimeline *recentPage
+	// keptSupported is what the board knows of Core's kept replies.
+	keptSupported *bool
 }
 
 type projectedBody struct {
@@ -41,6 +43,10 @@ type conversationProjection struct {
 	sentRan   bool
 	bodies    []projectedBody
 	pane      *paneObservation
+	// keptSupported and keptAdd are read once; kept is the agent's list.
+	keptSupported, keptAdd *bool
+	kept                   []keptSummary
+	keptRan                bool
 }
 
 // needsRequestBody: a published timeline owns its request-keyed bodies;
@@ -86,7 +92,7 @@ func (a *boardApp) conversationRead() *conversationPlan {
 		return nil
 	}
 	squad, _ := a.messageSquad(*target)
-	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held}
+	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held, keptSupported: a.kept.supported}
 }
 
 // read acquires the plan on the lane: pane output, finals, sends and the
@@ -113,6 +119,9 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 	if p.finals {
 		replies, err := p.key.read(core)
 		projection.finals, projection.finalsErr, projection.finalsRan = &replies, err, true
+	}
+	if p.finals || p.sent {
+		p.readKept(core, call, &projection)
 	}
 	sends := sentKey(p.key)
 	if timeline != nil {
@@ -219,6 +228,17 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 
 // applyConversation admits one projection whole, without a paint between parts.
 func (a *boardApp) applyConversation(plan conversationPlan, projection conversationProjection) {
+	if projection.keptSupported != nil {
+		a.kept.supported = projection.keptSupported
+	}
+	if projection.keptAdd != nil {
+		a.kept.addSupport = projection.keptAdd
+	}
+	if projection.keptRan {
+		agent := plan.key.agent
+		a.kept.clearForSwitch(&agent)
+		a.kept.publish(agent, projection.kept)
+	}
 	if projection.finalsRan {
 		var replies []*Object
 		if projection.finals != nil {
@@ -254,7 +274,8 @@ func plansEqual(a, b *conversationPlan) bool {
 		slices.EqualFunc(a.messages, b.messages, func(x, y planMessage) bool {
 			return x.key == y.key && sameU64(x.atMS, y.atMS) && x.acquired == y.acquired
 		}) &&
-		(a.pane == nil) == (b.pane == nil) && (a.pane == nil || a.pane.equal(*b.pane)) && a.heldTimeline == b.heldTimeline
+		(a.pane == nil) == (b.pane == nil) && (a.pane == nil || a.pane.equal(*b.pane)) && a.heldTimeline == b.heldTimeline &&
+		sameBool(a.keptSupported, b.keptSupported)
 }
 
 // selectedJob is the read the painted frame asks for, when it changed: a
@@ -293,5 +314,29 @@ func (a *boardApp) selectedJob() (LaneJob, bool) {
 func (a *boardApp) snapshotApplied() {
 	if a.selected.requested == nil {
 		a.selected.revision++
+	}
+}
+
+// readKept learns Core's kept-reply capability once, then lists the
+// agent's kept replies.
+func (p conversationPlan) readKept(core *Core, call apiCall, projection *conversationProjection) {
+	known := p.keptSupported
+	if known == nil {
+		if capabilities := call("capabilities", Obj()); capabilities != nil {
+			operations, _ := Arr(Path(capabilities, "operations"))
+			supported, add := keptCapabilities(operations)
+			known, projection.keptAdd = &supported, &add
+		}
+	}
+	if known == nil {
+		return
+	}
+	if p.keptSupported == nil {
+		projection.keptSupported = known
+	}
+	if *known {
+		if items, failure := listKept(core, p.key.agent); failure == "" {
+			projection.kept, projection.keptRan = items, true
+		}
 	}
 }

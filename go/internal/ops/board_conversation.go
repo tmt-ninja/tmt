@@ -158,6 +158,7 @@ type convSession struct {
 	paneFresh      bool
 	olderDemand    bool
 	keptKeys       []string
+	keptAnchor     *keptAnchor
 	paneRebuild    bool
 	paneFailure    answerFailure
 	context        transcriptContext
@@ -179,7 +180,7 @@ func sameReplySource(old, new convReply) bool {
 func (s *convSession) setFollow(follow bool) {
 	s.follow = follow
 	if follow {
-		s.seen = nil
+		s.seen, s.keptAnchor = nil, nil
 	} else if s.seen == nil && s.rendered != nil {
 		s.seen = map[string]bool{}
 		for _, entry := range s.rendered.timelineEntries {
@@ -420,10 +421,6 @@ func sameWork(a, b workReferences) bool {
 	return a == nil && b == nil || a != nil && b != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
-// keptReplyKeys are this agent's kept replies; kept replies join with
-// their feature, so none are known yet.
-func (a *boardApp) keptReplyKeys(member string) []string { return nil }
-
 // conversationRefresh is whether the selected conversation shows held,
 // loading or current content.
 type conversationRefreshState int
@@ -605,13 +602,32 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	} else if switched || rebuilt {
 		a.scrolls[PaneReplies] = a.scrollOffset(PaneReplies)
 	}
+	keepable := session.rendered.keepable
+	hovered := a.hoveredKeepable(keepable)
+	highlight := session.keptHighlight(a)
+	if highlight == nil && hovered != nil {
+		highlight = &[2]int{hovered.start, hovered.end}
+	}
+	sources := session.rendered.mapped.sources
 	offset, shown := a.showExchange(buffer, body, lines, earlierKey, func(index int, line tui.Line) tui.Line {
-		return session.feedbackLine(index, line, nowMS())
+		source := index
+		if index < len(sources) {
+			source = sources[index]
+		}
+		return session.keptLine(source, line, highlight, body.Width, look)
 	})
 	if interactive {
+		var hoveredKey *string
+		if hovered != nil {
+			hoveredKey = &hovered.key
+		}
+		a.kept.keepHits = a.keepHitsFor(buffer, keepable, hoveredKey, body, offset, min(offset+shown, len(lines)))
 		a.paintTranscriptLinks(buffer, body, offset, shown, session.rendered.mapped.mentions, identity)
 	}
 	a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
+	if picker := a.kept.picker; picker != nil && picker.member == id {
+		paintKeepPicker(buffer, picker, body, look, a.glyphs())
+	}
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
 	}
@@ -678,14 +694,22 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
 	}
-	const (
-		selectHint = "select text to copy · Shift+arrows select · Esc back"
-		withScreen = "select text to copy · Shift+arrows select · v live screen · Esc back"
-	)
-	if len([]rune(withScreen)) <= width {
-		return withScreen
+	// The live screen joins only when all of it fits; keeping a recent
+	// reply joins first when Core can keep it.
+	keep := a.keepMessageCapable()
+	for _, hint := range []struct {
+		offered bool
+		text    string
+	}{
+		{keep, "select text to copy · Shift+arrows select · v live screen · K keep · Esc back"},
+		{keep, "select text to copy · Shift+arrows select · K keep · Esc back"},
+		{true, "select text to copy · Shift+arrows select · v live screen · Esc back"},
+	} {
+		if hint.offered && len([]rune(hint.text)) <= width {
+			return hint.text
+		}
 	}
-	return selectHint
+	return "select text to copy · Shift+arrows select · Esc back"
 }
 
 // scrollPane is every response scroll (conversation.rs scroll_pane):
@@ -704,6 +728,7 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	if session == nil || !step.top && !step.bottom && step.lines == 0 && step.pages == 0 {
 		return
 	}
+	session.keptAnchor = nil
 	forward := step.lines > 0 || step.pages > 0
 	upward := step.top || step.lines < 0 || step.pages < 0
 	if upward && a.paneOutputEnabled() && session.paneOutput.kind == observationObserved && session.paneOutput.page.cursor() != nil && session.rendered != nil {
