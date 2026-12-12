@@ -5,9 +5,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base32"
-	"encoding/hex"
 	"errors"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 type Machine struct {
@@ -61,14 +62,7 @@ func shortenRoutePrefix(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func newMachineID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	encoded := hex.EncodeToString(b[:])
-	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
-}
+func newMachineID() string { return remoteprotocol.NewID() }
 
 func newRoutePrefix() string {
 	var b [10]byte

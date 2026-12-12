@@ -1,9 +1,11 @@
 package remoteprotocol
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"unicode"
@@ -65,6 +67,9 @@ func CancellationBytes(enrollment []byte, mac [sha256.Size]byte) ([]byte, error)
 func remoteID(value string) bool {
 	return canonicalID(value) && value[14] == '4' && strings.ContainsRune("89ab", rune(value[19]))
 }
+
+// CoreID reports whether value is a canonical lowercase core UUID reference.
+func CoreID(value string) bool { return canonicalID(value) }
 
 func canonicalID(value string) bool {
 	if len(value) != 36 || value == "00000000-0000-0000-0000-000000000000" {
@@ -166,4 +171,14 @@ func DecodeBinary(text string, size int) ([]byte, error) {
 		return nil, errInvalidBytes
 	}
 	return decoded, nil
+}
+
+// NewID returns a random lowercase UUIDv4, the form of every Remote ID.
+func NewID() string {
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	text := hex.EncodeToString(id[:])
+	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
 }
