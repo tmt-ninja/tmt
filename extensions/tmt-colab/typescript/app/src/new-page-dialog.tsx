@@ -25,7 +25,9 @@ import '@tmt/browser-ui/ui.css';
 import { Plus } from 'lucide-react';
 import { getTheme, subscribeTheme } from './theme.js';
 import { CopyCommand } from './copy-command.js';
-import { ManagementError, type ManagementPort } from './management.js';
+import { TeamFields, useTeamFields } from './team-fields.js';
+import type { PageTransport } from './transport.js';
+import { ParentNotAttached, ManagementError, type ManagementPort } from './management.js';
 import { TemplateBadges, templateMeta } from './template-card.js';
 import {
   createCommand,
@@ -76,16 +78,13 @@ function rememberTemplate(name: string) {
 }
 
 type Source = 'all' | 'builtIn' | 'space';
-type Agents =
-  | { state: 'loading' }
-  | { state: 'ready'; agents: { id: string; name: string }[] }
-  | { state: 'failed' };
 interface Props {
   open: boolean;
   onClose(): void;
   focusFallback(): HTMLElement | null;
   /** The owner; without one (a read-only adapter) the dialog gives the terminal command only. */
   management?: ManagementPort;
+  transport?: PageTransport;
   /** Preselect this template (Use on a template). */
   initialTemplate?: string;
   onCreated?(pageId: string): void;
@@ -113,6 +112,7 @@ function NewPage({
   onClose,
   focusFallback,
   management,
+  transport,
   initialTemplate,
   onCreated,
   onBrowse,
@@ -125,10 +125,13 @@ function NewPage({
   const [title, setTitle] = useState('');
   const [listing, setListing] = useState<TemplateListing | 'failed'>();
   const [attempt, setAttempt] = useState(0);
-  const [picked, setPicked] = useState<string | undefined>(initialTemplate);
+  const [picked, setPicked] = useState(initialTemplate ?? BLANK);
+  const [html, setHtml] = useState(false);
+  const [created, setCreated] = useState<string>();
+  const form = useTeamFields(transport, management);
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<Source>('all');
-  const [agents, setAgents] = useState<Agents>({ state: 'loading' });
+  const agents = form.agents;
   const [creator, setCreator] = useState<string>(() => stored(CREATOR_KEY) ?? '');
   const [project, setProject] = useState(viewProject);
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
@@ -158,26 +161,6 @@ function NewPage({
     );
     return () => abort.abort();
   }, [management, attempt]);
-  useEffect(() => {
-    let live = true;
-    const read = management?.agents?.();
-    if (!read) {
-      setAgents({ state: 'failed' });
-      return;
-    }
-    read.then(
-      (agents) => {
-        if (live) setAgents({ state: 'ready', agents });
-      },
-      () => {
-        if (live) setAgents({ state: 'failed' });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [management]);
-
   const ordered = useMemo(
     () =>
       listing && listing !== 'failed' ? pickerOrder(listing.templates, recentTemplates()) : [],
@@ -208,11 +191,10 @@ function NewPage({
   /** The cards in order, for the arrow keys: Blank page first. */
   const keys = [...(showBlank ? [BLANK] : []), ...shown.map((tpl) => tpl.name)];
   const chosenKey = blank ? BLANK : chosen?.name;
-  const creatorAgent =
-    agents.state === 'ready' ? agents.agents.find((agent) => agent.id === creator) : undefined;
+  const creatorAgent = agents?.find((agent) => agent.id === creator);
 
   async function create() {
-    if (busy || !management || (!chosen && !blank)) return;
+    if (busy || created || !form.valid || !management || (!chosen && !blank)) return;
     const name = title.trim();
     if (!name) {
       setTitleError(true);
@@ -224,6 +206,10 @@ function NewPage({
       chosen?.name ?? BLANK,
       project ?? '',
       creatorAgent?.id ?? '',
+      blank && html,
+      form.team,
+      form.parent,
+      form.owner,
     ]);
     // The same request again (a retry) keeps its operation, so a page already made is found.
     if (operation.current?.key !== key) operation.current = { id: crypto.randomUUID(), key };
@@ -233,7 +219,14 @@ function NewPage({
       const pageId = await management.newPage({
         operationId: operation.current.id,
         title: name,
-        ...(chosen ? { template: chosen.id ?? chosen.name } : {}),
+        ...(chosen
+          ? { template: chosen.id ?? chosen.name }
+          : html
+            ? { kind: 'html' as const }
+            : {}),
+        ...(form.team ? { team: form.team } : {}),
+        ...(form.parent ? { parentPageId: form.parent } : {}),
+        ...(form.owner ? { owner: form.owner } : {}),
         ...(project ? { project } : {}),
         ...(creatorAgent ? { creator: { agent: creatorAgent } } : {}),
       });
@@ -244,10 +237,15 @@ function NewPage({
       onClose();
     } catch (failure) {
       if (!alive.current) return;
+      if (failure instanceof ParentNotAttached) {
+        setCreated(failure.pageId);
+        setBusy(false);
+        return;
+      }
       const code = failure instanceof ManagementError ? failure.code : 'UNKNOWN';
       // A refusal wrote nothing, so a new attempt may use a new operation.
       if (code !== 'UNKNOWN' && code !== 'UNAVAILABLE') operation.current = undefined;
-      setError(t.createRefused(code));
+      setError(code === 'COLAB_TEAM_TAKEN' ? text.teamWorkPage.taken : t.createRefused(code));
       setBusy(false);
     }
   }
@@ -279,16 +277,39 @@ function NewPage({
     event.preventDefault();
     const target = keys[next]!;
     setPicked(target);
+    setHtml(false);
     listRef.current
       ?.querySelector<HTMLElement>(`[data-template="${CSS.escape(target)}"]`)
       ?.scrollIntoView({ block: 'nearest' });
   }
 
+  function openPage(id: string) {
+    onCreated?.(id);
+    onClose();
+  }
+  if (created)
+    return (
+      <BrowserDialog
+        open
+        title={t.newPageTitle}
+        onDismiss={onClose}
+        actions={
+          <BrowserAction
+            type="button"
+            variant="primary"
+            label={text.teamWorkPage.open(title)}
+            onActivate={() => openPage(created)}
+          />
+        }
+      >
+        <p role="alert">{text.teamWorkPage.partial}</p>
+      </BrowserDialog>
+    );
   const optionId = (name: string) => `${ids}-option-${name === BLANK ? 'blank' : name}`;
   return (
     <BrowserDialog
       open
-      size="wide"
+      size={initialTemplate ? 'wide' : undefined}
       title={t.newPageTitle}
       onDismiss={() => {
         if (!busy) onClose();
@@ -310,7 +331,7 @@ function NewPage({
               variant="primary"
               label={busy ? t.creating : t.create}
               busy={busy}
-              disabled={!chosen && !blank}
+              disabled={!form.valid || (!chosen && !blank)}
               leadingIcon={<Plus aria-hidden="true" />}
               onActivate={() => void create()}
             />
@@ -347,124 +368,166 @@ function NewPage({
           )}
         />
         {management && (
-          <div className="new-page-templates" role="group" aria-labelledby={`${ids}-templates`}>
-            <div className="new-page-templates-head">
-              <span id={`${ids}-templates`} className="new-page-label">
-                {t.templateLabel}
-              </span>
-              {onBrowse && (
-                <button type="button" className="new-page-link" onClick={onBrowse}>
-                  {t.browseAll}
-                </button>
-              )}
-            </div>
-            {listing === undefined ? (
-              <p className="new-page-note" role="status">
-                {t.loading}
-              </p>
-            ) : listing === 'failed' ? (
-              <p className="new-page-note" role="alert">
-                {t.loadFailed}{' '}
-                <button
-                  type="button"
-                  className="new-page-link"
-                  onClick={() => setAttempt((n) => n + 1)}
-                >
-                  {t.retry}
-                </button>
-              </p>
-            ) : (
-              <>
-                {filtering && (
-                  <div className="new-page-filter">
-                    <input
-                      type="search"
-                      className="new-page-filter-field"
-                      aria-label={t.filterPlaceholder}
-                      placeholder={t.filterPlaceholder}
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') move(event);
-                        if (event.key === 'Enter') move(event);
-                      }}
-                    />
-                    <div className="new-page-sources" role="radiogroup" aria-label={t.filterLabel}>
-                      {(['all', 'builtIn', 'space'] as const).map((key) => (
-                        <button
-                          key={key}
-                          type="button"
-                          role="radio"
-                          aria-checked={source === key}
-                          className="new-page-source"
-                          onClick={() => setSource(key)}
+          <>
+            <fieldset className="new-page-layout" disabled={busy}>
+              <legend className="new-page-label">{text.teamWorkPage.layout}</legend>
+              <label>
+                <input
+                  type="radio"
+                  name={ids}
+                  checked={blank && !html}
+                  onChange={() => {
+                    setPicked(BLANK);
+                    setHtml(false);
+                  }}
+                />
+                {text.teamWorkPage.blocks}
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name={ids}
+                  checked={!blank || html}
+                  onChange={() => {
+                    setPicked(BLANK);
+                    setHtml(true);
+                  }}
+                />
+                {text.teamWorkPage.html}
+              </label>
+            </fieldset>
+            <TeamFields form={form} disabled={busy} onOpen={openPage} />
+            <BrowserDisclosure
+              summary={chosen ? t.templateLabel + ' · ' + chosen.name : t.chooseTemplate}
+              open={initialTemplate ? true : undefined}
+            >
+              <div className="new-page-templates" role="group" aria-labelledby={`${ids}-templates`}>
+                <div className="new-page-templates-head">
+                  <span id={`${ids}-templates`} className="new-page-label">
+                    {t.templateLabel}
+                  </span>
+                  {onBrowse && (
+                    <button type="button" className="new-page-link" onClick={onBrowse}>
+                      {t.browseAll}
+                    </button>
+                  )}
+                </div>
+                {listing === undefined ? (
+                  <p className="new-page-note" role="status">
+                    {t.loading}
+                  </p>
+                ) : listing === 'failed' ? (
+                  <p className="new-page-note" role="alert">
+                    {t.loadFailed}{' '}
+                    <button
+                      type="button"
+                      className="new-page-link"
+                      onClick={() => setAttempt((n) => n + 1)}
+                    >
+                      {t.retry}
+                    </button>
+                  </p>
+                ) : (
+                  <>
+                    {filtering && (
+                      <div className="new-page-filter">
+                        <input
+                          type="search"
+                          className="new-page-filter-field"
+                          aria-label={t.filterPlaceholder}
+                          placeholder={t.filterPlaceholder}
+                          value={query}
+                          onChange={(event) => setQuery(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') move(event);
+                            if (event.key === 'Enter') move(event);
+                          }}
+                        />
+                        <div
+                          className="new-page-sources"
+                          role="radiogroup"
+                          aria-label={t.filterLabel}
                         >
-                          {key === 'all' ? t.all : key === 'builtIn' ? t.tmt : t.thisSpace}
-                          <span className="new-page-source-count">{counts[key]}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div className="new-page-scroll" data-scrolls={shown.length > 6 || undefined}>
-                  <div
-                    ref={listRef}
-                    className="new-page-cards"
-                    role="listbox"
-                    tabIndex={0}
-                    aria-labelledby={`${ids}-templates`}
-                    aria-activedescendant={
-                      chosenKey && keys.includes(chosenKey) ? optionId(chosenKey) : undefined
-                    }
-                    onKeyDown={move}
-                  >
-                    {showBlank && (
-                      <div
-                        id={optionId(BLANK)}
-                        role="option"
-                        aria-selected={blank}
-                        data-template={BLANK}
-                        className="new-page-card"
-                        onClick={() => {
-                          setPicked(BLANK);
-                          listRef.current?.focus();
-                        }}
-                      >
-                        <span className="new-page-card-name">
-                          <span>{t.blankName}</span>
-                        </span>
-                        <span className="new-page-card-meta">{t.blankMeta}</span>
+                          {(['all', 'builtIn', 'space'] as const).map((key) => (
+                            <button
+                              key={key}
+                              type="button"
+                              role="radio"
+                              aria-checked={source === key}
+                              className="new-page-source"
+                              onClick={() => setSource(key)}
+                            >
+                              {key === 'all' ? t.all : key === 'builtIn' ? t.tmt : t.thisSpace}
+                              <span className="new-page-source-count">{counts[key]}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
-                    {shown.map((tpl) => (
+                    <div className="new-page-scroll" data-scrolls={shown.length > 6 || undefined}>
                       <div
-                        key={tpl.name}
-                        id={optionId(tpl.name)}
-                        role="option"
-                        aria-selected={!blank && tpl.name === chosen?.name}
-                        data-template={tpl.name}
-                        className="new-page-card"
-                        onClick={() => {
-                          setPicked(tpl.name);
-                          listRef.current?.focus();
-                        }}
+                        ref={listRef}
+                        className="new-page-cards"
+                        role="listbox"
+                        tabIndex={0}
+                        aria-labelledby={`${ids}-templates`}
+                        aria-activedescendant={
+                          chosenKey && keys.includes(chosenKey) ? optionId(chosenKey) : undefined
+                        }
+                        onKeyDown={move}
                       >
-                        <span className="new-page-card-name">
-                          <span>{tpl.name}</span>
-                          <TemplateBadges template={tpl} />
-                        </span>
-                        <span className="new-page-card-meta">
-                          {templateMeta(tpl, false)}
-                          {tpl.source === 'space' && tpl.author ? ` · ${t.by(tpl.author)}` : ''}
-                        </span>
+                        {showBlank && (
+                          <div
+                            id={optionId(BLANK)}
+                            role="option"
+                            aria-selected={blank}
+                            data-template={BLANK}
+                            className="new-page-card"
+                            onClick={() => {
+                              setPicked(BLANK);
+                              setHtml(false);
+                              listRef.current?.focus();
+                            }}
+                          >
+                            <span className="new-page-card-name">
+                              <span>{t.blankName}</span>
+                            </span>
+                            <span className="new-page-card-meta">
+                              {blank && html ? text.teamWorkPage.html : t.blankMeta}
+                            </span>
+                          </div>
+                        )}
+                        {shown.map((tpl) => (
+                          <div
+                            key={tpl.name}
+                            id={optionId(tpl.name)}
+                            role="option"
+                            aria-selected={!blank && tpl.name === chosen?.name}
+                            data-template={tpl.name}
+                            className="new-page-card"
+                            onClick={() => {
+                              setPicked(tpl.name);
+                              listRef.current?.focus();
+                            }}
+                          >
+                            <span className="new-page-card-name">
+                              <span>{tpl.name}</span>
+                              <TemplateBadges template={tpl} />
+                            </span>
+                            <span className="new-page-card-meta">
+                              {templateMeta(tpl, false)}
+                              {tpl.source === 'space' && tpl.author ? ` · ${t.by(tpl.author)}` : ''}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  {!keys.length && <p className="new-page-note">{t.none}</p>}
-                </div>
-              </>
-            )}
-          </div>
+                      {!keys.length && <p className="new-page-note">{t.none}</p>}
+                    </div>
+                  </>
+                )}
+              </div>
+            </BrowserDisclosure>
+          </>
         )}
         {management && (projects.length > 0 || project) && (
           <BrowserField
@@ -497,14 +560,14 @@ function NewPage({
             controlId={`${ids}-creator`}
             label={t.creatorLabel}
             descriptionId={`${ids}-creator-note`}
-            description={agents.state === 'failed' ? t.agentsUnavailable : undefined}
+            description={form.agentError ? t.agentsUnavailable : undefined}
             renderControl={(props) => (
               // The design system's Select, as the page view's Group by (#6292); it opens in this
               // dialog's own layer.
               <UiTheme theme={theme}>
                 <Select
                   value={creatorAgent ? creator : NO_AGENT}
-                  disabled={agents.state !== 'ready'}
+                  disabled={!agents}
                   onValueChange={(value) => setCreator(value === NO_AGENT ? '' : value)}
                 >
                   <SelectTrigger {...props} className="tmt:w-full">
@@ -512,25 +575,24 @@ function NewPage({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_AGENT}>{t.noAgent}</SelectItem>
-                    {agents.state === 'ready' &&
-                      agents.agents.map((agent) => (
-                        <SelectItem key={agent.id} value={agent.id}>
-                          {agent.name} · {t.myMachine}
-                        </SelectItem>
-                      ))}
+                    {agents?.map((agent) => (
+                      <SelectItem key={agent.id} value={agent.id}>
+                        {agent.name} · {t.myMachine}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </UiTheme>
             )}
           />
         )}
-        {error && (
+        {error && !form.holder && (
           <p className="new-page-error" role="alert">
             {error}
           </p>
         )}
         <BrowserDisclosure summary={t.terminal} divided open={management ? undefined : true}>
-          <CopyCommand command={createCommand(title, chosen, project)} enabled />
+          <CopyCommand command={createCommand(title, chosen, project, blank && html)} enabled />
         </BrowserDisclosure>
       </form>
     </BrowserDialog>

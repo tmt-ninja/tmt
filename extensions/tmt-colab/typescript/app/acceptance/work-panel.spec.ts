@@ -478,22 +478,28 @@ test('the owner can confirm, move, and clear a team Work page', async () => {
     await team.fill('Not valid');
     await expect(submit).toBeDisabled();
     await team.fill('parent-team');
-    await submit.click();
+    await expect(submit).toBeDisabled();
     await expect(settings.getByRole('alert')).toHaveText('This team already has a Work page.');
+    await expect(
+      settings.getByRole('button', { name: 'Open Parent Work page', exact: true }),
+    ).toBeVisible();
     await team.fill('child-team');
-    await settings
-      .getByRole('checkbox', { name: 'Choose a parent Work page after saving' })
-      .check();
+    await settings.getByRole('combobox', { name: 'Parent Work page' }).click();
+    const option = page.getByRole('option', {
+      name: 'parent-team · Parent Work page',
+      exact: true,
+    });
+    await expect(option).toBeVisible();
+    await expect(page.getByRole('option', { name: /Cycle candidate/ })).toHaveCount(0);
+    await option.click();
     await submit.click();
     await expect(settings).toBeHidden();
-    const picker = page.getByRole('dialog', { name: 'Put “Team page draft” under a page' });
-    await expect(picker.getByText('Parent Work page', { exact: true })).toBeVisible();
-    await expect(picker.getByText('Cycle candidate', { exact: true })).toHaveCount(0);
-    await picker.getByText('Parent Work page', { exact: true }).click();
-    await expect(picker).toBeHidden();
     await page.reload();
     settings = await openSettings();
     await expect(settings.getByRole('textbox', { name: 'Team name' })).toHaveValue('child-team');
+    await expect(settings.getByRole('combobox', { name: 'Parent Work page' })).toHaveText(
+      'parent-team · Parent Work page',
+    );
     await settings.getByRole('button', { name: 'Clear team', exact: true }).click();
     await expect(settings).toBeHidden();
     settings = await openSettings();

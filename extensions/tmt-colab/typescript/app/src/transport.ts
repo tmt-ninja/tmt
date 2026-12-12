@@ -192,7 +192,15 @@ export interface PageBinding {
       Partial<
         Pick<
           PageView,
-          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources' | 'team'
+          | 'source'
+          | 'pageType'
+          | 'blocks'
+          | 'convertedAt'
+          | 'title'
+          | 'icon'
+          | 'resources'
+          | 'team'
+          | 'owner'
         >
       >,
     scope?: MetadataRevisionScope,

@@ -1045,6 +1045,7 @@ fn create_page(
                 operation_id: operation,
                 expected_revision: expected,
                 action: tmt_colab::transitions::OwnerAction::Create {
+                    work_fields: None,
                     project: None,
                     creator: None,
                     template: None,
@@ -1453,6 +1454,7 @@ fn a_creation_from_a_user_template_needs_a_creator_a_name_and_a_template_page_th
                 operation_id: PAGE,
                 expected_revision: 0,
                 action: OwnerAction::Create {
+                    work_fields: None,
                     project: None,
                     creator,
                     template,
@@ -1509,6 +1511,7 @@ fn fresh_creation_is_atomic_replayable_and_conflicting_selections_never_create_a
                     operation_id: PAGE,
                     expected_revision: 0,
                     action: OwnerAction::Create {
+                        work_fields: None,
                         project: None,
                         creator: None,
                         template: None,

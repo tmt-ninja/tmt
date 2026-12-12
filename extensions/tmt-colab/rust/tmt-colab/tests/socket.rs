@@ -250,6 +250,7 @@ impl Running {
                         operation_id: "40000000-0000-4000-8000-0000000000b1",
                         expected_revision: 0,
                         action: tmt_colab::transitions::OwnerAction::CreateBlocks {
+                            work_fields: None,
                             creator: None,
                             project: None,
                             page: PAGE,
@@ -8331,6 +8332,72 @@ fn owner_operations(server: &Running) -> i64 {
         .oracle()
         .query_row("SELECT count(*) FROM owner_operations", [], |r| r.get(0))
         .unwrap()
+}
+
+#[test]
+fn a_browser_new_page_seeds_work_fields_and_attaches_once() {
+    let server = Running::start(Tunnels::PRODUCT);
+    let header = format!("{}\r\n", owner(DEVICE));
+    let id = |n: u8| format!("40000000-0000-4000-8000-0000000000{n:02x}");
+    let page = |n| tmt_colab::subpage_create::new_page_id(&server.space, &id(n));
+    let send = |n, mut fields: Value| {
+        fields["pageId"] = json!(page(n));
+        fields["title"] = json!("A < B");
+        server.event(
+            tmt_colab::management::PATH,
+            &header,
+            &new_page_body(&server, &id(n), fields, DEVICE, now()),
+        )
+    };
+    let read = |n| {
+        let layout = Layout::existing(&server.root).unwrap().unwrap();
+        tmt_colab::page::read_work(
+            &Store::read(&layout).unwrap(),
+            &Keyring::read(&layout).unwrap(),
+            &page(n),
+            &mut tmt_colab::decoder::Decoder::with_config(support::decoder_config(
+                env!("CARGO_BIN_EXE_tmt-colab").into(),
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let created = send(1, json!({"team":"alpha"}));
+    assert!(created.starts_with("HTTP/1.1 200"), "{created}");
+    assert_eq!(read(1).fields["team"], "alpha");
+    let before = owner_operations(&server);
+    for (fields, code) in [
+        (json!({"kind":"canvas"}), "INVALID"),
+        (json!({"template":"starter","kind":"html"}), "INVALID"),
+        (json!({"team":"Upper"}), "INVALID"),
+        (json!({"owner":{"name":"x"}}), "INVALID"),
+        (json!({"parentPageId":page(9)}), "INVALID"),
+        (json!({"team":"alpha"}), "COLAB_TEAM_TAKEN"),
+    ] {
+        let refusal = send(2, fields);
+        assert!(refusal.ends_with(code), "{refusal}");
+        assert!(!page_exists(&server, &page(2)));
+        assert_eq!(owner_operations(&server), before);
+    }
+    let agent = json!({"id":"30000000-0000-4000-8000-000000000001","name":"gui-6"});
+    let payload = json!({"kind":"html","team":"beta","parentPageId":page(1),"owner":agent});
+    for _ in 0..2 {
+        let response = send(2, payload.clone());
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let result: Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(result["pageId"], page(2));
+        assert_eq!(result["parentAttached"], true);
+        assert_eq!(read(1).children, [page(2)]);
+        assert_eq!(read(2).fields["owner"], agent);
+        assert_eq!(read(2).fields["team"], "beta");
+        assert_eq!(
+            read_page(&server, &page(2)).source,
+            tmt_colab::subpage_create::child_source("A < B")
+        );
+        // One create and one parent publication, including after a replay.
+        assert_eq!(owner_operations(&server), before + 2);
+    }
 }
 
 #[test]

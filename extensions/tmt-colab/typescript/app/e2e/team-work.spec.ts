@@ -128,3 +128,36 @@ test('Work keeps its existing addresses and opens the rows a link names', async 
   await showWorkView(page, 'team');
   await expect(page.locator('[data-team-tree]')).toBeVisible();
 });
+
+test('New page checks live teams and sends the selected layout, parent and owner', async ({
+  page,
+}) => {
+  await mount(page, 390, 'light');
+  await page.getByRole('button', { name: 'New page', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
+  await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('New team');
+  await expect(dialog.getByRole('radio', { name: 'Blocks' })).toBeChecked();
+  const team = dialog.getByRole('textbox', { name: 'Team (optional)', exact: true });
+  await team.fill('tmt-gui');
+  const submit = dialog.getByRole('button', { name: 'Create page', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Open GUI squad' })).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await team.fill('tmt-go');
+  await dialog.getByRole('radio', { name: 'HTML page' }).check();
+  await dialog.getByRole('combobox', { name: 'Parent Work page' }).click();
+  await page.getByRole('option', { name: 'tmt-gui · GUI squad' }).click();
+  await dialog.getByRole('combobox', { name: 'Owner agent' }).click();
+  await page.getByRole('option', { name: 'gui-4', exact: true }).click();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  const sent = await page.evaluate(() => window.__newPages);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toEqual({
+    operationId: expect.any(String),
+    title: 'New team',
+    kind: 'html',
+    team: 'tmt-go',
+    parentPageId: lead,
+    owner: { id: 'agent-gui-4', name: 'gui-4' },
+  });
+});

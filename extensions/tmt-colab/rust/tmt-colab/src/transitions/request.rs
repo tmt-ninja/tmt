@@ -57,6 +57,7 @@ pub enum OwnerAction<'a> {
     },
     /// A structured page: no source, no blocks yet (`meta.pageType` is `blocks`).
     CreateBlocks {
+        work_fields: Option<&'a serde_json::Value>,
         /// The creator selection the owner browser's `page.new` names (#6707); none elsewhere.
         creator: Option<&'a serde_json::Value>,
         page: &'a str,
@@ -66,6 +67,7 @@ pub enum OwnerAction<'a> {
         creation_recipient: Option<&'a crate::decoder::CreationRecipient>,
     },
     Create {
+        work_fields: Option<&'a serde_json::Value>,
         creator: Option<&'a serde_json::Value>,
         template: Option<&'a str>,
         /// The page of the user template `template` names; `None` for a compiled one.
@@ -214,6 +216,7 @@ impl Engine {
         };
         let (outcome, changed) = match request.action {
             OwnerAction::Create {
+                work_fields,
                 creator,
                 template,
                 template_page,
@@ -229,6 +232,7 @@ impl Engine {
                 key,
                 context,
                 super::create::Selection {
+                    work_fields,
                     creator,
                     template,
                     template_page,
@@ -254,6 +258,7 @@ impl Engine {
                 key,
                 context,
                 super::create::Selection {
+                    work_fields: None,
                     page,
                     title,
                     project: None,
@@ -270,6 +275,7 @@ impl Engine {
                 now,
             )?,
             OwnerAction::CreateBlocks {
+                work_fields,
                 creator,
                 page,
                 title,
@@ -285,6 +291,7 @@ impl Engine {
                     title,
                     project,
                     source: "",
+                    work_fields,
                     creator,
                     template: None,
                     template_page: None,

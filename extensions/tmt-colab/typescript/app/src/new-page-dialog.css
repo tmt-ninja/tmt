@@ -133,3 +133,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.new-page-layout {
+  display: flex;
+  gap: var(--tmt-ui-space-m);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.new-page-layout legend {
+  padding: 0 0 var(--tmt-ui-space-xs);
+}
+.new-page-layout label {
+  display: flex;
+  gap: var(--tmt-ui-space-xs);
+  align-items: center;
+}

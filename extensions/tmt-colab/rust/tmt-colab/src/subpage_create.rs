@@ -79,6 +79,10 @@ pub fn new_page_id(space: &str, operation_id: &str) -> String {
 pub fn new_page_create_id(space: &str, operation_id: &str) -> String {
     named_id(b"tmt-colab/page-new-create/v1\0", space, operation_id)
 }
+/// Keep a parent publication separate from all caller-selected operation IDs.
+pub(crate) fn new_page_attach_id(space: &str, operation_id: &str) -> String {
+    named_id(b"tmt-colab/page-new-attach/v1\0", space, operation_id)
+}
 fn named_id(domain: &[u8], space: &str, operation_id: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(domain);
