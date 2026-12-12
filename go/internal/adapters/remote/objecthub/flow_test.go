@@ -239,7 +239,14 @@ func TestConcurrentSetupSharesOneCandidateAndStopsOnShutdown(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("no candidate")
 		}
+		t.Cleanup(func() { conn.Close() })
 		check(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+		f.mu.Lock()
+		candidate := f.find("alpha").setup
+		f.mu.Unlock()
+		if candidate == nil {
+			t.Fatal("candidate ended before concurrent setup")
+		}
 		want(t, f.Snapshot()[0].State, "starting")
 		idle, err := f.WhileIdle(t.Context(), func() { t.Fatal("restart during activation") })
 		check(t, err)
@@ -253,10 +260,17 @@ func TestConcurrentSetupSharesOneCandidateAndStopsOnShutdown(t *testing.T) {
 		for range 2 {
 			want(t, <-done, false)
 		}
+		// Both Ensure callers can time out before the worker closes its
+		// failed handshake. Reading earlier can accept the blocked offer.
+		select {
+		case <-candidate.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("candidate teardown did not complete")
+		}
 		var buf [1]byte
-		_, err = conn.Read(buf[:])
+		n, err := conn.Read(buf[:])
+		want(t, n, 0)
 		want(t, err, io.EOF)
-		conn.Close()
 		want(t, f.Ensure(t.Context(), "alpha"), false)
 		want(t, f.Pending("alpha", nil) == nil, true)
 	}
