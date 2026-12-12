@@ -211,7 +211,7 @@ func (app application) requestHandoff(ctx context.Context, root home.Root, store
 	binding core.Binding, now func() time.Time,
 ) *output.Failure {
 	message := fmt.Sprintf("TMT is switching the agent behind this identity. Write your current work, exact next steps and "+
-		"open request references into your identity notebook now, then submit the receipt-bound reply when the notes are saved. "+
+		"open request references into your identity notebook now, then reply when the notes are saved. "+
 		"Do not stop yourself or launch another agent. This request is made once and the launcher waits at most 30 seconds. "+
 		"Identity UUID: %s.", identity.ID)
 	plan, failure := prepareTalk(root, invocation{operands: []string{string(identity.Name), message},

@@ -865,6 +865,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(prompt).toContain(
         'Write your current work, exact next steps and open request references into your identity notebook'
       );
+      expect(prompt).toContain('then reply when the notes are saved.');
       expect(prompt).toContain(`Identity UUID: ${identity.id}.`);
       expect(prompt).toContain('your final message is recorded as the reply');
       expect(prompt).not.toContain('--receipt');
@@ -971,13 +972,16 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture((screen) => !screen.includes('Edit member'), board);
       fixture.tmux(['send-keys', '-t', board, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('SWITCH_BOARD_EXIT=0'), board);
-      // The replacement Claude peer still receives a receipt and can submit it.
-      const followup = expectJsonResult<{ requestId: string }>(
-        await fixture.runJsonCli(
-          ['talk', 'worker', 'Confirm the handoff', '--urgent', '--detach'],
-          { outsideTmux: true }
-        )
-      );
+      // Reverse the switch from a different pane. Claude still needs the explicit receipt.
+      const reverse = fixture.createShellPane('switch-back').pane;
+      fixture.tmux([
+        'send-keys',
+        '-l',
+        '-t',
+        reverse,
+        `PATH=${quote(shim)}:$PATH tmt resume --driver codex --no-channel worker`,
+      ]);
+      fixture.tmux(['send-keys', '-t', reverse, 'Enter']);
       const delivery = path.join(fixture.root, 'switch-claude.report.input.json');
       let reply: RegExpMatchArray | null = null;
       await fixture.waitFor(
@@ -997,11 +1001,27 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           }
         },
         15_000,
-        'receipt-bound delivery request'
+        'Claude switch handoff with a reply command'
       );
       expect(reply).not.toBeNull();
       const [, requestId, receipt] = reply!;
-      expect(requestId).toBe(followup.requestId);
+      const explicitPrompt = (JSON.parse(fs.readFileSync(delivery, 'utf8')) as string[]).join('\n');
+      expect(explicitPrompt).toContain('TMT is switching the agent behind this identity.');
+      expect(explicitPrompt).toContain('then reply when the notes are saved.');
+      expect(explicitPrompt).toContain(`Identity UUID: ${identity.id}.`);
+      expect(explicitPrompt).not.toContain('your final message is recorded as the reply');
+      const reverseDB = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
+      try {
+        expect(
+          reverseDB
+            .prepare(
+              'SELECT message_text AS message FROM request_attempts WHERE request_id=? AND recipient_identity_id=?'
+            )
+            .get(requestId!, identity.id)
+        ).toEqual({ message: explicitPrompt.split('\n\n<tmt-reply')[0] });
+      } finally {
+        reverseDB.close();
+      }
       const answered = expectJsonResult<{ status: string; requestId: string }>(
         await fixture.runJsonCli(
           ['reply', requestId!, '--receipt', receipt!, '--message', 'Notes saved'],
