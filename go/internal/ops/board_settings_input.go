@@ -443,6 +443,37 @@ func (a *boardApp) openSettingsJob(squad *string, host bool) {
 			overlay.kept = map[string][2]string{}
 			a.settings = overlay
 			a.refreshWanted = true
+			if !host && squad == nil {
+				a.readProviders()
+			}
+		}
+	})
+}
+
+// readProviders reads `tmt providers show` for the overlay's read-only
+// Providers section (settings.rs read_providers).
+func (a *boardApp) readProviders() {
+	a.settings.providers = &providerSection{loading: true}
+	a.settings.ui.reconcile(settingsListRows(a.settings.settings, a.settings.picks, a.settings.providers))
+	a.submit("", func(core *Core) func(a *boardApp) {
+		document, err := core.JSON("providers", "show")
+		var providers []settingsProvider
+		unavailable := ""
+		switch {
+		case err != nil && err.Code == "PROVIDER_CONFIG_INVALID":
+			unavailable = "Could not read provider settings. Check providers.toml."
+		case err != nil:
+			unavailable = "Provider settings are unavailable."
+		default:
+			var ok bool
+			if providers, ok = decodeProviders(document); !ok {
+				unavailable = "Could not read provider settings."
+			}
+		}
+		return func(a *boardApp) {
+			if a.settings != nil {
+				a.settings.finishProviders(providers, unavailable)
+			}
 		}
 	})
 }
@@ -484,9 +515,4 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 			a.say("This choice is not available in this build yet.")
 		}
 	}
-}
-
-// openThemePicker joins with the theme picker's surface.
-func (a *boardApp) openThemePicker() {
-	a.say("Theme opens with its own surface; not available in this build yet.")
 }

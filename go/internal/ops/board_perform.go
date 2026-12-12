@@ -28,7 +28,11 @@ func (a *boardApp) perform(action *Action) {
 	case "talk", "reply", "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "run", "notes":
 		a.say(action.Verb + " opens with the conversation surfaces; not available in this build yet.")
 		return
-	case "settings", "theme", "token-window", "menu", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
+	case "theme":
+		a.openThemePicker()
+	case "settings":
+		a.openSettingsJob(nil, false)
+	case "token-window", "menu", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}
