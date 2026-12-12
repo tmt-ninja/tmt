@@ -194,6 +194,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberKey(key)
 		return true
+	case a.quotaDetails != nil:
+		a.quotaDetailsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.switchTool != nil && a.switchTool.shown:
 		a.switchToolKey(key)
 		return true
@@ -352,6 +355,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openSwitchTool()
 	case "IdleAlert":
 		a.openIdleAlert(nil)
+	case "QuotaDetails":
+		a.openQuotaDetails()
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":
