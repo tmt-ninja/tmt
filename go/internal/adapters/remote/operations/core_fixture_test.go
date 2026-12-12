@@ -1,7 +1,6 @@
 package operations
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -218,10 +217,13 @@ func fakeCore(root string, args []string) int {
 			return fail(read("dispatch-error"), "fixture dispatch refused", 1)
 		}
 		if exists("gate") {
+			// Block inside the effect until the test releases it, bounded.
 			os.WriteFile(filepath.Join(root, "entered"), []byte("blocked"), 0600)
-			gateFile, _ := os.Open(filepath.Join(root, "gate"))
-			bufio.NewReader(gateFile).ReadString('\n')
-			gateFile.Close()
+			for deadline := time.Now().Add(10 * time.Second); !exists("release"); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					panic("effect gate not released")
+				}
+			}
 		}
 		if exists("fault") {
 			fmt.Println("broken")

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -825,15 +824,7 @@ func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.
 	session := door.open()
 	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
 	sent := encode(t, door.sendWire(session, 1, id, recipient, "ordered before revoke"))
-	gatePath := filepath.Join(core.root, "gate")
-	if err := syscall.Mkfifo(gatePath, 0600); err != nil {
-		t.Fatal(err)
-	}
-	gate, err := os.OpenFile(gatePath, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer gate.Close()
+	core.write("gate", "")
 	transport := session_.NewMessageService(door.sessions, 65536, operations)
 	type outcome struct {
 		reply []byte
@@ -865,9 +856,7 @@ func TestAnotherStoreRevokeTimesOutWithoutCrossingABlockedCoreEffect(t *testing.
 	}
 	defer revoker.Close()
 	_, revokeErr := revoker.Exec("UPDATE grants SET disabled=1 WHERE client_id=?1", door.grant.ClientID)
-	if _, err := gate.WriteString("release\n"); err != nil {
-		t.Fatal(err)
-	}
+	core.write("release", "")
 	result := <-sending
 	if revokeErr == nil || !strings.Contains(revokeErr.Error(), "locked") {
 		t.Fatalf("authority write crossed the effect: %v", revokeErr)

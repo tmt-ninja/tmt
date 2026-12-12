@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -100,9 +99,16 @@ func TestFixedPublicArgvInputAndCoreErrors(t *testing.T) {
 	}
 }
 
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+func alive(pid int) bool {
+	output, failure := invoke.Run(invoke.Request{Program: "/bin/kill", Args: []string{"-0", strconv.Itoa(pid)},
+		Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 4096}, never)
+	return failure == nil && output.Status.Success()
+}
 
 func TestOutputDeadlineInterruptionAndReaping(t *testing.T) {
+	if !alive(os.Getpid()) {
+		t.Fatal("the liveness probe cannot see a live process")
+	}
 	for _, script := range []string{"yes | head -c 4096", "yes >&2 | head -c 4096 >&2"} {
 		client, _ := scriptCore(t, script)
 		if _, err := client.call([]string{"api"}, nil, never, time.Now().Add(2*time.Second), 64); err == nil {
