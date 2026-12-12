@@ -1,14 +1,22 @@
 package ops
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
 
 // The member label menus (app/labels.rs): the label picker on an agent,
 // the definitions list and one definition's draft. Saving the label or a
 // definition joins with the input port and the action lane.
 
 type labelDraft struct {
-	expected []BoardLabel
+	expected WorkspaceLabels
+	// original is the saved definition; nil for a new label.
+	original *BoardLabel
 	value    BoardLabel
+	// pending is a save on the lane.
+	pending bool
 }
 
 func labelChipOf(label BoardLabel) *menuChip {
@@ -44,6 +52,10 @@ func (a *boardApp) openMemberLabel() {
 
 // openLabelEditor lists the definitions, or returns to an open draft.
 func (a *boardApp) openLabelEditor() {
+	if a.labelDraft != nil && a.labelDraft.pending {
+		a.say("A label save is already in progress.")
+		return
+	}
 	if a.labelDraft != nil {
 		a.labelDraftMenu()
 		return
@@ -68,7 +80,8 @@ func (a *boardApp) openLabelDefinition(id string) {
 	}
 	for _, label := range snapshot.Preferences.Labels.Definitions {
 		if label.ID == id {
-			a.labelDraft = &labelDraft{expected: append([]BoardLabel(nil), snapshot.Preferences.Labels.Definitions...), value: label}
+			original := label
+			a.labelDraft = &labelDraft{expected: snapshot.Preferences.Labels, original: &original, value: label}
 			a.labelDraftMenu()
 			return
 		}
@@ -84,17 +97,119 @@ func (a *boardApp) labelDraftMenu() {
 		{key: "n", label: "Name · " + singleLine(draft.value.Name), id: "label-field:name"},
 		{key: "s", label: "Save label", id: "label-save"},
 	}
-	for index, label := range draft.expected {
+	for index, label := range draft.expected.Definitions {
 		if label.ID != draft.value.ID {
 			continue
 		}
 		if index > 0 {
 			entries = append(entries, boardMenuEntry{label: "Move up", id: "label-move:" + strconv.Itoa(index-1)})
 		}
-		if index+1 < len(draft.expected) {
+		if index+1 < len(draft.expected.Definitions) {
 			entries = append(entries, boardMenuEntry{label: "Move down", id: "label-move:" + strconv.Itoa(index+1)})
 		}
 		entries = append(entries, boardMenuEntry{key: "d", label: "Delete label…", id: "label-delete"})
 	}
 	a.menu = &boardMenu{title: "Label editor", entries: entries}
+}
+
+// newLabelDefinition drafts a label under the first free label-N id.
+func (a *boardApp) newLabelDefinition() {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return
+	}
+	labels := snapshot.Preferences.Labels
+	if len(labels.Definitions) >= 32 {
+		a.say("A maximum of 32 labels is allowed.")
+		return
+	}
+	// At most 31 definitions exist here, so one of these 32 IDs is free.
+	id := ""
+	for number := 1; id == ""; number++ {
+		id = "label-" + strconv.Itoa(number)
+		for _, label := range labels.Definitions {
+			if label.ID == id {
+				id = ""
+				break
+			}
+		}
+	}
+	a.labelDraft = &labelDraft{expected: labels, value: BoardLabel{ID: id, Glyph: "?", Color: "muted"}}
+	a.labelDraftMenu()
+}
+
+// editLabelField picks a color, or asks for a glyph or name.
+func (a *boardApp) editLabelField(field string) {
+	if field != "color" {
+		a.menu = nil
+		a.say("Label " + field + "s are typed in the composer; not available in this build yet.")
+		return
+	}
+	var entries []boardMenuEntry
+	for _, color := range []string{"waiting", "unread", "muted", "blocked", "working"} {
+		entries = append(entries, boardMenuEntry{label: color, id: "label-color:" + color})
+	}
+	a.menu = &boardMenu{title: "Label color", entries: entries}
+}
+
+func (a *boardApp) saveLabelDefinition() {
+	draft := a.labelDraft
+	switch {
+	case !tui.IsSingleCellOrWideGrapheme(draft.value.Glyph):
+		a.say("Use one nonblank character or emoji, one or two cells wide, without joined characters.")
+	case !validLabelName(draft.value.Name):
+		a.say("Label names must be nonblank text.")
+	default:
+		a.applyLabelEdit(labelEdit{kind: labelUpsert, label: draft.value})
+	}
+}
+
+func (a *boardApp) moveLabelDefinition(index int) {
+	draft := a.labelDraft
+	if draft.original == nil || *draft.original != draft.value {
+		a.say("Save the label before changing its order.")
+		return
+	}
+	a.applyLabelEdit(labelEdit{kind: labelMove, id: draft.value.ID, index: index})
+}
+
+func (a *boardApp) deleteLabelDefinition() {
+	id := a.labelDraft.value.ID
+	a.confirmWith("Delete label?", []string{"Remove " + singleLine(a.labelDraft.value.Name) + " and clear its member assignments?"}, "Delete", true,
+		func(a *boardApp) { a.applyLabelEdit(labelEdit{kind: labelDelete, id: id}) })
+}
+
+// applyLabelEdit saves one definition edit on the lane.
+func (a *boardApp) applyLabelEdit(edit labelEdit) {
+	draft := a.labelDraft
+	if draft == nil {
+		return
+	}
+	if draft.pending {
+		a.say("A label save is already in progress.")
+		return
+	}
+	draft.pending, a.menu = true, nil
+	expected := draft.expected
+	a.submit("Saving labels…", func(core *Core) func(a *boardApp) {
+		config, err := LoadConfig(core)
+		if err == nil {
+			err = config.SaveLabelEdit(expected, edit)
+		}
+		var preferences OpsPreferences
+		if err == nil {
+			preferences, err = config.WorkspacePreferences()
+		}
+		return func(a *boardApp) {
+			if a.labelDraft != nil {
+				a.labelDraft.pending = false
+			}
+			if err != nil {
+				a.notice = &boardNotice{text: err.Message, failed: true}
+				return
+			}
+			a.labelDraft = nil
+			a.finishedWorkspacePreferences(preferences, "Labels saved.")
+		}
+	})
 }

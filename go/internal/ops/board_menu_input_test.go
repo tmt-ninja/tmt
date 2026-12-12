@@ -70,3 +70,41 @@ func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
 		t.Fatalf("cleared ops.toml = %s notice %+v", raw, app.notice)
 	}
 }
+
+func TestTheLabelEditorRecolorsMovesAndDeletesADefinition(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core := keysTMT(t, app)
+	app.openLabelEditor()
+	app.menuChoose(boardMenuEntry{id: "label-new"})
+	app.menuChoose(boardMenuEntry{id: "label-save"})
+	if app.notice == nil || app.notice.text != "Label names must be nonblank text." {
+		t.Fatalf("a nameless label: %+v", app.notice)
+	}
+	app.labelDraft = nil
+	app.menuChoose(boardMenuEntry{id: "label-definition:review"})
+	app.menuChoose(boardMenuEntry{id: "label-field:color"})
+	app.menuChoose(boardMenuEntry{id: "label-color:blocked"})
+	app.menuChoose(boardMenuEntry{id: "label-move:0"})
+	if app.notice == nil || app.notice.text != "Save the label before changing its order." {
+		t.Fatalf("an unsaved move: %+v", app.notice)
+	}
+	app.menuChoose(boardMenuEntry{id: "label-save"})
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Saving labels…" || app.labelDraft != nil {
+		t.Fatalf("jobs %q notice %+v", progress, app.notice)
+	}
+	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
+	if !strings.Contains(string(raw), `{ id = "review", glyph = "R", color = "blocked", name = "review" }`) || app.notice.text != "Labels saved." {
+		t.Fatalf("ops.toml = %s notice %+v", raw, app.notice)
+	}
+	app.menuChoose(boardMenuEntry{id: "label-definition:review"})
+	app.menuChoose(boardMenuEntry{id: "label-delete"})
+	if app.confirm == nil {
+		t.Fatal("deleting asks first")
+	}
+	app.confirm.choose(app)
+	app.confirm = nil
+	runJobs(t, app, core)
+	if raw, _ := os.ReadFile(app.snapshot().ConfigPath); strings.Contains(string(raw), `id = "review"`) {
+		t.Fatalf("deleted ops.toml = %s notice %+v", raw, app.notice)
+	}
+}
