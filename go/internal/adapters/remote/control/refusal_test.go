@@ -200,18 +200,43 @@ func TestPrivateEndpointRefusesSubstitution(t *testing.T) {
 func TestInvalidFramesCloseWithoutDispatch(t *testing.T) {
 	f := fresh(t)
 	f.start()
-	for name, line := range map[string]string{"duplicate": `{"op":"status","op":"stop"}`, "oversize": strings.Repeat(" ", 24*1024) + `{"op":"stop"}`, "syntax": "{", "utf8": "\"\xff\"", "trailing": `{"op":"stop"}{}`} {
+	const stop = `{"op":"stop"}`
+	for name, frame := range map[string]string{
+		"duplicate": `{"op":"status","op":"stop"}` + "\n",
+		// Keep the write side open. The first excess byte must end the
+		// request without waiting for a delimiter. Sending a suffix here
+		// leaves unread bytes and Linux reports ECONNRESET instead of EOF.
+		"oversize": strings.Repeat(" ", 24*1024+1-len(stop)) + stop,
+		"syntax":   "{\n",
+		"utf8":     "\"\xff\"\n",
+		"trailing": stop + "{}\n",
+	} {
 		t.Run(name, func(t *testing.T) {
 			c := f.connect()
-			send(t, c, line)
+			n, err := io.WriteString(c, frame)
+			check(t, err)
+			if n != len(frame) {
+				t.Fatal("short fixture write", n)
+			}
 			var one [1]byte
-			n, err := c.Read(one[:])
+			n, err = c.Read(one[:])
 			if n != 0 || err != io.EOF || f.cfg.Stop.Load() {
 				t.Fatal(n, err)
 			}
 		})
 	}
 }
+
+func TestOversizeDelimitedStopCannotBeDecoded(t *testing.T) {
+	frame := strings.Repeat(" ", 24*1024) + `{"op":"stop"}` + "\n"
+	for _, size := range []int{LineBytes + 1, len(frame)} {
+		r := bufio.NewReaderSize(strings.NewReader(frame), size)
+		if request, err := readLine(r); err == nil || request != nil {
+			t.Fatalf("accepted oversized stop with buffer %d", size)
+		}
+	}
+}
+
 func TestControlRefusesUnknownAndInexactRequests(t *testing.T) {
 	f := fresh(t)
 	f.start()
