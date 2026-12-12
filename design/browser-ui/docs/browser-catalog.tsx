@@ -45,6 +45,7 @@ import {
   DisclosureSection,
   PageSectionsSection,
   TablesSection,
+  DocumentTabsSection,
   TreeSection,
   VisuallyHiddenSection,
 } from '../gallery/layout.js';
@@ -434,6 +435,14 @@ export const browserDocs: BrowserDoc[] = [
     description: 'Rows that fold, such as teams and their agents, with a filter when long.',
     Demo: TreeSection,
     css: ['tree'],
+  },
+  {
+    slug: 'document-tabs',
+    name: 'Document tabs',
+    section: 'document-tabs',
+    description: 'The pages open in a window, one row beside the capsule; a phone shows a count.',
+    Demo: DocumentTabsSection,
+    css: ['document-tabs'],
   },
   {
     slug: 'visually-hidden',

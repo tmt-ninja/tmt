@@ -137,6 +137,9 @@
       "doc": "components/tree.json"
     },
     {
+      "doc": "components/document-tabs.json"
+    },
+    {
       "doc": "components/ds-scope.json"
     },
     {

@@ -25,6 +25,7 @@ import dataTableCss from '@tmt/browser-ui/data-table.css?inline';
 import richInputCss from '@tmt/browser-ui/rich-input.css?inline';
 import blocksCss from '@tmt/browser-ui/blocks.css?inline';
 import treeCss from '@tmt/browser-ui/tree.css?inline';
+import documentTabsCss from '@tmt/browser-ui/document-tabs.css?inline';
 import workCss from '@tmt/browser-ui/work.css?inline';
 import editorialCss from '@tmt/browser-ui/editorial.css?inline';
 
@@ -282,6 +283,9 @@ export function frameDesignSystem(
     component.uiParts?.includes('BrowserEditorial'),
   );
   const hasTree = bundle.components.some((component) => component.uiParts?.includes('BrowserTree'));
+  const hasDocumentTabs = bundle.components.some((component) =>
+    component.uiParts?.includes('BrowserDocumentTabs'),
+  );
   const workParts = new Set([
     'WorkRow',
     'WorkOverview',
@@ -293,7 +297,7 @@ export function frameDesignSystem(
   const hasWork = bundle.components.some((component) =>
     component.uiParts?.some((part) => workParts.has(part)),
   );
-  const sharedCss = `${hasWork ? workCss : ''}\n${hasPageList ? pageListCss : ''}\n${hasDataTable ? dataTableCss : ''}\n${hasRichInput ? richInputCss : ''}\n${hasBlocks ? blocksCss : ''}\n${hasEditorial ? editorialCss : ''}\n${hasTree ? treeCss : ''}`;
+  const sharedCss = `${hasWork ? workCss : ''}\n${hasPageList ? pageListCss : ''}\n${hasDataTable ? dataTableCss : ''}\n${hasRichInput ? richInputCss : ''}\n${hasBlocks ? blocksCss : ''}\n${hasEditorial ? editorialCss : ''}\n${hasTree ? treeCss : ''}\n${hasDocumentTabs ? documentTabsCss : ''}`;
   const style = `@layer tmt-ui{${bundle.tokensCss}\n:where(${tags}){display:contents}body>:where(${tags}){display:block}\n${sharedCss}\n${bundle.components.map(({ css }) => css).join('\n')}}`;
   const prefix = JSON.stringify(bundle.prefix).replace(/</g, '\\u003c');
   const pagePin = JSON.stringify({

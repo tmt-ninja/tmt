@@ -73,6 +73,7 @@ the person that publishing is their step in the Design tab.
    | `tmt-ui-work-field-chips` | `words` | Priority, High, Next, Blocked, PR, Parent, Subpages |
    | `tmt-ui-work-next-line` | `words` | Next, No ranked items |
    | `tmt-ui-tree` | `label` and `filter-label`, each its own words | Tree; Filter |
+   | `tmt-ui-document-tabs` | `label` (its own words) and `words` | Open pages; Close, more, tabs, Close others, needs you |
    | `tmt-ui-block-menu` | `hint-labels` | choose, insert, close |
    | `tmt-ui-mockup-block` | `toolbar-labels` | Auto, Light, Dark, Both, Full screen, Close full screen, Mockup settings, This mockup sets its own colours |
 

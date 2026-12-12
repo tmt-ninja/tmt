@@ -31,6 +31,7 @@ export const sections = [
   ['editorial', 'Editorial'],
   ['disclosure', 'Disclosure'],
   ['tree', 'Tree'],
+  ['document-tabs', 'Document tabs'],
   ['visually-hidden', 'Visually hidden'],
   ['command', 'Command'],
   ['notice', 'Notice'],

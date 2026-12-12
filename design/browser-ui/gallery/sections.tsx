@@ -19,6 +19,7 @@ import {
 import {
   PageSectionsSection,
   TablesSection,
+  DocumentTabsSection,
   TreeSection,
   VisuallyHiddenSection,
 } from './layout.js';
@@ -68,6 +69,7 @@ export function GallerySections() {
       <TablesSection />
       <EditorialSection />
       <TreeSection />
+      <DocumentTabsSection />
       <VisuallyHiddenSection />
       <CommandSection />
       <NoticeSection />

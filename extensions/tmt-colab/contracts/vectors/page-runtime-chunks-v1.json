@@ -155,6 +155,7 @@
         "BrowserCheckbox",
         "BrowserDisclosure",
         "BrowserTree",
+        "BrowserDocumentTabs",
         "BrowserSection",
         "BrowserStatusTile",
         "BrowserToggle",

@@ -353,6 +353,15 @@ export interface TreeProps {
   children?: ReactNode;
 }
 
+/** <tmt-ui-document-tabs>: props from its schema, slots as nodes. */
+export interface DocumentTabsProps {
+  items?: string;
+  current?: string;
+  label?: string;
+  words?: string;
+  children?: ReactNode;
+}
+
 /** <tmt-ui-ds-scope>: props from its schema, slots as nodes. */
 export interface DsScopeProps {
   width?: string;

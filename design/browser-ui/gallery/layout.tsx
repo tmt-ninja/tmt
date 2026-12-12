@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   BrowserDisclosure,
   BrowserList,
@@ -7,6 +8,7 @@ import {
   BrowserVisuallyHidden,
 } from '../src/react.js';
 import { BrowserTree } from '../src/tree.js';
+import { BrowserDocumentTabs, type BrowserDocumentTab } from '../src/document-tabs.js';
 import { Pair, Section } from './kit.js';
 
 export function PageSectionsSection() {
@@ -99,6 +101,53 @@ const TEAM_ROWS = [
   { id: 'tui', label: 'tmt-tui', depth: 0 },
   { id: 'go', label: 'tmt-go', depth: 0 },
 ];
+/** Nine pages open in one window (#7522 tabs v2): one team page needs the reader. */
+const OPEN_TABS: BrowserDocumentTab[] = [
+  { id: 'gui', title: 'GUI discussion board', kind: 'team' },
+  { id: 'core', title: 'Core: discussion and tracking', kind: 'team', attention: true },
+  { id: 'gui-4', title: 'gui-4', kind: 'agent' },
+  { id: 'release', title: 'Release plan' },
+  { id: 'go', title: 'Go rewrite: progress and decisions', kind: 'team', syncing: true },
+  { id: 'blog', title: 'Blog draft: PR bundling and CI' },
+  { id: 'tui', title: 'TUI: polish and fixes', kind: 'team' },
+  { id: 'mkt', title: 'tmt-mkt tracking', kind: 'team', attention: true },
+  { id: 'settings', title: 'Settings notes' },
+];
+function DocumentTabsDemo({ width }: { width: number }) {
+  const [tabs, setTabs] = useState(OPEN_TABS);
+  const [current, setCurrent] = useState('gui');
+  return (
+    <div style={{ width }}>
+      <BrowserDocumentTabs
+        tabs={tabs}
+        current={current}
+        label="Open pages"
+        onSelect={setCurrent}
+        onClose={(id) => setTabs((all) => all.filter((tab) => tab.id !== id))}
+        onCloseOthers={(id) => setTabs((all) => all.filter((tab) => tab.id === id))}
+      />
+    </div>
+  );
+}
+export function DocumentTabsSection() {
+  return (
+    <Section id="document-tabs">
+      <Pair
+        title="BrowserDocumentTabs"
+        note="Tabs that do not fit wait behind +N; the current one stays."
+      >
+        {() => <DocumentTabsDemo width={1100} />}
+      </Pair>
+      <Pair
+        title="BrowserDocumentTabs, phone"
+        note="Too narrow for two tabs: one count button and a sheet."
+      >
+        {() => <DocumentTabsDemo width={240} />}
+      </Pair>
+    </Section>
+  );
+}
+
 export function TreeSection() {
   return (
     <Section id="tree">

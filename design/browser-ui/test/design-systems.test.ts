@@ -194,6 +194,7 @@ describe('buildBundle', () => {
       'tmt-ui-section',
       'tmt-ui-disclosure',
       'tmt-ui-tree',
+      'tmt-ui-document-tabs',
       'tmt-ui-ds-scope',
       'tmt-ui-brand-mark',
       'tmt-ui-browser-checkbox',

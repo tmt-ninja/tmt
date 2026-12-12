@@ -6361,6 +6361,13 @@ current row with its parents open, and a filter field from a row count. Its styl
 `@tmt/browser-ui/tree.css`, loaded only by a frame that declares the part. It accepts display values
 only, requests no host data and creates no navigation.
 
+The tmt GUI document tabs tag (`tmt-ui-document-tabs`, #7522) renders the pages open in a window as
+one row that never wraps: authored entries with a title, an optional kind (page, team or agent) and
+a needs-you mark, the current one always on the row and the rest behind "+N", or one count button
+and its sheet when the strip is narrower than two tabs. Its tabs switch and close inside the mockup
+only. Its stylesheet is `@tmt/browser-ui/document-tabs.css`, loaded only by a frame that declares
+the part. It accepts display values only, requests no host data and creates no navigation.
+
 The tmt GUI's block and structured-page tags (question, image, mockup, work bundle and page view
 among them) render their browser-ui part through `ui`; the `page` data and `PageListTable` slot
 capabilities above stay declared by the tags that need them, and a page view with authored `rows`
