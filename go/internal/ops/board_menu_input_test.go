@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -41,5 +43,30 @@ func TestTheKeysMenuMovesOverItsRowsAndOpensTheChosenKeyForm(t *testing.T) {
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 	if app.menu != nil {
 		t.Fatal("Esc closes the menu")
+	}
+}
+
+func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core := keysTMT(t, app)
+	selected := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &selected
+	app.workspaceAction("MemberLabel")
+	if app.menu == nil {
+		t.Fatalf("no menu: %+v", app.notice)
+	}
+	app.key(plainKey(tui.CharKey('1')))
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Saving label…" {
+		t.Fatalf("jobs %q notice %+v", progress, app.notice)
+	}
+	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
+	if !strings.Contains(string(raw), "[workspace.labels.members]\n"+sceneMember+" = \"pr\"") || app.notice == nil || app.notice.text != "Label saved." {
+		t.Fatalf("ops.toml = %s notice %+v", raw, app.notice)
+	}
+	app.workspaceAction("MemberLabel")
+	app.key(plainKey(tui.CharKey('0')))
+	runJobs(t, app, core)
+	if raw, _ := os.ReadFile(app.snapshot().ConfigPath); strings.Contains(string(raw), sceneMember+" =") {
+		t.Fatalf("cleared ops.toml = %s notice %+v", raw, app.notice)
 	}
 }
