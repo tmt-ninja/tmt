@@ -23,8 +23,19 @@ func (r bindingRows) ObserveLaunchActivity(observation ports.LaunchActivityObser
 		return false, nil
 	}
 	current, err := r.FindByIdentity(observation.Expected.IdentityID)
-	if err != nil || !matchBinding(current, &observation.Expected, false) {
+	if err != nil {
 		return false, err
+	}
+	if !matchBinding(current, &observation.Expected, false) {
+		if observation.Transition != core.LaunchTransitionStarted && observation.Transition != core.LaunchTransitionResumed {
+			return false, nil
+		}
+		ok, err := r.matchesRacingAdmission(current, observation.Expected, observation.Owner, observation.Runtime,
+			core.DriverClaude, observation.ProviderSession, observation.ObservedAtMs)
+		if err != nil || !ok {
+			return false, err
+		}
+		observation.Expected = *current
 	}
 	session := current.Session
 	if session.RuntimeState != "running" || session.Runtime == nil || *session.Runtime != observation.Runtime ||

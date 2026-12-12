@@ -495,3 +495,173 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 		})
 	}
 }
+
+// SessionStart takes its binding snapshot before proving the process and
+// entering the writer. Place admission at each boundary of that single call.
+func TestSessionStartAcrossLaunchAdmission(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		for _, launch := range []string{"fresh", "resume", "prior-gone"} {
+			for _, order := range []string{"before-capture", "after-capture", "after-write"} {
+				t.Run(string(driver)+"/"+launch+"/"+order, func(t *testing.T) {
+					store, intent, child := startRaceFixture(t, driver, launch)
+					admit := func() {
+						t.Helper()
+						if admitCodexFixture(t, store, intent, child) == nil {
+							t.Fatal("launch refused")
+						}
+					}
+					if order == "before-capture" {
+						admit()
+					}
+					before := resumeFixtureSnapshot(t, store, bindingOwnerID)
+					captured := *before.PriorBinding
+					if order == "after-capture" {
+						admit()
+					}
+					writeCapturedStart(t, store, intent, child, captured, true)
+					if order == "after-write" {
+						staged := resumeFixtureSnapshot(t, store, bindingOwnerID)
+						if !reflect.DeepEqual(before, staged) {
+							t.Fatal("staging changed the binding or resume selection before admission")
+						}
+						admit()
+					}
+					got := resumeFixtureSnapshot(t, store, bindingOwnerID)
+					state := got.PriorBinding.Session
+					if state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != child ||
+						state.LaunchOwner == nil || *state.LaunchOwner != intent.Owner ||
+						state.ProviderSessionID == nil || *state.ProviderSessionID != savedResumeSession ||
+						got.Selected == nil || got.Selected.Driver != driver || got.Selected.ProviderSession != savedResumeSession ||
+						got.Selected.PendingAtMs != nil || got.Selected.StaleAtMs != nil {
+						t.Fatalf("lost SessionStart: binding %+v, resume %+v", state, got.Selected)
+					}
+				})
+			}
+		}
+	}
+}
+
+func startRaceFixture(t *testing.T, driver core.DriverName, launch string) (*Storage, ports.LaunchIntent, core.ProcessIncarnation) {
+	t.Helper()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	// foregroundLaunchAdmission proves a gone predecessor outside the
+	// writer and leaves its last recorded running row in place.
+	if launch == "prior-gone" {
+		editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',
+			runtime_pid=404,runtime_start_identity='gone',launch_owner_pid=403,launch_owner_start_identity='prior'`)
+		binding = currentDigestBinding(t, store)
+	}
+	intent := ports.LaunchIntent{Expected: binding, Driver: driver, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+		Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+	child := core.ProcessIncarnation{PID: 602, StartIdentity: "child"}
+	if launch != "resume" {
+		createCodexHookIntent(t, store, intent)
+		return store, intent, child
+	}
+	mode := "default"
+	if driver == core.DriverCodex {
+		mode = "embedded"
+	}
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness=?1,
+		remembered_harness=?1,runtime_mode=?2 WHERE identity_id=?3`, driver, mode, bindingOwnerID)
+	intent.Resume = &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: driver, ProviderSession: savedResumeSession,
+		Fence: resumeFixtureSnapshot(t, store, bindingOwnerID).Fence}
+	var pending *ports.LaunchIntent
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		pending, err = tx.Bindings().BeginResumeLaunch(intent)
+		return err
+	})
+	if pending == nil {
+		t.Fatal("resume refused")
+	}
+	return store, *pending, child
+}
+
+func writeCapturedStart(t *testing.T, store *Storage, intent ports.LaunchIntent, child core.ProcessIncarnation, captured core.Binding, want bool) {
+	t.Helper()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var ok bool
+		var err error
+		observedAt := uint64(2600)
+		if captured.Session.Runtime != nil && *captured.Session.Runtime == child {
+			observedAt = 2850
+		}
+		transition := core.LaunchTransitionStarted
+		if intent.Resume != nil {
+			transition = core.LaunchTransitionResumed
+		}
+		if intent.Driver == core.DriverClaude {
+			ok, err = tx.Bindings().ObserveLaunchActivity(ports.LaunchActivityObservation{
+				Expected: captured, Owner: intent.Owner, Runtime: child, ProviderSession: savedResumeSession,
+				Transition: transition, ObservedAtMs: observedAt})
+		} else {
+			ok, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
+				Expected: captured, Owner: intent.Owner, Runtime: child, Session: savedResumeSession,
+				Kind: core.CodexHookKind(transition), Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: observedAt})
+		}
+		requireBindingChange(t, ok, err, want)
+		return nil
+	})
+}
+
+func TestSessionStartAcrossAdmissionRefusesDrift(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		for _, change := range []string{
+			"pane", "child", "owner", "driver", "expired", "settled", "preferences",
+			"already learned", "pending generation", "different session", "ended", "refusal",
+		} {
+			t.Run(string(driver)+"/"+change, func(t *testing.T) {
+				launch := "fresh"
+				if change == "pending generation" || change == "different session" {
+					launch = "resume"
+				}
+				store, intent, child := startRaceFixture(t, driver, launch)
+				captured := intent.Expected
+				if admitCodexFixture(t, store, intent, child) == nil {
+					t.Fatal("launch refused")
+				}
+				switch change {
+				case "pane":
+					captured.PaneID = "%9"
+				case "child":
+					child.StartIdentity = "reused"
+				case "owner":
+					intent.Owner.StartIdentity = "reused"
+				case "driver":
+					if driver == core.DriverClaude {
+						intent.Driver = core.DriverCodex
+					} else {
+						intent.Driver = core.DriverClaude
+					}
+				case "expired":
+					editResumeFixture(t, store, "UPDATE launch_observations SET expires_at_ms=2600")
+				case "settled":
+					editResumeFixture(t, store, "UPDATE launch_observations SET status='settled'")
+				case "preferences":
+					editResumeFixture(t, store, "INSERT INTO identity_session_preferences(identity_id,preferred_harness) VALUES (?,'pi')", bindingOwnerID)
+				case "ended":
+					editResumeFixture(t, store, "UPDATE bindings SET runtime_state='ended',last_transition='ended'")
+				case "refusal":
+					editResumeFixture(t, store, `UPDATE bindings SET runtime_start_refusal=json_object(
+						'driver',?,'session','other','reason','admission_refused','atMs',2810)`, driver)
+				case "already learned":
+					writeCapturedStart(t, store, intent, child, currentDigestBinding(t, store), true)
+				case "pending generation":
+					editResumeFixture(t, store, "UPDATE identity_session_preferences SET resume_pending_at_ms=2501")
+				case "different session":
+					editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='another'")
+				}
+				before := resumeFixtureSnapshot(t, store, bindingOwnerID)
+				writeCapturedStart(t, store, intent, child, captured, false)
+				if !reflect.DeepEqual(before, resumeFixtureSnapshot(t, store, bindingOwnerID)) {
+					t.Fatal("refused start changed resume state")
+				}
+			})
+		}
+	}
+}
