@@ -681,9 +681,10 @@ jobs:
       - name: Prepare offline Cargo metadata inputs
         if: matrix.suite == 'native'
         working-directory: .
-        run: |
+        run: &prepare-parity-metadata |
           set -euo pipefail
           rustup toolchain install 1.97.0 --profile minimal
+          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
           # The native suite reads metadata from the reviewed development lock.
           sh scripts/retry-command.sh 3 30 cargo +1.97.0 fetch --locked --manifest-path rust/Cargo.toml
           cargo_path=$(rustup +1.97.0 which cargo)
@@ -1040,12 +1041,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
           CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
-      - name: Prepare the pinned fixture toolchain
+      # ops.test.ts reads workspaceVersion at module load, before any test runs.
+      - name: Prepare offline Cargo metadata for Vitest collection
         working-directory: .
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.97.0 --profile minimal
-          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
+        run: *prepare-parity-metadata
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
@@ -1105,9 +1104,13 @@ jobs:
           for suite in native e2e; do
             docker run --rm --init --network none -i --workdir /workspace/typescript \
               --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin,readonly" \
+              --mount "type=bind,source=$PARITY_RUST_TOOLCHAIN,target=/parity-rust,readonly" \
+              --mount "type=bind,source=$PARITY_CARGO_REGISTRY,target=/parity-cargo/registry,readonly" \
+              --env CARGO_HOME=/parity-cargo \
               --env TMT_PERFORMANCE_BASELINE=1 \
               --env 'TMT_TEST_STORAGE_PROBE={"executable":"/parity-bin/storage-probe-go","args":[]}' \
-              "$PARITY_IMAGE" env -u TMUX -u TMUX_PANE node --input-type=module - "$suite" \
+              "$PARITY_IMAGE" env -u TMUX -u TMUX_PANE \
+              sh -eu -c 'export PATH="/parity-rust/bin:$PATH"; exec node --input-type=module - "$1"' collect "$suite" \
               < go/scripts/typescript-cases.mjs > "$RUNNER_TEMP/$suite-cases.json"
           done
       - *typescript-case-selection
