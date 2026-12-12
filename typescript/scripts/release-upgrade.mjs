@@ -409,8 +409,9 @@ export function proveArchiveAcceptance({
   const cwd = path.join(root, go ? 'go' : 'rust');
   const env = {
     ...environment,
-    CARGO_PROFILE_DEV_DEBUG: '0',
-    CARGO_INCREMENTAL: '0',
+    ...(go
+      ? { GOPROXY: 'off', GOWORK: 'off', GOTOOLCHAIN: 'local' }
+      : { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' }),
     TMT_UPGRADE_OLD_ARCHIVE: before.archive,
     TMT_UPGRADE_OLD_MANIFEST: before.manifest,
     TMT_UPGRADE_NEW_ARCHIVE: now.archive,
