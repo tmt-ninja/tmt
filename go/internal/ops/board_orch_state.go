@@ -127,6 +127,8 @@ type orchState struct {
 	deck               orchDeckPage
 	onEnded, endedOpen bool
 	ownerCard          int
+	// why is the open Why dialog.
+	why *orchWhy
 	// requested is the read last asked for on the read lane.
 	requested *orchRead
 }

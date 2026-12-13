@@ -224,6 +224,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.roomChecklistShown():
 		a.roomChecklistEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.orch.why != nil:
+		a.orchWhyEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.notesModal() && a.help == nil:
 		a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true

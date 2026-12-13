@@ -370,7 +370,7 @@ func orchFixtureCase(t *testing.T, fixture string, look Look) *boardApp {
 	read := app.orch.read()
 	app.orch.apply(read, read.readWith(api))
 	switch fixture {
-	case "orchestration-roster":
+	case "orchestration-roster", "orchestration-why":
 		// Selection away from the first row and column.
 		selected, target := orchRosterID(6), orchRosterID(4)
 		app.orch.selected, app.orch.target = &selected, &target
@@ -616,5 +616,63 @@ func TestMatrixAllowOffersARestrictedRoute(t *testing.T) {
 	app.matrixAllow()
 	if app.menu != nil || app.notice == nil || app.notice.text != "Select a restricted route." {
 		t.Fatalf("an allowed cell: %+v", app.notice)
+	}
+}
+
+// activity-why-resolved: w on the night-1 → core-1 cell shows core-1's
+// recorded decisions with the plan behind each.
+func TestActivityWhyMatchesTheNativeBoardInItsDialog(t *testing.T) {
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range boardLooks() {
+		for _, width := range []uint16{240, 160, 100} {
+			app := orchFixtureCase(t, "orchestration-why", entry.look)
+			selected, target := orchRosterID(6), orchRosterID(2)
+			app.orch.selected, app.orch.target = &selected, &target
+			app.orch.section = sectionMatrix
+			app.openOrchWhy()
+			if app.orch.why == nil || app.orch.why.identityID != orchRosterID(2) {
+				t.Fatal("w on a cell reads the recipient's decisions")
+			}
+			source := func(kind string, plan any, slot any, revision int) *Object {
+				return Obj("field", "receiving", "source", Obj("kind", kind, "planId", plan, "identityId", nil, "revision", Num(revision), "slot", slot, "defaulted", false))
+			}
+			quiet := source("plan", orchQuiet, Obj("startMs", Num(orchNightStart), "endMs", Num(orchNightEnd+2*orchHour)), 2)
+			base := source("base", nil, nil, 3)
+			item := func(id int, minutes uint64, outcome, reason string, source *Object) any {
+				return Obj("id", Num(id), "recordedAtMs", Num(orchWed23-minutes*60_000), "subject", Obj("kind", "identity", "id", orchRosterID(2)),
+					"actorId", nil, "recipientId", orchRosterID(2), "action", "send", "outcome", outcome, "reason", reason,
+					"configurationRevision", Num(9), "timeZone", "Asia/Tokyo", "sources", []any{source})
+			}
+			coverage := Obj("retentionMs", Num(30*orchDay), "retainedAfterMs", nil, "liveProducers", true,
+				"producers", []any{"receiving_hold", "digest_claim", "digest_settlement", "route_restricted", "route_grant", "talk_limit", "talk_resumed", "talk_hold_expired"},
+				"historyComplete", false)
+			page := Obj("schemaVersion", Num(1), "coverage", coverage, "items", []any{
+				item(9, 2, "allowed", "digest_claim", quiet), item(8, 21, "sent", "digest_delivered", quiet),
+				item(7, 73, "allowed", "digest_claim", quiet), item(6, 74, "failed", "digest_unsent", quiet),
+				item(5, 150, "sent", "digest_delivered", base)}, "nextBefore", nil)
+			app.orchWhyRead(orchRosterID(2), nil, page, nil)
+			buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+			app.screen = buffer.Area
+			app.renderFrame(buffer)
+			want, ok := oracle.frames[oracleKey("activity-why-resolved", entry.name, width, 36)]
+			if !ok {
+				t.Fatalf("no recorded frame %d", width)
+			}
+			lines, _ := encodeFrame(buffer)
+			outer := app.orch.why.view.outer()
+			if outer == nil {
+				t.Fatal("the dialog paints")
+			}
+			got, recorded := matrixRegion(lines, *outer), matrixRegion(want.Lines, *outer)
+			for row := range recorded {
+				if got[row] != recorded[row] {
+					t.Errorf("%s %d why row %d:\n got %q\nwant %q", entry.name, width, row, got[row], recorded[row])
+					break
+				}
+			}
+		}
 	}
 }

@@ -83,6 +83,8 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		state.step(name == "OrchestrationLater")
 	case name == "OrchestrationSection":
 		a.orchSection(previous)
+	case name == "Why" && focus != sectionChart && focus != sectionAgents && !jobs:
+		a.openOrchWhy()
 	case name == "AllowOnce" && focus == sectionMatrix:
 		a.matrixAllow()
 	case name == "ReleaseHeld" && focus == sectionMatrix && (state.failure != nil || state.unavailable || state.snapshot() == nil || state.snapshot().sending.routes == nil):
