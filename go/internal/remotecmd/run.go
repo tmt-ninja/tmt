@@ -13,7 +13,7 @@ var Version = "0.1.0-dev"
 
 const program = "tmt remote"
 
-// Run renders the offline CLI surfaces without discovering Core or opening Remote state.
+// Run handles offline help and version before any Core or state discovery.
 func Run(args []string, stdout, stderr *os.File) int {
 	if len(args) == 1 && (args[0] == "-V" || args[0] == "--version") {
 		if _, err := fmt.Fprintln(stdout, "remote "+Version); err != nil {
@@ -38,6 +38,17 @@ func Run(args []string, stdout, stderr *os.File) int {
 		} else if spec, found := commandHelp[word]; found && (args[1] == "--help" || args[1] == "-h") {
 			return showHelp(stdout, spec)
 		}
+	}
+	if (word == "status" || word == "stop") && args[0] == word {
+		return discovery(word, args[1:], stdout, stderr)
+	}
+	if word == "serve" && args[0] == word {
+		opts, err := parseServe(args[1:])
+		if err != nil {
+			_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), err.Error(), "")
+			return 1
+		}
+		return result(serve(opts, stdout, stderr), opts.json, stdout, stderr)
 	}
 	if _, found := commandHelp[word]; found {
 		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), "Remote command is unavailable in this development build.", "")

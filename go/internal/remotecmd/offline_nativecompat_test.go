@@ -68,3 +68,19 @@ func TestRemoteOfflineMatchesNative(t *testing.T) {
 		})
 	}
 }
+
+// Transitional cross-executable evidence for R7. Each arm uses a new
+// private root and the opposite implementation for status and stop.
+func TestRemoteServeInterop(t *testing.T) {
+	native, candidate := os.Getenv("TMT_GO_PARITY_REMOTE_NATIVE"), os.Getenv("TMT_GO_PARITY_REMOTE_GO")
+	if !filepath.IsAbs(native) || !filepath.IsAbs(candidate) || native == candidate {
+		t.Fatal("distinct Remote executables required")
+	}
+	for _, arm := range []struct{ name, server, client string }{{"go", candidate, native}, {"native", native, candidate}} {
+		t.Run(arm.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			verifyLifecycle(t, ctx, arm.server, arm.client)
+		})
+	}
+}

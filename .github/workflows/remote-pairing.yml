@@ -52,6 +52,34 @@ jobs:
         run: |
           pnpm --filter @tmt/remote-client exec playwright install chromium
           pnpm --filter @tmt/remote-client --fail-if-no-match test:browser
+      # Transitional R7 gate. Keep the Rust baseline and drive the same
+      # browser spec with the separately built Go candidate.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build the Go Remote candidate
+        working-directory: go
+        run: go build -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
+      - name: Cross-check Go and Rust serve, status and stop
+        working-directory: go
+        env:
+          TMT_GO_PARITY_REMOTE_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-remote
+          TMT_GO_PARITY_REMOTE_GO: ${{ runner.temp }}/tmt-remote
+        run: |
+          env -u TMUX -u TMUX_PANE go test -tags 'nativecompat remoteparity' -count=1 -v -run '^TestRemoteServeInterop$' ./internal/remotecmd
+      - name: Exercise the Go door with the SPA host spec
+        working-directory: typescript
+        env:
+          TMT_REMOTE_BINARY: ${{ runner.temp }}/tmt-remote
+        run: |
+          test -x "$TMT_REMOTE_BINARY"
+          pnpm --filter @tmt/remote-client exec playwright test spa-host.spec.ts --output=test-results-go
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: go-remote-spa-host-evidence
+          path: extensions/tmt-remote/typescript/remote-client/test-results-go/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

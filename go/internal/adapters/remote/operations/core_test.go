@@ -14,8 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-// Native src/core_tests.rs. The two serving-lease rows move to R7 with the
-// serve lock they exercise.
+// Native src/core_tests.rs. The two serving-lease rows are in lease_test.go.
 
 // scriptCore is a shell-script tmt in its own directory.
 func scriptCore(t *testing.T, script string) (*CoreClient, string) {

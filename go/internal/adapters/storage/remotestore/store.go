@@ -66,13 +66,17 @@ func (s *Store) Close() error {
 	if s.lease == nil {
 		return nil
 	}
+	err := errors.Join(s.closeDatabase(), s.lease.Close())
+	s.lease = nil
+	return err
+}
+
+func (s *Store) closeDatabase() error {
 	var err error
 	if s.objects != nil {
 		err = s.objects.closeLocked()
 	}
-	err = errors.Join(err, s.db.Close(), s.lease.Close())
-	s.lease = nil
-	return err
+	return errors.Join(err, s.db.Close())
 }
 
 func openServingDatabase(ctx context.Context, dir *os.File, directory string) (*sql.DB, error) {

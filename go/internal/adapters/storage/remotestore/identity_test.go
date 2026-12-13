@@ -41,7 +41,7 @@ func TestMachineSeedRefusesUnsafeOrInvalidExistingFilesWithoutReplacement(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = OpenDoor(t.Context(), root, false)
+			err = WithDoor(t.Context(), root, nil, func(*Store, MachineKey, *os.File) error { t.Fatal("admitted unsafe key"); return nil })
 			var e *remoteprotocol.Error
 			if !errors.As(err, &e) || e.Code != tc.code {
 				t.Fatalf("refusal %v", err)
