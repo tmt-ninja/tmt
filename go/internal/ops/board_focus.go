@@ -133,6 +133,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if area.IsEmpty() {
 		return
 	}
+	if _, row := a.selectedTerminal(); row != nil {
+		a.renderTerminalPanel(buffer, area)
+		return
+	}
 	snapshot := a.snapshot()
 	if snapshot == nil {
 		return

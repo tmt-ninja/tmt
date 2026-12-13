@@ -130,6 +130,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.counters.begin()
 	a.idleHoverArea, a.rowsEnd = nil, 0
 	defer a.counters.finish()
+	if a.isFramed() {
+		a.renderMemberFrame(buffer)
+		return
+	}
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
 	a.paintTabs(buffer, tabs)
@@ -160,6 +164,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
+	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
