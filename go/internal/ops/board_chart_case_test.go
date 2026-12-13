@@ -108,6 +108,7 @@ func chartMixed(t *testing.T, app *boardApp, recent *[5]uint64) {
 		t.Fatal(err)
 	}
 	app.references = inventoryFromListed(listed.(*Object))
+	publishTestHues(app)
 	app.limits = []limitStanding{
 		{provider: boardProviderNamed("claude"), latest: &limitReading{observedAtMs: chartNow,
 			weekly: limitWindow{82, chartNow + 86_400_000}, short: &limitWindow{98, chartNow + 3_600_000}}},

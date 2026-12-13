@@ -25,12 +25,11 @@ func (a *boardApp) flowName(id string) string {
 	return "#" + singleLine(id[:min(8, len(id))])
 }
 func (a *boardApp) harnessStyle(id string) tui.Style {
-	if m := a.history.meter; m != nil {
-		if driver, ok := m.rate.currentDriverOf(id); ok {
-			return a.providerInk(driver)
-		}
+	member, listed := a.references.agents[id]
+	if !listed {
+		return a.role(clistyle.RoleText)
 	}
-	return a.role(clistyle.RoleText)
+	return a.role(clistyle.RoleText).Patch(providerStyle(a.look, member.hue))
 }
 
 func (f *liveFlow) rangeFor(n, cap int) (int, int) {

@@ -16,7 +16,23 @@ type burnPanel struct {
 }
 
 func (a *boardApp) providerInk(driver string) tui.Style {
-	return a.role(clistyle.RoleText).Patch(providerStyle(a.look, driver))
+	return a.role(clistyle.RoleText).Patch(a.groupStyle(driver))
+}
+
+// A provider group may include historical accounts. Resolve the bare runtime
+// against the full listing, including identities outside the current squad.
+func (a *boardApp) groupStyle(driver string) tui.Style {
+	if driver == "" {
+		return tui.NewStyle()
+	}
+	// Pick the first published hue in identity order without sorting on each paint.
+	var first, hue string
+	for id, member := range a.references.agents {
+		if member.runtime != nil && *member.runtime == driver && member.hue != "" && (hue == "" || id < first) {
+			first, hue = id, member.hue
+		}
+	}
+	return providerStyle(a.look, hue)
 }
 
 func (p *burnPanel) toggle() { p.agents = !p.agents; p.page = 0 }

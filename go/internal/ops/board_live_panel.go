@@ -175,7 +175,7 @@ func (a *boardApp) paintAgentPanel(b *tui.Buffer, r tui.Rect, u liveUsage, first
 		if a.history.meter != nil {
 			d, _ = a.history.meter.rate.currentDriverOf(id)
 		}
-		hue := a.providerInk(d)
+		hue := a.harnessStyle(id)
 		rank := fmt.Sprintf("%d ", i+1)
 		b.SetString(r.X, row, rank, muted)
 		b.SetString(r.X+uint16(len(rank)), row, fit(singleLine(m.Name), name-len(rank)-1), hue)

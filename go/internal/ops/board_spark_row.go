@@ -21,7 +21,8 @@ type sparkRow struct {
 	total, share string
 	muted, quota bool
 	// driver is a quota row's board name.
-	driver string
+	driver        string
+	providerStyle tui.Style
 }
 
 type sparkData struct {
@@ -294,11 +295,8 @@ func (s *sparkScene) paint(buffer *tui.Buffer, look Look, quotas []*tui.Line, in
 			if field == "name" || field == "spark" || field == "total" {
 				value, _, _ := strings.Cut(rest, "-")
 				if i, err := strconv.Atoi(value); err == nil && i >= 0 && i < len(s.providers) {
-					driver, _, _ := strings.Cut(s.providers[i].driver, ".")
-					if driver != "" {
-						if style := providerStyle(look, driver); style != tui.NewStyle() {
-							return style, clistyle.AlignLeft
-						}
+					if style := s.providers[i].providerStyle; style != tui.NewStyle() {
+						return style, clistyle.AlignLeft
 					}
 				}
 			}
