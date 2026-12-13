@@ -210,6 +210,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 			}
 		}
 	}
+	keys = append(keys, a.heldHint()...)
 	if enter := bindings["enter"]; enter != nil && a.rowAllows(enter) &&
 		!(enter.UI != nil && (enter.UI.action == "PaneTalk" || enter.UI.action == "PaneMeasure" || uiIs(enter, "Quit", "Help", "KeepReply"))) {
 		keys = append(keys, keyHint{"⏎", a.hintWord(enter)})
@@ -218,7 +219,6 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	selected := a.workspace.Selected
 	switch {
 	case a.selectedMember() != nil:
-		keys = append(keys, a.heldHint()...)
 		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
 	case selected != nil && selected.Kind == TargetSquad && a.snapshot() != nil && a.snapshot().Preferences.Hidden[selected.Room]:
 		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
@@ -335,6 +335,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
+	case a.heldHoverHint() != "":
+		line = tui.StyledLine(fit(" "+a.heldHoverHint(), int(area.Width)), a.role(clistyle.RoleMuted))
 	case a.memberLinkHint() != "":
 		role := clistyle.RoleAccent
 		if a.tab == TabAgents {

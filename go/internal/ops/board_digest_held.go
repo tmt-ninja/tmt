@@ -2,7 +2,6 @@ package ops
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -10,6 +9,7 @@ import (
 
 type heldCell struct {
 	area   tui.Rect
+	stripe tui.Rect
 	target OpsTarget
 	name   string
 }
@@ -17,6 +17,7 @@ type heldCell struct {
 type heldPanel struct {
 	heldCell
 	page             heldPage
+	receiving        *heldReceiving
 	busy             bool
 	selected, offset int
 	areas            tui.ModalAreas
@@ -67,7 +68,7 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 				}
 			}
 		}
-		a.digest.painting = append(a.digest.painting, heldCell{area, row.Target, singleLine(row.Title)})
+		a.digest.painting = append(a.digest.painting, heldCell{area, stripe, row.Target, singleLine(row.Title)})
 	}
 	clock := "◷"
 	if a.glyphs() == clistyle.GlyphsASCII {
@@ -75,6 +76,9 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 	}
 	base := buffer.At(area.X, area.Y)
 	style := a.role(role).WithBg(base.Bg).WithModifier(base.Modifier & tui.ModifierReversed)
+	if a.digest.hover != nil && *a.digest.hover == row.Target && !a.modalOpen() {
+		style = a.role(role).Patch(a.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold)
+	}
 	tui.PaintLeft(buffer, area, tui.StyledLine(fmt.Sprintf("%s %3s", clock, label), style))
 }
 
@@ -116,6 +120,10 @@ func (a *boardApp) loadHeld(p *heldPanel, actor, request string) {
 			notice = &boardNotice{text: msg, failed: !ok}
 		}
 		page := readHeld(core, id)
+		var receiving *heldReceiving
+		if actor == "" && page.problem == "" {
+			receiving = readHeldReceiving(core, id, name)
+		}
 		return func(a *boardApp) {
 			if notice != nil {
 				a.notice = notice
@@ -127,6 +135,9 @@ func (a *boardApp) loadHeld(p *heldPanel, actor, request string) {
 			}
 			p.busy = false
 			p.page = page
+			if actor == "" {
+				p.receiving = receiving
+			}
 			p.selected = min(p.selected, max(0, len(page.items)-1))
 		}
 	})
@@ -204,79 +215,6 @@ func (a *boardApp) heldMouse(ev tui.MouseEvent) {
 				a.heldKey(plainKey(c.key))
 				return
 			}
-		}
-	}
-}
-
-func (a *boardApp) paintHeld(buffer *tui.Buffer, body tui.Rect) {
-	p := a.digest.held
-	n := len(p.page.items)
-	modal := tui.Modal{Title: "Held · " + p.name, Placement: tui.PlacementCenter}
-	if body.Width < 100 {
-		modal.Placement = tui.PlacementBody
-	}
-	if !p.busy && p.page.problem == "" {
-		count := fmt.Sprint(n)
-		if p.page.more {
-			count += "+"
-		}
-		modal.Title = count + " held · " + p.name
-	}
-	areas := modal.Areas(body, [2]uint16{76, uint16(min(12, max(2, n)) + 5)}, true, true)
-	p.areas = areas
-	p.controls = nil
-	modal.Paint(areas, buffer, a.look.Theme, a.look.Depth)
-	if areas.Content.IsEmpty() {
-		return
-	}
-	p.offset = min(p.selected, max(p.offset, p.selected-int(areas.Content.Height)+1))
-	for i := p.offset; i < min(n, p.offset+int(areas.Content.Height)); i++ {
-		item := p.page.items[i]
-		line := tui.NewRect(areas.Content.X, areas.Content.Y+uint16(i-p.offset), areas.Content.Width, 1)
-		prefix, style := "  ", a.role(clistyle.RoleText)
-		if i == p.selected {
-			prefix = "› "
-			style = a.look.selection()
-			buffer.SetStyle(line, style)
-		}
-		text := prefix + time.UnixMilli(int64(item.at)).Format("15:04") + "  " + item.sender + "  " + item.preview
-		tui.PaintLeft(buffer, line, tui.StyledLine(text, style))
-	}
-	status, role := "", clistyle.RoleMuted
-	switch {
-	case p.busy:
-		status = "Working…"
-	case p.page.problem != "":
-		status, role = p.page.problem, clistyle.RoleBlocked
-	case n == 0 && !p.page.more:
-		status = "No held messages."
-	case !a.canDeliverHeld(p):
-		status = "Sending unavailable."
-	default:
-		if n > 0 {
-			status = fmt.Sprintf("%d of %d", p.selected+1, n)
-		}
-	}
-	tui.PaintLeft(buffer, areas.Status, tui.StyledLine(status, a.role(role)))
-	x := areas.Footer.X
-	add := func(label string, key tui.KeyCode) {
-		width := uint16(len(label))
-		if int(x)+int(width) > int(areas.Footer.Right()) {
-			return
-		}
-		area := tui.NewRect(x, areas.Footer.Y, width, 1)
-		tui.PaintLeft(buffer, area, tui.StyledLine(label, a.role(clistyle.RoleText)))
-		p.controls = append(p.controls, heldControl{area, key})
-		x += width + 2
-	}
-	add("Esc close", tui.KeyCode{Kind: tui.KeyEsc})
-	add("Enter Talk", tui.KeyCode{Kind: tui.KeyEnter})
-	if a.canDeliverHeld(p) {
-		if n > 0 {
-			add("s send", tui.CharKey('s'))
-		}
-		if n > 0 || p.page.more {
-			add("S send all", tui.CharKey('S'))
 		}
 	}
 }

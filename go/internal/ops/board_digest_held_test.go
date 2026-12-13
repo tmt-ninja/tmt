@@ -55,7 +55,9 @@ func TestBoardDigestHeldWalk(t *testing.T) {
 					t.Fatalf("selection: %+v", p)
 				}
 				line := lines[int(p.areas.Content.Y)+i]
-				if !strings.Contains(line, "›") || !strings.Contains(line, want) {
+				cell := b.At(p.areas.Content.X+1, p.areas.Content.Y+uint16(i))
+				other := b.At(p.areas.Content.X+1, p.areas.Content.Y+uint16(1-i))
+				if cell.Bg != a.look.selection().Bg || cell.Bg == other.Bg || !strings.Contains(line, want) {
 					t.Fatal(line)
 				}
 			}
@@ -137,5 +139,23 @@ func TestBoardDigestHeldRefusals(t *testing.T) {
 	a.heldKey(plainKey(tui.CharKey('S')))
 	if len(a.jobs) != 0 {
 		t.Fatal("sent from stale status or removed member")
+	}
+}
+
+func TestBoardDigestHeldEffectivePolicy(t *testing.T) {
+	a, f := heldFixture(t)
+	field := Obj("value", Obj("mode", "hold"), "source", Obj("kind", "plan", "planId", "quiet"))
+	member := Obj("identityId", sceneMember, "effective", Obj("receiving", field), "nextChangeAtMs", Num(3600000))
+	f.change(func(m *Object) {
+		m.Set("orchestrationOverview", Obj("plans", []any{Obj("id", "quiet", "name", "Quiet hours")}, "members", []any{member}))
+	})
+	if other := readHeldReceiving(f.core, cronWorker, "worker"); other != nil {
+		t.Fatal("matched another identity")
+	}
+	a.openHeld(heldCell{target: *a.workspace.Selected, name: "worker"})
+	a.Apply(a.jobs[0].Run(f.core))
+	policy, _ := a.heldPolicy(a.digest.held)
+	if policy != " ◷ hold all ← Quiet hours · changes 01:00" {
+		t.Fatal(policy)
 	}
 }
