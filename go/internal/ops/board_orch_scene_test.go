@@ -580,3 +580,41 @@ func TestActivityTabAndDeckStopAtTheirEnds(t *testing.T) {
 		}
 	}
 }
+
+// orchestration/write.rs tests: a confirm shows Core's own effect.
+func TestOrchestrationPreviewLinesSayCoresEffect(t *testing.T) {
+	lines := orchPreviewLines(Obj("mutation", Obj("kind", "talks.resume"), "releases", Num(1), "held", []any{Obj(), Obj()}), func(id string) string { return id })
+	if lines[0] != "Releases 1 of 2 held messages." || lines[1] != "Expired held messages stay unsent." {
+		t.Fatalf("resume: %q", lines)
+	}
+	member := func(mode *Object) any {
+		return Obj("identityId", "a", "effective", Obj("receiving", Obj("value", mode)))
+	}
+	lines = orchPreviewLines(Obj("mutation", Obj("kind", "plan.set"),
+		"before", Obj("members", []any{member(Obj("mode", "direct"))}),
+		"after", Obj("members", []any{member(Obj("mode", "batch", "intervalMs", Num(300000)))}),
+		"changes", []any{Obj("identityId", "a", "fields", []any{"receiving"})}), func(string) string { return "worker" })
+	if lines[0] != "Affects 1 agent" || lines[1] != "worker · receiving: direct → batch 5m" {
+		t.Fatalf("plan: %q", lines)
+	}
+	lines = orchPreviewLines(Obj("mutation", Obj("kind", "focus.set"), "changes", []any{Obj("identityId", "a", "fields", []any{"state", "receiving"})}),
+		func(id string) string { return "name-" + id })
+	if lines[0] != "name-a · state, receiving" {
+		t.Fatalf("policy: %q", lines)
+	}
+}
+
+// a on a restricted cell offers the allowance menu; on an allowed one it
+// asks for a restricted route.
+func TestMatrixAllowOffersARestrictedRoute(t *testing.T) {
+	app := orchRouteCase(t, "activity-matrix-restricted", boardLooks()[0].look)
+	app.matrixAllow()
+	if app.menu == nil || !strings.HasPrefix(app.menu.title, "Allow night-1 → remote-4") || len(app.menu.entries) < 2 {
+		t.Fatalf("the allowance menu: %+v", app.menu)
+	}
+	app = orchRouteCase(t, "activity-matrix", boardLooks()[0].look)
+	app.matrixAllow()
+	if app.menu != nil || app.notice == nil || app.notice.text != "Select a restricted route." {
+		t.Fatalf("an allowed cell: %+v", app.notice)
+	}
+}
