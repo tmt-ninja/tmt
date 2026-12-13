@@ -1212,6 +1212,7 @@ export const MAIN_FULL_JOBS = [
   'native-rust',
   'unit-tooling',
   'unit-shell',
+  'unit-release',
   'go-checks',
   'go-tests',
   'go-race-ordinary',

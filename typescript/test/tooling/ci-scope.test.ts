@@ -3610,6 +3610,7 @@ describe('required CI gate', () => {
     const job = (id: string) => workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
     const tooling = job('unit-tooling'),
       shell = job('unit-shell'),
+      release = job('unit-release'),
       gate = job('unit-tests');
     for (const [group, name] of Object.entries(UNIT_CONSUMER_NAMES))
       expect(job(`unit-${group}`)).toContain(`name: ${name}\n`);
@@ -3624,9 +3625,14 @@ describe('required CI gate', () => {
     expect(tooling).not.toContain('unit-test-consumers.mjs collect');
     expect(tooling).toContain('pnpm test:run --project=tooling --maxWorkers=3');
     expect(shell).toContain('pnpm test:run --project=shell --maxWorkers=1');
+    expect(release).toContain('needs: changes\n');
+    expect(release).toContain('runs-on: ubuntu-latest');
+    expect(release).toContain('timeout-minutes: 15');
+    expect(release).toContain('pnpm test:run --project=release --maxWorkers=2');
     for (const [group, consumer] of [
       ['tooling', tooling],
       ['shell', shell],
+      ['release', release],
     ]) {
       expect(consumer).toContain(`unit-test-consumers.mjs context ${group}`);
       expect(consumer).toContain('--reporter=./scripts/unit-test-consumers.mjs');
@@ -3634,9 +3640,10 @@ describe('required CI gate', () => {
       expect(consumer).toContain(`name: unit-${group}-\${{ github.run_id }}`);
       expect(consumer).toContain('overwrite: true');
       expect(consumer).toContain('if: always()');
+      expect(gate).toContain(`name: unit-${group}-\${{ github.run_id }}`);
     }
     expect(gate).toContain(
-      'needs: [changes, unit-tooling, unit-shell, go-checks, go-tests, go-race]'
+      'needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]'
     );
     // The Go suites gate on full native scope and are skipped otherwise; the
     // full race set also requires a merge group or main push.
@@ -3655,11 +3662,12 @@ describe('required CI gate', () => {
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
       ['SHELL_RESULT', 'needs.unit-shell.result'],
+      ['RELEASE_RESULT', 'needs.unit-release.result'],
     ])
       expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
     expect(gate).toContain('node scripts/unit-test-consumers.mjs results');
     expect(gate).toContain(
-      'unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell"'
+      'unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" "$RUNNER_TEMP/unit-release"'
     );
     expect(gate).not.toContain('continue-on-error');
   });
@@ -4079,9 +4087,11 @@ describe('required CI gate', () => {
         // Small JSON coverage reports belong to the five-minute Unit collector.
         const unitReport =
           file === 'ci.yml' &&
-          ['Download retained tooling evidence', 'Download shell contract evidence'].includes(
-            caller.name
-          );
+          [
+            'Download retained tooling evidence',
+            'Download shell contract evidence',
+            'Download release subprocess evidence',
+          ].includes(caller.name);
         expect(caller.body, `${file}: ${caller.name}`).toMatch(
           unitReport ? /\n\s+timeout-minutes: 2\n/ : /\n\s+timeout-minutes: 10\n/
         );
@@ -4162,7 +4172,7 @@ describe('required CI gate', () => {
     expect(job('native-runtime-build')).toContain(
       "if: needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true'"
     );
-    for (const consumer of ['unit-tooling', 'unit-shell'])
+    for (const consumer of ['unit-tooling', 'unit-shell', 'unit-release'])
       expect(job(consumer)).toContain(
         "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
       );

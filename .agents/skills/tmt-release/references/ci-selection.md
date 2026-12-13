@@ -84,11 +84,13 @@ CI scope, ownership, binary consumption and version inheritance are separate con
 - Workspace Rust checks retain every member, without retired product exclusions
   or producers. Reject empty Remote discovery before execution.
 
-The required `Unit tests` context collects two parallel consumers. Retained
+The required `Unit tests` context collects three parallel Vitest consumers. Retained
 tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
 child processes. Local runs keep two. The shell project
-contains the onboarding contracts and alone installs zsh. Both projects use one
-source-file inventory; the collector requires their successful results and a
+contains the onboarding contracts and alone installs zsh. The release project runs
+`publication-gates-script` and `release-cut-live` with two workers after selection.
+Their isolated fixtures need no runtime artifact. All three projects use one
+source-file inventory. The collector requires their successful results and a
 SHA/run-bound report whose file/test/status identities exactly equal the declarations
 captured before each module executes, including expanded parameterized cases and
 declared skips. The reporter uses the ordinary test run, without a second collection pass. Skips are

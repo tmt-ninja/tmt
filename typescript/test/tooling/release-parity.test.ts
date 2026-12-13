@@ -61,6 +61,15 @@ describe('release gate parity inventory', () => {
     );
   });
 
+  it('refuses moving the release subprocess command back to the retained project', () => {
+    const readChanged = changed('.github/workflows/ci.yml', (source) =>
+      source.replace('--project=release --maxWorkers=2', '--project=tooling --maxWorkers=2')
+    );
+    expect(() => checkReleaseParity(manifest(), { read: readChanged })).toThrow(
+      'policy test outside selected tooling project'
+    );
+  });
+
   it('rejects a release gate added as a new job', () => {
     const readChanged = changed(
       bundle,
@@ -288,6 +297,14 @@ describe('release gate parity inventory', () => {
       expect(value.publicationGates[gate].preMerge[0].job, gate).toBe('unit-tooling');
     }
     expect(value.incidents['1542'].mainPush).toEqual([rehearsal]);
+    for (const row of [...Object.values(value.publicationGates), value.incidents['1542']]) {
+      expect(
+        row.preMerge.map(({ job, tests }: { job: string; tests: string[] }) => [job, tests])
+      ).toEqual([
+        ['unit-tooling', ['typescript/test/tooling/publication-gates.test.ts']],
+        ['unit-release', ['typescript/test/tooling/publication-gates-script.test.ts']],
+      ]);
+    }
     expect(value.incidents['1643'].preMerge).toEqual([
       {
         workflow: 'ci.yml',
@@ -353,7 +370,7 @@ describe('release gate parity inventory', () => {
       preMerge: [
         {
           workflow: 'ci.yml',
-          job: 'unit-tooling',
+          job: 'unit-release',
           selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
           coverage: 'policy',
           tests: ['typescript/test/tooling/release-cut-live.test.ts'],

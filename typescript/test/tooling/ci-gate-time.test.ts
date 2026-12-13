@@ -229,6 +229,17 @@ describe('gate measurement edge cases', () => {
     ).toContainEqual({ event: 'pull_request', what: 'Unit tests p90', value: 110, budget: 100 });
   });
 
+  it('includes the release consumer even when it starts before the runtime build finishes', () => {
+    const result = measure([
+      job(1, 'Retained tooling tests', 20, 100),
+      job(2, 'Shell onboarding contracts', 25, 60),
+      job(3, 'Release subprocess tests', 5, 75),
+      job(4, 'Unit tests', 102, 110),
+    ]);
+    expect(result.jobs.find((entry) => entry.name === 'Unit tests')?.wall.median).toBe(105);
+    expect(result.runnerMinutes.median).toBeCloseTo((80 + 35 + 70 + 8) / 60);
+  });
+
   it('keeps legacy Unit walls and omits unselected Rules from the split span', () => {
     const legacy = measure([job(1, 'Unit tests', 20, 100)]);
     expect(legacy.jobs[0]?.wall.median).toBe(80);
