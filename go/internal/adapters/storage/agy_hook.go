@@ -516,11 +516,11 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 			if previous == nil || previous.Turn != nil || previous.State != "idle" {
 				return false, nil
 			}
-			request, err := oldestMatchingPassthroughPrompt(r.records, binding.IdentityID, *event.Prompt, now)
+			requests, err := matchingPassthroughPrompts(r.records, agyDriver, binding.IdentityID, *event.Prompt, now)
 			if err != nil {
 				return false, err
 			}
-			if request == "" {
+			if len(requests) == 0 {
 				return false, nil
 			}
 			newTurn = true

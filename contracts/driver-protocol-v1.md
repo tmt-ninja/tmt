@@ -646,7 +646,9 @@ their connection modes. TMT does not edit provider configuration.
 Antigravity does not fold queued text into the running turn. A queued request
 waits for its own matching PreInvocation. After Stop, an idle session can
 start that turn even with a later invocation number if the complete normalized
-input matches a pending delivery. Repeated tool input during the previous turn
+input matches a pending delivery. Antigravity may join several queued Chat
+requests in one new input. In that case the [request matching rules](request-response-v1.md)
+bind the complete group to the same turn. Repeated tool input during the previous turn
 cannot bind it. The previous Stop cannot answer it. With no matching start the
 delivery expires only after the 600-second binding window.
 

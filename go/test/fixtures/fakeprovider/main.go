@@ -179,7 +179,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			pastedChecklist = true
 			stage = "digest-idle-prompt"
 		}
-		if stage == "Captured request route" || stage == "Queued request route" {
+		if stage == "Captured request route" || stage == "Queued request route" || stage == "Another queued request" {
 			// One request typed alone to a driver that captures replies
 			// (#7126): the message, a blank line, then its one-line
 			// <tmt-request> guidance; the pane paste ends before its Enter.
@@ -191,9 +191,16 @@ func runAgyDigestFixture(dir, executable string) error {
 				lines = append(lines, input.Text())
 			}
 			pasted = strings.Join(lines, "\n")
-			if stage == "Queued request route" {
+			if stage != "Captured request route" {
 				// The next PreInvocation is emitted only when the current turn ends.
-				if err := os.WriteFile(filepath.Join(dir, "queued-input"), []byte(pasted), 0600); err != nil {
+				name := "queued-input"
+				if stage == "Another queued request" {
+					name = "queued-next"
+				}
+				if err := os.WriteFile(filepath.Join(dir, name+".tmp"), []byte(pasted), 0600); err != nil {
+					return err
+				}
+				if err := os.Rename(filepath.Join(dir, name+".tmp"), filepath.Join(dir, name)); err != nil {
 					return err
 				}
 				pastedChecklist = true
@@ -342,16 +349,23 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
-		case "queued-preinvocation", "queued-later", "queued-unmatched":
+		case "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later":
 			queued, err := os.ReadFile(filepath.Join(dir, "queued-input"))
 			if err != nil {
 				return err
 			}
 			pasted = string(queued)
+			if strings.HasPrefix(kind, "queued-combined") {
+				next, err := os.ReadFile(filepath.Join(dir, "queued-next"))
+				if err != nil {
+					return err
+				}
+				pasted += "\n" + string(next)
+			}
 			if kind == "queued-unmatched" {
 				pasted += " different"
 			}
-			if kind != "queued-preinvocation" {
+			if kind != "queued-preinvocation" && kind != "queued-combined" {
 				body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":2,"lastUserInput":%q}`, session, pasted)
 				break
 			}

@@ -629,7 +629,7 @@ func TestCorrelatedPromptReleasesOvertakenCapturesAndDoesNotRebind(t *testing.T)
 	bind := func(turn string, want bool) {
 		t.Helper()
 		if err := store.transact(t.Context(), false, func(r records) error {
-			bound, err := bindPassthroughPrompt(r, bindingOwnerID, session, &turn, "Ship it！\nkeep going", now)
+			bound, err := bindPassthroughPrompt(r, core.DriverCodex, bindingOwnerID, session, &turn, "Ship it！\nkeep going", now)
 			requireBindingChange(t, bound, err, want)
 			return err
 		}); err != nil {

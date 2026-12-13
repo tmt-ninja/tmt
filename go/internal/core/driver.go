@@ -26,6 +26,10 @@ func (d DriverName) Valid() bool {
 // with a runtime. Go launch admission has its own supported-driver set.
 var nativeResumeRuntimes = [...]DriverName{DriverClaude, DriverCodex, "agy", "pi"}
 
+// CombinesQueuedPrompts reports whether one new turn can start with
+// several queued prompts. This never folds them into a running turn.
+func (d DriverName) CombinesQueuedPrompts() bool { return d == DriverAgy }
+
 // CapturesReplies selects drivers whose verified turn-end hook answers a
 // delivered request without giving the model a reply command or receipt.
 func (d DriverName) CapturesReplies() bool {

@@ -2882,7 +2882,7 @@ func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
 	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, route := range []string{"stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched"} {
+	for _, route := range []string{"stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later"} {
 		t.Run(route, func(t *testing.T) {
 			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
 		})
@@ -4621,7 +4621,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	}
 	var request core.RequestID
 	switch route {
-	case "talk", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched":
+	case "talk", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later":
 		run("", "talk", "Member", message, "--detach", "--json")
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
@@ -4756,22 +4756,41 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	}
 	if strings.HasPrefix(route, "queued-") {
 		// req_2645a17c arrives while the initial prompt is already running.
-		run("", "talk", "Member", "Queued request route", "--detach", "--json")
-		queued := read("queued-input")
-		var next core.RequestID
-		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=? AND request_id<>?", worker, request).Scan(&next); err != nil {
-			t.Fatal(err)
+		pastes := make(map[core.RequestID]string)
+		queue := func(message, file string) core.RequestID {
+			t.Helper()
+			args := []string{"talk", "Member", message, "--detach", "--json"}
+			if strings.HasPrefix(route, "queued-combined") {
+				args = append(args, "--identity", "Sender")
+			}
+			run("", args...)
+			pasted := read(file)
+			var id core.RequestID
+			if err := db.QueryRowContext(ctx, `SELECT request_id FROM request_attempts
+				WHERE recipient_identity_id=? AND message_text=?`, worker, message).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			pastes[id] = pasted
+			return id
+		}
+		queued := []core.RequestID{queue("Queued request route", "queued-input")}
+		later := "queued-later"
+		if strings.HasPrefix(route, "queued-combined") {
+			queued = append(queued, queue("Another queued request", "queued-next"))
+			later = "queued-combined-later"
 		}
 		check := func(want string) {
 			t.Helper()
-			var state, text string
-			if err := db.QueryRowContext(ctx, "SELECT state,prompt_text FROM request_passthrough WHERE request_id=?", next).Scan(&state, &text); err != nil || state != want || text != queued {
-				t.Fatalf("queued capture: %q %q want %q %q: %v", state, text, want, queued, err)
+			for _, id := range queued {
+				var state string
+				if err := db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=? AND prompt_text=? AND records_reply=1 AND folded=0", id, pastes[id]).Scan(&state); err != nil || state != want {
+					t.Fatalf("queued capture %s: %q want %q: %v", id, state, want, err)
+				}
 			}
 		}
 		check("pending")
 		// The same text reported by a tool invocation before Stop cannot bind.
-		callback("queued-later")
+		callback(later)
 		check("pending")
 		if got := callback("digest-idle-final"); got != "{}" {
 			t.Fatalf("first Stop: %q", got)
@@ -4792,8 +4811,19 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		}
 		waitPrivateHookCaptures(t, ctx, root)
 		check("answered")
-		if second, err := service.Result(ctx, next); err != nil || second.Final == nil || second.Final.Body != "Second reply." {
-			t.Fatalf("queued reply: %+v %v", second, err)
+		var response int64
+		for _, id := range queued {
+			if second, err := service.Result(ctx, id); err != nil || second.Final == nil || second.Final.Body != "Second reply." {
+				t.Fatalf("queued reply: %+v %v", second, err)
+			}
+			var sequence int64
+			if err := db.QueryRowContext(ctx, `SELECT p.answer_response FROM request_passthrough p
+				JOIN capture_entries i ON i.request_id=p.request_id AND i.kind='input'
+				JOIN capture_entries f ON f.batch_id=i.batch_id AND f.kind='final' AND f.response_sequence=p.answer_response
+				WHERE p.request_id=? AND p.answer_response<>(SELECT answer_response FROM request_passthrough WHERE request_id=?)`, id, request).Scan(&sequence); err != nil || sequence <= 0 || response != 0 && response != sequence {
+				t.Fatalf("queued input %s has final %d, prior %d: %v", id, sequence, response, err)
+			}
+			response = sequence
 		}
 		return "answered"
 	}
