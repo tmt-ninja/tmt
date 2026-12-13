@@ -293,3 +293,152 @@ func notesReferenceCase(t *testing.T, scene string, look Look, width, height uin
 	}
 	return app
 }
+
+// notesTodoCase is captures.rs case: global todo observations.
+func notesTodoCase(t *testing.T, scene string, look Look) *boardApp {
+	app := populatedBoard(t, look, 1, 2)
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	workspace := &app.view.home.workspace
+	workspace.SquadLooks = map[string]Look{}
+	keys := notesListKeys(app)
+	for index, row := range app.rows() {
+		if row.Target.Kind == TargetMember {
+			app.workspaceSelect(index)
+			break
+		}
+	}
+	// A pending request must not replace the actual activity observation.
+	for _, member := range workspace.Roster.Members {
+		member.Waiting, member.Activity.Phase = true, PhaseWorking
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	app.notes = notesState{reading: true}
+	app.notes.reconcile(keys)
+	now := time.Now()
+	unavailable := "Conversation checklist unavailable."
+	if scene != "todo-pending" {
+		ordinal := 0
+		for range keys {
+			task, _ := app.notes.offerBackground(nil, now)
+			mine := ordinal
+			if task.key.member != "" {
+				ordinal++
+			}
+			completed := notesCompleted{key: task.key, epoch: task.epoch, kind: notesCounts}
+			switch {
+			case scene == "todo-unavailable":
+				completed.failure = &unavailable
+			case task.key.member == "":
+			case scene == "todo-partial" && mine == 1:
+				completed.failure = &unavailable
+			case scene == "todo-zero":
+			default:
+				completed.counts = checklistCounts{todo: mine + 1}
+			}
+			app.notes.finished(completed, now)
+		}
+	}
+	if scene == "todo-done" {
+		selected := *app.conversationChecklistKey()
+		task, _ := app.notes.offer(&selected, now)
+		app.notes.finished(notesReading(task, checklistCounts{todo: 1}, nil), now)
+		item := notesTodo(1).Item.ID
+		task, _ = app.notes.startWrite(selected, notesChange{kind: notesEdit, item: item, revision: 1, title: "changed"})
+		revision := uint64(2)
+		applied := ChecklistApplied{Current: notesPreviewOf([]ChecklistItemView{notesDone(1)}).Current, ItemID: &item, ItemRevision: &revision, Changed: true}
+		app.notes.finished(notesCompleted{key: selected, epoch: task.epoch, kind: notesWrite, applied: &applied}, now)
+	}
+	return app
+}
+
+// roomCurrent is rooms.rs room_current: a room list of count links.
+func roomCurrent(count int) ChecklistCurrent {
+	var items []ChecklistItemView
+	for n := 1; n <= count; n++ {
+		items = append(items, notesView(n, ptr("https://example.com/item"), false, false))
+	}
+	current := notesPreviewOf(items).Current
+	current.Member = nil
+	id, revision := ChecklistID("99999999-9999-4999-8999-999999999999"), uint64(max(count, 1))
+	current.ChecklistID, current.InventoryRevision = &id, &revision
+	return current
+}
+
+// roomBoard is board_with_room_count: two squads, the last squad row
+// selected, its room list counted.
+func roomBoard(t *testing.T, look Look) (*boardApp, string) {
+	app := populatedBoard(t, look, 2, 2)
+	admitEmptyNotes(app)
+	var room string
+	index := -1
+	for i, row := range app.rows() {
+		if row.Target.Kind == TargetSquad {
+			index, room = i, row.Target.Room
+		}
+	}
+	current := roomCurrent(10)
+	current.Room.ID = ChecklistID(room)
+	app.notes.observeRoom(current, time.Now())
+	app.workspaceSelect(index)
+	return app, room
+}
+
+// notesRoomCase is rooms.rs capture_case.
+func notesRoomCase(t *testing.T, scene string, look Look) *boardApp {
+	app, room := roomBoard(t, look)
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	app.view.home.workspace.SquadLooks = map[string]Look{}
+	now := time.Now()
+	current := roomCurrent(10)
+	current.Room.ID = ChecklistID(room)
+	switch scene {
+	case "room-todo-empty":
+		current.Items = nil
+		app.notes.observeRoom(current, now)
+	case "room-todo-done":
+		current.Items[0].Item.Complete = true
+		current.Items[0].Item.Revision++
+		revision := uint64(11)
+		current.InventoryRevision = &revision
+		app.notes.observeRoom(current, now)
+	case "room-todo-pending", "room-todo-partial", "room-todo-unavailable":
+		keys := notesListKeys(app)
+		app.notes = notesState{reading: true}
+		app.notes.reconcile(keys)
+		if scene != "room-todo-pending" {
+			failure := "Room checklist unavailable."
+			for range keys {
+				task, _ := app.notes.offerBackground(nil, now)
+				completed := notesCompleted{key: task.key, epoch: task.epoch, kind: notesCounts}
+				switch {
+				case scene == "room-todo-unavailable" || scene == "room-todo-partial" && task.key.member == "" && task.key.room != room:
+					completed.failure = &failure
+				case task.key == checklistKey{room: room}:
+					completed.counts = checklistCountsOf(current.Items)
+				}
+				app.notes.finished(completed, now)
+			}
+		}
+	case "room-todo-unread":
+		actor := *app.view.meID
+		var member string
+		for _, squad := range app.view.home.workspace.Roster.Squads {
+			if squad.RoomID == room {
+				member = squad.Members[0]
+			}
+		}
+		testLeadResults(t, app, actor, Obj("items", []any{Obj("requestId", "room-count-unread", "kind", "request", "sender", Obj("identityId", actor),
+			"recipientId", member, "final", Obj("status", "retained", "submittedAtMs", Num(100)), "responsePreview", "Exact answer",
+			"recipientAcknowledged", true)}, "nextBefore", nil))
+	}
+	app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+	return app
+}

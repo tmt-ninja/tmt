@@ -397,6 +397,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				width := state.Width()
 				primaryWidth = &width
+				if todo := a.todoSpan(row, width, stateWidth); todo != nil {
+					state.Spans = append(state.Spans, *todo)
+				}
 			}
 			if row.Target.Kind == TargetMember {
 				// An open provider form stands in for the member's state.
