@@ -90,8 +90,19 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 	}
 	checklistTarget := target != nil && target.Kind == TargetMember && target.HasRoom
 	if a.rightTab == RightChecklist && checklistTarget {
-		// The active Checklist chip joins with S6; the rule keeps its title.
-		return rule
+		// The active Checklist chip survives narrow widths: the inactive
+		// tabs go first, then its label shortens.
+		capWidth := 0
+		if cap := a.checklistCap(); cap != nil {
+			capWidth = cap.Width()
+		}
+		title := minTitle
+		if int(rule.Width) >= keep {
+			title = max(keep, minTitle)
+		}
+		if int(rule.Width) < lead+width+capWidth+clistyle.DisplayWidth(" Checklist ")+title {
+			controls = nil
+		}
 	} else if int(rule.Width) < width+lead+minTitle {
 		return rule
 	}
@@ -105,9 +116,11 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 			used += capWidth
 		}
 		chipWidth := uint16(clistyle.DisplayWidth(control.label) + 3)
-		a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
+		for _, hit := range a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
 			id: control.id, actionable: true, text: " " + control.label + " ", gap: " ",
-			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted))
+			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted)) {
+			a.addRightTabHit(hit.area, control.tab)
+		}
 		used += chipWidth
 	}
 	if target != nil {
@@ -357,9 +370,44 @@ func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rec
 		line := tui.LineFromSpans(spans...)
 		if line.Width() <= room {
 			width := uint16(line.Width())
-			tui.PaintLeft(buffer, tui.NewRect(rest.X, rest.Y, width, 1), line)
+			area := tui.NewRect(rest.X, rest.Y, width, 1)
+			tui.PaintLeft(buffer, area, line)
+			// The chip opens the list where it is drawn, for the selected
+			// member.
+			a.addRightTabHit(area, RightChecklist)
 			return width
 		}
 	}
 	return 0
+}
+
+type rightTabHit struct {
+	area tui.Rect
+	tab  rightTab
+}
+
+// addRightTabHit: Talk and Measure answer while the strip takes presses;
+// Checklist opens the selected member's list while it is visible.
+func (a *boardApp) addRightTabHit(area tui.Rect, tab rightTab) {
+	if tab == RightChecklist && a.selectionVisible() || tab != RightChecklist && a.stripEnabled() {
+		a.rightTabHits = append(a.rightTabHits, rightTabHit{area, tab})
+	}
+}
+
+func (a *boardApp) rightTabMouse(event tui.MouseEvent) bool {
+	if !left(event, tui.MouseDown) || a.modalOpen() {
+		return false
+	}
+	at := tui.Position{X: event.Column, Y: event.Row}
+	for _, hit := range a.rightTabHits {
+		if hit.area.Contains(at) {
+			if hit.tab == RightChecklist {
+				a.workspaceAction("MemberNotes")
+			} else {
+				a.selectRightTab(hit.tab)
+			}
+			return true
+		}
+	}
+	return false
 }

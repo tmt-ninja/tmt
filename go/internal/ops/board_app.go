@@ -147,7 +147,9 @@ type boardApp struct {
 	// it closing.
 	roomChecklist *roomChecklist
 	// roomCountHits are the squad rows' todo counts the last paint drew.
-	roomCountHits           []roomCountHit
+	roomCountHits []roomCountHit
+	// rightTabHits are the Talk, Measure and Checklist controls painted.
+	rightTabHits            []rightTabHit
 	roomChecklistGeneration uint64
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab

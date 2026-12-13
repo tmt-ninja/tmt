@@ -111,3 +111,32 @@ func TestRoomChecklistCompleteConfirmsTheExactItem(t *testing.T) {
 		t.Fatalf("a visible, reviewed confirm writes: %v", c.notice)
 	}
 }
+
+// The right pane's Talk, Measure and Checklist chips take presses.
+func TestRightPaneChipsTakePresses(t *testing.T) {
+	app, _ := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1)})
+	app.tab, app.rightTab = TabAgents, RightTalk
+	press := func(tab rightTab) {
+		t.Helper()
+		screenOf(app, 160, 36)
+		for _, hit := range app.rightTabHits {
+			if hit.tab == tab {
+				app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
+				return
+			}
+		}
+		t.Fatalf("no painted chip for %v: %+v", tab, app.rightTabHits)
+	}
+	press(RightMeasure)
+	if app.rightTab != RightMeasure {
+		t.Fatalf("Measure is shown: %v", app.rightTab)
+	}
+	press(RightChecklist)
+	if app.rightTab != RightChecklist {
+		t.Fatalf("the Checklist chip opens the member's list: %v", app.rightTab)
+	}
+	press(RightTalk)
+	if app.rightTab != RightTalk {
+		t.Fatalf("Talk is shown again: %v", app.rightTab)
+	}
+}

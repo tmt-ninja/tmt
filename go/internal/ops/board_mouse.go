@@ -83,7 +83,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.providerAnswerMouse(event) {
 		return
 	}
-	if a.roomChecklistMouse(event) {
+	if a.roomChecklistMouse(event) || a.rightTabMouse(event) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
