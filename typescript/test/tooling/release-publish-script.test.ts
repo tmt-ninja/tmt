@@ -874,7 +874,7 @@ describe('release-publish.mjs index entry', () => {
       release: {
         workflow: 'native-release-bundle.yml',
         job: 'publish',
-        step: "name:Publish the draft under the product's policy",
+        step: 'id:publish',
       },
       preMerge: [
         {
