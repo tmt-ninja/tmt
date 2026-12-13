@@ -58,3 +58,86 @@
     display: none;
   }
 }
+
+/* Related inherits the page's block inset and comment lane (#7543). */
+.related-pages {
+  margin-block: var(--tmt-ui-space-m) 14px;
+  margin-inline: var(--colab-block-inset, 16px) var(--colab-lane);
+}
+.canvas[data-layout='column'] > .related-pages {
+  --related-edge: max(
+    16px,
+    (100% - var(--colab-lane) - var(--colab-html-frame-start, 0px) - 1280px) / 2
+  );
+  margin-inline: calc(var(--colab-html-frame-start, 0px) + var(--related-edge))
+    calc(var(--related-edge) + var(--colab-lane));
+}
+/* A topic surface reaches 12px above its block. Leave the same 8px as adjacent topics. */
+.structured-page-stage:has(
+    .tmt-block-doc-body > .structured-topic-surfaces:first-child + [data-topic]
+  )
+  > .related-pages {
+  margin-block-end: calc(32px - 12px);
+}
+.related-pages h2 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-s);
+  margin: 0 0 9px;
+  font-size: var(--tmt-ui-ref-size-5);
+  font-weight: 650;
+}
+.related-pages h2 span,
+.related-kind {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-1);
+  font-weight: 500;
+}
+.related-pages h2 span {
+  font-size: var(--tmt-ui-ref-size-3);
+}
+.related-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.related-chip,
+.related-more {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: calc(var(--tmt-ui-radius-field) + var(--tmt-ui-rule-width));
+  background: var(--tmt-ui-surface-sheet);
+  color: inherit;
+  padding: 7px 10px;
+  font-size: var(--tmt-ui-ref-size-3);
+  font-weight: 550;
+  cursor: pointer;
+  text-decoration: none;
+}
+.related-chip {
+  min-width: 0;
+  flex: 1;
+}
+.related-chip > span {
+  display: block;
+}
+.related-chip .related-kind {
+  margin-top: 2px;
+}
+.related-chip:hover,
+.related-more:hover {
+  background: var(--tmt-ui-surface-command);
+}
+.related-menu {
+  width: min(360px, 100vw - 32px);
+  max-height: min(65dvh, var(--radix-dropdown-menu-content-available-height, 65dvh));
+  overflow-y: auto;
+}
+.related-menu .page-hierarchy-item {
+  min-height: 40px;
+}
+.related-menu .page-hierarchy-icon {
+  display: block;
+}
+.related-kind {
+  flex: none;
+}

@@ -1,4 +1,4 @@
-import { pageAction } from '../../test/page-actions.js';
+import { chatAction, pageAction } from '../../test/page-actions.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -373,17 +373,15 @@ export interface ComposedChat {
   delivered(): string;
 }
 export async function openChat(page: Page) {
-  if (
-    await page
-      .locator(
-        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
-      )
-      .isVisible()
-  )
-    return;
-  const toggle = await pageAction(page, 'Chat');
-  await expect(toggle).toBeAttached();
-  await toggle.click();
+  // A reload restores this window's Chat choice. Wait for the rail before deciding
+  // whether to click, so a late mount cannot turn an open into a close (#7572).
+  const rail = chatAction(page);
+  await expect(rail).toBeAttached();
+  if ((await rail.getAttribute('aria-expanded')) !== 'true') {
+    const toggle = await pageAction(page, 'Chat');
+    await expect(toggle).toBeAttached();
+    await toggle.click();
+  }
   await expect(page.getByTestId('chat-panel')).toBeVisible();
 }
 /**

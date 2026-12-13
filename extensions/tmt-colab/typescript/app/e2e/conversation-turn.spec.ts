@@ -1,4 +1,4 @@
-import { pageAction, showResolvedOn } from '../test/page-actions.js';
+import { dismissOpen, pageAction, showResolvedOn } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureDirectory, capturePath } from './captures.js';
@@ -46,12 +46,14 @@ const arrived = (node: Locator) =>
     ),
   );
 async function mount(page: Page, surface: 'thread' | 'chat', state = 'waiting') {
-  await page.goto('/');
+  await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount');
   await run(page, 'conversation', { surface, state });
   const host = page.locator('#ask-page-fixture');
   await expect(host.locator('.status')).toContainText('Live');
   if (surface === 'thread') {
+    // The previous surface may have left Chat open over the phone's marker (#7572).
+    await dismissOpen(host);
     await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
     await expect(page.getByTestId('comment-thread')).toHaveAttribute('data-layout', 'discussion');
   } else {
@@ -266,7 +268,7 @@ for (const width of [1440, 390])
   });
 
 async function annotate(page: Page) {
-  await page.goto('/');
+  await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount');
   await page
     .frameLocator('#ask-page-fixture iframe')

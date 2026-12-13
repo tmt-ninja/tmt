@@ -30,9 +30,14 @@ const resourceButton = (page: Page) =>
     .getByRole('button', { name: /^Resources(?: \(\d+\))?$/ });
 
 async function openResources(page: Page) {
+  await expect(page.getByRole('tab', { name: text.resources.tab, exact: true })).toHaveCount(0);
+  await resourceButton(page).click();
+  return expectResourcesOpen(page);
+}
+
+async function expectResourcesOpen(page: Page) {
   const button = resourceButton(page);
   await expect(page.getByRole('tab', { name: text.resources.tab, exact: true })).toHaveCount(0);
-  await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   const panel = page.getByRole('complementary', { name: text.resources.tab, exact: true });
   await expect(panel).toHaveAttribute('id', (await button.getAttribute('aria-controls'))!);
@@ -289,7 +294,8 @@ test('Resources indexes admitted messages and retains owner removals across devi
       run(world, world.binaries.colab, ['share', 'mode', created.pageId, mode, '--yes', '--json']);
     expect(epoch()).toBe(beforeRotation + 1n);
     await phone.reload();
-    const reopened = await openResources(phone);
+    // The explicit Resources choice follows this window across reload (#7572).
+    const reopened = await expectResourcesOpen(phone);
     await expect(reopened.getByText(text.resources.empty, { exact: true })).toBeVisible();
     await expectResourceCount(reopened, 0);
     expect(list().resources).toEqual([]);

@@ -1,5 +1,5 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useHomeSpace } from './home-space.js';
 import { ReadingDetailsQueue, type ReadingDetails } from './reading-details.js';
 import type { Shell } from './shell.js';
@@ -185,22 +185,29 @@ function ShellBody({
       });
     });
 
-  // Coming back from a page selects that page again and puts focus on its row; the browser restores
-  // the scroll.
+  // The router can restore before the chapter rows exist. Restore the shell's position
+  // once they mount, alongside the selected row and its keyboard focus.
   const items = useMemo(() => shellItems(model), [model]);
   const all = useMemo(() => [...items.chapters, ...items.earlier], [items]);
-  const returned = useRef((window.history.state as { shellFocus?: string } | null)?.shellFocus);
-  const [chosen, setChosen] = useState<string | undefined>(returned.current);
+  const returned = useRef(
+    window.history.state as { shellFocus?: string; shellScroll?: number } | null,
+  );
+  const [chosen, setChosen] = useState<string | undefined>(returned.current?.shellFocus);
   const selected = all.find((item) => item.pageId === chosen) ?? all[0];
-  useEffect(() => {
-    const id = returned.current;
+  useLayoutEffect(() => {
+    const id = returned.current?.shellFocus;
     if (!id) return;
     const row = root.current?.querySelector<HTMLElement>(`[data-page-id="${id}"] button.shell-row`);
     row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: 'nearest' });
+    const position = returned.current?.shellScroll;
+    if (position !== undefined) window.scrollTo(0, position);
+    else row?.scrollIntoView({ block: 'nearest' });
   }, []);
   const remember = (pageId: string) => () => {
-    window.history.replaceState({ ...window.history.state, shellFocus: pageId }, '');
+    window.history.replaceState(
+      { ...window.history.state, shellFocus: pageId, shellScroll: window.scrollY },
+      '',
+    );
   };
   const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Where the list and the summary stack, a chosen row brings its summary into view.

@@ -1336,7 +1336,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await f.settled();
   expect(f.entries.map((row) => row.seq)).toEqual(['1', '2', '3', '4', '5', '6']);
   await page.reload();
-  await (await pageAction(page, 'Chat')).click();
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
   await expect(page.getByTestId('ask-reply')).toHaveText(reply);
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-operation-id', operationId!);
   await expect(heading).toHaveText('Live fixture');
