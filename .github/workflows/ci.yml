@@ -643,6 +643,25 @@ jobs:
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
           cargo build --locked --release -p tmt-driver-herdr --bins
+      - name: Reopen private Colab stores across Go and Rust
+        if: needs.changes.outputs.native_scope == 'full'
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
+          report="$RUNNER_TEMP/colab-store-reopens.json"
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore | tee "$report"
+          for row in Rust-to-Go Go-to-Rust; do
+            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
+              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
+          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
