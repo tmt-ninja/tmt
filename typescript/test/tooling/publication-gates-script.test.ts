@@ -201,10 +201,16 @@ function scenario(options: Scenario = {}) {
       path.join(repositoryRoot, 'rust/rust-toolchain.toml'),
       path.join(repo, 'rust/rust-toolchain.toml')
     );
-    // The CLI is the Go tmt (#6938): its release closure needs a Go main module at the cut.
-    mkdirSync(path.join(repo, 'go/cmd/tmt'), { recursive: true });
+    // The CLI archive is Go (#6938): its release closure needs the main packages of the
+    // components map's commands at the cut.
+    for (const command of ['tmt', 'tmt-driver-herdr']) {
+      mkdirSync(path.join(repo, 'go/cmd', command), { recursive: true });
+      writeFileSync(
+        path.join(repo, 'go/cmd', command, 'main.go'),
+        'package main\n\nfunc main() {}\n'
+      );
+    }
     writeFileSync(path.join(repo, 'go/go.mod'), 'module github.com/tmt-ninja/tmt/go\n\ngo 1.22\n');
-    writeFileSync(path.join(repo, 'go/cmd/tmt/main.go'), 'package main\n\nfunc main() {}\n');
     writeFileSync(path.join(repo, MIGRATIONS), list(2));
     writeFileSync(path.join(repo, 'rust/lib.rs'), 'fn a() {}\n');
     if (options.digestPricing && options.digestPricing !== 'missing') {

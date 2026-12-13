@@ -214,10 +214,10 @@ function parseGenerated(name, value) {
 
 const GO_PLATFORMS = new Set(['linux/amd64', 'linux/arm64', 'darwin/arm64']);
 /** The CLI's Go tmt release-closure inputs; absent for Cargo-built components. */
-function parseGo(name, go) {
+function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
-  const known = ['platforms', 'files', 'cargoCompanions', 'closureOnly'];
+  const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
   if (
     name !== 'cli' ||
     !go ||
@@ -225,14 +225,28 @@ function parseGo(name, go) {
     Object.keys(go).some((key) => !known.includes(key))
   )
     throw new Error(
-      `${label} is only the CLI's platforms, files, cargoCompanions and closureOnly.`
+      `${label} is only the CLI's platforms, files, commands, cargoCompanions and closureOnly.`
     );
   const platforms = nonEmptyStrings(go.platforms, `${label}.platforms`);
   if (platforms.some((platform) => !GO_PLATFORMS.has(platform)))
     throw new Error(`${label}.platforms names an unknown platform.`);
+  // Before the Go Herdr companion (#7485) the archive held one Go executable and a Cargo-built
+  // companion; only an immutable historical snapshot still names one.
+  const commands =
+    go.commands === undefined ? ['./cmd/tmt'] : nonEmptyStrings(go.commands, `${label}.commands`);
+  if (
+    !commands.includes('./cmd/tmt') ||
+    commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
+  )
+    throw new Error(`${label}.commands are ./cmd/<name> packages including ./cmd/tmt.`);
+  if (go.cargoCompanions !== undefined && !historical)
+    throw new Error(
+      `${label}.cargoCompanions belongs only to historical snapshots; ship Go commands.`
+    );
   return {
     platforms,
     files: nonEmptyStrings(go.files, `${label}.files`),
+    commands,
     cargoCompanions:
       go.cargoCompanions === undefined
         ? []
@@ -251,7 +265,7 @@ export function parseComponentMap(text, { historical = false } = {}) {
   const components = Object.entries(map.components ?? {}).map(([name, component]) => ({
     name,
     package: component.package,
-    go: parseGo(name, component.go),
+    go: parseGo(name, component.go, historical),
     skills: component.skills,
     release: component.release,
     releaseStatus: component.releaseStatus,
@@ -431,8 +445,9 @@ const inCargoClosure = (workspace, name, path) =>
 /**
  * Released roots plus the build closure; CI selection remains independent. A Cargo-built
  * component adds its package's normal/build workspace closure. A Go-built one (`go`) owns a
- * path under a `closureOnly` root only through its Go closure, its build inputs or a shipped
- * Cargo companion's closure (#6938). Without a workspace only the owned roots count.
+ * path under a `closureOnly` root only through the Go closure of its shipped commands, its build
+ * inputs or, in a historical snapshot, a shipped Cargo companion's closure (#6938). Without a
+ * workspace only the owned roots count.
  */
 export function releasedComponentsForPath(path, map = componentMap(), workspace) {
   return map.components.filter((component) => {
@@ -944,10 +959,11 @@ function goReadEnvironment(platform) {
 }
 
 /**
- * The repository directories and embedded paths `go build -tags nativecompat ./cmd/tmt` reads,
- * for the host or, given release platforms, their union read offline (release attribution).
+ * The repository directories and embedded paths `go build -tags nativecompat` of `commands`
+ * (the CLI archive's Go executables) reads, for the host or, given release platforms, their union
+ * read offline (release attribution).
  */
-export function readGoTmtSources(cwd, run = runPackedCommand, platforms) {
+export function readGoTmtSources(cwd, run = runPackedCommand, platforms, commands = ['./cmd/tmt']) {
   // go reports real directories; an exported cut under a symlinked temp root (macOS /var) is one.
   const go = platforms ? realpathSync(resolve(cwd, 'go')) : resolve(cwd, 'go');
   const output = (platforms ?? [undefined])
@@ -960,7 +976,7 @@ export function readGoTmtSources(cwd, run = runPackedCommand, platforms) {
           '-tags',
           'nativecompat',
           '-json=Dir,Standard,Module,EmbedFiles',
-          './cmd/tmt',
+          ...commands,
         ],
         {
           cwd: go,
@@ -984,7 +1000,9 @@ export function readGoTmtSources(cwd, run = runPackedCommand, platforms) {
     for (const file of entry.EmbedFiles ?? [])
       embedded.push(posix.join(dir, file.includes('/') ? posix.dirname(file) : file));
   }
-  if (!packages.has('go/cmd/tmt')) throw new Error('go list did not report ./cmd/tmt.');
+  for (const command of commands)
+    if (!packages.has(posix.join('go', command)))
+      throw new Error(`go list did not report ${command}.`);
   return { packages: [...packages], embedded: [...new Set(embedded)] };
 }
 

@@ -405,6 +405,32 @@ describe('independent release-tag concurrency guard', () => {
 });
 
 describe('release version gate workflow boundaries', () => {
+  it('keeps Cargo out of the current Go CLI build while supporting older CLI cuts', () => {
+    const build = job(prepare, 'build');
+    const oldCut = "hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''";
+    for (const name of [
+      'Install native build dependencies',
+      'Install pinned Rust',
+      'Cache Rust dependencies',
+      'Cache packaging tools',
+      'Build pinned packaging tools',
+    ]) {
+      const step = build.split(/\n      - /).find((part) => part.startsWith(`name: ${name}\n`));
+      expect(step, name).toContain(oldCut);
+      expect(step, name).toContain("inputs.product != 'cli'");
+    }
+    expect(build).toContain(
+      'if [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; then'
+    );
+    const injection = read('.github/actions/inject-release-version/action.yml');
+    expect(injection).toMatch(
+      /if \[ "\$PRODUCT" != cli \]; then[\s\S]*?cargo \+1\.97\.0 build[\s\S]*?fi\n\s+snapshot=/
+    );
+    expect(job(read('.github/workflows/go.yml'), 'release-build')).not.toMatch(
+      /rustup|cargo|musl-tools/
+    );
+  });
+
   it('prepares the full locked Cargo inventory before Code quality offline metadata tests', () => {
     const quality = job(read('.github/workflows/ci.yml'), 'code-quality');
     const preparation = quality

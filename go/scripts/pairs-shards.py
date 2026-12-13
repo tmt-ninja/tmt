@@ -14,7 +14,7 @@ race = importlib.import_module("race-shards")
 pair_skips = importlib.import_module("pair-skips")
 GO = [*race.GO_TEST, "-tags", "nativecompat"]
 MATRIX = ("cli-0", "cli-1", "remainder")
-EXECUTABLES = {"tmt"}
+EXECUTABLES = {"tmt", "tmt-driver-herdr"}
 
 
 def digest(path):
@@ -83,6 +83,7 @@ def setup(path, inputs, cli):
     shutil.copy2(inputs / "tmt", cli)
     with Path(os.environ["GITHUB_ENV"]).open("a") as env:
         print(f"TMT_GO_PARITY_NATIVE={cli}", file=env)
+        print(f"TMT_GO_HERDR_ORACLE={inputs / 'tmt-driver-herdr'}", file=env)
 
 
 def run_pairs(args, module, selected):
