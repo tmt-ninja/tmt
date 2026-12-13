@@ -134,7 +134,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		return false, err
 	}
 	if turnStart && digest != launch.digest {
-		matches, err := codexPromptSelectionMatches(r.records, binding.ID, event.Runtime, event.Session, nil)
+		matches, err := r.currentCodexPrompt(event, launch.starts)
 		if err != nil || !matches {
 			return false, err
 		}
