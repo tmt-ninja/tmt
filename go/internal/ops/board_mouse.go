@@ -240,6 +240,10 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			return true
 		}
 	}
+	if a.planFormShown() && a.confirm == nil {
+		a.activityPlanEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if a.orch.why != nil {
 		// An outside press closes the dialog and is taken.
 		at := tui.Position{X: event.Column, Y: event.Row}

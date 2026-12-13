@@ -100,6 +100,12 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		}
 	case name == "PlanOnly" && rules && state.onEnded:
 		state.endedOpen = !state.endedOpen
+	case (name == "PlanOnly" || name == "OrchestrationEdit") && focus == sectionMatrix:
+		a.matrixEdit()
+	case (name == "PlanOnly" || name == "OrchestrationEdit") && rules:
+		a.activityPlanOpen(false)
+	case name == "JobNew" && rules:
+		a.activityPlanOpen(true)
 	case (name == "Fold" || name == "Expand") && focus != sectionChart:
 		state.step(name == "Expand")
 	case moves && jobs:

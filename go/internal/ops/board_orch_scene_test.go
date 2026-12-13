@@ -690,3 +690,44 @@ func TestActivityWhyKeyFollowsTheFocus(t *testing.T) {
 		t.Fatal("w on a cell opens Why")
 	}
 }
+
+// plan_form.rs: the editor builds a whole candidate from its fields.
+func TestPlanFormBuildsCompleteCandidates(t *testing.T) {
+	for _, text := range []string{"always", "daily 22:00 08:00", "daily all-day", "weekly 2026-01-05 2 1,3 09:00 17:00", "once 2026-01-05T00:00:00Z 2026-01-06T00:00:00Z"} {
+		schedule, problem := planSchedule(text)
+		if problem != "" || planScheduleText(schedule) != text {
+			t.Fatalf("%q round trip: %q %q", text, planScheduleText(schedule), problem)
+		}
+	}
+	form := newOrchPlanForm(nil)
+	if form.existingID() != nil || form.newID == "" {
+		t.Fatal("a new rule has a fresh id")
+	}
+	if _, problem := form.mutation(false, nil); problem != "Enter a rule name." {
+		t.Fatalf("unnamed: %q", problem)
+	}
+	form.values[0] = tui.NewEditor("Night")
+	form.values[1] = tui.NewEditor("glob:night-*")
+	form.values[5] = tui.NewEditor("batch")
+	form.values[6] = tui.NewEditor("5")
+	mutation, problem := form.mutation(false, nil)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	if kind, _ := Str(Path(mutation, "kind")); kind != "plan.add" {
+		t.Fatalf("kind %q", kind)
+	}
+	if got := Encode(Path(mutation, "candidate", "fields")); got != `{"receiving":{"mode":"batch","intervalMs":300000}}` {
+		t.Fatalf("fields %s", got)
+	}
+	form.values[1] = tui.NewEditor("night")
+	if _, problem := form.mutation(false, nil); problem != "Targets use all, @member, @UUID or glob:PATTERN." {
+		t.Fatalf("bad target: %q", problem)
+	}
+	// Choices cycle with ←→.
+	form.state.Focus = tui.Focus{Kind: tui.FocusField, Index: 4}
+	form.input(tui.Event{Kind: tui.EventKey, Key: tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyRight}, Kind: tui.KeyPress}})
+	if form.values[4].String() != "awake" {
+		t.Fatalf("state choice %q", form.values[4].String())
+	}
+}

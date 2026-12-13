@@ -50,6 +50,9 @@ func (a *boardApp) orchPreview(title string, mutation *Object) {
 }
 
 func (a *boardApp) orchPreviewed(title string, preview any, err *SquadError) {
+	if a.orch.form != nil {
+		a.orch.form.waiting = false
+	}
 	if err != nil {
 		a.orchFailed(err)
 		return
@@ -118,6 +121,9 @@ func (a *boardApp) orchApply(preview any) {
 				notice = "Rule deleted"
 			case "talks.resume":
 				notice = "Held talk released"
+			}
+			if strings.HasPrefix(notice, "Rule") && a.planFormShown() {
+				a.orch.form = nil
 			}
 			a.say(notice)
 			a.orch.requested = nil
