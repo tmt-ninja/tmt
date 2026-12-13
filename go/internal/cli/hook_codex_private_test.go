@@ -424,10 +424,11 @@ func assertPrivateCodexDigest(t *testing.T, ctx context.Context, store *storage.
 	}
 	// A continuation has no new prompt to bind a reply. Exercise it with a notice.
 	seedPrivateDigestItemKind(t, ctx, store, db, worker, core.RequestKindAnnouncement)
+	seedAnsweredDigestItem(t, ctx, store, db, worker)
 	raw := run("digest-offer")
 	var output struct{ Decision, Reason string }
 	if err := json.Unmarshal([]byte(raw), &output); err != nil || output.Decision != "block" ||
-		!strings.Contains(output.Reason, "Private pending Digest item") {
+		!strings.Contains(output.Reason, "Private pending Digest item") || strings.Contains(output.Reason, "Already answered") {
 		t.Fatalf("Codex Digest output = %q, %v", raw, err)
 	}
 	var checklistID, state string
