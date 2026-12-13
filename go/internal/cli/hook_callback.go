@@ -324,7 +324,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	}
 	ending := decoded && !lifecycle.Starting
 	if !ok && prompt && !inv.has("activity-only") {
-		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
+		return app.runIndependentClaudePrompt(ctx, root, body, promptSession, nil)
 	}
 	if !ok && decoded && !inv.has("activity-only") {
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCompacted && claude.IsStartupHook(body) {
@@ -410,8 +410,12 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		store = current
 	}
 	app.drainProviderSnapshot(ctx, root, store)
-	capture, ok := readHookCapture(ctx, store, &launch, claim, probe)
-	if !ok {
+	capture, selection, _, err := selectHookCapture(ctx, store, &launch, claim, probe, false, nil)
+	if err == nil && prompt && selection == hookCaptureConflictingCoordinates {
+		app.store = store
+		return app.runIndependentClaudePrompt(ctx, root, body, promptSession, &launch)
+	}
+	if err != nil || selection != 0 || capture.Binding.ID == "" {
 		return hookReport{}
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
