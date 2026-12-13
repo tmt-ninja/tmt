@@ -8,6 +8,25 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestBoardCronScopedFormWithoutList(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	jobs := cronViews(t, 1, "product", sceneRoom)
+	a.cron.replace(&boardCron{jobs: jobs, actor: ManagementActor{sceneMember, "worker"}}, "")
+	a.cronScopedAction('n', nil, sceneRoom, sceneMember)
+	if d := a.cron.draft; d == nil || !a.modalOpen() || !d.req.change.Add || d.req.change.RoomID != sceneRoom || d.scopeOwner != sceneMember {
+		t.Fatal("lost timer scope")
+	}
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	a.cronScopedAction('E', &jobs[0], sceneRoom, sceneMember)
+	if d := a.cron.draft; d == nil || !a.modalOpen() || d.req.change.Key != jobKeyOf(&jobs[0].Job) || d.req.change.ExpectedRevision != jobs[0].Job.Revision {
+		t.Fatal("lost job or revision")
+	}
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	if a.modalOpen() || len(a.jobs) != 0 {
+		t.Fatal("cancelling a form submitted work")
+	}
+}
+
 func TestBoardCronScopeAndKeys(t *testing.T) {
 	for _, width := range []uint16{160, 100, 80, 60} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
@@ -111,7 +130,7 @@ func TestBoardCronReadAndRevalidate(t *testing.T) {
 		t.Fatal(c, a.cron.failure)
 	}
 	a.openCronList(true)
-	a.cronAction('p', &c.jobs[0])
+	a.cronScopedAction('p', &c.jobs[0], "", "")
 	if !a.cron.writing || len(a.jobs) != 1 || f.currentJobs()[0].Pause != nil {
 		t.Fatal("input performed a write")
 	}

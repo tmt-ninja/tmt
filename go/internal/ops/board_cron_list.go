@@ -100,7 +100,7 @@ func (a *boardApp) cronListEvent(ev tui.Event) {
 				return
 			case 'n', 'E', 'o', 'd', 'p', 'x':
 				if selected != nil || key.Char == 'n' {
-					a.cronAction(key.Char, selected)
+					a.cronScopedAction(key.Char, selected, l.room, l.owner)
 				}
 				return
 			case 'j', 'k':
