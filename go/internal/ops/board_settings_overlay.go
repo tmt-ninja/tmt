@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,8 +104,13 @@ func settingName(key string) (string, string) {
 	return "programs", key
 }
 
-// groupEntries orders the rows as their groups first appear.
+// groupEntries prepares the picker on open and after edits, preserving group order.
 func groupEntries(settings *BoardSettings) {
+	// Config reports both live values in every scope. Keep the native squad
+	// list intact: the Go-only window control belongs in the global picker.
+	settings.Entries = slices.DeleteFunc(settings.Entries, func(row BoardSetting) bool {
+		return row.Key == "board.live_window" && !row.Editable
+	})
 	var groups []string
 	position := map[string]int{}
 	for _, entry := range settings.Entries {

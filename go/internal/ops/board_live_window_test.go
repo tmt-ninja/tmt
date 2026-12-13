@@ -169,5 +169,13 @@ func TestActivityLiveSettingsScope(t *testing.T) {
 		if len(want) != 0 {
 			t.Fatalf("missing live settings: %v", want)
 		}
+		picker, err := openSettingsOverlay(c, scope, nil, nil, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		windowShown := picker.entry("board.live_window") != nil
+		if picker.entry("board.live_board") == nil || windowShown != (scope == nil) {
+			t.Fatalf("unexpected live controls for squad scope=%t", scope != nil)
+		}
 	}
 }
