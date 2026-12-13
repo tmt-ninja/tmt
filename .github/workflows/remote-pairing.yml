@@ -67,7 +67,16 @@ jobs:
           TMT_GO_PARITY_REMOTE_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-remote
           TMT_GO_PARITY_REMOTE_GO: ${{ runner.temp }}/tmt-remote
         run: |
-          env -u TMUX -u TMUX_PANE go test -tags 'nativecompat remoteparity' -count=1 -v -run '^TestRemoteServeInterop$' ./internal/remotecmd
+          set -euo pipefail
+          test -x "$TMT_GO_PARITY_REMOTE_NATIVE"
+          test -x "$TMT_GO_PARITY_REMOTE_GO"
+          report="$RUNNER_TEMP/remote-serve-interop.json"
+          env -u TMUX -u TMUX_PANE go test -tags 'nativecompat remoteparity' -count=1 -json \
+            -run '^TestRemoteServeInterop$' ./internal/remotecmd | tee "$report"
+          for row in TestRemoteServeInterop TestRemoteServeInterop/go TestRemoteServeInterop/native; do
+            jq -es --arg row "$row" \
+              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
       - name: Exercise the Go door with the SPA host spec
         working-directory: typescript
         env:
