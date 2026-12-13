@@ -75,6 +75,10 @@ const (
 	controlPlan
 	controlEndedRow
 	controlJob
+	controlOwnerChoose
+	controlOwnerCard
+	controlOwnerApply
+	controlOwnerDismiss
 )
 
 // orchControl is what a press on a painted orchestration area does.
@@ -127,6 +131,8 @@ type orchState struct {
 	deck               orchDeckPage
 	onEnded, endedOpen bool
 	ownerCard          int
+	// ownerPending is the card whose change is in preview or apply.
+	ownerPending *ownerPending
 	// form is the rule editor; a hidden one keeps its draft.
 	form *orchPlanForm
 	// why is the open Why dialog.

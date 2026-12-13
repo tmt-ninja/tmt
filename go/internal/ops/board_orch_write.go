@@ -45,13 +45,16 @@ func (a *boardApp) orchPreview(title string, mutation *Object) {
 		if err == nil {
 			preview, err = core.API("orchestration.write", Obj("phase", "preview", "mutation", mutation))
 		}
-		return func(a *boardApp) { a.orchPreviewed(title, preview, err) }
+		return func(a *boardApp) { a.orchPreviewed(title, mutation, preview, err) }
 	})
 }
 
-func (a *boardApp) orchPreviewed(title string, preview any, err *SquadError) {
+func (a *boardApp) orchPreviewed(title string, mutation *Object, preview any, err *SquadError) {
 	if a.orch.form != nil {
 		a.orch.form.waiting = false
+	}
+	if err != nil && a.ownerConflict(err, mutation) {
+		return
 	}
 	if err != nil {
 		a.orchFailed(err)
@@ -103,12 +106,17 @@ func (a *boardApp) orchPreviewed(title string, preview any, err *SquadError) {
 // orchApply applies exactly the preview the person confirmed.
 func (a *boardApp) orchApply(preview any) {
 	a.submit("", func(core *Core) func(*boardApp) {
-		_, err := core.API("orchestration.write", Obj("phase", "apply", "mutation", Path(preview, "mutation"),
+		result, err := core.API("orchestration.write", Obj("phase", "apply", "mutation", Path(preview, "mutation"),
 			"expectedConfigurationRevision", Path(preview, "configurationRevision"), "previewAtMs", Path(preview, "previewAtMs"),
 			"previewDigest", Path(preview, "previewDigest"), "consent", true))
 		return func(a *boardApp) {
 			if err != nil {
-				a.orchFailed(err)
+				if !a.ownerConflict(err, Path(preview, "mutation")) {
+					a.orchFailed(err)
+				}
+				return
+			}
+			if a.ownerApplied(preview, result) {
 				return
 			}
 			notice := "Orchestration saved"
