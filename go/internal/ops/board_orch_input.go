@@ -83,6 +83,17 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		state.step(name == "OrchestrationLater")
 	case name == "OrchestrationSection":
 		a.orchSection(previous)
+	case name == "AllowOnce" && focus == sectionMatrix:
+		a.matrixAllow()
+	case name == "ReleaseHeld" && focus == sectionMatrix && (state.failure != nil || state.unavailable || state.snapshot() == nil || state.snapshot().sending.routes == nil):
+		// A failed route read: r reads again.
+		a.refreshWanted, a.work.explicit = true, true
+	case name == "AllowOnce" || name == "FocusHour" || name == "EndFocus" || name == "ReleaseHeld" && focus == sectionMatrix || name == "PlanToggle" && rules:
+		a.orchRequest(name)
+	case name == "ReleaseHeld" || name == "PlanToggle" || name == "JobNew" || name == "JobPause" || name == "JobRun" || name == "OrchestrationEdit" && jobs:
+		if jobs {
+			a.say("Job changes from Activity join with the Timers write owner.")
+		}
 	case name == "PlanOnly" && rules && state.onEnded:
 		state.endedOpen = !state.endedOpen
 	case (name == "Fold" || name == "Expand") && focus != sectionChart:
