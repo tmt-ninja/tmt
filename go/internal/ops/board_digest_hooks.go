@@ -75,7 +75,7 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 	// Only geometry from this frame can receive the next click.
 	a.digest.cells, a.digest.painting = a.digest.painting, a.digest.cells[:0]
 	if a.digest.held != nil {
-		_, _, body, _ := workspaceBands(buffer.Area)
+		body := a.workspaceBody(buffer.Area)
 		a.paintHeld(buffer, body)
 		return
 	}
@@ -83,7 +83,7 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 	if m == nil {
 		return
 	}
-	_, _, body, _ := workspaceBands(buffer.Area)
+	body := a.workspaceBody(buffer.Area)
 	if m.custom == nil {
 		menu := &m.choices
 		menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
@@ -107,24 +107,26 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 // chart (digest_dashboard/summary.rs CHART_BAND).
 const activitySummaryChart = 8
 
-// activityBands splits area into the summary band, the budgets strip and
-// the rest (digest_dashboard.rs activity_bands). The budgets strip joins
-// with tui-codex's allowance painter; until then it takes no rows.
+// Keep ten rows available for the list and orchestration controls.
 func (a *boardApp) activityBands(area tui.Rect) [3]tui.Rect {
 	band := min(uint16(3), area.Height)
 	if area.Height >= 18 {
 		band = activitySummaryChart
 	}
-	return [3]tui.Rect{tui.NewRect(area.X, area.Y, area.Width, band), tui.NewRect(area.X, area.Y+band, area.Width, 0),
-		tui.NewRect(area.X, area.Y+band, area.Width, area.Height-band)}
+	summary := takeTop(&area, band)
+	budget := uint16(0)
+	if s := a.snapshot(); s != nil && len(s.Budgets) > 0 {
+		heading := uint16(0)
+		if area.Width >= 151 {
+			heading = 1
+		}
+		n := min(len(s.Budgets)+int(heading), int(satSub16(area.Height, 10)))
+		if n > int(heading) {
+			budget = uint16(n)
+		}
+	}
+	strip := takeTop(&area, budget)
+	return [3]tui.Rect{summary, strip, area}
 }
 
-// activityCharted is whether a summary band this tall draws the chart.
 func activityCharted(band tui.Rect) bool { return band.Height >= activitySummaryChart }
-
-// paintActivitySummary paints the summary band and budgets
-// (digest_dashboard.rs paint_activity_summary).
-func (a *boardApp) paintActivitySummary(buffer *tui.Buffer, layout activityLayout) {}
-
-// paintActivityAgents paints Agents by TOK (digest_dashboard.rs).
-func (a *boardApp) paintActivityAgents(buffer *tui.Buffer, area tui.Rect) {}

@@ -161,6 +161,9 @@ type boardApp struct {
 	searchPreviewTab        *OpsTab
 	meters                  map[string]*boardMeter
 	history                 liveHistory
+	leaderboard             burnPanel
+	activityData            activityData
+	flow                    liveFlow
 	cron                    cronState
 	digest                  boardDigest
 	labels                  suppliedLabels
@@ -302,6 +305,9 @@ func (a *boardApp) rows() []OpsTreeRow {
 	snapshot := a.snapshot()
 	if snapshot == nil {
 		return nil
+	}
+	if a.tab == TabActivity {
+		return a.activityRows(snapshot)
 	}
 	draft := a.moving.draft()
 	rows := a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, draft)

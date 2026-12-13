@@ -284,6 +284,12 @@ func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
 // answers read after a view arrived (refresh.rs HomeLeads).
 func (b *BoardSession) ReadJobs() []LaneJob {
 	var jobs []LaneJob
+	if job, ok := b.app.activityReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.flowJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.selectedJob(); ok {
 		jobs = append(jobs, job)
 	}

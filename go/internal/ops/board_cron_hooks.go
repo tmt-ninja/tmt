@@ -136,7 +136,7 @@ func (a *boardApp) cronPaste(text string) bool {
 
 // paintCronOver paints over the finished frame, before the selection.
 func (a *boardApp) paintCronOver(buffer *tui.Buffer) {
-	_, _, body, _ := workspaceBands(buffer.Area)
+	body := a.workspaceBody(buffer.Area)
 	if a.cron.list != nil {
 		a.paintCronList(buffer, body)
 	}

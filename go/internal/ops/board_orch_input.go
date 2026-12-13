@@ -58,6 +58,21 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		return last
 	}
 	switch {
+	case focus == sectionChart && (name == "Expand" || name == "Fold"):
+		d := &a.activityData
+		if d.selected < 0 {
+			d.selected = a.digestWindow.bars() - 1
+		}
+		if name == "Expand" {
+			d.selected = min(a.digestWindow.bars()-1, d.selected+1)
+		} else {
+			d.selected = max(0, d.selected-1)
+		}
+	case name == "SavingsUnit":
+		a.activityData.cost = !a.activityData.cost
+	case name == "UsageControls":
+		a.digestWindow = (a.digestWindow + 1) % 3
+		a.activityData.selected = -1
 	case name == "DeckPrevious" || name == "DeckNext":
 		state.turnDeck(name == "DeckNext")
 	case name == "OwnerView":
@@ -147,13 +162,25 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 	return true
 }
 
-// activityVisibleRows are the Agents rows Activity lists
-// (digest_dashboard.rs activity_visible_rows): every row until the Digest
-// table joins.
+// Keep the selection even when its last day was idle.
 func (a *boardApp) activityVisibleRows() []int {
-	rows := make([]int, len(a.rows()))
-	for i := range rows {
-		rows[i] = i
+	var rows []int
+	for i, row := range a.rows() {
+		if row.Target.Kind == TargetMember && (a.workspace.Selected == nil || row.Target != *a.workspace.Selected) && a.activityData.window == a.digestWindow && !a.activityData.failed {
+			id := row.Target.Identity
+			if a.activityData.unavailable[id] {
+				continue
+			}
+			points := a.activityData.rows[id]
+			n := 1
+			if a.digestWindow == DigestDay {
+				n = 24
+			}
+			if len(points) >= n && !slices.ContainsFunc(points[len(points)-n:], func(p historySlice) bool { return !p.complete || p.inputTokens != 0 || p.outputTokens != 0 }) {
+				continue
+			}
+		}
+		rows = append(rows, i)
 	}
 	return rows
 }

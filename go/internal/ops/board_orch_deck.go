@@ -54,7 +54,7 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 	case deckOwner:
 		note = a.ownerStatus()
 	}
-	paintSectionRule(buffer, deckLine(area, area.Y), strings.Join(titles, " · "), tui.StyledLine(note, a.role(clistyle.RoleMuted)), state.section == sectionDeck, a.look)
+	paintSectionRule(buffer, deckLine(area, area.Y), strings.Join(titles, " · "), tui.RawLine(note), state.section == sectionDeck, a.look)
 	// The shown page's name, where the rule kept it.
 	x := area.X + 3
 	for _, page := range pages {

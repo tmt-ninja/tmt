@@ -57,6 +57,7 @@ func TestActivityLiveWindow(t *testing.T) {
 func TestActivityLiveWindowKey(t *testing.T) {
 	for _, tab := range []OpsTab{TabActivity, TabAgents} {
 		a := sceneBoard(t, boardLooks()[0].look)
+		a.snapshot().Preferences.LiveBoardOff = false
 		a.selectTab(tab)
 		a.key(plainKey(tui.CharKey('W')))
 		if len(a.jobs) != 1 {

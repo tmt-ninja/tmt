@@ -1,0 +1,325 @@
+package ops
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+type flowEdge struct {
+	flowRoute
+	count, latest uint64
+}
+
+func (a *boardApp) flowName(id string) string {
+	if m := a.snapshot().Roster.Members[id]; m != nil {
+		return singleLine(m.Name)
+	}
+	return "#" + singleLine(id[:min(8, len(id))])
+}
+func (a *boardApp) harnessStyle(id string) tui.Style {
+	if m := a.history.meter; m != nil {
+		if driver, ok := m.rate.currentDriverOf(id); ok {
+			return a.providerInk(driver)
+		}
+	}
+	return a.role(clistyle.RoleText)
+}
+
+func (f *liveFlow) rangeFor(n, cap int) (int, int) {
+	f.pages = max(1, (n+cap-1)/cap)
+	f.page = min(f.page, f.pages-1)
+	return f.page * cap, min(n, (f.page+1)*cap)
+}
+
+func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
+	f := &a.flow
+	f.heat.hits = nil
+	f.heat.area = tui.Rect{}
+	muted := a.role(clistyle.RoleMuted)
+	title := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+	line := func(r tui.Rect, y uint16, s string, style tui.Style) {
+		if !r.IsEmpty() && y < r.Bottom() {
+			tui.PaintLeft(b, tui.NewRect(r.X, y, r.Width, 1), tui.StyledLine(s, style))
+		}
+	}
+	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / 1h   ~ Partial", muted)
+	if r.IsEmpty() {
+		return
+	}
+	u := a.liveUsageAt(a.nowMS)
+	var total, unknown uint64
+	var messages *uint64
+	var edges []flowEdge
+	sent, received := map[string]uint64{}, map[string]uint64{}
+	if data := f.traffic; data != nil {
+		for _, e := range data.flows {
+			if e.count == 0 {
+				continue
+			}
+			total += e.count
+			if e.sender == nil || e.recipient == nil {
+				unknown += e.count
+				continue
+			}
+			key := flowRoute{*e.sender, *e.recipient}
+			edges = append(edges, flowEdge{key, e.count, 0})
+			sent[key.from] += e.count
+			received[key.to] += e.count
+		}
+		if !f.failed {
+			messages = &total
+		}
+	}
+	a.paintInstruments(b, r, u, messages)
+	if r.Height >= 22 && r.Width >= 88 {
+		takeTop(&r, 5)
+		if r.Width >= 106 {
+			var gains []flowGain
+			for _, v := range f.gains {
+				gains = append(gains, v...)
+			}
+			spark, observed := flowSpark(gains, a.nowMS)
+			label := "OBS  ·  24 × 5s"
+			if observed > 0 {
+				label = "OBS +" + liveCompact(observed) + "  /  24 × 5s"
+			}
+			b.SetString(r.Right()-48, r.Y+1, label, muted)
+			b.SetString(r.Right()-24, r.Y+1, spark, a.role(clistyle.RoleLink))
+		}
+	} else if r.Height >= 6 {
+		takeTop(&r, 1)
+	}
+	if f.traffic == nil {
+		label := " Reading exchange traffic…"
+		if f.failed {
+			label = " Flow unavailable · retrying"
+		}
+		line(r, r.Y, label, a.role(clistyle.RoleWaiting))
+		return
+	}
+	elapsed := satSub64(a.nowMS, f.first)
+	mode := "HISTORY 1h"
+	live := !f.history && elapsed >= 30000
+	if live {
+		mode = "LIVE 2m"
+	} else if !f.history {
+		mode = fmt.Sprintf("1h → LIVE in %ds", ceilDiv(30000-elapsed, 1000))
+	}
+	extra, status := "", "1h"
+	if f.failed {
+		status = "STALE · retrying"
+		title = a.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
+	}
+	if unknown > 0 {
+		extra = fmt.Sprintf(" (%d unnamed)", unknown)
+	}
+	stamp := time.UnixMilli(int64(f.traffic.observedAtMS)).UTC().Format("15:04:05")
+	line(r, r.Y, fmt.Sprintf(" %s   ╱   %s · %d messages%s · %d routes   ╱   %d senders → %d receivers   ╱   %s UTC", mode, status, total, extra, len(edges), len(sent), len(received), stamp), title)
+	if r.Height < 4 {
+		return
+	}
+	if len(edges) == 0 {
+		line(r, r.Y+2, " No identified routes in this window.", muted)
+		if r.Height >= 8 && r.Width >= 45 {
+			a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
+		}
+		return
+	}
+	slices.SortStableFunc(edges, func(a, b flowEdge) int { return cmp.Compare(b.count, a.count) })
+	eligible := edges
+	if live {
+		clear(sent)
+		clear(received)
+		eligible = nil
+		for _, e := range edges {
+			e.count = 0
+			for _, bin := range f.gains[e.flowRoute] {
+				if satSub64(a.nowMS, bin.at) < 120000 {
+					e.count += bin.n
+					e.latest = bin.at
+				}
+			}
+			if e.count > 0 {
+				eligible = append(eligible, e)
+				sent[e.from] += e.count
+				received[e.to] += e.count
+			}
+		}
+		slices.SortStableFunc(eligible, func(a, b flowEdge) int { return cmp.Or(cmp.Compare(b.latest, a.latest), cmp.Compare(b.count, a.count)) })
+	}
+	bottom := r.Height - 2
+	if r.Height >= 16 && r.Width >= 56 {
+		minimum := uint16(3)
+		if r.Width >= 88 {
+			minimum = 5
+		}
+		bottom = min(7, max(minimum, r.Height/5))
+	}
+	table := tui.NewRect(r.X, r.Bottom()-bottom, r.Width, bottom)
+	r.Height -= bottom
+	compact := r.Height <= 3
+	if !compact {
+		if len(eligible) == 0 {
+			line(r, r.Y+2, " No new traffic observed  ·  H for history", muted)
+			if r.Height >= 8 {
+				a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
+			}
+		} else {
+			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
+		}
+		if table.Width >= 88 && bottom >= 5 {
+			a.paintHeat(b, table, edges, total-unknown)
+			return
+		}
+	} else {
+		edges = eligible
+	}
+	label := " HOT ROUTES   /   messages in the last hour"
+	limit := max(1, int(bottom)-1)
+	start, end := 0, min(len(edges), limit)
+	if compact {
+		start, end = f.rangeFor(len(edges), limit)
+		label = fmt.Sprintf(" %s · %d/%d · %d routes", mode, f.page+1, f.pages, len(edges))
+	}
+	line(table, table.Y, label, title)
+	var peak uint64
+	for _, edge := range edges {
+		peak = max(peak, edge.count)
+	}
+	for i, e := range edges[start:end] {
+		y := table.Y + 1 + uint16(i)
+		row := table
+		if r.Width >= 56 {
+			bar := r.Width / 3
+			paintBurnBar(b, r.X, y, bar, e.count, peak, a.harnessStyle(e.from), a.role(clistyle.RoleDim))
+			row.X += bar
+			row.Width -= bar
+		}
+		line(row, y, fmt.Sprintf(" %s → %s  %d", a.flowName(e.from), a.flowName(e.to), e.count), a.role(clistyle.RoleText))
+	}
+}
+
+func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, sent, received map[string]uint64, live bool, u liveUsage) {
+	rows := int(r.Height) - 3
+	start, end := a.flow.rangeFor(len(edges), min(14, max(2, rows/2)))
+	shown := edges[start:end]
+	wide := r.Width >= 108
+	side := min(r.Width/4, 23)
+	if wide {
+		side = min(r.Width/4, 38)
+	}
+	x, right := r.X+side, r.Right()-side-1
+	axis := fmt.Sprintf(" %d/%d routes  ‹ %d/%d › ", len(shown), len(edges), a.flow.page+1, a.flow.pages)
+	mid := x + satSub16(right-x, uint16(utf8.RuneCountInString(axis)))/2
+	b.SetString(mid, r.Y+2, axis, a.role(clistyle.RoleMuted))
+	positions := [2]map[string]uint16{{}, {}}
+	for k, counts := range []map[string]uint64{sent, received} {
+		var ids []string
+		for _, e := range shown {
+			id := e.from
+			if k == 1 {
+				id = e.to
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		slices.SortStableFunc(ids, func(i, j string) int { return cmp.Compare(counts[j], counts[i]) })
+		col, heading, volume, arrow, at := r.X, "SENDER", " OUT ", "◆", x-1
+		if k == 1 {
+			col, heading, volume, arrow, at = right+3, "RECEIVER", "  IN ", "▶", right+1
+		}
+		if live {
+			volume += "2m"
+		} else {
+			volume += "1h"
+		}
+		width := side - 9
+		if wide {
+			width -= 8
+			b.SetString(col+width, r.Y+2, " TOK "+a.liveWindowLabel(), a.role(clistyle.RoleMuted))
+		}
+		strong := a.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
+		b.SetString(col, r.Y+2, heading, strong)
+		b.SetString(col+side-9, r.Y+2, volume, strong)
+		for j, id := range ids {
+			y := r.Y + 3 + uint16((2*j+1)*rows/(2*len(ids)))
+			positions[k][id] = y
+			hue := a.harnessStyle(id)
+			strong := hue.WithModifier(tui.ModifierBold)
+			b.SetString(col, y, fit(a.flowName(id), int(width)), strong)
+			b.SetString(col+side-9, y, fmt.Sprintf("%7s", liveCompact(counts[id])), strong)
+			b.SetString(at, y, arrow, strong)
+			reading, known := u.rows[id]
+			if wide {
+				tok := "·"
+				ink := a.role(clistyle.RoleMuted)
+				if known {
+					tok = liveCompact(reading.tokens)
+					if reading.partial {
+						tok = "~" + tok
+					}
+					if reading.tokens > 0 {
+						ink = strong
+					}
+				}
+				b.SetString(col+width, y, fmt.Sprintf("%8s", tok), ink)
+			}
+			if rows >= len(ids)*2 && y+1 < r.Bottom() {
+				length, left := side-3, col
+				dim := a.role(clistyle.RoleDim)
+				if wide {
+					length = (side - 4) / 2
+					left += length + 1
+					if known {
+						paintBurnBar(b, col, y+1, length, reading.tokens, u.peak, hue, dim)
+					} else {
+						b.SetString(col, y+1, strings.Repeat("·", int(length)), dim)
+					}
+				}
+				used := int(math.Ceil(float64(counts[id]) * float64(length) / float64(counts[ids[0]])))
+				b.SetString(left, y+1, strings.Repeat("━", used), hue)
+				b.SetString(left+uint16(used), y+1, strings.Repeat("─", int(length)-used), dim)
+			}
+		}
+	}
+	for _, e := range slices.Backward(shown) {
+		hue := a.harnessStyle(e.from)
+		if live && satSub64(a.nowMS, e.latest) >= 90000 {
+			hue = a.role(clistyle.RoleDim)
+		}
+		drawFlowPath(b, x, right, r.Y, positions[0][e.from], positions[1][e.to], hue)
+	}
+}
+
+// Each cell carries a 2×4 braille grid. Combine dots where routes cross.
+func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) {
+	span := int(end - x)
+	steps := max(span*2, int(math.Abs(float64(from)-float64(to)))*6)
+	for i := 0; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		bend := t * t * (3 - 2*t)
+		arch := 0.0
+		if from == to && from > top+4 {
+			arch = 1.4 * 4 * t * (1 - t)
+		}
+		py := int(math.Round((float64(from)+(float64(to)-float64(from))*bend-arch)*4 + 1.5))
+		px := i * (2*span + 1) / steps
+		cell := b.At(x+uint16(px/2), uint16(py/4))
+		prev, _ := utf8.DecodeRuneInString(cell.Symbol)
+		if prev < 0x2800 || prev >= 0x2900 {
+			prev = 0x2800
+		}
+		bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
+		cell.SetSymbol(string(prev | bit))
+		cell.SetStyle(hue)
+	}
+}

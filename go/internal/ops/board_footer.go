@@ -357,7 +357,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		} else if a.tab == TabAgents {
 			line = paintHints(a.workspacePairs(width), a.look, clistyle.RoleText)
 		} else if a.tab == TabActivity {
-			line = paintHints(a.digestHints(width), a.look, clistyle.RoleText)
+			line = paintHints(a.digestHints(width), a.look, clistyle.RoleAccent)
 		}
 		if a.tab == TabAgents && len(line.Spans) > 0 {
 			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)

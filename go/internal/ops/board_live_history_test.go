@@ -58,6 +58,7 @@ func TestActivityLiveHistory(t *testing.T) {
 func TestActivityLiveHistoryRosterChange(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	home := a.view.home
+	home.workspace.Preferences.LiveBoardOff = false
 	home.live.input.resumes = map[string]any{"first": nil}
 	a.sampleMeters(9000000)
 	if _, ok := a.liveHistoryJob(); !ok {

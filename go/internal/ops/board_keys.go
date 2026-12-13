@@ -321,8 +321,19 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
+	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
+		a.leaderboard.toggle()
+		return
+	}
 	if a.input == nil && !a.modalOpen() && !a.searching && key.Code == tui.CharKey('W') && !key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) && a.bindings()["W"] == nil {
 		a.changeLiveSetting("board.live_window")
+		return
+	}
+	if a.flowKey(key) {
+		return
+	}
+	if key.Code == tui.CharKey('3') && key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["3"] == nil {
+		a.flow.open = true
 		return
 	}
 	// `v` swaps the chat and the agent's live screen, unless `v` is bound.

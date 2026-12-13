@@ -54,6 +54,8 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 	if err := snapshot.configure(config); err != nil {
 		t.Fatal(err)
 	}
+	// The native scene harness opts in only for its three live board cases.
+	snapshot.Preferences.LiveBoardOff = true
 	snapshot.SquadLooks = map[string]Look{room: look}
 	selected := memberTarget(&room, sceneMember)
 	return &boardApp{

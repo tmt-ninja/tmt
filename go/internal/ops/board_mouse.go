@@ -52,6 +52,22 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
+	if a.flow.open {
+		if a.leaderboard.mouse(event) {
+			return
+		}
+		if left(event, tui.MouseDown) {
+			for _, hit := range a.tabHits {
+				if hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) && hit.tab < 2 {
+					a.flow.open = false
+					a.selectTab(OpsTab(hit.tab))
+					return
+				}
+			}
+		}
+		a.flow.heat.mouse(event)
+		return
+	}
 	if event.Kind == tui.MouseMoved {
 		a.hoverHeld(tui.Position{X: event.Column, Y: event.Row})
 		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
@@ -73,6 +89,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	}
 	a.selectionOutsidePress(event)
 	if a.overlayMouse(event) {
+		return
+	}
+	if !a.modalOpen() && a.leaderboard.mouse(event) {
 		return
 	}
 	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist {
@@ -116,6 +135,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		for _, hit := range a.tabHits {
 			if hit.area.Contains(at) {
 				a.focus = 0
+				if hit.tab == 2 {
+					a.flow.open = true
+					return
+				}
 				a.workspaceAction([...]string{"Agents", "Activity"}[min(hit.tab, 1)])
 				return
 			}
