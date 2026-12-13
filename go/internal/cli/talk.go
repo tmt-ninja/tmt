@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	digestsettings "github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -48,6 +50,7 @@ type talkPlan struct {
 	preambleEvery uint64
 	preamble      string
 	retention     uint64
+	priority      string
 	digestKind    core.DigestKind
 	urgent        bool
 	// piRequest is the receipt window reserved for an enrolled Pi
@@ -71,6 +74,15 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 		target: inv.operands[0], message: inv.operands[1], detach: inv.has("detach"), urgent: inv.has("urgent"),
 		digestKind: core.DigestKind(inv.options["kind"]), passthrough: inv.has("passthrough"),
 		warnOverlap: !inv.json && !inv.has("force"),
+	}
+	plan.priority = inv.options["priority"]
+
+	if plan.urgent && !plan.passthrough {
+		plan.priority = "urgent"
+	}
+	if plan.priority == "low" {
+		plan.detach = true
+		plan.preambleEvery = 0
 	}
 	if sender, present := inv.options["identity"]; present {
 		plan.sender = &sender
@@ -157,14 +169,15 @@ func talkConfigFailure() *output.Failure {
 }
 
 type talkReport struct {
-	Status              string                 `json:"status"`
-	RequestID           core.RequestID         `json:"requestId"`
-	Target              string                 `json:"target"`
-	Mode                string                 `json:"mode,omitempty"`
-	Identity            *output.TargetIdentity `json:"identity"`
-	Pane                string                 `json:"pane,omitempty"`
-	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
-	boundOffline        bool
+	RequestedPriority, Priority string
+	Status                      string                 `json:"status"`
+	RequestID                   core.RequestID         `json:"requestId"`
+	Target                      string                 `json:"target"`
+	Mode                        string                 `json:"mode,omitempty"`
+	Identity                    *output.TargetIdentity `json:"identity"`
+	Pane                        string                 `json:"pane,omitempty"`
+	RecipientIdentityID         core.IdentityID        `json:"recipientIdentityId,omitempty"`
+	boundOffline                bool
 	// sendOffline: the send's own status read found the recipient
 	// offline (a pane target), so the claimed wake was not typed.
 	sendOffline   bool
@@ -201,6 +214,11 @@ func (r talkReport) MarshalJSON() ([]byte, error) {
 	}
 	document.put("requestId", r.RequestID)
 	document.put("target", r.Target)
+	setText("requestedPriority", r.RequestedPriority)
+	setText("priority", r.Priority)
+	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
+		setText("reason", "urgent_limit")
+	}
 	if r.Pane != "" {
 		document.put("pane", r.Pane)
 	}
@@ -251,6 +269,15 @@ func (r talkReport) ExitStatus() int            { return 0 }
 func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
+	if r.Priority == "low" {
+		_, err := fmt.Fprintf(w, "Queued announcement %s for %s. No reply requested.\n", r.RequestID, clistyle.Escape(target))
+		return err
+	}
+	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
+		if _, err := fmt.Fprintln(w, "Urgent limit reached. Sent as normal."); err != nil {
+			return err
+		}
+	}
 	if r.DigestUntilMs != nil {
 		seconds := *r.RemainingMs / 1000
 		if *r.RemainingMs%1000 != 0 {
@@ -591,6 +618,25 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 			Urgent: plan.urgent, Kind: kind, Automatic: true, Mode: core.RequestDeliveryRequest,
 		},
 	}
+	if plan.priority != "" {
+		req.DeliveryPolicy.Priority = plan.priority
+		req.DeliveryPolicy.Urgent = plan.priority == "urgent"
+		if plan.priority == "low" {
+			if recipient == nil {
+				return talkUsage("Low priority needs an identity inbox.")
+			}
+			cfg, fail := digestsettings.LoadForTick(filepath.Join(plan.root.Dir, "digest.toml"))
+			if fail != nil {
+				return talkConfigFailure()
+			}
+			req.DeliveryPolicy.LowIntervalMs = cfg.LowInterval(string(recipient.ID))
+			req.Kind = core.RequestKindAnnouncement
+			req.Wait = false
+			plan.preambleEvery = 0
+		}
+	} else if stream, ok := app.requestDiagnostics.(*os.File); ok && !plan.passthrough && plan.warnOverlap && clistyle.DetectInteraction(false, nil, nil, stream).Stderr {
+		_ = clistyle.WriteWarning(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), "No --priority specified. Using normal.", "Use --priority urgent, normal or low.")
+	}
 	if plan.passthrough {
 		return app.talkPassthrough(ctx, plan, recipient, binding, pane, req)
 	}
@@ -609,7 +655,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	if offline {
 		req.Wait = false
 	}
-	if binding != nil && !offline {
+	if binding != nil && !offline && plan.priority != "low" {
 		// Native preparation.rs:213-216 reads reply_capture before the
 		// preamble and before the request is stored.
 		captured, failure := app.talkReplyCapture(ctx, plan, *recipient, *binding, req.RequestID)
@@ -635,7 +681,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	}
 	app.flushTalkRecipient(ctx, plan, *recipient, talkFlushBinding(binding, offline))
 	var prepared core.PreparedRequest
-	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil && plan.priority != "low" {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
 	} else {
 		prepared, err = app.requests.Enqueue(ctx, req)
@@ -645,11 +691,17 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	}
 	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{
-		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID,
+		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID, RequestedPriority: plan.priority, Priority: prepared.Priority,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
 	}
 	if prepared.DigestUntilMs != nil {
 		return report.heldByDigest(*prepared.DigestUntilMs, recipient.ID, uint64(wallClock{}.NowMs()))
+	}
+	if plan.priority == "low" {
+		report.Status = "queued"
+		report.Notification = "not_attempted"
+		report.WaitingFor = "recipient_inbox_pull"
+		return report
 	}
 	if binding != nil && !offline {
 		report.RecipientIdentityID = ""

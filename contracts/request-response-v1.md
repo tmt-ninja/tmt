@@ -1257,3 +1257,16 @@ opportunity does not count the recipient as idle and types nothing into it. Hist
 settlement outcomes are unchanged.
 Provider adapters own launch/turn admission and actual handoff evidence. Idle
 transport uses the ordinary fresh binding, channel-first and guarded host route.
+
+## Talk priority
+
+`--priority urgent|normal|low` selects timing independently of `--kind`.
+The default is normal. Interactive omission can warn. Legacy `--urgent`
+selects urgent. A low announcement has no receipt or waiter. It stays available
+by inbox pull when automatic delivery is unavailable. With Digest enabled it
+becomes eligible on the next interval boundary and never extends Stop.
+Set `lowInterval = "10m"` in digest.toml globally or on an existing member
+(30 seconds to one hour). Normal keeps existing auto caps and receiving fences.
+Admission and the sender's rolling three-grant hourly quota share a transaction.
+Talk JSON reports `requestedPriority`, effective `priority` and, on downgrade,
+`reason: "urgent_limit"`. A legacy attempt keeps its original notice semantics.

@@ -79,3 +79,17 @@ func TestMemberSettingsKeepExistingFormsAndUnknownFields(t *testing.T) {
 		})
 	}
 }
+
+func TestLowPriorityIntervals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "digest.toml")
+	if (TickSettings{}).LowInterval("") != 600000 {
+		t.Fatal("default low interval")
+	}
+	if err := os.WriteFile(path, []byte("lowInterval='2m'\n[members."+fixtureMember+"]\nmode='auto'\nlowInterval='30s'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, fail := LoadForTick(path)
+	if fail != nil || cfg.LowInterval("") != 120000 || cfg.LowInterval(fixtureMember) != 30000 {
+		t.Fatalf("%+v %v", cfg, fail)
+	}
+}

@@ -41,6 +41,8 @@ func selectUsageSpan(selected options, now time.Time) (usageSpan, *operationErro
 	}
 	since := selected.values["since"]
 	switch since {
+	case "1h":
+		span.Window, span.Buckets = usageDay/24, 1
 	case "7d":
 		span.Window, span.Buckets = 7*usageDay, 7
 	case "30d":
@@ -59,18 +61,19 @@ type usageWarning struct {
 }
 
 type usageDocument struct {
-	Version           int                     `json:"version"`
-	Observed          uint64                  `json:"observedAtMs"`
-	Since             *string                 `json:"since"`
-	Window            *usageWindow            `json:"window"`
-	Usage             usageSection            `json:"usage"`
-	Limits            []usageLimit            `json:"limits"`
-	LimitsUnavailable []usageLimitUnavailable `json:"limitsUnavailable"`
-	Credits           *usageCreditReport      `json:"credits"`
-	Pricing           pricing.Document        `json:"pricing"`
-	Exchange          *exchangeReport         `json:"exchange"`
-	Warnings          []usageWarning          `json:"warnings"`
-	Spend             *spendReport            `json:"spend,omitempty"`
+	Rhythm            map[string]json.RawMessage `json:"rhythm,omitempty"`
+	Version           int                        `json:"version"`
+	Observed          uint64                     `json:"observedAtMs"`
+	Since             *string                    `json:"since"`
+	Window            *usageWindow               `json:"window"`
+	Usage             usageSection               `json:"usage"`
+	Limits            []usageLimit               `json:"limits"`
+	LimitsUnavailable []usageLimitUnavailable    `json:"limitsUnavailable"`
+	Credits           *usageCreditReport         `json:"credits"`
+	Pricing           pricing.Document           `json:"pricing"`
+	Exchange          *exchangeReport            `json:"exchange"`
+	Warnings          []usageWarning             `json:"warnings"`
+	Spend             *spendReport               `json:"spend,omitempty"`
 }
 
 func (document *usageDocument) warn(section string, failure *operationError) {
@@ -138,6 +141,19 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
 	if csv != "" {
 		return usageCSV(document, csv)
+	}
+	if span.Since != nil && *span.Since == "1h" {
+		for batch := range slices.Chunk(ids, usageBatch) {
+			data, fail := c.api(ctx, "digest.rhythm", map[string]any{"identityIds": batch, "fromMs": subtract(span.Now, span.Window), "toMs": span.Now})
+			if fail != nil {
+				document.warn("rhythm", fail)
+				break
+			}
+			if json.Unmarshal(data, &document.Rhythm) != nil {
+				document.warn("rhythm", invalidCoreDocument())
+				break
+			}
+		}
 	}
 	body, err := output.Marshal(document)
 	if err != nil {

@@ -200,4 +200,33 @@ func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 	if err != nil || len(view) != 1 || view[0].HeldCount != 1 {
 		t.Fatalf("durable Digest hold: %+v, %v", view, err)
 	}
+	low := talk("--priority", "low", "--kind", "fyi", "--json")
+	if !low.Digest || low.Priority != "low" || low.DigestUntilMs == nil || *low.DigestUntilMs%600000 != 0 {
+		t.Fatalf("low notice: %+v", low)
+	}
+	for range 2 {
+		grant := talk("--priority", "urgent", "--detach")
+		if grant.Priority != "urgent" || grant.Digest {
+			t.Fatalf("grant: %+v", grant)
+		}
+	}
+	limited := talk("--priority", "urgent", "--detach", "--json")
+	var stdout, stderr bytes.Buffer
+	if status := publish(&stdout, &stderr, limited, true); status != 0 || !limited.Digest || !bytes.Contains(stdout.Bytes(), []byte(`"reason":"urgent_limit"`)) || !bytes.Contains(stdout.Bytes(), []byte(`"priority":"normal"`)) {
+		t.Fatalf("downgrade: %s %s", stdout.String(), stderr.String())
+	}
+}
+
+func TestTalkPriorityGrammar(t *testing.T) {
+	for _, p := range []string{"urgent", "normal", "low"} {
+		inv, fail := parse([]string{"talk", "worker", "hello", "--priority", p, "--kind", "review", "--json"})
+		if fail != nil || inv.options["priority"] != p || inv.options["kind"] != "review" {
+			t.Fatalf("%s: %v", p, fail)
+		}
+	}
+	for _, args := range [][]string{{"talk", "worker", "hello", "--priority", "high"}, {"talk", "worker", "hello", "--urgent", "--priority", "low"}, {"talk", "worker", "hello", "--priority", "low", "--timeout", "10"}} {
+		if _, fail := parse(args); fail == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
 }

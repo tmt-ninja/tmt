@@ -280,3 +280,16 @@ The frozen [usage report vector](vectors/usage-report-v1.json) pins the join: Co
 documents in, this document and the three tables out, with arithmetic written by hand.
 Its `spend from a period start` case pins the spend reads (`requests`, in order) and the
 `spend` section for Core's `answers` to them, priced by hand.
+
+## Rhythm
+
+`usage report --since 1h --json` includes `rhythm` keyed by identity UUID.
+`digest.rhythm` takes `identityIds` (1–256), `fromMs` inclusive and `toMs`
+exclusive, up to 30 days. Each recorded wake contributes once. Earliest prepared
+request wins, then request ID. Unattributed wakes remain unknown. A measured
+zero-output wake with only previously answered requests counts as no work.
+`priorityByPurpose` counts requests separately from wakes. `hookHits`,
+`timerRuns`, `skippedByCheck`, `checkErrors` and `wouldAct` count recorded
+evaluations only. A null entry in `observations` with `missingReasons`
+means that no events of that kind were recorded. A zero action count with
+positive observation coverage means the action was never selected.

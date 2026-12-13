@@ -134,7 +134,12 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 	var receiver string
 	request := func(binary, text string) (requestID, receipt string) {
 		t.Helper()
-		timed := run(binary, 4, "talk", "Receiver", text, "--identity", "Sender", "--timeout", "20ms")
+		args := []string{"talk", "Receiver", text, "--identity", "Sender", "--timeout", "20ms"}
+		// Exercise the optional Digest tables before handing the database to the released CLI.
+		if binary == goTmt && text == "still waiting" {
+			args = append(args, "--priority", "normal")
+		}
+		timed := run(binary, 4, args...)
 		requestID = field(timed, "requestId")
 		detail := run(binary, 0, "x", "show", requestID, "--incoming", "--identity", receiver)
 		receipt = field(detail, "exchange", "reply", "receipt")
@@ -152,6 +157,9 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 	run(goTmt, 0, "reply", answered, "--receipt", receipt, "--message", "Go reply")
 	waiting, _ := request(goTmt, "still waiting")
 	before := storeRows(t, filepath.Join(state, "tmt.db"))
+	if !slices.Contains(before["digest_priorities"], "request_id="+waiting) {
+		t.Fatal("missing priority evidence before rollback")
+	}
 
 	// The Rust release opens it, reads every kind of record, and loses none.
 	if got := field(run(rustTmt, 0, "result", answered), "response"); got != "Go reply" {

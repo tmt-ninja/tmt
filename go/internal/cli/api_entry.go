@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"io"
 	"os"
 	"slices"
@@ -71,6 +73,15 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 			return api.Server{}, false
 		}
 		return api.Server{
+			RuleActor: func(ctx context.Context, store *storage.Storage) core.IdentityID {
+				caller := app
+				caller.store = store
+				id, failure := caller.terminalSender(ctx, discovered)
+				if failure != nil {
+					return ""
+				}
+				return id
+			},
 			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
 			CaptureWorkspace: app.workspaceCapture(discovered),
 			ResolveUserName:  configuredUserNameResolver(discovered),
