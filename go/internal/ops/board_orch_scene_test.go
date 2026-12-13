@@ -1,0 +1,336 @@
+package ops
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// orchestration/tests.rs captures: a real-shaped squad at Wed 23:00
+// Asia/Tokyo; night members follow Shift B, one route is allowed once, one
+// pair is held, and both verdicts appear.
+
+const (
+	orchHour       = uint64(3_600_000)
+	orchDay        = 24 * orchHour
+	orchWed23      = uint64(1_794_405_600_000)
+	orchWed00      = orchWed23 - 23*orchHour
+	orchNightStart = uint64(1_794_402_000_000)
+	orchNightEnd   = uint64(1_794_430_800_000)
+	orchNight      = "20000000-0000-4000-8000-000000000011"
+	orchQuiet      = "20000000-0000-4000-8000-000000000012"
+	orchJobRoom    = "40000000-0000-4000-8000-000000000001"
+)
+
+var orchRoster = [][2]string{
+	{"tmt-tui-lead", "awake"}, {"core-ops-2", "awake"}, {"core-1", "low"}, {"remote-3", "awake"},
+	{"remote-4", "focus"}, {"gui-1", "sleep"}, {"night-1", "awake"}, {"night-2", "awake"},
+	{"design-2", "low"}, {"colab-1", "sleep"}, {"infra-1", "awake"}, {"tmt-qa-long-member-name", "focus"},
+}
+
+func orchRosterID(index int) string { return fmt.Sprintf("10000000-0000-4000-8000-%012d", index+101) }
+
+func orchBaseSource() *Object {
+	return Obj("kind", "base", "planId", nil, "identityId", nil, "revision", Num(1), "slot", nil, "defaulted", false)
+}
+
+func orchJob(t *testing.T, number int, owner *string, title, schedule string) *Object {
+	t.Helper()
+	parsed, err := ParseScheduleText(schedule, "Asia/Tokyo", 0)
+	if err != nil {
+		t.Fatal(err.Message)
+	}
+	state := "no_owner"
+	var name any
+	if owner != nil {
+		state, name = "on", *owner
+	}
+	return Obj("jobId", fmt.Sprintf("30000000-0000-4000-8000-%012d", number), "displayId", fmt.Sprintf("j%d", number),
+		"revision", Num(2), "legacy", Obj("roomId", orchJobRoom, "cronId", Num(number)),
+		"target", Obj("squadRoomId", orchJobRoom, "identityId", name, "identityName", name),
+		"title", title, "messagePreview", title+": list open PRs, oldest first.",
+		"schedule", parsed.Document(), "state", state, "manualPause", nil, "heldSlot", nil, "routine", nil,
+		"nextRunAtMs", nil, "lastRun", nil, "recentRuns", []any{})
+}
+
+func orchRosterJobs(t *testing.T) *Object {
+	owner := func(index int) *string { return &orchRoster[index][0] }
+	hold := func(row *Object, kind string, plan any, until uint64) {
+		row.Set("state", "held")
+		row.Set("routine", Obj("value", "hold", "source", Obj("kind", kind, "planId", plan, "identityId", nil,
+			"revision", Num(2), "slot", Obj("startMs", Num(orchWed23-orchHour), "endMs", Num(until)), "defaulted", false)))
+	}
+	j1 := orchJob(t, 1, owner(2), "Queue review", "every 30m")
+	hold(j1, "plan", orchQuiet, orchWed00+32*orchHour)
+	j1.Set("nextRunAtMs", Num(orchWed23+orchHour/2))
+	j1.Set("lastRun", Obj("recordedAtMs", Num(orchWed23-90*60_000), "acceptance", "queued"))
+	run := func(minutes uint64, acceptance string) any {
+		at := orchWed23 - minutes*60_000
+		return Obj("id", fmt.Sprintf("r%d", minutes), "slotMs", Num(at), "recordedAtMs", Num(at), "acceptance", acceptance)
+	}
+	j1.Set("recentRuns", []any{run(90, "queued"), run(120, "route_restricted"), run(150, "held_for_person"), run(180, "recipient_unavailable"), run(210, "queued")})
+	j2 := orchJob(t, 2, owner(5), "UI check", "every 1h")
+	hold(j2, "focus", nil, orchWed23+2*orchHour)
+	j2.Set("nextRunAtMs", Num(orchWed23))
+	j3 := orchJob(t, 3, owner(6), "Night review", "every 1h")
+	j3.Set("nextRunAtMs", Num(orchWed23+orchHour))
+	j4 := orchJob(t, 4, owner(7), "Queue check", "every 1h")
+	j4.Set("nextRunAtMs", Num(orchWed23+orchHour/2))
+	j5 := orchJob(t, 5, owner(6), "Archive review", "daily 23:30")
+	j5.Set("state", "paused")
+	j5.Set("manualPause", Obj("by", orchRosterID(0), "atMs", Num(orchWed23-orchDay)))
+	j6 := orchJob(t, 6, owner(0), "Status check", "weekdays 09:00")
+	j6.Set("nextRunAtMs", Num(orchWed00+33*orchHour))
+	j7 := orchJob(t, 7, nil, "Old digest", "daily 07:00")
+	j8 := orchJob(t, 8, owner(10), "Weekly report", "weekdays 10:00")
+	j8.Set("legacy", nil)
+	j8.Set("nextRunAtMs", Num(orchWed00+34*orchHour))
+	rows := []any{j1, j2, j3, j4, j5, j6, j7, j8}
+	for index, row := range rows {
+		target := Path(row, "target").(*Object)
+		if name, ok := Str(target.Get("identityName")); ok {
+			for at, member := range orchRoster {
+				if member[0] == name {
+					target.Set("identityId", orchRosterID(at))
+				}
+			}
+		}
+		row.(*Object).Set("revision", Num(index+3))
+	}
+	return Obj("schemaVersion", Num(1), "observedAtMs", Num(orchWed23), "configurationRevision", Num(9), "jobs", rows,
+		"nextCursor", nil, "historyCoverage", "recorded_only")
+}
+
+func orchRosterAPI(t *testing.T) orchAPI {
+	return func(operation string, input any) (any, *SquadError) {
+		at, ok := U64(Path(input, "atMs"))
+		if !ok || at <= 1000 {
+			at = orchWed23
+		}
+		days, ok := U64(Path(input, "rangeDays"))
+		if !ok {
+			days = 1
+		}
+		end := orchWed00 + days*orchDay
+		var timeline []any
+		for day := uint64(0); day <= days; day++ {
+			start := orchWed00 + day*orchDay
+			from, to, plans := start-2*orchHour, start+6*orchHour, []any{orchNight, orchQuiet}
+			if day%7 == 3 || day%7 == 4 {
+				from, to, plans = start, start+orchDay, []any{orchQuiet}
+			}
+			from, to = max(from, orchWed00), min(to, end)
+			if from < to {
+				timeline = append(timeline, Obj("startMs", Num(from), "endMs", Num(to), "planIds", plans))
+			}
+		}
+		night := func() *Object {
+			return Obj("kind", "plan", "planId", orchNight, "identityId", nil, "revision", Num(4),
+				"slot", Obj("startMs", Num(orchNightStart), "endMs", Num(orchNightEnd)), "defaulted", false)
+		}
+		field := func(value any, fromPlan bool) *Object {
+			source := orchBaseSource()
+			if fromPlan {
+				source = night()
+			}
+			return Obj("value", value, "source", source)
+		}
+		var members []any
+		for index, entry := range orchRoster {
+			name, state := entry[0], entry[1]
+			onNight := strings.HasPrefix(name, "night")
+			mode := [](*Object){Obj("mode", "batch", "intervalMs", Num(1800000)), Obj("mode", "direct"), Obj("mode", "urgent")}[index%3]
+			receiving := field(mode, onNight)
+			receiving.Set("available", true)
+			plans, next := []any{orchQuiet}, any(nil)
+			sending := "anyone"
+			if onNight {
+				plans, next, sending = []any{orchNight, orchQuiet}, Num(orchNightEnd), "leads"
+			}
+			members = append(members, Obj("identityId", orchRosterID(index), "name", name, "activePlans", plans,
+				"nextChangeAtMs", next, "jobs", nil, "effective", Obj("state", field(state, onNight), "receiving", receiving,
+					"sending", field(sending, onNight), "routine", field("run", false), "talkLimit", field(Num(20), false))))
+		}
+		view, _ := Str(Path(input, "view"))
+		switch {
+		case operation == "capabilities":
+			return Obj("operations", []any{"orchestration.read", "orchestration.write"}), nil
+		case view == "routes":
+			var routes []any
+			for from, f := range orchRoster {
+				for to, t := range orchRoster {
+					if from == to {
+						continue
+					}
+					verdict, source := "allowed", orchBaseSource()
+					switch {
+					case strings.HasPrefix(f[0], "night") && to != 0:
+						if f[0] == "night-1" && t[0] == "gui-1" {
+							source = Obj("kind", "grant", "grantUntilMs", Num(orchNightEnd))
+						} else {
+							verdict, source = "blocked", night()
+						}
+					case f[0] == "core-ops-2" && t[0] == "core-1":
+						verdict = "needs_person"
+					}
+					routes = append(routes, Obj("from", orchRosterID(from), "fromName", f[0], "to", orchRosterID(to), "toName", t[0], "verdict", verdict, "source", source))
+				}
+			}
+			return Obj("routes", routes, "nextAfter", nil), nil
+		case view == "jobs":
+			return orchRosterJobs(t), nil
+		case view == "talks":
+			member := func(index int) *Object {
+				return Obj("identityId", orchRosterID(index), "name", orchRoster[index][0], "talkLimit", Obj("value", Num(20), "source", orchBaseSource()))
+			}
+			return Obj("pairs", []any{
+				Obj("members", []any{member(1), member(2)}, "count", Num(20), "limit", Num(20), "lastAtMs", Num(orchWed23-60_000),
+					"windowStartMs", Num(orchNightStart), "state", "held", "heldCount", Num(1), "held", []any{}),
+				Obj("members", []any{member(3), member(4)}, "count", Num(7), "limit", Num(20), "lastAtMs", Num(orchWed23-240_000),
+					"windowStartMs", Num(orchNightStart), "state", "open", "heldCount", Num(0), "held", []any{}),
+			}), nil
+		}
+		return Obj("schemaVersion", Num(1), "configurationRevision", Num(9), "receivingRevision", Num(3),
+			"observedAtMs", Num(orchWed23), "atMs", Num(at), "timeZone", "Asia/Tokyo",
+			"range", Obj("startMs", Num(orchWed00), "endMs", Num(end)),
+			"plans", []any{
+				Obj("id", orchNight, "name", "Shift B · Night", "revision", Num(4), "fields", Obj("state", "awake", "sending", "leads"),
+					"schedule", Obj("kind", "weekly", "anchorDate", "2026-11-02", "intervalWeeks", Num(1), "weekdays", []any{Num(1), Num(2), Num(3), Num(4), Num(5)},
+						"start", "22:00", "end", "06:00", "allDay", false),
+					"targets", []any{Obj("kind", "pattern", "pattern", "night-*")}, "members", []any{}, "enabled", true, "priority", Num(20)),
+				Obj("id", orchQuiet, "name", "Quiet hours", "revision", Num(2), "fields", Obj("state", "low"),
+					"schedule", Obj("kind", "daily", "start", "22:00", "end", "08:00", "allDay", false),
+					"targets", []any{Obj("kind", "all")}, "members", []any{}, "enabled", true, "priority", Num(10)),
+			},
+			"members", members, "timeline", timeline), nil
+	}
+}
+
+// orchCase is tests.rs case: the Activity tab over idle-alert-overview,
+// with the query at 1000 (the fixture stands in for now).
+func orchCase(t *testing.T, look Look) *boardApp {
+	app := sceneCase(t, "idle-alert-overview", look)
+	app.selectTab(TabActivity)
+	app.orch = newOrchState(1000)
+	return app
+}
+
+// orchRouteCase is tests.rs route_case.
+func orchRouteCase(t *testing.T, scene string, look Look) *boardApp {
+	app := orchCase(t, look)
+	app.orch.section = sectionMatrix
+	api := orchRosterAPI(t)
+	if scene != "activity-matrix-loading" {
+		read := app.orch.read()
+		observation := read.readWith(func(operation string, input any) (any, *SquadError) {
+			value, err := api(operation, input)
+			view, _ := Str(Path(input, "view"))
+			if view == "overview" && scene == "activity-matrix-single" {
+				object := value.(*Object)
+				object.Set("members", object.Get("members").([]any)[:1])
+			}
+			if view == "talks" {
+				value.(*Object).Set("leads", []any{
+					Obj("identityId", orchRosterID(0), "name", orchRoster[0][0], "retired", false),
+					Obj("identityId", orchRosterID(3), "name", orchRoster[3][0], "retired", false),
+				})
+			}
+			return value, err
+		})
+		app.orch.apply(read, observation)
+	}
+	position := func(name string) int {
+		for index, member := range orchRoster {
+			if member[0] == name {
+				return index
+			}
+		}
+		t.Fatalf("no roster member %s", name)
+		return 0
+	}
+	from, to := orchRoster[0][0], orchRoster[1][0]
+	switch scene {
+	case "activity-matrix-restricted", "activity-matrix-allow":
+		from, to = "night-1", "remote-4"
+	case "activity-matrix-granted", "activity-matrix-allowed":
+		from, to = "night-1", "gui-1"
+	case "activity-matrix-held", "activity-matrix-limit":
+		from, to = orchRoster[1][0], orchRoster[2][0]
+	}
+	selected, target := orchRosterID(position(from)), orchRosterID(position(to))
+	app.orch.selected, app.orch.target = &selected, &target
+	switch scene {
+	case "activity-matrix-header":
+		app.orch.matrix.header = matrixHeaderRecipient
+	case "activity-matrix-unavailable":
+		app.orch.apply(app.orch.read(), orchObservation{kind: orchFailed, failure: "Core unavailable."})
+	case "activity-matrix-large":
+		read := app.orch.read()
+		if observation := read.readWith(api); observation.kind == orchReady {
+			document := observation.snapshot.document
+			template := document.members[0]
+			for index := range 40 {
+				member := template
+				member.identityID, member.name = orchRosterID(80+index), fmt.Sprintf("agent-%02d", index)
+				document.members = append(document.members, member)
+			}
+			app.orch.apply(read, observation)
+			target := orchRosterID(117)
+			app.orch.target = &target
+		}
+	case "activity-matrix-leads":
+		app.orch.matrix.scope = &orchMatrixScope{leads: true}
+	case "activity-matrix-layer":
+		plan := orchNight
+		app.orch.planSelection = &plan
+	}
+	return app
+}
+
+// matrixRegion is the matrix area's text, one string per row, from the
+// painted buffer or the recorded frame's lines.
+func matrixRegion(lines []string, area tui.Rect) []string {
+	var region []string
+	for y := area.Y; y < area.Y+area.Height && int(y) < len(lines); y++ {
+		cells := []rune(lines[y])
+		end := min(int(area.X+area.Width), len(cells))
+		start := min(int(area.X), end)
+		region = append(region, string(cells[start:end]))
+	}
+	return region
+}
+
+// The matrix paints Core's verdicts as recorded, compared over its own
+// area until the Digest band and Agents painters join the frame.
+func TestActivityMatrixMatchesTheNativeBoardInItsArea(t *testing.T) {
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scene := range []string{"activity-matrix", "activity-matrix-restricted", "activity-matrix-granted", "activity-matrix-held",
+		"activity-matrix-layer", "activity-matrix-header", "activity-matrix-loading", "activity-matrix-unavailable",
+		"activity-matrix-single", "activity-matrix-large", "activity-matrix-leads"} {
+		for _, size := range [][2]uint16{{160, 36}, {240, 36}, {100, 36}} {
+			look := boardLooks()[0].look
+			want, ok := oracle.frames[oracleKey(scene, "tmt", size[0], size[1])]
+			if !ok {
+				continue
+			}
+			app := orchRouteCase(t, scene, look)
+			buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+			app.screen = buffer.Area
+			app.renderFrame(buffer)
+			lines, _ := encodeFrame(buffer)
+			area := app.activityLayout(app.workspaceBody(buffer.Area)).matrix
+			got, recorded := matrixRegion(lines, area), matrixRegion(want.Lines, area)
+			for row := range recorded {
+				if got[row] != recorded[row] {
+					t.Errorf("%s %dx%d matrix row %d:\n got %q\nwant %q", scene, size[0], size[1], row, got[row], recorded[row])
+					break
+				}
+			}
+		}
+	}
+}

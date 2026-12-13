@@ -575,7 +575,7 @@ func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) 
 // its divider; the conversation pane joins with agents_focus.
 func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 	if a.tab == TabActivity {
-		a.paintDigestActivity(buffer, area)
+		a.renderActivity(buffer, area)
 		return
 	}
 	if whole, ok := a.agentsBody(area); ok && a.tab == TabAgents && whole.placement.conversation == nil && a.composerProjection() != nil {
