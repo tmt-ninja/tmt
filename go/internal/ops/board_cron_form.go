@@ -111,7 +111,9 @@ func (d *cronDraft) add(label, value string) {
 	d.fields = append(d.fields, tui.FieldText)
 }
 
-func (a *boardApp) cronAction(key rune, v *JobView) {
+// A caller outside Timers supplies the displayed scope and revision without
+// opening a list. The same worker still rechecks the actor and job.
+func (a *boardApp) cronScopedAction(key rune, v *JobView, room, owner string) {
 	s := &a.cron
 	if s.writing {
 		a.say("Updating timer…")
@@ -134,7 +136,7 @@ func (a *boardApp) cronAction(key rune, v *JobView) {
 		req.change.ExpectedRevision = v.Job.Revision
 	} else {
 		req.change.Add = true
-		req.change.RoomID = s.list.room
+		req.change.RoomID = room
 		if req.change.RoomID == "" && v != nil {
 			req.change.RoomID = v.Job.RoomID
 		}
@@ -164,20 +166,20 @@ func (a *boardApp) cronAction(key rune, v *JobView) {
 	default:
 		return
 	}
+	a.modal = true
 	if old := s.draft; old != nil && old.req.actor.ID == req.actor.ID &&
 		old.req.change.Key == req.change.Key && old.req.change.RoomID == req.change.RoomID &&
 		old.req.change.ExpectedRevision == req.change.ExpectedRevision &&
-		old.req.change.Mutation.Kind == req.change.Mutation.Kind && old.scopeOwner == s.list.owner {
+		old.req.change.Mutation.Kind == req.change.Mutation.Kind && old.scopeOwner == owner {
 		old.shown = true
 		s.list = nil
 		return
 	}
-	d := &cronDraft{shown: true, req: req, original: v, scopeOwner: s.list.owner}
+	d := &cronDraft{shown: true, req: req, original: v, scopeOwner: owner}
 	d.dialog = tui.Dialog{Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Save"), tui.SecondaryButton("Cancel")}, Hints: "↑↓ fields · Enter save · Esc back"}
 	switch key {
 	case 'n':
 		d.dialog.Title = "New timer · " + req.change.Squad
-		owner := s.list.owner
 		if snap := a.snapshot(); snap != nil && snap.Roster.Members[owner] != nil {
 			owner = snap.Roster.Members[owner].Name
 		}
