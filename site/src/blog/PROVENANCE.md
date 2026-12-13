@@ -62,6 +62,12 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   12/02 full $5.30 into paid credits 12/06) in the same palette, approved by Ben on
   Colab page `d535a817` (W-323) on 12 December 2026.
   SHA-256: `15abe72ed00cb51ec8e077cab32ddd5233156c7fb8238a36a87c736b402295d4`.
+  `gpt-6-3-astra-first-34-hours.png` is the owner-selected three-number card
+  (Option B) for the first 34 hours on GPT-6.3 Astra over a $100 Pro Lite plan
+  ($11.61 per 1%, 2.2× last week's Sol 6.2 rate, 50% of the weekly limit used
+  with a 50% vs 20.2% elapsed bar), approved by Ben on Colab page `885eb4c6`
+  on 13 December 2026.
+  SHA-256: `3c4076177d9940198fcaa5f1984b8a06488b42abe7053b0e85976eb92fd72ac8`.
 
 The owner-approved blog home mock (1 November 2026, #5908) supplies the shared
 sticky header/footer, index questions, statistics and date/article/key-number rows.
