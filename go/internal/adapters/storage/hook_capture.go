@@ -384,6 +384,18 @@ func appendAdmittedHookFinal(r records, c *core.HookPendingCapture, usage, curre
 	var sequence uint64
 	var err error
 	if c.Response != nil && !c.Interrupted {
+		// Agy has no provider turn id. Its remembered batch can remain open
+		// after Stop. Fence both queued and direct commits here, including two
+		// prepared before either committed. An activity-only Stop has no final.
+		if c.Provider == string(agyDriver) && !c.Continuation {
+			var answered bool
+			if err := r.one("SELECT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=? AND kind='final')", c.Batch).Scan(&answered); err != nil {
+				return "", err
+			}
+			if answered {
+				return core.HookCaptureNoAdmittedStart, nil
+			}
+		}
 		sequence, err = appendHookFinal(r, c)
 		if err != nil {
 			return "", err

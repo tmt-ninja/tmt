@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -21,7 +22,7 @@ type mainHookPayload struct {
 	parent, termination, event       *string
 	userInput                        *string
 	transcript, legacyTranscript     *string
-	invocation                       *uint64
+	invocation, initialSteps         *uint64
 	idle                             *bool
 	battle, continuation, final      jsontext.Value
 	modelName                        jsontext.Value
@@ -55,6 +56,8 @@ func parseMainHookPayload(input []byte, event *mainHookPayload) bool {
 		{"hookEventName", &event.event},
 		{"fullyIdle", &event.idle},
 		{"continuationActive", &event.continuation},
+		// Named payload only. The legacy positional encoding ends above.
+		{"initialNumSteps", &event.initialSteps},
 	}
 	decoder := jsontext.NewDecoder(bytes.NewReader(input), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	start, err := decoder.ReadToken()
@@ -88,7 +91,7 @@ func parseMainHookPayload(input []byte, event *mainHookPayload) bool {
 	case '[':
 		for i := 0; decoder.PeekKind() != ']'; i++ {
 			value, err := decoder.ReadValue()
-			if err != nil || i >= len(fields) || !readDigestHookField(value, fields[i].target) {
+			if err != nil || i >= len(fields)-1 || !readDigestHookField(value, fields[i].target) {
 				return false
 			}
 		}
@@ -251,7 +254,7 @@ func DecodeStartup(input []byte) (Startup, bool) {
 	switch {
 	case event.invocation == nil && (event.event == nil || *event.event == "SessionStart"):
 		transition = StartupStarted
-	case event.isPreInvocation() && *event.invocation == 1:
+	case event.isPreInvocation() && event.invocationOrdinal() == 1:
 		transition = StartupResumed
 	default:
 		return Startup{}, false
@@ -268,14 +271,25 @@ type PreInvocation struct {
 	QueuedInput *string
 }
 
-// DecodePreInvocation follows native decode_prompt and decode_prompt_text.
+// invocationOrdinal converts agy-customizations/docs/hooks.md's zero-based
+// model call to the one-based ordinal used by the rest of Core. The legacy
+// shape has no initialNumSteps and starts at one. Zero is unambiguous even
+// if the provider omitted a zero step count.
+func (p *mainHookPayload) invocationOrdinal() uint64 {
+	n := *p.invocation
+	if n == 0 || p.initialSteps != nil {
+		return n + 1
+	}
+	return n
+}
+
 // A later lastUserInput is only a candidate until storage proves a queued match.
 func DecodePreInvocation(input []byte) (PreInvocation, bool) {
 	event := decodeMainPayload(input)
 	if event == nil || !event.isPreInvocation() {
 		return PreInvocation{}, false
 	}
-	invocation := PreInvocation{Session: event.conversationID, Invocation: *event.invocation, Model: concreteModel(event.modelName)}
+	invocation := PreInvocation{Session: event.conversationID, Invocation: event.invocationOrdinal(), Model: concreteModel(event.modelName)}
 	if event.userInput != nil && *event.userInput != "" {
 		if invocation.Invocation == 1 {
 			invocation.Prompt = event.userInput
@@ -287,7 +301,8 @@ func DecodePreInvocation(input []byte) (PreInvocation, bool) {
 }
 
 func (p *mainHookPayload) isPreInvocation() bool {
-	return p.isStartupShape() && (p.event == nil || *p.event == "PreInvocation") && p.invocation != nil && *p.invocation >= 1
+	return p.isStartupShape() && (p.event == nil || *p.event == "PreInvocation") && p.invocation != nil &&
+		(p.initialSteps == nil || *p.invocation < math.MaxUint64)
 }
 
 func (p *mainHookPayload) isStartupShape() bool {

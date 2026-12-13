@@ -33,7 +33,11 @@ func TestVerifiedProviderTurn(t *testing.T) {
 				pkg = "fakeclaude"
 			}
 			buildPrivateFixture(t, t.Context(), filepath.Join(bin, driver), "../../test/fixtures/"+pkg)
-			for _, change := range []string{"model", "clear", "resume", "compact", "rebind", "crash-restart"} {
+			changes := []string{"model", "clear", "resume", "compact", "rebind", "crash-restart"}
+			if driver == "agy" {
+				changes = append(changes, "zero-tools")
+			}
+			for _, change := range changes {
 				t.Run(change, func(t *testing.T) { verifiedProviderTurn(t, bin, driver, change) })
 			}
 		})
@@ -177,6 +181,10 @@ func verifiedProviderTurn(t *testing.T, bin, driver, change string) {
 	stop := map[string]any{"hook_event_name": "Stop", "session_id": session, "turn_id": "turn-one", "stop_hook_active": false, "last_assistant_message": "fixture reply"}
 	if driver == "agy" {
 		prompt = map[string]any{"conversationId": session, "invocationNum": 1, "lastUserInput": "hello", "modelName": "Gemini 2.5 Flash"}
+		if change == "zero-tools" {
+			prompt["hookEventName"] = "PreInvocation"
+			prompt["invocationNum"] = 0
+		}
 		stop = map[string]any{"conversationId": session, "executionNum": 1, "fullyIdle": true, "finalModelOutput": "fixture reply"}
 	}
 	stage("prompt", prompt)

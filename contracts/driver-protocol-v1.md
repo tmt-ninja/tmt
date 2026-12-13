@@ -643,6 +643,14 @@ sandbox settings from profiles to decide launch permissions. User roots and
 options stay intact. Remote connections, utilities and enrolled channels keep
 their connection modes. TMT does not edit provider configuration.
 
+Antigravity numbers model calls from zero. PreInvocation with
+`invocationNum: 0` starts the turn. With `initialNumSteps`, call 1 is the
+first follow-up after a tool. Without that field Core also accepts the
+legacy one-based form, where call 1 starts the turn. An ordinary Stop can
+supply a delayed first final after activity went idle. Once the batch has
+a final, a different ordinary final requires a new admitted start. Explicit
+continuations retain their own handling.
+
 Antigravity does not fold queued text into the running turn. A queued request
 waits for its own matching PreInvocation. After Stop, an idle session can
 start that turn even with a later invocation number if the complete normalized
