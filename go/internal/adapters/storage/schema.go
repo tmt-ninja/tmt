@@ -1,13 +1,14 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Schema holds the migration files, byte-identical copies of
@@ -139,21 +140,65 @@ CREATE TRIGGER digest_rule_events_advances_change_cursor_on_delete AFTER DELETE 
 BEGIN UPDATE change_cursor SET value = value + 1 WHERE id = 1; END;
 `
 
+// Use SQLite's own stored representation, including the exact trigger bodies.
+// Only the independent reference is cached. Recheck the live schema inside
+// each transaction so a replacement or edit cannot inherit a prior approval.
+var digestReference = sync.OnceValues(func() ([]schemaObject, error) {
+	db, err := openSQLitePool(":memory:")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var want []schemaObject
+	err = transactOn(context.Background(), db.BeginTx, false, func(r records) error {
+		if _, err := r.exec(digestSchemaV1); err != nil {
+			return err
+		}
+		var err error
+		want, err = digestObjects(r)
+		return err
+	})
+	return want, err
+})
+
+func digestObjects(r records) ([]schemaObject, error) {
+	// Three tables, one explicit index and nine triggers, plus one row to detect extras.
+	return scanRows(r, `SELECT type,name,tbl_name,sql FROM main.sqlite_schema
+ WHERE sql IS NOT NULL AND (tbl_name COLLATE NOCASE IN ('digest_priorities','digest_rule_revisions','digest_rule_events')
+ OR name COLLATE NOCASE = 'digest_rule_events_window'
+ OR lower(name) GLOB 'digest_priorities_advances_change_cursor_on_*'
+ OR lower(name) GLOB 'digest_rule_revisions_advances_change_cursor_on_*'
+ OR lower(name) GLOB 'digest_rule_events_advances_change_cursor_on_*')
+ ORDER BY type,name LIMIT 14`, func(row scanner) (schemaObject, error) {
+		var o schemaObject
+		err := row.Scan(&o.kind, &o.name, &o.table, &o.definition)
+		return o, err
+	})
+}
+
 func digestTables(r records, create bool) (bool, error) {
-	var n int
-	if err := r.one("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('digest_priorities','digest_rule_revisions','digest_rule_events')").Scan(&n); err != nil {
+	actual, err := digestObjects(r)
+	if err != nil {
 		return false, err
 	}
-	switch n {
-	case 3:
-		return true, nil
-	case 0:
+	if len(actual) == 0 {
 		if !create {
 			return false, nil
 		}
-		_, err := r.exec(digestSchemaV1)
-		return err == nil, err
-	default:
-		return false, fmt.Errorf("incomplete Digest v1 storage")
+		if _, err := r.exec(digestSchemaV1); err != nil {
+			return false, err
+		}
+		actual, err = digestObjects(r)
+		if err != nil {
+			return false, err
+		}
 	}
+	want, err := digestReference()
+	if err != nil {
+		return false, err
+	}
+	if !slices.Equal(actual, want) {
+		return false, requestFailure("DIGEST_STORAGE_INCOMPATIBLE", "Digest storage differs from the supported v1 definitions. No changes were applied.", 1)
+	}
+	return true, nil
 }

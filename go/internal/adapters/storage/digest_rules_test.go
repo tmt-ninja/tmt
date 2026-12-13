@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,5 +211,44 @@ func TestDigestTimerSkipsAndDeduplicatesMinute(t *testing.T) {
 	rows, err := s.DigestRhythm(t.Context(), []core.IdentityID{bindingOwnerID}, 1700000000000, 1700000100000)
 	if err != nil || rows[bindingOwnerID].TimerRuns != 2 || rows[bindingOwnerID].Skips != 1 {
 		t.Fatalf("timer %+v %v", rows, err)
+	}
+}
+
+func TestDigestRejectsIncompatibleStorage(t *testing.T) {
+	for name, change := range map[string]string{
+		"same named table":  "ALTER TABLE digest_priorities ADD COLUMN draft TEXT",
+		"different index":   "DROP INDEX digest_rule_events_window; CREATE INDEX digest_rule_events_window ON digest_rule_events(event_id)",
+		"missing trigger":   "DROP TRIGGER digest_rule_events_advances_change_cursor_on_update",
+		"different trigger": "DROP TRIGGER digest_rule_revisions_advances_change_cursor_on_insert; CREATE TRIGGER digest_rule_revisions_advances_change_cursor_on_insert AFTER INSERT ON digest_rule_revisions BEGIN SELECT 1; END",
+		"extra trigger":     "CREATE TRIGGER draft AFTER INSERT ON digest_priorities BEGIN SELECT 1; END",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			s := bindingFixture(t)
+			putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "core", MemberIDs: []core.IdentityID{bindingOwnerID}})
+			editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
+			editResumeFixture(t, s, digestSchemaV1)
+			editResumeFixture(t, s, change)
+			snapshot := func() [3]int64 {
+				t.Helper()
+				var v [3]int64
+				if err := s.db.QueryRowContext(t.Context(), "SELECT (SELECT COUNT(*) FROM digest_rule_revisions),value,(SELECT schema_version FROM pragma_schema_version) FROM change_cursor WHERE id=1").Scan(&v[0], &v[1], &v[2]); err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			before := snapshot()
+			rev := uint64(0)
+			q := core.DigestRuleInput{Team: "core", Id: "notify", Reason: "test incompatible storage", IfRevision: &rev, Rule: &core.DigestRule{
+				Trigger: core.DigestRuleTrigger{Kind: "discipline", Mode: "passive"}, Output: core.DigestRuleOutput{Prompt: "Use notifications."}}}
+			_, err := s.DigestRules(t.Context(), "set", q, bindingOwnerID, 1000000)
+			var failure *core.RequestFailure
+			if !errors.As(err, &failure) || failure.Code != "DIGEST_STORAGE_INCOMPATIBLE" {
+				t.Fatalf("expected incompatible storage, got %v", err)
+			}
+			if after := snapshot(); after != before {
+				t.Fatalf("changed storage: %v -> %v", before, after)
+			}
+		})
 	}
 }
