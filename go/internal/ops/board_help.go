@@ -253,7 +253,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 	sections = append(sections, tui.KeyHelpSection{ID: "composer-focus", Title: "message composer focus", Entries: []tui.KeyHelpEntry{
 		helpEntry("focus-message", "", a.composerFocusHint()+"; opening keeps the draft and sends nothing; double-click still inspects content")}})
 	// Member links and provider forms join with Talk; neither hint shows here.
-	sections = append(sections, helpDigestEstimate, helpActivityTab, helpChatDelivery, helpEditor)
+	sections = append(sections, helpDigestEstimate, helpLiveBoard, helpActivityTab, helpChatDelivery, helpEditor)
 	if row := a.selectedRow(); row != nil {
 		ops := a.parameterObservations(row)
 		section := tui.KeyHelpSection{ID: "binding-parameters", Title: "binding parameters · held row sample"}

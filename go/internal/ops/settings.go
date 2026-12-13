@@ -303,7 +303,9 @@ func (c *Config) Settings(context *string, tmux bool, section *int) (*BoardSetti
 		return nil, err
 	}
 	out.push("board.live_board", !prefs.LiveBoardOff, c.configSource([]string{"board", "live_board"}, "default:true"))
-	out.push("board.live_window", prefs.LiveWindow.liveLabel(), c.configSource([]string{"board", "live_window"}, "default:60s"))
+	if key == "" {
+		out.push("board.live_window", prefs.LiveWindow.liveLabel(), c.configSource([]string{"board", "live_window"}, "default:60s"))
+	}
 	if notice != "" {
 		out.Notices = append(out.Notices, notice)
 	}

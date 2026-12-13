@@ -1,10 +1,12 @@
 package ops
 
 import (
-	"github.com/tmt-ninja/tmt/go/internal/tui"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 func TestActivityLiveWindow(t *testing.T) {
@@ -68,5 +70,82 @@ func TestActivityLiveWindowKey(t *testing.T) {
 		if len(a.jobs) != 1 {
 			t.Fatal("consumed typed text")
 		}
+	}
+}
+
+func TestActivityLiveWindowWalk(t *testing.T) {
+	for _, width := range []uint16{160, 100, 80, 60} {
+		t.Run(strconv.Itoa(int(width)), func(t *testing.T) {
+			path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+			core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
+printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
+			a := liveScene(t, "live-flow", boardLooks()[0].look)
+			draw := func() string {
+				b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+				a.renderFrame(b)
+				lines, _ := encodeFrame(b)
+				return strings.Join(lines, "\n")
+			}
+			for _, label := range []string{"5m", "10m", "30m", "1h", "60s"} {
+				draw()
+				a.key(plainKey(tui.CharKey('W')))
+				if len(a.jobs) != 1 {
+					t.Fatalf("W queued %d writes", len(a.jobs))
+				}
+				a.jobs[0].work(core)(a)
+				a.jobs = nil
+				if a.liveWindowLabel() != label {
+					t.Fatalf("W did not save %s: %+v", label, a.notice)
+				}
+				check := func(want ...string) {
+					frame := strings.Join(strings.Fields(draw()), " ")
+					for _, s := range want {
+						if !strings.Contains(frame, s) {
+							t.Fatalf("missing %q in %s", s, frame)
+						}
+					}
+				}
+				check("TOK / "+label, "HISTORY 1h")
+				if width >= 100 {
+					check("AGENTS / "+label, "BURN / "+label)
+					a.key(plainKey(tui.CharKey('4')))
+					if !a.leaderboard.agents {
+						t.Fatal("4 did not select Agents")
+					}
+					check("BURN / " + label)
+					a.key(plainKey(tui.CharKey('4')))
+					if a.leaderboard.agents {
+						t.Fatal("4 did not return to Providers")
+					}
+				}
+				a.key(plainKey(tui.CharKey('2')))
+				if a.flow.open || a.tab != TabActivity {
+					t.Fatal("2 did not select Activity")
+				}
+				if width >= 100 {
+					check("PEAK TOK / " + label)
+				}
+				a.key(plainKey(tui.CharKey('3')))
+				if !a.flow.open {
+					t.Fatal("3 did not reopen Flow")
+				}
+				a.key(plainKey(tui.CharKey('1')))
+				if a.flow.open || a.tab != TabAgents {
+					t.Fatal("1 did not select Agents")
+				}
+				if width >= 100 {
+					check("BURN / " + label)
+				}
+				a.key(plainKey(tui.CharKey('3')))
+			}
+			a.key(plainKey(tui.CharKey('H')))
+			if a.flow.history {
+				t.Fatal("H did not switch to live traffic")
+			}
+			a.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+			if a.flow.open || a.quit {
+				t.Fatal("Esc did not return to the board")
+			}
+		})
 	}
 }

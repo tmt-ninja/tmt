@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +66,61 @@ func TestActivityLiveListingHues(t *testing.T) {
 		if a.groupStyle("") != tui.NewStyle() || a.groupStyle("absent") != providerStyle(a.look, "") {
 			t.Errorf("%s unknown group confused with a missing hue", theme.name)
 		}
+	}
+}
+
+func TestActivityFlowObservation(t *testing.T) {
+	sample := func(n int) *exchangeTraffic {
+		return readFlow(Obj("sinceMs", Num(0), "observedAtMs", Num(5000), "rows", []any{
+			Obj("bucketStartMs", Num(0), "senderIdentityId", "a", "recipientIdentityId", "b", "kind", "talk", "count", Num(n)),
+			Obj("bucketStartMs", Num(0), "senderIdentityId", "a", "recipientIdentityId", "b", "kind", "reply", "count", Num(1)),
+			Obj("bucketStartMs", Num(0), "senderIdentityId", "a", "recipientIdentityId", "b", "kind", "result", "count", Num(100)),
+		}))
+	}
+	var f liveFlow
+	key := flowRoute{"a", "b"}
+	if f.apply(sample(4), 5000) || f.traffic == nil || len(f.traffic.flows) != 1 || f.traffic.flows[0].count != 5 {
+		t.Fatal("first read must establish one route without manufacturing new messages")
+	}
+	if !f.apply(sample(5), 6000) || !f.apply(sample(7), 7000) || len(f.gains[key]) != 1 || f.gains[key][0].n != 3 {
+		t.Fatal("positive changes should share the five-second bin")
+	}
+	if f.apply(nil, 8000) || !f.failed || f.apply(sample(11), 9000) || f.failed {
+		t.Fatal("recovery must not attribute traffic across a failed read")
+	}
+	if f.apply(sample(2), 130000) || len(f.gains) != 0 {
+		t.Fatal("expired gains survived a rolling count decrease")
+	}
+}
+
+func TestActivityFlowResizeAndPage(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	draw := func(w, h uint16) string {
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, w, h))
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		return strings.Join(lines, "\n")
+	}
+	for _, w := range []uint16{160, 100, 80, 60, 32, 8} {
+		draw(w, 36)
+	}
+	first := draw(60, 10)
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyRight}))
+	if draw(60, 10) == first || a.flow.page != 1 {
+		t.Fatal("page did not visibly advance")
+	}
+	for range len(a.flow.traffic.flows) {
+		a.key(plainKey(tui.KeyCode{Kind: tui.KeyRight}))
+	}
+	if a.flow.page != a.flow.pages-1 {
+		t.Fatal("past last page")
+	}
+	draw(160, 53)
+	if a.flow.page != 0 {
+		t.Fatal("resizing to a single page left stale routes")
+	}
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyLeft}))
+	if a.flow.page != 0 {
+		t.Fatal("past first page")
 	}
 }

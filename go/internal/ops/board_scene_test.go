@@ -44,7 +44,9 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		memberTarget(&room, sceneMember): object(`{"id":"` + sceneMember + `","name":"worker","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`),
 	}}
 	path := filepath.Join(t.TempDir(), "ops.toml")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	// The native scene harness uses the classic layout outside the live cases.
+	// Keep the private file and the displayed preferences in sync for lane writes.
+	if err := os.WriteFile(path, []byte("[board]\nlive_board = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config, err := ReadConfig(path)
@@ -54,8 +56,6 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 	if err := snapshot.configure(config); err != nil {
 		t.Fatal(err)
 	}
-	// The native scene harness opts in only for its three live board cases.
-	snapshot.Preferences.LiveBoardOff = true
 	snapshot.SquadLooks = map[string]Look{room: look}
 	selected := memberTarget(&room, sceneMember)
 	return &boardApp{

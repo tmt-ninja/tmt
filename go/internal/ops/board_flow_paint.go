@@ -164,11 +164,11 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 	}
 	table := tui.NewRect(r.X, r.Bottom()-bottom, r.Width, bottom)
 	r.Height -= bottom
-	compact := r.Height <= 3
+	compact := r.Height <= 3 || r.Width < 40
 	if !compact {
 		if len(eligible) == 0 {
 			line(r, r.Y+2, " No new traffic observed  ·  H for history", muted)
-			if r.Height >= 8 {
+			if r.Height >= 8 && r.Width >= 45 {
 				a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
 			}
 		} else {
