@@ -337,7 +337,7 @@ func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rec
 		room -= max(keep, minTitle)
 	}
 	full := "Checklist"
-	if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+	if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 		full = checklistChip(&summary)
 	}
 	choices := []string{full, "Checklist"}

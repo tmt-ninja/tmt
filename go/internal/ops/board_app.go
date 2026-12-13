@@ -138,7 +138,7 @@ type boardApp struct {
 	follow           bool
 	driver           string // hosted, tmux or herdr
 	rightTab         rightTab
-	checklists       map[checklistKey]checklistSummary
+	notes            notesState
 	headerHover      headerControl
 	searchPreviewTab *OpsTab
 	meters           map[string]*boardMeter

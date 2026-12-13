@@ -17,7 +17,7 @@ import (
 // and writing lists belongs to S6; usage readings to the rate port; the
 // cron view to the cron board reader.
 
-type checklistCounts struct{ todo int }
+type checklistCounts struct{ links, todo int }
 
 // checklistSummary is what the board knows of one list.
 type checklistSummary struct {
@@ -32,7 +32,7 @@ type checklistKey struct {
 }
 
 func (a *boardApp) roomChecklistLabel(room string) string {
-	if summary, ok := a.checklists[checklistKey{room: room}]; ok && summary.counts != nil {
+	if summary, ok := a.notes.summary(checklistKey{room: room}); ok && summary.counts != nil {
 		return fmt.Sprintf("Checklist · %d todo", summary.counts.todo)
 	}
 	return "Checklist"

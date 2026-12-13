@@ -18,7 +18,7 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	checklist := target.Kind == TargetMember && target.HasRoom
 	label := "Checklist"
 	if checklist {
-		if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+		if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 			label = checklistChip(&summary)
 		}
 	}

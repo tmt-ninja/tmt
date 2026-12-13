@@ -87,7 +87,7 @@ func (a *boardApp) framedChecklistKey() (checklistKey, bool) {
 
 func (a *boardApp) framedChecklistOpen() string {
 	if key, ok := a.framedChecklistKey(); ok {
-		if summary, ok := a.checklists[key]; ok && summary.counts != nil && summary.counts.todo > 0 {
+		if summary, ok := a.notes.summary(key); ok && summary.counts != nil && summary.counts.todo > 0 {
 			return itoa(summary.counts.todo)
 		}
 	}

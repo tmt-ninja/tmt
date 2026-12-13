@@ -111,7 +111,7 @@ func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.home.workspace.SquadLooks = nil
 	app.tab = TabAgents
-	app.checklists = map[checklistKey]checklistSummary{{room: sceneRoom, member: sceneMember}: {counts: &checklistCounts{todo: 2}}}
+	app.notes = notesState{lists: map[checklistKey]*notesEntry{{room: sceneRoom, member: sceneMember}: {summary: checklistSummary{counts: &checklistCounts{todo: 2}}}}}
 	document, err := Decode([]byte(`{"spaceId":"work-space","pages":[{"pageId":"12345678-aaaa-4aaa-8aaa-123456789abc","workNumber":"TUI-12","title":"Terminal resize",
 		"summary":{"status":"working","sections":[{"id":"12345678-cccc-4ccc-8ccc-123456789abc","title":"Resize details","state":"working"}],
 		"todos":[{"id":"12345678-bbbb-4bbb-8bbb-123456789abc","number":"TUI-13","text":"Check narrow pane","checked":false}]}}]}`))

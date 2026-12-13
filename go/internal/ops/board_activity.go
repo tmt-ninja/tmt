@@ -341,7 +341,7 @@ func (a *boardApp) todoSpan(row *OpsTreeRow, used, width int) *tui.Span {
 	default:
 		return nil
 	}
-	summary, ok := a.checklists[key]
+	summary, ok := a.notes.summary(key)
 	if !ok || summary.counts == nil || summary.counts.todo == 0 {
 		return nil
 	}

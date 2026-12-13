@@ -202,6 +202,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 		board.layer = "default"
 	}
 	app.reload = startReloadWatch(options.Launcher, now)
+	app.notes.enable()
 	if resume != nil {
 		app.workspace.Visibility = resume.visibility
 		app.pendingResume = resume
@@ -296,6 +297,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.notesReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	jobs = append(jobs, b.app.cronReadJobs()...)
 	return append(jobs, b.app.digestReadJobs()...)
 }
@@ -321,6 +325,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.cronViewed(view)
 			a.digestViewed(view)
 			a.err, a.view = nil, view
+			a.reconcileNotesScope()
 			a.snapshotApplied()
 			// Each view brings the saved terminal list read again.
 			a.saved.refreshDue = true

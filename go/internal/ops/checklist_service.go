@@ -552,3 +552,36 @@ func rustDebugString(text string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// ChecklistPreview is the list as its reader sees it and the room's names.
+type ChecklistPreview struct {
+	ActorID ChecklistID
+	Current ChecklistCurrent
+	Members []ChecklistMemberName
+}
+
+type ChecklistMemberName struct {
+	ID   ChecklistID
+	Name string
+}
+
+// Preview is the whole list with the roster's names, for the board.
+func (s *ChecklistService) Preview() (ChecklistPreview, *ChecklistError) {
+	admission, _, err := s.admit(false, false, nil)
+	if err != nil {
+		return ChecklistPreview{}, err
+	}
+	document, err := s.store.read()
+	if err != nil {
+		return ChecklistPreview{}, err
+	}
+	preview := ChecklistPreview{ActorID: s.actorID, Current: projectChecklist(admission, document, nil)}
+	for _, member := range admission.roster {
+		id, err := ParseChecklistID(member.ID)
+		if err != nil {
+			return ChecklistPreview{}, err
+		}
+		preview.Members = append(preview.Members, ChecklistMemberName{id, member.Name})
+	}
+	return preview, nil
+}
