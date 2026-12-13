@@ -163,6 +163,8 @@ func notesListCase(t *testing.T, scene string, look Look) *boardApp {
 	case "notes-list-completed":
 		items = []ChecklistItemView{notesStamped(notesDone(3), "Review the open checklist", notesActor, minutes)}
 	default:
+		// The recorded frames show this exact link (overlay.rs), so it keeps
+		// the old organization; the link ratchet counts it.
 		items = []ChecklistItemView{
 			notesStamped(notesLink(1), "Notes list design, frame 3", notesAlice, hours),
 			notesStamped(notesView(2, ptr("https://github.com/pj-tmt/tmt/issues/4554"), false, false), "Notes list overlay", notesActor, minutes),
