@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -69,6 +70,16 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 		b, err := clitest.Output(c)
 		if (err == nil) != success || stderr.Len() != 0 {
 			t.Fatalf("%v: %v %s %s", args, err, b, stderr.String())
+		}
+		// The paired CLI can preserve the peer's object order. Compare the
+		// entire strict status object in canonical order. Keep the standalone
+		// Go byte assertions, stop replies and on-disk evidence untouched.
+		if exe != client && args[0] == "status" {
+			status, err := orderedStatus(b)
+			if err != nil {
+				t.Fatalf("invalid status %q: %v", b, err)
+			}
+			return status
 		}
 		return strings.TrimSpace(string(b))
 	}
@@ -324,5 +335,25 @@ func verifyLateMount(t *testing.T, root string, get func() string) {
 	}()
 	if reply := get(); !strings.HasSuffix(reply, "\r\n\r\ncolab") {
 		t.Fatalf("mount: %s", reply)
+	}
+}
+
+func orderedStatus(b []byte) (string, error) {
+	status := jsontext.Value(b)
+	err := status.Format(jsontext.ReorderRawObjects(true), jsontext.AllowDuplicateNames(false))
+	return string(status), err
+}
+
+func TestPairedStatusComparesAllFieldsAcrossObjectOrders(t *testing.T) {
+	// Rust stopped status from Actions 49066877858.
+	const want = `{"lastPort":null,"running":false}`
+	got, err := orderedStatus([]byte(`{"running":false,"lastPort":null}`))
+	if err != nil || got != want {
+		t.Fatalf("stopped status: %s %v", got, err)
+	}
+	for _, raw := range []string{`{"running":false}`, `{"running":false,"lastPort":0}`, `{"running":false,"lastPort":null,"extra":true}`, `{"running":false,"running":false,"lastPort":null}`} {
+		if got, err := orderedStatus([]byte(raw)); err == nil && got == want {
+			t.Fatalf("matched %s", raw)
+		}
 	}
 }
