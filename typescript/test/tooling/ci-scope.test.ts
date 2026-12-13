@@ -3629,6 +3629,9 @@ describe('required CI gate', () => {
     expect(release).toContain('runs-on: ubuntu-latest');
     expect(release).toContain('timeout-minutes: 15');
     expect(release).toContain('pnpm test:run --project=release --maxWorkers=2');
+    const prepareCargo = release.indexOf('working-directory: rust\n        run: cargo --version\n');
+    expect(prepareCargo).toBeGreaterThan(0);
+    expect(prepareCargo).toBeLessThan(release.indexOf('pnpm test:run --project=release'));
     for (const [group, consumer] of [
       ['tooling', tooling],
       ['shell', shell],
