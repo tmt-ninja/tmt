@@ -74,6 +74,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.providerAnswerMouse(event) {
 		return
 	}
+	if a.cronMouse(event) || a.digestMouse(event) {
+		return
+	}
 	if a.panelMouse(event) {
 		return
 	}

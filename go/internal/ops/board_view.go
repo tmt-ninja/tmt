@@ -203,6 +203,8 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
+	a.paintCronOver(buffer)
+	a.paintDigestOver(buffer)
 	a.paintSelection(buffer)
 	a.paintJumpOver(buffer)
 	a.paintUnreadHover(buffer)

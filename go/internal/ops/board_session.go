@@ -296,7 +296,8 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
-	return jobs
+	jobs = append(jobs, b.app.cronReadJobs()...)
+	return append(jobs, b.app.digestReadJobs()...)
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
@@ -317,6 +318,8 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				return
 			}
 			a.applyProviderForms(view)
+			a.cronViewed(view)
+			a.digestViewed(view)
 			a.err, a.view = nil, view
 			a.snapshotApplied()
 			// Each view brings the saved terminal list read again.

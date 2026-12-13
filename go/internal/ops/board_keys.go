@@ -332,6 +332,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if !a.modalOpen() && a.input == nil && !a.searching && a.savedRowKey(key) {
 		return
 	}
+	if a.cronKey(key) || a.digestKey(key) {
+		return
+	}
 	a.workspaceKey(key)
 }
 
