@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // TestAPIRepliedRequestAnswersMatchNativeBytes pairs the request answers
@@ -136,6 +137,12 @@ func startMemberPaneReceiver(t *testing.T, w *liveAPIWorld, command string) stri
 // holds for a bound unmanaged pane, even when a policy has been set.
 func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, func(label, operation, input, identity string) (int, string)) {
 	t.Helper()
+	call := dueLiveWorld(t, w, message)
+	return catMemberPane(t, w), call
+}
+
+func dueLiveWorld(t *testing.T, w *liveAPIWorld, message string) func(label, operation, input, identity string) (int, string) {
+	t.Helper()
 	bindPeer := func() {
 		t.Helper()
 		res := w.run(w.inPane, nil, "name", "Peer", "--save", "--json")
@@ -181,7 +188,7 @@ func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, fun
 		t.Fatalf("%s expected one held request made due: %d %s (%v)", w.rt.name, status, dueAnswer, err)
 	}
 	bindPeer()
-	return catMemberPane(t, w), call
+	return call
 }
 
 // deliveredText waits, bounded, for the pane's file to hold text when the
@@ -365,21 +372,7 @@ func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
 		}
 		// An ordered terminal marker fences input from each completed API
 		// call, so the no-input controls do not rely on a single racy read.
-		transcript := func(marker string) string {
-			t.Helper()
-			w.server.Run("send-keys", "-t", w.pane, "-l", marker)
-			w.server.Run("send-keys", "-t", w.pane, "Enter")
-			for deadline := time.Now().Add(10 * time.Second); ; {
-				data, err := os.ReadFile(delivered)
-				if err == nil && strings.HasSuffix(string(data), marker+"\n") {
-					return string(data)
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("%s: terminal did not consume %s: %q (%v)", w.rt.name, marker, data, err)
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-		}
+		transcript := func(marker string) string { return paneTranscript(t, w, delivered, marker) }
 		step("unmanaged", "unavailable")
 		const first = "unmanaged-fence"
 		if got := transcript(first); got != first+"\n" {
@@ -666,5 +659,119 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 				t.Errorf("live job send differs\n    go: %s\nnative: %s", goAnswer, native[i])
 			}
 		}
+	}
+}
+
+func paneTranscript(t *testing.T, w *liveAPIWorld, delivered, marker string) string {
+	t.Helper()
+	w.server.Run("send-keys", "-t", w.pane, "-l", marker)
+	w.server.Run("send-keys", "-t", w.pane, "Enter")
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		data, err := os.ReadFile(delivered)
+		if err == nil && strings.HasSuffix(string(data), marker+"\n") {
+			return string(data)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: terminal did not consume %s: %q (%v)", w.rt.name, marker, data, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// A held request must reach a verified resumed member at the auto cap even
+// when its saved idle sample belongs to the predecessor. The receiver is a
+// private provider-script-fixture running cat.
+func TestDigestCapDeliversOnceToAdmittedResume(t *testing.T) {
+	for _, driver := range []string{"codex", "agy"} {
+		t.Run(driver, func(t *testing.T) {
+			forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+				if w.rt.name != "go" {
+					t.Skip("Go regression for #7614")
+				}
+				message := "Held for the resumed " + driver
+				call := dueLiveWorld(t, w, message)
+				binary := filepath.Join(w.sandbox, driver)
+				if output, err := clitest.FixtureBuild(w.ctx, "-o", binary, "../../../test/fixtures/provider-script-fixture").CombinedOutput(); err != nil {
+					t.Fatalf("build receiver: %v %s", err, output)
+				}
+				owner, err := strconv.Atoi(strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane, "#{pane_pid}")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Keep the pane shell alive as the launch owner. The child records its
+				// PID before exec. Wait for the named child, not just the PID file.
+				command := "cd " + core.CommandWord(w.sandbox) + " && TMT_TEST_PROVIDER_INTERPRETER=/bin/cat /bin/sh -c 'echo $$ > child; exec ./" + driver + "' > delivered; exit"
+				w.server.Run("send-keys", "-t", w.pane, "-l", command)
+				w.server.Run("send-keys", "-t", w.pane, "Enter")
+				observer := runtime.Observer{Process: process.Runner{}}
+				var child runtime.Incarnation
+				for deadline := time.Now().Add(10 * time.Second); !child.Valid(); {
+					if time.Now().After(deadline) {
+						t.Fatal("private receiver never became ready")
+					}
+					data, _ := os.ReadFile(filepath.Join(w.sandbox, "child"))
+					if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+						child, err = observer.MainInPane(w.ctx, pid, owner, driver)
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					if !child.Valid() {
+						time.Sleep(25 * time.Millisecond)
+					}
+				}
+				parent, err := observer.Observe(w.ctx, owner)
+				if err != nil || parent.State != runtime.Alive {
+					t.Fatal(parent, err)
+				}
+				db, err := sql.Open("sqlite", filepath.Join(w.root, w.rt.database))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				edit := func(query string, args ...any) {
+					t.Helper()
+					result, err := db.ExecContext(w.ctx, query, args...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if n, err := result.RowsAffected(); err != nil || n != 1 {
+						t.Fatalf("changed %d rows: %v", n, err)
+					}
+				}
+				now := time.Now().UnixMilli()
+				edit(`UPDATE bindings SET runtime_state='running',last_transition='resumed',runtime_pid=?2,runtime_start_identity=?3,
+		launch_owner_pid=?4,launch_owner_start_identity=?5,observed_provider_session_id='thread' WHERE identity_id=?1`, w.memberID, child.PID, child.Start, owner, parent.Incarnation.Start)
+				edit(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,
+		provider_session_id,driver_state_version,driver_state,resume_pending_at_ms)
+		VALUES(?1,?4,?4,CASE WHEN ?4='codex' THEN 'embedded' ELSE 'default' END,'thread',3,json_object('activity',json_object(
+		'session','thread','pid',?2,'start','previous','state','idle','turn',NULL,'sinceMs',?3,'lastActivityMs',?3)),?3)`, w.memberID, child.PID, now, driver)
+				edit(`INSERT INTO launch_observations(binding_id,owner_pid,owner_start,driver,created_at_ms,expires_at_ms,preferences_fingerprint,status)
+		SELECT id,launch_owner_pid,launch_owner_start_identity,?4,?2,?2+60000,?3,'intent' FROM bindings WHERE identity_id=?1`, w.memberID, now, strings.Repeat("a", 64), driver)
+				flush := func(busy bool, want string) {
+					t.Helper()
+					status, answer := call("", "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, w.memberID, busy), "")
+					if status != 0 || !strings.Contains(answer, `"state":"`+want+`"`) {
+						t.Fatalf("busy=%v: %d %s, want %s", busy, status, answer, want)
+					}
+				}
+				flush(true, "not_idle")
+				edit("UPDATE launch_observations SET status='admitted' WHERE driver=?", driver)
+				flush(false, "not_idle")
+				edit("UPDATE identity_session_preferences SET stale_at_ms=? WHERE identity_id=?", now, w.memberID)
+				flush(true, "not_idle")
+				edit("UPDATE identity_session_preferences SET stale_at_ms=NULL WHERE identity_id=?", w.memberID)
+				delivered := filepath.Join(w.sandbox, "delivered")
+				if got := paneTranscript(t, w, delivered, "before-cap"); got != "before-cap\n" {
+					t.Fatalf("premature input %q", got)
+				}
+				flush(true, "delivered")
+				flush(true, "nothing_due")
+				got := paneTranscript(t, w, delivered, "after-cap")
+				if strings.Count(got, message) != 1 || strings.Count(got, "--receipt ") != 1 {
+					t.Fatalf("expected one full checklist: %q", got)
+				}
+			})
+		})
 	}
 }

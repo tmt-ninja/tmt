@@ -23,6 +23,51 @@ func (s *Storage) DigestIdleBinding(ctx context.Context, id core.IdentityID) (*c
 	return fence, nil
 }
 
+// A pending resume records provider learning, which can lag foreground
+// admission indefinitely. It is not itself proof of a live session. Require
+// the current binding's admitted owner and the same remembered thread. A new
+// pending mark fences an older admission. Native launchers may create the
+// observation slightly after the mark, so their timestamps need not be equal.
+func admittedDigestResume(r records, id core.IdentityID) (bool, error) {
+	var admitted bool
+	err := r.one(`SELECT EXISTS(
+		SELECT 1 FROM bindings b
+		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+		JOIN launch_observations l ON l.binding_id=b.id AND l.owner_pid=b.launch_owner_pid AND l.owner_start=b.launch_owner_start_identity
+		WHERE b.identity_id=? AND b.transport='tmux' AND b.runtime_state='running'
+		AND b.observed_provider_session_id=p.provider_session_id AND p.stale_at_ms IS NULL
+		AND p.remembered_harness IN ('codex','agy') AND l.driver=p.remembered_harness
+		AND l.status='admitted' AND l.created_at_ms>=p.resume_pending_at_ms)`, id).Scan(&admitted)
+	return admitted, err
+}
+
+// DigestLiveBinding returns a candidate for the guarded flush. Host,
+// process and pane proof are still required before claiming and sending.
+func (s *Storage) DigestLiveBinding(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+	var fence *core.DigestLaunchFence
+	err := s.transact(ctx, true, func(r records) error {
+		snapshot, err := r.Bindings().ReadResume(id)
+		if err != nil || snapshot == nil || snapshot.PriorBinding == nil || snapshot.Selected == nil {
+			return err
+		}
+		b, remembered := snapshot.PriorBinding, snapshot.Selected
+		if remembered.StaleAtMs != nil || b.Session.ProviderSessionID == nil || *b.Session.ProviderSessionID != remembered.ProviderSession {
+			return nil
+		}
+		if remembered.PendingAtMs != nil {
+			if ok, err := admittedDigestResume(r, id); err != nil || !ok {
+				return err
+			}
+		}
+		fence = &core.DigestLaunchFence{Expected: *b, Driver: remembered.Driver, ProviderSession: remembered.ProviderSession}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return fence, nil
+}
+
 func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFence, error) {
 	recipient, err := digestRecipientEvidence(r, id)
 	if isNoRows(err) {
@@ -39,6 +84,11 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 	driver, activity := recipient.savedIdleActivity()
 	tmuxLaunchProof := binding.Server.Host == "tmux" && driver != "pi"
 	if tmuxLaunchProof {
+		if !recipient.currentUsage {
+			if ok, err := admittedDigestResume(r, id); err != nil || !ok {
+				return nil, err
+			}
+		}
 		if session.RuntimeState != "running" {
 			return nil, nil
 		}
@@ -56,16 +106,13 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 	return &core.DigestLaunchFence{Expected: *binding, Driver: driver, ProviderSession: activity.Session}, nil
 }
 
-// Native idle_entry uses remembered activity independently of the usage
-// freshness flags. Keep the existing tmux reader's admission separate.
+// Activity must match the exact process even when a resumed launch is
+// admitted. A prior incarnation's idle report never authorizes delivery.
 func (d digestRecipient) savedIdleActivity() (core.DriverName, *launchActivity) {
 	driver := d.rememberedDriver
 	tmuxLaunchProof := d.binding.Server.Host == "tmux" && (driver == nil || *driver != "pi")
 	if tmuxLaunchProof {
 		driver = d.driver
-		if !d.currentUsage {
-			return "", nil
-		}
 	}
 	if !supportsDigestIdleDriver(driver, d.stateVersion) {
 		return "", nil
