@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
-	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
@@ -74,37 +72,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 	}
 	until("\x1b[?1049h")
-	// The first read landed and was drawn: the board may move the cursor
-	// between words, so read the decoded screen, not the raw bytes.
-	drawn := func() bool {
-		frame := tui.TerminalScreenFromSnapshot(100, 24, seen).Frame()
-		for row := range frame.Rows {
-			var line strings.Builder
-			for column := range frame.Cols {
-				cell, _ := frame.Cell(column, row)
-				if cell.Text == "" && !cell.Continuation {
-					line.WriteByte(' ')
-				}
-				line.WriteString(cell.Text)
-			}
-			if strings.Contains(line.String(), "Common pool") {
-				return true
-			}
-		}
-		return false
-	}
-	deadline := time.After(10 * time.Second)
-	for !drawn() {
-		select {
-		case chunk, ok := <-output:
-			if !ok {
-				t.Fatalf("terminal closed before Common pool was drawn: %q", seen)
-			}
-			seen = append(seen, chunk...)
-		case <-deadline:
-			t.Fatalf("Common pool not drawn within 10s: %q", seen)
-		}
-	}
+	until("Common pool") // the first read landed and was drawn
 	if _, err := master.Write([]byte("q")); err != nil {
 		t.Fatal(err)
 	}
