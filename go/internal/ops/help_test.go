@@ -38,6 +38,14 @@ func TestHelpMatchesNativePages(t *testing.T) {
 			t.Errorf("%q: no command", path)
 			continue
 		}
+		// #7420 expands Go's permissions. Keep the released Rust capture
+		// intact and compare both complete pages with just that rule changed.
+		if path == "squad cron" {
+			const old = "Writes require the recorded user or the squad's lead. Change announcements are best effort."
+			const revised = "Members can add, edit, pause, resume and remove their own jobs. Only the recorded user or squad lead can manage other jobs, reassign jobs or send now. The lead is notified of member changes when possible."
+			page.Stdout = strings.Replace(page.Stdout, old, revised, 1)
+			page.Color = strings.Replace(page.Color, old, revised, 1)
+		}
 		if got := c.Help(clistyle.Terminal{}); got != page.Stdout {
 			t.Errorf("%q plain:\n--- got\n%s\n--- want\n%s", path, got, page.Stdout)
 		}

@@ -127,6 +127,86 @@ func (f *cronFixture) must(applied CronApplied, err *SquadError) CronJob {
 	return applied.Job.Job
 }
 
+func TestCronMemberRecordedUserRequiresHumanVerdict(t *testing.T) {
+	f := newCronFixture(t)
+	for _, missing := range []bool{false, true} {
+		for _, kind := range []any{nil, "unknown", "agent", "human"} {
+			f.change(func(m *Object) { m.Set("callerKind", kind).Set("missingPane", missing) })
+			for _, rules := range []managementRules{cronRules, digestRules} {
+				actor, err := managementActor(f.core, nil, rules)
+				if kind == "human" {
+					if err != nil || actor.ID != cronUser {
+						t.Fatalf("human missing=%v: %+v %v", missing, actor, err)
+					}
+				} else if err == nil || err.Code != "SQUAD_SENDER_UNKNOWN" || actor.ID != "" {
+					t.Fatalf("kind=%v missing=%v: %+v %v", kind, missing, actor, err)
+				}
+			}
+		}
+	}
+}
+
+func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
+	f := newCronFixture(t)
+	f.change(func(m *Object) { m.Set("caller", cronWorker) })
+	worker, err := CronActor(f.core, nil)
+	if err != nil || worker.ID != cronWorker {
+		t.Fatal(worker, err)
+	}
+	job := f.must(f.add(worker, cronWorker))
+	if job.OwnerID == nil || *job.OwnerID != worker.ID {
+		t.Fatal(job)
+	}
+	job = f.must(f.mutate(worker, job, CronMutation{Kind: CronEdit, Message: ptr("mine")}))
+	if job.Message != "mine" {
+		t.Fatal(job)
+	}
+	job = f.must(f.mutate(worker, job, CronMutation{Kind: CronPauseJob}))
+	if job.Pause == nil || job.Pause.By != cronWorker {
+		t.Fatal(job)
+	}
+	job = f.must(f.mutate(worker, job, CronMutation{Kind: CronResume}))
+	if job.Pause != nil {
+		t.Fatal(job)
+	}
+	if removed, err := f.mutate(worker, job, CronMutation{Kind: CronRemove}); err != nil || !removed.Changed || len(f.currentJobs()) != 0 {
+		t.Fatal(removed, err)
+	}
+	notices, _ := Arr(f.model().Get("notices"))
+	if len(notices) != 5 {
+		t.Fatal(Encode(notices))
+	}
+	for _, notice := range notices {
+		if Encode(Path(notice, "input", "recipientIds")) != `["`+cronLead+`"]` || !strings.Contains(Encode(Path(notice, "input", "message")), "worker") {
+			t.Fatal(Encode(notice))
+		}
+	}
+	theirs := f.must(f.add(f.actor(cronLead), cronLead))
+	own := f.must(f.add(worker, cronWorker))
+	before := Encode(f.model().Get("jobs"))
+	denied := func(_ CronApplied, err *SquadError) {
+		t.Helper()
+		if err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "Sol") {
+			t.Fatal(err)
+		}
+	}
+	denied(f.add(worker, cronLead))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronPauseJob}))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronRemove}))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronReassign, OwnerID: cronWorker}))
+	denied(f.mutate(worker, own, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
+	if _, _, _, err := RunCronManual(f.core, jobKeyOf(&own), worker, own.Revision, "manual"); err == nil || err.Code != cronRules.denied {
+		t.Fatal(err)
+	}
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	if _, err := f.mutate(worker, own, CronMutation{Kind: CronRemove}); err == nil || err.Code != cronRules.denied {
+		t.Fatal(err)
+	}
+	if after := Encode(f.model().Get("jobs")); after != before {
+		t.Fatal("refused job changes reached storage", after)
+	}
+}
+
 func TestMissingSquadOwnerIsListedPausedAndReaddingItDoesNotResume(t *testing.T) {
 	f := newCronFixture(t)
 	user := f.actor(cronUser)
