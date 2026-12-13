@@ -15,8 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
-
 func TestRemoteOfflineMatchesNative(t *testing.T) {
 	for _, arm := range []struct{ name, executable string }{
 		{"native", os.Getenv("TMT_GO_PARITY_REMOTE_NATIVE")},
