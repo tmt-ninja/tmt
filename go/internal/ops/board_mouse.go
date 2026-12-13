@@ -53,7 +53,7 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.flow.open {
-		if a.leaderboard.mouse(event) {
+		if a.overlayMouse(event) || a.leaderboard.mouse(event) {
 			return
 		}
 		if left(event, tui.MouseDown) {

@@ -124,3 +124,45 @@ func TestActivityFlowResizeAndPage(t *testing.T) {
 		t.Fatal("past first page")
 	}
 }
+
+func TestActivityFlowLatePreview(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	b := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+	mutation := Obj("kind", "focus.clear")
+	show := func() {
+		a.orchPreviewed("End focus?", mutation, Obj("mutation", mutation), nil)
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		if !strings.Contains(strings.Join(lines, "\n"), "End focus?") || len(a.confirm.hits.Buttons) != 2 {
+			t.Fatal("Flow did not paint the arriving preview")
+		}
+	}
+	show()
+	var route tui.Rect
+	for r := range a.flow.heat.hits {
+		if !a.confirm.hits.Outer.Contains(tui.Position{X: r.X, Y: r.Y}) {
+			route = r
+			break
+		}
+	}
+	if route.IsEmpty() {
+		t.Fatal("expected a painted route outside the dialog")
+	}
+	click := func(r tui.Rect) {
+		a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: r.X, Row: r.Y})
+	}
+	a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: route.X, Row: route.Y})
+	click(route)
+	if a.confirm != nil || a.flow.heat.hovered != (flowRoute{}) || a.flow.heat.pinned != (flowRoute{}) || len(a.jobs) != 0 {
+		t.Fatal("outside click must only cancel the preview")
+	}
+	show()
+	click(*a.confirm.hits.Buttons[0])
+	if a.confirm != nil || len(a.jobs) != 1 || !a.flow.open {
+		t.Fatal("clicking the painted action must apply once without leaving Flow")
+	}
+	click(route)
+	if a.flow.heat.pinned == (flowRoute{}) {
+		t.Fatal("the route must accept clicks again after the dialog closes")
+	}
+}

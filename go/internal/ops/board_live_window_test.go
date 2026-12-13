@@ -149,3 +149,25 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 		})
 	}
 }
+
+func TestActivityLiveSettingsScope(t *testing.T) {
+	_, c := viewFixture(t, "[board]\nlive_board=false\nlive_window='30m'\n")
+	for _, scope := range []*string{nil, ptr("product")} {
+		settings, err := c.Settings(scope, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"board.live_board": false, "board.live_window": "30m"}
+		for _, row := range settings.Entries {
+			if value, ok := want[row.Key]; ok {
+				if row.Value != value || row.Editable != (scope == nil) {
+					t.Fatalf("wrong live setting for squad scope=%t: %+v", scope != nil, row)
+				}
+				delete(want, row.Key)
+			}
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing live settings: %v", want)
+		}
+	}
+}

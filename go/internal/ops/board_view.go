@@ -155,6 +155,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		tui.PaintLeft(buffer, header, tui.StyledLine(" ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic", a.role(clistyle.RoleText)))
 		a.paintTabs(buffer, tabs)
 		a.paintFlow(buffer, body, footer)
+		if a.modalOpen() {
+			a.renderBoardOverlays(buffer, body)
+		}
 		return
 	}
 	a.paintShell(buffer, header)
@@ -179,6 +182,33 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
+	a.renderBoardOverlays(buffer, body)
+	a.paintMentions(buffer)
+	a.paintSkills(buffer)
+	if a.modalOpen() {
+		a.look.selectedWords(buffer, nil, a.tinted)
+	} else {
+		a.look.selectedWords(buffer, a.ink, a.tinted)
+	}
+	// The hovered idle-alert cell reads as a control.
+	if area := a.idleHoverArea; area != nil && !a.modalOpen() {
+		for y := area.Y; y < area.Bottom(); y++ {
+			for x := area.X; x < area.Right(); x++ {
+				if cell := buffer.At(x, y); cell != nil {
+					cell.SetStyle(a.look.role(clistyle.RoleAccent))
+				}
+			}
+		}
+	}
+	a.paintCronOver(buffer)
+	a.paintDigestOver(buffer)
+	a.paintSelection(buffer)
+	a.paintJumpOver(buffer)
+	a.paintUnreadHover(buffer)
+}
+
+// A preview requested on Activity can arrive after the switch to Flow.
+func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	// Help is the lowest overlay: dialogs opened from it paint above.
 	a.renderProviderAnswer(buffer, body)
 	a.renderTerminalKeys(buffer, body)
@@ -212,28 +242,6 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderSettings(buffer, body)
 	a.renderThemePicker(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
-	a.paintMentions(buffer)
-	a.paintSkills(buffer)
-	if a.modalOpen() {
-		a.look.selectedWords(buffer, nil, a.tinted)
-	} else {
-		a.look.selectedWords(buffer, a.ink, a.tinted)
-	}
-	// The hovered idle-alert cell reads as a control.
-	if area := a.idleHoverArea; area != nil && !a.modalOpen() {
-		for y := area.Y; y < area.Bottom(); y++ {
-			for x := area.X; x < area.Right(); x++ {
-				if cell := buffer.At(x, y); cell != nil {
-					cell.SetStyle(a.look.role(clistyle.RoleAccent))
-				}
-			}
-		}
-	}
-	a.paintCronOver(buffer)
-	a.paintDigestOver(buffer)
-	a.paintSelection(buffer)
-	a.paintJumpOver(buffer)
-	a.paintUnreadHover(buffer)
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the
