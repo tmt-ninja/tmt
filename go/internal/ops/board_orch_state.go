@@ -72,6 +72,9 @@ type orchControlKind uint8
 const (
 	controlSelectSection orchControlKind = iota
 	controlMatrixCell
+	controlPlan
+	controlEndedRow
+	controlJob
 )
 
 // orchControl is what a press on a painted orchestration area does.
@@ -80,6 +83,8 @@ type orchControl struct {
 	section  orchSection
 	row, col int
 	header   orchHeader
+	// index is a plan's (controlPlan) or a job's (controlJob).
+	index int
 }
 
 type orchHit struct {
@@ -187,6 +192,22 @@ func (s *orchState) ruleRows() []orchRuleRow {
 		}
 	}
 	return rows
+}
+
+// selectedRuleRow is the selected Rules row.
+func (s *orchState) selectedRuleRow() *orchRuleRow {
+	rows := s.ruleRows()
+	snapshot := s.snapshot()
+	for i := range rows {
+		switch {
+		case s.onEnded && rows[i].isEnded:
+			return &rows[i]
+		case !s.onEnded && !rows[i].isEnded && snapshot != nil && s.planSelection != nil && rows[i].plan < len(snapshot.planRows) &&
+			snapshot.planRows[rows[i].plan].id == *s.planSelection:
+			return &rows[i]
+		}
+	}
+	return nil
 }
 
 func (s *orchState) selectedPlan() *orchPlanRow {
