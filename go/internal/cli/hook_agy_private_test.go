@@ -207,13 +207,18 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 			if stage == "later-waiting" {
 				execSQL("UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting') WHERE identity_id=?", identity.ID)
 			}
+			name := prefix + stage
+			var finish func()
+			if stage == "foreign" {
+				finish = competingAgyLaunch(t, db)
+			}
 			var beforeCursor uint64
 			if err := db.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&beforeCursor); err != nil {
 				t.Fatal(err)
 			}
-			name := prefix + stage
 			send(name)
-			snapshot := promptSnapshot{Output: readStage(name)}
+			output := readStage(name)
+			snapshot := promptSnapshot{Output: output}
 			want := expected
 			if stage == "foreign" {
 				want = "{}"
@@ -251,6 +256,9 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 				if snapshot != previous {
 					t.Fatalf("%s changed rows: %+v, prior %+v", name, snapshot, previous)
 				}
+			}
+			if finish != nil {
+				finish()
 			}
 			results = append(results, snapshot)
 		}
@@ -372,8 +380,16 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 				execSQL(`CREATE TRIGGER fail_gy_form BEFORE INSERT ON provider_forms BEGIN SELECT RAISE(ABORT,'fixture form error'); END`)
 			}
 			name := prefix + stage
+			var finish func()
+			if stage == "tool-foreign" {
+				finish = competingAgyLaunch(t, db)
+			}
 			send(name)
-			if got := readStage(name); stage != "tool-before" && got != "{}" {
+			output := readStage(name)
+			if finish != nil {
+				finish()
+			}
+			if got := output; stage != "tool-before" && got != "{}" {
 				t.Fatalf("%s output = %q, want empty provider object", name, got)
 			}
 			if stage == "tool-form-failure" {
@@ -1582,4 +1598,25 @@ func assertAgyStartRefusal(t *testing.T, ctx context.Context, db *sql.DB, stderr
 		t.Fatalf("Agy refusal row = %q, %v, want %q and a current timestamp", raw, err, want)
 	}
 	return raw
+}
+
+// A different key alone is now a valid switch. Keep the foreign-key refusal
+// vectors under a competing admission so the old caller cannot select a
+// different conversation while another launcher is taking over.
+func competingAgyLaunch(t *testing.T, db *sql.DB) func() {
+	t.Helper()
+	now := hookNowMs()
+	result, err := db.Exec(`INSERT INTO launch_observations(binding_id,owner_pid,owner_start,driver,created_at_ms,expires_at_ms,preferences_fingerprint,status)
+ SELECT id,119,'competing-owner','agy',?,?,?,'intent' FROM bindings`, now, now+60000, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("competing launch: %d %v", n, err)
+	}
+	return func() {
+		if _, err := db.Exec("DELETE FROM launch_observations WHERE owner_start='competing-owner'"); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

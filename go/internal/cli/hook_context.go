@@ -259,17 +259,6 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 		func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) }, use)
 }
 
-// Native verified_caller attributes ordinary turns to the verified pane
-// and process. An explicit bind can already have admitted that same key
-// under a new binding ID. Never let an old launch adopt or replace a key.
-func reboundClaudeTurn(current *core.ResumeSnapshot, main core.ProcessIncarnation, launch hookCoordinates, session string) bool {
-	b := current.PriorBinding
-	return b.Server.Host == "tmux" && b.IdentityID == launch.IdentityID && b.ID != launch.BindingID &&
-		b.Session.RuntimeState == "running" && b.Session.StartRefusal == nil &&
-		matchesIndependentRememberedKey(current, main, core.DriverClaude, core.ResumeRuntimeDefault) &&
-		current.Selected.ProviderSession == session && current.Selected.StaleAtMs == nil && current.Selected.PendingAtMs == nil
-}
-
 // withIndependentTmuxHook observes one exact ownerless tmux caller and keeps
 // its bounded store open for the callback. The handled flag distinguishes a
 // matched binding with an unproved process from a caller with no such binding.
@@ -404,7 +393,12 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 		if start == nil {
 			return hookReport{}, true
 		}
-		recordIndependentRefusal(ctx, store, current, start.driver, start.session, ports.StartRefusalProcessUnverified)
+		// A locator copied from outside the pane cannot write a diagnostic.
+		panePID := int(probe.Panes[0].PID)
+		inside, err := (runtime.Observer{Process: process.Runner{}}).InProcessTree(ctx, os.Getpid(), panePID, panePID)
+		if err == nil && inside {
+			recordIndependentRefusal(ctx, store, current, start.driver, start.session, ports.StartRefusalProcessUnverified)
+		}
 		return start.refused, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
@@ -413,13 +407,10 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 
 // runIndependentClaudePrompt mirrors native observe_main_event for an
 // already-bound, independently started Claude in a verified tmux pane.
-func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string, launch *hookCoordinates) output.Report {
+func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string) output.Report {
 	report, _ := app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
-		if launch != nil && !reboundClaudeTurn(current, incarnation, *launch, session) {
-			return hookReport{}
-		}
 		return app.commitIndependentClaudePrompt(ctx, root, body, session, store, current, probe, incarnation, read)
 	})
 	return report

@@ -3316,6 +3316,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	callback := func(stage string) string {
 		t.Helper()
+		if strings.Contains(stage, "foreign") {
+			defer competingAgyLaunch(t, db)()
+		}
 		send(stage)
 		out := read(stage)
 		// Repeated stages must wait for their own atomically published output.
@@ -4115,10 +4118,12 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 			t.Fatalf("%s: expected clean admitted launch before PreInvocation, got %s", test.name, got)
 		}
 		write("UPDATE identity_session_preferences SET " + test.preference)
+		finish := competingAgyLaunch(t, db)
 		before := readRows()
 		if got := callback("later-context"); got != "{}" || readRows() != before {
 			t.Fatalf("%s: later PreInvocation returned %q or changed the binding, preferences or capture rows", test.name, got)
 		}
+		finish()
 		// Native Learning::note defaults to input/not_admitted when the
 		// admitted observation did not already have a diagnostic.
 		const want = `["admitted","input","not_admitted","stopped:unknown:not_current"]`

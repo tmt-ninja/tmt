@@ -90,7 +90,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		if !independentHookHost(binding) || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != event.Runtime {
 			return false, nil
 		}
-		return r.observeCodexTurnStart(event, "")
+		return r.observeCodexTurnStart(event, "", 0)
 	}
 	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *binding, Owner: event.Owner})
 	if err != nil || launch == nil || launch.driver != core.DriverCodex || event.ObservedAtMs < launch.starts {
@@ -133,13 +133,14 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	if err != nil {
 		return false, err
 	}
-	if turnStart && digest != launch.digest {
-		matches, err := r.currentCodexPrompt(event, launch.starts)
-		if err != nil || !matches {
-			return false, err
+	if turnStart {
+		// Activity follows the verified binding and current selection. Only a
+		// launch still owning its exact preferences may advance its fingerprint.
+		fence := ""
+		if digest == launch.digest {
+			fence = digest
 		}
-		// Do not promote the narrower prompt proof to a launch fingerprint.
-		return r.observeCodexTurnStart(event, "")
+		return r.observeCodexTurnStart(event, fence, launch.starts)
 	}
 	if digest != launch.digest {
 		ok, err := r.matchingResumeObservation(binding.IdentityID, core.DriverCodex, event.Mode, event.Session, launch.digest, launch.starts, !turnStart)
@@ -149,9 +150,6 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	}
 	if launch.status != "admitted" {
 		return r.observePendingCodexHook(event, *launch)
-	}
-	if turnStart {
-		return r.observeCodexTurnStart(event, launch.digest)
 	}
 	return r.observeAdmittedCodexHook(event, *launch)
 }

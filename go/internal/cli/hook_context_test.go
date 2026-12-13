@@ -707,23 +707,48 @@ esac
 						t.Fatalf("extension identity = %v", input["identityId"])
 					}
 					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,0]],["bound","pending"],1]`, firstTurn))
+					// The same live provider can change its key without ending the
+					// prior session. Rust drops this prompt. Go learns it (#7631).
+					switched := rt.name == "Go"
+					switchOutput := ""
+					if switched {
+						switchOutput = want
+					}
 					send(tc.foreign)
-					if got := read(tc.foreign); got != "" {
+					if got := read(tc.foreign); got != switchOutput {
 						t.Fatalf("foreign prompt = %q", got)
 					}
+					endOutput, afterEnd := "", "unknown"
+					if switched {
+						afterEnd = "running"
+						endOutput = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+					}
 					send(tc.end)
-					if got := read(tc.end); got != "" {
+					if got := read(tc.end); got != endOutput {
 						t.Fatalf("end output = %q", got)
 					}
-					assertManagedPromptRuntime(t, ctx, root, "unknown")
+					transition := "ended"
+					if switched {
+						transition = "started"
+					}
+					assertManagedPromptRuntime(t, ctx, root, afterEnd, transition)
 					send(tc.afterEnd)
 					if got := read(tc.afterEnd); got != want {
 						t.Fatalf("prompt after end = %q, want %q", got, want)
 					}
-					assertManagedPromptRuntime(t, ctx, root, "running")
-					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,1],[%s,0]],["bound","pending"],1]`,
-						firstTurn, nextTurn))
-					if got := read("prompt-context.calls"); got != "context\ncontext\n" {
+					assertManagedPromptRuntime(t, ctx, root, "running", transition)
+					calls := "context\ncontext\n"
+					closed := fmt.Sprintf("[%s,1],", firstTurn)
+					if switched {
+						calls += "context\n"
+						closed += closed
+					}
+					states := `["bound","pending"]`
+					if switched {
+						states = `["no_answer","bound"]`
+					}
+					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[%s[%s,0]],%s,1]`, closed, nextTurn, states))
+					if got := read("prompt-context.calls"); got != calls {
 						t.Fatalf("extension calls = %q, want current and continued prompt calls", got)
 					}
 				})
@@ -778,7 +803,7 @@ func assertManagedPromptBatches(t *testing.T, ctx context.Context, root home.Roo
 	}
 }
 
-func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Root, want string) {
+func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Root, want, wantTransition string) {
 	t.Helper()
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
 	db, err := sql.Open("sqlite", dsn.String())
@@ -788,8 +813,8 @@ func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Roo
 	defer db.Close()
 	var state, transition string
 	if err := db.QueryRowContext(ctx, "SELECT runtime_state,last_transition FROM bindings").Scan(&state, &transition); err != nil ||
-		state != want || transition != "ended" {
-		t.Fatalf("runtime after lifecycle callback = %q/%q (%v), want %s/ended", state, transition, err, want)
+		state != want || transition != wantTransition {
+		t.Fatalf("runtime after lifecycle callback = %q/%q (%v), want %s/%s", state, transition, err, want, wantTransition)
 	}
 }
 
@@ -1391,19 +1416,27 @@ IFS= read -r keep
 		current.transition = "forked"
 		check(current, 1, "")
 		wantWarning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
-		if out, stderr := sendResult(10, start("fork", foreign)); out != "" || stderr != wantWarning {
+		open, refusal, successor := 1, "admission_refused", resumed
+		if launcher != os.Getenv("TMT_GO_PARITY_NATIVE") {
+			// Go learns even a different-thread fork from the verified main.
+			if out, stderr := sendResult(10, start("fork", foreign)); !strings.Contains(out, string(named.ID)) || stderr != "" {
+				t.Fatalf("verified fork stdout=%q stderr=%q", out, stderr)
+			}
+			current.observed, current.remembered = foreign, foreign
+			open, refusal, successor = 0, "", foreign
+		} else if out, stderr := sendResult(10, start("fork", foreign)); out != "" || stderr != wantWarning {
 			t.Fatalf("different-thread Fork stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
 		}
-		check(current, 1, "admission_refused")
+		check(current, open, refusal)
 		if out, stderr := sendResult(11, end(cleared)); out != "" || stderr != wantWarning {
 			t.Fatalf("old-thread End stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
 		}
-		check(current, 1, "admission_refused")
-		if out := send(12, end(resumed)); out != "" {
+		check(current, open, refusal)
+		if out := send(12, end(successor)); out != "" {
 			t.Fatalf("successor End returned context: %q", out)
 		}
 		current.state, current.transition = "unknown", "ended"
-		check(current, 0, "admission_refused")
+		check(current, 0, refusal)
 		return strings.Join(outputs, "\n")
 	}
 	if stopMode == "clear-turnover" {
@@ -1475,7 +1508,9 @@ IFS= read -r keep
 		}
 	}
 	checkInput()
-	if got := event(4, "22222222-2222-4222-8222-222222222222"); got != "" {
+	// Unlike the verified main-process switch above, a subagent cannot
+	// change the main session even if it inherits every pane coordinate.
+	if got := send(4, `{"hook_event_name":"UserPromptSubmit","agent_id":"child","session_id":"22222222-2222-4222-8222-222222222222","turn_id":"fixture-turn","prompt":"private prompt"}`); got != "" {
 		t.Fatalf("foreign prompt = %q", got)
 	}
 	calls("context\ncontext\n")
@@ -1602,18 +1637,29 @@ IFS= read -r keep
 		}
 		endIndex, wantCalls = index+2, wantCalls+"context\ncontext\n"
 	}
+	endSession := session
 	if provider == "claude" && stopMode != "" {
-		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
+		learn := launcher != os.Getenv("TMT_GO_PARITY_NATIVE")
+		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event, learn)
+		if learn {
+			endSession = "22222222-2222-4222-8222-222222222222"
+			wantRow.observed, wantRow.remembered = endSession, endSession
+		}
 		endIndex, wantCalls = 11, wantCalls+"context\n"
 	}
-	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
+	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, endSession)); got != "" {
 		t.Fatalf("same-key end = %q", got)
 	}
 	wantRow.state, wantRow.transition = "unknown", "ended"
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("end session = %+v, want %+v", got, wantRow)
 	}
-	if got := event(endIndex+1, session); got != "" {
+	after := ""
+	if launcher != os.Getenv("TMT_GO_PARITY_NATIVE") {
+		after = want
+		wantCalls += "context\n"
+	}
+	if got := event(endIndex+1, endSession); got != after {
 		t.Fatalf("post-end prompt = %q", got)
 	}
 	calls(wantCalls)
@@ -1698,7 +1744,7 @@ func checkIndependentCodexInterrupts(t *testing.T, ctx context.Context, root hom
 }
 
 func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
-	mode, session, promptContext string, send, prompt func(int, string) string,
+	mode, session, promptContext string, send, prompt func(int, string) string, learn bool,
 ) {
 	t.Helper()
 	queuePath := filepath.Join(root.Dir, "hook-writes.db")
@@ -1766,6 +1812,10 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	stop(9, session, "private final")
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
+	if learn {
+		// The new key is learned, but it has no admitted prompt to answer.
+		wantFinal = strings.Replace(wantFinal, `["no_admitted_start",0]`, `["no_admitted_start",0],["no_admitted_start",1]`, 1)
+	}
 	rows(wantFinal)
 }
 
@@ -2652,53 +2702,4 @@ IFS= read -r keep
 	}
 	normalize := strings.NewReplacer(readerID, "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
 	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(current) + "\n" + normalize.Replace(legacy)
-}
-
-func TestReboundClaudeTurnRequiresCurrentIndependentKey(t *testing.T) {
-	main := core.ProcessIncarnation{PID: 42, StartIdentity: "provider"}
-	launch := hookCoordinates{IdentityID: "worker", BindingID: "old"}
-	for _, change := range []string{"exact", "other identity", "same binding", "other host", "managed", "plain", "refused", "ended", "unadmitted", "reused PID", "foreign session", "other driver", "other mode", "stale", "pending", "forgotten"} {
-		t.Run(change, func(t *testing.T) {
-			binding := core.Binding{ID: "new", IdentityID: "worker", Server: core.ServerEvidence{Host: "tmux"},
-				Session: core.BindingSessionState{RuntimeState: "running", Runtime: &main, ProviderSessionID: new("session")}}
-			selected := &core.ResumeSession{Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault, ProviderSession: "session"}
-			switch change {
-			case "other identity":
-				binding.IdentityID = "other"
-			case "same binding":
-				binding.ID = launch.BindingID
-			case "other host":
-				binding.Server.Host = "pty"
-			case "managed":
-				binding.Session.LaunchOwner = &main
-			case "plain":
-				binding.Session.PlainProgram = new("shell")
-			case "refused":
-				binding.Session.StartRefusal = new("driver_mismatch")
-			case "ended":
-				binding.Session.RuntimeState = "ended"
-			case "unadmitted":
-				binding.Session.Runtime = nil
-			case "reused PID":
-				binding.Session.Runtime = &core.ProcessIncarnation{PID: main.PID, StartIdentity: "other"}
-			case "foreign session":
-				binding.Session.ProviderSessionID = new("other")
-				selected.ProviderSession = "other"
-			case "other driver":
-				selected.Driver = core.DriverCodex
-			case "other mode":
-				selected.Mode = core.ResumeRuntimeShared
-			case "stale":
-				selected.StaleAtMs = new(uint64(1))
-			case "pending":
-				selected.PendingAtMs = new(uint64(1))
-			case "forgotten":
-				selected = nil
-			}
-			current := &core.ResumeSnapshot{PriorBinding: &binding, Selected: selected}
-			if reboundClaudeTurn(current, main, launch, "session") != (change == "exact") {
-				t.Fatal("unexpected rebound turn admission")
-			}
-		})
-	}
 }

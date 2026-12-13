@@ -25,8 +25,8 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 		}
 		if q.Launch != nil {
 			if q.Opportunity == core.DigestOpportunityIdle && q.Launch.Expected.Server.Host != "" &&
-				q.Launch.Expected.Server.Host != "tmux" {
-				err = verifyNonTmuxIdleLaunch(r, q.IdentityID, *q.Launch)
+				(q.Launch.Expected.Server.Host != "tmux" || q.Launch.Expected.Session.LaunchOwner == nil) {
+				err = verifyIdleEvidence(r, q.IdentityID, *q.Launch)
 			} else {
 				err = verifyDigestLaunch(r, q)
 			}
@@ -106,9 +106,8 @@ func verifyDigestLaunch(r records, q core.DigestClaim) error {
 		return err
 	}
 	expected := fence.Expected
-	ownerOptional := q.Opportunity == core.DigestOpportunityIdle && fence.Driver == core.DriverAgy
 	if found == nil || expected.IdentityID != id || found.Session.RuntimeState != "running" ||
-		found.Session.Runtime == nil || (!ownerOptional && found.Session.LaunchOwner == nil) || found.Session.ProviderSessionID == nil ||
+		found.Session.Runtime == nil || found.Session.LaunchOwner == nil || found.Session.ProviderSessionID == nil ||
 		*found.Session.ProviderSessionID != fence.ProviderSession {
 		return DigestLaunchBindingChanged
 	}
@@ -133,7 +132,7 @@ func verifyDigestLaunch(r records, q core.DigestClaim) error {
 
 // The non-tmux idle probe may prove a still-live runtime on an ended
 // row. Match the unchanged saved row here; proof never rewrites the runtime.
-func verifyNonTmuxIdleLaunch(r records, id core.IdentityID, expected core.DigestLaunchFence) error {
+func verifyIdleEvidence(r records, id core.IdentityID, expected core.DigestLaunchFence) error {
 	current, err := readDigestIdleBinding(r, id)
 	if err != nil {
 		return err

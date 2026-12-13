@@ -9,30 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// Native observe_bound_main_event_with checks the current running key and
-// remembered selection. commitManagedPrompt rechecks that snapshot under
-// the writer. A usage sample can change the launch digest before the first
-// prompt, when there is no batch for this incarnation to prove selection.
-// An existing batch still has to match, including its channel and retained
-// sessions. This proof never authorizes a lifecycle change or a Stop.
-func (r bindingRows) currentCodexPrompt(event ports.CodexHookObservation, starts uint64) (bool, error) {
-	binding := event.Expected
-	var first bool
-	err := r.one(`SELECT EXISTS(SELECT 1 FROM identity_session_preferences
-		WHERE identity_id=? AND remembered_harness='codex' AND provider_session_id=? AND runtime_mode=?
-		AND (channel IS NULL OR channel=?) AND stale_at_ms IS NULL
-		AND (resume_pending_at_ms IS NULL OR resume_pending_at_ms<=?)
-		AND NOT EXISTS (SELECT 1 FROM capture_batches WHERE binding_id=? AND driver='codex'
-			AND runtime_pid=? AND runtime_start=? AND session_id=? AND closed_ms IS NULL))`,
-		binding.IdentityID, event.Session, event.Mode, event.Mode == core.ResumeRuntimeShared, starts,
-		binding.ID, event.Runtime.PID, event.Runtime.StartIdentity, event.Session).Scan(&first)
-	if err != nil || first {
-		return first, err
-	}
-	return codexPromptSelectionMatches(r.records, binding.ID, event.Runtime, event.Session, nil)
-}
-
-func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fence string) (bool, error) {
+func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fence string, starts uint64) (bool, error) {
 	independent := event.Owner == (core.ProcessIncarnation{})
 	binding, session := event.Expected, event.Expected.Session
 	if session.RuntimeState != "running" || session.ProviderSessionID == nil ||
@@ -42,13 +19,29 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 	var raw *string
 	var version *uint16
 	err := r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
-		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=? AND (? OR runtime_mode='embedded')`,
-		binding.IdentityID, core.DriverCodex, event.Session, !independent).Scan(&raw, &version)
+		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=? AND runtime_mode=?
+ AND (? OR (stale_at_ms IS NULL AND (resume_pending_at_ms IS NULL OR resume_pending_at_ms<=?)
+ AND (channel IS NULL OR channel=?)))`,
+		binding.IdentityID, core.DriverCodex, event.Session, event.Mode, independent, starts, event.Mode == core.ResumeRuntimeShared).Scan(&raw, &version)
 	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	// An open managed batch is bound to its original selection. Never
+	// authorize its replacement after channel or retained-session drift.
+	if !independent && fence == "" {
+		var open bool
+		if err := r.one(`SELECT EXISTS(SELECT 1 FROM capture_batches WHERE binding_id=? AND driver='codex' AND runtime_pid=? AND runtime_start=? AND session_id=? AND closed_ms IS NULL)`, binding.ID, event.Runtime.PID, event.Runtime.StartIdentity, event.Session).Scan(&open); err != nil {
+			return false, err
+		}
+		if open {
+			matches, err := codexPromptSelectionMatches(r.records, binding.ID, event.Runtime, event.Session, nil)
+			if err != nil || !matches {
+				return false, err
+			}
+		}
 	}
 	if independent && event.Turn == "" {
 		return true, nil

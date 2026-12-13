@@ -146,7 +146,6 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	if started.IsZero() {
 		started = time.Now()
 	}
-	// NOT PORTED (CLI-29): Remaining activity, remembered-session rebind and Agy context.
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
 		return hookRun{report: hookReport{}}
 	}
@@ -204,6 +203,9 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		}
 	}
 	if report == nil {
+		if err == nil && !codexChannel {
+			launch, ok = app.learnHookSession(ctx, root, provider, body, launch, ok)
+		}
 		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
@@ -324,7 +326,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	}
 	ending := decoded && !lifecycle.Starting
 	if !ok && prompt && !inv.has("activity-only") {
-		return app.runIndependentClaudePrompt(ctx, root, body, promptSession, nil)
+		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
 	}
 	if !ok && decoded && !inv.has("activity-only") {
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCompacted && claude.IsStartupHook(body) {
@@ -410,12 +412,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		store = current
 	}
 	app.drainProviderSnapshot(ctx, root, store)
-	capture, selection, _, err := selectHookCapture(ctx, store, &launch, claim, probe, false, nil)
-	if err == nil && prompt && selection == hookCaptureConflictingCoordinates {
-		app.store = store
-		return app.runIndependentClaudePrompt(ctx, root, body, promptSession, &launch)
-	}
-	if err != nil || selection != 0 || capture.Binding.ID == "" {
+	capture, ok := readHookCapture(ctx, store, &launch, claim, probe)
+	if !ok {
 		return hookReport{}
 	}
 	observer := runtime.Observer{Process: process.Runner{}}

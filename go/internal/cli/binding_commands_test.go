@@ -849,6 +849,9 @@ func TestListingProjectsOnlyCurrentRuntimeActivity(t *testing.T) {
 			}
 			got := projectBindingRuntime(row, &display, tc.runtime)
 			activity := got.session.Activity
+			if waitingForProviderEvent(got) != (tc.marker == "unknown" && !tc.offline) {
+				t.Fatalf("incorrect learning reason for %s", tc.name)
+			}
 			if activity.State != tc.marker || !listingTimestamp(activity.LastActivityMs, tc.last) ||
 				!listingTimestamp(activity.SinceMs, tc.since) || len(activity.Providers) != 0 {
 				t.Fatalf("activity = %+v", activity)

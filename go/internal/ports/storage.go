@@ -115,6 +115,8 @@ type BindingRepo interface {
 	ContinueAgySession(AgySessionContinuation) (bool, error)
 	ContinueClaudeSession(OwnedSessionContinuation) (bool, error)
 	ContinueCodexSession(OwnedSessionContinuation) (bool, error)
+	// LearnVerifiedSession records the verified main provider’s current session under a binding and preferences fence.
+	LearnVerifiedSession(InitialSessionAdoption) (bool, error)
 	// AdoptInitialSession commits an independently proved provider's first
 	// session while the binding and all saved preferences still match.
 	AdoptInitialSession(InitialSessionAdoption) (bool, error)

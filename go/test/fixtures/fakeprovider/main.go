@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/fixtures/turn"
 )
 
 const composer = "› Ask Codex to do anything"
@@ -26,6 +27,14 @@ const composer = "› Ask Codex to do anything"
 var replyLine = regexp.MustCompile(`^tmt(?:-go)? reply (req_[0-9a-f-]{36}) --receipt (v2_[A-Za-z0-9_-]+) --message <text>$`)
 
 func main() {
+	if dir := os.Getenv("TMT_TEST_TURN_DIR"); dir != "" {
+		if err := turn.Run(dir, os.Getenv("TMT_EXECUTABLE")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// A resumed provider that exits as soon as it starts, before its launch is
 	// admitted (GO1-17b); every other invocation runs as usual.
 	if os.Getenv("TMT_GO_CODEX_EXIT_ON_RESUME") == "1" && slices.Contains(os.Args[1:], "resume") {
