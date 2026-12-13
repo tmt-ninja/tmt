@@ -136,6 +136,8 @@ func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Term
 	}
 	var message string
 	switch {
+	case doc.Step == "input" && doc.Reason == "in_progress" && !doc.unbound:
+		message = fmt.Sprintf("Provider activity%s is unknown.", whose)
 	case doc.unbound:
 		message = fmt.Sprintf("The provider session%s was not recorded (%s). Resume may be unavailable.", whose, cause)
 	case doc.Detail != nil && *doc.Detail == learningNoAdmittedStart:
@@ -273,6 +275,14 @@ func (b bindingCLI) observeListedRuntime(ctx context.Context, row bindingPresenc
 		}
 	}
 	return runtime.Unknown
+}
+
+func waitingForProviderEvent(row bindingPresence) bool {
+	if row.presence != "active" || row.binding == nil || row.session.StartRefusal != nil || row.session.Activity.State != "unknown" {
+		return false
+	}
+	state := row.binding.Session
+	return state.RuntimeState == "running" && state.PlainProgram == nil && state.Runtime != nil
 }
 
 func projectBindingRuntime(row bindingPresence, display *core.RuntimeDisplay, state runtime.State) bindingPresence {
@@ -822,6 +832,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
+		if row.session.Learning == nil && waitingForProviderEvent(row) {
+			row.session.Learning = &bindingLearningDocument{Step: "input", Reason: "in_progress", NextStep: "Waiting for the first verified provider event."}
+		}
 		if row.session.Learning != nil && row.session.Learning.unbound {
 			row.session.Unbound = true
 		}

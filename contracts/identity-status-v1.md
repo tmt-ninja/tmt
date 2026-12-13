@@ -275,15 +275,28 @@ An admitted start clears it in the same CAS; rebind and retirement clear it with
 the binding. It never creates an identity, changes remembered preferences or
 permits adopting a nested, shared, pane-process or unverified provider. Existing
 exact-session shared-host routing is unchanged. A hand
-resume may complete that existing binding only for the same recorded driver (or
+resume by a different process may complete that existing binding only for the same recorded driver (or
 none), after the old session ended or its exact process is conclusively gone,
 and with the new private main process verified under that pane by PID/start.
 Unknown evidence refuses adoption. A verified private main provider's first prompt or
 non-interrupted Stop may admit an initial session on an already-bound pane only while
 the binding session is entirely unobserved and no remembered or retained session exists.
-It rechecks the exact binding and preferences atomically and never replaces an observed
-or ended session. Nested, shared and unverified providers remain refused. Hooks still
-require the user's installed, trusted setup; missing hooks cannot supply an observation.
+Core rechecks the exact binding and preferences atomically. Nested, shared and
+unverified providers cannot claim a private session. Hooks still require the
+user's installed, trusted setup.
+
+For a live Claude, embedded Codex or agy process in a bound tmux pane, the
+verified main caller supplies its current session ID. Core verifies the pane,
+provider ancestry and process incarnation (PID and start), including the live
+launch owner when recorded. Inherited launch coordinates are hints. A verified
+start, prompt, tool observation or turn end can update the remembered session
+without a relaunch. A turn end can repair missing activity, but a late Stop
+or Interrupt cannot displace a turn already attributed to the same process
+on another session. A transcript locator naming the previously recorded
+session also contradicts a turn end reporting a different key. This check
+does not read the transcript. A late SessionEnd applies only to its own key. A new
+process must pass foreground admission or prove the previous incarnation gone.
+Learning a key alone cannot establish a working turn or an idle delivery claim.
 
 ### Managed launch session learning
 
@@ -297,7 +310,7 @@ Only the already verified private main provider may supply that event; the
 ordinary binding, driver, native child/owner and session admission fences remain.
 Foreground admission consumes a matching early event and remembers its session
 in the same transaction. A matching intervening End stays ended. A concurrent
-binding or preference change wins; no event replaces another session's key.
+binding or preference change wins over a stale observation.
 An admitted start commits the session before optional context work.
 
 For a recognized Codex npm launcher, the driver may select its unique immediate
@@ -316,9 +329,12 @@ stores a transcript, context body or a second copy of preferences.
 
 `tmt ls --json` rows expose additive `session.learning`: `null` without an
 unresolved launch observation, an admitted launch's missing-start Stop diagnostic,
-or its `digest_stop:` detail,
+its `digest_stop:` detail, or a running provider still awaiting activity,
 otherwise `{step,reason,nextStep}` plus `detail` when the step recorded what it
-stopped on.
+stopped on. If the active runtime has no matching activity yet and no more
+specific diagnostic, the listing shows step `input`, reason `in_progress` and
+a next step explaining that Core is waiting for a verified provider event.
+This display does not change `unbound` or authorize delivery.
 `tmt identity show --json` adds `session` only when such an observation or detail exists;
 named and full `tmt ls --json` always include the session block. Steps are `input`,
 `decode`, `driver_admission`,

@@ -121,7 +121,7 @@ func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.Endpo
 	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
 		binding := launch.Expected
 		agy := launch.Driver == core.DriverAgy
-		if binding.Server.Host != "tmux" || binding.Session.RuntimeState != "running" || (!agy && binding.Session.LaunchOwner == nil) {
+		if binding.Server.Host != "tmux" || binding.Session.RuntimeState != "running" {
 			return false, nil
 		}
 		probe, err := probeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})

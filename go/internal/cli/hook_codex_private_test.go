@@ -134,22 +134,23 @@ IFS= read -r keep
 		waitPrivateHookCaptures(t, ctx, root)
 		return output
 	}
-	// After the SessionEnd, native Learning::defer refuses every start of the
-	// admitted launch, so the binding stays on the ended first thread; ends
-	// for that thread stay quiet (hosted native probe 183218907f).
+	// Native refused every subsequent start here (hosted probe 183218907f).
+	// #7631 learns the reported thread from this same verified process. A
+	// late End cannot close another thread. The fake switches back and forth.
+	const second = "60000000-0000-4000-8000-000000000002"
 	for i, tc := range []struct{ stage, state, transition, session, diagnostic string }{
 		{"start", "running", "started", first, ""},
 		{"activity", "", "", "", ""},
 		{"end", "unknown", "ended", first, ""},
-		{"resume", "unknown", "ended", first, unavailable},
-		{"stale-end", "unknown", "ended", first, ""},
-		{"compact", "unknown", "ended", first, unavailable},
-		{"stale-compact", "unknown", "ended", first, unavailable},
-		{"resume-end", "unknown", "ended", first, unavailable},
-		{"clear", "unknown", "ended", first, unavailable},
-		{"stale-fork", "unknown", "ended", first, unavailable},
-		{"clear-end", "unknown", "ended", first, ""},
-		{"fork", "unknown", "ended", first, unavailable},
+		{"resume", "running", "resumed", second, ""},
+		{"stale-end", "running", "resumed", second, unavailable},
+		{"compact", "running", "compacted", second, ""},
+		{"stale-compact", "running", "compacted", first, ""},
+		{"resume-end", "running", "compacted", first, unavailable},
+		{"clear", "running", "cleared", first, ""},
+		{"stale-fork", "running", "forked", second, ""},
+		{"clear-end", "running", "forked", second, unavailable},
+		{"fork", "running", "forked", second, ""},
 	} {
 		if tc.stage == "activity" {
 			if i != 1 {
@@ -174,6 +175,10 @@ IFS= read -r keep
 		if want == "" && tc.state == "running" {
 			// A committed start prints native SessionStart context (GO2-22).
 			want = wantWorkerStartContext(t, worker, tc.transition == "compacted")
+			// The Digest stage left one incoming item unacknowledged.
+			if i > 1 {
+				want = strings.Replace(want, "Incoming X items: 0", "Incoming X items: 1", 1)
+			}
 		}
 		if output := readStage(tc.stage); output != want {
 			t.Fatalf("%s output = %q, want %q", tc.stage, output, want)
@@ -202,7 +207,7 @@ IFS= read -r keep
 		t.Fatalf("reaped Codex binding = %+v, %v", settled, err)
 	}
 	state := settled.Session
-	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != first ||
+	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != second ||
 		state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
 		t.Fatalf("reaped Codex binding session = %+v", state)
 	}

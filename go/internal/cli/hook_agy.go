@@ -271,7 +271,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	var owner *core.ProcessIncarnation
 	if launch != nil {
 		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID ||
-			!proveAgyHookOwner(ctx, observer, launch.Owner, proved, int(binding.PanePID)) {
+			!proveHookOwner(ctx, observer, launch.Owner, proved, int(binding.PanePID)) {
 			return hookReport{}
 		}
 		owner = &launch.Owner
@@ -834,22 +834,6 @@ func managedAgySessionMismatch(session core.BindingSessionState, owner *core.Pro
 		session.ProviderSessionID != nil && *session.ProviderSessionID != "" && *session.ProviderSessionID != reported
 }
 
-func proveAgyHookOwner(ctx context.Context, observer runtime.Observer, owner core.ProcessIncarnation, child runtime.Incarnation, panePID int) bool {
-	if !validHookIncarnation(owner) || owner.PID == uint64(child.PID) {
-		return false
-	}
-	inTree, err := observer.InProcessTree(ctx, child.PID, int(owner.PID), panePID)
-	if err != nil || !inTree {
-		return false
-	}
-	liveOwner, err := observer.Observe(ctx, int(owner.PID))
-	if err != nil || liveOwner.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) != runtime.Alive {
-		return false
-	}
-	fresh, err := observer.Observe(ctx, child.PID)
-	return err == nil && fresh.Match(child) == runtime.Alive
-}
-
 // Native verified_caller proves an Agy process in the observed pane before
 // returning Unbound. The retained launch gives only diagnostic authority.
 func proveAgyUnboundCaller(ctx context.Context, observer runtime.Observer, owner, pane core.ProcessIncarnation, callerPID int) bool {
@@ -862,7 +846,7 @@ func proveAgyUnboundCaller(ctx context.Context, observer runtime.Observer, owner
 		return false
 	}
 	child, err := observer.MainInPane(ctx, callerPID, panePID, "agy")
-	return err == nil && child.Valid() && child.PID != panePID && proveAgyHookOwner(ctx, observer, owner, child, panePID)
+	return err == nil && child.Valid() && child.PID != panePID && proveHookOwner(ctx, observer, owner, child, panePID)
 }
 
 // Without pane admission, prove the exact live owner on the callback's

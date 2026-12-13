@@ -96,7 +96,7 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		!(session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended") {
 		return nil, nil
 	}
-	if activity == nil || (tmuxLaunchProof && driver != core.DriverAgy && session.LaunchOwner == nil) {
+	if activity == nil {
 		return nil, nil
 	}
 	var open bool

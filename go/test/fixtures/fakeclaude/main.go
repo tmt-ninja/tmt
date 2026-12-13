@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	turnfixture "github.com/tmt-ninja/tmt/go/test/fixtures/turn"
 )
 
 const session = "55555555-5555-4555-8555-555555555555"
@@ -23,6 +24,14 @@ const session = "55555555-5555-4555-8555-555555555555"
 const clearedSession = "66666666-6666-4666-8666-666666666666"
 
 func main() {
+	if dir := os.Getenv("TMT_TEST_TURN_DIR"); dir != "" {
+		if err := turnfixture.Run(dir, os.Getenv("TMT_EXECUTABLE")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

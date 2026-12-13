@@ -784,3 +784,47 @@ func TestFirstCodexPromptAfterUsageRefusesChangedSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedSessionRefusesSupersededProof(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, change string
+		afterProof   bool
+	}{
+		{"replaced process", "UPDATE bindings SET runtime_start_identity='successor'", true},
+		{"changed preferences", "UPDATE identity_session_preferences SET preferred_harness='codex'", true},
+		{"changed owner", "UPDATE bindings SET launch_owner_pid=121,launch_owner_start_identity='other'", true},
+		{"pending resume", "UPDATE identity_session_preferences SET resume_pending_at_ms=2500", false},
+		{"stale selection", "UPDATE identity_session_preferences SET stale_at_ms=2500", false},
+		{"other driver", "UPDATE identity_session_preferences SET remembered_harness='agy'", false},
+		{"unadmitted owner", "UPDATE bindings SET launch_owner_pid=121,launch_owner_start_identity='other'", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			b := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			first := initialSessionTestInput(resumeFixtureSnapshot(t, store, b.IdentityID), core.DriverClaude)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(first)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			if !tc.afterProof {
+				editResumeFixture(t, store, tc.change)
+			}
+			next := initialSessionTestInput(resumeFixtureSnapshot(t, store, b.IdentityID), core.DriverClaude)
+			next.ProviderSession = "successor-session"
+			if tc.afterProof {
+				editResumeFixture(t, store, tc.change)
+			}
+			before, cursor := resumeFixtureSnapshot(t, store, b.IdentityID), roomFixtureCursor(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().LearnVerifiedSession(next)
+				requireBindingChange(t, ok, err, false)
+				return nil
+			})
+			if !reflect.DeepEqual(before, resumeFixtureSnapshot(t, store, b.IdentityID)) || roomFixtureCursor(t, store) != cursor {
+				t.Fatal("refused proof changed durable state")
+			}
+		})
+	}
+}

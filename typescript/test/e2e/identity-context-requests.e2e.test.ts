@@ -97,7 +97,7 @@ describe('identity context request summaries', { concurrent: false }, () => {
 });
 
 it.each(['claude', 'codex'] as const)(
-  '%s prompt context offers nonzero incoming attention without consuming it or reviving a session',
+  '%s prompt context offers nonzero incoming attention across a verified session change without consuming it',
   async (provider) => {
     let roots: string[] = [];
     await withE2EFixture(
@@ -149,7 +149,7 @@ it.each(['claude', 'codex'] as const)(
           { args: ['x', 'ackall', '--incoming', '--identity', 'Prompt Inbox', '--json'] },
           hook('UserPromptSubmit'), // attention acknowledged, request remains open
           hook('SessionEnd'),
-          hook('UserPromptSubmit'), // ended must not revive
+          hook('UserPromptSubmit'), // same provider, attention already acknowledged
         ];
         fs.writeFileSync(scenario, JSON.stringify(steps));
         const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -179,7 +179,19 @@ it.each(['claude', 'codex'] as const)(
         fs.writeFileSync(beforePrompt, 'continue');
         await fixture.waitFor(() => fs.existsSync(afterPrompt), 5000, 'after verified prompt');
         // Observe independently: no service read, retention cleanup or acknowledgement.
-        expect(state()).toEqual(before);
+        const reader = before.identities.identities.find((item) => item.name === 'Prompt Inbox')!;
+        const bound = before.identities.bindings.find((item) => item.identity_id === reader.id)!;
+        expect(bound.observed_provider_session_id).toBe('22222222-2222-4222-8222-222222222222');
+        // The verified caller switched back. Only its observed session may change.
+        expect(state()).toEqual({
+          ...before,
+          identities: {
+            ...before.identities,
+            bindings: before.identities.bindings.map((b) =>
+              b === bound ? { ...b, observed_provider_session_id: session } : b
+            ),
+          },
+        });
         fs.writeFileSync(afterPrompt, 'continue');
         await fixture.waitFor(() => fs.existsSync(report), 15000, 'prompt inbox report');
         const results = JSON.parse(fs.readFileSync(report, 'utf8')) as Array<{
@@ -192,13 +204,14 @@ it.each(['claude', 'codex'] as const)(
           expect(item.code, `step ${index}: ${item.stderr}`).toBe(0);
           expect(item.stderr, `step ${index}`).toBe('');
         }
-        for (const index of [0, 2, 4, 9, 13, 14, 15]) expect(results[index].stdout).toBe('');
+        for (const index of [0, 2, 4, 13, 14, 15]) expect(results[index].stdout).toBe('');
         const id = JSON.parse(results[1].stdout).id;
         const line = `Incoming X items: 1 unacknowledged; pull with tmt inbox --identity '${id}' --json\n`;
         const context = JSON.parse(results[10].stdout);
         expect(context).toEqual({
           hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: line },
         });
+        expect(results[9].stdout).toBe(results[10].stdout);
         expect(results[11].stdout).toBe(results[10].stdout);
         expect(line.trimEnd().split('\n')).toHaveLength(1);
         expect(results[10].stdout).not.toContain('private queued body');

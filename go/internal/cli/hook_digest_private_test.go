@@ -339,9 +339,9 @@ func privateClaudeTurn(t *testing.T, rebind bool) {
 			}
 		}
 		readStage("context-foreign")
-		if current := snapshot(); current.Selected.ProviderSession != *before.Session.ProviderSessionID ||
+		if current := snapshot(); current.Selected.ProviderSession != "66666666-6666-4666-8666-666666666666" ||
 			current.PriorBinding.ID != rebound.ID || current.PriorBinding.Session.LaunchOwner != nil {
-			t.Fatal("foreign prompt replaced the rebound session")
+			t.Fatal("verified prompt did not relearn the switched session on the rebound process")
 		}
 		readStage("context-prompt")
 		check("working")
