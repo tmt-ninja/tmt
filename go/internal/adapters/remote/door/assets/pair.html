@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" data-tmt-page="pair">
+  <head>
+    <meta charset="utf-8" />
+    <script>__TMT_PAIR_BOOTSTRAP__</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==" />
+    <title>Pair this browser · TMT</title>
+    <link rel="stylesheet" href="/sdk/pages.css" />
+    <script type="module" src="/sdk/shell.js"></script>
+  </head>
+  <body>
+    <div class="tmt-ui-shell">
+    <div class="tmt-ui-shell-content">
+    <div class="tmt-ui-shell-bar">
+    <header class="header tmt-ui-header" aria-label="Remote · Pair a browser">
+      <h1 id="pairing-title" class="header-title tmt-ui-title">Pair a browser</h1>
+    </header>
+    </div>
+    <div class="tmt-ui-shell-main">
+    <main class="tmt-page">
+      <section
+        id="notice"
+        class="sheet tmt-ui-notice"
+        data-tone="waiting"
+        aria-labelledby="heading"
+      >
+        <div class="sheet-body tmt-ui-notice-body">
+          <div class="tmt-ui-notice-mark">
+            <span id="mark" class="state-mark" aria-hidden="true">◆</span
+            ><span id="state-label">Initializing</span>
+          </div>
+          <p id="pairing-eyebrow" class="eyebrow tmt-ui-notice-eyebrow">Browser pairing</p>
+          <h2 id="heading" class="tmt-ui-notice-heading">Pair this browser with tmt remote</h2>
+          <form id="pair">
+            <div class="tmt-ui-field">
+              <label id="name-label" class="tmt-ui-field-label" for="name">Device name</label>
+              <input
+                id="name"
+                class="tmt-ui-field-control"
+                aria-labelledby="name-label"
+                maxlength="64"
+                required
+                value="Browser"
+              />
+            </div>
+            <button class="tmt-ui-action" type="submit" aria-describedby="status" disabled>
+              <span class="tmt-ui-action-label">Pair</span>
+            </button>
+          </form>
+          <div id="comparison" role="region" aria-labelledby="words-label" aria-describedby="status" tabindex="-1" hidden>
+            <p id="words-label" class="words-label">Four words to compare</p>
+            <p id="words"></p>
+          </div>
+          <p id="status" role="status" tabindex="-1">Pairing is unavailable until a pairing link is ready.</p>
+          <p id="entry-link" hidden><a href="/remote/overview">Return to Remote and connect</a></p>
+        </div>
+      </section>
+    </main>
+    </div>
+    </div>
+    </div>
+  </body>
+</html>

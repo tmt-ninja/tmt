@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 const prefix = "/r/k7qxm4tz2pbwn6rh"
@@ -226,7 +227,7 @@ func TestUnauthenticatedAttemptsAreBounded(t *testing.T) {
 
 func TestOpenRefusesPrivateAndMalformedTargets(t *testing.T) {
 	for _, p := range []string{"https://evil/", "//evil", "/pair", "/remote/pair", "/read/abc", "/p/abcd?q=x", "/colab?tmt-session=id", prefix + "/x/colab/"} {
-		if validOpen(p) {
+		if ValidOpen(p) {
 			t.Error(p)
 		}
 	}
@@ -240,7 +241,7 @@ func TestDiagnosticsRejectsOutsideSchema(t *testing.T) {
 	}
 }
 
-const goodDescription = `{"version":1,"rail":{"order":3,"label":"Docs","icon":"house"},"menu":[{"id":"home","label":"Home","path":"/home"}],"settings":[]}`
+const goodDescription = `{"version":1,"rail":{"path":"/","order":3,"label":"Docs","icon":"house"},"menu":[{"id":"home","label":"Home","path":"/home"}],"settings":[]}`
 
 func TestShellRefusesUntrustedDescription(t *testing.T) {
 	for _, r := range [][2]string{{"1,", "1.0,"}, {"3,", "1000,"}, {"Docs", ""}, {"Docs", "a\u202eb"}, {"Docs", strings.Repeat("a", 17)}, {"house", "UPPER"}, {"home", "bad id"}, {"/home", "//other"}, {"/home", "/../escape"}, {"/home", "/p?secret"}, {"[]", "null"}, {"[]", `[],"unknown":true`}, {"[]", `[],"needsYou":10000`}, {"[]", `[],"homePage":"http://other"`}} {

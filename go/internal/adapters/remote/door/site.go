@@ -1,0 +1,213 @@
+package door
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+)
+
+// Site composes disjoint binding, extension, owner and public page routes.
+// Finish configuration before Run.
+type Site struct {
+	Routes      *Routes
+	Pages       *Pages
+	Mounts      *mount.Mounts
+	Reads       *Reads
+	Diagnostics *Diagnostics
+	cfg         mount.Config
+	shell       *shell
+}
+
+func NewSite(routes *Routes, cfg mount.Config, pages *Pages) *Site {
+	s := &Site{Routes: routes, Pages: pages, cfg: cfg}
+	cfg.PublicRefusal = func(w http.ResponseWriter, path string, status int) { respond(w, PageRefusal(path, status)) }
+	cfg.Trace = func(auth, upgrade time.Duration) mount.Trace {
+		if s.Diagnostics == nil {
+			return nil
+		}
+		return s.Diagnostics.open(auth, upgrade)
+	}
+	s.Mounts = mount.New(cfg)
+	s.shell = newShell(cfg.Origin, s.Mounts.Base(), s.Mounts)
+	return s
+}
+func (s *Site) Maintain(ctx context.Context) error {
+	if s.Routes.sessions != nil {
+		return s.Routes.sessions.Maintain(ctx)
+	}
+	return nil
+}
+func (s *Site) Shutdown() {
+	if s.Routes.sessions != nil {
+		s.Routes.sessions.Shutdown(context.Background())
+	}
+	s.shell.stop()
+	s.Mounts.Shutdown()
+}
+func (s *Site) extra(path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	path, _, _ = strings.Cut(path, "#")
+	if !ExtraAppPath(path) {
+		return ""
+	}
+	for _, m := range s.shell.snapshot(context.Background()) {
+		if m.Module != "" && m.RootAppFamily != "" && mount.AppFamily(path, m.RootAppFamily) {
+			return m.Extension
+		}
+	}
+	return ""
+}
+func (s *Site) ExtraAppRoute(path string) bool { return s.extra(path) != "" }
+func (s *Site) extension(path string) (string, string, bool) {
+	if name, base, ok := s.Mounts.ExtensionOf(path); ok {
+		return name, base, true
+	}
+	if name := s.extra(path); name != "" {
+		return name, s.Mounts.Base() + name + "/", true
+	}
+	return "", "", false
+}
+func (s *Site) Admit(r *http.Request) (int, *Reply) {
+	p := r.RequestURI
+	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
+		if key == "diagnostics" {
+			if s.Diagnostics == nil || r.Method != "POST" || Upgrade(r) {
+				return 0, Empty(404)
+			}
+			if o := Origin(r); o == nil || *o != s.cfg.Origin {
+				return 0, Empty(403)
+			}
+			return tabBytes, nil
+		}
+		if _, ok := parseRead(key); !ok && key != "shell" || r.Method != "GET" || Upgrade(r) || r.ContentLength > 0 {
+			return 0, Empty(404)
+		}
+		if foreign(r, s.cfg.Origin) {
+			return 0, Empty(403)
+		}
+		return 0, nil
+	}
+	if strings.HasPrefix(p, s.Mounts.Base()) {
+		if Upgrade(r) && r.Header.Get("Upgrade") == "" {
+			if r.Method != "GET" {
+				return 0, Empty(404)
+			}
+			if o := Origin(r); o == nil || *o != s.cfg.Origin {
+				return 0, Empty(403)
+			}
+			return 0, Empty(400)
+		}
+		limit, status := s.Mounts.Admit(r)
+		if status != 0 {
+			return 0, Empty(status)
+		}
+		return limit, nil
+	}
+	if PageServes(p) {
+		if s.Pages == nil {
+			return 0, Empty(404)
+		}
+		return s.Pages.admit(r)
+	}
+	if s.ExtraAppRoute(p) {
+		if s.Pages == nil {
+			return 0, Empty(404)
+		}
+		return s.Pages.admitExtra(r)
+	}
+	return s.Routes.Admit(r)
+}
+func respond(w http.ResponseWriter, reply *Reply) {
+	for _, field := range reply.Header {
+		w.Header().Add(field[0], field[1])
+	}
+	w.WriteHeader(reply.Status)
+	w.Write(reply.Body)
+}
+func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p := r.RequestURI
+	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			respond(w, Empty(403))
+			return
+		}
+		if key == "diagnostics" {
+			respond(w, s.observe(r))
+			return
+		}
+		if key == "shell" {
+			s.Mounts.ReadOwner(w, r, func(a session.Admitted) ([]byte, error) {
+				ctx := r.Context()
+				v := map[string]any{"version": 1, "modules": s.shell.snapshot(ctx)}
+				if name, ok := remotestore.ReadSettingsOrDefault(s.cfg.Root).RemoteName(); ok {
+					v["machineName"] = name
+				}
+				if sessions, ok := s.cfg.Sessions.(*session.Sessions); ok {
+					if role := sessions.BrowserRole(ctx, a.Context); role != "" {
+						v["role"] = role
+					}
+				}
+				b, err := json.Marshal(v)
+				if err != nil {
+					return nil, err
+				}
+				raw := jsontext.Value(b)
+				err = raw.Canonicalize()
+				return raw, err
+			})
+			return
+		}
+		if target, ok := parseRead(key); ok && s.Reads != nil {
+			s.Mounts.ReadOwner(w, r, func(session.Admitted) ([]byte, error) { return s.Reads.body(r.Context(), target), nil })
+			return
+		}
+		respond(w, Empty(404))
+		return
+	}
+	if strings.HasPrefix(p, s.Mounts.Base()) || ShortRoute(p) {
+		s.Mounts.ServeHTTP(w, r)
+		return
+	}
+	body, err := payload(r)
+	if err != nil {
+		respond(w, Empty(400))
+		return
+	}
+	switch {
+	case PageServes(p):
+		respond(w, s.Pages.serve(r, body, s.extension))
+	case s.ExtraAppRoute(p):
+		respond(w, page("text/html; charset=utf-8", shellPage, ShellPolicy))
+	default:
+		respond(w, s.Routes.Serve(r.Context(), r, body))
+	}
+}
+func (s *Site) observe(r *http.Request) *Reply {
+	obs, ok := s.cfg.Sessions.(interface {
+		ObservationContext(context.Context, *string) (session.Admitted, bool)
+	})
+	c := r.Header.Values("Cookie")
+	if !ok || len(c) != 1 {
+		return Empty(404)
+	}
+	a, ok := obs.ObservationContext(r.Context(), &c[0])
+	if !ok || a.Session.Ended() {
+		return Empty(404)
+	}
+	if r.Header.Get("Content-Type") != "application/json" {
+		return Empty(400)
+	}
+	body, err := payload(r)
+	if err != nil || !s.Diagnostics.report(body, uint64(time.Now().UnixMilli())) {
+		return Empty(400)
+	}
+	return &Reply{Status: 204}
+}

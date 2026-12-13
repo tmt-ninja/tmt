@@ -5,12 +5,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,16 +17,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-// A loopback test binding for sessions.rs. Production HTTP framing, routing
-// and pairing are R6a/R7. The store, signed admission and mount are production.
+// Run the sessions.rs rows on the production door, signed admission and mount.
+// Only the extension socket and clock are fixtures.
 type mountedDoor struct {
 	*ownerDoor
-	server                 *httptest.Server
+	server                 *door.Door
+	client                 *http.Client
 	mounts                 *mount.Mounts
 	ops                    *Operations
 	clock                  *testClock
@@ -51,8 +51,13 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 	d := newOwnerDoor(t, doorOptions{kind: kind, scopes: supportedScopes[:4], clock: clock.Now})
 	h := &mountedDoor{ownerDoor: d, clock: clock, holdEvent: make(chan struct{}, 1), eventClosed: make(chan struct{}, 1)}
 	h.limit.Store(int64(limit))
-	h.server = httptest.NewUnstartedServer(http.HandlerFunc(h.route))
-	h.origin = "http://" + h.server.Listener.Addr().String()
+	server, err := door.Bind(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.server = server
+	h.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 10 * time.Second}
+	h.origin = server.Origin
 	if kind == "browser" {
 		d.grant.Origin = h.origin
 		d.oracle("UPDATE grants SET origin=?", h.origin)
@@ -134,11 +139,26 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 			}()
 		}
 	}()
-	h.mounts = mount.New(mount.Config{Root: dir, Origin: h.origin, Prefix: testPrefix, Sessions: d.sessions, Shell: func(context.Context, session.Admitted) ([]byte, error) { return []byte(`{"version":1}`), nil }})
-	h.server.Start()
+	routes, err := door.NewRoutes(65536, testPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes.WithSessions(d.sessions).WithMessages(session.NewMessageService(d.sessions, 65536, h.ops))
+	site := door.NewSite(routes, mount.Config{Root: dir, Origin: h.origin, Prefix: testPrefix, Sessions: d.sessions}, nil)
+	h.mounts = site.Mounts
+	ctx, cancel := context.WithCancel(context.Background())
+	exit := make(chan error, 1)
+	go func() { exit <- server.Run(ctx, site) }()
 	t.Cleanup(func() {
-		h.mounts.Shutdown()
-		h.server.Close()
+		cancel()
+		select {
+		case err := <-exit:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("door did not stop")
+		}
 		l.Close()
 		select {
 		case <-done:
@@ -147,38 +167,6 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 		}
 	})
 	return h
-}
-func (h *mountedDoor) route(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != testPrefix+"/append" {
-		h.mounts.ServeHTTP(w, r)
-		return
-	}
-	if r.Header.Get("Cookie") != "" {
-		w.WriteHeader(400)
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 65536))
-	if err != nil {
-		return
-	}
-	var site *string
-	if value := r.Header.Get("Origin"); value != "" {
-		site = &value
-	}
-	if message, ok := remoteprotocol.DecodeSignedMessage(body, 65536); ok && message.Envelope().Operation == "session.open" {
-		if opened, ok := h.sessions.Open(r.Context(), site, body); ok {
-			if opened.Cookie != "" {
-				w.Header().Set("Set-Cookie", opened.Cookie)
-			}
-			w.Write(opened.Response)
-			return
-		}
-	} else if answer, err := session.NewMessageService(h.sessions, 65536, h.ops).Append(r.Context(), site, body); err == nil {
-		w.Write(answer)
-		return
-	}
-	w.WriteHeader(404)
-	io.WriteString(w, "{}")
 }
 
 type tab struct {
@@ -199,7 +187,7 @@ func (h *mountedDoor) exchange(wire map[string]any, site, cookie string, want in
 	if cookie != "" {
 		r.Header.Set("Cookie", cookie)
 	}
-	res, err := h.server.Client().Do(r)
+	res, err := h.client.Do(r)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -235,7 +223,7 @@ func (h *mountedDoor) tab() tab {
 }
 func (h *mountedDoor) connect(cookie, id string, status int) net.Conn {
 	h.t.Helper()
-	c, err := net.DialTimeout("tcp", h.server.Listener.Addr().String(), time.Second)
+	c, err := net.DialTimeout("tcp", h.server.Addr().String(), time.Second)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -245,7 +233,7 @@ func (h *mountedDoor) connect(cookie, id string, status int) net.Conn {
 	if id != "" {
 		target += "?tmt-session=" + id
 	}
-	fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nCookie: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", target, h.server.Listener.Addr(), h.origin, cookie)
+	fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nCookie: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", target, h.server.Addr(), h.origin, cookie)
 	res, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		h.t.Fatal(err)
