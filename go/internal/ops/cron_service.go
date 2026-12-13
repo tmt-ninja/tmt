@@ -46,17 +46,20 @@ func managementMember(core *Core, selector string, rules managementRules) (Manag
 	return ManagementActor{id, name}, err
 }
 
-// managementActor is the explicit selector, else the caller, else the user.
+// An explicit selector or a bound pane takes precedence over the human fallback.
 func managementActor(core *Core, explicit *string, rules managementRules) (ManagementActor, *SquadError) {
 	if explicit != nil {
 		return managementMember(core, *explicit, rules)
 	}
-	caller, err := CallerIdentity(core)
+	caller, human, err := callerVerdict(core)
 	if err != nil {
 		return ManagementActor{}, err
 	}
 	if caller != nil {
 		return ManagementActor{caller.Me.ID, caller.Me.Name}, nil
+	}
+	if !human {
+		return ManagementActor{}, newError("SQUAD_SENDER_UNKNOWN", "No caller identity. Use a bound pane or specify --identity.")
 	}
 	user, err := CurrentUser(core)
 	if err != nil {
@@ -80,23 +83,60 @@ func managementActiveIdentity(core *Core, id string, rules managementRules) (str
 	return managementText(value, "name", rules)
 }
 
-// managementAdmit: the actor is active and is the user or the squad's lead.
-func managementAdmit(core *Core, selected *Squad, actor ManagementActor, rules managementRules) ([]*Member, *SquadError) {
+// managementAccess admits active members and the recorded user. Only the
+// recorded user and current leads can manage somebody else's jobs.
+type managementAccess struct {
+	roster  []*Member
+	manager bool
+}
+
+func managementStanding(core *Core, selected *Squad, actor ManagementActor, rules managementRules) (managementAccess, *SquadError) {
 	if _, err := managementActiveIdentity(core, actor.ID, rules); err != nil {
-		return nil, err
+		return managementAccess{}, err
 	}
 	roster, _, err := selected.RosterSnapshot(core, false)
 	if err != nil {
-		return nil, err
+		return managementAccess{}, err
 	}
 	user, err := CurrentUser(core)
 	if err != nil {
+		return managementAccess{}, err
+	}
+	if user != nil && user.ID == actor.ID {
+		return managementAccess{roster, true}, nil
+	}
+	for _, m := range roster {
+		if m.ID == actor.ID {
+			return managementAccess{roster, m.IsLead()}, nil
+		}
+	}
+	return managementAccess{}, newError(rules.denied, rules.denial)
+}
+
+// Digest and manual dispatch remain manager-only.
+func managementAdmit(core *Core, selected *Squad, actor ManagementActor, rules managementRules) ([]*Member, *SquadError) {
+	access, err := managementStanding(core, selected, actor, rules)
+	if err != nil {
 		return nil, err
 	}
-	if !(user != nil && user.ID == actor.ID) && !slices.ContainsFunc(roster, func(m *Member) bool { return m.ID == actor.ID && m.IsLead() }) {
+	if !access.manager {
 		return nil, newError(rules.denied, rules.denial)
 	}
-	return roster, nil
+	return access.roster, nil
+}
+
+func (access managementAccess) admitJob(actor ManagementActor, squad string, owner *string) *SquadError {
+	if access.manager || owner != nil && *owner == actor.ID {
+		return nil
+	}
+	lead := "the squad lead"
+	for _, m := range access.roster {
+		if m.IsLead() {
+			lead = "the lead " + m.Name
+			break
+		}
+	}
+	return newError(cronRules.denied, actor.Name+" can change only its own jobs in "+squad+". The recorded user or "+lead+" can change this one.")
 }
 
 // CronActor is who changes a job.
@@ -587,9 +627,16 @@ func cronNoticeLine(job *CronJob, squad, detail string) string {
 	return "▚ ⏱ " + squad + " " + job.ID() + " · " + clistyle.Escape(detail)
 }
 
-func cronChangedNotices(core *Core, actor ManagementActor, before *CronJob, job *CronJob, squad, action string) []*SquadError {
+func (access managementAccess) cronChangedNotices(core *Core, actor ManagementActor, before *CronJob, job *CronJob, squad, action string) []*SquadError {
 	var warnings []*SquadError
 	var recipients []string
+	if !access.manager {
+		for _, member := range access.roster {
+			if member.IsLead() && !slices.Contains(recipients, member.ID) {
+				recipients = append(recipients, member.ID)
+			}
+		}
+	}
 	if action == "reassigned" && before != nil && before.OwnerID != nil {
 		recipients = append(recipients, *before.OwnerID)
 	}
@@ -899,15 +946,19 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 	if err != nil {
 		return CronApplied{}, err
 	}
-	roster, err := managementAdmit(core, selected, actor, cronRules)
+	access, err := managementStanding(core, selected, actor, cronRules)
 	if err != nil {
 		return CronApplied{}, err
 	}
+	roster := access.roster
 	var before *CronJob
 	var after CronJob
 	var action string
 	var mutation *Object
 	if change.Add {
+		if err := access.admitJob(actor, selected.Name, &change.OwnerID); err != nil {
+			return CronApplied{}, err
+		}
 		if err := cronOwner(core, roster, change.OwnerID); err != nil {
 			return CronApplied{}, err
 		}
@@ -929,6 +980,9 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			return CronApplied{}, err
 		}
 		previous := current.job.clone()
+		if err := access.admitJob(actor, selected.Name, previous.OwnerID); err != nil {
+			return CronApplied{}, err
+		}
 		before = &previous
 		after = previous.clone()
 		var kind string
@@ -964,6 +1018,9 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			}
 			action, kind = "resumed", "job.resume"
 		case CronReassign:
+			if err := access.admitJob(actor, selected.Name, nil); err != nil {
+				return CronApplied{}, err
+			}
 			if err := cronOwner(core, roster, m.OwnerID); err != nil {
 				return CronApplied{}, err
 			}
@@ -1032,7 +1089,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 		return CronApplied{}, err
 	}
 	if changed {
-		warnings = append(warnings, cronChangedNotices(core, actor, before, &after, selected.Name, action)...)
+		warnings = append(warnings, access.cronChangedNotices(core, actor, before, &after, selected.Name, action)...)
 	}
 	view, err := projectJob(core, after.clone(), selected.Name, 3, nowMS)
 	if err != nil {

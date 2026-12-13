@@ -323,5 +323,9 @@ elif a[0]=='tick':
  print(json.dumps({'error':{'code':'TICK_CLOCK_RUNNING','message':'Another clock owns scheduling.'}}));sys.exit(5)
 elif a[0]=='whoami':
  if m['caller']=='ambiguous': fail('CALLER_IDENTITY_AMBIGUOUS')
- print(json.dumps({'bound':False} if m['caller'] is None else dict(next(x for x in m['members'] if x['id']==m['caller']),bound=True)))
+ doc={'bound':False} if m['caller'] is None else dict(next(x for x in m['members'] if x['id']==m['caller']),bound=True)
+ if m.get('missingPane'): doc={'error':{'code':'PANE_NOT_FOUND','message':'No pane.'}}
+ if m.get('callerKind','human') is not None: doc['callerKind']=m.get('callerKind','human')
+ print(json.dumps(doc))
+ if m.get('missingPane'): sys.exit(1)
 else: fail('UNKNOWN_COMMAND')

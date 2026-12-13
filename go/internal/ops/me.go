@@ -55,23 +55,34 @@ type Caller struct {
 
 // CallerIdentity is `tmt whoami`, nil outside a bound pane.
 func CallerIdentity(core *Core) (*Caller, *SquadError) {
-	shown, err := core.JSON("whoami")
+	caller, _, err := callerVerdict(core)
+	return caller, err
+}
+
+// Only Core can authorize a recorded-user fallback. Even a missing pane
+// carries a callerKind alongside its error in the whoami document.
+func callerVerdict(core *Core) (*Caller, bool, *SquadError) {
+	shown, success, err := core.JSONFinished([]string{"whoami"}, coreTimeout)
 	if err != nil {
-		if err.Code == "PANE_NOT_FOUND" {
-			return nil, nil
-		}
-		return nil, err
+		return nil, false, err
 	}
-	if bound, _ := Path(shown, "bound").(bool); !bound {
-		return nil, nil
+	human := Path(shown, "callerKind") == "human"
+	if !success {
+		if err := resourceError(shown); err.Code != "PANE_NOT_FOUND" {
+			return nil, false, err
+		}
+		return nil, human, nil
+	}
+	if Path(shown, "bound") != true {
+		return nil, human && Path(shown, "bound") == false, nil
 	}
 	id, idOK := Str(Path(shown, "id"))
 	name, nameOK := Str(Path(shown, "name"))
 	if !idOK || !nameOK {
-		return nil, unavailable("tmt whoami returned no identity.")
+		return nil, false, unavailable("tmt whoami returned no identity.")
 	}
 	lifetime, _ := Str(Path(shown, "lifetime"))
-	return &Caller{Me{id, name}, lifetime == "saved"}, nil
+	return &Caller{Me{id, name}, lifetime == "saved"}, human, nil
 }
 
 // ResolveYou is the recorded user, else a saved caller identity.
