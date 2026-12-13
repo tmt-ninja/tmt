@@ -676,3 +676,17 @@ func TestActivityWhyMatchesTheNativeBoardInItsDialog(t *testing.T) {
 		}
 	}
 }
+
+// w on Agents opens Workspace snapshots, as activity-why records; on a
+// matrix cell it opens Why.
+func TestActivityWhyKeyFollowsTheFocus(t *testing.T) {
+	app := orchFixtureCase(t, "orchestration-why", boardLooks()[0].look)
+	if !app.orchBound("Why", false) || app.recovery == nil || app.orch.why != nil {
+		t.Fatal("w on Agents opens Workspace snapshots")
+	}
+	app = orchFixtureCase(t, "orchestration-why", boardLooks()[0].look)
+	app.orch.section = sectionMatrix
+	if !app.orchBound("Why", false) || app.orch.why == nil {
+		t.Fatal("w on a cell opens Why")
+	}
+}
