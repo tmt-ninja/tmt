@@ -15,7 +15,7 @@ func TestProviderStyleAcrossBoardLooks(t *testing.T) {
 			"codex":  tui.NewStyle(),
 			"AGY":    look.role(clistyle.RoleAccent),
 			"other":  look.role(clistyle.RoleDim),
-			"":       look.role(clistyle.RoleDim),
+			"":       tui.NewStyle(),
 		} {
 			if got := providerStyle(look, driver); got != want {
 				t.Errorf("%s provider %q: got %+v, want %+v", theme.name, driver, got, want)

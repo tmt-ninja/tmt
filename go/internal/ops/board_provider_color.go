@@ -8,12 +8,12 @@ import (
 )
 
 // providerStyle colors charts and per-provider numbers by driver ID.
-// An unset foreground keeps the surrounding text style for Codex.
+// Codex and identities without a driver keep the surrounding foreground.
 func providerStyle(look Look, provider string) tui.Style {
 	switch strings.ToLower(provider) {
 	case "claude":
 		return look.role(clistyle.RoleWaiting)
-	case "codex":
+	case "", "codex":
 		return tui.NewStyle()
 	case "agy":
 		return look.role(clistyle.RoleAccent)
