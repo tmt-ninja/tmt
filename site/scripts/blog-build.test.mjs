@@ -53,10 +53,28 @@ test("Vite bundles complete article HTML and external modules at project and roo
         index.includes(`<meta property="og:image" content="https://localhost${base}blog/og.png">`),
       );
       assert.ok(
+        index.includes(`<meta name="twitter:image" content="https://localhost${base}blog/og.png">`),
+      );
+      assert.ok(index.includes('<meta name="twitter:title" content="TMT Journal">'));
+      assert.ok(
+        index.includes(
+          '<meta name="twitter:description" content="Field notes on building tools for people and agents.">',
+        ),
+      );
+      assert.ok(
         html.includes(
           `<meta property="og:image" content="https://localhost${base}blog/share/interactive-article-example.png">`,
         ),
       );
+      assert.ok(
+        html.includes(
+          `<meta name="twitter:image" content="https://localhost${base}blog/share/interactive-article-example.png">`,
+        ),
+      );
+      assert.ok(
+        html.includes('<meta name="twitter:title" content="A small experiment in coordination">'),
+      );
+      assert.ok(html.includes('<meta name="twitter:description" content="'));
       assert.ok(
         (await readFile(join(dist, "blog/share/interactive-article-example.png"))).equals(
           await readFile(card),

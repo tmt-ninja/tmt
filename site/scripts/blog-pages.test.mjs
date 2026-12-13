@@ -89,7 +89,23 @@ test("Pages retains language/topic routes and transitive assets while pruning Ho
       );
       assert.deepEqual(listing, [...expected, "index.html", "404.html"].sort());
       for (const path of expected) assert.deepEqual(actual[path], original[path]);
-      assert.match(actual["index.html"].toString(), new RegExp(`content="0;url=${blog}"`));
+      const rootHtml = actual["index.html"].toString();
+      assert.match(rootHtml, new RegExp(`content="0;url=${blog}"`));
+      assert.ok(
+        rootHtml.includes(
+          '<meta name="description" content="Field notes on building tools for people and agents.">',
+        ),
+      );
+      assert.ok(rootHtml.includes(`<meta property="og:url" content="${origin}${blog}">`));
+      assert.ok(rootHtml.includes(`<meta property="og:image" content="${origin}${blog}og.png">`));
+      assert.ok(rootHtml.includes('<meta name="twitter:card" content="summary_large_image">'));
+      assert.ok(rootHtml.includes('<meta name="twitter:title" content="TMT Journal">'));
+      assert.ok(
+        rootHtml.includes(
+          '<meta name="twitter:description" content="Field notes on building tools for people and agents.">',
+        ),
+      );
+      assert.ok(rootHtml.includes(`<meta name="twitter:image" content="${origin}${blog}og.png">`));
       assert.ok(actual["404.html"].toString().includes(`href="https://github.com/${repository}"`));
       await writeFile(join(output, "assets/stale.js"), "stale");
       await prunePages(source, output, options);
@@ -130,6 +146,11 @@ test("Pages rejects leaked HTML/assets, broken dependency closure, wrong reposit
       ["assets/shared.js", null, /Missing Pages target/],
       ["assets/texture.png", null, /Missing Pages target/],
       ["index.html", "<a href='/tmt/blog/'>Blog</a>", /root redirect/],
+      [
+        "index.html",
+        '<meta http-equiv="refresh" content="0;url=/tmt/blog/"><a href="/tmt/blog/">Blog</a>',
+        /root preview meta/,
+      ],
       ["404.html", "<a href='/tmt/blog/'>Blog</a>", /404 links/],
       [
         "blog/index.html",
