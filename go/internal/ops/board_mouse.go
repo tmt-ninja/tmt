@@ -244,6 +244,16 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			return true
 		}
 	}
+	if a.orch.why != nil {
+		// An outside press closes the dialog and is taken.
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if outer := a.orch.why.view.outer(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(at)) {
+			a.orch.why = nil
+		} else {
+			a.orchWhyEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
+	}
 	if a.roomChecklistShown() {
 		// An outside press closes the sheet and is taken.
 		at := tui.Position{X: event.Column, Y: event.Row}

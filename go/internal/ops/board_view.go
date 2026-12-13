@@ -179,6 +179,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.notesOverlay.render(a, buffer, a.look, body)
 	}
 	a.renderRecovery(buffer, body)
+	a.renderOrchWhy(buffer, body)
 	if a.roomChecklistShown() {
 		a.roomChecklist.render(buffer, a.look, body)
 	}
