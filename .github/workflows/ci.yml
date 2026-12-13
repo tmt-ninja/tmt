@@ -990,7 +990,7 @@ jobs:
         env:
           UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-tooling
         run: |
-          pnpm test:run --project=tooling --maxWorkers=4 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-tooling/results.json"
+          pnpm test:run --project=tooling --maxWorkers=3 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-tooling/results.json"
       - name: Preserve retained tooling evidence
         if: always()
         uses: actions/upload-artifact@v4

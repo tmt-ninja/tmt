@@ -54,7 +54,7 @@ describe('release gate parity inventory', () => {
 
   it('refuses policy coverage assigned to the wrong disjoint project', () => {
     const readChanged = changed('.github/workflows/ci.yml', (source) =>
-      source.replace('--project=tooling --maxWorkers=4', '--project=shell --maxWorkers=4')
+      source.replace('--project=tooling --maxWorkers=3', '--project=shell --maxWorkers=3')
     );
     expect(() => checkReleaseParity(manifest(), { read: readChanged })).toThrow(
       'policy test outside selected tooling project'
