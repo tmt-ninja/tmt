@@ -13,6 +13,20 @@ type boardInventory struct {
 type inventoryAgent struct {
 	parameters *Object
 	name       string
+	// runtime and model are read once from the row (inventory.rs Agent).
+	runtime, model *string
+	// hue is the provider's published hue (inventory.rs provider_hue).
+	hue *clistyle.Role
+}
+
+func providerHue(row *Object) *clistyle.Role {
+	hue, _ := Str(row.Get("hue"))
+	role, ok := map[string]clistyle.Role{"magenta": clistyle.RoleReview, "cyan": clistyle.RoleLink,
+		"amber": clistyle.RoleWaiting, "green": clistyle.RoleWorking, "neutral": clistyle.RoleMuted}[hue]
+	if !ok {
+		return nil
+	}
+	return &role
 }
 
 var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram"}
@@ -37,7 +51,14 @@ func inventoryFromListed(listed *Object) boardInventory {
 				parameters.Set(key, row.Get(key))
 			}
 		}
-		inventory.agents[id] = inventoryAgent{parameters: parameters, name: name}
+		agent := inventoryAgent{parameters: parameters, name: name, hue: providerHue(row)}
+		if text, ok := Str(row.Get("runningDriver")); ok {
+			agent.runtime = &text
+		}
+		if model, ok := resumeModel(row.Get("resume")); ok {
+			agent.model = &model
+		}
+		inventory.agents[id] = agent
 	}
 	return inventory
 }

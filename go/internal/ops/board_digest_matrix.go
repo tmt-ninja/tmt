@@ -155,7 +155,7 @@ func (a *boardApp) projectDigestMatrix(height uint16) digestMatrix {
 			values: [digestMetrics]*string{mode, heldCount, a.matrixTokens([]string{entry.id}, true), estimate[0], estimate[1], estimate[2]}})
 	}
 	destination := "Digest for all"
-	if !a.input {
+	if a.input == nil {
 		bindings := a.bindings()
 		for _, event := range sortedEvents(bindings) {
 			if uiIs(bindings[event], "Activity") {

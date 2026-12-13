@@ -36,25 +36,27 @@ type boardApp struct {
 	tab       OpsTab
 	workspace OpsWorkspace
 	focus     int
-	// Overlay, menu, input and search owners; the frame only asks whether
-	// each is present until its surface is ported.
-	modal, input, searching bool
-	err                     *string
-	asciiGlyphs             bool
-	look                    Look
-	framed                  bool
-	chart                   *usageChart
-	scrolls                 scrollOffsets
-	follow                  bool
-	driver                  string // hosted, tmux or herdr
-	rightTab                rightTab
-	checklists              map[checklistKey]checklistSummary
-	headerHover             headerControl
-	searchPreviewTab        *OpsTab
-	meters                  map[string]*boardMeter
-	cron                    cronState
-	labels                  suppliedLabels
-	digestWindow            DigestWindow
+	// Overlay, menu and search owners; the frame only asks whether each is
+	// present until its surface is ported.
+	modal, searching bool
+	// input is the open editor and its prompt (App.input).
+	input            *boardInput
+	err              *string
+	asciiGlyphs      bool
+	look             Look
+	framed           bool
+	chart            *usageChart
+	scrolls          scrollOffsets
+	follow           bool
+	driver           string // hosted, tmux or herdr
+	rightTab         rightTab
+	checklists       map[checklistKey]checklistSummary
+	headerHover      headerControl
+	searchPreviewTab *OpsTab
+	meters           map[string]*boardMeter
+	cron             cronState
+	labels           suppliedLabels
+	digestWindow     DigestWindow
 	// limits are the held provider standings; nil until the first read.
 	limits []limitStanding
 	// burn and flashes are the tree's motion cues.
@@ -97,6 +99,16 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// offline is the once-per-run offline-resume ask.
+	offline offlineResume
+	// switchTool is the Switch AI tool dialog, shown or kept.
+	switchTool *switchTool
+	// newMember is the New member form, shown or kept.
+	newMember *newMemberForm
+	// shell is the board's $SHELL, which a blank plain Command runs.
+	shell string
+	// form is the staged workspace form, shown or kept.
+	form *workspaceDraft
 	// recovery is the Workspace snapshots window.
 	recovery       *recoveryController
 	driverChipArea *tui.Rect
@@ -301,7 +313,7 @@ func (a *boardApp) selectedHost() string {
 }
 
 func (a *boardApp) stripEnabled() bool {
-	return !a.loading && !a.modal && !a.input && !a.searching
+	return !a.loading && !a.modal && a.input == nil && !a.searching
 }
 
 func (a *boardApp) rowScope() OpsKeyScope {

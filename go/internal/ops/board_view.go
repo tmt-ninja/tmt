@@ -152,13 +152,17 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	// Help is the lowest overlay: dialogs opened from it paint above.
 	a.renderTerminalKeys(buffer, body)
 	a.renderHelp(buffer, body)
+	a.renderSwitchTool(buffer, body)
 	a.renderIdleEditor(buffer, body)
+	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
+	a.renderOfflineResume(buffer, body)
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
+	a.renderWorkspaceForm(buffer, body)
 	if a.modal {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {

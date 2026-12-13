@@ -133,7 +133,7 @@ func (a *boardApp) paintTimersBand(buffer *tui.Buffer, model timersModel, slot t
 		}
 	case row == model.height()-1:
 		key := ""
-		if !a.input && !a.modal && !a.loading {
+		if a.input == nil && !a.modal && !a.loading {
 			bindings := a.bindings()
 			if action := bindings["c"]; action != nil && uiIs(action, "AllTimers") {
 				key = "c"

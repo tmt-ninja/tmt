@@ -256,6 +256,54 @@ func (a *boardApp) admittedMemberOrder(room *string) (MemberOrder, bool) {
 	return group.admitted(placementMembers(&snapshot.Roster, room)), true
 }
 
+// beginMembershipMove lifts the selected agent to choose another squad
+// (begin_move without display order); ↑↓ step through the groups.
+func (a *boardApp) beginMembershipMove() {
+	selected := a.workspace.Selected
+	if a.moving != nil {
+		return
+	}
+	if selected == nil || selected.Kind != TargetMember {
+		a.say("Select an agent to move.")
+		return
+	}
+	var room *string
+	if selected.HasRoom {
+		room = ptr(selected.Room)
+	}
+	rows := a.rows()
+	name := ""
+	for _, row := range rows {
+		if row.Target == *selected {
+			name = row.Title
+		}
+	}
+	if name == "" {
+		a.say("Select a visible agent to move.")
+		return
+	}
+	if len(movingTargets(rows)) < 2 {
+		a.say("There is no other squad to move it to.")
+		return
+	}
+	a.moving = &boardMoving{member: selected.Identity, name: name, source: room, target: room}
+}
+
+// stepMembershipMove moves a lifted membership's target by one group.
+func (a *boardApp) stepMembershipMove(by int) {
+	targets := movingTargets(a.rows())
+	if a.moving == nil || len(targets) == 0 {
+		return
+	}
+	at := 0
+	for index, target := range targets {
+		if sameRoom(target, a.moving.target) {
+			at = index
+		}
+	}
+	a.moving.target = targets[((at+by)%len(targets)+len(targets))%len(targets)]
+}
+
 // beginMove lifts the selected agent for a display placement.
 func (a *boardApp) beginMove() bool {
 	selected := a.workspace.Selected

@@ -561,6 +561,27 @@ func recoverySessionAction(action string) string {
 	return "Unknown live state"
 }
 
+// recoveryMemberAction is what a restore does for a built-in member now.
+func recoveryMemberAction(action string) string {
+	switch action {
+	case "resumable":
+		return clistyle.MarkResumable.Symbol() + " Will resume"
+	case "live":
+		return clistyle.MarkRunning.Symbol() + " Running: left alone"
+	case "ended":
+		return clistyle.MarkOffline.Symbol() + " Ended: not restored"
+	case "no_remembered_session":
+		return "◆ Action needed: no remembered conversation"
+	case "stale_requires_retry":
+		return "◆ Action needed: stale conversation"
+	case "identity_missing":
+		return "◆ Action needed: original identity missing"
+	case "folder_missing":
+		return "◆ Action needed: folder missing"
+	}
+	return clistyle.MarkWarning.Symbol() + " Unknown"
+}
+
 func recoveryPaneAction(action string) string {
 	switch action {
 	case "shell":
