@@ -601,7 +601,7 @@ describe('renderGateSummary', () => {
     expect(held).toContain('**Held** at `monotonic`');
     expect(held).toContain('publication-held.json');
     const passed = renderGateSummary({ tag: 'v5.0.0-alpha.9', results: [results[0]], held: null });
-    expect(passed).toContain('Every gate passed. The next job publishes the release.');
+    expect(passed).toContain('Early gates passed. Publication still requires the final decision.');
   });
 });
 
@@ -708,7 +708,29 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(missingReads).toBe(1);
   });
 
-  it('turns the gates job verdict into the finish decision', () => {
+  it('rejects a pass returned after the original cutoff, including time in the lookup', () => {
+    let clock = COLAB_WAIT_MS - 1;
+    let reads = 0;
+    const decide = () =>
+      waitForColabRun({
+        read: () => {
+          reads++;
+          clock += 2;
+          return [run()];
+        },
+        sha,
+        deadline: COLAB_WAIT_MS,
+        now: () => clock,
+        sleep: () => {
+          throw new Error('unexpected wait');
+        },
+      });
+    expect(decide()).toMatchObject({ ok: false, reason: expect.stringContaining('deadline') });
+    expect(decide().ok).toBe(false);
+    expect(reads).toBe(1);
+  });
+
+  it('turns the preceding step verdict into the finish decision', () => {
     expect(checkColab({ result: 'success', reason: 'r passed' })).toEqual({
       ok: true,
       reason: 'r passed',
@@ -723,24 +745,30 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     });
   });
 
-  it('sizes the gates job timeout to the wait and lets the gate only read runs', () => {
+  it('checks Colab after upgrade within the remaining early-gate window', () => {
     const bundle = read('.github/workflows/native-release-bundle.yml');
     const gates = bundle.slice(bundle.indexOf('\n  gates:\n'), bundle.indexOf('\n  upgrade:\n'));
-    const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(gates)?.[1]);
-    expect(timeout * 60_000).toBeGreaterThanOrEqual(COLAB_WAIT_MS + 5 * 60_000);
-    expect(gates).toContain('      actions: read\n');
-    expect(gates).not.toContain('actions: write');
-    expect(gates).toContain(
-      "if: steps.gates.outputs.held == '' && steps.gates.outputs.skip != 'colab'"
-    );
-    expect(gates).toContain(
-      'node typescript/scripts/publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG"'
-    );
+    expect(gates).not.toContain('id: colab');
+    expect(gates).toContain('colab_started: ${{ steps.gates.outputs.colab_started }}');
+    expect(gates).toContain('colab_sha: ${{ steps.gates.outputs.colab_sha }}');
     const finish = bundle.slice(
       bundle.indexOf('\n  publish:\n'),
       bundle.indexOf('        id: publish')
     );
-    expect(finish).toContain('COLAB_RESULT: ${{ needs.gates.outputs.colab_result }}');
+    const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(finish)?.[1]);
+    expect(timeout * 60_000).toBeGreaterThanOrEqual(COLAB_WAIT_MS + 10 * 60_000);
+    expect(finish).toContain('needs: [gates, upgrade]');
+    expect(finish).toContain("needs.gates.outputs.held == ''");
+    expect(finish).toContain('      actions: read\n');
+    expect(finish).not.toContain('actions: write');
+    expect(finish).toContain("if: needs.gates.outputs.skip != 'colab'");
+    expect(finish).toContain('STARTED: ${{ needs.gates.outputs.colab_started }}');
+    expect(finish.match(/CUT: \$\{\{ needs.gates.outputs.colab_sha \}\}/g)).toHaveLength(2);
+    expect(finish).toContain(
+      'publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG" --sha "$CUT" --started "$STARTED"'
+    );
+    expect(finish).toContain('COLAB_RESULT: ${{ steps.colab.outputs.colab_result }}');
+    expect(finish).toContain('COLAB_REASON: ${{ steps.colab.outputs.colab_reason }}');
     expect(finish).toContain('--colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON"');
   });
 });

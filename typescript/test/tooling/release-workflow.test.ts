@@ -1575,8 +1575,10 @@ describe('publication (native-release-bundle.yml)', () => {
     );
   });
 
-  it("publishes with the write token on main's code and nothing else", () => {
-    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\n {4}outputs:/m);
+  it("publishes on main's code with only contents write and Colab workflow read", () => {
+    expect(publish).toMatch(
+      /^ {4}permissions:\n {6}contents: write\n {6}actions: read\n {4}outputs:/m
+    );
     expect(publish).toContain('persist-credentials: false\n          fetch-depth: 0');
     expect(publish).not.toMatch(/^ {10}ref:/m);
     expect(publish.match(/pnpm.*/g)).toEqual(['pnpm install --frozen-lockfile --ignore-scripts']);
