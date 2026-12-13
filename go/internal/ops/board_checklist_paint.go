@@ -176,13 +176,13 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 				link += notesMetaGap + singleLine(row.byline)
 			}
 		}
-		rows = append(rows, Obj("id", string(row.id), "disabled", false, "cursor", cursor, "mark", notesOpenMark, "role", "waiting",
+		rows = append(rows, surfaceValue("id", string(row.id), "disabled", false, "cursor", cursor, "mark", notesOpenMark, "role", "waiting",
 			"link", link, "link_role", linkRole, "title", singleLine(row.title)))
 	}
 	form := []any{}
 	if draft != nil {
 		if draft.seed != nil {
-			form = append(form, Obj("id", "kind", "text", "Kind", "role", "muted"))
+			form = append(form, surfaceValue("id", "kind", "text", "Kind", "role", "muted"))
 		}
 		for field, label := range []string{"Title", "Link"} {
 			focused, text := false, draft.text(field)
@@ -193,17 +193,17 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 			if focused {
 				role = "accent"
 			}
-			form = append(form, Obj("id", fmt.Sprintf("field:%d", field), "text", singleLine(label+" › "+text), "role", role))
+			form = append(form, surfaceValue("id", fmt.Sprintf("field:%d", field), "text", singleLine(label+" › "+text), "role", role))
 		}
 		if draft.seed != nil {
-			form = append(form, Obj("id", "source", "text", singleLine("From   "+draft.seed.source.label()), "role", "muted"))
+			form = append(form, surfaceValue("id", "source", "text", singleLine("From   "+draft.seed.source.label()), "role", "muted"))
 		}
 		if draft.reopened {
 			text, role := "  Discard", "muted"
 			if draft.onDiscard() {
 				text, role = "› Discard", "accent"
 			}
-			form = append(form, Obj("id", "discard", "text", text, "role", role))
+			form = append(form, surfaceValue("id", "discard", "text", text, "role", role))
 		}
 	}
 	status := ""
@@ -231,7 +231,7 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 	case c.selectedHasLink(&a.notes):
 		footer = "↑↓ choose · Enter open · n add · e edit · x delete · # reference · Shift+↑↓ move · Esc close"
 	}
-	data := Obj("rows", rows, "notes", form, "query", "", "status", status, "footer", footer)
+	data := surfaceValue("rows", rows, "notes", form, "query", "", "status", status, "footer", footer)
 	if !formOnly {
 		c.ui.render(notesFile, c.template.template, data, buffer, look, body)
 		c.paintLinks(buffer, look, items, selected)
@@ -726,4 +726,13 @@ func sectionNoteArea(title string, noteWidth int, area tui.Rect) *tui.Rect {
 	}
 	rect := tui.NewRect(satSub16(area.Right(), 3+uint16(noteWidth)), area.Y, uint16(noteWidth), 1)
 	return &rect
+}
+
+// surfaceValue is a surface projection object from key/value pairs.
+func surfaceValue(pairs ...any) map[string]any {
+	value := make(map[string]any, len(pairs)/2)
+	for index := 0; index+1 < len(pairs); index += 2 {
+		value[pairs[index].(string)] = pairs[index+1]
+	}
+	return value
 }

@@ -398,6 +398,10 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				width := state.Width()
 				primaryWidth = &width
 				if todo := a.todoSpan(row, width, stateWidth); todo != nil {
+					// The squad's count opens its room Checklist.
+					if row.Target.Kind == TargetSquad {
+						a.roomCountHits = append(a.roomCountHits, roomCountHit{tui.NewRect(stateSlot.X+uint16(width)+3, stripe.Y, uint16(todo.Width()-3), 1), row.Target.Room})
+					}
 					state.Spans = append(state.Spans, *todo)
 				}
 			}

@@ -131,22 +131,28 @@ type boardApp struct {
 	kept                keptState
 	// conversation holds each conversation; selected is the selected read
 	// the loop keeps current; sentTexts caches prompt bodies across reads.
-	conversation     convState
-	links            linkState
-	selected         selectedState
-	sentTexts        sentTexts
-	follow           bool
-	driver           string // hosted, tmux or herdr
-	rightTab         rightTab
-	notes            notesState
-	notesOverlay     *notesController
-	headerHover      headerControl
-	searchPreviewTab *OpsTab
-	meters           map[string]*boardMeter
-	cron             cronState
-	digest           boardDigest
-	labels           suppliedLabels
-	digestWindow     DigestWindow
+	conversation convState
+	links        linkState
+	selected     selectedState
+	sentTexts    sentTexts
+	follow       bool
+	driver       string // hosted, tmux or herdr
+	rightTab     rightTab
+	notes        notesState
+	notesOverlay *notesController
+	// roomChecklist is the room Checklist modal; a retained draft outlives
+	// it closing.
+	roomChecklist *roomChecklist
+	// roomCountHits are the squad rows' todo counts the last paint drew.
+	roomCountHits           []roomCountHit
+	roomChecklistGeneration uint64
+	headerHover             headerControl
+	searchPreviewTab        *OpsTab
+	meters                  map[string]*boardMeter
+	cron                    cronState
+	digest                  boardDigest
+	labels                  suppliedLabels
+	digestWindow            DigestWindow
 	// limits are the held provider standings; nil until the first read.
 	limits []limitStanding
 	// burn and flashes are the tree's motion cues.

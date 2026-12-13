@@ -508,3 +508,21 @@ func notesActivityCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+// roomChecklistListCase is rooms.rs capture_case room-checklist-list: the
+// exact room list opened and read.
+func roomChecklistListCase(t *testing.T, look Look) *boardApp {
+	app := notesRoomCase(t, "room-todo-known", look)
+	room := app.workspace.Selected.Room
+	app.openChecklist()
+	c := app.roomChecklist
+	if c == nil || c.pending == nil {
+		t.Fatal("the exact room list is read")
+	}
+	current := roomCurrent(10)
+	current.Room.ID, current.Room.Name = ChecklistID(room), ptr("squad-01")
+	admitted := notesPreviewOf(nil)
+	admitted.ActorID, admitted.Current = ChecklistID(*app.view.meID), current
+	app.finishedRoomChecklist(roomLoaded{key: *c.pending, kind: roomJobRead, preview: admitted})
+	return app
+}

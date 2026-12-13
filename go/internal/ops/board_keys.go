@@ -221,6 +221,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.roomChecklistShown():
+		a.roomChecklistEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.notesModal() && a.help == nil:
 		a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
@@ -358,6 +361,11 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	}
 	if action := a.bindings()[name]; action != nil && !action.Retired {
 		a.perform(action)
+		return
+	}
+	// ^L opens the checklist everywhere (#7256): on a squad, its room's.
+	if selected := a.workspace.Selected; name == "ctrl-l" && selected != nil && selected.Kind == TargetSquad {
+		a.openRoomChecklist(selected.Room)
 	}
 }
 

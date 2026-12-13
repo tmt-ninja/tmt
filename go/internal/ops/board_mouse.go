@@ -83,6 +83,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.providerAnswerMouse(event) {
 		return
 	}
+	if a.roomChecklistMouse(event) {
+		return
+	}
 	if a.cronMouse(event) || a.digestMouse(event) {
 		return
 	}
@@ -236,6 +239,16 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			a.standaloneEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 			return true
 		}
+	}
+	if a.roomChecklistShown() {
+		// An outside press closes the sheet and is taken.
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if outer := a.roomChecklist.modalOuter(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(at)) {
+			a.roomChecklistClose()
+		} else {
+			a.roomChecklistEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
 	}
 	if a.notesModal() {
 		// An outside press closes the sheet and is taken.
