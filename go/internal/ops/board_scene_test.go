@@ -262,6 +262,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "measure-agent", "measure-squad":
 		// measure_frames: one squad of 24 with Digest rows, timers and rates.
 		app = populatedBoard(t, look, 1, 24)
+		publishTestHues(app)
 		app.rightTab = RightMeasure
 		populateLowerBand(t, app)
 		populateFinal(t, app)
