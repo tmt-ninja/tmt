@@ -119,11 +119,11 @@ for (const viewport of [
       panel.boundingBox(),
     ]);
     expect(region!.y).toBeCloseTo(tabs!.y + tabs!.height, 0);
-    // To the panel's inner bottom: a phone's sheet draws a 1px edge.
+    // Comments fills the floating panel up to its 1px border on desktop and phone.
     const edge = await sidePanel(page).evaluate((node) =>
       parseFloat(getComputedStyle(node).borderBottomWidth),
     );
-    expect(edge).toBe(viewport.width <= 760 ? 1 : 0);
+    expect(edge).toBe(1);
     expect(region!.y + region!.height).toBeCloseTo(frame!.y + frame!.height - edge, 0);
     // The composer stays where it is while the thread scrolls.
     const composer = panel.locator('.conversation-composer');
