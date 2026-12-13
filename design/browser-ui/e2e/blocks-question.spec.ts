@@ -35,6 +35,33 @@ test('a choice question requires text for Other and sends the selected answer', 
   await expect(page.locator('[data-answer]')).toHaveText('{"choices":["Insert menu"]}');
 });
 
+for (const width of [1440, 390]) {
+  test(`Other counts and sends up to 2000 code points at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixture = '/blocks-harness.tsx';
+      (await import(fixture)).mountQuestion();
+    });
+    const question = page.getByRole('group', { name: 'Which screen first?' });
+    await question.getByLabel('Other…').check();
+    const field = question.getByRole('textbox', { name: 'Other: your answer' });
+    await field.fill('🟢'.repeat(1599));
+    await expect(field).toHaveAccessibleDescription('');
+    await field.fill('🟢'.repeat(1600));
+    await expect(question.getByText('1600 / 2000', { exact: true })).toBeVisible();
+
+    const answer = '🟢'.repeat(2000);
+    await field.fill(answer + 'x');
+    await expect(field).toHaveValue(answer);
+    await expect(question.getByText('2000 / 2000', { exact: true })).toBeVisible();
+    await question.getByRole('button', { name: 'Send' }).click();
+    await expect(page.locator('[data-answer]')).toHaveText(
+      JSON.stringify({ choices: [], other: answer }),
+    );
+  });
+}
+
 test('multiple choice keeps selections when the Other text is cleared', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(async () => {
