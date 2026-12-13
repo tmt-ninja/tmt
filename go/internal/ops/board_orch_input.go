@@ -85,6 +85,8 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		a.orchSection(previous)
 	case name == "Why" && focus != sectionChart && focus != sectionAgents && !jobs:
 		a.openOrchWhy()
+	case name == "Why":
+		a.workspaceAction("WorkspaceSnapshots")
 	case name == "AllowOnce" && focus == sectionMatrix:
 		a.matrixAllow()
 	case name == "ReleaseHeld" && focus == sectionMatrix && (state.failure != nil || state.unavailable || state.snapshot() == nil || state.snapshot().sending.routes == nil):
