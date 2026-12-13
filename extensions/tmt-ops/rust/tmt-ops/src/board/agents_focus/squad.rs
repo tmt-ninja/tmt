@@ -197,6 +197,7 @@ pub(super) fn render(
                 share: share(app.overview_member_usage(id), total),
                 muted: false,
                 quota: false,
+                role: None,
             })
             .collect(),
         name_width: 12,

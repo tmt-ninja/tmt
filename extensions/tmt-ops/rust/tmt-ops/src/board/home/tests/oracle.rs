@@ -262,6 +262,7 @@ pub(in crate::board) fn metered(look: crate::look::Look) -> App {
     const NOW: u64 = 1_791_600_000_000;
     const HOUR: u64 = 3_600_000;
     let mut app = capture_case("overview", look);
+    crate::board::pulse::tests::published_hues(&mut app);
     let mut seed = fixture_seeds(&history_fixture())
         .remove("a")
         .unwrap()
@@ -827,6 +828,7 @@ fn measure_frames(styles: &mut Styles) -> Vec<Value> {
             for width in [160, 100] {
                 let mut app = crate::board::app::workspace::tests::populated_board(1, 24);
                 app.view.as_mut().unwrap().look = look;
+                crate::board::pulse::tests::published_hues(&mut app);
                 let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
                 for squad in &workspace.roster.squads {
                     workspace.squad_looks.insert(squad.room_id.clone(), look);

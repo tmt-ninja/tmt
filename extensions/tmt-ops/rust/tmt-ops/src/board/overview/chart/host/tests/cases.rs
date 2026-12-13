@@ -23,6 +23,7 @@ pub(in crate::board) fn board_case(name: &str, look: crate::look::Look, width: u
     } else {
         fixtures::mixed(&mut app);
     }
+    crate::board::pulse::tests::published_hues(&mut app);
     app.view.as_mut().unwrap().look = look;
     app.view
         .as_mut()

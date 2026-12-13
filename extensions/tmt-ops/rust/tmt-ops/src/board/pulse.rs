@@ -34,18 +34,14 @@ pub(super) fn dashboard(app: &App) -> bool {
 }
 
 const AFTERGLOW: Duration = Duration::from_secs(6);
-const COLORS: [Role; 5] = [
-    Role::Waiting,
-    Role::Working,
-    Role::Accent,
-    Role::Review,
-    Role::Link,
-];
+/// The most providers the legend names.
+const LEGEND: usize = 5;
 
-// Keep the slots of visible providers stable as the roster changes. Ops
-// consumes the workspace's inventory and never needs a compiled driver list.
+// Keep the legend order of visible providers stable as the roster changes. Ops
+// consumes the workspace's inventory and never needs a compiled driver list;
+// each provider's color is [`super::inventory::provider_role`].
 #[derive(Default)]
-pub(super) struct Palette([Option<String>; COLORS.len()]);
+pub(super) struct Palette([Option<String>; LEGEND]);
 impl Palette {
     fn update(&mut self, mut names: std::collections::BTreeSet<&str>) {
         for slot in &mut self.0 {
@@ -59,12 +55,11 @@ impl Palette {
             *slot = Some(id.to_owned());
         }
     }
-    pub fn color(&self, id: &str) -> Role {
-        self.0
-            .iter()
-            .position(|slot| slot.as_deref() == Some(id))
-            .map_or(Role::Text, |i| COLORS[i])
-    }
+}
+
+/// A provider's chart color; the default foreground where the map gives none.
+pub(super) fn provider_color(app: &App, driver: &str) -> Role {
+    app.references.driver_role(driver).unwrap_or(Role::Text)
 }
 
 pub(super) fn update_palette<'a>(app: &'a App, observed: impl Iterator<Item = &'a str>) {
@@ -81,7 +76,7 @@ pub(super) fn harness(app: &App, id: &str) -> Role {
     if !dashboard(app) {
         return Role::Text;
     }
-    app.flow.palette.borrow().color(driver(app, id))
+    provider_color(app, driver(app, id))
 }
 
 pub(super) fn harness_label(app: &App, id: &str) -> String {
@@ -112,10 +107,8 @@ fn driver<'a>(app: &'a App, id: &str) -> &'a str {
 pub(super) fn legend(app: &App, buf: &mut Buffer, x: u16, y: u16) {
     let mut col = x;
     let palette = app.flow.palette.borrow();
-    for (id, role) in palette.0.iter().zip(COLORS) {
-        let Some(id) = id else {
-            continue;
-        };
+    for id in palette.0.iter().flatten() {
+        let role = provider_color(app, id);
         let label = provider_label(id);
         buf.set_stringn(col, y, format!("◆ {label}"), 9, app.look().role(role));
         col += label.len().min(7) as u16 + 4;
@@ -641,6 +634,21 @@ pub(in crate::board) mod tests {
         fx.paint(&mut b, now + Duration::from_secs(5));
         assert!(!fx.running());
     }
+    /// The hues Core publishes for the fixtures' drivers, from identities outside the
+    /// roster: Claude amber and Codex green, as the built-in descriptors declare them.
+    pub(in crate::board) fn published_hues(app: &mut App) {
+        for (driver, hue) in [("claude", "amber"), ("codex", "green")] {
+            app.references.agents.insert(
+                format!("hue-{driver}"),
+                crate::board::inventory::Agent {
+                    runtime: Some(driver.into()),
+                    hue: Some(hue.into()),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     pub(in crate::board) fn live(app: &mut App) {
         app.view
             .as_mut()
@@ -657,15 +665,10 @@ pub(in crate::board) mod tests {
         let mut palette = Palette::default();
         let ids = ["a", "b", "c", "d", "e", "f"];
         palette.update(ids.into_iter().collect());
-        for (i, name) in ids[..5].iter().enumerate() {
-            assert_eq!(palette.color(name), COLORS[i]);
-            assert!(!COLORS[..i].contains(&COLORS[i]));
-        }
-        assert_eq!(palette.color("f"), Role::Text);
+        assert_eq!(palette.0.iter().flatten().count(), LEGEND);
         palette.update(ids[1..].iter().copied().collect());
-        assert_eq!(palette.color("f"), COLORS[0]);
-        assert_eq!(palette.color("b"), COLORS[1]);
-        assert_eq!(palette.color("custom"), Role::Text);
+        assert_eq!(palette.0[0].as_deref(), Some("f"));
+        assert_eq!(palette.0[1].as_deref(), Some("b"));
         let mut app = crate::board::app::workspace::tests::board();
         live(&mut app);
         app.glyphs = Glyphs::Unicode;

@@ -11,6 +11,9 @@ pub(in crate::board) struct Row {
     pub share: String,
     pub muted: bool,
     pub quota: bool,
+    /// The provider color of a provider row's name, trend and total
+    /// ([`crate::board::inventory::provider_role`]); `None` keeps the neutral roles.
+    pub role: Option<Role>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::board) struct Data {
@@ -123,6 +126,7 @@ pub struct Scene {
     no_data: bool,
     pending: bool,
     name_width: u16,
+    roles: Vec<Option<Role>>,
 }
 
 pub(in crate::board) fn minimum_width(data: &Data) -> usize {
@@ -231,6 +235,7 @@ impl Scene {
             share: "—".into(),
             muted: true,
             quota: false,
+            role: None,
         };
         let visible = if data.rows.is_empty() {
             std::slice::from_ref(&fallback)
@@ -284,6 +289,7 @@ impl Scene {
             no_data: data.no_data,
             pending,
             name_width: data.name_width,
+            roles: visible.iter().map(|row| row.role).collect(),
         })
     }
     pub fn quota_width(&self) -> u16 {
@@ -316,8 +322,19 @@ impl Scene {
                 .and_then(|id| id.last())
                 .map(String::as_str)
                 .unwrap_or("");
+            let provider = |rest: &str| {
+                rest.split('-')
+                    .next()
+                    .and_then(|index| index.parse::<usize>().ok())
+                    .and_then(|index| self.roles.get(index).copied().flatten())
+            };
+            let colored = ["name-", "spark-", "total-"]
+                .iter()
+                .find_map(|prefix| id.strip_prefix(prefix).and_then(provider));
             let role = if self.pending {
                 Role::Dim
+            } else if let Some(role) = colored {
+                role
             } else if id.starts_with("spark-")
                 || id.starts_with("share-")
                 || id.starts_with("muted-")
@@ -408,6 +425,7 @@ mod tests {
                 share: share.into(),
                 muted,
                 quota: !muted,
+                role: None,
             })
             .collect(),
             name_width: 8,

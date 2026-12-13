@@ -148,6 +148,9 @@ pub struct Series {
     /// What a row is called where it is not the driver's capitalized ID: an account of a driver
     /// that has several, and its sessions that name none (#5275).
     pub names: std::collections::BTreeMap<String, String>,
+    /// Each row's provider color ([`crate::board::inventory::provider_role`]), filled by the
+    /// board from Core's published hues; an absent row keeps the neutral roles.
+    pub roles: std::collections::BTreeMap<String, Option<tmt_cli_style::Role>>,
     pub totals: Option<(u128, std::collections::BTreeMap<String, u128>)>,
     pub selection: Selection,
     pub buckets: Vec<Bucket>,
@@ -201,6 +204,7 @@ impl Series {
         Ok(Self {
             drivers,
             names: Default::default(),
+            roles: Default::default(),
             totals,
             selection,
             buckets,

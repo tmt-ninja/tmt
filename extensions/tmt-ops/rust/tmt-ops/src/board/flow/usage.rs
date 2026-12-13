@@ -459,7 +459,7 @@ impl Usage {
         for (i, g) in self.groups.iter().skip(first).take(3).enumerate() {
             let row = y + 1 + i as u16;
             let driver = g.id.split('.').next().unwrap_or_default();
-            let hue = ink(app.flow.palette.borrow().color(driver));
+            let hue = ink(pulse::provider_color(app, driver));
             let name = g
                 .label
                 .clone()
