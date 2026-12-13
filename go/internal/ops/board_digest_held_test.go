@@ -69,7 +69,7 @@ func TestBoardDigestHeldWalk(t *testing.T) {
 			press(tui.CharKey('s'))
 			press(tui.CharKey('s'))
 			run()
-			if calls := Encode(f.model().Get("calls")); strings.Count(calls, `"send-now"`) != 1 || !strings.Contains(calls, `["send-now","req_second","--identity","`+cronUser+`"]`) {
+			if calls := Encode(f.model().Get("calls")); strings.Count(calls, `"send-now"`) != 1 || !strings.Contains(calls, `["send-now","req_second","--identity","`+cronUser+`","--json"]`) {
 				t.Fatal(calls)
 			}
 			draw()
