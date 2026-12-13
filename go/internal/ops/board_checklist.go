@@ -624,7 +624,7 @@ func (s *notesState) awaitingAsk(sender, recipient string) bool {
 }
 
 // observeAskFinals marks the ask answered once its request has a final.
-func (s *notesState) observeAskFinals(sender, recipient string, replies []any) {
+func (s *notesState) observeAskFinals(sender, recipient string, replies []*Object) {
 	if !s.awaitingAsk(sender, recipient) {
 		return
 	}

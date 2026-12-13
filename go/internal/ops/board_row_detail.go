@@ -512,6 +512,9 @@ func (a *boardApp) exchangesRead(agent *finalsKey) exchangesRead {
 }
 
 func (a *boardApp) applyFinals(key finalsKey, replies []*Object, err *SquadError) {
+	if err == nil {
+		a.notes.observeAskFinals(key.sender, key.agent, replies)
+	}
 	if owner := a.conversationFinals(); owner == nil || *owner != key {
 		return
 	}
