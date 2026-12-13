@@ -398,6 +398,3 @@ func deckWindow(length, room, selected int) (int, int, int, int) {
 
 // ownerStatus is the Owner page status (digest_owner.rs status); the
 // Owner page joins in its own commit.
-func (a *boardApp) ownerStatus() string { return "" }
-
-func (a *boardApp) paintOwnerPage(buffer *tui.Buffer, area tui.Rect) {}

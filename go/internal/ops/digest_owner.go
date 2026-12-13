@@ -516,3 +516,65 @@ func SuggestDigest(core *Core, request DigestSuggestRequest) (*DigestSuggestion,
 	}
 	return &card, nil
 }
+
+func digestOwnerConflict() *SquadError {
+	return newError("SQUAD_DIGEST_OWNER_CONFLICT", "The Digest owner changed since it was read; refresh and try again.")
+}
+
+// assignDigestOwner sets or clears the owner; a former owner's open cards
+// retire without a decision.
+func assignDigestOwner(root string, expectedRevision uint64, owner *DigestOwner, by string, nowMS uint64) (*DigestOwnerDocument, *SquadError) {
+	return updateDigestOwner(root, func(document *DigestOwnerDocument) *SquadError {
+		if document.Revision != expectedRevision {
+			return digestOwnerConflict()
+		}
+		if owner != nil {
+			owner = &DigestOwner{ID: owner.ID, Name: owner.Name, SetBy: by, SetAtMS: nowMS}
+		}
+		for i := range document.Suggestions {
+			card := &document.Suggestions[i]
+			if card.State == "open" && (owner == nil || owner.ID != card.By) {
+				card.State, card.SettledAtMS = "superseded", &nowMS
+			}
+		}
+		document.Owner = owner
+		document.trim(nowMS)
+		return nil
+	})
+}
+
+// settleDigestSuggestion closes an open card: applied (with Core's
+// resulting configuration revision) or dismissed.
+func settleDigestSuggestion(root, id, state, by string, appliedRevision *uint64, nowMS uint64) (*DigestOwnerDocument, *SquadError) {
+	return updateDigestOwner(root, func(document *DigestOwnerDocument) *SquadError {
+		for i := range document.Suggestions {
+			card := &document.Suggestions[i]
+			if card.ID == id && card.State == "open" {
+				card.State, card.SettledAtMS, card.SettledBy, card.AppliedRevision = state, &nowMS, &by, appliedRevision
+				document.trim(nowMS)
+				return nil
+			}
+		}
+		return newError("SQUAD_DIGEST_SUGGESTION_SETTLED", "That suggestion is no longer open; refresh to see its outcome.")
+	})
+}
+
+// digestPerson is the person at this terminal; the Digest owner and its
+// cards belong to them, never to an agent.
+func digestPerson(core *Core) (string, *SquadError) {
+	person, err := CurrentUser(core)
+	if err != nil {
+		return "", err
+	}
+	if person == nil {
+		return "", newError("SQUAD_SENDER_UNKNOWN", "Record yourself with tmt ops squad me <name> before choosing a Digest owner.")
+	}
+	caller, err := CallerIdentity(core)
+	if err != nil {
+		return "", err
+	}
+	if caller != nil && caller.Me.ID != person.ID {
+		return "", newError("SQUAD_DIGEST_PERMISSION_DENIED", "Only the recorded user chooses the Digest owner and applies its suggestions.")
+	}
+	return person.ID, nil
+}

@@ -731,3 +731,132 @@ func TestPlanFormBuildsCompleteCandidates(t *testing.T) {
 		t.Fatalf("state choice %q", form.values[4].String())
 	}
 }
+
+// orchOwnerCase is tests.rs owner_case: worker-3 (online in Agents) tunes
+// Digest and suggests opening Shift B to everyone with a talk limit.
+func orchOwnerCase(t *testing.T, scene string, look Look) *boardApp {
+	app := orchCase(t, look)
+	var worker *OpsMember
+	for _, member := range app.snapshot().Roster.Members {
+		if member.Name == "worker-3" {
+			worker = member
+		}
+	}
+	if worker == nil {
+		t.Fatal("the Agents fixture has worker-3")
+	}
+	owner := &DigestOwner{ID: worker.ID, Name: worker.Name, SetBy: "person", SetAtMS: orchWed00}
+	mutation := Obj("kind", "plan.set", "plan", orchNight, "candidate", Obj("id", orchNight, "revision", Num(4)))
+	card := func(state string) DigestSuggestion {
+		return DigestSuggestion{ID: "card", By: owner.ID, ByName: owner.Name, CreatedAtMS: orchWed23, PlanID: orchNight,
+			PlanName: "Shift B · Night", PlanRevision: 4, Mutation: mutation,
+			Changes: []DigestChange{{"sending", "leads", "anyone"}, {"talkLimit", "inherit", Num(12)}},
+			Affects: [][2]string{{orchRosterID(6), orchRoster[6][0]}, {orchRosterID(7), orchRoster[7][0]}}, State: state}
+	}
+	var me *string
+	if app.view != nil {
+		me = app.view.meID
+	}
+	you := "You"
+	talk := []ownerSaid{{sender: me, senderName: &you, text: "Night messages to night-1 keep waiting until morning. Should Shift B take them?"},
+		{text: "Shift B lets only leads reach night-1 and night-2. Suggest anyone may send, with a 12/h talk limit."}}
+	read := app.orch.read()
+	observe := func(api orchAPI, document *DigestOwnerDocument) orchObservation {
+		observation := read.readWith(api)
+		observation.snapshot.ownerRead, observation.snapshot.owner, observation.snapshot.ownerErr = true, document, nil
+		if scene != "owner-none" {
+			observation.snapshot.ownerTalk = talk
+		}
+		return observation
+	}
+	first := &DigestOwnerDocument{Revision: 3, Owner: owner, Suggestions: []DigestSuggestion{card("open")}}
+	if scene == "owner-none" {
+		first = &DigestOwnerDocument{Revision: 3}
+	}
+	roster := orchRosterAPI(t)
+	app.orch.apply(read, observe(roster, first))
+	app.orch.section, app.orch.deck = sectionDeck, deckOwner
+	selected := orchRosterID(6)
+	app.orch.selected = &selected
+	switch scene {
+	case "owner-applied":
+		app.orch.ownerPending = &ownerPending{id: "card", mutation: Encode(mutation)}
+		if !app.ownerApplied(Obj("mutation", mutation), Obj("configurationRevision", Num(5))) {
+			t.Fatal("the reviewed card's apply settles it")
+		}
+		applied := card("applied")
+		revision := uint64(5)
+		applied.AppliedRevision = &revision
+		after := &DigestOwnerDocument{Revision: 4, Owner: owner, Suggestions: []DigestSuggestion{applied}}
+		appliedAPI := func(operation string, input any) (any, *SquadError) {
+			value, err := roster(operation, input)
+			if object, ok := value.(*Object); ok && operation == "orchestration.read" {
+				plans, _ := Arr(object.Get("plans"))
+				for _, plan := range plans {
+					if id, _ := Str(Path(plan, "id")); id == orchNight {
+						plan.(*Object).Set("revision", Num(5))
+						fields := Path(plan, "fields").(*Object)
+						fields.Set("sending", "anyone")
+						fields.Set("talkLimit", Num(12))
+					}
+				}
+				members, _ := Arr(object.Get("members"))
+				for _, member := range members {
+					if name, _ := Str(Path(member, "name")); strings.HasPrefix(name, "night") {
+						effective := Path(member, "effective").(*Object)
+						sending := effective.Get("sending").(*Object)
+						sending.Set("value", "anyone")
+						sending.Get("source").(*Object).Set("revision", Num(5))
+						limit := sending.Clone()
+						limit.Set("value", Num(12))
+						effective.Set("talkLimit", limit)
+					}
+				}
+			}
+			return value, err
+		}
+		app.orch.requested = nil
+		app.orch.apply(read, observe(appliedAPI, after))
+	case "owner-conflict":
+		app.orch.ownerPending = &ownerPending{id: "card", mutation: Encode(mutation)}
+		if !app.ownerConflict(&SquadError{Code: "ORCH_CONFLICT", Message: "changed"}, mutation) {
+			t.Fatal("a card's stale change is the owner's to word")
+		}
+	}
+	return app
+}
+
+func TestOwnerPageMatchesTheNativeBoardInItsArea(t *testing.T) {
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scene := range []string{"owner-none", "owner-card", "owner-applied", "owner-conflict"} {
+		for _, entry := range boardLooks() {
+			for _, width := range []uint16{240, 160, 100} {
+				want, ok := oracle.frames[oracleKey(scene, entry.name, width, 36)]
+				if !ok {
+					t.Fatalf("no recorded %s %s %d", scene, entry.name, width)
+				}
+				app := orchOwnerCase(t, scene, entry.look)
+				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+				app.screen = buffer.Area
+				app.renderFrame(buffer)
+				lines, _ := encodeFrame(buffer)
+				layout := app.activityLayout(app.workspaceBody(buffer.Area))
+				for _, region := range []struct {
+					name string
+					area tui.Rect
+				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
+					got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
+					for row := range recorded {
+						if got[row] != recorded[row] {
+							t.Errorf("%s %s %d %s row %d:\n got %q\nwant %q", scene, entry.name, width, region.name, row, got[row], recorded[row])
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+}

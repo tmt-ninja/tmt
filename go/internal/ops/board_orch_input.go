@@ -60,6 +60,9 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 	switch {
 	case name == "DeckPrevious" || name == "DeckNext":
 		state.turnDeck(name == "DeckNext")
+	case name == "OwnerView":
+		a.ownerToggle()
+	case state.onPage(deckOwner) && a.ownerBound(name):
 	case name == "DismissSuggestion":
 	case focus == sectionMatrix && (moves || name == "Fold" || name == "Expand"):
 		a.matrixMove(name)
@@ -209,6 +212,8 @@ func (a *boardApp) orchControl(control orchControl) {
 			job := snapshot.jobs.listed.rows[control.index].jobID
 			state.section, state.deck, state.job = sectionDeck, deckJobs, &job
 		}
+	case controlOwnerChoose, controlOwnerCard, controlOwnerApply, controlOwnerDismiss:
+		a.ownerControl(control)
 	case controlPlan:
 		state.onEnded = false
 		state.section, state.deck = sectionDeck, deckRules

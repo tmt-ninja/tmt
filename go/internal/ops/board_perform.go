@@ -13,6 +13,11 @@ func (a *boardApp) perform(action *Action) {
 		}
 		return
 	}
+	// On Activity's Owner page, o chooses the Digest owner.
+	if action.Verb == "digest" && a.tab == TabActivity && a.orch.onPage(deckOwner) {
+		a.ownerControl(orchControl{kind: controlOwnerChoose})
+		return
+	}
 	switch action.Verb {
 	case "back":
 		a.submitAct("Going back…", func(core *Core) (string, *SquadError) {
