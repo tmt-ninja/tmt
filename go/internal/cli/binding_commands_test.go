@@ -767,6 +767,47 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 	}
 }
 
+// Native binding_command/presentation/list_tests.rs pairs hue with the
+// running driver. Remembered usage alone must not color an ended row.
+func TestListingPublishesOnlyTheRunningDriverHue(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		running *core.DriverName
+		hue     string
+	}{
+		{"codex", new(core.DriverCodex), "green"},
+		{"claude", new(core.DriverClaude), "amber"},
+		{"neutral", new(core.DriverAgy), "neutral"},
+		{"unknown", new(core.DriverName("external")), ""},
+		{"ended", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := bindingPresence{identity: &core.Identity{}, runningDriver: tc.running}
+			if tc.running == nil {
+				row.driver = new("codex")
+				row.resume = &bindingResumeDocument{Driver: core.DriverCodex, Session: "saved", Usage: &bindingRuntimeUsage{Tokens: 16, ObservedAtMs: 20}}
+			}
+			data, err := output.Marshal(bindingListReport{rows: []bindingPresence{row}}.JSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Identities []map[string]any `json:"identities"`
+			}
+			if err := json.Unmarshal(data, &doc); err != nil || len(doc.Identities) != 1 {
+				t.Fatalf("listing: %s (%v)", data, err)
+			}
+			got := doc.Identities[0]
+			if driver, ok := got["runningDriver"]; ok != (tc.running != nil) || ok && driver != string(*tc.running) {
+				t.Fatalf("runningDriver: %s", data)
+			}
+			if hue, ok := got["hue"]; ok != (tc.hue != "") || ok && hue != tc.hue {
+				t.Fatalf("hue: %s", data)
+			}
+		})
+	}
+}
+
 func TestListingProjectsOnlyCurrentRuntimeActivity(t *testing.T) {
 	const session = "remembered-session"
 	key := core.ProcessIncarnation{PID: 43, StartIdentity: "recorded-start"}
