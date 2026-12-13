@@ -141,6 +141,14 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		if op == "dry-run" && q.Rule == nil {
 			return ruleInvalid("Supply a replay rule.")
 		}
+		present, err := digestTables(r, op == "set" && !q.DryRun)
+		if err != nil {
+			return err
+		}
+		if !present && (op == "list" || op == "history") {
+			result = map[string]any{"items": []any{}, "more": false}
+			return nil
+		}
 		if op == "list" {
 			rows, err := scanRows(r, "SELECT "+ruleColumns+" FROM digest_rule_revisions h WHERE team_id=?1 AND revision=(SELECT MAX(revision) FROM digest_rule_revisions WHERE team_id=h.team_id AND rule_id=h.rule_id) ORDER BY rule_id LIMIT 257", scanRule, team.ID)
 			if err != nil {
@@ -183,14 +191,19 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		if op == "effect" {
 			rev = q.Revision
 		}
-		h, err := scanRule(r.one("SELECT "+ruleColumns+" FROM digest_rule_revisions WHERE team_id=?1 AND rule_id=?2 AND (?3=0 OR revision=?3) ORDER BY revision DESC LIMIT 1", team.ID, q.Id, rev))
-		if isNoRows(err) {
-			if op != "set" && op != "dry-run" {
-				return requestFailure("DIGEST_RULE_NOT_FOUND", "Unknown rule or revision.", 1)
+		h := ruleRevision{ID: q.Id}
+		if present {
+			h, err = scanRule(r.one("SELECT "+ruleColumns+" FROM digest_rule_revisions WHERE team_id=?1 AND rule_id=?2 AND (?3=0 OR revision=?3) ORDER BY revision DESC LIMIT 1", team.ID, q.Id, rev))
+			if isNoRows(err) {
+				if op != "set" && op != "dry-run" {
+					return requestFailure("DIGEST_RULE_NOT_FOUND", "Unknown rule or revision.", 1)
+				}
+				h = ruleRevision{ID: q.Id}
+			} else if err != nil {
+				return err
 			}
-			h = ruleRevision{ID: q.Id}
-		} else if err != nil {
-			return err
+		} else if op != "set" && op != "dry-run" {
+			return requestFailure("DIGEST_RULE_NOT_FOUND", "Unknown rule or revision.", 1)
 		}
 		switch op {
 		case "show":

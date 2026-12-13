@@ -9,6 +9,9 @@ import (
 // Admission and insertion use the same immediate write transaction. Counting
 // grants rather than attempts keeps downgraded sends from extending the window.
 func admitPriority(r records, p *core.RequestDeliveryPolicy, sender *core.IdentityID, now uint64) error {
+	if _, err := digestTables(r, true); err != nil {
+		return err
+	}
 	p.Urgent = p.Priority == "urgent"
 	if !p.Urgent {
 		return nil

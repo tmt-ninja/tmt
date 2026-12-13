@@ -141,6 +141,13 @@ func replayRule(r records, team *core.MeetingRoom, h ruleRevision, seat core.Ide
 	if since == 0 || since > 30*86400000 {
 		return nil, ruleInvalid("Choose a replay window of at most 30 days.")
 	}
+	present, err := digestTables(r, false)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		return map[string]any{"coverage": "unknown", "examined": 0, "matched": 0, "unknown": 0, "reasons": map[string]int{"no_history": 1}, "wouldAct": map[string]int{}, "seats": map[string]any{}, "truncated": false}, nil
+	}
 	rows, err := r.query("SELECT seat_id,event_id,evidence FROM digest_rule_events WHERE team_id=? AND observed_ms>=? AND observed_ms<=? ORDER BY observed_ms DESC LIMIT 10001", team.ID, subtractUsageMs(now, since), now)
 	if err != nil {
 		return nil, err

@@ -142,13 +142,11 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	if csv != "" {
 		return usageCSV(document, csv)
 	}
-	if span.Since != nil {
+	if span.Since != nil && *span.Since == "1h" {
 		for batch := range slices.Chunk(ids, usageBatch) {
 			data, fail := c.api(ctx, "digest.rhythm", map[string]any{"identityIds": batch, "fromMs": subtract(span.Now, span.Window), "toMs": span.Now})
 			if fail != nil {
-				if fail.Code != "API_INPUT_INVALID" || *span.Since == "1h" {
-					document.warn("rhythm", fail)
-				}
+				document.warn("rhythm", fail)
 				break
 			}
 			if json.Unmarshal(data, &document.Rhythm) != nil {

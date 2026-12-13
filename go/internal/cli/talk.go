@@ -634,7 +634,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 			req.Wait = false
 			plan.preambleEvery = 0
 		}
-	} else if !plan.passthrough && plan.warnOverlap && app.requestDiagnostics != nil {
+	} else if stream, ok := app.requestDiagnostics.(*os.File); ok && !plan.passthrough && plan.warnOverlap && clistyle.DetectInteraction(false, nil, nil, stream).Stderr {
 		_ = clistyle.WriteWarning(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), "No --priority specified. Using normal.", "Use --priority urgent, normal or low.")
 	}
 	if plan.passthrough {

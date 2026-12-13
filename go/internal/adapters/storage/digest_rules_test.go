@@ -44,10 +44,38 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	if _, err := s.DigestRules(ctx, "set", q, bindingOtherID, 1000000); err == nil {
 		t.Fatal("member edited team rule")
 	}
+	assertTables := func(want bool) {
+		t.Helper()
+		if err := s.transact(ctx, true, func(r records) error {
+			present, err := digestTables(r, false)
+			if present != want {
+				t.Fatalf("optional tables present=%t, want %t", present, want)
+			}
+			var version int
+			if err == nil {
+				err = r.one("SELECT MAX(version) FROM _migrations").Scan(&version)
+			}
+			if version != SchemaVersion {
+				t.Fatalf("changed shared ledger version: %d", version)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertTables(false)
+	call("list", q, bindingOwnerID, `"items":[]`)
+	q.SinceMs = 60000
+	call("dry-run", q, bindingOwnerID, `"coverage":"unknown"`, "no_history")
+	if _, err := s.DigestRhythm(ctx, []core.IdentityID{bindingOwnerID}, 0, 1000000); err != nil {
+		t.Fatal(err)
+	}
 	q.DryRun = true
 	call("set", q, bindingOwnerID, `"mode":"observe"`)
+	assertTables(false)
 	q.DryRun = false
 	call("set", q, bindingOwnerID, `"revision":1`)
+	assertTables(true)
 	if _, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 1000000); err == nil {
 		t.Fatal("stale write")
 	}

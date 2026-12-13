@@ -804,3 +804,9 @@ recent observations using fingerprints. Changed checks without retained evidence
 are unknown. Effect takes revision and windowMs (up to 15 days) and compares
 adjacent before and after windows for affected members. Partial data has no
 delta. Other changes may overlap. These are observed differences.
+
+Go provisions the optional Digest v1 tables atomically on the first committed
+rule or explicitly prioritized request. Reads and previews leave an untouched
+store unchanged. The shared migration ledger stays at version 103 for rollback.
+The pinned Rust CLI can read the requests and preserve the extra tables but
+does not enforce Go's priority or rule semantics.

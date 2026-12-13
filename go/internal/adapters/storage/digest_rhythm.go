@@ -38,6 +38,14 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 		out[id] = &seatRhythm{Coverage: map[string]*int{"wake": nil, "hook": nil, "timer": nil, "discipline": nil}, Missing: map[string]string{}, Wakes: []rhythmWake{}, HookHits: map[string]int{"allow": 0, "warn": 0, "block": 0, "digest": 0}, WouldAct: map[string]int{}, Purposes: map[string]map[string]int{}}
 	}
 	err = s.transact(ctx, true, func(r records) error {
+		present, err := digestTables(r, false)
+		if err != nil {
+			return err
+		}
+		priorityRows := "digest_priorities"
+		if !present {
+			priorityRows = "(SELECT NULL AS request_id,NULL AS effective WHERE 0)"
+		}
 		rows, err := r.query(`WITH jobs AS (
  SELECT json_extract(i.value,'$.requestId') AS request_id FROM orchestration_job_runs j
  JOIN office_dispatch_operations d USING(operation_id), json_each(d.receipt,'$.items') i
@@ -54,7 +62,7 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
  AND NOT EXISTS (SELECT 1 FROM request_turns t JOIN request_attempts b USING(request_id)
  WHERE t.started_ms=w.started_ms AND b.recipient_identity_id=w.identity_id AND (b.response_submitted_at_ms IS NULL OR b.response_submitted_at_ms>=w.started_ms)) THEN 1 ELSE 0 END),
  SUM(CASE WHEN a.response_submitted_at_ms BETWEEN w.started_ms AND w.ended_ms THEN 1 ELSE 0 END)
- FROM wakes w LEFT JOIN request_attempts a USING(request_id) LEFT JOIN digest_priorities p USING(request_id)
+ FROM wakes w LEFT JOIN request_attempts a USING(request_id) LEFT JOIN `+priorityRows+` p USING(request_id)
  LEFT JOIN request_delivery_policies d USING(request_id) GROUP BY 1,2,3 ORDER BY 1,2,3`, from, to, string(b))
 		if err != nil {
 			return err
@@ -77,7 +85,7 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 			return err
 		}
 		attempts, err := r.query(`SELECT a.recipient_identity_id,COALESCE(p.effective,CASE WHEN d.urgent THEN 'urgent' WHEN a.request_kind='announcement' THEN 'low' ELSE 'normal' END),d.kind,COUNT(*)
- FROM request_attempts a JOIN request_delivery_policies d USING(request_id) LEFT JOIN digest_priorities p USING(request_id)
+ FROM request_attempts a JOIN request_delivery_policies d USING(request_id) LEFT JOIN `+priorityRows+` p USING(request_id)
  WHERE a.prepared_at_ms>=? AND a.prepared_at_ms<? AND a.recipient_identity_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2,3`, from, to, string(b))
 		if err != nil {
 			return err
@@ -99,40 +107,45 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 		if err := attempts.Err(); err != nil {
 			return err
 		}
-		events, err := r.query(`SELECT seat_id,json_extract(evidence,'$.kind'),json_extract(evidence,'$.mode'),outcome,COUNT(*) FROM digest_rule_events
+		if present {
+			events, err := r.query(`SELECT seat_id,json_extract(evidence,'$.kind'),json_extract(evidence,'$.mode'),outcome,COUNT(*) FROM digest_rule_events
  WHERE observed_ms>=? AND observed_ms<? AND seat_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2,3,4`, from, to, string(b))
-		if err != nil {
-			return err
-		}
-		defer events.Close()
-		for events.Next() {
-			var id core.IdentityID
-			var kind, mode, action string
-			var count int
-			if err := events.Scan(&id, &kind, &mode, &action, &count); err != nil {
+			if err != nil {
 				return err
 			}
-			v := out[id]
-			v.record(kind, count)
-			if action == "error" {
-				v.Errors += count
-			}
-			if mode == "observe" {
-				if action != "miss" {
-					v.WouldAct[action] += count
+			defer events.Close()
+			for events.Next() {
+				var id core.IdentityID
+				var kind, mode, action string
+				var count int
+				if err := events.Scan(&id, &kind, &mode, &action, &count); err != nil {
+					return err
 				}
-				continue
-			}
-			if kind == "hook" {
-				if _, ok := v.HookHits[action]; ok {
-					v.HookHits[action] += count
+				v := out[id]
+				v.record(kind, count)
+				if action == "error" {
+					v.Errors += count
+				}
+				if mode == "observe" {
+					if action != "miss" {
+						v.WouldAct[action] += count
+					}
+					continue
+				}
+				if kind == "hook" {
+					if _, ok := v.HookHits[action]; ok {
+						v.HookHits[action] += count
+					}
+				}
+				if kind == "timer" {
+					v.TimerRuns += count
+					if action == "skip" {
+						v.Skips += count
+					}
 				}
 			}
-			if kind == "timer" {
-				v.TimerRuns += count
-				if action == "skip" {
-					v.Skips += count
-				}
+			if err := events.Err(); err != nil {
+				return err
 			}
 		}
 		for _, v := range out {
@@ -142,7 +155,7 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 				}
 			}
 		}
-		return events.Err()
+		return nil
 	})
 	return out, err
 }
