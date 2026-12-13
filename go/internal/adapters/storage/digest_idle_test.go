@@ -231,3 +231,49 @@ func TestNonTmuxIdleActivityUsesExactDecodedRememberedState(t *testing.T) {
 		})
 	}
 }
+
+// A managed resume can already be admitted while the provider has not
+// confirmed its remembered thread. Only this runtime's activity can be idle.
+func TestDigestIdleOnAdmittedResumeRequiresCurrentActivity(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverCodex, core.DriverAgy} {
+		t.Run(string(driver), func(t *testing.T) {
+			store := resumedDigestMember(t, driver)
+			ctx := t.Context()
+			check := func(want bool) {
+				t.Helper()
+				got, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+				if err != nil || (got != nil) != want || got != nil && (got.Driver != driver || got.ProviderSession != "captured-session") {
+					t.Fatalf("idle fence = %+v, %v, want idle %v", got, err, want)
+				}
+			}
+			check(true)
+			for _, row := range []struct{ table, set, restore string }{
+				{"launch_observations", "status='intent'", "status='admitted'"},
+				{"launch_observations", "owner_start='reused'", "owner_start='owner-start'"},
+				{"launch_observations", "driver='claude'", "driver='" + string(driver) + "'"},
+				{"identity_session_preferences", "resume_pending_at_ms=11000", "resume_pending_at_ms=9000"},
+				{"identity_session_preferences", "stale_at_ms=11000", "stale_at_ms=NULL"},
+				{"identity_session_preferences", "driver_state=json_set(driver_state,'$.activity.pid',119)", "driver_state=json_set(driver_state,'$.activity.pid',120)"},
+				{"identity_session_preferences", "driver_state=json_set(driver_state,'$.activity.state','working')", "driver_state=json_set(driver_state,'$.activity.state','idle')"},
+			} {
+				editResumeFixture(t, store, "UPDATE "+row.table+" SET "+row.set)
+				check(false)
+				editResumeFixture(t, store, "UPDATE "+row.table+" SET "+row.restore)
+				check(true)
+			}
+		})
+	}
+}
+
+func resumedDigestMember(t *testing.T, driver core.DriverName) *Storage {
+	t.Helper()
+	store := bindingFixture(t)
+	seedAdvisoryWakeActivity(t, store, "idle")
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='resumed' WHERE id=?", bindingID1)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness=?1,remembered_harness=?1,
+		runtime_mode=CASE WHEN ?1='codex' THEN 'embedded' ELSE 'default' END,
+		driver_state=json_set(driver_state,'$.activity.turn',NULL),resume_pending_at_ms=9000 WHERE identity_id=?2`, driver, bindingOwnerID)
+	editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,owner_pid,owner_start,driver,created_at_ms,expires_at_ms,preferences_fingerprint,status)
+		VALUES(?,119,'owner-start',?,9120,10000,?,'admitted')`, bindingID1, driver, strings.Repeat("a", 64))
+	return store
+}

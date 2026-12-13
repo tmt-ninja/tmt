@@ -220,16 +220,12 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput, delay t
 		return nil, err
 	}
 	read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
-		snapshot, err := s.readFlushTarget(ctx, id)
-		if err != nil || snapshot == nil || snapshot.PriorBinding == nil || snapshot.Selected == nil {
+		launch, err := s.store.DigestLiveBinding(ctx, id)
+		if err != nil || launch == nil {
 			return nil, err
 		}
-		remembered := snapshot.Selected
-		if remembered.StaleAtMs != nil || remembered.PendingAtMs != nil || remembered.Driver == core.DriverAgy {
-			return nil, nil
-		}
-		if remembered.Driver == core.DriverGemini {
-			b := snapshot.PriorBinding
+		if launch.Driver == core.DriverGemini {
+			b := &launch.Expected
 			if b.Server.Host != "tmux" {
 				return nil, nil
 			}
@@ -240,7 +236,7 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput, delay t
 		} else if !in.WhenBusy {
 			return nil, nil
 		}
-		return &core.DigestLaunchFence{Expected: *snapshot.PriorBinding, Driver: remembered.Driver, ProviderSession: remembered.ProviderSession}, nil
+		return launch, nil
 	}
 	return digest.TmuxLaunchGuard(s.root, *client, read, delay).Prepare(ctx, in.IdentityID)
 }
