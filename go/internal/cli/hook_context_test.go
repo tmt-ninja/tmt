@@ -991,7 +991,12 @@ case "$1/$2/$3" in
   __tmt-hooks/1/capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
   __tmt-hooks/1/context)
     [ "$TMT_HOOK_DELIVERY" = 1 ] || exit 2
-    /bin/cat > "${0%/*}/ctxfix-input" || exit 2
+    # Stay inside the extension process for the bounded context call.
+    # The JSON request can end at EOF without a trailing newline.
+    {
+      while IFS= read -r line; do printf '%s\n' "$line" || exit 2; done
+      printf '%s' "$line"
+    } > "${0%/*}/ctxfix-input" || exit 2
     printf 'context\n' >> "${0%/*}/ctxfix-calls" || exit 2
     printf '%s\n' '{"summary":"private independent context"}'
     ;;
@@ -1461,11 +1466,15 @@ IFS= read -r keep
 		t.Fatalf("current prompt = %q, want %q", current, want)
 	}
 	calls("context\ncontext\n")
-	var input map[string]any
-	if raw := read(ctx, "ctxfix-input"); json.Unmarshal([]byte(raw), &input) != nil || len(input) != 2 ||
-		input["identityId"] != string(named.ID) || input["version"] != float64(1) {
-		t.Fatalf("extension received unexpected input: %s", raw)
+	checkInput := func() {
+		t.Helper()
+		var input map[string]any
+		if raw := read(ctx, "ctxfix-input"); json.Unmarshal([]byte(raw), &input) != nil || len(input) != 2 ||
+			input["identityId"] != string(named.ID) || input["version"] != float64(1) {
+			t.Fatalf("extension received unexpected input: %s", raw)
+		}
 	}
+	checkInput()
 	if got := event(4, "22222222-2222-4222-8222-222222222222"); got != "" {
 		t.Fatalf("foreign prompt = %q", got)
 	}
@@ -1567,9 +1576,14 @@ IFS= read -r keep
 	}
 	endIndex := startIndex + 1
 	if provider == "codex" {
+		// Require a fresh extension request from this prompt, not startup.
+		if err := os.Remove(filepath.Join(world, "ctxfix-input")); err != nil {
+			t.Fatal(err)
+		}
 		if got := event(7, session); got != want {
 			t.Fatalf("prompt after startup = %q, want %q", got, want)
 		}
+		checkInput()
 		index := 8
 		if stopMode == "interrupt" {
 			checkIndependentCodexInterrupts(t, ctx, root, db, session, send)
