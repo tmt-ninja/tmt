@@ -85,6 +85,8 @@
   scroll-timeline: --colab-comments-scroll block;
 }
 .tmt-side-panel-caption:has(> .discussion-caption) {
+  /* Split the caption's existing inset evenly between the tabs and the scroll edge. */
+  padding-block: var(--tmt-ui-space-xs);
   position: relative;
   z-index: 1;
   animation: colab-caption-edge linear both;
