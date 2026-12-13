@@ -49,7 +49,8 @@ type boardMenuEntry struct {
 	label     string
 	kind      menuChoiceKind
 	// id names the choice for the input port.
-	id string
+	id        string
+	rowAction *rowAction
 }
 
 type boardMenu struct {

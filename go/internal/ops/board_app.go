@@ -781,9 +781,10 @@ const (
 
 // boardHit is app.rs Hit: one painted line a press reaches.
 type boardHit struct {
-	area tui.Rect
-	kind hitKind
-	row  int
+	area   tui.Rect
+	kind   hitKind
+	row    int
+	target OpsTarget
 }
 
 func (a *boardApp) addHit(area tui.Rect, kind hitKind, row int) {

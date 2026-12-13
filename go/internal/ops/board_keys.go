@@ -468,6 +468,10 @@ func (a *boardApp) workspaceAction(name string) {
 		a.markReadSelected()
 	case "MemberNotes":
 		a.openNotes()
+	case "MonitorDetails":
+		a.selectRightTab(RightMeasure)
+	case "MoveMembership":
+		a.beginMembershipMove()
 	case "PaneTalk":
 		a.selectRightTab(RightTalk)
 	case "PaneMeasure":

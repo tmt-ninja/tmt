@@ -35,7 +35,10 @@ func (a *boardApp) perform(action *Action) {
 		a.openThemePicker()
 	case "settings":
 		a.openSettingsJob(nil, false)
-	case "token-window", "menu", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
+	case "menu":
+		a.openRowActions()
+		return
+	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}

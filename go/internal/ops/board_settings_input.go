@@ -503,6 +503,8 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 	case settingsChoose:
 		a.settings = nil
 		switch input.pick {
+		case "actions":
+			a.openRowActions()
 		case "launch-templates":
 			if a.openMemberForm(destinationSettings) {
 				a.loadMemberForm()

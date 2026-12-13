@@ -529,7 +529,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			if painted.state != nil {
 				a.pushUnreadRowHit(*painted.state, row.Target)
 			}
-			a.addHit(stripe, hitRow, at)
+			a.hits = append(a.hits, boardHit{area: stripe, kind: hitRow, row: at, target: row.Target})
 		}
 		if len(rows) == 0 && offset == 0 {
 			message, action := "No agents in this view", (*[2]string)(nil)
