@@ -672,12 +672,17 @@ const historyMaxDrivers = 4
 // readHistorySeed is Seed::read: one identity's window from a
 // consumption-history response, or nothing when any field is off-contract.
 func readHistorySeed(response, row any, window uint64) (*historySeed, bool) {
+	return readHistoryCut(response, row, window, 120, nil)
+}
+
+func readHistoryCut(response, row any, window uint64, maximum int, cut *uint64) (*historySeed, bool) {
 	asOf, ok := U64(Path(response, "asOfMs"))
 	if !ok || asOf > rateSafe {
 		return nil, false
 	}
 	through, ok := U64(Path(response, "throughMs"))
-	if !ok || through != asOf/rateSlotMS*rateSlotMS {
+	if !ok || through%rateSlotMS != 0 || through > asOf || asOf-through > 60_000 ||
+		(cut == nil && through != asOf/rateSlotMS*rateSlotMS) || (cut != nil && through != *cut) {
 		return nil, false
 	}
 	if resolution, ok := U64(Path(response, "resolutionMs")); !ok || resolution != rateSlotMS {
@@ -701,8 +706,7 @@ func readHistorySeed(response, row any, window uint64) (*historySeed, bool) {
 	from, ok1 := U64(Path(reading, "fromMs"))
 	to, ok2 := U64(Path(reading, "toMs"))
 	bucketMS, ok3 := U64(Path(reading, "bucketMs"))
-	const maximum = 120
-	if !ok1 || !ok2 || !ok3 || from != satSub64(through, window) || to != through || bucketMS != ceilDiv(window/rateSlotMS, maximum)*rateSlotMS {
+	if !ok1 || !ok2 || !ok3 || from != satSub64(through, window) || to != through || bucketMS != ceilDiv(window/rateSlotMS, uint64(maximum))*rateSlotMS {
 		return nil, false
 	}
 	buckets, ok := readHistorySlices(reading, from, through, bucketMS, maximum)

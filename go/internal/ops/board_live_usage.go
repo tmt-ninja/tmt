@@ -1,0 +1,182 @@
+package ops
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
+
+// A missing cell is not a measured zero. Only compare closed cells.
+type liveTrend [12]*uint64
+
+func (t liveTrend) closed() (last *uint64, delta *int64) {
+	sum := func(cells []*uint64) *uint64 {
+		var total uint64
+		for _, v := range cells {
+			if v == nil {
+				return nil
+			}
+			total += *v
+		}
+		return &total
+	}
+	last = sum(t[8:11])
+	if prev := sum(t[5:8]); last != nil && prev != nil {
+		delta = ptr(int64(*last) - int64(*prev))
+	}
+	return
+}
+
+func (t liveTrend) spark(width int) string {
+	cells := t[len(t)-min(len(t), max(0, width)):]
+	peak := uint64(1)
+	for _, v := range cells {
+		if v != nil {
+			peak = max(peak, *v)
+		}
+	}
+	var out strings.Builder
+	for _, v := range cells {
+		switch {
+		case v == nil:
+			out.WriteRune('·')
+		case *v == 0:
+			out.WriteRune('╌')
+		default:
+			out.WriteRune([]rune(" ▁▂▃▄▅▆")[ceilDiv(*v*6, peak)])
+		}
+	}
+	return out.String()
+}
+
+type liveProvider struct {
+	id      string
+	tokens  uint64
+	members int
+	trend   liveTrend
+	limit   *limitStanding
+}
+
+type liveUsage struct {
+	rows        map[string]rateReading
+	trends      map[string]liveTrend
+	leaders     []string
+	providers   []*liveProvider
+	total, peak uint64
+	expected    int
+	partial     bool
+}
+
+// liveUsageAt uses the same window for ranking, distinct consumers, coverage,
+// attribution and trend cells. Driver changes within a cell keep both portions.
+func (a *boardApp) liveUsageAt(now uint64) liveUsage {
+	u := liveUsage{rows: map[string]rateReading{}, trends: map[string]liveTrend{}}
+	if a.snapshot() == nil {
+		return u
+	}
+	roster := a.snapshot().Roster.Members
+	u.expected = len(roster)
+	several := map[string]bool{}
+	groups := map[string]*liveProvider{}
+	group := func(name string) *liveProvider {
+		if groups[name] == nil {
+			groups[name] = &liveProvider{id: name}
+		}
+		return groups[name]
+	}
+	for i := range a.limits {
+		l := &a.limits[i]
+		if l.provider.namesAccount() {
+			several[l.provider.driver] = true
+		}
+		group(l.provider.boardName()).limit = l
+	}
+	w := a.liveWindow()
+	var covered [12]bool
+	for _, id := range sortedKeys(roster) {
+		meter := a.history.meter
+		if meter == nil {
+			meter, _, _ = a.memberUsageObservation(id, w)
+		}
+		if meter == nil {
+			continue
+		}
+		reading, _, ok := meter.observation(id, w, now)
+		if !ok {
+			continue
+		}
+		u.rows[id] = reading
+		u.total += reading.tokens
+		u.partial = u.partial || reading.partial
+		if reading.tokens > 0 {
+			u.leaders = append(u.leaders, id)
+			u.peak = max(u.peak, reading.tokens)
+		}
+		m := meter.rate.members[id]
+		seen := map[string]bool{}
+		var trend liveTrend
+		end, count := now/rateSlotMS, uint64(w)/rateSlotMS
+		for _, b := range m.buckets {
+			if b.slot == nil || *b.slot > end || end-*b.slot >= count || (b.sourceFrom != nil && *b.sourceFrom < satSub64(now, uint64(w))) {
+				continue
+			}
+			cell := 11 - int((end-*b.slot)/(count/12))
+			exact := !b.history || b.sourceFrom != nil && *b.sourceFrom >= satSub64(end, (uint64(12-cell)*count/12)-1)*rateSlotMS
+			if exact && b.evidence && !b.gap {
+				covered[cell] = true
+				if trend[cell] == nil {
+					trend[cell] = ptr(uint64(0))
+				}
+			}
+			if b.tokens == 0 {
+				continue
+			}
+			if exact {
+				trend[cell] = ptr(b.tokens + valueOrZero(trend[cell]))
+			}
+			add := func(name string, n uint64) {
+				if n == 0 {
+					return
+				}
+				g := group(name)
+				if !seen[name] {
+					g.members++
+					seen[name] = true
+				}
+				g.tokens += n
+				if exact {
+					g.trend[cell] = ptr(n + valueOrZero(g.trend[cell]))
+				}
+			}
+			remaining := b.tokens
+			for driver, n := range m.providerTokens(b) {
+				if name, valid := m.nameOf(driver, several); valid && n <= remaining {
+					add(name, n)
+					remaining -= n
+				}
+			}
+			add("", remaining)
+		}
+		u.trends[id] = trend
+	}
+	u.partial = u.partial || len(u.rows) < u.expected
+	for _, id := range sortedKeys(groups) {
+		g := groups[id]
+		for i, known := range covered {
+			if known && g.trend[i] == nil {
+				g.trend[i] = ptr(uint64(0))
+			}
+		}
+		u.providers = append(u.providers, g)
+	}
+	slices.SortStableFunc(u.providers, func(a, b *liveProvider) int { return cmp.Compare(b.tokens, a.tokens) })
+	slices.SortStableFunc(u.leaders, func(a, b string) int { return cmp.Compare(u.rows[b].tokens, u.rows[a].tokens) })
+	return u
+}
+
+func valueOrZero(v *uint64) uint64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}

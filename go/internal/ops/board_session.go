@@ -305,6 +305,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 		jobs = append(jobs, job)
 	}
 	jobs = append(jobs, b.app.cronReadJobs()...)
+	if job, ok := b.app.liveHistoryJob(); ok {
+		jobs = append(jobs, job)
+	}
 	return append(jobs, b.app.digestReadJobs()...)
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
@@ -329,6 +332,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.cronViewed(view)
 			a.digestViewed(view)
 			a.err, a.view = nil, view
+			a.sampleMeters(nowMS())
 			a.observeCursor(view.cursor)
 			// The Activity read is asked again when Core's cursor moved.
 			a.orch.cursor = view.cursor

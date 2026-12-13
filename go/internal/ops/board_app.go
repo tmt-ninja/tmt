@@ -15,6 +15,7 @@ import (
 // boardHome is a loaded workspace view (board/home Home).
 type boardHome struct {
 	workspace OpsWorkspaceSnapshot
+	live      rateView
 	// reducedMotion is [board.token_rate] reduced_motion.
 	reducedMotion bool
 }
@@ -159,6 +160,7 @@ type boardApp struct {
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab
 	meters                  map[string]*boardMeter
+	history                 liveHistory
 	cron                    cronState
 	digest                  boardDigest
 	labels                  suppliedLabels
