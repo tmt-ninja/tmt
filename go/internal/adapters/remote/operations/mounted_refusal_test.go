@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -37,6 +38,31 @@ type mountedDoor struct {
 	events                 atomic.Int64
 	limit                  atomic.Int64
 	origin                 string
+}
+
+// Door.Run can enter session maintenance before the first request. The
+// fixture opens a separate SQLite connection, so take the same store lock
+// as maintenance for the full lifetime of each raw read or write.
+func (h *mountedDoor) oracle(query string, values ...any) {
+	h.t.Helper()
+	if err := h.sessions.WithStoreOnly(func(*remotestore.Store) error {
+		h.ownerDoor.oracle(query, values...)
+		return nil
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *mountedDoor) count(query string, values ...any) int {
+	h.t.Helper()
+	var n int
+	if err := h.sessions.WithStoreOnly(func(*remotestore.Store) error {
+		n = h.ownerDoor.count(query, values...)
+		return nil
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	return n
 }
 
 const testPrefix = "/r/abcdefghijklmnop"
