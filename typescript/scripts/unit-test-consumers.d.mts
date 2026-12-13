@@ -1,17 +1,18 @@
-export const UNIT_CONSUMER_NAMES: Readonly<Record<'tooling' | 'shell', string>>;
+type Consumer = 'tooling' | 'shell' | 'release';
+export const UNIT_CONSUMER_NAMES: Readonly<Record<Consumer, string>>;
 export const SHELL_TEST: string;
 export default class UnitDeclarationReporter {
   onTestModuleCollected(module: unknown): void;
   onTestRunEnd(): void;
 }
-export function toolingGroup(file: string): 'tooling' | 'shell';
-export function readToolingGroups(cwd: string): { tooling: string[]; shell: string[] };
+export function toolingGroup(file: string): Consumer;
+export function readToolingGroups(cwd: string): Record<Consumer, string[]>;
 export interface UnitPlan {
-  files: { tooling: string[]; shell: string[] };
+  files: Record<Consumer, string[]>;
   tests: string[][];
 }
 export function createUnitPlan(discovery: unknown, cwd: string): UnitPlan;
-export function checkUnitResults(results: { tooling?: string; shell?: string }): void;
+export function checkUnitResults(results: Partial<Record<Consumer, string | undefined>>): void;
 export function verifyUnitReports(
   plan: UnitPlan,
   consumers: Record<

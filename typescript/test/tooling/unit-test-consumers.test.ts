@@ -22,6 +22,10 @@ import {
 } from '../../scripts/unit-test-consumers.mjs';
 
 let root: string;
+const release = [
+  'test/tooling/publication-gates-script.test.ts',
+  'test/tooling/release-cut-live.test.ts',
+];
 const sha = 'a'.repeat(40),
   runId = '42';
 beforeEach(() => {
@@ -29,14 +33,26 @@ beforeEach(() => {
   mkdirSync(join(root, 'test/tooling'), { recursive: true });
   writeFileSync(join(root, 'test/tooling/a.test.ts'), '');
   writeFileSync(join(root, SHELL_TEST), '');
+  for (const file of release) writeFileSync(join(root, file), '');
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 const discovery = () => [
+  ...release.map((file) => ({ file: join(root, file), name: 'release', mode: 'run' })),
   { file: join(root, 'test/tooling/a.test.ts'), name: 'alpha', mode: 'run' },
   { file: join(root, SHELL_TEST), name: 'path setup', mode: 'run' },
   { file: join(root, 'test/tooling/a.test.ts'), name: 'optional provider', mode: 'skip' },
 ];
 const evidence = () => ({
+  release: {
+    context: { consumer: 'release', sha, runId },
+    report: {
+      success: true,
+      testResults: release.map((file) => ({
+        name: join(root, file),
+        assertionResults: [{ ancestorTitles: [], title: 'release', status: 'passed' }],
+      })),
+    },
+  },
   tooling: {
     context: { consumer: 'tooling', sha, runId },
     report: {
@@ -80,6 +96,7 @@ describe('retained unit consumer inventory', () => {
         'describe("suite",()=>{it.each([1,2])("case %s",()=>{});it.skip("declared",()=>{});describe.skip("parent",()=>{it("child",()=>{})})});'
     );
     writeFileSync(join(root, SHELL_TEST), imports + 'it("shell",()=>{});');
+    for (const file of release) writeFileSync(join(root, file), imports + 'it("release",()=>{});');
     const output = join(root, 'declarations.json');
     const result = spawnSync(
       process.execPath,
@@ -121,6 +138,7 @@ describe('retained unit consumer inventory', () => {
         ['test/tooling/a.test.ts', 'suite > declared', 'skipped'],
         ['test/tooling/a.test.ts', 'suite > parent > child', 'skipped'],
         [SHELL_TEST, 'shell', 'passed'],
+        ...release.map((file) => [file, 'release', 'passed']),
       ].sort()
     );
   });
@@ -131,8 +149,11 @@ describe('retained unit consumer inventory', () => {
     expect(readToolingGroups(root)).toEqual({
       tooling: ['test/tooling/a.test.ts', 'test/tooling/nested/b.test.ts'],
       shell: [SHELL_TEST],
+      release,
     });
     expect(toolingGroup(SHELL_TEST)).toBe('shell');
+    rmSync(join(root, release[0]));
+    expect(() => readToolingGroups(root)).toThrow('Incomplete release');
   });
   it('rejects empty projects, symlink discovery and files outside the retained suite', () => {
     rmSync(join(root, SHELL_TEST));
@@ -151,19 +172,21 @@ describe('retained unit consumer inventory', () => {
 });
 
 describe('selected unit consumers', () => {
-  it('requires both retained consumers to pass', () => {
-    expect(() => checkUnitResults({ tooling: 'success', shell: 'success' })).not.toThrow();
+  const success = { tooling: 'success', shell: 'success', release: 'success' };
+  it('requires all three consumers to pass', () => {
+    expect(() => checkUnitResults(success)).not.toThrow();
   });
   it.each(['failure', 'cancelled', 'skipped', undefined])(
     'refuses an unsuccessful selected consumer: %s',
     (state) => {
-      expect(() => checkUnitResults({ tooling: state, shell: 'success' })).toThrow('tooling');
-      expect(() => checkUnitResults({ tooling: 'success', shell: state })).toThrow('shell');
+      for (const group of Object.keys(success))
+        expect(() => checkUnitResults({ ...success, [group]: state })).toThrow(group);
     }
   );
   it('refuses a missing or extra consumer', () => {
     expect(() => checkUnitResults({ tooling: 'success' })).toThrow('inventory');
-    const extra = { tooling: 'success', shell: 'success', rules: 'success' };
+    expect(() => checkUnitResults({ tooling: 'success', shell: 'success' })).toThrow('inventory');
+    const extra = { ...success, rules: 'success' };
     expect(() => checkUnitResults(extra)).toThrow('inventory');
   });
 });
@@ -182,10 +205,23 @@ describe('executed unit coverage union', () => {
   });
   it('matches every runnable identity and reports declared skips separately', () => {
     expect(verifyUnitReports(createUnitPlan(discovery(), root), evidence(), context())).toEqual({
-      files: 2,
-      passed: 2,
+      files: 4,
+      passed: 4,
       skipped: 1,
     });
+  });
+  it('rejects either missing release file even if its declarations also disappear', () => {
+    for (const file of release) {
+      const reports = evidence();
+      reports.release.report.testResults = reports.release.report.testResults.filter(
+        (r) => r.name !== join(root, file)
+      );
+      const plan = createUnitPlan(
+        discovery().filter((d) => d.file !== join(root, file)),
+        root
+      );
+      expect(() => verifyUnitReports(plan, reports, context())).toThrow('Missing or extra release');
+    }
   });
   it.each(['sha', 'runId', 'consumer'] as const)('rejects a foreign %s', (field) => {
     const reports = evidence();

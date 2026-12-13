@@ -1043,6 +1043,41 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  unit-release:
+    name: Release subprocess tests
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install dependencies
+        working-directory: typescript
+        run: pnpm --filter tmt install --frozen-lockfile
+      # Resolve rust/rust-toolchain.toml once before both strict Cargo fixtures start.
+      - name: Prepare pinned Cargo for release fixtures
+        working-directory: rust
+        run: cargo --version
+      - name: Run release subprocess tests
+        working-directory: typescript
+        env:
+          UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-release
+        run: |
+          node scripts/unit-test-consumers.mjs context release "$RUNNER_TEMP/unit-release"
+          pnpm test:run --project=release --maxWorkers=2 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-release/results.json"
+      - name: Preserve release subprocess evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/unit-release/
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: warn
+
   # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
   # legs, which run on dispatch only until phase 2 deletes them.
   go-checks:
@@ -1312,7 +1347,7 @@ jobs:
 
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell, go-checks, go-tests, go-race]
+    needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1339,6 +1374,7 @@ jobs:
         env:
           TOOLING_RESULT: ${{ needs.unit-tooling.result }}
           SHELL_RESULT: ${{ needs.unit-shell.result }}
+          RELEASE_RESULT: ${{ needs.unit-release.result }}
         run: node scripts/unit-test-consumers.mjs results
       - name: Download retained tooling evidence
         uses: ./.github/actions/download-artifact-retry
@@ -1352,9 +1388,15 @@ jobs:
         with:
           name: unit-shell-${{ github.run_id }}
           path: ${{ runner.temp }}/unit-shell
+      - name: Download release subprocess evidence
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 2
+        with:
+          name: unit-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/unit-release
       - name: Verify exact unit test identity union
         working-directory: typescript
-        run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" "$RUNNER_TEMP/unit-release" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The full Docker E2E suite runs as three weighted jobs behind the required `Docker E2E` check.
   docker-e2e-shard-1:
@@ -1763,6 +1805,7 @@ jobs:
       - native-rust
       - unit-tooling
       - unit-shell
+      - unit-release
       - go-checks
       - go-tests
       - go-race-ordinary

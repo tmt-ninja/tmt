@@ -485,10 +485,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -516,10 +524,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ]
     },
@@ -534,10 +550,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -565,10 +589,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -596,10 +628,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -627,10 +667,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -658,10 +706,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ]
     }
@@ -723,10 +779,18 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/publication-gates.test.ts",
-            "typescript/test/tooling/publication-gates-script.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
         }
       ],
       "mainPush": [
@@ -1085,7 +1149,7 @@
       "preMerge": [
         {
           "workflow": "ci.yml",
-          "job": "unit-tooling",
+          "job": "unit-release",
           "selection": {
             "kind": "ci-scope",
             "output": "native_scope",

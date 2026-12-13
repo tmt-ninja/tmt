@@ -8,13 +8,20 @@ export const SHELL_TEST = 'test/tooling/onboarding.test.ts';
 export const UNIT_CONSUMER_NAMES = {
   tooling: 'Retained tooling tests',
   shell: 'Shell onboarding contracts',
+  release: 'Release subprocess tests',
 };
+const groups = Object.keys(UNIT_CONSUMER_NAMES);
+const releaseTests = [
+  'test/tooling/publication-gates-script.test.ts',
+  'test/tooling/release-cut-live.test.ts',
+];
 export function toolingGroup(file) {
   assert(
     /^test\/tooling\/(?:[\w.-]+\/)*[\w.-]+\.test\.ts$/.test(file),
     `Not a tooling test: ${file}`
   );
-  return file === SHELL_TEST ? 'shell' : 'tooling';
+  if (file === SHELL_TEST) return 'shell';
+  return releaseTests.includes(file) ? 'release' : 'tooling';
 }
 export function readToolingGroups(cwd) {
   const files = [];
@@ -27,9 +34,13 @@ export function readToolingGroups(cwd) {
     }
   }
   visit('test/tooling');
-  const result = { tooling: [], shell: [] };
+  const result = Object.fromEntries(groups.map((group) => [group, []]));
   for (const file of files.sort()) result[toolingGroup(file)].push(file);
-  assert(result.tooling.length > 0 && result.shell.length > 0, 'Empty tooling project discovery.');
+  assert(
+    groups.every((group) => result[group].length > 0),
+    'Empty tooling project discovery.'
+  );
+  equal(result.release, releaseTests, 'Incomplete release test inventory.');
   return result;
 }
 
@@ -61,8 +72,8 @@ export function checkUnitResults(results) {
     Object.keys(UNIT_CONSUMER_NAMES),
     'Unexpected unit consumer inventory.'
   );
-  assert.equal(results.tooling, 'success', 'Selected tooling consumer did not succeed.');
-  assert.equal(results.shell, 'success', 'Selected shell consumer did not succeed.');
+  for (const group of groups)
+    assert.equal(results[group], 'success', `Selected ${group} consumer did not succeed.`);
 }
 function readJson(file) {
   assert(statSync(file).size <= 16 * 1024 * 1024, `Unit report exceeds 16 MiB: ${file}`);
@@ -72,11 +83,11 @@ export function verifyUnitReports(plan, consumers, { cwd, sha, runId }) {
   assert(/^[a-f0-9]{40}$/.test(sha ?? ''), 'Missing exact unit head.');
   assert(/^\d+$/.test(runId ?? ''), 'Missing unit workflow run.');
   assert(Array.isArray(plan.tests) && plan.tests.length > 0, 'Missing unit discovery plan.');
-  equal(Object.keys(consumers), ['tooling', 'shell'], 'Missing or extra test consumers.');
+  equal(Object.keys(consumers), groups, 'Missing or extra test consumers.');
   const actualFiles = [],
     passed = [],
     skipped = [];
-  for (const group of ['tooling', 'shell']) {
+  for (const group of groups) {
     const { context, report } = consumers[group];
     assert.equal(context.consumer, group, 'Wrong unit report consumer.');
     assert.equal(context.sha, sha, 'Unit report belongs to another head.');
@@ -145,7 +156,7 @@ export default class UnitDeclarationReporter {
 function main(args) {
   const cwd = process.cwd();
   const [command, ...paths] = args;
-  if (command === 'context' && paths.length === 2 && ['tooling', 'shell'].includes(paths[0])) {
+  if (command === 'context' && paths.length === 2 && groups.includes(paths[0])) {
     assert(/^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA ?? ''), 'Missing exact unit head.');
     assert(/^\d+$/.test(process.env.GITHUB_RUN_ID ?? ''), 'Missing unit workflow run.');
     mkdirSync(paths[1], { recursive: true });
@@ -161,10 +172,11 @@ function main(args) {
     checkUnitResults({
       tooling: process.env.TOOLING_RESULT,
       shell: process.env.SHELL_RESULT,
+      release: process.env.RELEASE_RESULT,
     });
-  } else if (command === 'verify' && paths.length === 2) {
+  } else if (command === 'verify' && paths.length === groups.length) {
     const consumers = Object.fromEntries(
-      ['tooling', 'shell'].map((group, index) => [
+      groups.map((group, index) => [
         group,
         {
           context: readJson(join(paths[index], 'context.json')),
@@ -186,7 +198,7 @@ function main(args) {
     );
   } else
     throw new Error(
-      'Usage: unit-test-consumers.mjs context <tooling|shell> <directory> | results | verify <tooling-directory> <shell-directory>'
+      'Usage: unit-test-consumers.mjs context <tooling|shell|release> <directory> | results | verify <tooling-directory> <shell-directory> <release-directory>'
     );
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
