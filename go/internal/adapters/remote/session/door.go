@@ -925,3 +925,12 @@ func permitsScope(grant remoteprotocol.Grant, scope string) bool {
 	_, found := slices.BinarySearch(grant.Scopes, scope)
 	return found
 }
+
+func (s *Sessions) BrowserRole(ctx context.Context, device DeviceContext) string {
+	if device.Kind != "browser" {
+		return ""
+	}
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	return s.cfg.Store.BrowserRole(ctx, device.DeviceID)
+}

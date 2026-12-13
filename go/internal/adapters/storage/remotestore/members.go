@@ -325,3 +325,19 @@ func RevokeIn(ctx context.Context, tx *sql.Tx, id string) error {
 
 // Person is the immutable member projection shared with terminal resolution.
 func (m Member) Person() map[string]any { return m.person() }
+
+// BrowserRole is an optional shell label, never an authority decision.
+func (s *Store) BrowserRole(ctx context.Context, client string) string {
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ""
+	}
+	defer tx.Rollback()
+	m, err := memberOf(ctx, tx, client)
+	if err != nil || m.RevokedAtMs != nil {
+		return ""
+	}
+	return m.Role
+}

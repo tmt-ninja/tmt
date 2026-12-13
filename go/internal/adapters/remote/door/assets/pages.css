@@ -1,0 +1,1117 @@
+/* Remote-owned layout and explicit host metrics; shared presentation is embedded first. */
+.root-search-status:not([hidden]) {
+  position: fixed;
+  bottom: var(--tmt-ui-space-l);
+  right: var(--tmt-ui-space-l);
+  padding: var(--tmt-ui-space-m);
+  background: var(--tmt-ui-surface-paper);
+  color: var(--tmt-ui-color-text);
+}
+:root {
+  color-scheme: light dark;
+  --tmt-ui-host-focus-offset: 3px;
+  --tmt-ui-host-notice-mark-size: 18px;
+  --tmt-ui-host-eyebrow-line-height: 1.5;
+  --tmt-ui-host-notice-heading-size: 24px;
+  --tmt-ui-host-notice-heading-weight: 600;
+  --tmt-ui-host-notice-heading-tracking: normal;
+  --tmt-ui-host-notice-body-size: 14px;
+  --tmt-ui-host-notice-body-line-height: 1.5;
+  --tmt-ui-host-notice-action-gap: 12px;
+  --tmt-ui-host-notice-action-margin: 12px;
+  --tmt-ui-host-action-padding: 7px 12px;
+  --tmt-ui-host-action-min-height: 36px;
+  --tmt-ui-host-action-size: 14px;
+  --tmt-ui-host-action-weight: 400;
+  --tmt-ui-host-action-line-height: 1.5;
+  --tmt-ui-host-action-font: var(--tmt-ui-font-body);
+  --tmt-ui-host-action-gap: 12px;
+  --tmt-ui-host-field-padding: 7px 8px;
+  --tmt-ui-host-field-size: 14px;
+  --tmt-ui-host-field-line-height: 1.5;
+  --tmt-ui-host-field-label-size: 12px;
+  --tmt-ui-host-field-label-weight: 400;
+  --tmt-ui-host-field-label-line-height: 1.5;
+  --tmt-ui-host-field-label-font: var(--tmt-ui-font-body);
+  --tmt-ui-notice-heading-line-height: 1.25;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  display: flow-root;
+  margin: 0;
+  min-height: 100svh;
+  background: var(--tmt-ui-surface-paper);
+  color: var(--tmt-ui-color-text);
+  font: 400 14px/1.5 var(--tmt-ui-font-body);
+  -webkit-text-size-adjust: 100%;
+}
+/* Remote's role chips and rail counts use the same pill radius as other small labels. */
+body .remote-role.tmt-ui-chip,
+.tmt-ui-shell-count {
+  border-radius: var(--tmt-ui-radius-pill);
+}
+/* Only a page outside the TMT web shell (the error page) keeps the fixed header's top padding. */
+body:not(:has(.tmt-ui-shell)) {
+  padding-top: calc(var(--tmt-ui-header-height) + env(safe-area-inset-top, 0px));
+}
+.header {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+}
+/* Remote's page column. Its class and the element rules below stay scoped to it: a module route
+   (Colab) shares this document and keeps its own layout and type. */
+.tmt-page {
+  /* The column's measure, which a head row's scroll-under gutter also reads (#7305). */
+  --remote-page-max: 820px;
+  width: min(100% - 32px, var(--remote-page-max));
+}
+.tmt-page {
+  margin: 32px auto 64px;
+}
+.tmt-ui-notice-mark {
+  margin-bottom: 12px;
+}
+.tmt-ui-notice-mark > .state-mark:empty {
+  display: none;
+}
+.state-mark {
+  font: 400 18px/1.5 var(--tmt-ui-font-mono);
+}
+:where(.tmt-page) .eyebrow {
+  margin-top: 0;
+  text-transform: uppercase;
+}
+:where(.tmt-page) p {
+  margin: 0 0 12px;
+}
+:where(.tmt-page) p:last-child {
+  margin-bottom: 0;
+}
+:where(.tmt-page) a {
+  color: var(--tmt-ui-color-link);
+}
+:where(.tmt-page) a:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+:where(.tmt-page) form {
+  margin-top: 16px;
+}
+#pair > .tmt-ui-field {
+  margin-bottom: 12px;
+}
+[data-tmt-page='pair'] .tmt-ui-notice,
+.settings-page .tmt-ui-notice {
+  /* A band flush with the page column, not a card: no fill and no border, so its text has no
+     inset to keep. Every other notice is the shared card, on the shared card padding. */
+  --tmt-ui-notice-padding: 12px 0;
+  --tmt-ui-notice-border-width: 0px;
+  background: transparent;
+}
+#comparison {
+  margin-top: 16px;
+  outline: none;
+}
+.words-label {
+  margin-bottom: 8px;
+  color: var(--tmt-ui-color-secondary);
+  font: 600 12px/1.6 var(--tmt-ui-font-mono);
+}
+#words {
+  padding: 20px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-paper);
+  color: var(--tmt-ui-color-text);
+  font: 600 clamp(24px, 3vw, 30px)/1.65 var(--tmt-ui-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-tmt-page='pair'] #status code {
+  white-space: nowrap;
+}
+/* The Overview check has no idle mark. The shared settings initializer still adds the slot. */
+#check > .tmt-ui-action-mark[data-busy='false'] {
+  display: none;
+}
+#status:not(:empty) {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+@media (max-width: 650px), (pointer: coarse) {
+  :root {
+    --tmt-ui-host-action-min-height: 44px;
+    --tmt-ui-host-field-padding: 11px 8px;
+  }
+}
+@media (max-width: 650px) {
+  :root {
+    --tmt-ui-host-notice-heading-size: 22px;
+  }
+}
+/* Local pairing evidence remains separate from live access. */
+.entry-status {
+  margin: 0 0 12px;
+}
+.entry-status dt {
+  color: var(--tmt-ui-color-secondary);
+  font: 600 12px/1.6 var(--tmt-ui-font-mono);
+}
+.entry-status dd {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+/* Landing keeps next steps in its one state sheet, with optional technical details. */
+.entry-steps {
+  margin: 0 0 12px;
+  padding-left: 24px;
+}
+.entry-steps li + li {
+  margin-top: 12px;
+}
+[data-tmt-page='landing'] {
+  --tmt-ui-host-action-font: var(--tmt-ui-font-body);
+  --tmt-ui-host-action-weight: 400;
+}
+#copy-feedback:empty {
+  margin: 0;
+}
+.entry-note {
+  margin-top: 24px;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 14px;
+}
+
+/* Programmatic ceremony focus recolours the words' 1px rule, as a field's focus does. */
+#comparison:focus-visible #words {
+  border-color: var(--tmt-ui-color-focus);
+}
+#status:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+
+[data-tmt-auto='true'] #pair {
+  display: none;
+}
+
+/* Home uses the module-provided destinations in a needs list and recent-page cards. */
+.tmt-page.tmt-home {
+  display: grid;
+  width: min(100% - 32px, 880px);
+  gap: var(--tmt-ui-space-xl);
+}
+.tmt-home .tmt-ui-list {
+  margin-block-start: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+}
+.tmt-home .tmt-ui-list:empty {
+  display: none;
+}
+.tmt-home .tmt-ui-list-row {
+  grid-template:
+    'mark title' auto
+    'mark detail' auto / auto minmax(0, 1fr);
+  row-gap: var(--tmt-ui-space-xs);
+  padding: var(--tmt-ui-space-m);
+}
+.tmt-home .tmt-ui-list-row:last-child {
+  border-bottom: 0;
+}
+.tmt-home .tmt-ui-list-leading {
+  grid-area: mark;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-command);
+}
+.tmt-home .tmt-ui-list-title {
+  grid-area: title;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.tmt-home .tmt-ui-list-meta {
+  grid-area: detail;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The trailing affordance belongs to the same link, so there is one focus stop per row. */
+.tmt-home #home-needs .tmt-ui-list-row {
+  position: relative;
+  padding-inline-end: calc(36px + 2 * var(--tmt-ui-space-m));
+}
+.tmt-home #home-needs .tmt-ui-list-title a::after {
+  content: '→' / '';
+  position: absolute;
+  inset-inline-end: var(--tmt-ui-space-m);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  color: var(--tmt-ui-color-text);
+}
+.tmt-home #home-needs .tmt-ui-list-title a:is(:hover, :focus-visible)::after {
+  background: var(--tmt-ui-surface-hover);
+}
+.tmt-home #home-recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--tmt-ui-space-m);
+  border: 0;
+  background: transparent;
+}
+.tmt-home #home-recent .tmt-ui-list-row {
+  grid-template: 'mark' 'title' 'detail' / minmax(0, 1fr);
+  align-content: start;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.tmt-home #home-recent .tmt-ui-list-leading {
+  margin-block-end: var(--tmt-ui-space-s);
+}
+.home-note {
+  margin: var(--tmt-ui-space-s) 0 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 13px;
+}
+
+/* Remote's context frame (remote-app.ts) draws before the settings sheet loads, with the shown
+   route's head row, so its own rules live here with the landing's (#7343). */
+.remote-context { margin-bottom: var(--tmt-ui-space-m); }
+.remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
+.remote-context > .tmt-ui-subheader { margin: 0 0 var(--tmt-ui-space-m); }
+[data-remote-view='overview'] .remote-context {
+  padding-inline: 0;
+}
+/* A settings view (People, My devices, Settings, My Remotes) takes its places from settings.css:
+   until that sheet has loaded or failed (remote-app.ts marks it), it draws nothing rather than
+   draw in the wrong place, and the shell's busy mark holds the place meanwhile (#7343). */
+[data-remote-view]:not([data-remote-view='overview'], [data-remote-styled]) > * {
+  visibility: hidden;
+}
+.tmt-ui-shell-main[data-remote-view]:not([data-remote-view='overview'], [data-remote-styled])
+  + .tmt-ui-shell-loading {
+  display: grid;
+}
+/* Shared display rules must not reveal owner-only controls or inactive subheaders. */
+.tmt-ui-subheader[hidden],
+.tmt-ui-subheader-actions > [hidden] {
+  display: none;
+}
+/* Overview shares one measure for the header controls and the connection cards. */
+.tmt-page.remote-overview-page,
+[data-remote-view='overview'] .tmt-page.remote-context {
+  /* The overview's measure, which its scroll-under gutter also reads (#7113). */
+  --remote-overview-max: 880px;
+  width: min(100% - 32px, var(--remote-overview-max));
+}
+.remote-overview-head {
+  margin-bottom: var(--tmt-ui-space-m);
+}
+.remote-overview-head[hidden] {
+  display: none;
+}
+/* In the shell, the overview's head is the pill's row (#7113): no lead above it, and its column's
+   start lets it clear the pill on a narrow wide screen. */
+.tmt-ui-shell[data-hosted-topbar] [data-remote-view='overview'] .tmt-page.remote-context {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--tmt-ui-space-l),
+    calc((100vi - var(--remote-overview-max)) / 2)
+  );
+  margin-block-start: 0;
+}
+/* Place the pairing status card and guidance card side by side on wide screens (#7113, n7). */
+@media (min-width: 761px) {
+  .remote-overview-page:has(> #notice:not([hidden])):has(> [data-view='overview'] > #remote-guidance:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--tmt-ui-space-m);
+    align-items: start;
+  }
+  .remote-overview-page:has(> #notice:not([hidden])):has(> [data-view='overview'] > #remote-guidance:not([hidden]))
+    #remote-guidance {
+    margin-block-start: 0;
+  }
+}
+.remote-overview-page :is(#notice, #remote-guidance) {
+  --tmt-ui-host-notice-heading-size: var(--tmt-ui-type-h3-size);
+  --tmt-ui-host-notice-heading-weight: var(--tmt-ui-type-h3-weight);
+  padding: var(--tmt-ui-space-l);
+}
+.remote-overview-page #remote-guidance {
+  margin-block-start: var(--tmt-ui-space-m);
+}
+.remote-overview-page #notice .entry-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--tmt-ui-space-s) var(--tmt-ui-space-l);
+}
+.remote-overview-page #notice .entry-status dd {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .remote-overview-page #notice .entry-status {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--tmt-ui-space-xs);
+  }
+}
+
+/* A part the module menu opens (a heading scrolled to the top) clears the sticky header row. */
+:where(.tmt-page) h2[id] {
+  scroll-margin-top: calc(var(--tmt-ui-header-height) + 16px);
+}
+
+/* A page's first read in progress: the shell's busy mark, centred in the page as a route load
+   shows it. */
+.tmt-page-loading {
+  display: grid;
+  place-items: center;
+  min-height: 50vh;
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-page-loading > .tmt-ui-busy-mark {
+  width: 24px;
+  height: 24px;
+}
+
+/* Digest web: sample-data note and usage table. */
+.usage-note {
+  margin: 0 0 var(--tmt-ui-space-l);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-header-action-size);
+}
+/* Digest follows the concept website: allowance, chart with legend, activity and messages,
+   then coverage and method. Product facts and missing evidence come from the existing read. */
+.tmt-page.digest {
+  --digest-column-max: 960px;
+  --digest-column-inset: var(--tmt-ui-space-2xl);
+  width: min(100% - 2 * var(--digest-column-inset), var(--digest-column-max));
+  margin-block-start: var(--tmt-ui-space-l);
+}
+.digest-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--tmt-ui-space-m);
+  margin-bottom: var(--tmt-ui-space-xl);
+}
+html[data-tmt-page='digest'] main.digest:has(> [data-shell-head-row]) {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--digest-column-inset),
+    calc((100vi - var(--digest-column-max)) / 2)
+  );
+  margin-block-start: 0;
+}
+html[data-tmt-page='digest'] .digest-head[data-shell-head-row] {
+  margin-block-end: 0;
+}
+html[data-tmt-page='digest'] .digest-head[data-shell-head-row] + .tmt-ui-page-subtitle {
+  margin-block-end: var(--tmt-ui-space-xl);
+}
+html[data-tmt-page='digest'] .digest-head[data-shell-head-row]:not(:has(.digest-controls)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (width > 900px) {
+  html[data-tmt-page='digest'] .digest-head[data-shell-head-row] .digest-controls {
+    align-self: start;
+    align-items: center;
+    grid-template-rows: minmax(0, 1fr);
+    block-size: var(--tmt-ui-control-size);
+  }
+  html[data-tmt-page='digest'] .digest-head[data-shell-head-row] .tmt-ui-tabs-header,
+  html[data-tmt-page='digest'] .digest-head[data-shell-head-row] #usage-ranges {
+    block-size: 100%;
+  }
+  html[data-tmt-page='digest'] .digest-head[data-shell-head-row] #usage-ranges {
+    box-sizing: border-box;
+  }
+}
+html[data-tmt-page='digest'] .digest-allowance .digest-provider-group {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html[data-tmt-page='digest'] #digest-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--tmt-ui-space-m);
+}
+html[data-tmt-page='digest'] #digest-summary > .tmt-ui-status-tile {
+  align-content: start;
+  gap: var(--tmt-ui-space-l);
+  padding: var(--tmt-ui-space-xl);
+}
+html[data-tmt-page='digest'] .digest-summary-meter {
+  margin: 0;
+}
+html[data-tmt-page='digest'] #digest-summary .tmt-ui-card-meta {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  html[data-tmt-page='digest'] #digest-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.digest-provider-label,
+.digest-legend-seat {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-m);
+}
+.digest-subtitle {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+}
+.digest-observation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-m);
+  align-items: center;
+  margin-bottom: var(--tmt-ui-space-l);
+}
+.digest-observation .usage-note {
+  margin: 0;
+}
+.digest-observation:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.digest-sections {
+  display: grid;
+  gap: var(--tmt-ui-space-xl);
+  min-width: 0;
+}
+html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section {
+  padding-block-start: var(--tmt-ui-space-xs);
+}
+html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section .tmt-ui-section-heading {
+  font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
+    var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-type-h2-tracking);
+  margin-block-end: 0;
+}
+/* The intro owns title-to-subtitle spacing. The section still separates its intro and card. */
+html[data-tmt-page='digest'] .digest-sections :is(.digest-section-title, .digest-allowance-intro) {
+  row-gap: var(--tmt-ui-space-xs);
+}
+.digest-section-title {
+  display: grid;
+}
+/* Coverage first (#6751 F): the seats the report cannot see, above every number. */
+.digest-coverage {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-m);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-header-action-size);
+}
+.digest-coverage-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 550;
+}
+.digest-coverage-causes {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--tmt-ui-header-action-size);
+}
+.digest-coverage-cause {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-m);
+  min-width: 0;
+}
+.digest-coverage-cause > .usage-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.digest-card .tmt-ui-chart-title {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.digest-card .usage-note,
+.digest-card .tmt-ui-table {
+  margin: 0;
+}
+.digest-card .tmt-ui-action {
+  justify-self: start;
+}
+.digest-card .tmt-ui-table th,
+.digest-card .tmt-ui-table td {
+  overflow-wrap: normal;
+}
+.digest-card .tmt-ui-disclosure[data-divided] {
+  margin-top: 0;
+}
+.digest-allowance {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+}
+/* Every provider stays in view where the width holds them: at most three across, a fourth wraps,
+   each card as tall as its content. Only a narrow page scrolls them (#6751). */
+.digest-provider-groups {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(max(17rem, calc((100% - 2 * var(--tmt-ui-space-m)) / 3)), 1fr)
+  );
+  align-items: stretch;
+  gap: var(--tmt-ui-space-m);
+  min-width: 0;
+}
+.digest-provider-groups:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.digest-provider-group {
+  box-sizing: border-box;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+  scroll-snap-align: start;
+}
+.digest-carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: var(--tmt-ui-space-s);
+}
+.digest-carousel-count {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.digest-carousel-controls[hidden] {
+  display: none;
+}
+.digest-carousel-controls .tmt-ui-action {
+  justify-self: auto;
+}
+.digest-provider-symbol {
+  width: 20px;
+  flex: none;
+  font-size: 18px;
+  color: var(--tmt-ui-color-secondary);
+}
+.digest-provider-label strong:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-right: auto;
+}
+.digest-provider-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-m);
+}
+.digest-provider-metadata .usage-note {
+  font-size: var(--tmt-ui-caption-size);
+  margin: 0;
+}
+.digest-provider .tmt-ui-meter {
+  height: 4px;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.digest-provider .tmt-ui-meter-fill {
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.digest-other-windows > summary {
+  font-size: var(--tmt-ui-caption-size);
+  padding-block: var(--tmt-ui-space-xs);
+}
+.digest-allowance > .usage-note {
+  grid-column: 1 / -1;
+}
+.digest-allowance-intro,
+.digest-provider-group,
+.digest-provider {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  min-width: 0;
+  align-content: start;
+}
+.digest-reporters {
+  overflow-wrap: anywhere;
+}
+.digest-other-windows > .digest-provider {
+  margin-top: var(--tmt-ui-space-m);
+  padding-top: var(--tmt-ui-space-m);
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.digest-provider-label {
+  justify-content: space-between;
+}
+/* The percent beside the name, never the name itself (a windowless card has only the name). */
+.digest-provider-label strong + strong {
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-provider .tmt-ui-meter-fill {
+  background: var(--tmt-ui-color-secondary);
+}
+/* #6751 B: the runway's words under the meter, the week's history and its three facts below. */
+.digest-runway {
+  margin: 0;
+}
+.digest-provider-history {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  min-width: 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-provider-history .tmt-ui-status-tile-value {
+  color: var(--tmt-ui-color-text);
+}
+/* #6751 C: by model beside by seat, each a list of labelled meters. */
+.digest-share-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--tmt-ui-space-xl);
+  align-items: start;
+}
+.digest-share-group,
+.digest-share {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+}
+.digest-share-group {
+  gap: var(--tmt-ui-space-m);
+}
+.digest-share {
+  gap: var(--tmt-ui-space-xs);
+}
+.digest-share-title {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  font-weight: 600;
+}
+.digest-share-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+.digest-share-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.digest-share-value {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.digest-share .tmt-ui-meter {
+  height: 6px;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.digest-share .tmt-ui-meter-fill {
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.digest-share-detail {
+  margin: 0;
+  font-size: var(--tmt-ui-caption-size);
+  overflow-wrap: anywhere;
+}
+.digest-token-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3.4fr) minmax(0, 1fr);
+  gap: var(--tmt-ui-space-xl);
+  align-items: start;
+}
+.digest-token-chart,
+.digest-legend {
+  min-width: 0;
+}
+.digest-token-chart .tmt-ui-chart-legend,
+.digest-token-chart .tmt-ui-chart-title,
+#digest-exchange .tmt-ui-chart-title {
+  display: none;
+}
+.digest-total-label {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-total {
+  margin: 0 0 var(--tmt-ui-space-m);
+  font: 550 2rem/1.1 var(--tmt-ui-font-display);
+}
+.digest-legend-seat {
+  gap: var(--tmt-ui-space-s);
+}
+/* The cost's note sits in its own tile; the other tiles keep their values under their labels. */
+#digest-savings .tmt-ui-status-tile {
+  align-content: start;
+}
+.digest-cost-note {
+  margin: 0;
+}
+.digest-seat {
+  display: block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.digest-partial {
+  color: var(--tmt-ui-color-secondary);
+}
+.digest-gaps {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  gap: var(--tmt-ui-space-l);
+  margin: 0;
+}
+.digest-gap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-xs);
+}
+.digest-gap dt {
+  font-size: var(--tmt-ui-caption-size);
+  font-weight: 400;
+}
+.digest-gap dd {
+  margin: 0;
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-method-command {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
+  flex-wrap: wrap;
+}
+#digest-method {
+  grid-column: 1 / -1;
+}
+@media (max-width: 760px) {
+  .tmt-page.digest {
+    --digest-column-inset: var(--tmt-ui-space-l);
+  }
+  html[data-tmt-page='digest'] .digest-token-grid,
+  html[data-tmt-page='digest'] .digest-share-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .digest-gaps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .digest-provider-label {
+    flex-wrap: wrap;
+    gap: var(--tmt-ui-space-xs);
+  }
+  /* A narrow page shows one provider at a time; the next one peeks in and the count says more follow. */
+  .digest-provider-groups {
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+  }
+  .digest-provider-group {
+    flex: 0 0 85%;
+  }
+  .digest-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .digest-head .tmt-ui-page-title {
+    font-size: 1.8rem;
+  }
+}
+/* Digest owns these view controls and this single-use Messages table. */
+.digest-chart-controls,
+.digest-seat-order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.digest-seats-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  margin-block-end: var(--tmt-ui-space-s);
+}
+.digest-seats-head > h3 {
+  margin: 0;
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 550;
+}
+/* A column of words in a table of figures reads as text: the body font, from the start (#7347). */
+.digest-card .tmt-ui-table[data-numeric] :is(th, td)[data-text] {
+  font-family: var(--tmt-ui-font-body);
+  text-align: left;
+}
+/* #7347: one member's comparison under the wake-up ranking. A card is a grid, so the region gives
+   up its minimum width and its table scrolls on a phone instead of widening the card. */
+.digest-compare {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  min-width: 0;
+}
+.digest-compare-title {
+  margin: 0;
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 550;
+}
+.digest-compare-command {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
+/* The ranking's rows can be selected: its first and last cells keep an inset, so a name sits inside
+   the selected row's rounded frame rather than on its edge, and every row stays aligned (#7347). */
+.digest-wakes-scroll .tmt-ui-table :is(th, td):first-child {
+  padding-inline-start: var(--tmt-ui-space-s);
+}
+.digest-wakes-scroll .tmt-ui-table :is(th, td):last-child {
+  padding-inline-end: var(--tmt-ui-space-s);
+}
+/* "Wake-ups" is one word, and a figure ("1m 55s", "≥ $0.26") one value: neither breaks inside. */
+.digest-wakes-scroll thead th:nth-child(2),
+.digest-wakes-scroll td:last-child,
+.digest-compare tbody td {
+  white-space: nowrap;
+}
+/* A phone puts a simulated policy's interval on its own line, without the separator, so the
+   comparison fits the card and no line starts with "·". */
+@media (max-width: 650px) {
+  .digest-compare-sep {
+    display: none;
+  }
+  .digest-compare-interval {
+    display: block;
+  }
+  /* A long member name ends in an ellipsis inside the card: the name column takes what the figures
+     leave, so the ranking never pushes its cost out of view (#7347). */
+  .digest-wakes-scroll tbody th:first-child {
+    width: 100%;
+    max-width: 0;
+  }
+  .digest-wakes-scroll tbody th:first-child .tmt-ui-table-select {
+    max-width: 100%;
+  }
+  .digest-wakes-scroll .digest-seat {
+    min-width: 0;
+    max-width: none;
+  }
+  /* The comparison's four columns fit a phone card in any font: its cells keep a narrow inset,
+     the policy column still starting at the card's edge. */
+  .digest-compare .tmt-ui-table[data-numeric] :is(th, td) {
+    padding-inline: var(--tmt-ui-space-xs);
+  }
+  .digest-compare .tmt-ui-table[data-numeric] :is(th, td):first-child {
+    padding-inline-start: 0;
+  }
+}
+.digest-compare-why {
+  margin: 0;
+}
+.digest-legend .tmt-ui-table tbody tr > :is(th, td) {
+  border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
+}
+.digest-controls {
+  display: grid;
+  justify-items: end;
+  gap: var(--tmt-ui-space-s);
+}
+.digest-head .tmt-ui-page-title {
+  font-weight: 600;
+}
+.digest-card .tmt-ui-card-title {
+  font-weight: 550;
+}
+.digest-controls .tmt-ui-tab {
+  font-weight: 400;
+}
+.digest-legend .tmt-ui-table {
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-legend .tmt-ui-table :is(th, td) {
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-xs);
+}
+.digest-coverage-marker {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: var(--tmt-ui-rule-width) solid currentColor;
+  border-radius: var(--tmt-ui-radius-pill);
+  margin-right: var(--tmt-ui-space-s);
+}
+.digest-messages-viewport {
+  position: relative;
+  min-width: 0;
+}
+.digest-messages-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.digest-provider-usage-scroll:focus-visible,
+.digest-messages-scroll:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+#digest-provider-usage td:nth-child(n + 5) {
+  font-family: var(--tmt-ui-font-body);
+}
+#digest-provider-usage td:last-child {
+  white-space: nowrap;
+}
+.digest-messages-edge {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--tmt-ui-space-xl);
+  background: linear-gradient(to right, transparent, var(--tmt-ui-surface-sheet));
+  pointer-events: none;
+}
+.digest-messages-edge[hidden] {
+  display: none;
+}
+.digest-messages {
+  width: 100%;
+  min-width: 16rem;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 3px;
+  color: var(--tmt-ui-color-text);
+  font-size: var(--tmt-ui-caption-size);
+}
+.digest-messages[data-large] {
+  min-width: calc(var(--digest-message-columns) * 4rem);
+}
+.digest-messages :is(th, td) {
+  padding: var(--tmt-ui-space-xs);
+  border: 0;
+  text-align: center;
+  font-weight: 400;
+}
+.digest-messages th {
+  color: var(--tmt-ui-color-secondary);
+  background: var(--tmt-ui-surface-paper);
+}
+.digest-messages tr > th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.digest-messages td {
+  background: var(--tmt-ui-surface-paper);
+}
+.digest-messages td[data-level] {
+  background: color-mix(
+    in srgb,
+    var(--tmt-ui-color-text) var(--digest-message-tint),
+    var(--tmt-ui-surface-sheet)
+  );
+}
+.digest-messages [data-level='1'] {
+  --digest-message-tint: 8%;
+}
+.digest-messages [data-level='2'] {
+  --digest-message-tint: 15%;
+}
+.digest-messages [data-level='3'] {
+  --digest-message-tint: 22%;
+}
+.digest-messages [data-level='4'] {
+  --digest-message-tint: 30%;
+}
+.digest-messages [data-missing] {
+  border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-surface-rule);
+  background: transparent;
+}
+.digest-message-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+}
+.digest-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .digest-controls {
+    justify-items: start;
+  }
+  .digest-messages :is(th, td) {
+    padding: var(--tmt-ui-space-xs) 2px;
+  }
+  .digest-messages {
+    font-size: 10px;
+  }
+  .digest-gaps {
+    justify-content: stretch;
+  }
+}
+
+@media (max-width: 760px) {
+  .digest-provider-group,
+  .digest-provider-groups[data-many] > .digest-provider-group {
+    flex-basis: 86%;
+  }
+}
+
+.digest-allowance-intro {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.digest-allowance-intro > .digest-subtitle {
+  grid-column: 1;
+}
+.digest-carousel-controls {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+}
+
+/* The invitation presenter composes the shared choice/action roles. */
+.invitation-choices { margin-block: var(--tmt-ui-space-l); }
+.invitation-choices .tmt-ui-choice { padding-block: var(--tmt-ui-space-s); }
+.invitation-actions { display: flex; flex-wrap: wrap; gap: var(--tmt-ui-space-s); }
+#invitation-heading + p { margin-block-start: var(--tmt-ui-space-xs); }
+#invitation-candidate:not([hidden]) + #invitation-refresh { margin-block-start: var(--tmt-ui-space-s); }
+#invitation-words { font-family: var(--tmt-ui-font-mono); font-size: var(--tmt-ui-card-title-size); font-weight: 600; }
+
+.root-page-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0;
+}

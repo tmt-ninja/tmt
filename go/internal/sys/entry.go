@@ -111,6 +111,11 @@ func SocketConnectionRefused(err error) bool {
 	return errors.Is(err, unix.ECONNREFUSED)
 }
 
+// AddressInUse reports a listener bind refused because the address is taken.
+func AddressInUse(err error) bool {
+	return errors.Is(err, unix.EADDRINUSE)
+}
+
 // UnlinkEntry removes a single directory-relative name without following links.
 // The directory flag selects rmdir semantics and refuses files and symlinks.
 func UnlinkEntry(dir *os.File, name string, directory bool) error {

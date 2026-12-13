@@ -301,3 +301,15 @@ func (m *Mounts) Describe(ctx context.Context, name string) ([]byte, error) {
 	}
 	return body, nil
 }
+
+// SocketIdentity fences cached display data to this registration's live socket.
+func (m *Mounts) SocketIdentity(name string) os.FileInfo {
+	if name != extension {
+		return nil
+	}
+	ep, err := m.socket()
+	if err != nil {
+		return nil
+	}
+	return ep.identity
+}

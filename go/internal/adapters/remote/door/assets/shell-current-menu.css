@@ -1,0 +1,12 @@
+.tmt-ui-rail-items.tmt-ui-rail-current-menu {
+  margin: var(--tmt-ui-space-xs) 0 0;
+  padding-top: var(--tmt-ui-space-xs);
+  border-top: calc(2 * var(--tmt-ui-rule-width)) solid var(--tmt-ui-color-text);
+}
+.tmt-ui-rail-current-menu[aria-label]::before {
+  content: attr(aria-label);
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-rail-sub-padding-inline);
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-type-label-size) / var(--tmt-ui-type-label-line-height) var(--tmt-ui-font-body);
+  text-transform: uppercase;
+}

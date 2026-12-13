@@ -26,7 +26,7 @@ func (h *mountedDoor) get(cookie, path string, status int) string {
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	res, err := h.server.Client().Do(req)
+	res, err := h.client.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestRenamePreservesMountedAuthorityAndRevocationClosesTunnels(t *testing.T)
 	c := h.attach(a)
 	b := h.tab()
 	d := h.attach(b)
-	if h.get(a.cookie, shellPath, 200) != `{"version":1}` {
+	if shell := h.get(a.cookie, shellPath, 200); !strings.Contains(shell, `"extension":"remote"`) || !strings.HasSuffix(shell, `"version":1}`) {
 		t.Fatal("shell")
 	}
 	h.terminal("rename")

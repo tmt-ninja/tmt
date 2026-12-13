@@ -39,7 +39,15 @@ type Ticket interface {
 	Establish()
 	Close()
 }
+
+// Trace receives borrowed WebSocket bytes for metadata-only diagnostics.
+type Trace interface {
+	Observe(browser bool, p []byte)
+	Close(reason string)
+}
 type Config struct {
+	Trace                func(auth, upgrade time.Duration) Trace
+	PublicRefusal        func(http.ResponseWriter, string, int)
 	Root, Origin, Prefix string
 	Sessions             Sessions
 	Shell                func(context.Context, session.Admitted) ([]byte, error)
@@ -108,7 +116,8 @@ func (m *Mounts) Shutdown() {
 	m.workers.Wait()
 }
 
-func publicEntry(path string) bool {
+// PublicEntry is an exact short reader entry, /read/<id>.
+func PublicEntry(path string) bool {
 	id, ok := strings.CutPrefix(path, "/read/")
 	if !ok || len(id) < 4 || len(id) > 64 {
 		return false
@@ -148,7 +157,7 @@ func AppFamily(path, family string) bool {
 func (m *Mounts) ExtensionOf(target string) (name, path string, ok bool) {
 	bare, _, _ := strings.Cut(target, "?")
 	bare, _, _ = strings.Cut(bare, "#")
-	if strings.HasPrefix(bare, m.path()) || publicEntry(target) || AppFamily(bare, "/colab") {
+	if strings.HasPrefix(bare, m.path()) || PublicEntry(target) || AppFamily(bare, "/colab") {
 		return extension, m.path(), true
 	}
 	return "", "", false
@@ -201,7 +210,7 @@ func (m *Mounts) admit(r *http.Request) (route, int) {
 	upgrade := r.Header.Get("Upgrade") != ""
 	target.upgrade = upgrade
 	switch {
-	case publicEntry(r.RequestURI):
+	case PublicEntry(r.RequestURI):
 		target.rest = path
 		target.public = true
 	case path == m.base+"-/shell" && !hasQuery && m.cfg.Shell != nil:
@@ -273,7 +282,20 @@ func (m *Mounts) owner(r *http.Request, id *string) (session.Admitted, bool) {
 	}
 	return m.cfg.Sessions.ContextFor(r.Context(), &cookies[0], id)
 }
+
+type publicWriter struct {
+	http.ResponseWriter
+	render func(http.ResponseWriter, string, int)
+	path   string
+}
+
+func (w publicWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func refuse(w http.ResponseWriter, status int) {
+	if public, ok := w.(publicWriter); ok {
+		public.render(public.ResponseWriter, public.path, status)
+		return
+	}
 	defaults(w.Header())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -282,6 +304,9 @@ func refuse(w http.ResponseWriter, status int) {
 
 func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target, status := m.admit(r)
+	if target.public && m.cfg.PublicRefusal != nil {
+		w = publicWriter{ResponseWriter: w, render: m.cfg.PublicRefusal, path: r.RequestURI}
+	}
 	if status != 0 {
 		refuse(w, status)
 		return
@@ -309,6 +334,7 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	started := time.Now()
 	var owner *session.Admitted
 	if !target.public {
 		if a, ok := m.owner(r, target.requested); ok {
@@ -320,9 +346,18 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target.shell {
-		m.shell(w, r, owner)
+		ctx, cancel := context.WithTimeout(r.Context(), shellWait)
+		defer cancel()
+		m.renderOwner(w, r, owner, func(a session.Admitted) ([]byte, error) {
+			b, err := m.cfg.Shell(ctx, a)
+			if err == nil {
+				err = ctx.Err()
+			}
+			return b, err
+		})
 		return
 	}
+	authenticated := time.Now()
 	socket, err := m.socket()
 	if err != nil {
 		refuse(w, 404)
@@ -372,21 +407,29 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reply.status == 101 && target.upgrade {
-		m.upgrade(ctx, w, conn, reply, owner, ticket)
+		m.upgrade(ctx, w, conn, reply, owner, ticket, started, authenticated)
 		return
 	}
 	relayHTTP(ctx, w, reply, target.public)
 }
-func (m *Mounts) shell(w http.ResponseWriter, r *http.Request, owner *session.Admitted) {
+
+// ReadOwner checks a browser session on both sides of potentially cached or slow work.
+func (m *Mounts) ReadOwner(w http.ResponseWriter, r *http.Request, render func(session.Admitted) ([]byte, error)) {
+	a, ok := m.owner(r, nil)
+	if !ok {
+		refuse(w, 404)
+		return
+	}
+	m.renderOwner(w, r, &a, render)
+}
+func (m *Mounts) renderOwner(w http.ResponseWriter, r *http.Request, owner *session.Admitted, render func(session.Admitted) ([]byte, error)) {
 	if owner == nil || owner.Session.Ended() {
 		refuse(w, 404)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), shellWait)
-	defer cancel()
-	body, err := m.cfg.Shell(ctx, *owner)
+	body, err := render(*owner)
 	current, ok := m.owner(r, nil)
-	if err != nil || ctx.Err() != nil || !ok || owner.Session.Ended() || current.Session.Ended() || current.Context.DeviceID != owner.Context.DeviceID || current.Context.GrantRevision != owner.Context.GrantRevision {
+	if err != nil || r.Context().Err() != nil || !ok || owner.Session.Ended() || current.Session.Ended() || current.Context.DeviceID != owner.Context.DeviceID || current.Context.GrantRevision != owner.Context.GrantRevision {
 		refuse(w, 404)
 		return
 	}
