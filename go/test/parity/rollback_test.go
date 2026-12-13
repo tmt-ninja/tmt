@@ -157,7 +157,7 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 	run(goTmt, 0, "reply", answered, "--receipt", receipt, "--message", "Go reply")
 	waiting, _ := request(goTmt, "still waiting")
 	before := storeRows(t, filepath.Join(state, "tmt.db"))
-	if !slices.Contains(before["digest_priorities"], waiting) {
+	if !slices.Contains(before["digest_priorities"], "request_id="+waiting) {
 		t.Fatal("missing priority evidence before rollback")
 	}
 

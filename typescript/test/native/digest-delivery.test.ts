@@ -42,6 +42,15 @@ describe('native Digest held delivery and checklist seam', () => {
         'checklist.flush',
         'stats.show',
         'wakeTurns',
+        'rhythm',
+        'rules.list',
+        'rules.show',
+        'rules.history',
+        'rules.set',
+        'rules.revert',
+        'rules.evaluate',
+        'rules.dry-run',
+        'rules.effect',
       ];
       const discovery = await api(sandbox, 'capabilities', {});
       expect(discovery.status).toBe(0);
