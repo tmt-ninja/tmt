@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
@@ -31,7 +33,8 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	// The view hint goes to a private cache, never the person's.
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
-	master, slave, err := sys.OpenPTY(100, 24)
+	const cols, rows = 100, 24
+	master, slave, err := sys.OpenPTY(cols, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,23 +59,39 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 	}()
 	var seen []byte
-	until := func(want string) {
+	screen := tui.NewTerminalScreen(cols, rows)
+	until := func(want string, ready func() bool) {
 		t.Helper()
 		deadline := time.After(10 * time.Second)
-		for !bytes.Contains(seen, []byte(want)) {
+		for !ready() {
 			select {
 			case chunk, ok := <-output:
 				if !ok {
 					t.Fatalf("terminal closed before %q: %q", want, seen)
 				}
 				seen = append(seen, chunk...)
+				screen.Feed(chunk)
 			case <-deadline:
 				t.Fatalf("no %q within 10s: %q", want, seen)
 			}
 		}
 	}
-	until("\x1b[?1049h")
-	until("Common pool") // the first read landed and was drawn
+	sequence := func(code string) {
+		t.Helper()
+		until(code, func() bool { return bytes.Contains(seen, []byte(code)) })
+	}
+	sequence("\x1b[?1049h")
+	// A cursor move can leave the space between the words untouched.
+	// Require both words together on one rendered row.
+	until("Common pool", func() bool {
+		frame := screen.Frame()
+		for row := range frame.Rows {
+			if strings.Contains(frame.RowText(row), "Common pool") {
+				return true
+			}
+		}
+		return false
+	})
 	if _, err := master.Write([]byte("q")); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +103,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("q did not leave the board within 10s")
 	}
-	until("\x1b[?1049l") // the terminal was given back
+	sequence("\x1b[?1049l") // the terminal was given back
 	if _, err := os.Stat(filepath.Join(cache, "tmt-ops", "board", "view.json")); err != nil {
 		t.Fatalf("the last view was written on exit: %v", err)
 	}
