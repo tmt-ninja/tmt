@@ -34,11 +34,12 @@ describe('required manifest packaging cache restore (#2076)', () => {
     return new Function(
       'first',
       'second',
+      'inputs',
       `return (${expression
         .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
         .replace(/steps\.tools-restore\.outputs\.cache-hit/g, 'first')
         .replace(/steps\.tools-retry\.outputs\.cache-hit/g, 'second')});`
-    )(first ?? '', second ?? '');
+    )(first ?? '', second ?? '', { product: 'ops' });
   }
   function simulate(first: Result, second: Result) {
     const calls = [first];
@@ -63,7 +64,11 @@ describe('required manifest packaging cache restore (#2076)', () => {
     }
     expect(field(restores[0], 'continue-on-error')).toBe('true');
     expect(field(restores[1], 'continue-on-error')).toBeUndefined();
-    expect(condition).toBe("steps.tools-restore.outputs.cache-hit != 'true'");
+    expect(condition).toBe(
+      "inputs.product != 'cli' && steps.tools-restore.outputs.cache-hit != 'true'"
+    );
+    for (const step of [restores[0], gate])
+      expect(field(step, 'if')).toBe("inputs.product != 'cli'");
     expect(hit).toBe(
       "${{ steps.tools-restore.outputs.cache-hit == 'true' || steps.tools-retry.outputs.cache-hit == 'true' }}"
     );
@@ -429,6 +434,57 @@ describe('release version gate workflow boundaries', () => {
     expect(job(read('.github/workflows/go.yml'), 'release-build')).not.toMatch(
       /rustup|cargo|musl-tools/
     );
+  });
+
+  it('keeps Rust setup out of current CLI verification and publication', () => {
+    const prove = job(read('.github/workflows/native-release-upgrade-prove.yml'), 'prove');
+    const injection = job(read('.github/workflows/release-version-injection.yml'), 'injection');
+    for (const [body, condition] of [
+      [job(prepare, 'assemble'), "inputs.product != 'cli'"],
+      [job(prepare, 'verify'), "inputs.product != 'cli'"],
+      [job(prepare, 'gates-dry'), "steps.cut.outputs.go_only != 'true'"],
+      [job(bundle, 'gates'), "steps.cut.outputs.go_only != 'true'"],
+      [
+        prove,
+        "inputs.product != 'cli' || hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') == ''",
+      ],
+      [injection, "matrix.product != 'cli'"],
+    ]) {
+      const tools = body
+        .split('\n      - ')
+        .slice(1)
+        .filter((step) =>
+          /rustup toolchain|Swatinem\/rust-cache|cargo \+1.* install|cargo build --offline|path: ~\/\.tmt-packaging/.test(
+            step
+          )
+        );
+      expect(tools.length).toBeGreaterThan(0);
+      for (const step of tools)
+        expect(step.match(/^ +if: (.+)$/m)?.[1], step).toContain(
+          step.includes('cargo build --offline') ? "matrix.product == 'ops'" : condition
+        );
+      for (const step of body
+        .split('\n      - ')
+        .filter((part) => part.includes('command -v cargo'))) {
+        expect(step).toMatch(
+          /if \[ "\$PRODUCT" = cli \]; then[^]*?\n +else\n[^]*?command -v cargo/
+        );
+      }
+    }
+    expect(prove).toContain('go-version-file: release-source/go/go.mod');
+    const download = prove
+      .split('\n      - ')
+      .find((step) => step.includes('run: go mod download'));
+    expect(download).toContain('working-directory: release-source/go');
+    expect(download).toContain(
+      "if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''"
+    );
+    expect(prove.indexOf('run: go mod download')).toBeLessThan(
+      prove.indexOf('name: Prove the real-archive CLI upgrade adapter')
+    );
+    for (const gate of [job(prepare, 'gates-dry'), job(bundle, 'gates')]) {
+      expect(gate).toContain('git cat-file -e "$CUT:go/cmd/tmt-driver-herdr/main.go"');
+    }
   });
 
   it('prepares the full locked Cargo inventory before Code quality offline metadata tests', () => {

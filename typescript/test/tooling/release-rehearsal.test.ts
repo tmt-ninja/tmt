@@ -121,6 +121,8 @@ describe('release rehearsal selection', () => {
 
   it.each([
     'rust/crates/tmt-adapters/src/native_install/mod.rs',
+    'go/internal/adapters/release/upgrade_archive_test.go',
+    'go/internal/adapters/release/upgrade_source_test.go',
     'rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs',
     'rust/crates/tmt-adapters/src/native_install/post_upgrade/skills.rs',
     'rust/crates/tmt-adapters/src/skill_installation/refresh.rs',

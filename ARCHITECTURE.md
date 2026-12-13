@@ -26,8 +26,8 @@ Infra reviews the [layout map/allowlist](.github/repository-layout.json).
 `go/` owns the shipped CLI. `typescript/` owns private tooling, tests and fixtures,
 and `typescript/packages/wire` (`@tmt/wire`), the TypeScript generated from
 `contracts/proto` that browser packages import.
-Ops, Colab, Remote, Digest and the Herdr driver continue to ship Rust executables
-from their extension and driver source trees; `contracts/` owns normative
+Ops, Colab, Remote, Digest and the standalone Herdr driver ship separately.
+The CLI archive bundles the Go Herdr companion from `go/cmd/tmt-driver-herdr`; `contracts/` owns normative
 interfaces. Root files are entry points/configuration; `.github/` owns automation
 and maps, `scripts/` shared development helpers, `skills/` bundled guidance and
 `.agents/` contributor skills. Provider workspace metadata belongs in its declared
@@ -161,7 +161,8 @@ regression together.
 Release tooling verifies native runtime and linkage across Go CLI archives and
 cargo-dist extension and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
-Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
+The CLI verifies real archive upgrades through its Go release and install adapters.
+Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
 and [records](contracts/release-index-v1.md) bind release bytes to identity.
 Archive, installer, verifier, publication, compiled schema and PR producer/cleanup sources belong to [tmt-release](.agents/skills/tmt-release/SKILL.md).
 `rust/about.toml` owns the Rust extension and driver dependency license policy. Browser-build

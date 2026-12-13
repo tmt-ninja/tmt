@@ -30,6 +30,11 @@ function repository() {
   git('config', 'user.name', 'Release fixture');
   git('config', 'user.email', 'fixture@example.test');
   git('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(root, '.github'));
+  writeFileSync(
+    join(root, '.github/components.json'),
+    readFileSync(new URL('../../../.github/components.json', import.meta.url))
+  );
   mkdirSync(join(root, 'rust'));
   writeFileSync(join(root, 'rust/Cargo.toml'), '[workspace]\n# first cut\n');
   writeFileSync(join(root, 'rust/Cargo.lock'), '# first lock\n');
@@ -96,6 +101,43 @@ it('rejects mutable or option-shaped refs before any command executes', () => {
       'exact commit SHA'
     );
   expect(execute).not.toHaveBeenCalled();
+});
+
+it('reads both CLI commands without Cargo but retains locked acquisition for a historical companion', () => {
+  const f = repository();
+  mkdirSync(join(f.root, 'go'));
+  writeFileSync(join(f.root, 'go/go.sum'), '');
+  const cut = f.commit('Go-only CLI');
+  const calls: string[] = [];
+  const execute = (cmd: string, args: string[], options: { cwd: string }) => {
+    calls.push(cmd);
+    if (cmd === 'cargo') throw new Error('historical Cargo companion');
+    if (cmd === 'go') {
+      if (args[0] === 'mod') return '';
+      return args
+        .filter((arg) => arg.startsWith('./cmd/'))
+        .map((arg) =>
+          JSON.stringify({
+            Dir: join(options.cwd, arg),
+            Module: { Path: 'github.com/tmt-ninja/tmt/go' },
+          })
+        )
+        .join('\n');
+    }
+    return execFileSync(cmd, args, { cwd: options.cwd, encoding: 'utf8' });
+  };
+  const options = { root: f.root, warm: true, product: 'cli', execute };
+  const { workspace } = readReleaseSourceAtRef(cut, options);
+  expect(workspace.goTmt?.packages).toEqual(['go/cmd/tmt', 'go/cmd/tmt-driver-herdr']);
+  expect(calls).not.toContain('cargo');
+  const file = join(f.root, '.github/components.json');
+  const map = JSON.parse(readFileSync(file, 'utf8'));
+  map.components.cli.go.cargoCompanions = ['tmt-driver-herdr'];
+  delete map.components.cli.go.commands;
+  writeFileSync(file, JSON.stringify(map));
+  expect(() => readReleaseSourceAtRef(f.commit('Historical CLI'), options)).toThrow(
+    'historical Cargo companion'
+  );
 });
 
 it('uses only bounded pinned locked acquisition and cleans up when the cache cannot be warmed', () => {

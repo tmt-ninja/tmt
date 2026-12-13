@@ -160,7 +160,7 @@ export function attributeCutCommits(commits, map, product, workspace) {
   const componentName = componentOfProduct(map, product).name;
   return commits.filter((commit) =>
     commit.files.some((path) =>
-      releasedComponentNamesOfPath(path, map, workspace).has(componentName)
+      releasedComponentNamesOfPath(path, map, workspace, componentName).has(componentName)
     )
   );
 }

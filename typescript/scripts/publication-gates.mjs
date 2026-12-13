@@ -454,7 +454,11 @@ function earlyChecks({ product, tag, release, releases, repository }) {
     immutability: () => checkImmutability({ releases }),
     monotonic: () => checkMonotonic({ releases, product, tag }),
     migration: () => {
-      const { map, workspace } = readReleaseSourceAtRef(sha, { root: process.cwd(), warm: true });
+      const { map, workspace } = readReleaseSourceAtRef(sha, {
+        root: process.cwd(),
+        warm: true,
+        product,
+      });
       const component = componentOfProduct(map, product);
       const alpha = isAlphaVersion(versionOfTag(tag, product));
       const previousCut = releaseCutHistory({
