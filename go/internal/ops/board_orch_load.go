@@ -1,5 +1,7 @@
 package ops
 
+import "time"
+
 // Orchestration reads through Core's public API (orchestration/load.rs).
 
 const (
@@ -236,4 +238,30 @@ func (r orchRead) readWith(api orchAPI) orchObservation {
 		return orchObservation{kind: orchFailed, failure: failure}
 	}
 	return orchObservation{kind: orchReady, snapshot: snapshot}
+}
+
+func (r orchRead) equal(o orchRead) bool {
+	return r.query.equal(o.query) && r.followNow == o.followNow && sameCursor(r.cursor, o.cursor)
+}
+
+// orchReadJob is the Activity tab's read on the read lane (app.rs
+// selected_read): asked again when the read changes or a view arrives.
+func (a *boardApp) orchReadJob(now time.Time) (LaneJob, bool) {
+	if a.tab != TabActivity || a.unreadOverlay != nil {
+		return LaneJob{}, false
+	}
+	a.orch.tick(uint64(now.UnixMilli()))
+	read := a.orch.read()
+	if a.orch.requested != nil && a.orch.requested.equal(read) {
+		return LaneJob{}, false
+	}
+	a.orch.requested = &read
+	return LaneJob{work: func(core *Core) func(a *boardApp) {
+		observation := read.complete(core)
+		return func(a *boardApp) {
+			if a.tab == TabActivity && a.orch.read().equal(read) {
+				a.orch.apply(read, observation)
+			}
+		}
+	}}, true
 }

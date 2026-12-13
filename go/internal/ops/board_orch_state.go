@@ -127,6 +127,8 @@ type orchState struct {
 	deck               orchDeckPage
 	onEnded, endedOpen bool
 	ownerCard          int
+	// requested is the read last asked for on the read lane.
+	requested *orchRead
 }
 
 func newOrchState(nowMS uint64) orchState {
