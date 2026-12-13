@@ -143,6 +143,7 @@ type boardApp struct {
 	searchPreviewTab *OpsTab
 	meters           map[string]*boardMeter
 	cron             cronState
+	digest           boardDigest
 	labels           suppliedLabels
 	digestWindow     DigestWindow
 	// limits are the held provider standings; nil until the first read.

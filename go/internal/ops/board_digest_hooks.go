@@ -22,3 +22,9 @@ func (a *boardApp) digestPaste(text string) bool { return false }
 
 // paintDigestOver paints over the finished frame, before the selection.
 func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {}
+
+// boardDigest is the Digest feature's board state.
+type boardDigest struct{}
+
+// paintDigestActivity paints the Activity tab's body.
+func (a *boardApp) paintDigestActivity(buffer *tui.Buffer, area tui.Rect) {}
