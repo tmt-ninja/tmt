@@ -28,3 +28,6 @@ type boardDigest struct{}
 
 // paintDigestActivity paints the Activity tab's body.
 func (a *boardApp) paintDigestActivity(buffer *tui.Buffer, area tui.Rect) {}
+
+// digestHints are the Activity tab's keys for the footer.
+func (a *boardApp) digestHints(width int) []keyHint { return nil }
