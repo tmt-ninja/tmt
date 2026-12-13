@@ -45,7 +45,10 @@ func (a *boardApp) perform(action *Action) {
 	case "menu":
 		a.openRowActions()
 		return
-	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
+	case "digest":
+		a.openDigest(a.workspace.Selected)
+		return
+	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}

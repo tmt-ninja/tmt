@@ -62,12 +62,20 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 			return "Mark read"
 		case "QuotaDetails":
 			return "Quota details"
+		case "Timers":
+			return "Timers"
+		case "AllTimers":
+			return "All timers"
 		case "Agents", "Activity", "Previous", "Next", "First", "Last", "Search", "Expand", "Fold", "Help", "RunCommand", "TerminalNew", "NewMember", "Rename", "SwitchTool", "IdleAlert", "WorkspaceSnapshots", "Unread", "KeepReply", "PaneTalk", "PaneMeasure", "DeleteSquad", "OrderMember":
 			return ui.label
 		}
 		return ""
 	}
 	switch action.Verb {
+	case "digest":
+		if target.Kind == TargetMember && target.HasRoom && a.digestChoice(target.Identity) != nil {
+			return "Digest"
+		}
 	case "jump", "swap", "open", "copy", "back", "refresh", "settings", "theme", "talk", "reply":
 		if a.rowAllows(action) {
 			return action.Text
