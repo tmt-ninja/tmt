@@ -87,7 +87,7 @@ func (a *boardApp) framedChecklistKey() (checklistKey, bool) {
 
 func (a *boardApp) framedChecklistOpen() string {
 	if key, ok := a.framedChecklistKey(); ok {
-		if summary, ok := a.checklists[key]; ok && summary.counts != nil && summary.counts.todo > 0 {
+		if summary, ok := a.notes.summary(key); ok && summary.counts != nil && summary.counts.todo > 0 {
 			return itoa(summary.counts.todo)
 		}
 	}
@@ -311,8 +311,27 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 			choice(resume, when(term.paused, frameHit{kind: hitResume})),
 		}
 	}
-	// The checklist preview joins with the conversation checklist read (S6).
-	return []frameMenuRow{{kind: frameMenuNote, label: "Reading the checklist…"}, {kind: frameMenuDivider}, choice("+ Add item", &frameHit{kind: hitAddItem})}
+	var rows []frameMenuRow
+	var preview *ChecklistPreview
+	if key, ok := a.framedChecklistKey(); ok {
+		preview = a.notes.preview(key)
+	}
+	if preview == nil {
+		rows = append(rows, frameMenuRow{kind: frameMenuNote, label: "Reading the checklist…"})
+	} else {
+		done := 0
+		for _, view := range preview.Current.Items {
+			if openItem(view.Item) {
+				rows = append(rows, frameMenuRow{open: true, label: singleLine(view.Item.Content.Title), hit: &frameHit{kind: hitChecklist}})
+			} else if !view.Item.Archived && view.Item.Complete {
+				done++
+			}
+		}
+		if done > 0 {
+			rows = append(rows, frameMenuRow{kind: frameMenuNote, label: "▸ Done " + itoa(done)})
+		}
+	}
+	return append(rows, frameMenuRow{kind: frameMenuDivider}, choice("+ Add item", &frameHit{kind: hitAddItem}))
 }
 
 // frameAct is a click on the header, a menu row or a dialog choice; the
@@ -334,6 +353,17 @@ func (a *boardApp) frameAct(hit frameHit) {
 				break
 			}
 		}
+	case hitAddItem:
+		key, ok := a.framedChecklistKey()
+		a.closeMemberFrame()
+		if ok {
+			a.openNotesAdding(key)
+		} else {
+			a.say("This member's checklist is unavailable; refresh the board.")
+		}
+	case hitChecklist:
+		a.closeMemberFrame()
+		a.workspaceAction("MemberNotes")
 	case hitDismiss:
 		a.terminal.dismiss(hit.dialog)
 	}

@@ -117,6 +117,7 @@ type renderedTranscript struct {
 	keepable        []keepableReply
 	copy            copyMap
 	authors         []string
+	sources         []noteSource
 }
 
 // exchangesState is what the transcript may say about exchanges it lacks.
@@ -141,12 +142,15 @@ type transcriptContext struct {
 	viewer            *string
 	member            string
 	droppedAge        *string
+	// activity is the selected conversation's checklist events.
+	activity *notesPresentation
 }
 
 func (c transcriptContext) equal(other transcriptContext) bool {
 	return c.enabled == other.enabled && c.readOnly == other.readOnly && c.name == other.name && c.exchanges == other.exchanges &&
 		slices.Equal(c.outputAges, other.outputAges) && slices.Equal(c.finalAges, other.finalAges) && slices.Equal(c.sentAges, other.sentAges) &&
-		c.reader == other.reader && sameOptional(c.viewer, other.viewer) && c.member == other.member && sameOptional(c.droppedAge, other.droppedAge)
+		c.reader == other.reader && sameOptional(c.viewer, other.viewer) && c.member == other.member && sameOptional(c.droppedAge, other.droppedAge) &&
+		c.activity.equal(other.activity)
 }
 
 // convSession is one viewer's conversation with one agent.

@@ -53,6 +53,9 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if event.Kind == tui.MouseMoved {
+		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
+			c.movePointer(event.Column, event.Row)
+		}
 		a.keptRepliesMouse(event)
 		a.keepHover(event)
 		return
@@ -71,7 +74,19 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.overlayMouse(event) {
 		return
 	}
+	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist {
+		if outer := c.modalOuter(); outer != nil && outer.Contains(tui.Position{X: event.Column, Y: event.Row}) && a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event}) {
+			a.focus = 1
+			return
+		}
+	}
 	if a.providerAnswerMouse(event) {
+		return
+	}
+	if a.roomChecklistMouse(event) || a.rightTabMouse(event) {
+		return
+	}
+	if a.cronMouse(event) || a.digestMouse(event) {
 		return
 	}
 	if a.panelMouse(event) {
@@ -224,6 +239,26 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			a.standaloneEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 			return true
 		}
+	}
+	if a.roomChecklistShown() {
+		// An outside press closes the sheet and is taken.
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if outer := a.roomChecklist.modalOuter(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(at)) {
+			a.roomChecklistClose()
+		} else {
+			a.roomChecklistEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
+	}
+	if a.notesModal() {
+		// An outside press closes the sheet and is taken.
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if outer := a.notesOverlay.modalOuter(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(at)) {
+			a.closeNotesPage()
+		} else {
+			a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
 	}
 	if s := &a.providerAnswer; s.shown() {
 		// An outside press closes the dialog and lands beneath it.

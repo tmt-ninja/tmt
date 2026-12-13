@@ -127,7 +127,7 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
-	a.tabHits, a.hits, a.terminals.surface = nil, nil, nil
+	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits, a.rightTabHits = nil, nil, nil, nil, nil
 	a.counters.begin()
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
@@ -174,7 +174,13 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderOfflineResume(buffer, body)
+	if a.notesModal() {
+		a.notesOverlay.render(a, buffer, a.look, body)
+	}
 	a.renderRecovery(buffer, body)
+	if a.roomChecklistShown() {
+		a.roomChecklist.render(buffer, a.look, body)
+	}
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
 	if a.unreadOverlay != nil {
@@ -203,6 +209,8 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
+	a.paintCronOver(buffer)
+	a.paintDigestOver(buffer)
 	a.paintSelection(buffer)
 	a.paintJumpOver(buffer)
 	a.paintUnreadHover(buffer)

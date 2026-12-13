@@ -16,6 +16,15 @@ func (a *boardApp) paste(text string) {
 	switch {
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+	case a.confirm == nil && (a.cronPaste(text) || a.digestPaste(text)):
+	case a.confirm == nil && a.roomChecklistShown():
+		a.roomChecklistEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+	case a.confirm == nil && a.notesOverlay != nil:
+		// The checklist sheet owns a paste as it owns keys (#7444); the
+		// Checklist page takes none.
+		if a.notesModal() {
+			a.notesEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+		}
 	case a.confirm == nil && a.providerAnswer.shown():
 		a.providerAnswerEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.newMember != nil && a.newMember.shown:

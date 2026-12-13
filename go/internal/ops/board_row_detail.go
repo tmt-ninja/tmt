@@ -512,6 +512,9 @@ func (a *boardApp) exchangesRead(agent *finalsKey) exchangesRead {
 }
 
 func (a *boardApp) applyFinals(key finalsKey, replies []*Object, err *SquadError) {
+	if err == nil {
+		a.notes.observeAskFinals(key.sender, key.agent, replies)
+	}
 	if owner := a.conversationFinals(); owner == nil || *owner != key {
 		return
 	}
@@ -595,4 +598,38 @@ func (a *boardApp) applyMessage(key messageKey, body string, err *SquadError) {
 		held = heldBody{key: key, text: "(" + what + " unavailable: " + sanitize(err.Error()) + ")", failed: true}
 	}
 	a.rowDetails.bodies = append(a.rowDetails.bodies, held)
+}
+
+// observeCursor is a view read at Core's change cursor (nil: unreadable,
+// so it moved). When it moved, the requests behind the shown conversation
+// are read again, and the finals of an agent a checklist ask waits on are
+// dropped so its answer is read anew. A batched send's countdown is read
+// on every refresh.
+func (a *boardApp) observeCursor(cursor *uint64) {
+	unchanged := cursor != nil && a.rowDetails.sourceCursor != nil && *cursor == *a.rowDetails.sourceCursor
+	a.rowDetails.sourceCursor = cursor
+	if !unchanged {
+		a.rowDetails.agentFinals = slices.DeleteFunc(a.rowDetails.agentFinals, func(held heldFinals) bool {
+			return a.notes.awaitingAsk(held.key.sender, held.key.agent)
+		})
+	}
+	if !unchanged || a.shownSendBatched() {
+		a.rowDetails.sentStale = true
+	}
+}
+
+func (a *boardApp) shownSendBatched() bool {
+	owner := a.conversationFinals()
+	if owner == nil {
+		return false
+	}
+	for _, held := range a.rowDetails.agentSent {
+		if held.key == sentKey(*owner) && slices.ContainsFunc(held.sends, func(send *Object) bool {
+			state, _ := Str(Path(send, "messageState", "state"))
+			return state == "batched"
+		}) {
+			return true
+		}
+	}
+	return false
 }

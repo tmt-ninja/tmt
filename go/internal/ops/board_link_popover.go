@@ -114,24 +114,22 @@ func (a *boardApp) openURLLink(hit linkHit) {
 		return
 	}
 	a.links.linkNote = nil
-	if a.noteSourceAt(hit.area) {
+	if source, ok := a.noteSourceAt(tui.Position{X: hit.area.X, Y: hit.area.Y}); ok {
 		url := hit.target.value
-		a.links.linkNote = &url
+		note := &linkNote{url: url}
+		if key := a.conversationChecklistKey(); key != nil {
+			note.seed = &notesSeed{key: *key, actor: a.view.meID, kind: noteLink, title: notesLinkTitle(url), reference: url, source: source}
+		}
+		a.links.linkNote = note
 	}
 	a.linkPopover(hit.target.value, hit.area)
 }
 
-// noteSourceAt: the cell is in the conversation's painted responses.
-func (a *boardApp) noteSourceAt(area tui.Rect) bool {
-	body := a.conversation.responseArea
-	return body != nil && body.Contains(tui.Position{X: area.X, Y: area.Y})
-}
-
 func (a *boardApp) linkEntries(url string, canOpen bool) []boardMenuEntry {
 	entries := linkActions(url, canOpen)
-	if note := a.links.linkNote; note != nil && *note == url {
+	if note := a.links.linkNote; note != nil && note.url == url {
 		entry := boardMenuEntry{key: "n", label: "Add to checklist", kind: choiceLinkNote, id: "link-note:" + url}
-		if a.conversationChecklistKey() == nil {
+		if note.seed == nil {
 			entry.kind, entry.id = choiceUnavailable, "unavailable:Select a squad member to add to checklist."
 		}
 		entries = append(entries, entry)
@@ -249,18 +247,17 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
 	case strings.HasPrefix(id, "unavailable:"):
 		a.say(strings.TrimPrefix(id, "unavailable:"))
-	case strings.HasPrefix(id, "link-open:"):
-		url, opener := strings.TrimPrefix(id, "link-open:"), a.linkOpener()
-		if opener == nil {
-			a.say("No browser here: copy the link")
-			return true
+	case strings.HasPrefix(id, "checklist-item:"):
+		parts := strings.Split(strings.TrimPrefix(id, "checklist-item:"), "\n")
+		if len(parts) == 3 {
+			a.openChecklistItem(checklistKey{parts[0], parts[1]}, ChecklistID(parts[2]))
 		}
-		a.submitAct("Opening…", func(*Core) (string, *SquadError) {
-			if err := openLink(url, opener); err != nil {
-				return "", newError("SQUAD_ACTION_FAILED", err.Error())
-			}
-			return "Opened " + url, nil
-		})
+	case strings.HasPrefix(id, "link-note:"):
+		if note := a.links.linkNote; note != nil && note.seed != nil && note.url == strings.TrimPrefix(id, "link-note:") {
+			a.addToNotes(*note.seed)
+		}
+	case strings.HasPrefix(id, "link-open:"):
+		a.openWebLink(strings.TrimPrefix(id, "link-open:"))
 	case strings.HasPrefix(id, "link-copy:"):
 		a.copyJob(strings.TrimPrefix(id, "link-copy:"), copyDestination)
 	case strings.HasPrefix(id, "file-copy:"):
@@ -373,4 +370,19 @@ func (a *boardApp) commandForm(identity, command string) {
 		room = &held
 	}
 	a.openPrefilledRun(runMember{identity: identity, room: room, label: label}, command, nil)
+}
+
+// openWebLink opens url with the board's opener on the action lane.
+func (a *boardApp) openWebLink(url string) {
+	opener := a.linkOpener()
+	if opener == nil {
+		a.say("No browser here: copy the link")
+		return
+	}
+	a.submitAct("Opening…", func(*Core) (string, *SquadError) {
+		if err := openLink(url, opener); err != nil {
+			return "", newError("SQUAD_ACTION_FAILED", err.Error())
+		}
+		return "Opened " + url, nil
+	})
 }

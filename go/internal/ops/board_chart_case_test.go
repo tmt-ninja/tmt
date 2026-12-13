@@ -1275,6 +1275,25 @@ func frameCase(t *testing.T, scene string, look Look) *boardApp {
 		app.terminal.setMenu(&menu)
 	case "frame-members-menu":
 		app.frameAct(frameHit{kind: hitMenu, menu: menuMembers})
+	case "frame-checklist-menu":
+		admitEmptyNotes(app)
+		key, ok := app.framedChecklistKey()
+		if !ok {
+			t.Fatal("the framed member's list")
+		}
+		now := time.Now()
+		task, _ := app.notes.offer(&key, now)
+		var items []ChecklistItemView
+		for index, item := range []struct {
+			title string
+			done  bool
+		}{{"Fix the startup test", false}, {"Review the lifecycle cleanup", false}, {"Answer the Digest question", false}, {"Rebase on main", true}, {"Record the oracle", true}} {
+			view := notesView(index+1, nil, item.done, false)
+			view.Item.Content.Title = item.title
+			items = append(items, view)
+		}
+		app.notes.finished(notesCompleted{key: task.key, epoch: task.epoch, kind: notesRead, preview: notesPreviewOf(items)}, now)
+		app.frameAct(frameHit{kind: hitMenu, menu: menuChecklist})
 	}
 	return app
 }

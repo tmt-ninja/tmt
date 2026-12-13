@@ -18,7 +18,7 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	checklist := target.Kind == TargetMember && target.HasRoom
 	label := "Checklist"
 	if checklist {
-		if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+		if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 			label = checklistChip(&summary)
 		}
 	}
@@ -54,10 +54,13 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	if len(hits) != len(entries) {
 		text, hits = tabStripLine([]string{"Talk", "Measure", "Checklist"}[:len(entries)], keys, selected, area, a.look, true)
 		if len(hits) != len(entries) {
-			text, _ = tabStripLine([]string{"Talk", "Meas", "List"}[:len(entries)], keys, selected, area, a.look, true)
+			text, hits = tabStripLine([]string{"Talk", "Meas", "List"}[:len(entries)], keys, selected, area, a.look, true)
 		}
 	}
 	tui.PaintLeft(buffer, area, text)
+	for _, hit := range hits {
+		a.addRightTabHit(hit[1].(tui.Rect), entries[hit[0].(int)].tab)
+	}
 	return uint16(min(text.Width(), int(area.Width)))
 }
 

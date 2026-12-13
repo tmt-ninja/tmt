@@ -71,6 +71,8 @@ type convPaint struct {
 	// authors who wrote each message row, where the transcript knows.
 	copy    copyMap
 	authors []string
+	// sources are each row's message provenance, for Add to checklist.
+	sources []noteSource
 }
 
 func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
@@ -82,6 +84,7 @@ func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
 	p.mentions = append(p.mentions, links)
 	p.copy.rows = append(p.copy.rows, newCopyRow(nil, lineText(line), links))
 	p.authors = append(p.authors, "")
+	p.sources = append(p.sources, noteSource{})
 }
 
 // chrome marks the last row as a control row a copy skips.
@@ -152,10 +155,9 @@ func (p *convPaint) fenceStrip(fence mdFence) {
 }
 
 // body paints a message with the shared gutter; it returns its rows.
-func (p *convPaint) body(text string, muted bool) (int, int) { return p.bodyBy(text, muted, "") }
-
-// bodyBy is body written by author, whom a quote of its rows credits.
-func (p *convPaint) bodyBy(text string, muted bool, author string) (int, int) {
+// body is a message body from source; author, when known, is whom a quote
+// of its rows credits.
+func (p *convPaint) body(text string, muted bool, author string, source noteSource) (int, int) {
 	mapped := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
 	message := len(p.copy.messages)
 	p.copy.messages = append(p.copy.messages, sanitize(text))
@@ -193,7 +195,7 @@ func (p *convPaint) bodyBy(text string, muted bool, author string) (int, int) {
 		}
 	}
 	for row := start; row < len(p.lines); row++ {
-		p.authors[row] = author
+		p.authors[row], p.sources[row] = author, source
 	}
 	return start, len(p.lines)
 }
@@ -217,7 +219,7 @@ func (p *convPaint) finish() *renderedTranscript {
 	}
 	return &renderedTranscript{paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
-		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors}
+		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
 
 // nextKnown is, at each position, the first known clock at or after it.
@@ -395,7 +397,12 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 		mark = keepPending
 	}
 	paint.header(exchangeSender{name: context.reader, you: true}, context.name, entryStamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
-	paint.bodyBy(entry.ticket.text, false, context.reader)
+	reference := "local send"
+	if request := entry.request(); request != nil {
+		reference = "request " + *request
+	}
+	started := entry.startedMS
+	paint.body(entry.ticket.text, false, context.reader, noteSource{kind: "message", author: context.reader, atMS: &started, reference: reference})
 	s.timelineStatus(paint, entry)
 	if slices.ContainsFunc(s.sent, func(send restoredSend) bool {
 		return entry.requestIs(send.request) && send.capture != nil && send.capture.state == captureNoAnswer
@@ -463,6 +470,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
 	localPendingPainted := false
 	history := newLegacyHistory(s, page)
+	if activity := context.activity; activity != nil {
+		for _, caption := range activity.captions {
+			paint.notice(caption)
+		}
+	}
 	// Only an own input after everything already painted can be the
 	// optimistic body's twin.
 	lastPainted := -1
@@ -564,7 +576,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					}
 					text := input.body.text
 					previousBody = &text
-					paint.bodyBy(text, !own, senderName(input.sender))
+					paint.body(text, !own, senderName(input.sender), noteSource{kind: "message", author: senderName(input.sender), reference: "request " + input.request})
 					if input.body.truncated {
 						paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 					}
@@ -706,8 +718,11 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 			}
 		}
 	}
-	bodyStart, bodyEnd := paint.body(*text, muted)
-	_ = bodyStart
+	reference := "response " + entry.responseID
+	if entry.kind != timelineFinal {
+		reference = "request " + *request
+	}
+	bodyStart, bodyEnd := paint.body(*text, muted, "", noteSource{kind: "reply", author: context.name, atMS: at, reference: reference})
 	paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, acknowledgements: slices.Clone(entry.acknowledgements), kind: kind, source: source})
 	paint.truncated(truncated)
 	if entry.kind == timelineFinal {
@@ -788,6 +803,7 @@ const (
 	legacyReply
 	legacyRecent
 	legacyTerminalSend
+	legacyChecklist
 )
 
 type legacyEntry struct {
@@ -802,6 +818,7 @@ type legacyEntry struct {
 	anchor    string
 	index     int
 	terminal  terminalSend
+	checklist *notesPresentation
 }
 
 func (e legacyEntry) time() uint64 {
@@ -817,6 +834,8 @@ func (e legacyEntry) time() uint64 {
 		return 0
 	case legacyTerminalSend:
 		return e.terminal.atMS
+	case legacyChecklist:
+		return e.checklist.rows[e.index].atMS
 	case legacyReply:
 		if e.placement != nil {
 			return e.placement[0]
@@ -841,8 +860,9 @@ func (e legacyEntry) follows() *string {
 
 // legacyHistory paints observations the committed stream does not link.
 type legacyHistory struct {
-	events          []legacyEntry
-	committedInputs map[string]bool
+	events            []legacyEntry
+	committedInputs   map[string]bool
+	previousChecklist bool
 }
 
 func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
@@ -974,7 +994,11 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 		times[index] = event.time()
 	}
 	var ordered []legacyEntry
-	for _, source := range mergeSources(times, items) {
+	for _, source := range s.mergeActivity(times, items) {
+		if source.checklist {
+			ordered = append(ordered, legacyEntry{kind: legacyChecklist, checklist: s.context.activity, index: source.index})
+			continue
+		}
 		if !source.pane {
 			ordered = append(ordered, events[source.index])
 			continue
@@ -990,7 +1014,7 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	return &legacyHistory{events: ordered, committedInputs: inputs}
 }
 
-func (h *legacyHistory) boundary() {}
+func (h *legacyHistory) boundary() { h.previousChecklist = false }
 
 func (h *legacyHistory) through(s *convSession, paint *convPaint, through uint64, painted map[string]bool) {
 	for len(h.events) > 0 {
@@ -1013,14 +1037,23 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 	context := s.context
 	event := h.events[0]
 	h.events = h.events[1:]
-	paint.separate()
+	checklist := event.kind == legacyChecklist
+	if !checklist || !h.previousChecklist {
+		paint.separate()
+	}
+	h.previousChecklist = checklist
 	switch event.kind {
+	case legacyChecklist:
+		for _, line := range wrapStyled(tui.StyledLine(event.checklist.rows[event.index].text, paint.look.role(clistyle.RoleMuted)), max(paint.width-1, 1)) {
+			paint.line(line, nil, event.checklist.anchor(event.index))
+		}
 	case legacyInput:
 		send := event.send
 		start := len(paint.lines)
 		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, 0, "request "+send.request)
 		paint.inputs = append(paint.inputs, send.request)
-		paint.bodyBy(send.text, false, context.reader)
+		at := send.atMS
+		paint.body(send.text, false, context.reader, noteSource{kind: "message", author: context.reader, atMS: &at, reference: "request " + send.request})
 		paint.original(send.request, start)
 		if send.truncated {
 			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
@@ -1040,7 +1073,8 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 	case legacyCapture:
 		capture := event.capture
 		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
-		start, end := paint.body(capture.text, false)
+		ended := capture.endedMS
+		start, end := paint.body(capture.text, false, "", noteSource{kind: "turn output", author: context.name, atMS: &ended, reference: "request " + event.request})
 		span := bodySpan{start: start, end: end, legacySource: true, kind: bodyTurn}
 		if capture.settledMS != nil {
 			span.legacy = &struct {
@@ -1068,7 +1102,14 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		}
 		paint.header(sender, recipient, stamp, false, 0, anchor)
 		acquired := reply.acquired && reply.source
-		start, end := paint.body(reply.body, false)
+		var source noteSource
+		if acquired && reply.key != nil {
+			source = noteSource{kind: "message", author: reply.from, atMS: reply.atMS, reference: "request " + reply.key.request}
+			if reply.key.kind == exchangeReply {
+				source.kind = "final"
+			}
+		}
+		start, end := paint.body(reply.body, false, "", source)
 		span := bodySpan{start: start, end: end, legacySource: acquired, kind: bodyFinal}
 		if acquired && reply.key != nil {
 			key := *reply.key
@@ -1092,7 +1133,13 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 			ended = &item.endedMS
 		}
 		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", ended), false, 0, event.anchor)
-		bodyStart, bodyEnd := paint.body(item.text, false)
+		observation := "observation " + itoa(event.index+1)
+		if item.responseID != nil {
+			observation = "response " + *item.responseID
+		}
+		endedAt := item.endedMS
+		bodyStart, bodyEnd := paint.body(item.text, false, "", noteSource{kind: "reply", author: context.name, atMS: &endedAt,
+			reference: "member " + context.member + " · provider " + item.provider + " · " + observation})
 		paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, kind: bodyTurn})
 		paint.truncated(item.truncated)
 		if item.responseID != nil {

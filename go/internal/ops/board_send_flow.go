@@ -310,6 +310,17 @@ func (a *boardApp) finishDraft(sequence uint64, success bool) {
 
 // finishedSend settles the send Core answered.
 func (a *boardApp) finishedSend(completed sendCompleted) {
+	if recipient, ok := strings.CutPrefix(completed.what, "Checklist update/"); ok {
+		a.notes.askFinished(recipient, completed.outcome.accepted, completed.outcome.err)
+		text := ""
+		if completed.outcome.err != nil {
+			text = completed.outcome.err.Message
+		} else {
+			text = completed.outcome.accepted.describe("Checklist update", completed.to)
+		}
+		a.notice = &boardNotice{text: text}
+		return
+	}
 	if completed.ticket == nil {
 		a.notice = &boardNotice{text: completed.notice(a.glyphs()), failed: completed.outcome.err != nil}
 		return

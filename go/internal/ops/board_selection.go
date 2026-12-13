@@ -438,11 +438,20 @@ func (a *boardApp) runSelectionEntry(entry selectionEntry, passage string) {
 			a.say("The conversation changed; select the text again.")
 			return
 		}
-		if a.conversationChecklistKey() == nil {
+		key := a.conversationChecklistKey()
+		if key == nil {
 			a.say("Select a squad member to add to checklist.")
 			return
 		}
-		a.say("Adding a selection to the checklist joins with the checklist; copy it instead.")
+		var source noteSource
+		if session := a.conversation.sessions[selection.key]; session != nil && session.rendered != nil && selection.attachedTo(session.rendered) {
+			first, last := selection.lines()
+			source = session.rendered.selectedSource(first, last)
+		}
+		a.addToNotes(notesSeed{key: *key, actor: a.view.meID, kind: noteTodo, title: singleLine(passage), source: source})
+		if a.notesOverlay != nil {
+			a.conversation.selection = nil
+		}
 	case entryQuote:
 		author := a.selectionAuthor(selection)
 		target := selection.target

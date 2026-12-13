@@ -202,6 +202,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 		board.layer = "default"
 	}
 	app.reload = startReloadWatch(options.Launcher, now)
+	app.notes.enable()
 	if resume != nil {
 		app.workspace.Visibility = resume.visibility
 		app.pendingResume = resume
@@ -296,7 +297,11 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
-	return jobs
+	if job, ok := b.app.notesReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
+	jobs = append(jobs, b.app.cronReadJobs()...)
+	return append(jobs, b.app.digestReadJobs()...)
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
@@ -317,7 +322,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				return
 			}
 			a.applyProviderForms(view)
+			a.cronViewed(view)
+			a.digestViewed(view)
 			a.err, a.view = nil, view
+			a.observeCursor(view.cursor)
+			a.reconcileNotesScope()
 			a.snapshotApplied()
 			// Each view brings the saved terminal list read again.
 			a.saved.refreshDue = true
@@ -343,6 +352,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 
 // loadBoardView is refresh.rs load for the home view.
 func loadBoardView(core *Core) (*boardView, *SquadError) {
+	cursor := changeCursor(core)
 	squads, err := ListSquads(core)
 	if err != nil {
 		return nil, err
@@ -360,7 +370,7 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	view := &boardView{home: home, homeRate: rates}
+	view := &boardView{cursor: cursor, home: home, homeRate: rates}
 	if home != nil {
 		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
 	}
@@ -434,4 +444,17 @@ func (b *BoardSession) Close() {
 // retry. A walk continuation is a new read and waits for the next start.
 func (b *BoardSession) FinishUnread(core *Core) *SquadError {
 	return b.app.finishUnread(core)
+}
+
+// changeCursor is Core's change cursor (changes.rs cursors); nil when
+// Core cannot say.
+func changeCursor(core *Core) *uint64 {
+	document, err := core.API("changes.cursor", Obj())
+	if err != nil {
+		return nil
+	}
+	if cursor, ok := U64(Path(document, "cursor")); ok {
+		return &cursor
+	}
+	return nil
 }

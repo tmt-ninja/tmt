@@ -221,6 +221,12 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.roomChecklistShown():
+		a.roomChecklistEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.notesModal() && a.help == nil:
+		a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.offline.dialog != nil && a.offline.dialog.shown:
 		switch {
 		case esc:
@@ -319,6 +325,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 			}
 		}
 	}
+	if a.notesKey(key) {
+		return
+	}
 	if a.input != nil && a.input.compose == composeTalk {
 		a.talkKey(key)
 		return
@@ -330,6 +339,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if !a.modalOpen() && a.input == nil && !a.searching && a.savedRowKey(key) {
+		return
+	}
+	if a.cronKey(key) || a.digestKey(key) {
 		return
 	}
 	a.workspaceKey(key)
@@ -349,6 +361,11 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	}
 	if action := a.bindings()[name]; action != nil && !action.Retired {
 		a.perform(action)
+		return
+	}
+	// ^L opens the checklist everywhere (#7256): on a squad, its room's.
+	if selected := a.workspace.Selected; name == "ctrl-l" && selected != nil && selected.Kind == TargetSquad {
+		a.openRoomChecklist(selected.Room)
 	}
 }
 
@@ -360,6 +377,7 @@ func (a *boardApp) workspaceSelect(index int) {
 	}
 	target := rows[min(max(index, 0), len(rows)-1)].Target
 	a.workspace.Selected = &target
+	a.syncNotesPage()
 	a.follow = true
 }
 
@@ -448,6 +466,12 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openKeepPicker()
 	case "MarkRead":
 		a.markReadSelected()
+	case "MemberNotes":
+		a.openNotes()
+	case "PaneTalk":
+		a.selectRightTab(RightTalk)
+	case "PaneMeasure":
+		a.selectRightTab(RightMeasure)
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":
