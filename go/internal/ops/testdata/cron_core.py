@@ -142,6 +142,9 @@ if a[0]=='api':
    if room is None: save(m); fail('ROOM_NOT_FOUND')
    ids=room['memberIds']
   out={'room':room,'members':[x for x in m['members'] if x['id'] not in m['retired'] and x['id'] in ids]}
+ elif op=='digest.checklist.read': out=m['heldPages'][str(i['after'])]
+ elif op=='digest.checklist.dueNow': out=m['due']
+ elif op=='digest.checklist.flush': out=m['flush']
  elif op=='user.person':
   user=next((x for x in m['members'] if x['id']==m.get('user') and x['id'] not in m['retired']),None)
   out={'person':{'identityId':user['id'],'name':user['name']} if user else None}
@@ -321,6 +324,10 @@ elif a[0]=='tick':
    print(json.dumps({'schemaVersion':1,'complete':True,'jobs':{'accepted':0,'failures':[]},'stopped':False}),flush=True)
    while True:signal.pause()
  print(json.dumps({'error':{'code':'TICK_CLOCK_RUNNING','message':'Another clock owns scheduling.'}}));sys.exit(5)
+elif a[0]=='digest':
+ m['calls'].append({'command':a}); save(m)
+ if a[1]=='status': print(json.dumps(m['digestStatus']))
+ elif a[1]!='global' and not any(x['id']==a[1] for x in m['members']): fail('UNKNOWN_COMMAND')
 elif a[0]=='whoami':
  if m['caller']=='ambiguous': fail('CALLER_IDENTITY_AMBIGUOUS')
  doc={'bound':False} if m['caller'] is None else dict(next(x for x in m['members'] if x['id']==m['caller']),bound=True)
