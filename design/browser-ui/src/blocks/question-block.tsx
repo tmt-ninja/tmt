@@ -62,7 +62,7 @@ export function QuestionBlock({
   kind = 'single',
   choices = [],
   other: otherAllowed = true,
-  otherMax = 200,
+  otherMax = kind === 'short' ? 200 : 2000,
   state = 'waiting',
   answer,
   saved,
