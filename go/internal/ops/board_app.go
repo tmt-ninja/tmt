@@ -146,6 +146,11 @@ type boardApp struct {
 	// roomChecklist is the room Checklist modal; a retained draft outlives
 	// it closing.
 	roomChecklist *roomChecklist
+	// tabAnchors keep each tab's selection while the other is shown
+	// (shell/mod.rs anchors).
+	tabAnchors [2]*OpsTarget
+	// orch is the Activity tab's orchestration view state.
+	orch orchState
 	// roomCountHits are the squad rows' todo counts the last paint drew.
 	roomCountHits           []roomCountHit
 	workspaceActions        []workspaceActionHit

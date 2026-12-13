@@ -203,6 +203,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	}
 	app.reload = startReloadWatch(options.Launcher, now)
 	app.notes.enable()
+	app.orch = newOrchState(uint64(time.Now().UnixMilli()))
 	if resume != nil {
 		app.workspace.Visibility = resume.visibility
 		app.pendingResume = resume

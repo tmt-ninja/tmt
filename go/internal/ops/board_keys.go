@@ -398,9 +398,9 @@ func (a *boardApp) workspaceAction(name string) {
 	case "Help":
 		a.openHelp(false)
 	case "Agents":
-		a.tab = TabAgents
+		a.selectTab(TabAgents)
 	case "Activity":
-		a.tab = TabActivity
+		a.selectTab(TabActivity)
 	case "Previous":
 		a.workspaceSelect(a.selectedIndex() - 1)
 	case "Next":
