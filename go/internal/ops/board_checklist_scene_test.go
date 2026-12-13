@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -440,5 +441,70 @@ func notesRoomCase(t *testing.T, scene string, look Look) *boardApp {
 			"recipientAcknowledged", true)}, "nextBefore", nil))
 	}
 	app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+	return app
+}
+
+// notesActivityCase is activity_scenes.rs capture_case: acquired events
+// through the conversation painter.
+func notesActivityCase(t *testing.T, scene string, look Look) *boardApp {
+	app := notesChipCase(t, "notes-counts", look)
+	app.focus = 1
+	key := *app.conversationChecklistKey()
+	now := time.Now().Add(notesFresh)
+	task, ok := app.notes.offer(&key, now)
+	if !ok {
+		t.Fatal("a fresh read is due")
+	}
+	preview := *app.notes.preview(key)
+	preview.Current.Items = slices.Clone(preview.Current.Items)
+	preview.Current.Items[0].Item.Content.Title = "Fix the startup test"
+	preview.Current.Items[1].Item.Content.Title = "Review the lifecycle cleanup"
+	actions := []string{"add", "complete", "edit", "reorder"}
+	if scene == "checklist-activity-lifecycle" {
+		actions = []string{"reopen", "assign", "unassign", "archive", "restore", "delete"}
+	}
+	var events []ChecklistEvent
+	for index, action := range actions {
+		var item *string
+		switch action {
+		case "reorder":
+		case "delete":
+			item = ptr("88888888-8888-4888-8888-888888888888")
+		default:
+			item = ptr(string(preview.Current.Items[index%2].Item.ID))
+		}
+		actor := notesAlice
+		if action == "delete" {
+			actor = notesStranger
+		}
+		member := key.member
+		events = append(events, ChecklistEvent{ID: uint64(index + 1), RoomID: key.room, MemberID: &member, ChecklistID: string(*preview.Current.ChecklistID),
+			ItemID: item, ActorID: actor, AtMS: nowMS() - 180_000 + uint64(index)*30_000, Action: action, Revision: 2})
+	}
+	page := ChecklistPage{Events: events, NextCursor: uint64(len(actions)), More: scene == "checklist-activity-pruned"}
+	switch scene {
+	case "checklist-activity-legacy":
+		page.Gap = "legacy"
+	case "checklist-activity-pruned":
+		page.Gap = "pruned"
+	}
+	read := notesActivityRead{observed: true, pages: []ChecklistPage{page}}
+	if scene != "checklist-activity-unresolved" {
+		read.user = ptr(notesActor)
+	}
+	held := preview
+	app.notes.finished(notesCompleted{key: key, epoch: task.epoch, kind: notesRead, preview: &held, activity: read}, now)
+	if scene == "checklist-activity-failed" {
+		later := now.Add(notesFresh)
+		task, _ := app.notes.offer(&key, later)
+		again := preview
+		failure := "read failed"
+		app.notes.finished(notesCompleted{key: key, epoch: task.epoch, kind: notesRead, preview: &again,
+			activity: notesActivityRead{observed: true, user: ptr(notesActor), failure: &failure}}, later)
+	}
+	if scene == "checklist-activity-legacy" || scene == "checklist-activity-pruned" {
+		drawSized(app, 100, 36)
+		app.scrollPane(PaneReplies, scrollStep{top: true})
+	}
 	return app
 }

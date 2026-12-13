@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -210,4 +211,138 @@ func (s noteSource) body() string {
 		}
 	}
 	return "Source: " + singleLine(s.author) + " · " + s.kind + " · " + singleLine(s.reference) + " · " + at
+}
+
+// notesActivityRow is one inert event caption in the conversation
+// (board/conversation/activity.rs); identity, source and read receipts stay
+// with the exchange owner.
+type notesActivityRow struct {
+	id   uint64
+	atMS uint64
+	text string
+}
+
+// notesPresentation is the selected conversation's checklist events as the
+// transcript shows them.
+type notesPresentation struct {
+	key      checklistKey
+	rows     []notesActivityRow
+	captions []string
+}
+
+func (p *notesPresentation) equal(o *notesPresentation) bool {
+	if p == nil || o == nil {
+		return p == o
+	}
+	return p.key == o.key && slices.Equal(p.rows, o.rows) && slices.Equal(p.captions, o.captions)
+}
+
+func (p *notesPresentation) anchor(index int) string {
+	return "checklist:" + p.key.room + ":" + p.key.member + ":" + strconv.FormatUint(p.rows[index].id, 10)
+}
+
+var notesVerbs = map[string]string{"add": "added", "edit": "edited", "assign": "assigned", "unassign": "unassigned", "complete": "marked done",
+	"reopen": "reopened", "archive": "archived", "restore": "restored", "delete": "removed", "reorder": "reordered the checklist"}
+
+// notesPresentationOf is member's checklist events, when it is the
+// selected conversation and its list holds observed activity.
+func (a *boardApp) notesPresentationOf(member string) *notesPresentation {
+	key := a.conversationChecklistKey()
+	if key == nil || key.member != member {
+		return nil
+	}
+	facts := a.notes.activitySnapshot(*key)
+	if facts == nil {
+		return nil
+	}
+	now := nowMS()
+	presentation := &notesPresentation{key: *key}
+	label := func(text *string, fallback string) string {
+		if text != nil {
+			if line := singleLine(*text); strings.TrimSpace(line) != "" {
+				return line
+			}
+		}
+		return fallback
+	}
+	if facts.user != nil {
+		for _, event := range facts.events {
+			verb, ok := notesVerbs[event.Action]
+			if event.ActorID == *facts.user || !ok {
+				continue
+			}
+			var actor *string
+			if agent, ok := a.references.agents[event.ActorID]; ok {
+				actor = &agent.name
+			} else if name, ok := facts.names[event.ActorID]; ok {
+				actor = &name
+			}
+			var title *string
+			if event.Action != "delete" && event.ItemID != nil {
+				if held, ok := facts.titles[*event.ItemID]; ok {
+					title = &held
+				}
+			}
+			action := verb + " " + label(title, "an item")
+			if event.Action == "reorder" {
+				action = verb
+			}
+			presentation.rows = append(presentation.rows, notesActivityRow{event.ID, event.AtMS,
+				"≡ " + label(actor, "an agent") + " · checklist · " + action + " · " + ageStamp(requestAge(now, event.AtMS))})
+		}
+	}
+	switch facts.gap {
+	case "legacy":
+		presentation.captions = append(presentation.captions, "○ earlier checklist activity unknown")
+	case "pruned":
+		presentation.captions = append(presentation.captions, "○ older checklist activity not kept")
+	}
+	if facts.failed {
+		presentation.captions = append(presentation.captions, "✕ checklist activity unavailable")
+	}
+	if facts.user == nil {
+		presentation.captions = append(presentation.captions, "○ checklist activity unavailable · user identity unresolved")
+	}
+	if facts.more {
+		presentation.captions = append(presentation.captions, "◌ more checklist activity pending")
+	}
+	return presentation
+}
+
+// activitySource is one place in the merged order: an exchange, a pane
+// answer or a checklist event.
+type activitySource struct {
+	pane, checklist bool
+	index           int
+}
+
+// mergeActivity keeps each stream's own order; head times only choose
+// between streams (activity.rs merge).
+func (s *convSession) mergeActivity(times []uint64, items []recentItem) []activitySource {
+	base := mergeSources(times, items)
+	var rows []notesActivityRow
+	if s.context.activity != nil {
+		rows = s.context.activity.rows
+	}
+	order := make([]activitySource, 0, len(base)+len(rows))
+	index, event := 0, 0
+	for index < len(base) || event < len(rows) {
+		if index < len(base) {
+			source := base[index]
+			var at uint64
+			if source.pane {
+				at = items[source.index].endedMS
+			} else {
+				at = times[source.index]
+			}
+			if event == len(rows) || at <= rows[event].atMS {
+				order = append(order, activitySource{pane: source.pane, index: source.index})
+				index++
+				continue
+			}
+		}
+		order = append(order, activitySource{checklist: true, index: event})
+		event++
+	}
+	return order
 }

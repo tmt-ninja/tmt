@@ -463,6 +463,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
 	localPendingPainted := false
 	history := newLegacyHistory(s, page)
+	if activity := context.activity; activity != nil {
+		for _, caption := range activity.captions {
+			paint.notice(caption)
+		}
+	}
 	// Only an own input after everything already painted can be the
 	// optimistic body's twin.
 	lastPainted := -1
@@ -788,6 +793,7 @@ const (
 	legacyReply
 	legacyRecent
 	legacyTerminalSend
+	legacyChecklist
 )
 
 type legacyEntry struct {
@@ -802,6 +808,7 @@ type legacyEntry struct {
 	anchor    string
 	index     int
 	terminal  terminalSend
+	checklist *notesPresentation
 }
 
 func (e legacyEntry) time() uint64 {
@@ -817,6 +824,8 @@ func (e legacyEntry) time() uint64 {
 		return 0
 	case legacyTerminalSend:
 		return e.terminal.atMS
+	case legacyChecklist:
+		return e.checklist.rows[e.index].atMS
 	case legacyReply:
 		if e.placement != nil {
 			return e.placement[0]
@@ -841,8 +850,9 @@ func (e legacyEntry) follows() *string {
 
 // legacyHistory paints observations the committed stream does not link.
 type legacyHistory struct {
-	events          []legacyEntry
-	committedInputs map[string]bool
+	events            []legacyEntry
+	committedInputs   map[string]bool
+	previousChecklist bool
 }
 
 func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
@@ -974,7 +984,11 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 		times[index] = event.time()
 	}
 	var ordered []legacyEntry
-	for _, source := range mergeSources(times, items) {
+	for _, source := range s.mergeActivity(times, items) {
+		if source.checklist {
+			ordered = append(ordered, legacyEntry{kind: legacyChecklist, checklist: s.context.activity, index: source.index})
+			continue
+		}
 		if !source.pane {
 			ordered = append(ordered, events[source.index])
 			continue
@@ -990,7 +1004,7 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	return &legacyHistory{events: ordered, committedInputs: inputs}
 }
 
-func (h *legacyHistory) boundary() {}
+func (h *legacyHistory) boundary() { h.previousChecklist = false }
 
 func (h *legacyHistory) through(s *convSession, paint *convPaint, through uint64, painted map[string]bool) {
 	for len(h.events) > 0 {
@@ -1013,8 +1027,16 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 	context := s.context
 	event := h.events[0]
 	h.events = h.events[1:]
-	paint.separate()
+	checklist := event.kind == legacyChecklist
+	if !checklist || !h.previousChecklist {
+		paint.separate()
+	}
+	h.previousChecklist = checklist
 	switch event.kind {
+	case legacyChecklist:
+		for _, line := range wrapStyled(tui.StyledLine(event.checklist.rows[event.index].text, paint.look.role(clistyle.RoleMuted)), max(paint.width-1, 1)) {
+			paint.line(line, nil, event.checklist.anchor(event.index))
+		}
 	case legacyInput:
 		send := event.send
 		start := len(paint.lines)

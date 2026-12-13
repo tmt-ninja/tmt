@@ -128,7 +128,8 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 		readOnly = true
 	}
 	context := transcriptContext{enabled: a.paneOutputEnabled() && canonicalIdentity(id), readOnly: readOnly, name: singleLine(name),
-		outputAges: outputAges, viewer: a.viewerID(), member: id, reader: "you", exchanges: s.exchanges(a, agent)}
+		outputAges: outputAges, viewer: a.viewerID(), member: id, reader: "you", exchanges: s.exchanges(a, agent),
+		activity: a.notesPresentationOf(id)}
 	if a.view != nil && a.view.me != nil {
 		context.reader = *a.view.me
 	}
