@@ -777,7 +777,8 @@ func TestListingPublishesOnlyTheRunningDriverHue(t *testing.T) {
 	}{
 		{"codex", new(core.DriverCodex), "green"},
 		{"claude", new(core.DriverClaude), "amber"},
-		{"neutral", new(core.DriverAgy), "neutral"},
+		{"agy", new(core.DriverAgy), "cyan"},
+		{"neutral", new(core.DriverName("pi")), "neutral"},
 		{"unknown", new(core.DriverName("external")), ""},
 		{"ended", nil, ""},
 	} {
