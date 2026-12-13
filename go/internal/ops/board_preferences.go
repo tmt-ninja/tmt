@@ -236,10 +236,11 @@ const (
 	ActivityMinute ActivityWindow = iota
 	ActivityFiveMinutes
 	ActivityTenMinutes
+	ActivityThirtyMinutes
 	ActivityHour
 )
 
-var activityWindowArguments = []string{"1m", "5m", "10m", "1h"}
+var activityWindowArguments = []string{"1m", "5m", "10m", "30m", "1h"}
 
 func parseActivityWindow(value string) (ActivityWindow, bool) {
 	index := slices.Index(activityWindowArguments, value)
@@ -248,7 +249,7 @@ func parseActivityWindow(value string) (ActivityWindow, bool) {
 
 func (w ActivityWindow) Argument() string { return activityWindowArguments[w] }
 func (w ActivityWindow) Next() ActivityWindow {
-	return (w + 1) % 4
+	return (w + 1) % ActivityWindow(len(activityWindowArguments))
 }
 
 type SavingsUnit int
@@ -467,6 +468,8 @@ type OpsPreferences struct {
 	Layout         OpsLayout
 	TokRange       TokRange
 	ActivityWindow ActivityWindow
+	LiveBoardOff   bool
+	LiveWindow     ActivityWindow
 	MotionOff      bool
 	SavingsUnit    SavingsUnit
 	OverviewPanels *PanelSetting
@@ -494,6 +497,21 @@ func (p OpsPreferences) digestPanels() Panels {
 
 func (c *Config) WorkspacePreferences() (OpsPreferences, *SquadError) {
 	result := defaultPreferences()
+	if item := c.configItem("board", "live_board"); item != nil {
+		enabled, ok := item.(bool)
+		if !ok {
+			return result, invalidConfig("`board.live_board` must be true or false.")
+		}
+		result.LiveBoardOff = !enabled
+	}
+	if item := c.configItem("board", "live_window"); item != nil {
+		label, _ := item.(string)
+		window, ok := parseLiveWindow(label)
+		if !ok {
+			return result, invalidConfig(liveWindowError)
+		}
+		result.LiveWindow = window
+	}
 	table, err := c.workspaceTable()
 	if err != nil || table == nil {
 		return result, err
@@ -543,7 +561,7 @@ func (c *Config) WorkspacePreferences() (OpsPreferences, *SquadError) {
 			value, err = choice(item, func(text string) (int, bool) { r, ok := parseTokRange(text); return int(r), ok }, "`workspace.tok_range` must be 1h, 3h, 6h, 1d or 7d.")
 			result.TokRange = TokRange(value)
 		case "activity_window":
-			value, err = choice(item, among(activityWindowArguments...), "`workspace.activity_window` must be 1m, 5m, 10m or 1h.")
+			value, err = choice(item, among(activityWindowArguments...), "`workspace.activity_window` must be 1m, 5m, 10m, 30m or 1h.")
 			result.ActivityWindow = ActivityWindow(value)
 		case "motion":
 			var on bool

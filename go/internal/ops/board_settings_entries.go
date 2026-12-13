@@ -48,6 +48,11 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 		motion = "off"
 	}
 	entries = append(entries, workspaceSetting{label: "Motion: " + motion})
+	live := "on"
+	if snapshot.Preferences.LiveBoardOff {
+		live = "off"
+	}
+	entries = append(entries, workspaceSetting{label: "Live board: " + live})
 	for _, window := range []DigestWindow{DigestDay, DigestWeek, DigestMonth} {
 		entries = append(entries, workspaceSetting{label: "Digest window: " + window.label() + current(a.digestWindow == window)})
 	}

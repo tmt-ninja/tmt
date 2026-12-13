@@ -28,7 +28,7 @@ func readRefresh(item any, place string) (*time.Duration, *SquadError) {
 	return &duration, nil
 }
 
-var globalBoardKeys = []string{"refresh", "theme", "token_rate", "tok", "view", "ask_lead", "home_replies", "checklist_enter", "startup_tab", "work"}
+var globalBoardKeys = []string{"refresh", "theme", "token_rate", "tok", "view", "ask_lead", "home_replies", "checklist_enter", "startup_tab", "live_board", "live_window", "work"}
 
 // RefreshSetting is the squad's refresh, then the global one, then 5s.
 func (c *Config) RefreshSetting(squad string) (*time.Duration, string, *SquadError) {

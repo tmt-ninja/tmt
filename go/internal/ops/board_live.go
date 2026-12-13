@@ -14,14 +14,14 @@ import (
 // row flashes and count-up ease are motion; they join with the run loop.
 
 func (w ActivityWindow) tokenWindow() TokenWindow {
-	return [...]TokenWindow{60_000, 300_000, 600_000, 3_600_000}[w]
+	return [...]TokenWindow{60_000, 300_000, 600_000, 1_800_000, 3_600_000}[w]
 }
 
 func (a *boardApp) activityWindowPreference() ActivityWindow {
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.ActivityWindow
 	}
-	return ActivityWindow(3)
+	return ActivityHour
 }
 
 // memberActivityCells is the member's twelve activity cells from its best

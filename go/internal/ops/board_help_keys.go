@@ -82,10 +82,12 @@ func (a *boardApp) chooseSetting(index int) {
 	case index == len(layouts):
 		next.MotionOff = !next.MotionOff
 		a.workspaceSave(next, "")
-	case index < len(layouts)+1+len(windows):
-		a.digestWindow = windows[index-len(layouts)-1]
-	case index < len(layouts)+1+len(windows)+len(ranges):
-		next.TokRange = ranges[index-len(layouts)-1-len(windows)]
+	case index == len(layouts)+1:
+		a.changeLiveSetting("board.live_board")
+	case index < len(layouts)+2+len(windows):
+		a.digestWindow = windows[index-len(layouts)-2]
+	case index < len(layouts)+2+len(windows)+len(ranges):
+		next.TokRange = ranges[index-len(layouts)-2-len(windows)]
 		a.workspaceSave(next, "")
 	default:
 		entries := a.workspaceSettingEntries()

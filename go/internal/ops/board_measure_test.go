@@ -196,7 +196,7 @@ func metered(t *testing.T, look Look, now uint64) *boardApp {
 
 // activityScene is agents_activity_frames for its static states.
 func activityScene(t *testing.T, state string, look Look) *boardApp {
-	windowMS, window := uint64(3_600_000), ActivityWindow(3)
+	windowMS, window := uint64(3_600_000), ActivityHour
 	switch state {
 	case "activity-1m", "activity-partial":
 		windowMS, window = 60_000, 0
