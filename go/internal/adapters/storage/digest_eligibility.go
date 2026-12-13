@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -11,6 +12,7 @@ import (
 type digestEligibility struct {
 	through   uint64
 	selection string
+	pending   string
 	receiving digestReceiving
 }
 
@@ -23,7 +25,10 @@ const digestPending = "i.identity_id=?1 AND i.checklist_id IS NULL AND i.sequenc
 const digestUnconfirmed = "c.identity_id=?1 AND c.projection='full' AND c.state='delivered' AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL"
 
 func digestEligibilityFor(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64) (digestEligibility, error) {
-	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll}
+	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending}
+	if op == core.DigestOpportunityTurnBoundary {
+		e.pending += " AND " + digestStopPending
+	}
 	user, err := digestIsUser(r, identity.ID)
 	if err != nil || user {
 		e.through = 0
@@ -59,7 +64,7 @@ func digestEligibilityFor(r records, identity *core.Identity, policy *core.Diges
 
 func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64) (core.DigestDue, error) {
 	var count core.DigestDue
-	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0) FROM focus_items i JOIN request_attempts a USING(request_id) WHERE "+digestPending+" AND ("+e.selection+")",
+	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0) FROM focus_items i JOIN request_attempts a USING(request_id) WHERE "+e.pending+" AND ("+e.selection+")",
 		id, e.through, now).Scan(&count.HeldCount, &count.ThroughSequence)
 	return count, err
 }
@@ -151,7 +156,7 @@ func (s *Storage) ClaimableItems(ctx context.Context, q core.DigestClaimableQuer
 		if active != nil {
 			page.ActiveChecklist = &active.DigestChecklist
 		}
-		selected, err := digestItems(r, digestPending+" AND ("+e.selection+") ORDER BY i.sequence LIMIT ?4", identity.ID, e.through, q.NowMs, q.Limit)
+		selected, err := digestItems(r, e.pending+" AND ("+e.selection+") ORDER BY i.sequence LIMIT ?4", identity.ID, e.through, q.NowMs, q.Limit)
 		if err != nil {
 			return err
 		}
@@ -221,6 +226,18 @@ func digestItemSelected(r records, item digestItemRow, e digestEligibility) (boo
 	}
 }
 
+// Filter before the preview limit and again when sealing the full Stop batch.
+// First delivery of an announcement does not require a reply receipt. Incoming
+// attention acknowledgments alone do not discharge a request's reply obligation.
+var digestStopPending = fmt.Sprintf(`((i.source='incoming' AND a.response_submitted_at_ms IS NULL AND a.withdrawn_at_ms IS NULL
+	AND a.status IN ('sending','sent','queued','uncertain')
+	AND (a.expires_at_ms>?3 OR a.prepared_at_ms>?3-%d))
+	OR (i.source!='incoming' AND NOT (%s)))`, core.ResponseAcceptanceWindowMs, digestNoticeAcknowledged)
+
+const digestNoticeAcknowledged = `a.originator_identity_id IS ?1 AND a.attention_revision>0 AND
+	MAX(a.attention_acknowledged_revision,COALESCE((SELECT acknowledged_through FROM request_attention_identities
+		WHERE identity_id=?1),0))>=a.attention_revision`
+
 func digestOfferable(r records, id core.IdentityID, item digestItemRow, now uint64) (bool, error) {
 	if item.Source == core.DigestSourceIncoming {
 		a, err := r.Requests().FindByID(item.RequestID)
@@ -231,9 +248,7 @@ func digestOfferable(r records, id core.IdentityID, item digestItemRow, now uint
 		return err == nil && firstFinalRefusal(*a, p.mode, now) == nil, err
 	}
 	var read bool
-	err := r.one(`SELECT EXISTS(SELECT 1 FROM request_attempts a JOIN request_attention_identities c ON c.identity_id=a.originator_identity_id
-		WHERE a.request_id=?1 AND a.originator_identity_id=?2 AND a.attention_revision>0
-		AND MAX(a.attention_acknowledged_revision,c.acknowledged_through)>=a.attention_revision)`, item.RequestID, id).Scan(&read)
+	err := r.one("SELECT EXISTS(SELECT 1 FROM request_attempts a WHERE a.request_id=?2 AND "+digestNoticeAcknowledged+")", id, item.RequestID).Scan(&read)
 	return !read, err
 }
 

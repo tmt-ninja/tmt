@@ -171,9 +171,9 @@ func claimFullDigest(r records, identity *core.Identity, q core.DigestClaim, cal
 	if err != nil {
 		return nil, err
 	}
-	result, err := r.exec(`UPDATE focus_items AS i SET checklist_id=?4 WHERE i.identity_id=?1 AND i.checklist_id IS NULL
-		AND i.sequence<=?2 AND (`+e.selection+`) AND EXISTS(
-			SELECT 1 FROM request_attempts a WHERE a.request_id=i.request_id AND a.retention_expires_at_ms>?3)`,
+	result, err := r.exec(`UPDATE focus_items SET checklist_id=?4 WHERE sequence IN (
+		SELECT i.sequence FROM focus_items i JOIN request_attempts a USING(request_id)
+		WHERE `+e.pending+` AND (`+e.selection+`))`,
 		q.IdentityID, claim.ThroughSequence, q.NowMs, claim.ID)
 	if err := checkDigestMembers(result, err, count.HeldCount); err != nil {
 		return nil, err

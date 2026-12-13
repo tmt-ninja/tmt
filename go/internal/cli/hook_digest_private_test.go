@@ -379,6 +379,7 @@ func privateClaudeTurn(t *testing.T, rebind bool) {
 	}
 	defer db.Close()
 	seedPrivateDigestItem(t, ctx, store, db, worker)
+	seedAnsweredDigestItem(t, ctx, store, db, worker)
 	result, err := db.ExecContext(ctx, `UPDATE launch_observations
 		SET step='context',reason='budget_timeout',detail='digest_stop:worker_timeout'
 		WHERE status='admitted' AND binding_id=(SELECT id FROM bindings WHERE identity_id=?)`, worker)
@@ -392,7 +393,7 @@ func privateClaudeTurn(t *testing.T, rebind bool) {
 	raw := readStage("digest")
 	var output struct{ Decision, Reason string }
 	if err := json.Unmarshal([]byte(raw), &output); err != nil || output.Decision != "block" ||
-		!strings.Contains(output.Reason, "Private pending Digest item") {
+		!strings.Contains(output.Reason, "Private pending Digest item") || strings.Contains(output.Reason, "Already answered") {
 		t.Fatalf("provider handoff = %q, %v", raw, err)
 	}
 	var checklistID, state string
@@ -809,13 +810,35 @@ func seedPrivateDigestItemKind(t *testing.T, ctx context.Context, store *storage
 	}); err != nil {
 		t.Fatal(err)
 	}
-	request := core.RequestID("req_22222222-2222-4222-8222-222222222222")
-	service := storage.NewRequestService(store, wallClock{})
-	_, err := service.Enqueue(ctx, core.PrepareRequest{
-		RequestID: request, AttemptID: "33333333-3333-4333-8333-333333333333", Kind: kind,
+	seedPrivateDigestRequest(t, ctx, store, db, worker, sender, kind, "req_22222222-2222-4222-8222-222222222222",
+		"33333333-3333-4333-8333-333333333333", "Private pending Digest item")
+	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: worker, OwnerID: sender, SetterID: sender, UntilMs: now + 60000, NowMs: now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedAnsweredDigestItem(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID) {
+	t.Helper()
+	const id = "req_44444444-4444-4444-8444-444444444444"
+	receipt := seedPrivateDigestRequest(t, ctx, store, db, worker, "11111111-1111-4111-8111-111111111111",
+		core.RequestKindRequest, id, "55555555-5555-4555-8555-555555555555", "Already answered")
+	if _, err := storage.NewRequestService(store, wallClock{}).SubmitResponse(ctx, core.SubmitResponse{
+		RequestID: id, Receipt: receipt, Body: "Already answered",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedPrivateDigestRequest(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB,
+	worker, sender core.IdentityID, kind core.RequestKind, request core.RequestID, attempt core.AttemptID, message string,
+) core.Receipt {
+	t.Helper()
+	now := hookNowMs()
+	prepared, err := storage.NewRequestService(store, wallClock{}).Enqueue(ctx, core.PrepareRequest{
+		RequestID: request, AttemptID: attempt, Kind: kind,
 		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
 		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Recipient: &worker,
-		Message: "Private pending Digest item", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: kind == core.RequestKindRequest,
+		Message: message, ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: kind == core.RequestKindRequest,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -827,8 +850,5 @@ func seedPrivateDigestItemKind(t *testing.T, ctx context.Context, store *storage
 	if _, err := db.ExecContext(ctx, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,context_tokens_at_arrival,context_observed_at_ms,phase_at_arrival) VALUES (?,?,'review','incoming',?,0,?,'working')", worker, request, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: worker, OwnerID: sender, SetterID: sender, UntilMs: now + 60000, NowMs: now}); err != nil {
-		t.Fatal(err)
-	}
-
+	return prepared.Receipt
 }
