@@ -8,7 +8,9 @@ package ops
 // perform runs one bound action on the selection.
 func (a *boardApp) perform(action *Action) {
 	if action.UI != nil {
-		a.workspaceAction(action.UI.action)
+		if !a.orchBound(action.UI.action, false) {
+			a.workspaceAction(action.UI.action)
+		}
 		return
 	}
 	switch action.Verb {

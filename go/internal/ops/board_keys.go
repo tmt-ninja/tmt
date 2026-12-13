@@ -355,8 +355,15 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 		a.focus = 0
 		return
 	}
+	if a.orchKey(key) {
+		return
+	}
 	name, ok := eventName(key)
 	if !ok {
+		return
+	}
+	// Shift-Tab walks the Activity sections backwards.
+	if action := a.bindings()[name]; action != nil && !action.Retired && name == "backtab" && action.UI != nil && action.UI.action == "OrchestrationSection" && a.orchBound("OrchestrationSection", true) {
 		return
 	}
 	if action := a.bindings()[name]; action != nil && !action.Retired {
