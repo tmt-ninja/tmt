@@ -22,8 +22,10 @@ const usageExit = 1
 // codes are never renamed. Message is the whole text --json reports; human
 // output shows it as error:, or error: plus hint: when it names a next step.
 type SquadError struct {
-	Code      string
-	Message   string
+	Code    string
+	Message string
+	// Cancelled: the caller's cancellation interrupted this Core call.
+	Cancelled bool
 	Signalled *bool
 	// Current is a transaction conflict snapshot from the metadata API.
 	Current any
@@ -69,14 +71,17 @@ type Streams struct {
 type app struct {
 	streams Streams
 	json    bool
+	// clock is internal/ops/run's clock owner; nil leaves run and tick unported.
+	clock Clock
 }
 
-// Main runs tmt ops with argv (program name first) and returns the exit status.
-func Main(argv []string, streams Streams) int {
+// Main runs tmt ops with argv (program name first) and returns the exit
+// status; clock owns the concurrent clock commands.
+func Main(argv []string, streams Streams, clock Clock) int {
 	if len(argv) > 1 && argv[1] == hookPrefix {
 		return notPorted(streams, "hook protocol")
 	}
-	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json")}
+	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock}
 	routed := bareIsList(argv)
 	bare := len(routed) != len(argv)
 	root := Grammar(Version)

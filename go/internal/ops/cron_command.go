@@ -216,6 +216,10 @@ func cronText(document any, term clistyle.Terminal) string {
 	switch action := text(Path(document, "action")); action {
 	case "send":
 		clistyle.WriteSuccess(&b, term, "Accepted "+text(Path(document, "job", "squad"))+" "+text(Path(document, "job", "id")))
+	case "run":
+		clistyle.WriteSuccess(&b, term, "Stopped clock")
+	case "tick":
+		clistyle.WriteDetail(&b, term, "cron tick", []clistyle.DetailField{{Label: "accepted", Value: Encode(Path(document, "accepted"))}})
 	case "clock":
 		clock := Path(document, "clock")
 		state, ok := Str(Path(clock, "state"))
@@ -308,8 +312,9 @@ func cronText(document any, term clistyle.Terminal) string {
 
 // runCron dispatches the cron command after config loads.
 func (a *app) runCron(sub *Matches) int {
-	// The clock worker arrives with internal/ops/run.
-	if action := sub.Sub.Command.Spec.Name; action == "run" || action == "tick" {
+	action := sub.Sub.Command.Spec.Name
+	clocked := action == "run" || action == "tick"
+	if clocked && a.clock == nil {
 		return notPorted(a.streams, "squad cron "+action)
 	}
 	outcome, err := func() (Outcome, *SquadError) {
@@ -323,6 +328,13 @@ func (a *app) runCron(sub *Matches) int {
 		}
 		if err := MigrateMe(core, config); err != nil {
 			return Outcome{}, err
+		}
+		if clocked {
+			document, err := a.clock(core, config, action == "run")
+			if err != nil {
+				return Outcome{}, err
+			}
+			return Outcome{document, document.Get("complete") != false}, nil
 		}
 		return runCronCommand(core, sub)
 	}()
