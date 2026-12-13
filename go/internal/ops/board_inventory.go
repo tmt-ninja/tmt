@@ -33,18 +33,8 @@ type inventoryAgent struct {
 	canonical string
 	// runtime and model are read once from the row (inventory.rs Agent).
 	runtime, model *string
-	// hue is the provider's published hue (inventory.rs provider_hue).
-	hue *clistyle.Role
-}
-
-func providerHue(row *Object) *clistyle.Role {
-	hue, _ := Str(row.Get("hue"))
-	role, ok := map[string]clistyle.Role{"magenta": clistyle.RoleReview, "cyan": clistyle.RoleLink,
-		"amber": clistyle.RoleWaiting, "green": clistyle.RoleWorking, "neutral": clistyle.RoleMuted}[hue]
-	if !ok {
-		return nil
-	}
-	return &role
+	// Core publishes the hue per identity. Charts and header chips use different roles.
+	hue string
 }
 
 var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram"}
@@ -71,7 +61,8 @@ func inventoryFromListed(listed *Object) boardInventory {
 			}
 		}
 		canonical, _ := Str(row.Get("canonicalName"))
-		agent := inventoryAgent{parameters: parameters, name: name, canonical: canonical, hue: providerHue(row)}
+		hue, _ := Str(row.Get("hue"))
+		agent := inventoryAgent{parameters: parameters, name: name, canonical: canonical, hue: hue}
 		if text, ok := Str(row.Get("runningDriver")); ok {
 			agent.runtime = &text
 		}

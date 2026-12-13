@@ -147,8 +147,8 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	if hasRuntime {
 		provider, providerRole = providerLabel(runtime), clistyle.RoleWaiting
 	}
-	if isObserved && observed.hue != nil {
-		providerRole = *observed.hue
+	if isObserved {
+		providerRole = memberChipRole(observed.hue, providerRole)
 	}
 	chipStyle := tui.ScreenFill(look.Theme, providerRole, look.Depth, tui.FillSolid).WithModifier(tui.ModifierBold)
 	if !chipStyle.HasBg {
