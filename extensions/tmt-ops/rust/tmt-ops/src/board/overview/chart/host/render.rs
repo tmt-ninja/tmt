@@ -14,6 +14,11 @@ fn display(app: &App, data: &Series, selection: Selection) -> super::super::mode
             view.drivers.insert(name);
         }
     }
+    for name in &view.drivers {
+        let driver = name.split('.').next().unwrap_or(name);
+        view.roles
+            .insert(name.clone(), app.references.driver_role(driver));
+    }
     view
 }
 fn fits_chart(app: &App, data: &Series, selection: Selection, width: u16) -> bool {

@@ -12,7 +12,7 @@ pub(in crate::board) struct Row {
     pub muted: bool,
     pub quota: bool,
     /// The provider color of a provider row's name, trend and total
-    /// ([`crate::board::limits::provider_role`]); `None` keeps the neutral roles.
+    /// ([`crate::board::inventory::provider_role`]); `None` keeps the neutral roles.
     pub role: Option<Role>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

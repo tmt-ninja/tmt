@@ -32,6 +32,8 @@ pub(super) struct Agent {
     pub parameters: serde_json::Value,
     pub runtime: Option<String>,
     pub provider_hue: Option<tmt_cli_style::Role>,
+    /// The display hue Core publishes for this identity's driver (`hue`).
+    pub hue: Option<String>,
     pub model: Option<String>,
     pub context: Option<ContextUsage>,
     /// Core's `driverSupport` is `basic`: the driver reports no activity, model or
@@ -39,6 +41,19 @@ pub(super) struct Agent {
     pub basic: bool,
     pub name: String,
     pub canonical: String,
+}
+
+/// The one provider color map of the board's charts and per-provider numbers, keyed on
+/// the hue Core publishes for a driver: amber is orange, green keeps the default
+/// foreground (`None`), cyan is blue, and neutral, unknown or missing is dim gray.
+pub(super) fn provider_role(hue: Option<&str>) -> Option<tmt_cli_style::Role> {
+    use tmt_cli_style::Role;
+    match hue {
+        Some("amber") => Some(Role::Waiting),
+        Some("green") => None,
+        Some("cyan") => Some(Role::Accent),
+        _ => Some(Role::Dim),
+    }
 }
 
 fn provider_hue(row: &serde_json::Value) -> Option<tmt_cli_style::Role> {
@@ -98,6 +113,20 @@ impl ContextUsage {
 }
 
 impl Inventory {
+    /// A driver's color from [`provider_role`], by the hue Core published for an
+    /// identity running it. No driver (an identity without a runtime) keeps the default.
+    pub(super) fn driver_role(&self, driver: &str) -> Option<tmt_cli_style::Role> {
+        if driver.is_empty() {
+            return None;
+        }
+        provider_role(
+            self.agents
+                .values()
+                .filter(|agent| agent.runtime.as_deref() == Some(driver))
+                .find_map(|agent| agent.hue.as_deref()),
+        )
+    }
+
     pub(super) fn from_listed(listed: &Result<serde_json::Value, crate::core::SquadError>) -> Self {
         // The mention picker offers agents only; a mention reads `tmt/<name>`.
         let mut candidates = BTreeMap::new();
@@ -136,6 +165,7 @@ impl Inventory {
                         canonical: row["canonicalName"].as_str().unwrap_or("").into(),
                         runtime: text(&row["runningDriver"]),
                         provider_hue: provider_hue(row),
+                        hue: text(&row["hue"]),
                         model: super::rate::resume_model(&row["resume"]).map(str::to_owned),
                         context: ContextUsage::from_row(row),
                         basic: row["driverSupport"] == "basic",
@@ -172,6 +202,29 @@ impl Inventory {
 mod tests {
     use super::Inventory;
     use serde_json::json;
+
+    #[test]
+    fn provider_colors_follow_the_published_hue() {
+        use tmt_cli_style::Role;
+        for (hue, role) in [
+            (Some("amber"), Some(Role::Waiting)),
+            (Some("green"), None),
+            (Some("cyan"), Some(Role::Accent)),
+            (Some("neutral"), Some(Role::Dim)),
+            (Some("magenta"), Some(Role::Dim)),
+            (None, Some(Role::Dim)),
+        ] {
+            assert_eq!(super::provider_role(hue), role, "{hue:?}");
+        }
+        let inventory = Inventory::from_listed(&Ok(json!({"identities": [
+            {"id": "a", "name": "a", "runningDriver": "first", "hue": "amber"},
+            {"id": "b", "name": "b", "runningDriver": "second"},
+        ]})));
+        assert_eq!(inventory.driver_role("first"), Some(Role::Waiting));
+        assert_eq!(inventory.driver_role("second"), Some(Role::Dim));
+        assert_eq!(inventory.driver_role("absent"), Some(Role::Dim));
+        assert_eq!(inventory.driver_role(""), None);
+    }
 
     #[test]
     fn provider_hue_accepts_public_roles_and_ignores_unrecognized_values() {
