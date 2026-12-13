@@ -323,12 +323,17 @@ func TestActivityMatrixMatchesTheNativeBoardInItsArea(t *testing.T) {
 			app.screen = buffer.Area
 			app.renderFrame(buffer)
 			lines, _ := encodeFrame(buffer)
-			area := app.activityLayout(app.workspaceBody(buffer.Area)).matrix
-			got, recorded := matrixRegion(lines, area), matrixRegion(want.Lines, area)
-			for row := range recorded {
-				if got[row] != recorded[row] {
-					t.Errorf("%s %dx%d matrix row %d:\n got %q\nwant %q", scene, size[0], size[1], row, got[row], recorded[row])
-					break
+			layout := app.activityLayout(app.workspaceBody(buffer.Area))
+			for _, region := range []struct {
+				name string
+				area tui.Rect
+			}{{"matrix", layout.matrix}, {"context", layout.context}} {
+				got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
+				for row := range recorded {
+					if got[row] != recorded[row] {
+						t.Errorf("%s %dx%d %s row %d:\n got %q\nwant %q", scene, size[0], size[1], region.name, row, got[row], recorded[row])
+						break
+					}
 				}
 			}
 		}

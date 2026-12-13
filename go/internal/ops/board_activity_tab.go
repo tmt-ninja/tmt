@@ -253,8 +253,6 @@ func (a *boardApp) workspaceBody(screen tui.Rect) tui.Rect {
 	return body
 }
 
-func (a *boardApp) paintOrchContext(buffer *tui.Buffer, area tui.Rect) {}
-
 func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {}
 
 // selectTab shows tab, keeping the selection of the one left; Activity
