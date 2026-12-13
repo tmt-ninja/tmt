@@ -301,6 +301,7 @@ fn paint_chart(
             share: String::new(),
             muted: true,
             quota: false,
+            role: None,
         };
         let mut data = rows_data(&[empty("Used"), empty("Saved")], NAME_WIDTH, 1);
         data.no_data = true;
@@ -340,6 +341,7 @@ fn paint_chart(
         share: String::new(),
         muted: false,
         quota: false,
+        role: None,
     };
     let mut data = rows_data(
         &[row("Used", |bar| bar.used), row("Saved", |bar| bar.saved)],

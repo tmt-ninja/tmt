@@ -238,6 +238,7 @@ fn paint_pending(
             share: "—".into(),
             muted: true,
             quota: false,
+            role: None,
         })
         .collect();
     let data = Data {

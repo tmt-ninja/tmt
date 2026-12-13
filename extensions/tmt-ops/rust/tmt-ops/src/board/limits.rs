@@ -26,6 +26,20 @@ use std::{
 };
 use store::Store;
 
+/// The one provider color map of the board's charts and per-provider numbers:
+/// Claude orange, Codex the default foreground (`None`), Agy blue and every
+/// other provider dim gray. No driver (an identity without a runtime) is no
+/// provider and keeps the default too. Matching ignores ASCII case.
+pub(in crate::board) fn provider_role(driver: &str) -> Option<tmt_cli_style::Role> {
+    use tmt_cli_style::Role;
+    match driver.to_ascii_lowercase().as_str() {
+        "claude" => Some(Role::Waiting),
+        "" | "codex" => None,
+        "agy" => Some(Role::Accent),
+        _ => Some(Role::Dim),
+    }
+}
+
 /// An account whose limits the board shows, identified by its driver ID as
 /// Core's listing reports it and, when Core names one, the provider account
 /// (`rateLimits.account.key`, #5274). Two accounts of one driver are two

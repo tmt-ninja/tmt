@@ -140,6 +140,9 @@ fn provider_rows(series: &Series, reading: Option<&Interval>) -> crate::board::s
                     }),
                 muted: driver.is_none(),
                 quota: driver.is_some(),
+                role: driver.and_then(|driver| {
+                    crate::board::limits::provider_role(driver.split('.').next().unwrap_or(driver))
+                }),
             }
         })
         .collect();
