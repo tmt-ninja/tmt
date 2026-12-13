@@ -121,6 +121,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			}
 		}
 	}
+	if event.Kind == tui.MouseDown && event.Button == tui.MouseRight {
+		a.openRowActionsAt(at)
+		return
+	}
 	if !left(event, tui.MouseDown) {
 		return
 	}

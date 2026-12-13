@@ -78,6 +78,21 @@ func (a *boardApp) writeDigest(run func(*Core) (string, bool)) {
 	})
 }
 
+func (a *boardApp) digestChoice(id string) *labelChoose {
+	for _, source := range a.labels.sources {
+		if source.name != "digest" || source.snapshot.stale {
+			continue
+		}
+		for _, label := range source.snapshot.rows[id] {
+			// A member change cannot target another identity or the global switch.
+			if label.action != nil && slices.Equal(label.action.argv, []string{"digest", id, labelValueMarker}) {
+				return label.action
+			}
+		}
+	}
+	return nil
+}
+
 func (a *boardApp) openDigest(target *OpsTarget) {
 	if a.digest.writing || a.digest.opening {
 		return
@@ -93,18 +108,7 @@ func (a *boardApp) openDigest(target *OpsTarget) {
 		return
 	}
 	ask := digestAsk{room: target.Room, squad: squad, id: target.Identity, member: member.Name}
-	for _, source := range a.labels.sources {
-		if source.name != "digest" || source.snapshot.stale {
-			continue
-		}
-		for _, label := range source.snapshot.rows[ask.id] {
-			// A member change cannot target another identity or the global switch.
-			if label.action != nil && slices.Equal(label.action.argv, []string{"digest", ask.id, labelValueMarker}) {
-				ask.choose = label.action
-				break
-			}
-		}
-	}
+	ask.choose = a.digestChoice(ask.id)
 	if ask.choose == nil {
 		a.say(member.Name + " has no current Digest choices.")
 		return
