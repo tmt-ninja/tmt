@@ -327,7 +327,7 @@ func TestActivityMatrixMatchesTheNativeBoardInItsArea(t *testing.T) {
 			for _, region := range []struct {
 				name string
 				area tui.Rect
-			}{{"matrix", layout.matrix}, {"context", layout.context}} {
+			}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
 				got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
 				for row := range recorded {
 					if got[row] != recorded[row] {
@@ -338,4 +338,150 @@ func TestActivityMatrixMatchesTheNativeBoardInItsArea(t *testing.T) {
 			}
 		}
 	}
+}
+
+const orchDayShift = "20000000-0000-4000-8000-000000000013"
+
+// orchFixtureCase is tests.rs case for the orchestration fixtures the
+// Activity scenes draw.
+func orchFixtureCase(t *testing.T, fixture string, look Look) *boardApp {
+	app := orchCase(t, look)
+	if fixture == "orchestration-loading" {
+		return app
+	}
+	api := orchRosterAPI(t)
+	if fixture == "orchestration-plans" {
+		roster := api
+		api = func(operation string, input any) (any, *SquadError) {
+			value, err := roster(operation, input)
+			if view, _ := Str(Path(input, "view")); operation == "orchestration.read" && view == "overview" {
+				object := value.(*Object)
+				object.Set("plans", append(object.Get("plans").([]any), Obj("id", orchDayShift, "name", "Shift A · Day", "revision", Num(1),
+					"fields", Obj("state", "awake"),
+					"schedule", Obj("kind", "weekly", "anchorDate", "2026-11-02", "intervalWeeks", Num(2), "weekdays", []any{Num(1), Num(3)},
+						"start", "09:00", "end", "18:00", "allDay", false),
+					"targets", []any{Obj("kind", "identity", "id", orchRosterID(2)), Obj("kind", "identity", "id", orchRosterID(5))},
+					"members", []any{}, "enabled", false, "priority", Num(5))))
+			}
+			return value, err
+		}
+	}
+	read := app.orch.read()
+	app.orch.apply(read, read.readWith(api))
+	switch fixture {
+	case "orchestration-roster":
+		// Selection away from the first row and column.
+		selected, target := orchRosterID(6), orchRosterID(4)
+		app.orch.selected, app.orch.target = &selected, &target
+	case "orchestration-plans":
+		app.orch.section, app.orch.deck = sectionDeck, deckRules
+	case "orchestration-jobs":
+		job, selected := "30000000-0000-4000-8000-000000000001", orchRosterID(6)
+		app.orch.section, app.orch.deck = sectionDeck, deckJobs
+		app.orch.job, app.orch.selected = &job, &selected
+	}
+	return app
+}
+
+// The Activity scenes' matrix, card and deck match the native frames over
+// their own areas.
+func TestActivityScenesMatchTheNativeBoardInTheirAreas(t *testing.T) {
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scene := range [][2]string{{"activity-loading", "orchestration-loading"}, {"activity-overview", "orchestration-roster"},
+		{"activity-jobs", "orchestration-jobs"}, {"activity-cell-selected", "orchestration-roster"}, {"activity-rule-selected", "orchestration-plans"}} {
+		for _, entry := range boardLooks() {
+			for _, width := range []uint16{240, 160, 100} {
+				want, ok := oracle.frames[oracleKey(scene[0], entry.name, width, 36)]
+				if !ok {
+					t.Fatalf("no recorded %s %s %d", scene[0], entry.name, width)
+				}
+				app := orchFixtureCase(t, scene[1], entry.look)
+				switch scene[0] {
+				case "activity-cell-selected":
+					app.orch.section = sectionMatrix
+				case "activity-rule-selected":
+					orchShareNightIDs(t, app)
+				}
+				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+				app.screen = buffer.Area
+				app.renderFrame(buffer)
+				lines, _ := encodeFrame(buffer)
+				layout := app.activityLayout(app.workspaceBody(buffer.Area))
+				for _, region := range []struct {
+					name string
+					area tui.Rect
+				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
+					got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
+					for row := range recorded {
+						if got[row] != recorded[row] {
+							t.Errorf("%s %s %d %s row %d:\n got %q\nwant %q", scene[0], entry.name, width, region.name, row, got[row], recorded[row])
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// orchShareNightIDs is tests.rs share_night_ids: the Agents fixture's
+// night-1, and a night-2 cloned from it, under the orchestration roster's
+// ids, so marks keyed by identity show in the Agents list too.
+func orchShareNightIDs(t *testing.T, app *boardApp) {
+	workspace := &app.view.home.workspace
+	var old string
+	for id, member := range workspace.Roster.Members {
+		if member.Name == "night-1" {
+			old = id
+		}
+	}
+	if old == "" {
+		t.Fatal("the Agents fixture has night-1")
+	}
+	night := *workspace.Roster.Members[old]
+	delete(workspace.Roster.Members, old)
+	ids := [][2]string{{orchRosterID(6), "night-1"}, {orchRosterID(7), "night-2"}}
+	for _, entry := range ids {
+		member := night
+		member.ID, member.Name = entry[0], entry[1]
+		workspace.Roster.Members[entry[0]] = &member
+	}
+	for index := range workspace.Roster.Squads {
+		squad := &workspace.Roster.Squads[index]
+		at := -1
+		for i, member := range squad.Members {
+			if member == old {
+				at = i
+			}
+		}
+		if at < 0 {
+			continue
+		}
+		squad.Members = append(squad.Members[:at], squad.Members[at+1:]...)
+		state, held := squad.MemberStates[old]
+		delete(squad.MemberStates, old)
+		for _, entry := range ids {
+			squad.Members = append(squad.Members, entry[0])
+			if held {
+				squad.MemberStates[entry[0]] = state
+			}
+		}
+	}
+	for target, row := range workspace.Rows {
+		if target.Kind != TargetMember || target.Identity != old {
+			continue
+		}
+		delete(workspace.Rows, target)
+		for _, entry := range ids {
+			next := row.Clone()
+			next.Set("id", entry[0]).Set("name", entry[1])
+			moved := target
+			moved.Identity = entry[0]
+			workspace.Rows[moved] = next
+		}
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
 }
