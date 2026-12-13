@@ -114,6 +114,39 @@ export async function readPosts(directory) {
   );
 }
 
+export function shareMetaTags({
+  site,
+  location,
+  title,
+  description,
+  canonicalPath = "",
+  shareImage,
+  type = "website",
+}) {
+  const e = escapeHtml;
+  const image = location.url + (shareImage ?? "og.png");
+  const imageAlt = shareImage ? title : `${site.title}: ${site.description}`;
+  const og = [
+    ["og:type", type],
+    ["og:site_name", site.title],
+    ["og:title", title],
+    ["og:description", description],
+    ["og:url", location.url + canonicalPath],
+    ["og:image", image],
+    ["og:image:width", "1200"],
+    ["og:image:height", "630"],
+    ["og:image:alt", imageAlt],
+  ].map(([property, content]) => `<meta property="${property}" content="${e(content)}">`);
+  const twitter = [
+    ["twitter:card", "summary_large_image"],
+    ["twitter:title", title],
+    ["twitter:description", description],
+    ["twitter:image", image],
+    ["twitter:image:alt", imageAlt],
+  ].map(([name, content]) => `<meta name="${name}" content="${e(content)}">`);
+  return [...og, ...twitter].join("");
+}
+
 export function layout({
   site,
   location,
@@ -167,19 +200,15 @@ export function layout({
   const canonical = `<link rel="canonical" href="${e(location.url + canonicalPath)}">`;
   // Link previews (Open Graph, X) need absolute URLs. An article may have its own card in
   // src/blog/share/<slug>.png; every other page uses the site card.
-  const share = [
-    ["og:type", slug ? "article" : "website"],
-    ["og:site_name", site.title],
-    ["og:title", shareTitle],
-    ["og:description", description],
-    ["og:url", location.url + canonicalPath],
-    ["og:image", location.url + (shareImage ?? "og.png")],
-    ["og:image:width", "1200"],
-    ["og:image:height", "630"],
-    ["og:image:alt", shareImage ? shareTitle : `${site.title}: ${site.description}`],
-  ]
-    .map(([property, content]) => `<meta property="${property}" content="${e(content)}">`)
-    .join("");
+  const share = shareMetaTags({
+    site,
+    location,
+    title: shareTitle,
+    description,
+    canonicalPath,
+    shareImage,
+    type: slug ? "article" : "website",
+  });
   const englishAlternate = alternates.find((item) => item.language === "en");
   const defaultAlternate = englishAlternate
     ? `<link rel="alternate" hreflang="x-default" href="${e(location.url + englishAlternate.path)}">`
@@ -200,7 +229,7 @@ export function layout({
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${e(policy)}">
 <title>${e(title)}</title><meta name="description" content="${e(description)}">
-${share}<meta name="twitter:card" content="summary_large_image">
+${share}
 ${demo ? '<meta name="robots" content="noindex,nofollow">' : `${fallback ? '<meta name="robots" content="noindex,follow">' : ""}${canonical}${alternateLinks}${defaultAlternate}`}
 <link vite-ignore rel="alternate" type="application/rss+xml" title="${e(site.title)}" href="${e(languageIndex)}feed.xml">
 <link vite-ignore rel="icon" href="${e(location.base)}favicon.png" type="image/png">

@@ -1,10 +1,20 @@
+import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
 import { parseAst } from "vite-plus";
 import { attr, walk } from "./content.mjs";
-import { csp, escapeHtml, filesBelow, repositoryUrl } from "./site.mjs";
+import {
+  assertSiteOrigin,
+  csp,
+  escapeHtml,
+  filesBelow,
+  repositoryUrl,
+  shareMetaTags,
+} from "./site.mjs";
+
+const site = JSON.parse(readFileSync(new URL("./site.json", import.meta.url), "utf8"));
 
 const buildOrigin = "https://build.invalid";
 
@@ -104,23 +114,34 @@ function reachableFiles(files, info) {
   return kept;
 }
 
-function entryPage(info, missing = false) {
+function entryPage(info, { missing = false, origin } = {}) {
   const blog = escapeHtml(info.base);
   const repository = escapeHtml(info.repository);
+  const title = escapeHtml(site.title);
+  const preview = missing
+    ? ""
+    : `<meta name="description" content="${escapeHtml(site.description)}">\n${shareMetaTags({
+        site,
+        location: { url: origin + info.base },
+        title: site.title,
+        description: site.description,
+      })}\n`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">
 <meta name="robots" content="noindex,follow">
 ${missing ? "" : `<meta http-equiv="refresh" content="0;url=${blog}">`}
-<title>${missing ? "Page not found" : "TMT Journal"}</title></head>
-<body><h1>${missing ? "Page not found" : "TMT Journal"}</h1>
-<p><a href="${blog}">${missing ? "Visit" : "Continue to"} the TMT Journal</a></p>
+<title>${missing ? "Page not found" : title}</title>
+${preview}</head>
+<body><h1>${missing ? "Page not found" : title}</h1>
+<p><a href="${blog}">${missing ? "Visit" : "Continue to"} the ${title}</a></p>
 ${missing ? `<p><a href="${repository}">TMT on GitHub</a></p>` : ""}
 </body></html>\n`;
 }
 
 export function verifyPages(files, info, { origin, repository } = {}) {
   if (info.siteBase + "blog/" !== info.base) throw new Error("Invalid Pages site base");
+  assertSiteOrigin(origin);
   const expectedRepository = repositoryUrl(repository);
   if (info.repository !== expectedRepository)
     throw new Error(`Pages repository must be ${expectedRepository}`);
@@ -128,11 +149,15 @@ export function verifyPages(files, info, { origin, repository } = {}) {
     if (!files[path]) throw new Error(`Missing Pages file: ${path}`);
     const html = parse(files[path].toString("utf8"));
     const links = [];
+    const meta = new Map();
     let refresh;
     walk(html, (node) => {
       if (node.tagName === "a") links.push(attr(node, "href"));
-      if (node.tagName === "meta" && attr(node, "http-equiv")?.toLowerCase() === "refresh")
-        refresh = attr(node, "content");
+      if (node.tagName === "meta") {
+        if (attr(node, "http-equiv")?.toLowerCase() === "refresh") refresh = attr(node, "content");
+        const key = attr(node, "name") ?? attr(node, "property");
+        if (key) meta.set(key, attr(node, "content"));
+      }
       if (node.tagName === "script" || attr(node, "id") === "root")
         throw new Error(`Pages entry must be static: ${path}`);
     });
@@ -143,6 +168,25 @@ export function verifyPages(files, info, { origin, repository } = {}) {
         : !links.includes(expectedRepository))
     )
       throw new Error(`Invalid Pages ${path === "index.html" ? "root redirect" : "404 links"}`);
+    if (path === "index.html") {
+      const blogUrl = origin + info.base;
+      const expectedMeta = [
+        ["description", site.description],
+        ["og:type", "website"],
+        ["og:site_name", site.title],
+        ["og:title", site.title],
+        ["og:description", site.description],
+        ["og:url", blogUrl],
+        ["og:image", blogUrl + "og.png"],
+        ["twitter:card", "summary_large_image"],
+        ["twitter:title", site.title],
+        ["twitter:description", site.description],
+        ["twitter:image", blogUrl + "og.png"],
+      ];
+      for (const [key, value] of expectedMeta)
+        if (meta.get(key) !== value)
+          throw new Error(`Invalid Pages root preview meta ${key}: ${meta.get(key)}`);
+    }
   }
   for (const [path, bytes] of Object.entries(files)) {
     if (!path.startsWith("blog/") || !path.endsWith(".html")) continue;
@@ -197,8 +241,9 @@ export async function prunePages(
   const files = await filesBelow(source);
   const info = JSON.parse(files["blog/build-info.json"]);
   if (info.demo || info.development) throw new Error("Pages requires a production blog build");
-  files["index.html"] = Buffer.from(entryPage(info));
-  files["404.html"] = Buffer.from(entryPage(info, true));
+  assertSiteOrigin(origin);
+  files["index.html"] = Buffer.from(entryPage(info, { origin }));
+  files["404.html"] = Buffer.from(entryPage(info, { missing: true, origin }));
   const kept = reachableFiles(files, { ...info, origin });
   const artifact = Object.fromEntries([...kept].map((path) => [path, files[path]]));
   // Validate before replacing a previous output; a bad input leaves it untouched.
