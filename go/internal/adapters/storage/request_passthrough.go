@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -64,6 +65,28 @@ func (s *RequestService) ReplyCapturingDriver(ctx context.Context, id core.Ident
 		return nil
 	})
 	return driver, err
+}
+
+// ManagedCodexReplySession is optional, read-only evidence for refusal guidance.
+// The session selects a candidate. The caller still has to prove its ancestry.
+func ManagedCodexReplySession(ctx context.Context, root home.Root, session string) (*core.ResumeSnapshot, error) {
+	var verified *core.ResumeSnapshot
+	err := withCallerSessionRead(ctx, root, "Codex reply guidance", func(r records) error {
+		snapshot, err := r.Bindings().ReadBoundResumeBySession(core.DriverCodex, session)
+		if err != nil || snapshot == nil || snapshot.PriorBinding == nil {
+			return err
+		}
+		recipient, err := digestRecipientEvidence(r, snapshot.Identity.ID)
+		if err != nil {
+			return err
+		}
+		ok, err := managedCodexReplyTarget(r, recipient)
+		if ok && err == nil {
+			verified = snapshot
+		}
+		return err
+	})
+	return verified, err
 }
 
 func managedCodexReplyTarget(r records, d digestRecipient) (bool, error) {

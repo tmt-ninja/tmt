@@ -86,9 +86,11 @@ such as adding a note to a row on the Squad board, has no command.
 
 For a Codex request that says your final message is the reply, answer in that
 turn. TMT records the final message at Stop. If `reply` or `x ack` fails with
-`codex-sandbox`, finish the answer in chat. For other authorized writes, use
-Codex's normal approval prompt. If policy forbids approval, report that the
-command is unavailable. Never change provider configuration to gain access.
+`codex-sandbox`, finish in chat only when TMT confirms capture. Otherwise tell
+the user to exit Codex and restart it with `tmt run <name> codex`. For other
+authorized writes, use Codex's normal approval prompt. If policy forbids
+approval, report that the command is unavailable. Never change provider
+configuration to gain access.
 
 If an error has reason `codex-shared-server`, stop and tell
 the user: "Exit Codex and restart it with `tmt run <name> codex`." Use the

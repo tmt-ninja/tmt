@@ -127,9 +127,9 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 				return exchangeFlowFailure(err)
 			}
 			if command == "x" && len(inv.path) == 2 && inv.path[1] == "ack" && storage.IsNotWritable(err) {
-				return commandStorageNotWritable(root, "x ack", "No exchange attention was changed.")
+				return commandStorageNotWritable(root, "x ack", "No exchange attention was changed.", app.codexReplyProof(ctx, root))
 			}
-			return requestOpenFailure(root, command, err)
+			return app.requestOpenFailure(ctx, root, command, err)
 		}
 		app.store = store
 		app.requests = storage.NewRequestService(store, wallClock{})
@@ -162,7 +162,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 		return app.reply(ctx, root, inv, body)
 	case "result":
 		return app.resultWithFailure(ctx, inv.operands[0], func(err error) *output.Failure {
-			return responseStorageFailure(root, command, err, "No result was changed; retrying the identical command is safe.")
+			return app.responseStorageFailure(ctx, root, command, err, "No result was changed; retrying the identical command is safe.")
 		})
 	case "x":
 		if flow {
@@ -178,17 +178,17 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	}
 }
 
-func requestOpenFailure(root home.Root, command string, err error) *output.Failure {
+func (app application) requestOpenFailure(ctx context.Context, root home.Root, command string, err error) *output.Failure {
 	if storage.IsNotWritable(err) {
 		switch command {
 		case "x":
-			return commandStorageNotWritable(root, command, "No exchange attention was changed.")
+			return commandStorageNotWritable(root, command, "No exchange attention was changed.", nil)
 		case "reply":
-			return commandStorageNotWritable(root, command, "Nothing was stored; retrying the identical reply command is safe.")
+			return commandStorageNotWritable(root, command, "Nothing was stored; retrying the identical reply command is safe.", app.codexReplyProof(ctx, root))
 		case "result":
-			return commandStorageNotWritable(root, command, "No result was changed; retrying the identical command is safe.")
+			return commandStorageNotWritable(root, command, "No result was changed; retrying the identical command is safe.", nil)
 		case "talk":
-			return commandStorageNotWritable(root, command, "No message was sent; retrying the identical command is safe.")
+			return commandStorageNotWritable(root, command, "No message was sent; retrying the identical command is safe.", nil)
 		}
 	}
 	switch command {
