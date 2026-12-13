@@ -435,14 +435,17 @@ test('Chat drop routing clears on close and never admits another surface', async
   await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
   await expect(input).toBeVisible();
   expect(await actions(page)).toEqual(before);
+  const previous = await panel.elementHandle();
   await page.evaluate(() => {
     location.hash = '/pages/notes';
   });
-  await expect(panel).toBeHidden();
-  await (await pageAction(host, 'Chat')).click();
+  // The window keeps Chat open, but the previous page's drop surface must be gone (#7572).
+  await expect(host.frameLocator('iframe').locator('#other-page')).toBeVisible();
+  await expect.poll(() => previous.evaluate((node) => node.isConnected)).toBe(false);
   const next = host.locator(
     '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
   );
+  await expect(next).toBeVisible();
   await expect(next.getByTestId('attachment-chip')).toHaveCount(0);
   await expect(next.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await drag.dispose();

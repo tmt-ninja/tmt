@@ -443,7 +443,7 @@ test('new empty parent and sub-page show discussing with page activity', async (
     const details = await openDetails(page);
     await expect(field(details, 'Last activity')).toBeVisible();
     await details.getByRole('button', { name: '1 sub-page' }).click();
-    await page.getByRole('link', { name: 'Empty child' }).click();
+    await details.getByRole('link', { name: 'Empty child', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Empty child/ })).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Discussing, show status details' }),
