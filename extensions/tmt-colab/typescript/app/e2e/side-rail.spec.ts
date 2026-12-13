@@ -43,7 +43,7 @@ for (const theme of ['light', 'dark'] as const) {
     const names = await rail(page)
       .getByRole('button')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''));
-    // The page's More menu closes the rail, at the column's foot (Ben, 12-02).
+    // The page's More menu closes the rail, after the separator (Ben, 12-02).
     expect(names.map((name) => name.split(/ \(| ·/)[0])).toEqual([
       'Chat',
       'Comments',
@@ -58,9 +58,11 @@ for (const theme of ['light', 'dark'] as const) {
     const select = (await rail(page)
       .getByRole('button', { name: /^Selection mode/ })
       .boundingBox())!;
-    expect(more.y).toBeGreaterThan(select.y + select.height + 100);
-    expect(more.y + more.height).toBeGreaterThan(900 - 80);
-    expect(column).toMatchObject({ x: 1440 - railWidth, y: 0, width: railWidth, height: 900 });
+    expect(more.y - select.y - select.height).toBe(61);
+    expect(column.y + column.height - more.y - more.height).toBe(6);
+    expect(column).toMatchObject({ x: 1440 - railWidth, y: 12, width: 50, height: 245 });
+    await expect(rail(page)).toHaveCSS('border-radius', '999px');
+    await expect(chatAction(page)).toHaveCSS('border-radius', '999px');
     // The shell keeps its bar and page clear of the rail.
     await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth}px`);
 
@@ -70,9 +72,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(chatAction(page)).toHaveAttribute('aria-expanded', 'true');
     await expect(commentsAction(page)).toHaveAttribute('aria-expanded', 'false');
     const panel = (await sidePanel(page).boundingBox())!;
-    expect(panel).toMatchObject({ x: 1440 - railWidth - panelWidth, y: 0, height: 900 });
+    expect(panel).toMatchObject({ x: 1440 - railWidth - 10 - panelWidth, y: 12, height: 876 });
+    await expect(sidePanel(page)).toHaveCSS('border-radius', '18px');
+    expect(column.x - panel.x - panel.width).toBe(10);
     // From 1280px nothing on the page lies under the panel: the shell ends where it starts.
-    await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth + panelWidth}px`);
+    await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth + 10 + panelWidth}px`);
     const bar = (await page.locator('#ask-page-fixture .tmt-ui-topbar').boundingBox())!;
     expect(bar.x + bar.width).toBeLessThanOrEqual(panel.x + 0.5);
     await page.screenshot({ path: capturePath(`side-rail-chat-1440-${theme}.png`) });
@@ -98,7 +102,7 @@ test('narrower than 1280px the panel lies over the page and reserves nothing', a
   await expect(commentsRegion(page)).toBeVisible();
   await expect(shell(page)).toHaveCSS('padding-inline-end', '56px');
   const panel = (await sidePanel(page).boundingBox())!;
-  expect(panel).toMatchObject({ x: 1024 - 56 - 384, y: 0, height: 900 });
+  expect(panel).toMatchObject({ x: 1024 - 66 - 384, y: 12, height: 876 });
   await commentsClose(page, 'empty').click();
   await expect(sidePanel(page)).toBeHidden();
   await expect(commentsAction(page)).toBeFocused();
@@ -156,7 +160,7 @@ for (const theme of ['light', 'dark'] as const) {
     await chatAction(page).click();
     await expect(chatRegion(page)).toBeVisible();
     const sheet = (await sidePanel(page).boundingBox())!;
-    expect(sheet).toMatchObject({ x: 0, width: 390 });
+    expect(sheet).toMatchObject({ x: 10, width: 370 });
     expect(sheet.y + sheet.height).toBe(900 - 72);
     expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
     expect(sheet.height).toBeCloseTo(900 * 0.85, 0);

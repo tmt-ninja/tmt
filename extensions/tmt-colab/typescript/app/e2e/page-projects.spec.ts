@@ -201,16 +201,18 @@ for (const width of [1440, 390])
     await (await pageAction(page.locator('#ask-page-fixture'), 'Projects…')).click();
     const picker = page.locator('dialog[open]:has([role="menuitemcheckbox"])');
     await expect(picker).toBeVisible();
-    // More is the side rail's last control (Ben, 12-02): at the column's foot, or the phone bar's
-    // end, the picker opens above it, flush with its right edge, and stays in the window.
+    // The floating desktop rail leaves room below More. The phone bar still flips the picker up.
     const more = (await moreAction(page).boundingBox())!;
-    // The menu places itself after it shows: wait for it to settle above the trigger.
-    await expect
-      .poll(async () => {
-        const placed = (await picker.boundingBox())!;
-        return placed.y + placed.height;
-      })
-      .toBeLessThanOrEqual(more.y + 2);
+    if (width === 1440) {
+      await expect.poll(async () => (await picker.boundingBox())!.y).toBe(more.y + more.height);
+    } else {
+      await expect
+        .poll(async () => {
+          const placed = (await picker.boundingBox())!;
+          return placed.y + placed.height;
+        })
+        .toBeLessThanOrEqual(more.y + 2);
+    }
     const box = (await picker.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(more.x + more.width + 2);

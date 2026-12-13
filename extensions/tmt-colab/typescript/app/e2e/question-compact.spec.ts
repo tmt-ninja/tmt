@@ -1,3 +1,4 @@
+import { pendingDot, openNeedsYou } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
@@ -159,7 +160,7 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     await page.mouse.move(0, 0);
     await expect(row).toHaveCSS('color', rgb(tokens.browser.color.text.dark));
-    await page.getByRole('button', { name: 'Needs you: 2', exact: true }).click();
+    await openNeedsYou(page, pendingDot(page, 2));
     await expect(page.getByRole('menu').locator('.needs-you-header-row')).toHaveCount(2);
     const menuRow = page.getByRole('menu').locator('.needs-you-header-row').first();
     const agent = menuRow.locator('.agent-chip-name');

@@ -85,6 +85,11 @@ export function pendingNeedsYou(
   );
 }
 
+/** The page's More and document-tab indicators share this ready, unhandled count. */
+export function pendingNeedsYouCount(ready: boolean, items: readonly NeedsYouCandidate[]): number {
+  return ready ? items.length : 0;
+}
+
 /** Shared by the chip's question count and the header's one-item-per-block projection. */
 export function unansweredQuestions(
   questions: readonly Question[],

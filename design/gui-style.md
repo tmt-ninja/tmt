@@ -509,10 +509,11 @@ the heading; Escape inside and Close request dismissal, then return focus to the
 opener. There is no scrim, trap or inert page. The host coordinates it with modal
 drawers and retains content, drafts and breakpoints.
 
-Colab's Comments region is this panel: a column of the page grid from 1180 px (the page narrows
-beside it, 286 px wide with a 34 px gap and a 24 px margin, 310 px and 42 px from 1600 px; it sticks 20 px
-under the header, ruled on its left), a card from 761 px and a sheet below. Escape on the page does
-not close it; `Show in the page` scrolls and leaves it open.
+Colab uses `BrowserSideRail` with a rounded, inset `BrowserSidePanel` for Chat, Comments and
+Resources. The rail groups the tools above a short separator and More. The panel pushes the
+page from 1280 px and overlays it at 761–1279 px. At 760 px and below, a labelled bottom bar
+sits below the rounded sheet. Escape inside closes the panel. `Show in the page` scrolls and
+leaves it open.
 
 ### BrowserNotifications
 

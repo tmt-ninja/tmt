@@ -1,3 +1,4 @@
+import { pendingDot, openNeedsYou } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import vectors from '../../../contracts/vectors/needs-you-v1.json' with { type: 'json' };
 
@@ -14,9 +15,9 @@ for (const vector of vectors.cases) {
     const expected = vector.expected;
     const count = expected.length;
     if (count) {
-      const trigger = host.getByRole('button', { name: `Needs you: ${count}`, exact: true });
+      const trigger = pendingDot(page, count);
       await expect(trigger).toBeVisible();
-      await trigger.click();
+      await openNeedsYou(page, trigger);
       const items = page.getByRole('menu').locator('[role=menuitem][data-needs-you-kind]');
       await expect(items).toHaveCount(count);
       // #5814 adds one command, not another pending target or another header count.
@@ -32,7 +33,7 @@ for (const vector of vectors.cases) {
       ).toEqual(expected);
     } else {
       await expect(host.getByLabel('✓ Nothing waits', { exact: true })).toBeVisible();
-      await expect(host.locator('.needs-you-header button')).toHaveCount(0);
+      await expect(pendingDot(page)).toHaveCount(0);
     }
   });
 }

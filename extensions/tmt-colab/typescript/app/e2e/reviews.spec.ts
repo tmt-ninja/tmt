@@ -1,3 +1,4 @@
+import { pendingDot } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { expectAnswered } from './question-line.js';
@@ -126,9 +127,9 @@ test('a waiting section offers Confirm and Needs change, and the head counts it'
   await expect(card.getByRole('button', { name: 'Confirm and close', exact: true })).toBeEnabled();
   await expect(card.getByRole('button', { name: 'Needs change…', exact: true })).toBeEnabled();
   await expect(card.getByText('Goes to Agent 1')).toBeVisible();
-  const chip = page.getByRole('button', { name: 'Needs you: 2', exact: true });
-  await expect(chip.locator('.needs-you-wide')).toHaveText('Needs you');
-  await expect(chip.locator('.tmt-ui-count')).toHaveText('2');
+  const chip = pendingDot(page, 2);
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveAccessibleName('Needs you (2)');
   await expect(section(page)).toHaveAttribute('data-colab-review-closed', 'false');
   expect(await sectionThread(page)).toHaveLength(0);
 });
@@ -154,7 +155,7 @@ test('Confirm and close records one comment, resolves the thread and fades the s
     'Confirmed “Section 1”\nPage: Live shared page\n@Agent 1',
   );
   expect((await run(page, 'proof')).actions).toEqual(['status:resolve']);
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   // Faded, never collapsed or hidden: its content stays visible and selectable.
   const closed = section(page);
   await expect(closed).toHaveAttribute('data-colab-review-closed', 'true');
@@ -168,7 +169,7 @@ test('Confirm and close records one comment, resolves the thread and fades the s
   await expect(card).toHaveAttribute('data-review-state', 'waiting');
   await expect(section(page)).toHaveAttribute('data-colab-review-closed', 'false');
   expect((await run(page, 'proof')).actions).toEqual(['status:resolve', 'status:reopen']);
-  await expect(page.getByRole('button', { name: 'Needs you: 2', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 2)).toBeVisible();
 });
 
 test('Confirm keeps an optional one-line note in the closing comment', async ({ page }) => {
@@ -247,7 +248,7 @@ test('page HTML cannot close a section, count or draw controls', async ({ page }
   await expect(section(page)).toHaveAttribute('data-colab-review-closed', 'false');
   // Authored text that looks like a status changes nothing in the parent.
   await expect(frame(page).getByText('✓ Closed by the author')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   // Page-authored buttons in the frame cannot reach the parent's action.
   await frame(page).getByRole('button', { name: 'Confirm and close' }).click();
   expect(await sectionThread(page)).toHaveLength(0);
@@ -259,10 +260,10 @@ test('duplicate and nested sections supply no controls', async ({ page }) => {
   await run(page, 'mount');
   await run(page, 'review', { placement: 'duplicate' });
   await expect(page.locator('.review-card')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Needs you:/ })).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
   await run(page, 'review', { placement: 'nested' });
   await expect(page.locator('.review-card')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
 });
 
 test('answering the questions inside a section closes it in the same Send', async ({ page }) => {
@@ -310,7 +311,7 @@ test('a Resolve that did not land leaves the section waiting; the retry publishe
   await expect(card.getByRole('alert')).toContainText('Your comment is saved');
   await expect(card).toHaveAttribute('data-review-state', 'waiting');
   expect((await run(page, 'proof')).actions).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   await card.getByRole('button', { name: 'Confirm and close', exact: true }).click();
   await expect(card).toHaveAttribute('data-review-state', 'closed');
   // The confirmation is recorded once, not twice.
@@ -345,21 +346,21 @@ test('concurrent first actions make sibling threads and every tab agrees on one 
     writer: 1,
   });
   await expect(card).not.toHaveAttribute('data-review-state', 'closed');
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
 });
 
 test('a group inside a section closes it only when every question is answered', async ({
   page,
 }) => {
   const card = await mount(page, { group: true });
-  await expect(page.getByRole('button', { name: 'Needs you: 3', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 3)).toBeVisible();
   const group = page.locator('.question-group-card');
   const active = page.locator('.question-card:visible').first();
   await group.locator('.question-line').first().click();
   await active.getByLabel('Your answer', { exact: true }).fill('First answer.');
   await group.getByRole('button', { name: /^Send/ }).press('Enter');
   await expectAnswered(group.locator('.question-line').first(), 'First answer.');
-  await expect(page.getByRole('button', { name: 'Needs you: 2', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 2)).toBeVisible();
   // One of two answered: the section stays open and nothing was resolved.
   await expect(card).toHaveAttribute('data-review-state', 'waiting');
   expect((await run(page, 'proof')).actions).toEqual([]);
@@ -471,7 +472,7 @@ for (const [width, theme] of [
       await bands.nth(2).getByLabel('Note (optional)', { exact: true }).fill('Looks right to me');
       await bands.nth(2).getByRole('button', { name: 'Confirm and close', exact: true }).click();
       await expect(bands.nth(2)).toHaveAttribute('data-review-state', 'closed');
-      await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+      await expect(pendingDot(page, 1)).toBeVisible();
       // Nothing overflows at this width, and the bands sit below their sections.
       for (let index = 0; index < 3; index++) {
         await expect(page.locator('[data-inline-review]').nth(index)).not.toHaveAttribute(

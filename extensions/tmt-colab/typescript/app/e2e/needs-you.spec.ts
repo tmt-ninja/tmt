@@ -1,3 +1,4 @@
+import { pendingDot, moreAction, openNeedsYou } from '../test/page-actions.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { rgb, tokens } from './tokens.js';
@@ -22,11 +23,11 @@ test('registered questions count separately and menu navigation only scrolls and
   page,
 }) => {
   await mount(page, { sections: 2, group: true });
-  const trigger = page.getByRole('button', { name: 'Needs you: 4', exact: true });
+  const trigger = pendingDot(page, 4);
   await expect(trigger).toBeVisible();
   const before = await run(page, 'proof');
   const threads = await run(page, 'discussionProof');
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   const menu = page.getByRole('menu');
   await expect(menu.getByText('Please answer · 2')).toBeVisible();
   await expect(menu.getByText('Please confirm · 2')).toBeVisible();
@@ -40,7 +41,7 @@ test('registered questions count separately and menu navigation only scrolls and
   ).toBeFocused();
   expect(await run(page, 'proof')).toEqual(before);
   expect(await run(page, 'discussionProof')).toEqual(threads);
-  await trigger.press('Enter');
+  await openNeedsYou(page, trigger, 'Enter');
   await page.getByRole('menuitem', { name: 'Section 2 · Agent 1' }).click();
   await expect(
     page
@@ -55,13 +56,13 @@ test('confirmed and waiting-for-agent sections leave the count; zero is a stable
   page,
 }) => {
   await mount(page, { sections: 2 });
-  const trigger = page.getByRole('button', { name: 'Needs you: 2', exact: true });
+  const trigger = pendingDot(page, 2);
   await expect(trigger).toBeVisible();
-  const before = await page.locator('#ask-page-fixture .needs-you-header').boundingBox();
+  const before = await moreAction(page).boundingBox();
   const first = page.locator('.review-card').first();
   await first.getByRole('button', { name: 'Confirm and close', exact: true }).click();
   await expect(first).toHaveAttribute('data-review-state', 'closed');
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   const second = page.locator('.review-card').nth(1);
   await second.getByRole('button', { name: 'Needs change…', exact: true }).click();
   await second
@@ -78,22 +79,20 @@ test('confirmed and waiting-for-agent sections leave the count; zero is a stable
 });
 
 for (const via of ['keyboard', 'pointer'] as const)
-  test(`the list emptying under a ${via}-opened menu focuses the nothing-waits mark, not the body`, async ({
-    page,
-  }) => {
+  test(`the list emptying under a ${via}-opened menu returns focus to More`, async ({ page }) => {
     await page.goto('/');
     await run(page, 'mount');
     await run(page, 'chipPage', { count: 1 });
-    const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
-    if (via === 'keyboard') await trigger.press('Enter');
-    else await trigger.click();
+    const trigger = pendingDot(page, 1);
+    if (via === 'keyboard') await openNeedsYou(page, trigger, 'Enter');
+    else await openNeedsYou(page, trigger);
     await expect(page.getByRole('menu')).toBeVisible();
     await run(page, 'handleQuestions');
     const zero = page.locator('#ask-page-fixture').getByLabel('✓ Nothing waits', { exact: true });
-    await expect(zero).toBeFocused();
+    await expect(moreAction(page)).toBeFocused();
     await expect(page.getByRole('menu')).toHaveCount(0);
-    // A programmatic target only: Tab does not stop on it again.
-    await expect(zero).toHaveAttribute('tabindex', '-1');
+    // Tab never stops on the empty status.
+    await expect(zero).not.toHaveAttribute('tabindex', '0');
     await page.keyboard.press('Shift+Tab');
     await expect(zero).not.toBeFocused();
   });
@@ -102,26 +101,26 @@ test('the list emptying with the menu closed does not take focus', async ({ page
   await page.goto('/');
   await run(page, 'mount');
   await run(page, 'chipPage', { count: 1 });
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   await run(page, 'handleQuestions');
   const zero = page.locator('#ask-page-fixture').getByLabel('✓ Nothing waits', { exact: true });
   await expect(zero).toBeVisible();
   await expect(zero).not.toBeFocused();
 });
 
-test('the header opens the next unanswered question without changing its retained draft', async ({
+test('More opens the next unanswered question without changing its retained draft', async ({
   page,
 }) => {
   await page.goto('/');
   await run(page, 'mount');
   await run(page, 'chipPage');
-  const trigger = page.getByRole('button', { name: /^Needs you:/ });
-  await expect(trigger).toHaveAccessibleName('Needs you: 2');
+  const trigger = pendingDot(page);
+  await expect(trigger).toHaveAccessibleName('Needs you (2)');
   await expect(trigger).toBeVisible();
   // Synthetic activation cannot open the menu.
-  await trigger.evaluate((node) => (node as HTMLButtonElement).click());
+  await moreAction(page).evaluate((node) => (node as HTMLButtonElement).click());
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await trigger.press('Enter');
+  await openNeedsYou(page, trigger, 'Enter');
   await page.getByRole('menuitem', { name: 'Which list version? · Agent 1' }).click();
   const panel = page.locator('[data-question-group]');
   await expect(panel.locator('.question-compact-block')).toBeVisible();
@@ -138,7 +137,7 @@ test('the header opens the next unanswered question without changing its retaine
   await panel.locator('.question-line').first().click();
   const before = await run(page, 'proof');
   const records = await run(page, 'discussionProof');
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Hide read pages? · Agent 1' }).click();
   await expect(panel.locator('.question-line').nth(1)).toBeVisible();
   await expect(panel.getByLabel('Your answer', { exact: true })).toHaveValue(
@@ -156,10 +155,10 @@ test('archived navigation retains the pending target without exposing a write ac
 }) => {
   await mount(page);
   await run(page, 'archive');
-  const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
+  const trigger = pendingDot(page, 1);
   await expect(trigger).toBeVisible();
   const before = await run(page, 'proof');
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Section 1 · Agent 1' }).click();
   const target = page.locator('[data-inline-review]');
   await expect(target).toBeFocused();
@@ -171,11 +170,11 @@ test('replacement markup withdraws vanished targets and Escape returns focus wit
   page,
 }) => {
   await mount(page);
-  const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
-  await trigger.press('ArrowDown');
+  const trigger = pendingDot(page, 1);
+  await openNeedsYou(page, trigger, 'ArrowDown');
   await expect(page.getByRole('menuitem', { name: 'Section 1 · Agent 1' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
+  await expect(moreAction(page)).toBeFocused();
   await run(page, 'change', '<h1>The old section was removed.</h1>');
   await expect(page.locator('[data-inline-review]')).toHaveCount(0);
   await expect(trigger).toHaveCount(0);
@@ -212,59 +211,58 @@ for (const width of [1440, 390])
       await run(page, 'change', mixedSource);
       const root = page.locator('#ask-page-fixture');
       await chooseTheme(root, theme === 'dark' ? 'Dark' : 'Light');
-      const trigger = root.getByRole('button', { name: 'Needs you: 3', exact: true });
+      const trigger = pendingDot(page, 3);
       await expect(trigger).toBeVisible();
       await expect(root.locator('[data-inline-reading]')).not.toHaveAttribute('data-detached');
       await expect(root.locator('[data-inline-review]')).not.toHaveAttribute('data-detached');
       await expect(root.locator('.question-line')).toBeVisible();
-      const initialWidth = (await root.locator('.needs-you-header').boundingBox())!.width;
+      const initialWidth = (await moreAction(page).boundingBox())!.width;
       const widths: number[] = [];
-      // The v2 count chip (#4501): the word at a wide window, the boxed count and a chevron, in the
-      // attention tone; no underline in any state.
-      await expect
-        .poll(async () => (await trigger.innerText()).replace(/\s+/g, ''))
-        .toBe(width === 390 ? '3' : 'Needsyou3');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await expect(trigger).toHaveClass(/tmt-ui-count-chip/);
-      await expect(trigger).toHaveAttribute('data-tone', 'attention');
-      await expect(trigger.locator('.tmt-ui-count')).toHaveText('3');
-      // The word is visible at a wide window and hidden visually on a phone, where the accessible name
-      // still carries the word and the count.
-      await expect(trigger).toHaveAccessibleName('Needs you: 3');
-      if (width === 390) await expect(trigger.locator('.needs-you-wide')).toBeHidden();
-      else await expect(trigger.locator('.needs-you-wide')).toBeVisible();
-      await expect(trigger.locator('svg.tmt-ui-icon')).toHaveCount(1);
+      await expect(trigger).toHaveAccessibleName('Needs you (3)');
+      await expect(trigger).toHaveCSS('background-color', rgb(tokens.browser.color.waiting[theme]));
+      await expect(root.locator('.tmt-ui-topbar .needs-you-header-trigger')).toHaveCount(0);
+      const more = moreAction(page);
       const look = () =>
-        trigger.evaluate((node) => {
+        more.evaluate((node) => {
           const style = getComputedStyle(node);
           return {
             decoration: style.textDecorationLine,
             background: style.backgroundColor,
-            border: style.borderTopColor,
-            colour: style.color,
+            ring: [style.outlineStyle, style.outlineWidth, style.outlineColor],
           };
         });
       await page.mouse.move(0, 0);
       const rest = await look();
       expect(rest.decoration).toBe('none');
-      expect(rest.colour).toBe(rgb(tokens.browser.color.waiting[theme]));
-      await trigger.hover();
+
+      await more.hover();
       const hovered = await look();
       expect(hovered.decoration).toBe('none');
       expect(hovered.background).not.toBe(rest.background);
       await page.mouse.move(0, 0);
-      await trigger.press('Shift+Tab');
+      await more.press('Shift+Tab');
       await page.keyboard.press('Tab');
-      await expect(trigger).toBeFocused();
-      expect((await look()).border).toBe(rgb(tokens.browser.color.focus[theme]));
-      await trigger.evaluate((node) => (node as HTMLButtonElement).blur());
-      expect((await look()).border).toBe(rest.border);
+      await expect(moreAction(page)).toBeFocused();
+      expect((await look()).ring).toEqual([
+        'solid',
+        tokens.browser.metric['focus-width'],
+        rgb(tokens.browser.color.focus[theme]),
+      ]);
+      await more.evaluate((node) => (node as HTMLButtonElement).blur());
+      expect((await look()).ring).toEqual(rest.ring);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
       await capture(page, `needs-you-3-${width}-${theme}`);
       const before = await run(page, 'proof');
-      await trigger.click();
+      await more.click();
+      await expect(
+        page.getByRole('menuitem', { name: 'Needs you (3)', exact: true }),
+      ).toBeVisible();
+      await capture(page, `needs-you-more-${width}-${theme}`);
+      await page.keyboard.press('Escape');
+      await openNeedsYou(page, trigger);
       const menu = page.getByRole('menu');
       await expect(menu.getByRole('group')).toHaveCount(3);
       expect(await menu.locator('.needs-you-header-group').allTextContents()).toEqual([
@@ -295,7 +293,7 @@ for (const width of [1440, 390])
       await expect(menu.locator('.agent-chip-name')).toHaveText(['Agent 1', 'Agent 1', 'Agent 1']);
       await expect(menu.locator('.agent-chip-mark')).toHaveCount(0);
       // The open menu keeps at least 8px from both edges of the window, also on a phone where the
-      // trigger sits near the left edge.
+      // trigger sits on the right.
       const edges = await menu.evaluate((node) => {
         const box = node.getBoundingClientRect();
         return { left: box.left, right: innerWidth - box.right };
@@ -310,9 +308,9 @@ for (const width of [1440, 390])
       await expect(markRead).toBeFocused();
       expect(await run(page, 'proof')).toEqual(before);
       await markRead.press('Enter');
-      await expect(root.getByRole('button', { name: 'Needs you: 2', exact: true })).toBeVisible();
-      widths.push((await root.locator('.needs-you-header').boundingBox())!.width);
-      await root.getByRole('button', { name: 'Needs you: 2', exact: true }).click();
+      await expect(pendingDot(page, 2)).toBeVisible();
+      widths.push((await moreAction(page).boundingBox())!.width);
+      await openNeedsYou(page, pendingDot(page, 2));
       await page.getByRole('menuitem', { name: 'Which layout should ship? · Agent 1' }).click();
       const panel = root.locator('[data-question-group]');
       await expect(
@@ -320,10 +318,10 @@ for (const width of [1440, 390])
       ).toBeFocused();
       await panel.getByLabel('Your answer', { exact: true }).fill('Use the compact layout.');
       await panel.getByRole('button', { name: /^Send/ }).click();
-      await expect(root.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
-      widths.push((await root.locator('.needs-you-header').boundingBox())!.width);
+      await expect(pendingDot(page, 1)).toBeVisible();
+      widths.push((await moreAction(page).boundingBox())!.width);
       await expect(panel.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
-      await root.getByRole('button', { name: 'Needs you: 1', exact: true }).click();
+      await openNeedsYou(page, pendingDot(page, 1));
       await page.getByRole('menuitem', { name: 'Confirm the scope · Agent 1' }).click();
       const confirm = root
         .locator('[data-inline-review]')
@@ -333,10 +331,11 @@ for (const width of [1440, 390])
       const zero = root.getByLabel('✓ Nothing waits', { exact: true });
       await expect(zero).toBeVisible();
       await expect(zero.getByRole('button')).toHaveCount(0);
-      // The entry's slot is its own width while something waits; at zero only a one-pixel anchor stays.
-      // The chip is as wide at 3, 2 and 1: the count box has one width for a single digit.
-      if (width <= 900) expect(initialWidth).toBe(24);
-      else expect(initialWidth).toBeGreaterThan(40);
+      await expect(pendingDot(page)).toHaveCount(0);
+      await more.click();
+      await expect(page.getByRole('menuitem', { name: /^Needs you/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      expect((await more.boundingBox())!.width).toBe(initialWidth);
       expect(widths).toEqual([initialWidth, initialWidth]);
       expect((await zero.boundingBox())!.width).toBeLessThanOrEqual(1);
       expect((await run(page, 'proof')).actions).toEqual(['status:resolve', 'status:resolve']);
@@ -362,7 +361,7 @@ ${blocks(groups, (index) => `<div>Decision ${index + 1}: <tmt-questions data-id=
 }
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`a long list shows 99+ and keeps the exact count in the name at ${width} ${theme}`, async ({
+    test(`a long list keeps the exact count on More and its menu row at ${width} ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -372,13 +371,13 @@ for (const width of [1440, 390])
       await run(page, 'change', waitingPage(50, 50, 20));
       const root = page.locator('#ask-page-fixture');
       await chooseTheme(root, theme === 'dark' ? 'Dark' : 'Light');
-      const trigger = root.getByRole('button', { name: 'Needs you: 120', exact: true });
+      const trigger = pendingDot(page, 120);
       await expect(trigger).toBeVisible();
-      await expect(trigger.locator('.tmt-ui-count')).toHaveText('99+');
-      await expect(trigger).toHaveAccessibleName('Needs you: 120');
-      if (width === 390) await expect(trigger.locator('.needs-you-wide')).toBeHidden();
-      // The chip fits the header: nothing scrolls sideways and its edge is inside the window.
-      const right = await trigger.evaluate((node) => node.getBoundingClientRect().right);
+      await expect(trigger).toHaveAccessibleName('Needs you (120)');
+      await moreAction(page).click();
+      const row = page.getByRole('menuitem', { name: 'Needs you (120)', exact: true });
+      await expect(row).toBeVisible();
+      const right = await row.evaluate((node) => node.getBoundingClientRect().right);
       expect(right).toBeLessThanOrEqual(width);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -396,7 +395,7 @@ test('a row without an agent keeps its title in line with the rows that have one
     'change',
     `<h1>Mixed</h1><tmt-read data-id="a0000000-0000-4000-8000-000000600001" data-agent="Agent 1" data-why="Read it."><h2 data-title>With an agent</h2><p>Body.</p></tmt-read><tmt-review data-id="a0000000-0000-4000-8000-000000600002"><h2 data-title>Without an agent</h2><p>Body.</p></tmt-review>`,
   );
-  await page.getByRole('button', { name: 'Needs you: 2', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 2));
   const rows = page.getByRole('menu').locator('.needs-you-header-row');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(1).locator('.tmt-ui-avatar')).toHaveCount(0);
@@ -413,7 +412,7 @@ test('the menu does not shift the authored page under the fixed header', async (
   await mount(page);
   const padding = await page.locator('body').evaluate((node) => getComputedStyle(node).paddingTop);
   const top = (await page.locator('#ask-page-fixture iframe').boundingBox())!.y;
-  await page.getByRole('button', { name: 'Needs you: 1', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 1));
   await expect(page.getByRole('menu')).toBeVisible();
   expect(await page.locator('body').evaluate((node) => getComputedStyle(node).paddingTop)).toBe(
     padding,
@@ -437,8 +436,8 @@ for (const width of [390, 320])
       'change',
       `<h1>Long labels</h1><tmt-review data-id="a0000000-0000-4000-8000-000000500105" data-agent="${agent}"><h2 data-title>${title}</h2><p>The section remains on the page.</p></tmt-review>`,
     );
-    const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
-    await trigger.click();
+    const trigger = pendingDot(page, 1);
+    await openNeedsYou(page, trigger);
     const row = page.getByRole('menuitem', { name: `${title} · ${agent}`, exact: true });
     await expect(row).toBeVisible();
     // Two lines, each contained and ellipsized: the title, then the agent.
@@ -471,7 +470,7 @@ for (const width of [390, 320])
       true,
     );
     await page.keyboard.press('Escape');
-    await expect(trigger).toBeFocused();
+    await expect(moreAction(page)).toBeFocused();
     expect((await run(page, 'proof')).actions).toEqual([]);
   });
 
@@ -482,10 +481,10 @@ test('archived readings keep cosmetic focus without Mark read or a notification'
   await run(page, 'mount');
   await run(page, 'change', mixedSource);
   const root = page.locator('#ask-page-fixture');
-  await expect(root.getByRole('button', { name: 'Needs you: 3', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 3)).toBeVisible();
   await run(page, 'archive');
   const before = await run(page, 'proof');
-  await root.getByRole('button', { name: 'Needs you: 3', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 3));
   await page.getByRole('menuitem', { name: 'Read the summary · Agent 1' }).click();
   const reading = root.locator('[data-inline-reading]');
   await expect(reading).toBeFocused();
@@ -500,7 +499,7 @@ test('Needs-you entries are links and modified activation leaves this page uncha
   await mount(page, { sections: 2, group: true });
   const before = await run(page, 'proof');
   const threads = await run(page, 'discussionProof');
-  await page.getByRole('button', { name: 'Needs you: 4', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 4));
   const menu = page.getByRole('menu');
   const link = menu.getByRole('menuitem', { name: 'First heading? · Agent 1' });
   await expect(link).toHaveJSProperty('tagName', 'A');
@@ -574,10 +573,10 @@ test('separate placements count each registered question and name the remaining 
   await page.goto('/');
   await run(page, 'mount');
   await run(page, 'questionGroup', { split: true });
-  const trigger = page.getByRole('button', { name: /^Needs you:/ });
-  await expect(trigger).toHaveAccessibleName('Needs you: 2');
+  const trigger = pendingDot(page);
+  await expect(trigger).toHaveAccessibleName('Needs you (2)');
   await expect(trigger).toBeVisible();
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   const item = page.getByRole('menuitem', { name: 'Which heading should we use? · Agent 1' });
   await expect(item).toHaveCount(1);
   await item.click();
@@ -586,9 +585,9 @@ test('separate placements count each registered question and name the remaining 
   await page.getByLabel('Keep it', { exact: true }).check();
   await page.getByRole('button', { name: 'Send answer · to @Agent 1', exact: true }).click();
   await expectAnswered(rows.first(), 'Keep it');
-  await expect(trigger).toHaveAccessibleName('Needs you: 1');
+  await expect(trigger).toHaveAccessibleName('Needs you (1)');
   const records = await run(page, 'discussionProof');
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   await expect(
     page.getByRole('menuitem', { name: 'What should the introduction say? · Agent 1' }),
   ).toHaveCount(1);
@@ -608,9 +607,9 @@ test('removed question targets leave Needs you while their registered records re
   await page.goto('/');
   await run(page, 'mount');
   await run(page, 'chipPage', { count: 1 });
-  await expect(page.getByRole('button', { name: 'Needs you: 1', exact: true })).toBeVisible();
+  await expect(pendingDot(page, 1)).toBeVisible();
   await run(page, 'change', '<p>The question passage was removed.</p>');
-  await expect(page.getByRole('button', { name: /^Needs you:/ })).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
   await expect(
     page.locator('#ask-page-fixture').getByLabel('✓ Nothing waits', { exact: true }),
   ).toHaveCount(1);
@@ -625,14 +624,14 @@ test('confirmed Clear all survives reload for this viewer and a changed question
   };
   await page.goto('/');
   await mountAttention();
-  const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
-  await trigger.click();
+  const trigger = pendingDot(page, 1);
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Clear all waiting items?', exact: true });
   await expect(confirm).toBeVisible();
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(trigger).toBeVisible();
-  await trigger.click();
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   await confirm.getByRole('button', { name: 'Clear all', exact: true }).click();
   await expect(confirm).toBeHidden();
@@ -656,10 +655,8 @@ test('Clear all versions belong to the authored target, not neighboring anchor c
   const source =
     '<p>Neighbor text.</p><tmt-review data-id="10000000-0000-4000-8000-000000000601" data-agent="Agent 1"><h2 data-title>Review section</h2><p>Original section body.</p></tmt-review>';
   await run(page, 'change', source);
-  const trigger = page
-    .locator('#ask-page-fixture')
-    .getByRole('button', { name: 'Needs you: 1', exact: true });
-  await trigger.click();
+  const trigger = pendingDot(page, 1);
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   await page
     .getByRole('dialog', { name: 'Clear all waiting items?', exact: true })
@@ -680,8 +677,8 @@ test('Clear all confirmation keeps its captured list while the page refreshes', 
   await page.goto('/');
   await run(page, 'mount', { persistAttention: true });
   await run(page, 'chipPage', { count: 1 });
-  const trigger = page.getByRole('button', { name: 'Needs you: 1', exact: true });
-  await trigger.click();
+  const trigger = pendingDot(page, 1);
+  await openNeedsYou(page, trigger);
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Clear all waiting items?', exact: true });
   await expect(confirm).toBeVisible();
@@ -705,7 +702,7 @@ test('Clear all retains partial completion and retries the remaining acknowledge
     'change',
     `${source}<tmt-review data-id="10000000-0000-4000-8000-000000000602" data-agent="Agent 1"><h2 data-title>Separate review</h2><p>Review this content.</p></tmt-review>`,
   );
-  await page.getByRole('button', { name: 'Needs you: 2', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 2));
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Clear all waiting items?', exact: true });
   await run(page, 'failAttentionOnce');
@@ -715,13 +712,13 @@ test('Clear all retains partial completion and retries the remaining acknowledge
   expect(completed).toHaveLength(1);
   await confirm.getByRole('button', { name: 'Clear all', exact: true }).click();
   await expect(confirm).toBeHidden();
-  await expect(page.getByRole('button', { name: /^Needs you:/ })).toHaveCount(0);
+  await expect(pendingDot(page)).toHaveCount(0);
   expect(await run(page, 'discussionProof')).toEqual(completed);
 });
 
 test('Clear all confirmation belongs to its page and closes on navigation', async ({ page }) => {
   await mount(page, { sections: 1 });
-  await page.getByRole('button', { name: 'Needs you: 1', exact: true }).click();
+  await openNeedsYou(page, pendingDot(page, 1));
   await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Clear all waiting items?', exact: true });
   await expect(confirm).toBeVisible();

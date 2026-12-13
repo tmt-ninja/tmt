@@ -372,7 +372,7 @@ export const text = {
   reviewTo: 'Goes to {agent}',
   reviewNoRecipient: 'Stays on the page, no one is asked',
   needsYouWord: 'Needs you',
-  needsYouLabel: (count: number) => `Needs you: ${count}`,
+  needsYouLabel: (count: number) => `Needs you (${count})`,
   needsYouNothing: '✓ Nothing waits',
   needsYouUnavailable: 'Waiting items unavailable',
   needsYouClear: 'Clear all',

@@ -186,7 +186,7 @@ export const sideRailDoc: ComponentDoc = {
     ['do', 'Keep the rail’s order: Chat, Comments, Select, Tidy to-dos.'],
     [
       'do',
-      'Put the page’s More menu in `end`: the column’s foot on a wide window, the phone bar’s last item.',
+      'Put the page’s More menu in `end`: after the separator on a wide window, the phone bar’s last item.',
     ],
     ['do', 'Let the panel push the page from 1280px, so nothing on the page is covered.'],
     ['dont', 'Put the outline in the panel: the outline strip stays its own control.'],

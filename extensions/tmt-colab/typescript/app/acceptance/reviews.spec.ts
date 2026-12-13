@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openNeedsYou, pendingDot as pending } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   createPage,
@@ -13,9 +14,6 @@ import { captureResponsive } from './harness/captures.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
-
-const pending = (page: import('@playwright/test').Page, count: number) =>
-  page.getByRole('button', { name: `Needs you: ${count}`, exact: true });
 
 test('a section confirmed in the browser is a resolved thread to the CLI, and an agent resolve never closes one', async () => {
   await withWorld(async (world) => {
@@ -267,14 +265,12 @@ test('Clear all persists exact viewer acknowledgements without answering or deci
     const other = await openPage(door, peer, created);
     await expect(pending(page, 3)).toBeVisible();
     await expect(pending(other, 3)).toBeVisible();
-    await pending(page, 3).click();
     const openMenu = async () => {
-      if (
-        (await page.locator('.needs-you-header-trigger').getAttribute('aria-expanded')) !== 'true'
-      )
-        await pending(page, 3).click();
-      await expect(page.getByRole('menu')).toBeVisible();
+      const menu = page.getByRole('menu').and(page.locator('.needs-you-header-menu'));
+      if (!(await menu.isVisible())) await openNeedsYou(page, pending(page, 3));
+      await expect(menu).toBeVisible();
     };
+    await openMenu();
     await captureResponsive(page, 'needs-you-current-menu', openMenu);
     await openMenu();
     await page.getByRole('menuitem', { name: 'Clear all', exact: true }).click();
@@ -282,7 +278,7 @@ test('Clear all persists exact viewer acknowledgements without answering or deci
     await captureResponsive(page, 'needs-you-clear-confirm');
     await confirm.getByRole('button', { name: 'Clear all', exact: true }).click();
     await expect(confirm).toBeHidden();
-    await expect(page.getByRole('button', { name: /^Needs you:/ })).toHaveCount(0);
+    await expect(pending(page)).toHaveCount(0);
     await expect(pending(other, 2)).toBeVisible();
     const threads = JSON.parse(
       run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
@@ -333,7 +329,7 @@ test('Clear all persists exact viewer acknowledgements without answering or deci
       '<p>All passages removed.</p>',
       agent.pane,
     );
-    await expect(page.getByRole('button', { name: /^Needs you:/ })).toHaveCount(0);
+    await expect(pending(page)).toHaveCount(0);
     await captureResponsive(page, 'needs-you-unanchored-empty');
   });
 });

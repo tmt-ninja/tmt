@@ -129,6 +129,13 @@ for (const width of [1440, 390])
             );
             await expect(status).toBeVisible();
           }
+          if (surface === 'chat' && state === 'unknown') {
+            const send = composer.locator('.tmt-chat-composer-send');
+            await expect(send).toBeInViewport({ ratio: 1 });
+            const field = (await composer.locator('.tmt-chat-composer-field').boundingBox())!;
+            const panel = (await window.boundingBox())!;
+            expect(field.x + field.width).toBeLessThanOrEqual(panel.x + panel.width);
+          }
           await expect(
             // A new thread's card sends with Comment (m3, #7089).
             composer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),

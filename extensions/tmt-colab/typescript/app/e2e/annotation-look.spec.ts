@@ -24,21 +24,14 @@ const rule = {
   light: rgb(tokens.browser.surface.rule.light),
   dark: rgb(tokens.browser.surface.rule.dark),
 };
-/** The side panel's edge (#7026): one rule along its start beside the page, or, as a phone's sheet,
- * a whole border; either way in --tmt-ui-surface-rule. */
+// The floating panel has one continuous edge on desktop and phone.
 async function expectCommentsEdge(panel: Locator, theme: 'light' | 'dark') {
   const side = panel.page().locator('.tmt-side-panel:not([hidden])');
-  const edge = await side.evaluate((node) => {
-    const before = getComputedStyle(node, '::before');
-    const own = getComputedStyle(node);
-    return {
-      phone: innerWidth <= 760,
-      before: { display: before.display, width: before.width, color: before.backgroundColor },
-      border: { width: own.borderTopWidth, color: own.borderTopColor },
-    };
-  });
-  if (edge.phone) expect(edge.border).toEqual({ width: '1px', color: rule[theme] });
-  else expect(edge.before).toEqual({ display: 'block', width: '1px', color: rule[theme] });
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    await expect(side).toHaveCSS(`border-${edge}-width`, '1px');
+    await expect(side).toHaveCSS(`border-${edge}-style`, 'solid');
+    await expect(side).toHaveCSS(`border-${edge}-color`, rule[theme]);
+  }
 }
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {

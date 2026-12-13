@@ -686,6 +686,17 @@ for (const width of [1440, 390])
         const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
         expect(rail.y + rail.height).toBe(minimum.viewport.height);
         expect(minimum.drawer.bottom).toBeLessThanOrEqual(rail.y);
+        const capsule = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
+        expect(minimum.drawer.top).toBeGreaterThanOrEqual(capsule.y + capsule.height);
+        const chat = page.getByRole('tab', { name: 'Chat', exact: true });
+        await expect(chat).toBeVisible();
+        expect(
+          await chat.evaluate((tab) => {
+            const { x, y, width, height } = tab.getBoundingClientRect();
+            return tab.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          }),
+        ).toBe(true);
+        await page.screenshot({ path: `${captureDir}/chat-minimum-${width}-${theme}.png` });
         visibleChatComposer(minimum);
         expect(minimum.composer.height).toBeCloseTo(long.composer.height, 1);
         expect(minimum.history.height).toBeLessThanOrEqual(1);

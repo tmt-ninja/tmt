@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { composeChat, openChat, openPage, run, sendChat } from './harness/ask.js';
-import { pageAction } from '../test/page-actions.js';
+import { openNeedsYou, pageAction, pendingDot } from '../test/page-actions.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
@@ -58,9 +58,9 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     await expect(mine.getByRole('heading')).toContainText('My team');
     await expect(mine.locator('.team-work-name > a')).toHaveText(['gui-4']);
     await expect(mine.locator('.team-work-up')).toHaveCount(0);
-    const pending = page.getByRole('button', { name: 'Needs you: 1', exact: true });
+    const pending = pendingDot(page, 1);
     await expect(pending).toBeVisible();
-    await pending.click();
+    await openNeedsYou(page, pending);
     const waiting = page.getByRole('menuitem').filter({ hasText: prompt });
     await expect(waiting).toHaveAttribute('href', /anchor=block-[0-9a-f-]+$/);
     await waiting.click();

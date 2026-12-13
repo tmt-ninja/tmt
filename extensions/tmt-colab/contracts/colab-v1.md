@@ -3875,7 +3875,7 @@ rules: binding an agent that another readable, unarchived page holds refuses the
 `COLAB_AGENT_TAKEN` (reason `agent-taken`) and names that page; clearing needs no admission, and
 an archived page holds no agent. Only the owner's CLI and agent-page sync write it: a browser
 `page.set` that names it is invalid. It is display and grouping data, not authority.
-On a team Work page made of blocks, the header's Needs you menu lists live registered
+On a team Work page made of blocks, More > Needs you lists live registered
 question blocks with a verified open state. Choosing an item goes to that question block.
 The menu uses the existing per-reader acknowledgement, versioned against the admitted
 question form and state.
@@ -4564,7 +4564,7 @@ current exchange and a resolved reading ID; it has no publication authority. Unk
 stale requests do nothing. Reading slots consume only the remaining existing 250-slot budget,
 in document order, and never displace an existing question or review control.
 
-The page-header Needs you menu includes only current anchored targets. Removing a target
+The page’s Needs you menu under More includes only current anchored targets. Removing a target
 keeps its authored and discussion records. Confirmed Clear all invokes the existing Mark read
 for each listed reading, without navigation. For listed questions and reviews it
 publishes a viewer-owned `messages` record keyed `<actionId>:needs-you-handled`, with exactly
@@ -4656,7 +4656,7 @@ when, the note) with Reopen. The note, the fields and `Goes to @<agent>` or `Sta
 one is asked` follow. It follows Colab's effective theme and takes its position from the inline slot channel (`{id,height}`, no
 answer geometry). A closed section fades but stays expanded: the frame sets a renderer-managed
 attribute from the parent's closed set, so its content stays in the DOM, selectable and in the
-text map, and annotations inside it keep resolving. The page head's `Needs you N` menu counts
+text map, and annotations inside it keep resolving. The page’s `More > Needs you (N)` menu counts
 each waiting review section once, alongside unread reading anchors and unanswered question
 blocks. A question group with any unanswered questions counts once; a standalone question is
 one block. Changes requested from an agent and closed sections do not count. IDs are never
@@ -4666,17 +4666,17 @@ in Comments like any open annotation, while a waiting section with no thread sti
 Needs you. Archived pages retain cosmetic navigation without publication controls. The owner-list
 count uses the same definition over its verified static-source fold (see [Page summary](#page-summary-2588)); collection per-item details are separate.
 
-The header menu groups targets in reading, answer and review order, omitting empty groups.
+A waiting dot on More signals a nonzero count once the page is ready. The menu groups targets in reading, answer and review order, omitting empty groups.
 Search results and in-app page links expose real hrefs. Modified clicks retain native browser
 activation; Ctrl/Cmd+Enter opens the selected result in a new tab and Shift+Enter in a new
 window, leaving the search open in the current tab. Plain click/Enter retain existing navigation.
-Header target links open the full page, with the existing reading hint for reading targets;
-ordinary header selection retains the local scroll/focus behavior below.
+Needs you target links open the full page, with the existing reading hint for reading targets;
+ordinary menu selection retains the local scroll/focus behavior below.
 Picking a target only scrolls and focuses its first available action (or its retained content
 when read-only); a compact question group opens on its first unanswered question. It never
-marks read, answers, confirms or sends. At zero the header shows neutral `✓ Nothing waits`,
-without a menu; compact headers show `✓` with the same accessible name. If the list empties
-while the menu is open, that mark takes keyboard focus rather than the body. Neither a menu count
+marks read, answers, confirms or sends. At zero the dot and menu entry disappear. The accessible
+`✓ Nothing waits` status remains. When the open list empties or Escape dismisses it, focus
+returns to More. Neither a menu count
 nor a rendered target grants writer admission.
 
 **Channel.** The `colab.render.questions` request carries a closed `reviews` array of
