@@ -97,10 +97,16 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		a.refreshWanted, a.work.explicit = true, true
 	case name == "AllowOnce" || name == "FocusHour" || name == "EndFocus" || name == "ReleaseHeld" && focus == sectionMatrix || name == "PlanToggle" && rules:
 		a.orchRequest(name)
-	case name == "ReleaseHeld" || name == "PlanToggle" || name == "JobNew" || name == "JobPause" || name == "JobRun" || name == "OrchestrationEdit" && jobs:
-		if jobs {
-			a.say("Job changes from Activity join with the Timers write owner.")
-		}
+	case jobs && name == "PlanOnly":
+		a.openActivityJob()
+	case jobs && (name == "JobPause" || name == "PlanToggle"):
+		a.activityJobAction('p')
+	case jobs && (name == "JobRun" || name == "ReleaseHeld"):
+		a.activityJobAction('x')
+	case jobs && name == "JobNew":
+		a.activityJobAction('n')
+	case jobs && name == "OrchestrationEdit":
+		a.activityJobAction('E')
 	case name == "PlanOnly" && rules && state.onEnded:
 		state.endedOpen = !state.endedOpen
 	case (name == "PlanOnly" || name == "OrchestrationEdit") && focus == sectionMatrix:

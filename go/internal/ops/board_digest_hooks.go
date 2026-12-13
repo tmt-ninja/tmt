@@ -14,7 +14,7 @@ func (a *boardApp) digestKey(key tui.KeyEvent) bool {
 		a.digestMenuEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
 	}
-	if a.tab != TabAgents || a.modalOpen() || a.input != nil || a.searching {
+	if a.tab != TabAgents && !(a.tab == TabActivity && a.orch.section == sectionAgents) || a.modalOpen() || a.input != nil || a.searching {
 		return false
 	}
 	name, ok := eventName(key)
@@ -45,7 +45,7 @@ func (a *boardApp) digestMouse(event tui.MouseEvent) bool {
 		a.heldMouse(event)
 		return true
 	}
-	if a.tab == TabAgents && !a.modalOpen() && a.input == nil && !a.searching && left(event, tui.MouseDown) {
+	if !a.modalOpen() && a.input == nil && !a.searching && left(event, tui.MouseDown) {
 		for _, cell := range a.digest.cells {
 			if cell.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 				a.openHeld(cell)
@@ -102,9 +102,6 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 		buffer.SetStyle(tui.NewRect(cursor.X, cursor.Y, 1, 1), a.look.selection())
 	}
 }
-
-// digestHints are the Activity tab's keys for the footer.
-func (a *boardApp) digestHints(width int) []keyHint { return nil }
 
 // activitySummaryChart is the summary band's height when it draws the
 // chart (digest_dashboard/summary.rs CHART_BAND).

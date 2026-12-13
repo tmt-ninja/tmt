@@ -180,6 +180,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.renderRecovery(buffer, body)
 	a.renderOrchWhy(buffer, body)
+	if message := a.orch.jobText; message != nil {
+		message.paint(buffer, body, a.look)
+	}
 	a.renderPlanForm(buffer, body)
 	if a.roomChecklistShown() {
 		a.roomChecklist.render(buffer, a.look, body)

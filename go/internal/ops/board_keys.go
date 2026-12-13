@@ -224,6 +224,13 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.roomChecklistShown():
 		a.roomChecklistEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.orch.jobText != nil:
+		if key.Code.Kind == tui.KeyEsc || key.Code == tui.CharKey('q') {
+			a.orch.jobText = nil
+		} else {
+			a.orch.jobText.scroll.Input(tui.Event{Kind: tui.EventKey, Key: key})
+		}
+		return true
 	case a.orch.why != nil:
 		a.orchWhyEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true

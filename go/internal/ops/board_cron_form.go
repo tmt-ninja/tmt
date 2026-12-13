@@ -81,6 +81,7 @@ func (a *boardApp) postCron(req cronRequest) {
 		return func(a *boardApp) {
 			a.cron.writing = false
 			a.cron.due = true
+			a.orch.requested = nil
 			if err != nil {
 				a.notice = &boardNotice{text: err.Message, failed: true}
 				return

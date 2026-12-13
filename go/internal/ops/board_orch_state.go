@@ -136,7 +136,8 @@ type orchState struct {
 	// form is the rule editor; a hidden one keeps its draft.
 	form *orchPlanForm
 	// why is the open Why dialog.
-	why *orchWhy
+	why     *orchWhy
+	jobText *activityJobText
 	// requested is the read last asked for on the read lane.
 	requested *orchRead
 }

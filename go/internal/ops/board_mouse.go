@@ -249,6 +249,14 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.activityPlanEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return true
 	}
+	if message := a.orch.jobText; message != nil {
+		if left(event, tui.MouseDown) && !message.outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			a.orch.jobText = nil
+		} else {
+			message.scroll.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
+	}
 	if a.orch.why != nil {
 		// An outside press closes the dialog and is taken.
 		at := tui.Position{X: event.Column, Y: event.Row}

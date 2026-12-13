@@ -162,6 +162,7 @@ func (a *boardApp) heldKey(key tui.KeyEvent) {
 		if a.snapshot() != nil && a.snapshot().Roster.contains(p.target) {
 			a.digest.held = nil
 			a.modal = false
+			a.selectTab(TabAgents)
 			a.workspace.Selected = &p.target
 			a.rightTab = RightTalk
 			a.composeMessage()
