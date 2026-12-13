@@ -1,0 +1,178 @@
+<article id="blog-article"><style>
+.post-shell{width:100%;max-width:1160px;padding:40px 32px 76px}
+.post-heading{max-width:none;margin:18px 0 0;padding-bottom:30px}
+.post-heading h1{font-size:clamp(32px,4vw,50px);margin-bottom:16px}
+.post-heading>.post-summary{max-width:740px;font-size:17px;color:#aaa59c}
+#blog-article{font-size:16px;line-height:1.68}
+#blog-article .section-title{line-height:1.25;letter-spacing:-.03em;font-size:25px;margin:0 0 18px;font-weight:600;color:#f2efe9}
+#blog-article p{margin:0 0 16px}
+#blog-article strong{color:#f1ede4}
+#blog-article strong.hl{color:#f1ede4;background:linear-gradient(transparent 50%,rgba(226,69,44,.48) 50%);padding:0 2px}
+#blog-article .spread{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:5%;align-items:center;padding:36px 0;border-bottom:1px solid #2b2b2b}
+#blog-article .spread>div{min-width:0}
+#blog-article .spread p:last-child{margin:0}
+#blog-article .pulse{margin:0;width:100%;max-width:680px;overflow-x:auto}
+#blog-article .pulse svg{display:block;width:100%;height:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#blog-article .pulse figcaption{margin:10px 0 0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#a39d93}
+#blog-article .pulse .dash{stroke-dasharray:4 3}
+#blog-article .pulse .aL{text-anchor:start}
+#blog-article .pulse .aM{text-anchor:middle}
+#blog-article .pulse .aR{text-anchor:end}
+#blog-article .pulse .m11{font-size:11px}
+#blog-article .pulse .m12{font-size:12px}
+#blog-article .pulse .m13{font-size:13px}
+#blog-article .pulse .m14{font-size:14px}
+#blog-article .pulse .m16{font-size:16px;font-weight:700}
+#blog-article .pulse .m28{font-size:28px;font-weight:700}
+#blog-article .quote{margin:0 0 18px;border-left:2px solid #e2452c;padding-left:16px;color:#f1ede4}
+#blog-article .quote p{margin:0 0 6px}
+#blog-article .quote .cite{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#8f8b84}
+#blog-article .end{margin:32px auto 0;max-width:760px;width:100%}
+#blog-article .end details{margin-top:18px;border-top:1px solid #262626;padding-top:14px}
+#blog-article .end summary{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;color:#c9c5bd}
+#blog-article .end table{border-collapse:collapse;width:100%;margin-top:12px;font-size:13px}
+#blog-article .end th,#blog-article .end td{border-bottom:1px solid #2b2b2b;padding:7px 8px;text-align:right;white-space:nowrap}
+#blog-article .end th:first-child,#blog-article .end td:first-child{text-align:left}
+@media(max-width:899px){.post-shell{max-width:690px;padding:24px 20px 55px}.post-heading{padding-bottom:24px}#blog-article .spread{display:block;padding:26px 0}#blog-article .pulse{margin:22px 0 0}#blog-article .section-title{font-size:23px}.post-heading>.post-summary{font-size:16px}}
+@media(max-width:520px){#blog-article .pulse .m11{font-size:13px}#blog-article .pulse .m12{font-size:14px}#blog-article .pulse .m14{font-size:16px}#blog-article .pulse .m16{font-size:18px}#blog-article .pulse figcaption{font-size:11px}}
+</style>
+
+<div class="spread"><div>
+<blockquote class="quote"><p>“We’re increasing GPT-6.3 Astra usage by 3x compared to GPT-6.2 Astra for ChatGPT Plus, Pro, and Business users”</p><span class="cite">— OpenAI, <a href="https://openai.com/index/introducing-gpt-6-3-astra/">Introducing GPT-6.3 Astra</a> (excerpt)</span></blockquote>
+<p>OpenAI dropped GPT-6.3 Astra with a 3× usage boost. Assuming the Pro Lite ($100/mo) meter previously burned in proportion to API list prices, our <a href="https://tmt.ninja/blog/posts/what-one-percent-buys-two-reset-weeks/">prior Pro Lite weeks</a> bought <strong>$5.30–$6.56</strong> of OpenAI API value per 1%—so a literal 3× jump would sit around <strong>$15.9–$19.7</strong>.</p>
+<p>Across our first 34 hours (50% of the weekly limit), direct rollout logs show <strong class="hl">$11.61 per 1% (~$1,161 full week)</strong>: <strong>1.8×–2.2×</strong> our prior Pro Lite weeks, and already ahead of our October $200 Pro 200 weeks ($970–$1,065).</p>
+</div><figure class="pulse"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 340" role="img" aria-label="Pro Lite ($100/mo) API-equivalent dollars per 1% across observed windows: 11/18 W3 (55% Astra 6.2) $6.56; 11/25 Windows B to D (Sol 6.2) $5.46 to $5.54; 12/02 full window (Sol 6.2) $5.30; 12/12 GPT-6.3 Astra (50% used so far, direct rollout audit) $11.61, or 2.2x the 12/02 week.">
+<rect width="680" height="340" fill="#0a0a0a"></rect>
+<text x="22" y="34" fill="#c9c5bd" class="m12 aL">01 /</text>
+<text x="72" y="34" fill="#f2efe9" class="m12 aL">Pro Lite ($100/mo)  ·  API value per 1%</text>
+<path d="M22 52H658" stroke="#343434" fill="none" stroke-width="1"></path>
+
+
+<text x="22" y="96" fill="#c9c5bd" class="m13 aL">11/18 · W3</text>
+<text x="22" y="114" fill="#8f8b84" class="m11 aL">98% · 55% Astra 6.2</text>
+<rect x="210" y="78" width="164.0" height="34" fill="#5b7fa6"><title>11/18 W3 · $6.56/1% ($656 full week)</title></rect>
+<text x="388" y="100" fill="#c9c5bd" class="m16 aL">$6.56</text>
+
+
+<text x="22" y="162" fill="#c9c5bd" class="m13 aL">11/25 · B–D</text>
+<text x="22" y="180" fill="#8f8b84" class="m11 aL">93–100% · Sol 6.2</text>
+<rect x="210" y="144" width="138.5" height="34" fill="#524f49"><title>11/25 Windows B–D · $5.46–$5.54/1%</title></rect>
+<text x="362" y="166" fill="#c9c5bd" class="m16 aL">$5.46–5.54</text>
+
+
+<text x="22" y="228" fill="#c9c5bd" class="m13 aL">12/02 · full</text>
+<text x="22" y="246" fill="#8f8b84" class="m11 aL">100% · Sol 6.2</text>
+<rect x="210" y="210" width="132.5" height="34" fill="#524f49"><title>12/02 full 0→100% · $5.30/1%</title></rect>
+<text x="356" y="232" fill="#c9c5bd" class="m16 aL">$5.30</text>
+
+
+<text x="22" y="294" fill="#f2efe9" class="m13 aL">12/12 · Astra 6.3</text>
+<text x="22" y="312" fill="#e2452c" class="m11 aL">50% used · 11 rollouts</text>
+<rect x="210" y="276" width="290.2" height="34" fill="#e2452c"><title>12/12–13 GPT-6.3 Astra · $11.61/1% ($11.50–$11.73, ~$1,161 full week)</title></rect>
+<text x="514" y="298" fill="#f2efe9" class="m16 aL">$11.61</text>
+<text x="588" y="298" fill="#e2452c" class="m13 aL">2.2× vs 12/02</text>
+</svg><figcaption>Pro Lite ($100/mo) API-equivalent USD per 1% across our last four measured periods. 12/12 GPT-6.3 Astra covers 11 local rollout files at 50% used ($11.50–$11.73 rounding range).</figcaption></figure></div>
+
+<div class="spread"><div>
+<div class="section-title" role="heading">Half the week gone in 34 hours</div>
+<p>Our agents burned <strong class="hl">50% of the shared weekly limit</strong> while only <strong>20.2%</strong> of the seven-day window had elapsed, logging <strong>$580.69</strong> of GPT-6.3 Astra work at standard API prices.</p>
+<p>Even though Astra costs 4× Sol 6.2 per token ($8 vs $2/M fresh input), getting 2.2× more API dollars per point means the meter drops noticeably slower than earlier Astra runs. Paid credit balance stayed unchanged across the entire window.</p>
+</div><figure class="pulse"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" role="img" aria-label="Pro Lite weekly limit used reached 50% in 34 hours versus 20.2% of the week elapsed. Snapshots: Dec 12 12:50 1%, 16:48 8%, 20:05 16%, Dec 13 15:23 40%, 15:43 41%, 21:53 50%.">
+<rect width="680" height="350" fill="#0a0a0a"></rect>
+<text x="22" y="34" fill="#c9c5bd" class="m12 aL">02 /</text>
+<text x="72" y="34" fill="#f2efe9" class="m12 aL">50% used in 34 hours  ·  Dec 12–13</text>
+<path d="M22 52H658" stroke="#343434" fill="none" stroke-width="1"></path>
+
+<text x="22" y="84" fill="#f2efe9" class="m14 aL">Weekly limit used</text>
+<text x="658" y="84" fill="#e2452c" class="m16 aR">50% used</text>
+<rect x="22" y="96" width="636" height="24" fill="#1c1c1c"></rect>
+<rect x="22" y="96" width="318.0" height="24" fill="#e2452c"><title>50% of weekly limit used at Dec 13 21:53 CST</title></rect>
+<line x1="150.5" x2="150.5" y1="88" y2="132" stroke="#f2efe9" stroke-width="2" class="dash"></line>
+<text x="158" y="144" fill="#c9c5bd" class="m12 aL">20.2% of week elapsed</text>
+
+<path d="M56 300H650" stroke="#343434" fill="none" stroke-width="1"></path>
+<path d="M56 245H650" stroke="#222222" fill="none" stroke-width="1"></path>
+<path d="M56 190H650" stroke="#222222" fill="none" stroke-width="1"></path>
+<text x="48" y="304" fill="#8f8b84" class="m12 aR">0%</text>
+<text x="48" y="249" fill="#8f8b84" class="m12 aR">25%</text>
+<text x="48" y="194" fill="#8f8b84" class="m12 aR">50%</text>
+
+<polyline points="88,297.8 184,282.4 280,264.8" fill="none" stroke="#f0a08f" stroke-width="2.5"></polyline>
+<line x1="280" x2="416" y1="264.8" y2="212.0" stroke="#8f8b84" stroke-width="1.5" class="dash"></line>
+<text x="348" y="232" fill="#8f8b84" class="m11 aM">overnight</text>
+<polyline points="416,212.0 512,209.8 616,190.0" fill="none" stroke="#e2452c" stroke-width="2.5"></polyline>
+
+<circle cx="88" cy="297.8" r="4.5" fill="#f0a08f"><title>Dec 12 12:50 CST · 1%</title></circle>
+<text x="88" y="286" fill="#c9c5bd" class="m11 aM">1%</text>
+<text x="88" y="324" fill="#8f8b84" class="m11 aM">12/12 12:50</text>
+
+<circle cx="184" cy="282.4" r="4.5" fill="#f0a08f"><title>Dec 12 16:48 CST · 8%</title></circle>
+<text x="184" y="271" fill="#c9c5bd" class="m11 aM">8%</text>
+<text x="184" y="324" fill="#8f8b84" class="m11 aM">16:48</text>
+
+<circle cx="280" cy="264.8" r="4.5" fill="#f0a08f"><title>Dec 12 20:05 CST · 16%</title></circle>
+<text x="280" y="253" fill="#c9c5bd" class="m11 aM">16%</text>
+<text x="280" y="324" fill="#8f8b84" class="m11 aM">20:05</text>
+
+<circle cx="416" cy="212.0" r="4.5" fill="#e2452c"><title>Dec 13 15:23 CST · 40%</title></circle>
+<text x="416" y="200" fill="#c9c5bd" class="m11 aM">40%</text>
+<text x="416" y="324" fill="#8f8b84" class="m11 aM">12/13 15:23</text>
+
+<circle cx="512" cy="209.8" r="4.5" fill="#e2452c"><title>Dec 13 15:43 CST · 41%</title></circle>
+<text x="512" y="198" fill="#c9c5bd" class="m11 aM">41%</text>
+<text x="512" y="324" fill="#8f8b84" class="m11 aM">15:43</text>
+
+<circle cx="616" cy="190.0" r="6" fill="#e2452c"><title>Dec 13 21:53 CST · 50%</title></circle>
+<text x="616" y="176" fill="#e2452c" class="m14 aM">50%</text>
+<text x="616" y="324" fill="#f2efe9" class="m11 aM">21:53</text>
+</svg><figcaption>Pro Lite weekly meter snapshots in Taipei time after the December 12 ~12:01 reset through December 13 at 21:53 (50% used).</figcaption></figure></div>
+
+<div class="spread"><div>
+<div class="section-title" role="heading">Most of the context was already there</div>
+<p>Out of <strong>1.07 billion</strong> input tokens, <strong class="hl">98.9% were cache hits</strong> (1,062.17M cached, 11.45M fresh) alongside 1.61M output tokens.</p>
+<p>Cached reads cost one-twentieth of fresh input ($0.40 vs $8 per million; output is $40). Even at that discount, repeated reads drove <strong>73.2% of the recorded dollar value</strong> ($424.87 of $580.69)—equal to <strong>72.59M input-equivalent tokens</strong>, or 1.45M per point.</p>
+</div><figure class="pulse"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 366" role="img" aria-label="GPT-6.3 Astra cache dominance: 98.9% of 1.07 billion input tokens were cached, generating 73.2% ($424.87) of the $580.69 total API value. Fresh input was $91.61 (15.8%) and output was $64.21 (11.1%).">
+<rect width="680" height="366" fill="#0a0a0a"></rect>
+<text x="22" y="34" fill="#c9c5bd" class="m12 aL">03 /</text>
+<text x="72" y="34" fill="#f2efe9" class="m12 aL">1.07B input tokens, counted two ways</text>
+<path d="M22 52H658" stroke="#343434" fill="none" stroke-width="1"></path>
+
+<circle cx="180" cy="158" r="72" fill="none" stroke="#262626" stroke-width="14"></circle>
+<path d="M 180.00 86.00 A 72 72 0 1 1 175.03 86.17" fill="none" stroke="#f2efe9" stroke-width="14"></path>
+<text x="180" y="166" fill="#f2efe9" class="m28 aM">98.9%</text>
+<text x="180" y="256" fill="#c9c5bd" class="m13 aM">Input tokens cached</text>
+<text x="180" y="274" fill="#8f8b84" class="m11 aM">1,062.2M of 1,073.6M</text>
+
+<circle cx="500" cy="158" r="72" fill="none" stroke="#262626" stroke-width="14"></circle>
+<path d="M 500.00 86.00 A 72 72 0 1 1 428.46 166.13" fill="none" stroke="#e2452c" stroke-width="14"></path>
+<text x="500" y="166" fill="#f2efe9" class="m28 aM">73.2%</text>
+<text x="500" y="256" fill="#c9c5bd" class="m13 aM">Share of API dollars</text>
+<text x="500" y="274" fill="#8f8b84" class="m11 aM">$424.87 of $580.69</text>
+
+<rect x="22" y="304" width="465.6" height="18" fill="#f2efe9"><title>Cached input: $424.87 (73.2%)</title></rect>
+<rect x="489.6" y="304" width="98.5" height="18" fill="#e2452c"><title>Fresh input: $91.61 (15.8%)</title></rect>
+<rect x="590.1" y="304" width="67.9" height="18" fill="#5b7fa6"><title>Output: $64.21 (11.1%)</title></rect>
+<text x="22" y="344" fill="#c9c5bd" class="m11 aL">Cached $424.87 ($0.40/M)</text>
+<text x="489" y="344" fill="#e2452c" class="m11 aL">Fresh $91.61</text>
+<text x="658" y="344" fill="#5b7fa6" class="m11 aR">Out $64.21</text>
+</svg><figcaption>Recorded GPT-6.3 Astra usage priced at OpenAI standard rates ($0.40 cached / $8 fresh / $40 output per million; zero calls over 272k long-context).</figcaption></figure></div>
+
+<div class="end">
+<p>Under a list-price meter assumption, <strong>$11.61 per 1%</strong> (~$1,161 full week) is a real leap from our $5.30–$6.56 Pro Lite weeks—more than double last week, even if still short of a literal 3× in list-price dollars. We’ll update once the full week closes.</p>
+
+<details><summary>Recorded Astra 6.3 breakdown ($580.69 at 50% meter)</summary>
+<table>
+<thead><tr><th scope="col">Component</th><th scope="col">Tokens</th><th scope="col">List rate / M</th><th scope="col">API USD</th><th scope="col">Share</th></tr></thead>
+<tbody>
+<tr><td>Cached input</td><td>1,062.17M</td><td>$0.40</td><td>$424.87</td><td>73.2%</td></tr>
+<tr><td>Fresh input</td><td>11.45M</td><td>$8.00</td><td>$91.61</td><td>15.8%</td></tr>
+<tr><td>Output</td><td>1.61M</td><td>$40.00</td><td>$64.21</td><td>11.1%</td></tr>
+<tr><td><strong>Total (50% meter)</strong></td><td><strong>1,075.22M</strong></td><td>—</td><td><strong>$580.69</strong></td><td><strong>100%</strong></td></tr>
+</tbody>
+</table>
+</details>
+
+<details><summary>How we counted</summary>
+<p>We audited all local Codex JSONL rollout files modified since the December 12 ~12:01 Taipei reset through December 13 at 21:53 (33.9 hours; 11 rollout files carried <code>gpt-6.3-astra</code>, zero archived sessions), summing cumulative token deltas attributed to each turn’s model—the same local-rollout method used in our November and December posts. We filtered strictly to <code>gpt-6.3-astra</code> and excluded automatic review (357.4M tokens), Sol 6.2 (5.65M tokens, ~$0.60), and Luna (2.64M tokens) from the numerator. Pricing uses OpenAI’s published standard rates (<a href="https://developers.openai.com/api/docs/pricing/">docs</a>): $0.40/M cached input (0.05×), $8/M fresh input, and $40/M output (5×), with zero calls exceeding the 272k long-context threshold. The 50% meter reading comes from the shared account limit at 21:53 CST (whole-point rounding range $11.50–$11.73/1%). Off-host usage is unmeasured, and API equivalents are estimates, not billed charges.</p>
+</details>
+</div></article>

@@ -1,0 +1,12 @@
+{
+  "slug": "gpt-6-3-astra-first-34-hours",
+  "title": "GPT-6.3 Astra’s 3× usage: our first 34 hours",
+  "date": "2026-12-13",
+  "language": "en",
+  "summary": "First 34 hours on GPT-6.3 Astra over a $100 Pro Lite plan: 50% of the limit used, $580.69 logged ($11.61/1%, 2.2× last week), 73% from cached reads.",
+  "tags": ["usage", "workflow"],
+  "keyNumber": {
+    "value": "$11.61 / 1% (2.2×)",
+    "label": "GPT-6.3 Astra API value at 50% used (~$1,161 full week)"
+  }
+}
