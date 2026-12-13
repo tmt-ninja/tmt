@@ -994,8 +994,11 @@ its host could not be observed:
 | host could not be observed | any                                    | no: `AGENT_RUNNING`, whose message says the host was not observed |
 
 The delete rechecks the name and the captured binding in one IMMEDIATE binding
-transaction, so a binding that changed after the check refuses `IDENTITY_CONFLICT`
-instead of being orphaned. `identity.stop` followed by `identity.remove` is two
+transaction. If the launcher recorded the exit of the same proven-gone child
+during the check, removal accepts that exact end transition. The launch owner
+and child must still match by PID and start. Any other binding change returns
+`IDENTITY_CONFLICT`, even if a replacement has already exited.
+`identity.stop` followed by `identity.remove` is two
 calls, not one transaction: what keeps the guarantee is the remove's own recheck
 (the liveness rule above plus that transaction), never the order of the calls.
 
@@ -1013,7 +1016,7 @@ calls, not one transaction: what keeps the guarantee is the remove's own recheck
 | stop, remove | host or storage faults (`TMUX_PERMISSION_DENIED`, `RECONCILIATION_FAILED`, `API_UNAVAILABLE`)                                  | false         | unknown           | inspect, then retry                                                                                        |
 | remove       | `removed`, with `identityId` and `name`                                                                                        | —             | —                 | done                                                                                                       |
 | remove       | `AGENT_RUNNING`                                                                                                                | —             | alive or unproven | stop first                                                                                                 |
-| remove       | `IDENTITY_CONFLICT`: the binding changed between the check and the delete                                                      | —             | unknown           | refresh                                                                                                    |
+| remove       | `IDENTITY_CONFLICT`: the binding changed beyond the same launch’s exit                                                         | —             | unknown           | refresh                                                                                                    |
 
 Results use exit 0; faults use exit 1 with the ordinary fault envelope.
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1058,4 +1059,117 @@ func listingTimestamp(observed *uint64, expected uint64) bool {
 		return observed == nil
 	}
 	return observed != nil && *observed == expected
+}
+
+// Force the exit-to-rm interleaving of #7662. The process probe is after
+// rm's read and before its write, exactly where the launcher can settle.
+func TestRemoveAfterShellExitRacesEndLaunch(t *testing.T) {
+	for _, next := range []string{"none", "running", "ended"} {
+		t.Run(next, func(t *testing.T) {
+			ctx := t.Context()
+			server := tmuxtest.Start(t)
+			pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+			pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+			root, store := bindingCommandWorld(t)
+			cli := newBindingCLI(store, func(k string) (string, bool) {
+				v, ok := map[string]string{"TMUX": server.Socket + "," + pid + ",0", "TMUX_PANE": pane}[k]
+				return v, ok
+			})
+			cli.root = root
+			add, failure := parse([]string{"add", pane, "Worker"})
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if report := cli.run(ctx, add); report.ExitStatus() != 0 {
+				t.Fatal(report.JSON())
+			}
+			marker := func() string { return server.Run("show-options", "-pqv", "-t", pane, tmux.AgentOption) }
+			original := marker()
+			if original == "" {
+				t.Fatal("missing initial marker")
+			}
+			read := func() *core.Binding {
+				t.Helper()
+				entry, err := cli.findEntry(ctx, "Worker")
+				if err != nil || entry.binding == nil {
+					t.Fatalf("missing Worker: %v", err)
+				}
+				return entry.binding
+			}
+			owner := core.ProcessIncarnation{PID: 50, StartIdentity: "ps-v1:Sat Jan 1 00:00:00 2000"}
+			launch := func(start string) *core.Binding {
+				t.Helper()
+				expected := read()
+				var admitted *core.Binding
+				err := store.Write(ctx, func(tx ports.StoreTx) error {
+					var err error
+					admitted, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{
+						Expected: *expected, Owner: owner, Runtime: core.ProcessIncarnation{PID: 51, StartIdentity: start},
+						PlainProgram: new("sh"), Outcome: ports.PlainRunning, ObservedAtMs: cli.now(),
+					})
+					return err
+				})
+				if err != nil || admitted == nil {
+					t.Fatalf("admission: %v", err)
+				}
+				return admitted
+			}
+			first := launch("ps-v1:Sat Jan 1 00:00:01 2000")
+			var replacement *core.Binding
+			probed := false
+			cli.process = func(ctx context.Context, pid int) (runtime.Observation, error) {
+				if probed || pid != 51 {
+					t.Fatalf("unexpected probe %d", pid)
+				}
+				probed = true
+				if err := settleForeground(ctx, store, *first, ""); err != nil {
+					t.Fatal(err)
+				}
+				if read().Session.RuntimeState != "ended" {
+					t.Fatal("missing launch settlement")
+				}
+				if next != "none" {
+					// Same binding, owner and PID, different child incarnation.
+					replacement = launch("ps-v1:Sat Jan 1 00:00:02 2000")
+					if next == "ended" {
+						if err := settleForeground(ctx, store, *replacement, ""); err != nil {
+							t.Fatal(err)
+						}
+						replacement = read()
+						if replacement.Session.RuntimeState != "ended" {
+							t.Fatal("replacement did not settle")
+						}
+					}
+				}
+				return runtime.Observation{State: runtime.Gone}, nil
+			}
+			report := cli.remove(ctx, "Worker", true)
+			if !probed {
+				t.Fatal("rm skipped exit proof")
+			}
+			if replacement != nil {
+				failure, ok := report.(*output.Failure)
+				if !ok || failure.Code != "IDENTITY_CONFLICT" || report.ExitStatus() != 5 || !reflect.DeepEqual(read(), replacement) || marker() != original {
+					t.Fatalf("rm changed the replacement or failed to refuse: %+v", report.JSON())
+				}
+				return
+			}
+			if report.ExitStatus() != 0 || marker() != "" {
+				t.Fatalf("rm failed to clear exited member: %+v", report.JSON())
+			}
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				_, retired, err := tx.Identities().FindHistoricalIdentity(first.IdentityID)
+				if err != nil || !retired {
+					return fmt.Errorf("identity not retired: %v", err)
+				}
+				left, err := tx.Bindings().FindByIdentity(first.IdentityID)
+				if left != nil {
+					return fmt.Errorf("binding survived: %+v", left)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
