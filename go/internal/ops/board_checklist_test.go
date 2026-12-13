@@ -29,6 +29,28 @@ func TestChecklistAskFollowsItsRequestToTheMembersFinal(t *testing.T) {
 	if !app.notes.awaitingAsk(sender, key.member) {
 		t.Fatal("another request's final changes nothing")
 	}
+	// While the ask waits, a moved change cursor drops the member's held
+	// finals so its answer is read again; an unchanged one keeps them.
+	held := finalsKey{sender, key.member}
+	app.tab, app.rightTab = TabAgents, RightChecklist
+	if owner := app.conversationFinals(); owner == nil || *owner != held {
+		t.Fatalf("the checklist page shows the member's conversation: %v", owner)
+	}
+	cursor := uint64(5)
+	app.observeCursor(&cursor)
+	app.applyFinals(held, nil, nil)
+	if !app.rowDetails.hasFinals(held) {
+		t.Fatal("the shown conversation holds the member's finals")
+	}
+	app.observeCursor(&cursor)
+	if !app.rowDetails.hasFinals(held) {
+		t.Fatal("an unchanged cursor keeps the held finals")
+	}
+	moved := uint64(6)
+	app.observeCursor(&moved)
+	if app.rowDetails.hasFinals(held) || !app.rowDetails.sentStale {
+		t.Fatal("a moved cursor drops the awaited finals and reads the sends again")
+	}
 	app.applyFinals(finalsKey{sender, key.member}, []*Object{Obj("recipientId", key.member, "requestId", "ask-request", "response", "done", "submittedAtMs", Num(nowMS()-60_000))}, nil)
 	if caption := app.notes.askCaption(key.member, "worker", nowMS()); !strings.HasPrefix(caption, "✓ updated ") {
 		t.Fatalf("the final marks it updated: %q", caption)

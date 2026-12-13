@@ -21,6 +21,9 @@ type boardHome struct {
 
 // boardView is the shown view (board/app View).
 type boardView struct {
+	// cursor is Core's change cursor read just before this load; nil when
+	// it could not be read.
+	cursor   *uint64
 	home     *boardHome
 	me, meID *string
 	// references is the identity listing this read took (refresh.rs).
