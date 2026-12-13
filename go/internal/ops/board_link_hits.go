@@ -52,7 +52,7 @@ type linkState struct {
 	copiedFence *uint64
 	// linkNote is the conversation link the open popover can add to the
 	// checklist; popoverAnchor is where its popover hangs.
-	linkNote      *string
+	linkNote      *linkNote
 	popoverAnchor tui.Rect
 	// popoverCommand is the command the open popover or full view holds;
 	// menuTarget the member a mention menu acts on; pressed a press held
@@ -276,4 +276,11 @@ func (a *boardApp) memberLinkOwnsEnter() bool {
 		}
 	}
 	return false
+}
+
+// linkNote is a conversation link and the Add to checklist form it seeds;
+// no seed when no squad member is selected.
+type linkNote struct {
+	url  string
+	seed *notesSeed
 }

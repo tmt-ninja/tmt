@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // Public checklist events held by the selected-list owner, with no request
@@ -345,4 +347,71 @@ func (s *convSession) mergeActivity(times []uint64, items []recentItem) []activi
 		event++
 	}
 	return order
+}
+
+// noteSourceAt is the provenance of the transcript row under point, if it
+// is in the conversation's painted responses.
+func (a *boardApp) noteSourceAt(point tui.Position) (noteSource, bool) {
+	area := a.conversation.responseArea
+	if area == nil || !area.Contains(point) || a.conversation.active == nil {
+		return noteSource{}, false
+	}
+	session := a.conversation.sessions[*a.conversation.active]
+	if session == nil || session.rendered == nil {
+		return noteSource{}, false
+	}
+	return session.rendered.sourceAt(a.scrolls[PaneReplies] + int(point.Y-area.Y)), true
+}
+
+// sourceAt is a displayed line's provenance.
+func (r *renderedTranscript) sourceAt(line int) noteSource {
+	if line < 0 || line >= len(r.mapped.sources) {
+		return noteSource{}
+	}
+	if row := r.mapped.sources[line]; row < len(r.sources) {
+		return r.sources[row]
+	}
+	return noteSource{}
+}
+
+// selectedSource is the one source every selected message row shares, else
+// mixed.
+func (r *renderedTranscript) selectedSource(first, last int) noteSource {
+	var found *noteSource
+	for line := first; line <= last; line++ {
+		if line < len(r.mapped.sources) && r.mapped.sources[line] < len(r.copy.rows) && r.copy.rows[r.mapped.sources[line]].chrome {
+			continue
+		}
+		source := r.sourceAt(line)
+		switch {
+		case found == nil:
+			found = &source
+		case !found.equal(source):
+			return noteSource{kind: "mixed"}
+		}
+	}
+	if found == nil {
+		return noteSource{}
+	}
+	return *found
+}
+
+func (s noteSource) equal(o noteSource) bool {
+	return s.kind == o.kind && s.author == o.author && equalU64(s.atMS, o.atMS) && s.reference == o.reference
+}
+
+func equalU64(a, b *uint64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+// notesLinkTitle is a link's last path segment, its address unchanged.
+func notesLinkTitle(url string) string {
+	address := url
+	if at := strings.IndexAny(url, "?#"); at >= 0 {
+		address = url[:at]
+	}
+	address = strings.TrimRight(address, "/")
+	title := address
+	if at := strings.LastIndex(address, "/"); at >= 0 && at+1 < len(address) {
+		title = address[at+1:]
+	}
+	return singleLine(title)
 }

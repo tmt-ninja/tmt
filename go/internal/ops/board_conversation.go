@@ -117,6 +117,7 @@ type renderedTranscript struct {
 	keepable        []keepableReply
 	copy            copyMap
 	authors         []string
+	sources         []noteSource
 }
 
 // exchangesState is what the transcript may say about exchanges it lacks.
