@@ -584,11 +584,15 @@ func applyNotes(core *Core, key checklistKey, write notesChange) (ChecklistAppli
 	return service.Apply(&ChecklistRequest{RoomID: room, ChecklistID: ConversationChecklistID(room, member), Action: action})
 }
 
-// notesFinished adopts a lane answer.
+// notesFinished adopts a lane answer and tells the list that asked how its
+// write ended.
 func (a *boardApp) notesFinished(completed notesCompleted) {
 	written := a.notes.finished(completed, time.Now())
-	if written != nil {
-		a.notesWritten(*written)
+	if c := a.notesOverlay; written != nil && c != nil && c.key == written.key {
+		c.written(&a.notes, *written)
+	}
+	if a.mentions.hash {
+		a.updateMentions()
 	}
 }
 
@@ -651,9 +655,6 @@ func (s *notesState) askCaption(recipient, name string, nowMS uint64) string {
 	}
 	return "Sending…"
 }
-
-// notesWritten tells the overlay that asked how its write ended.
-func (a *boardApp) notesWritten(written notesWritten) {}
 
 // reconcileNotesScope follows membership publication, not a frame or a
 // cursor turn.

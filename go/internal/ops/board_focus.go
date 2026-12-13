@@ -212,6 +212,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
 		contentY = min(area.Y+1, area.Bottom())
 	}
+	if a.rightTab == RightChecklist && a.notesOverlay != nil && raw != nil {
+		a.notesOverlay.renderPage(a, buffer, tui.NewRect(area.X, contentY, area.Width, satSub16(area.Bottom(), contentY)))
+		return
+	}
 	if a.rightTab == RightTalk && a.input == nil && selected.Kind == TargetMember && len(snapshot.memberForms(selected.Identity)) > 0 {
 		// An open provider form takes the conversation's place.
 		lines := a.formLines(snapshot, selected.Identity, raw, area.Width)

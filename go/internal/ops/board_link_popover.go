@@ -250,17 +250,7 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 	case strings.HasPrefix(id, "unavailable:"):
 		a.say(strings.TrimPrefix(id, "unavailable:"))
 	case strings.HasPrefix(id, "link-open:"):
-		url, opener := strings.TrimPrefix(id, "link-open:"), a.linkOpener()
-		if opener == nil {
-			a.say("No browser here: copy the link")
-			return true
-		}
-		a.submitAct("Opening…", func(*Core) (string, *SquadError) {
-			if err := openLink(url, opener); err != nil {
-				return "", newError("SQUAD_ACTION_FAILED", err.Error())
-			}
-			return "Opened " + url, nil
-		})
+		a.openWebLink(strings.TrimPrefix(id, "link-open:"))
 	case strings.HasPrefix(id, "link-copy:"):
 		a.copyJob(strings.TrimPrefix(id, "link-copy:"), copyDestination)
 	case strings.HasPrefix(id, "file-copy:"):
@@ -373,4 +363,19 @@ func (a *boardApp) commandForm(identity, command string) {
 		room = &held
 	}
 	a.openPrefilledRun(runMember{identity: identity, room: room, label: label}, command, nil)
+}
+
+// openWebLink opens url with the board's opener on the action lane.
+func (a *boardApp) openWebLink(url string) {
+	opener := a.linkOpener()
+	if opener == nil {
+		a.say("No browser here: copy the link")
+		return
+	}
+	a.submitAct("Opening…", func(*Core) (string, *SquadError) {
+		if err := openLink(url, opener); err != nil {
+			return "", newError("SQUAD_ACTION_FAILED", err.Error())
+		}
+		return "Opened " + url, nil
+	})
 }

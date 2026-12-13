@@ -300,6 +300,10 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(note, a.role(clistyle.RoleMuted)))
 		area = tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
 	}
+	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist && a.focused() == PaneReplies && a.err == nil {
+		tui.PaintLeft(buffer, area, paintHints(a.notesHints(c, int(area.Width)), a.look, clistyle.RoleMuted))
+		return
+	}
 	// A message input without a band of its own edits on the key line.
 	if input := a.input; input != nil && input.compose == composeTalk && a.inputBand == nil && a.err == nil {
 		prompt := input.prompt + " › "
@@ -596,4 +600,26 @@ func legacyHintLine(text string, look Look, keyStyle tui.Style) tui.Line {
 		}
 	}
 	return tui.LineFromSpans(spans...)
+}
+
+// notesHints are the Checklist page's keys, as its surface lists them
+// (#7256).
+func (a *boardApp) notesHints(c *notesController, width int) []keyHint {
+	if c.ownsTyping(&a.notes) {
+		hints := []keyHint{{"↑↓", "title/link"}}
+		if c.seededForm(&a.notes) {
+			hints = append(hints, keyHint{"←→", "kind"})
+		}
+		hints = append(hints, keyHint{"⏎", "save"})
+		return fitHints(hints, []keyHint{{"Esc", "close keeping the draft"}}, width)
+	}
+	hints := []keyHint{{"↑↓", "choose"}}
+	if c.selectedHasLink(&a.notes) {
+		hints = append(hints, keyHint{"⏎", "open"})
+	}
+	hints = append(hints, keyHint{"n", "add"}, keyHint{"e", "edit"}, keyHint{"x", "delete"}, keyHint{"Shift+↑↓", "move"})
+	if c.selectedCanReference(a) {
+		hints = append(hints, keyHint{"#", "reference"})
+	}
+	return fitHints(hints, []keyHint{{"Esc", "back"}}, width)
 }

@@ -174,6 +174,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderOfflineResume(buffer, body)
+	if a.notesModal() {
+		a.notesOverlay.render(a, buffer, a.look, body)
+	}
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)

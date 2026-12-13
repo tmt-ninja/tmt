@@ -139,6 +139,7 @@ type boardApp struct {
 	driver           string // hosted, tmux or herdr
 	rightTab         rightTab
 	notes            notesState
+	notesOverlay     *notesController
 	headerHover      headerControl
 	searchPreviewTab *OpsTab
 	meters           map[string]*boardMeter
