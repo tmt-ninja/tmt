@@ -495,6 +495,10 @@ const MIGRATIONS: &[Migration] = &[
         "hold lines agents ask to type into another member's terminal",
         "schema/103.sql"
     ),
+    migration!(
+        "retain digest priority, rule revisions and observed events",
+        "schema/104.sql"
+    ),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), StorageError> {

@@ -51,6 +51,13 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 	if failure != nil {
 		return writeFailure(selected, stdout, stderr, *failure)
 	}
+	if selected.route == rulesRoute {
+		data, fail := newCoreClient(path).rules(context.Background(), selected)
+		if fail != nil {
+			return writeFailure(selected, stdout, stderr, *fail)
+		}
+		return writeExit(stdout, string(data)+"\n", 0)
+	}
 	if selected.route == globalRoute || selected.route == memberRoute {
 		client := newCoreClient(path)
 		var message string

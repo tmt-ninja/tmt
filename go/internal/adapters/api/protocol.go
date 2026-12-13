@@ -118,6 +118,7 @@ func requiresOriginator(operation string) bool {
 
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
+	RuleActor        func(context.Context, *storage.Storage) core.IdentityID
 	Root             home.Root
 	ExecuteJob       JobExecution
 	CaptureWorkspace workspace.CaptureSocket
@@ -134,6 +135,7 @@ type Server struct {
 }
 
 type requestSession struct {
+	ruleActor func(context.Context, *storage.Storage) core.IdentityID
 	// discover is set while the session has no root yet (Server.Discover).
 	discover         func() (Server, bool)
 	root             home.Root
@@ -159,6 +161,7 @@ func (s Server) newRequestSession() requestSession {
 
 // bind gives the session the server's root and its root-bound executions.
 func (s *requestSession) bind(server Server) {
+	s.ruleActor = server.RuleActor
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
 		server.SendNow, server.IdentityAction
@@ -287,6 +290,36 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case "digest.rhythm":
+		var q struct {
+			IDs  []core.IdentityID `json:"identityIds"`
+			From uint64            `json:"fromMs"`
+			To   uint64            `json:"toMs"`
+		}
+		if !decodeObject(request.Input, &q) || !validIdentities(q.IDs, 1, 256) || q.From >= q.To || q.To-q.From > 30*86400000 || q.To > now {
+			return encodeFault(invalid())
+		}
+		if fault := s.open(ctx); fault != nil {
+			return encodeFault(fault)
+		}
+		data, err := s.store.DigestRhythm(ctx, q.IDs, q.From, q.To)
+		if err != nil {
+			return encodeFault(operationFault(err))
+		}
+		value = data
+	case "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect":
+		var input core.DigestRuleInput
+		if !decodeObject(request.Input, &input) || input.Team == "" || s.ruleActor == nil {
+			return encodeFault(invalid())
+		}
+		if fault := s.open(ctx); fault != nil {
+			return encodeFault(fault)
+		}
+		result, err := s.store.DigestRules(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store), now)
+		if err != nil {
+			return encodeFault(operationFault(err))
+		}
+		value = result
 	case opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck:
 		result, fault := s.respondIdentityHooks(ctx, request)
 		if fault != nil {
@@ -764,6 +797,8 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 // nativeOperationOrder is native api.rs's operation list, in the order its
 // capabilities answer advertises it.
 var nativeOperationOrder = []string{
+	"digest.rhythm",
+	"digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
 	"orchestration.read", "orchestration.write", "orchestration.job.run", "tick.status",
 	"digest.receiving.sync", "digest.wake.step", "digest.policy.set", "digest.policy.clear",
 	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",

@@ -105,6 +105,7 @@ var migrationNames = [...]string{
 	"mark confirmation-only replies quiet",
 	"record capture-only replies by their typed text",
 	"hold lines agents ask to type into another member's terminal",
+	"retain digest priority, rule revisions and observed events",
 }
 
 const SchemaVersion = len(migrationNames)

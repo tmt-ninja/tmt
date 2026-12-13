@@ -2721,3 +2721,11 @@ An older Core answers `keptReplies.add` with `API_INPUT_INVALID`. None of
 these operations acknowledges a message.
 The [request lifecycle](request-response-v1.md#kept-replies) defines what
 can be pinned and how long it stays.
+
+## Digest rules and rhythm
+
+Go Core exposes `digest.rules.list|show|history|set|revert|evaluate|dry-run|effect`
+(one operation per suffix) and `digest.rhythm` through the v1 envelope.
+The rule actor comes from the verified caller, never an input identity.
+See [rule definitions](../extensions/tmt-digest/contracts/digest-v1.md#team-rules)
+and [rhythm counts](../extensions/tmt-digest/contracts/usage-v1.md#rhythm).

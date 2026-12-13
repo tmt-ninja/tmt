@@ -15,6 +15,7 @@ type route string
 
 const (
 	memberRoute    route = ""
+	rulesRoute     route = "rules"
 	globalRoute    route = "global"
 	tickRoute      route = "tick"
 	skillRoute     route = "skill"
@@ -44,6 +45,9 @@ var autoCaps = []option{
 }
 
 var optionsByRoute = map[route][]option{
+	rulesRoute: {
+		{"team", "TEAM", nil}, {"seat", "SEAT", nil}, {"reason", "TEXT", nil}, {"file", "PATH", nil}, {"mode", "MODE", oneOf("observe", "enforce")}, {"enabled", "BOOL", oneOf("true", "false")}, {"if-revision", "N", countInRange(0, settings.MaxMillis)}, {"revision", "N", countInRange(1, settings.MaxMillis)}, {"window", "DURATION", nil}, {"since", "DURATION", nil}, {"dry-run", "", nil}, {"json", "", nil},
+	},
 	memberRoute: autoCaps,
 	globalRoute: autoCaps,
 	tickRoute: {
@@ -63,7 +67,7 @@ var optionsByRoute = map[route][]option{
 		{"json", "", nil},
 	},
 	reportRoute: {
-		{"since", "SINCE", oneOf("24h", "7d", "30d")},
+		{"since", "SINCE", oneOf("1h", "24h", "7d", "30d")},
 		{"from", "RFC3339", checkInstant},
 		{"json", "", nil},
 		{"csv", "TABLE", oneOf("usage", "credits", "exchange")},
@@ -113,7 +117,7 @@ func parse(args []string) (options, error) {
 
 func isSubcommand(name route) bool {
 	switch name {
-	case globalRoute, tickRoute, skillRoute, usageRoute, statusRoute, decisionsRoute:
+	case rulesRoute, globalRoute, tickRoute, skillRoute, usageRoute, statusRoute, decisionsRoute:
 		return true
 	}
 	return false
@@ -151,6 +155,7 @@ func (opts options) readOption(word string, args []string) ([]string, error) {
 
 func (opts *options) readOperand(word string) error {
 	switch {
+	case opts.route == rulesRoute && len(opts.operands) < 2:
 	case opts.route == memberRoute && len(opts.operands) == 0:
 	case opts.route == memberRoute && len(opts.operands) == 1:
 		if word != "default" {
@@ -180,6 +185,8 @@ func (opts options) has(name string) bool {
 
 func (opts options) validate() error {
 	switch opts.route {
+	case rulesRoute:
+		return opts.validateRules()
 	case memberRoute:
 		if len(opts.operands) == 0 {
 			return missing("<MEMBER>", "<DURATION|auto|off|default>")

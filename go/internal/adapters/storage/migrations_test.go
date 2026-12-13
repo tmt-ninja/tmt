@@ -57,7 +57,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "103"},
+		{"SELECT COUNT(*) FROM _migrations", "104"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -103,7 +103,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 	}
 }
 
-func TestHookFlusherRequiresSchema103(t *testing.T) {
+func TestHookFlusherRequiresSchema104(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -117,12 +117,12 @@ func TestHookFlusherRequiresSchema103(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reconstruct schema 102 in this empty private fixture by reversing the
+	// Reconstruct schema 103 in this empty private fixture by reversing the
 	// single additive migration. The native strict hook opener also refuses it.
 	// The stock fixture checkpoints the reversal before we snapshot bytes.
 	db := openFootprintFixture(t, root.Database)
-	_, err = db.ExecContext(ctx, `DROP TABLE terminal_sends;
-		DELETE FROM _migrations WHERE version=103`)
+	_, err = db.ExecContext(ctx, `DROP TABLE digest_rule_events; DROP TABLE digest_rule_revisions; DROP TABLE digest_priorities;
+		DELETE FROM _migrations WHERE version=104`)
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestHookFlusherRequiresSchema103(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 103, found 102") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 104, found 103") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

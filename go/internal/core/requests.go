@@ -93,10 +93,12 @@ func (m RequestDeliveryMode) Valid() bool {
 }
 
 type RequestDeliveryPolicy struct {
-	Urgent    bool
-	Kind      DigestKind
-	Automatic bool
-	Mode      RequestDeliveryMode
+	Priority      string
+	LowIntervalMs uint64
+	Urgent        bool
+	Kind          DigestKind
+	Automatic     bool
+	Mode          RequestDeliveryMode
 }
 
 type PrepareRequest struct {
@@ -117,6 +119,7 @@ type PrepareRequest struct {
 }
 
 type PreparedRequest struct {
+	Priority          string
 	RequestID         RequestID
 	AttemptID         AttemptID
 	Receipt           Receipt

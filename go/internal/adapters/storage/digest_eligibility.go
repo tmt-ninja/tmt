@@ -27,7 +27,9 @@ const digestUnconfirmed = "c.identity_id=?1 AND c.projection='full' AND c.state=
 func digestEligibilityFor(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64) (digestEligibility, error) {
 	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending}
 	if op == core.DigestOpportunityTurnBoundary {
-		e.pending += " AND " + digestStopPending
+		e.pending += " AND " + digestStopPending + " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR i.source!='incoming'))"
+	} else if op == core.DigestOpportunityIdle {
+		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (i.source!='incoming' AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
 	}
 	user, err := digestIsUser(r, identity.ID)
 	if err != nil || user {
@@ -119,6 +121,15 @@ func readDigestStats(r records, identity *core.Identity, cal digestCalendar, now
 	case count.HeldCount > 0:
 		stats.NextEligibleAtMs = &now
 	case view.HeldCount > 0:
+		var boundary *uint64
+		if err := r.one(`SELECT MIN(CASE WHEN i.source='incoming' THEN dp.eligible_ms ELSE i.created_at_ms-i.created_at_ms%600000+600000 END)
+ FROM focus_items i JOIN digest_priorities dp USING(request_id) JOIN request_attempts a USING(request_id)
+ WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2 AND (dp.effective='low' OR i.source!='incoming')`, id, now).Scan(&boundary); err != nil {
+			return stats, err
+		}
+		if boundary != nil {
+			eligible.receiving.consider(now, *boundary)
+		}
 		if view.Policy != nil {
 			eligible.receiving.consider(now, view.Policy.UntilMs)
 		}
@@ -209,6 +220,11 @@ func (s *Storage) ClaimableItems(ctx context.Context, q core.DigestClaimableQuer
 func digestItemSelected(r records, item digestItemRow, e digestEligibility) (bool, error) {
 	if item.Sequence > e.through {
 		return false, nil
+	}
+	// Only Stop reoffers unconfirmed idle deliveries. Keep low items on the idle path.
+	var low bool
+	if err := r.one("SELECT EXISTS(SELECT 1 FROM digest_priorities WHERE request_id=? AND (effective='low' OR ?!='incoming'))", item.RequestID, item.Source).Scan(&low); err != nil || low {
+		return false, err
 	}
 	switch e.selection {
 	case digestAll:

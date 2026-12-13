@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -125,4 +126,44 @@ func TestDigestChecklistReadKeepsSummaryCountsOnly(t *testing.T) {
 	if got := digestPreview(&long); got != strings.Repeat("界", 160) {
 		t.Fatalf("Unicode preview = %q", got)
 	}
+}
+
+func TestDigestRulesAcrossAPISessions(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "772ea84a-0238-4e82-935c-be14058d0729"
+	const team = "11111111-1111-4111-8111-111111111111"
+	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(core.Identity{ID: owner, Name: "Owner", CanonicalName: "owner", Lifetime: core.LifetimeSaved}, 1000); err != nil {
+			return err
+		}
+		yes := "true"
+		if _, err := tx.Identities().ApplyMetadata(owner, []core.MetadataChange{{Key: "user", Value: &yes}}); err != nil {
+			return err
+		}
+		_, err := tx.Rooms().Put(team, core.RoomWrite{Name: "core", MemberIDs: []core.IdentityID{owner}})
+		return err
+	})
+	if closeErr := store.Close(); err != nil || closeErr != nil {
+		t.Fatalf("%v %v", err, closeErr)
+	}
+	server := Server{Root: root, RuleActor: func(context.Context, *storage.Storage) core.IdentityID { return owner }}
+	call := func(op, input, want string) {
+		t.Helper()
+		in, _ := sessionFiles(t, []byte(fmt.Sprintf(`{"version":1,"operation":"digest.rules.%s","input":%s}`, op, input)))
+		var buf bytes.Buffer
+		status, err := server.ServeOnce(in, &buf)
+		if err != nil || status != 0 || !strings.Contains(buf.String(), want) {
+			t.Fatalf("%s: %d %v %s", op, status, err, buf.String())
+		}
+	}
+	call("set", `{"id":"ping","team":"core","ifRevision":0,"reason":"Check reminders","rule":{"trigger":{"kind":"discipline","mode":"passive"},"output":{"prompt":"Use notifications."}}}`, `"revision":1`)
+	call("set", `{"id":"ping","team":"core","seat":"owner","ifRevision":1,"reason":"Fewer reminders","rule":{"trigger":{"n":10}}}`, `"trigger.n":"seat"`)
+	call("evaluate", `{"id":"ping","team":"core","ifRevision":2,"event":{"kind":"discipline","id":"m10","count":10}}`, `"wouldAct":"deliver"`)
+	call("revert", `{"id":"ping","team":"core","seat":"owner","ifRevision":2,"reason":"Restore cadence"}`, `"n":5`)
+	call("history", `{"id":"ping","team":"core","seat":"owner"}`, `"reason":"Fewer reminders"`)
 }

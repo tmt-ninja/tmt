@@ -567,6 +567,14 @@ func validateOperands(parsed invocation) string {
 	case "run":
 		return validateRunOperands(parsed)
 	case "talk":
+		if p := parsed.options["priority"]; parsed.has("priority") {
+			if !slices.Contains([]string{"urgent", "normal", "low"}, p) {
+				return "Use --priority urgent, normal or low."
+			}
+			if parsed.has("passthrough") || parsed.has("urgent") && p != "urgent" || p == "low" && parsed.has("timeout") {
+				return "Conflicting priority and delivery options."
+			}
+		}
 		if parsed.has("timeout") && parsed.has("detach") {
 			return "Use either --timeout or --detach, not both."
 		}

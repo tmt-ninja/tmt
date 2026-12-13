@@ -126,6 +126,11 @@ func validMode(mode string) *Failure {
 }
 
 func validateCaps(row map[string]any) *Failure {
+	if _, ok := row["lowInterval"]; ok {
+		if n := lowBatch(row); n < 30000 || n > 3600000 {
+			return invalid("lowInterval must be between 30s and 1h")
+		}
+	}
 	if value, found := row["maxWait"]; found {
 		text, ok := value.(string)
 		if !ok {

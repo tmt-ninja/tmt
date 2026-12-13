@@ -4,11 +4,13 @@ import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 func commandHelp() map[route]clistyle.HelpSpec {
 	return map[route]clistyle.HelpSpec{
+		rulesRoute: {Program: "tmt digest rules", Usage: "<list|show|set|revert|history|dry-run|effect> [ID] --team TEAM [--seat SEAT] [--json]", Summary: "Review and change Digest rules", Details: "For set use --file PATH, --mode observe|enforce or --enabled true|false. Both set and revert require --reason TEXT and --if-revision N (0 creates a rule). Use set --dry-run for a preview, dry-run --file PATH --since 1h for replay, and effect --revision N --window 1h to compare wake turns."},
 		memberRoute: {
 			Program: "tmt digest",
 			Usage:   "[OPTIONS] <MEMBER> <DURATION|auto|off|default>\n       tmt digest <COMMAND>",
 			Summary: "Set a member's digest mode",
 			Commands: []clistyle.HelpEntry{
+				{Name: "rules", Description: "Manage and audit team rules"},
 				{Name: "global", Description: "Turn Digest on or off for everyone, or set the global default mode"},
 				{Name: "tick", Description: "Run the unified finite clock, including Digest delivery"},
 				{Name: "skill", Description: "Print the bundled Digest skill"},
@@ -130,7 +132,7 @@ func commandHelp() map[route]clistyle.HelpSpec {
 			Summary: "Report token usage, account limits and message flow for all members",
 			Options: []clistyle.HelpOption{
 				{Short: 'h', Long: "help", Description: "Print help"},
-				{Long: "since", Value: "<SINCE>", Description: "Window ending at the last completed 5-minute boundary [default: 24h] [possible values: 24h, 7d, 30d]"},
+				{Long: "since", Value: "<SINCE>", Description: "Window ending at the last completed 5-minute boundary [default: 24h] [possible values: 1h, 24h, 7d, 30d]"},
 				{Long: "from", Value: "<RFC3339>", Description: "Report from this instant (at most 32 days ago) to now, with spend per provider"},
 				{Long: "json", Value: "", Description: "Output one JSON document"},
 				{Long: "csv", Value: "<TABLE>", Description: "Output one CSV table: usage, credits or exchange [possible values: usage, credits, exchange]"},

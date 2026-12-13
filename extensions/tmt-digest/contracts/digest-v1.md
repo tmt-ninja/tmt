@@ -744,3 +744,63 @@ At most four enumeration pages and 32 continuation pages per event are collected
 in one opportunity, within the tick deadline. There is no background collector
 or off-machine export. Status opens only a read-only snapshot and never collects,
 prunes or checkpoints history.
+
+## Team rules
+
+`tmt digest rules` selects one ID from a versioned TOML file. Team is an active
+meeting room. Replace the example UUID with the selected room ID.
+
+```toml
+version = 1
+teamId = "30000000-0000-4000-8000-000000000001"
+
+[rules.ci]
+mode = "observe"
+enabled = true
+trigger = { kind = "hook", event = "PreToolUse", tool = "shell", pattern = "^gh pr checks" }
+check = { kind = "none" }
+output = { action = "warn", message = "Use the existing CI notification." }
+scope = { seats = ["*"], skipAgentIds = [] }
+
+[rules.report]
+trigger = { kind = "timer", cron = "0 * * * *", zone = "UTC" }
+check = { kind = "script", body = "check-report", timeoutMs = 5000 }
+output = { prompt = "Review changed issues." }
+
+[rules.remind]
+trigger = { kind = "discipline", mode = "passive", n = 5 }
+check = { kind = "nl", body = "Has the issue changed?", model = "configured-model", fields = ["issueRevision", "lastSeenRevision"] }
+output = { prompt = "Bundle related changes." }
+
+[seats.30000000-0000-4000-8000-000000000002.rules.remind]
+trigger.n = 10
+```
+
+Active discipline uses `mode = "active"` with cron and zone instead of n.
+Defaults are observe, enabled except NL, all team seats, no skips, UTC, passive
+n of 5, no check, 5000 ms for checks and warn for hooks. Skips win.
+Seats may disable, change passive n or override the check timeout.
+NL fields allow kind, issueRevision and lastSeenRevision.
+
+API input uses team, id (except list), optional seat and the selected rule as
+`rule`. Set and revert require a member marked user or orchestration lead,
+nonblank reason and ifRevision (0 to create). Supply teamId to pin room identity.
+Set can patch enabled or mode. dryRun previews a set. Revert removes a seat
+patch or disables the team rule. Show returns effective fields, sources, actor,
+changedAtMs, reason and revision. List and history return items. History returns
+up to 50 revisions with previous values. Stale writes return DIGEST_RULE_CONFLICT.
+
+An authorized driver calls evaluate as its own seat with ifRevision and event
+{id, kind, tool?, command?, count?, match?, checkError?, action?}. Use a stable
+event ID and successful delivery count. Cron uses Core's current minute.
+The driver checks scope and enabled before collecting evidence and owns any
+approved script or model execution. Core never executes a definition. Evaluate
+returns action (allow, warn, block or digest) and message. Observe returns allow
+with wouldAct. Enforced reminders return deliver, prompt and includeStdout so
+the caller can prepend script output. Repeated events do not dispatch again.
+
+Dry-run takes rule and sinceMs (up to 30 days). It compares at most 10,000
+recent observations using fingerprints. Changed checks without retained evidence
+are unknown. Effect takes revision and windowMs (up to 15 days) and compares
+adjacent before and after windows for affected members. Partial data has no
+delta. Other changes may overlap. These are observed differences.

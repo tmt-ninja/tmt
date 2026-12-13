@@ -207,11 +207,18 @@ Detached success is `{status:"sent",requestId,target,pane,identity?}`, not task
 completion. Completed talk adds the exact `response`, `bodyBytes` and
 `submittedAtMs` to request/target/pane correlation. Preserve that request ID.
 
+Always specify `--priority normal` for ordinary requests, `--priority urgent`
+for a blocker or `--priority low` for a one-way update. Keep purpose separate.
+Use low for routine CI notices, results and acknowledgments. Low has no reply
+obligation and batches on a ten-minute grid by default.
+Only three urgent grants per sender fit in a rolling hour. The next request
+uses normal pacing and reports `urgent_limit`. Omission defaults to normal.
+
 Digest holds non-owner, non-urgent automatic requests and result notices in a
 single durable checklist. Held talk returns queued immediately with remaining
 time; JSON adds `digest:true`, `digestUntilMs`, `remainingMs`, `notification:"held"`
 and `waitingFor:"digest_checklist"`. Preserve the request ID; do not resend just
-because it was held. `--urgent` and the pinned recorded owner bypass ordinary
+because it was held. Effective urgent requests and the pinned recorded owner bypass ordinary
 Digest Base holds. Orchestration Focus admits urgent traffic without an owner/lead
 exemption; Sleep holds urgent automatic agent traffic too. The global-off switch
 and a person marked `user` retain their immunity. `--kind decision|review|fyi`
@@ -236,7 +243,7 @@ An interval keeps recurring until the setting changes; `20m` does not end a
 focus session after twenty minutes. `default` restores inheritance, which may
 itself resolve to an interval. A held send's remaining time describes the
 current hold window, not a promise of delivery at that time. Keep routine updates
-in the batch. Use `--urgent` when a time-sensitive intervention cannot wait for it.
+in the batch. Use `--priority urgent` when a time-sensitive intervention cannot wait for it.
 
 There is no core timer, worker or periodic flush. An admitted provider turn
 boundary may hand off one checklist during Digest. After expiry or off, or when

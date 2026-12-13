@@ -104,6 +104,13 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 			return err
 		}
 		retainedAt = now
+		if p := in.DeliveryPolicy; p != nil && p.Priority != "" {
+			copyPolicy := *p
+			in.DeliveryPolicy = &copyPolicy
+			if err := admitPriority(r, &copyPolicy, in.Originator.IdentityID, now); err != nil {
+				return err
+			}
+		}
 		hold, err := incomingDigestHold(r, in, calendar, now)
 		if err != nil {
 			return err
@@ -178,6 +185,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		return core.PreparedRequest{}, false, err
 	}
 	if in.DeliveryPolicy != nil {
+		if err := recordPriority(r, in, now); err != nil {
+			return core.PreparedRequest{}, false, err
+		}
 		if err := insertRequestDeliveryPolicy(r, in.RequestID, *in.DeliveryPolicy); err != nil {
 			return core.PreparedRequest{}, false, err
 		}
@@ -190,6 +200,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	}
 	prepared := core.PreparedRequest{
 		RequestID: in.RequestID, AttemptID: in.AttemptID, PreviousRequestID: previous, InjectPreamble: injectPreamble,
+	}
+	if p := in.DeliveryPolicy; p != nil && p.Priority != "" {
+		prepared.Priority = effectivePriority(*p)
 	}
 	if hold != nil {
 		if err := recordIncomingDigestHold(r, in, *hold, now); err != nil {
@@ -242,6 +255,11 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 	}
 	if p := in.DeliveryPolicy; p != nil && (!p.Mode.Valid() || !p.Kind.Valid() || p.Kind == core.DigestKindResult) {
 		return requestFailure("REQUEST_INPUT_INVALID", "Invalid request delivery policy.", 1)
+	}
+	if p := in.DeliveryPolicy; p != nil && p.Priority != "" {
+		if p.Mode != core.RequestDeliveryRequest || !slices.Contains([]string{"urgent", "normal", "low"}, p.Priority) || (p.Priority == "low") != (in.Kind == core.RequestKindAnnouncement) || p.Priority == "low" && (p.LowIntervalMs < 30000 || p.LowIntervalMs > 3600000) {
+			return requestState()
+		}
 	}
 	switch in.Kind {
 	case core.RequestKindRequest:

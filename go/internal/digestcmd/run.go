@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -25,6 +26,10 @@ var skill string
 func Run(args []string, stdout, stderr *os.File) int {
 	selected, err := parse(args)
 	if err != nil {
+		if selected.route == rulesRoute && slices.Contains(args, "--json") {
+			selected.values["json"] = ""
+			return writeFailure(selected, stdout, stderr, operationError{"DIGEST_RULE_INVALID", err.Error()})
+		}
 		spec := commandHelp()[selected.route]
 		if _, err := fmt.Fprintf(stderr, "error: %s\n\nUsage: %s", err, spec.Program); err != nil {
 			return 1

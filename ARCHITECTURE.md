@@ -126,7 +126,7 @@ input may have reached a terminal, and uncertainty never authorizes replay.
 
 Digest owns its holds, history, price file and valuation. It reaches Core through
 `tmt tick`, Digest hooks and Core's usage rollup; Core owns delivery acceptance
-and identity state.
+and identity state, priority admission, audited rule revisions and event evidence.
 
 The tmt-core-runtime references own each area's module rules:
 [identities, names and bindings](.agents/skills/tmt-core-runtime/references/identity-bindings.md#ownership-overview),

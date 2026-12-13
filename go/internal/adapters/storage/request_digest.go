@@ -6,6 +6,39 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
+// Admission and insertion use the same immediate write transaction. Counting
+// grants rather than attempts keeps downgraded sends from extending the window.
+func admitPriority(r records, p *core.RequestDeliveryPolicy, sender *core.IdentityID, now uint64) error {
+	p.Urgent = p.Priority == "urgent"
+	if !p.Urgent {
+		return nil
+	}
+	var grants int
+	err := r.one(`SELECT COUNT(*) FROM (SELECT 1 FROM request_attempts a
+ JOIN digest_priorities p ON p.request_id=a.request_id
+ WHERE a.originator_identity_id IS ? AND a.prepared_at_ms>? AND p.effective='urgent' LIMIT 3)`, sender, subtractUsageMs(now, 3600000)).Scan(&grants)
+	p.Urgent = grants < 3
+	return err
+}
+func effectivePriority(p core.RequestDeliveryPolicy) string {
+	if p.Priority == "urgent" && !p.Urgent {
+		return "normal"
+	}
+	return p.Priority
+}
+func recordPriority(r records, in core.PrepareRequest, now uint64) error {
+	p := in.DeliveryPolicy
+	if p.Priority == "" {
+		return nil
+	}
+	eligible := now
+	if p.Priority == "low" {
+		eligible = now - now%p.LowIntervalMs + p.LowIntervalMs
+	}
+	_, err := r.exec("INSERT INTO digest_priorities(request_id,requested,effective,eligible_ms) VALUES(?,?,?,?)", in.RequestID, p.Priority, effectivePriority(*p), eligible)
+	return err
+}
+
 func insertRequestDeliveryPolicy(r records, id core.RequestID, p core.RequestDeliveryPolicy) error {
 	_, err := r.exec(`INSERT INTO request_delivery_policies(request_id,urgent,kind,automatic,mode)
 		VALUES(?,?,?,?,?)`, id, p.Urgent, p.Kind, p.Automatic, p.Mode)
@@ -55,13 +88,16 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	switch {
 	case resolved.mode == core.OrchReceivingDirect || p.Urgent && resolved.mode != core.OrchReceivingHold:
 		return nil, nil
-	case fromOwner && (resolved.mode == "" || resolved.source.Kind == core.OrchSourceBase &&
+	case fromOwner && p.Priority != "low" && (resolved.mode == "" || resolved.source.Kind == core.OrchSourceBase &&
 		(resolved.mode == core.OrchReceivingAuto || resolved.mode == core.OrchReceivingBatch)):
 		return nil, nil
 	}
 	until := legacy.UntilMs
 	if resolved.nextChange != nil {
 		until = min(until, *resolved.nextChange)
+	}
+	if p.Priority == "low" {
+		until = now - now%p.LowIntervalMs + p.LowIntervalMs
 	}
 	hold := digestArrival(recipient, now)
 	hold.until, hold.receiving = until, resolved.mode
@@ -140,6 +176,9 @@ func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestA
 func recordIncomingDigestHold(r records, in core.PrepareRequest, hold digestHoldAdmission, now uint64) error {
 	if err := insertDigestItem(r, *in.Recipient, in.RequestID, in.DeliveryPolicy.Kind, core.DigestSourceIncoming, hold, now); err != nil {
 		return err
+	}
+	if in.DeliveryPolicy.Priority == "low" {
+		return nil
 	}
 	if hold.receiving != core.OrchReceivingUrgent && hold.receiving != core.OrchReceivingHold {
 		return nil
