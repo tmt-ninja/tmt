@@ -665,3 +665,122 @@ func TestSessionStartAcrossAdmissionRefusesDrift(t *testing.T) {
 		}
 	}
 }
+
+func TestResumedPromptAfterUsageAdmitsCurrentTurnAndCapturesReply(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverCodex, core.DriverClaude} {
+		t.Run(string(driver), func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			ctx := t.Context()
+			publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			mode := "default"
+			if driver == core.DriverCodex {
+				mode = "embedded"
+			}
+			old := `{"model":"old-model","activity":{"session":"` + savedResumeSession + `","pid":501,"start":"previous","state":"idle","turn":null,"sinceMs":2000,"lastActivityMs":2000}}`
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state,channel)
+				VALUES(?,?,?,?,?,3,?,0)`, bindingOwnerID, driver, driver, mode, savedResumeSession, old)
+			intent := pendingResumeFixture(t, store, 601, 2500)
+			runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "current"}
+			b := admitCodexFixture(t, store, intent, runtime)
+			if b == nil {
+				t.Fatal("resume not admitted")
+			}
+			target, err := store.ReadRuntimeUsageTarget(ctx, bindingOwnerID)
+			if err != nil || target == nil {
+				t.Fatalf("usage target: %v %v", target, err)
+			}
+			next := core.ResumeDriverState{Version: 3, JSON: strings.TrimSuffix(old, "}") + `,"usage":{"tokens":1,"windowTokens":100,"observedAtMs":3100}}`}
+			if ok, err := store.CommitRuntimeUsage(ctx, core.RuntimeUsageObservation{Expected: *target, NextState: &next, ObservedAtMs: 3100}); err != nil || !ok {
+				t.Fatalf("usage: %v %v", ok, err)
+			}
+			stop := ports.HookCapturePreparation{Expected: *b, Owner: intent.Owner, Runtime: runtime, Driver: driver,
+				ProviderSession: savedResumeSession, ObservedAtMs: 3200, Final: &core.HookFinalText{Text: "reply", OriginalBytes: 5}}
+			if driver == core.DriverCodex {
+				stop.Turn = new("current-turn")
+			}
+			early, err := store.PrepareHookCapture(ctx, stop)
+			if err != nil || early == nil || early.Capture.Admitted != core.HookCaptureNoAdmittedStart {
+				t.Fatalf("unstarted Stop: %+v %v", early, err)
+			}
+			if driver == core.DriverCodex {
+				event := ports.CodexHookObservation{Expected: *b, Owner: intent.Owner, Runtime: runtime, Mode: core.ResumeRuntimeEmbedded,
+					Session: savedResumeSession, Turn: *stop.Turn, Prompt: new("prompt"), Model: "new-model",
+					Kind: core.CodexHookTurnStarted, ObservedAtMs: 3300}
+				observeCodexFixture(t, store, event, true)
+			} else {
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{Expected: *b, Owner: intent.Owner, Runtime: runtime,
+						ProviderSession: savedResumeSession, Prompt: new("prompt"), ObservedAtMs: 3300})
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			check := func(want core.DigestPhase) {
+				t.Helper()
+				if err := store.Read(ctx, func(tx ports.StoreTx) error {
+					display, err := tx.Bindings().ReadRuntimeDisplay(bindingOwnerID)
+					if err != nil {
+						return err
+					}
+					if display == nil || display.Activity == nil || display.Activity.Phase != want ||
+						display.Activity.Runtime != runtime || display.Activity.Session != savedResumeSession ||
+						display.Usage == nil || display.Usage.ObservedAtMs != 3100 {
+						t.Fatalf("want current %s with usage: %+v", want, display)
+					}
+					if driver == core.DriverCodex && (display.ObservedModel == nil || display.ObservedModel.Model != "new-model") {
+						t.Fatalf("prompt model: %+v", display.ObservedModel)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("working")
+			stop.ObservedAtMs = 3400
+			event, err := store.PrepareHookCapture(ctx, stop)
+			if err != nil || event == nil || event.Capture.Batch == nil {
+				t.Fatalf("Stop: %+v %v", event, err)
+			}
+			if receipt, err := store.CommitCapture(ctx, *event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+				t.Fatalf("receipt: %+v %v", receipt, err)
+			}
+			check("idle")
+			var text string
+			if err := store.db.QueryRowContext(ctx, `SELECT r.text FROM recent_responses r
+				JOIN capture_entries e ON e.response_sequence=r.sequence
+				WHERE e.batch_id=? AND r.identity_id=? AND r.session_id=?`,
+				*event.Capture.Batch, bindingOwnerID, savedResumeSession).Scan(&text); err != nil || text != "reply" {
+				t.Fatalf("chat reply: %q %v", text, err)
+			}
+		})
+	}
+}
+
+func TestFirstCodexPromptAfterUsageRefusesChangedSelection(t *testing.T) {
+	for name, change := range map[string]string{
+		"newer resume":     "resume_pending_at_ms=2501",
+		"stale":            "stale_at_ms=3001",
+		"different thread": "provider_session_id='different'",
+		"different mode":   "runtime_mode='shared'",
+		"channel":          "channel=1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store, intent, child := startRaceFixture(t, core.DriverCodex, "resume")
+			b := admitCodexFixture(t, store, intent, child)
+			if b == nil {
+				t.Fatal("resume not admitted")
+			}
+			editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=2,
+				driver_state='{"usage":{"tokens":1,"windowTokens":100,"observedAtMs":3100}}',`+change)
+			before := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			observeCodexFixture(t, store, ports.CodexHookObservation{Expected: *b, Owner: intent.Owner, Runtime: child, Mode: core.ResumeRuntimeEmbedded,
+				Session: savedResumeSession, Turn: "new", Kind: core.CodexHookTurnStarted, ObservedAtMs: 3300}, false)
+			if !reflect.DeepEqual(before, resumeFixtureSnapshot(t, store, bindingOwnerID)) {
+				t.Fatal("refused prompt mutated selection")
+			}
+		})
+	}
+}
