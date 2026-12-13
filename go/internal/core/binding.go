@@ -45,6 +45,15 @@ type Binding struct {
 	Session         BindingSessionState
 }
 
+// AfterLaunchExit projects only the fields EndLaunch changes on a normal
+// exit. The owner, child incarnation, provider session and pane stay exact.
+func (b Binding) AfterLaunchExit() Binding {
+	b.Session.RuntimeState = "ended"
+	b.Session.LastTransition = new(string(LaunchTransitionEnded))
+	b.Session.PlainProgram = nil
+	return b
+}
+
 // MatchesPaneProcessStart compares a proved pane process to its recorded
 // start. A legacy external binding can lack the start when its caller has
 // already proved the live pane and marker.

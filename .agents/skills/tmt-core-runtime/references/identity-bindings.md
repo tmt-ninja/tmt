@@ -150,7 +150,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   the observed server before reconciliation; matching unchanged stale records
   still reconcile. Mutating marker operations retain their own coordination
   transactions. Unbind, removal and failed-auto cleanup recheck the captured
-  row and conflicting reservations. Atomic exact-ID clears follow detach or retirement;
+  row and conflicting reservations. Removal also accepts the exact exit transition
+  of the same launch after proving the child gone. Atomic exact-ID clears follow
+  detach or retirement;
   hosts without conditional clear hold a pane reservation during their best-effort
   clear, then detach or retire. Failed clears leave reclaimable markers; the driver
   contract describes the weaker lease-expiry guarantee. Auto-name

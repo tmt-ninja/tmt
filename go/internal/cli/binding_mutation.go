@@ -1118,9 +1118,7 @@ func sameMovedEntry(expected, current bindingEntry, stopped *core.ProcessIncarna
 	if !movedBinding(expected.binding, stopped) || current.binding == nil || !reflect.DeepEqual(expected.identity, current.identity) {
 		return false
 	}
-	settled := *expected.binding
-	ended := "ended"
-	settled.Session.RuntimeState, settled.Session.LastTransition, settled.Session.PlainProgram = ended, &ended, nil
+	settled := expected.binding.AfterLaunchExit()
 	return reflect.DeepEqual(current.binding, &settled)
 }
 
@@ -1518,7 +1516,16 @@ func (b bindingCLI) retireFailedAutoLaunch(ctx context.Context, entry bindingEnt
 // API removal whose host and recorded process have already been checked.
 func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, binding *core.Binding, active bool) error {
 	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
-		changed, err := tx.Identities().Retire(identity, binding, true, b.now())
+		now := b.now()
+		changed, err := tx.Identities().Retire(identity, binding, true, now)
+		// The owner may have recorded the proven-dead child's exit while
+		// we probed it. In this same writer accept only that exact successor,
+		// never a fresh selection by name, PID or binding ID alone.
+		if err == nil && !changed && binding != nil && binding.Session.RuntimeState == "running" &&
+			binding.Session.LaunchOwner != nil && binding.Session.Runtime != nil {
+			ended := binding.AfterLaunchExit()
+			changed, err = tx.Identities().Retire(identity, &ended, true, now)
+		}
 		if err != nil {
 			return err
 		}

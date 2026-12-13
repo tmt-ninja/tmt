@@ -189,11 +189,7 @@ func matchBinding(current, expected *core.Binding, allowSettled bool) bool {
 	if !allowSettled || expected == nil || expected.Session.Runtime == nil || expected.Session.LaunchOwner == nil {
 		return false
 	}
-	settled := *expected
-	ended := "ended"
-	settled.Session.RuntimeState = ended
-	settled.Session.LastTransition = &ended
-	settled.Session.PlainProgram = nil
+	settled := expected.AfterLaunchExit()
 	return reflect.DeepEqual(current, &settled)
 }
 
