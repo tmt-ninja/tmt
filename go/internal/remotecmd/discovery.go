@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 func discovery(command string, args []string, out, stderr *os.File) int {

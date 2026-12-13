@@ -192,6 +192,9 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	if !strings.Contains(read("serve-error.json"), `"phase":"bind"`) {
 		t.Fatal("missing bind record")
 	}
+	if !strings.Contains(run(false, "serve", "--port", strings.TrimPrefix(host, "127.0.0.1:"), "--json"), "REMOTE_PORT_BUSY") {
+		t.Fatal("explicit busy port fell back")
+	}
 	if err := occupied.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +231,30 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	stopped = true
 	expect(run(true, "stop", "--json"), `{"running":false}`)
 	expect(run(true, "status", "--json"), fmt.Sprintf(`{"lastPort":%s,"running":false}`, strings.TrimPrefix(host, "127.0.0.1:")))
+	// Keep the remembered port occupied while asking for explicit zero.
+	other, err := net.Listen("tcp4", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	stopped = false
+	human := run(true, "serve", "--port", "0")
+	var live struct {
+		Origin  string `json:"origin"`
+		Path    string `json:"path"`
+		Running bool   `json:"running"`
+	}
+	if err := json.Unmarshal([]byte(run(true, "status", "--json")), &live); err != nil || !live.Running || live.Origin == origin || live.Path != "/r/"+prefix {
+		t.Fatalf("explicit zero status: %+v %v", live, err)
+	}
+	if !strings.Contains(human, "\n"+live.Origin+"/\n") || strings.Contains(human, live.Path) {
+		t.Fatalf("human output %q", human)
+	}
+	if page, err := getHome(live.Origin); err != nil || !strings.Contains(page, `src="/sdk/shell.js"`) {
+		t.Fatalf("human link did not serve shell: %v", err)
+	}
+	expect(run(true, "stop", "--json"), `{"stopped":true}`)
+	stopped = true
 }
 
 // An independent object recovery probe may arrive on the same listener.
