@@ -273,6 +273,8 @@ for (const width of [1440, 800, 390])
     const row = async () =>
       caption.evaluate((node) => {
         const box = node.getBoundingClientRect();
+        // The outer caption spans from the tab rule to the scroll edge, even as that edge fades.
+        const band = node.closest('.tmt-side-panel-caption')!.getBoundingClientRect();
         const items = [...node.querySelectorAll<HTMLElement>('.discussion-position, button')].map(
           (item) => {
             const rect = item.getBoundingClientRect();
@@ -285,6 +287,9 @@ for (const width of [1440, 800, 390])
           a.top < b.bottom - 0.5 &&
           b.top < a.bottom - 0.5;
         return {
+          centered: items.every(
+            (item) => Math.abs((item.top + item.bottom - band.top - band.bottom) / 2) < 0.5,
+          ),
           fits: node.scrollWidth <= node.clientWidth + 1,
           inside: items.every((item) => item.left >= box.left - 1 && item.right <= box.right + 1),
           apart: items.every((item, index) =>
@@ -292,12 +297,12 @@ for (const width of [1440, 800, 390])
           ),
         };
       });
-    expect(await row()).toEqual({ fits: true, inside: true, apart: true });
+    expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
     await chooseThreadFilter(page, 'All');
     await resolve.click();
     const reopen = caption.getByRole('button', { name: 'Reopen', exact: true });
     await expect(reopen).toHaveText('Reopen');
-    expect(await row()).toEqual({ fits: true, inside: true, apart: true });
+    expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
     // Its turns' avatars are 24px.
     await expect(panel.locator('.tmt-ui-avatar').first()).toHaveCSS('width', '24px');
   });

@@ -1937,6 +1937,7 @@ button.discussion-quote:focus-visible {
 }
 .discussion-caption-actions {
   display: flex;
+  gap: var(--colab-discussion-caption-gap);
   align-items: center;
   margin-inline-start: auto;
 }
@@ -1961,7 +1962,6 @@ button.discussion-quote:focus-visible {
   flex: none;
   width: var(--tmt-ui-rule-width);
   height: var(--tmt-ui-space-l);
-  margin: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   background: var(--tmt-ui-surface-rule);
 }
 
