@@ -509,3 +509,74 @@ func TestActivityReadIsAskedOncePerCursor(t *testing.T) {
 		t.Fatal("Agents asks no Activity read")
 	}
 }
+
+// Matrix arrows stop at every edge, the headers sit past the first row
+// and column, and Esc hands focus back to Agents (activity_tab.rs
+// keyboard_walk_matrix_arrows_stop_at_every_edge_and_esc_returns_to_agents).
+func TestActivityMatrixArrowsStopAtEveryEdge(t *testing.T) {
+	for _, size := range [][2]uint16{{250, 50}, {160, 40}, {100, 40}} {
+		app := orchRouteCase(t, "activity-matrix", boardLooks()[0].look)
+		paint := func() {
+			buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+			app.screen = buffer.Area
+			app.renderFrame(buffer)
+		}
+		paint()
+		at := func() [3]any {
+			from, to := app.matrixSelected()
+			return [3]any{from.identityID, to.identityID, app.orch.matrix.header}
+		}
+		for _, step := range []struct {
+			code   tui.KeyCodeKind
+			header orchHeader
+		}{{tui.KeyRight, matrixHeaderNone}, {tui.KeyDown, matrixHeaderNone}, {tui.KeyLeft, matrixHeaderSender}} {
+			for range 30 {
+				pressKey(app, step.code, 0)
+				paint()
+			}
+			end := at()
+			if end[2] != step.header {
+				t.Fatalf("%v %v: header %v", size, step.code, end[2])
+			}
+			pressKey(app, step.code, 0)
+			if at() != end || app.orch.section != sectionMatrix {
+				t.Fatalf("%v %v stops at the edge", size, step.code)
+			}
+		}
+		pressKey(app, tui.KeyEsc, 0)
+		if app.orch.section != sectionAgents {
+			t.Fatalf("%v: Esc returns to Agents", size)
+		}
+	}
+}
+
+// Tab walks the drawn sections and wraps; [ and ] stop at the deck's ends.
+func TestActivityTabAndDeckStopAtTheirEnds(t *testing.T) {
+	app := orchFixtureCase(t, "orchestration-roster", boardLooks()[0].look)
+	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 40))
+	app.screen = buffer.Area
+	app.renderFrame(buffer)
+	drawn := app.activityFocusable()
+	var seen []orchSection
+	for range drawn {
+		seen = append(seen, app.orch.section)
+		pressKey(app, tui.KeyTab, 0)
+	}
+	if app.orch.section != seen[0] {
+		t.Fatalf("Tab wraps: %v", seen)
+	}
+	app.orch.section = sectionDeck
+	for _, later := range []bool{true, false} {
+		key := '['
+		end := deckRules
+		if later {
+			key, end = ']', deckOwner
+		}
+		for range 4 {
+			app.key(plainKey(tui.CharKey(key)))
+		}
+		if app.orch.deck != end {
+			t.Fatalf("the deck stops at %v, got %v", end, app.orch.deck)
+		}
+	}
+}
