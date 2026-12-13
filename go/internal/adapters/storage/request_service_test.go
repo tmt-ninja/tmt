@@ -605,7 +605,7 @@ func TestCodexCaptureFirstFinalWinsOnItsOwnTurn(t *testing.T) {
 				stop("previous", "unrelated")
 				check("pending", "")
 				if err := store.transact(ctx, false, func(r records) error {
-					ok, err := bindPassthroughPrompt(r, "receiver", "session", new("answer"), prompt, uint64(clock.ms))
+					ok, err := bindPassthroughPrompt(r, core.DriverCodex, "receiver", "session", new("answer"), prompt, uint64(clock.ms))
 					if !ok {
 						t.Fatal("exact prompt was not bound")
 					}

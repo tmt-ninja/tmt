@@ -152,7 +152,7 @@ func TestQueuedAgyReplyWaitsForExactInputThroughTenMinutes(t *testing.T) {
 				if err := settleHookPassthrough(r, &core.HookPendingCapture{Identity: "receiver", Session: "session", Provider: "agy", NowMs: stop}, 0, stop); err != nil {
 					return err
 				}
-				if ok, err := bindPassthroughPrompt(r, "receiver", "session", nil, "other input", stop+9000); err != nil || ok {
+				if ok, err := bindPassthroughPrompt(r, core.DriverAgy, "receiver", "session", nil, "other input", stop+9000); err != nil || ok {
 					t.Fatalf("unrelated input bound: %v %v", ok, err)
 				}
 				const deadline = delivered + 600000
@@ -161,7 +161,7 @@ func TestQueuedAgyReplyWaitsForExactInputThroughTenMinutes(t *testing.T) {
 						t.Fatalf("early settlement at %d: %v %v", now, answer, err)
 					}
 				}
-				if ok, err := bindPassthroughPrompt(r, "receiver", "session", nil, prompt, deadline+delta); err != nil || ok != (delta == 0) {
+				if ok, err := bindPassthroughPrompt(r, core.DriverAgy, "receiver", "session", nil, prompt, deadline+delta); err != nil || ok != (delta == 0) {
 					t.Fatalf("deadline bind: %v %v", ok, err)
 				}
 				want := core.DeliveryNoAnswer
@@ -211,11 +211,11 @@ func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
 			}
 			turn := "turn"
 			if err := store.transact(ctx, false, func(r records) error {
-				bound, err := bindPassthroughPrompt(r, "receiver", "session", nil, input.Message, 10100)
+				bound, err := bindPassthroughPrompt(r, core.DriverCodex, "receiver", "session", nil, input.Message, 10100)
 				if err != nil || bound {
 					t.Fatalf("bare request text bound the capture: %t, %v", bound, err)
 				}
-				bound, err = bindPassthroughPrompt(r, "receiver", "session", nil, prompt, 10100)
+				bound, err = bindPassthroughPrompt(r, core.DriverCodex, "receiver", "session", nil, prompt, 10100)
 				if err != nil || !bound {
 					t.Fatalf("exact rendered prompt bind = %t, %v", bound, err)
 				}
@@ -283,6 +283,80 @@ func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
 					t.Fatalf("answer = %v, %v", answer, err)
 				}
 				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCombinedAgyPromptRequiresCompleteOrderedDeliveries(t *testing.T) {
+	const second core.RequestID = "req_22222222-2222-4222-8222-222222222222"
+	const whole core.RequestID = "req_33333333-3333-4333-8333-333333333333"
+	pair := []core.RequestID{sendNowID, second}
+	for _, tc := range []struct {
+		name   string
+		driver core.DriverName
+		prompt string
+		want   []core.RequestID
+	}{
+		{"complete", core.DriverAgy, " first!\r\nsecond ", pair},
+		{"reordered", core.DriverAgy, "second\nfirst!", nil},
+		{"truncated", core.DriverAgy, "first!\nsecon", nil},
+		{"extra text", core.DriverAgy, "first!\nsecond\nextra", nil},
+		{"missing newline", core.DriverAgy, "first!second", nil},
+		{"unknown sender", core.DriverAgy, "first!\nsecond", nil},
+		{"three", core.DriverAgy, "first!\nsecond\nthird", []core.RequestID{sendNowID, second, whole}},
+		{"different sender", core.DriverAgy, "first!\nsecond", nil},
+		{"expired first", core.DriverAgy, "first!\nsecond", nil},
+		{"unrecorded", core.DriverAgy, "first!\nsecond", nil},
+		{"duplicate", core.DriverAgy, "first!\nfirst!", pair},
+		{"single wins", core.DriverAgy, "first!\nsecond", []core.RequestID{whole}},
+		{"Codex", core.DriverCodex, "first!\nsecond", nil},
+		{"Claude", core.DriverClaude, "first!\nsecond", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, service, _ := seedRequestService(t)
+			ctx := t.Context()
+			enqueue := func(id core.RequestID, text string, at uint64) {
+				t.Helper()
+				input := inboxRequest(id)
+				if tc.name == "unknown sender" {
+					input.Originator = core.Originator{Kind: core.OriginatorUnknown}
+				}
+				if id == second && tc.name == "different sender" {
+					input.Originator.IdentityID = new(core.IdentityID("other"))
+				}
+				if _, err := service.Enqueue(ctx, input); err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := store.StartDigestReplyCapture(ctx, id, text, at); err != nil || !ok {
+					t.Fatalf("capture %s: %t %v", id, ok, err)
+				}
+			}
+			enqueue(sendNowID, "first！", 10000)
+			next := "second"
+			if tc.name == "duplicate" {
+				next = "first!"
+			}
+			enqueue(second, next, 10001)
+			now := uint64(10002)
+			switch tc.name {
+			case "three":
+				enqueue(whole, "third", now)
+			case "single wins":
+				enqueue(whole, tc.prompt, now)
+			case "expired first":
+				now = 10001 + core.DeliveryBindWindowMs
+			case "unrecorded":
+				editResumeFixture(t, store, "UPDATE request_passthrough SET records_reply=0 WHERE request_id=?", second)
+			}
+			if err := store.transact(ctx, true, func(r records) error {
+				got, err := matchingPassthroughPrompts(r, tc.driver, "receiver", tc.prompt, now)
+				if err == nil && !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("matched %v, want %v", got, tc.want)
+				}
+				return err
 			}); err != nil {
 				t.Fatal(err)
 			}

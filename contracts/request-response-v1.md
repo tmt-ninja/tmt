@@ -693,7 +693,11 @@ and `requests.show` items with `mode: "passthrough"` carry
   prompt the provider's hook reports with each pending text of that agent after the pane's own
   `!` conversion and newline normalisation (the ends may be trimmed). The oldest match binds;
   identical pending texts bind first in, first out, so a busy agent that queues the prompt
-  binds when that turn actually starts. A prompt that matches nothing binds nothing, and no turn
+  binds when that turn actually starts. If no single delivery matches, Antigravity can also
+  start one turn with several pending reply captures from the same identified sender. Their
+  complete normalized prompts, in delivery order with one newline between them, must account
+  for the entire input. Each request binds to this new turn and shares its final message
+  (`folded: false`). A prompt that matches nothing binds nothing, and no turn
   starting within 10 minutes of delivery settles `no_answer` (a read says so before anything
   writes it).
 - `bound`: a turn started with that prompt, or the text was typed into a turn that was already

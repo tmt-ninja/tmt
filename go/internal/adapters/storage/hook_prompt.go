@@ -50,7 +50,7 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 		return err
 	}
 	id, now := boundary.binding.IdentityID, boundary.now
-	bound, err := bindPassthroughPrompt(r, id, boundary.session, boundary.turn, *prompt, now)
+	bound, err := bindPassthroughPrompt(r, boundary.driver, id, boundary.session, boundary.turn, *prompt, now)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	return nil
 }
 
-func bindPassthroughPrompt(r records, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {
+func bindPassthroughPrompt(r records, driver core.DriverName, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {
 	// Native release_unseen_ends first releases captures whose session or
 	// age rules out a matching end, then captures overtaken by this turn.
 	const recipient = "request_id IN (SELECT request_id FROM request_attempts WHERE recipient_identity_id=?1)"
@@ -103,12 +103,18 @@ func bindPassthroughPrompt(r records, id core.IdentityID, session string, turn *
 			return false, err
 		}
 	}
-	request, err := oldestMatchingPassthroughPrompt(r, id, prompt, now)
-	if err != nil || request == "" {
+	requests, err := matchingPassthroughPrompts(r, driver, id, prompt, now)
+	if err != nil {
 		return false, err
 	}
-	return affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?
-		WHERE request_id=? AND state='pending'`, session, turn, now, request))
+	for _, request := range requests {
+		ok, err := affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?
+			WHERE request_id=? AND state='pending'`, session, turn, now, request))
+		if err := requiredMutation(ok, err, "pending prompt disappeared during binding"); err != nil {
+			return false, err
+		}
+	}
+	return len(requests) != 0, nil
 }
 
 var promptNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
@@ -117,30 +123,64 @@ func normalizedPassthroughPrompt(text string) string {
 	return strings.TrimSpace(delivery.PaneInputText(promptNewlines.Replace(text)))
 }
 
-func oldestMatchingPassthroughPrompt(r records, id core.IdentityID, prompt string, now uint64) (core.RequestID, error) {
+// An exact single delivery always wins. For agy, also try consuming
+// complete prompts in delivery order. Never parse request markers out of
+// user text or share a combined Chat final across different senders.
+func matchingPassthroughPrompts(r records, driver core.DriverName, id core.IdentityID, prompt string, now uint64) ([]core.RequestID, error) {
 	wanted := normalizedPassthroughPrompt(prompt)
 	if wanted == "" {
-		return "", nil
+		return nil, nil
 	}
-	rows, err := r.query(`SELECT p.request_id,COALESCE(p.prompt_text,a.message_text) FROM request_passthrough p
-		JOIN request_attempts a ON a.request_id=p.request_id
+	rows, err := r.query(`SELECT p.request_id,COALESCE(p.prompt_text,a.message_text),p.records_reply,a.originator_identity_id
+		FROM request_passthrough p JOIN request_attempts a ON a.request_id=p.request_id
 		WHERE a.recipient_identity_id=? AND p.state='pending' AND p.delivered_at_ms>=?
 		ORDER BY p.delivered_at_ms,p.request_id`, id, now-min(now, core.DeliveryBindWindowMs))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer rows.Close()
+	remaining := wanted
+	var group []core.RequestID
+	var sender core.IdentityID
 	for rows.Next() {
 		var request core.RequestID
 		var text *string
-		if err := rows.Scan(&request, &text); err != nil {
-			return "", err
+		var recordsReply bool
+		var from *core.IdentityID
+		if err := rows.Scan(&request, &text, &recordsReply, &from); err != nil {
+			return nil, err
 		}
-		if text != nil && normalizedPassthroughPrompt(*text) == wanted {
-			return request, rows.Err()
+		if text == nil {
+			continue
 		}
+		part := normalizedPassthroughPrompt(*text)
+		if part == wanted {
+			return []core.RequestID{request}, rows.Err()
+		}
+		if !driver.CombinesQueuedPrompts() || remaining == "" || part == "" {
+			continue
+		}
+		if !recordsReply || from == nil || (len(group) > 0 && sender != *from) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(remaining, part)
+		if !ok {
+			continue
+		}
+		if rest != "" {
+			rest, ok = strings.CutPrefix(rest, "\n")
+			if !ok || rest == "" {
+				continue
+			}
+		}
+		sender = *from
+		group = append(group, request)
+		remaining = rest
 	}
-	return "", rows.Err()
+	if remaining != "" {
+		return nil, rows.Err()
+	}
+	return group, rows.Err()
 }
 
 // handoverPendingFrom is native PENDING_FROM (storage/requests/turns.rs
