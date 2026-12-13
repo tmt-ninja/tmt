@@ -1,9 +1,10 @@
 package ops
 
 import (
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"strings"
 )
 
 // A request retains the viewed revision and actor across editing and the

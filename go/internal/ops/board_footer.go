@@ -218,6 +218,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	selected := a.workspace.Selected
 	switch {
 	case a.selectedMember() != nil:
+		keys = append(keys, a.heldHint()...)
 		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
 	case selected != nil && selected.Kind == TargetSquad && a.snapshot() != nil && a.snapshot().Preferences.Hidden[selected.Room]:
 		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}

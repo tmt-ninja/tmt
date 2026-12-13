@@ -529,6 +529,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			if painted.state != nil {
 				a.pushUnreadRowHit(*painted.state, row.Target)
 			}
+			a.paintHeldCell(buffer, stripe, slots, row)
 			a.hits = append(a.hits, boardHit{area: stripe, kind: hitRow, row: at, target: row.Target})
 		}
 		if len(rows) == 0 && offset == 0 {
