@@ -190,6 +190,15 @@ func TestPrivateAgyStopLeavesDigestPending(t *testing.T) {
 }
 
 func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
+	privateClaudeTurn(t, false)
+}
+
+func TestManualRebindKeepsLiveClaudePromptAndStop(t *testing.T) {
+	privateClaudeTurn(t, true)
+}
+
+func privateClaudeTurn(t *testing.T, rebind bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	server := tmuxtest.Start(t)
@@ -282,6 +291,75 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		})
 		return admitted, err
 	})
+	if rebind {
+		defer func() {
+			server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
+			server.Run("send-keys", "-t", pane.PaneID, "Enter")
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				return strings.Contains(server.Run("capture-pane", "-p", "-t", pane.PaneID), "fixture-launch-exit=0"), nil
+			})
+		}()
+		snapshot := func() *core.ResumeSnapshot {
+			t.Helper()
+			var current *core.ResumeSnapshot
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				current, err = tx.Bindings().ReadResume(worker)
+				return err
+			}); err != nil || current == nil || current.PriorBinding == nil || current.Selected == nil {
+				t.Fatalf("Worker snapshot: %+v %v", current, err)
+			}
+			return current
+		}
+		before := snapshot().PriorBinding
+		if got := readStage("manual-rebind"); got != "bound" {
+			t.Fatal(got)
+		}
+		rebound := snapshot().PriorBinding
+		if before.Session.LaunchOwner == nil || before.Session.Runtime == nil || rebound.ID == before.ID ||
+			rebound.PaneID != before.PaneID || rebound.Session.LaunchOwner != nil ||
+			rebound.Session.Runtime == nil || *rebound.Session.Runtime != *before.Session.Runtime ||
+			rebound.Session.ProviderSessionID == nil || *rebound.Session.ProviderSessionID != *before.Session.ProviderSessionID {
+			t.Fatalf("manual bind did not retain the verified process and session: %+v", rebound.Session)
+		}
+		check := func(phase core.DigestPhase) {
+			t.Helper()
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				display, err := tx.Bindings().ReadRuntimeDisplay(worker)
+				if err != nil {
+					return err
+				}
+				if display == nil || display.Activity == nil || display.Activity.Runtime != *before.Session.Runtime ||
+					display.Activity.Session != *before.Session.ProviderSessionID || display.Activity.Phase != phase {
+					t.Errorf("wanted %s on the original process, got %+v", phase, display)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		readStage("context-foreign")
+		if current := snapshot(); current.Selected.ProviderSession != *before.Session.ProviderSessionID ||
+			current.PriorBinding.ID != rebound.ID || current.PriorBinding.Session.LaunchOwner != nil {
+			t.Fatal("foreign prompt replaced the rebound session")
+		}
+		readStage("context-prompt")
+		check("working")
+		readStage("rebound-stop")
+		check("idle")
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var replies int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM recent_responses r JOIN capture_entries e ON e.response_sequence=r.sequence
+			JOIN capture_batches b ON b.id=e.batch_id WHERE b.binding_id=? AND r.identity_id=? AND r.session_id=? AND r.text='after rebind'`,
+			rebound.ID, worker, *before.Session.ProviderSessionID).Scan(&replies); err != nil || replies != 1 {
+			t.Fatalf("rebound chat replies: %d %v", replies, err)
+		}
+		return
+	}
 	if raw := readStage("notice-current"); raw != "" {
 		t.Fatalf("current Digest hook produced an advisory: %q", raw)
 	}

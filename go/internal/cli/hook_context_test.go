@@ -2639,3 +2639,52 @@ IFS= read -r keep
 	normalize := strings.NewReplacer(readerID, "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
 	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(current) + "\n" + normalize.Replace(legacy)
 }
+
+func TestReboundClaudeTurnRequiresCurrentIndependentKey(t *testing.T) {
+	main := core.ProcessIncarnation{PID: 42, StartIdentity: "provider"}
+	launch := hookCoordinates{IdentityID: "worker", BindingID: "old"}
+	for _, change := range []string{"exact", "other identity", "same binding", "other host", "managed", "plain", "refused", "ended", "unadmitted", "reused PID", "foreign session", "other driver", "other mode", "stale", "pending", "forgotten"} {
+		t.Run(change, func(t *testing.T) {
+			binding := core.Binding{ID: "new", IdentityID: "worker", Server: core.ServerEvidence{Host: "tmux"},
+				Session: core.BindingSessionState{RuntimeState: "running", Runtime: &main, ProviderSessionID: new("session")}}
+			selected := &core.ResumeSession{Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault, ProviderSession: "session"}
+			switch change {
+			case "other identity":
+				binding.IdentityID = "other"
+			case "same binding":
+				binding.ID = launch.BindingID
+			case "other host":
+				binding.Server.Host = "pty"
+			case "managed":
+				binding.Session.LaunchOwner = &main
+			case "plain":
+				binding.Session.PlainProgram = new("shell")
+			case "refused":
+				binding.Session.StartRefusal = new("driver_mismatch")
+			case "ended":
+				binding.Session.RuntimeState = "ended"
+			case "unadmitted":
+				binding.Session.Runtime = nil
+			case "reused PID":
+				binding.Session.Runtime = &core.ProcessIncarnation{PID: main.PID, StartIdentity: "other"}
+			case "foreign session":
+				binding.Session.ProviderSessionID = new("other")
+				selected.ProviderSession = "other"
+			case "other driver":
+				selected.Driver = core.DriverCodex
+			case "other mode":
+				selected.Mode = core.ResumeRuntimeShared
+			case "stale":
+				selected.StaleAtMs = new(uint64(1))
+			case "pending":
+				selected.PendingAtMs = new(uint64(1))
+			case "forgotten":
+				selected = nil
+			}
+			current := &core.ResumeSnapshot{PriorBinding: &binding, Selected: selected}
+			if reboundClaudeTurn(current, main, launch, "session") != (change == "exact") {
+				t.Fatal("unexpected rebound turn admission")
+			}
+		})
+	}
+}

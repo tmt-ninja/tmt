@@ -141,6 +141,30 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
+		case "manual-rebind":
+			// Keep the provider and inherited launch coordinates alive across
+			// both public commands, like a command run from Claude itself.
+			for _, args := range [][]string{{"unbind", "--json"}, {"name", "Worker", "--json"}} {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				cmd := exec.CommandContext(ctx, binary, args...)
+				cmd.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()), "CLAUDE_CODE_SESSION_ID="+session)
+				out, err := cmd.CombinedOutput()
+				cancel()
+				if err != nil {
+					return report(fixture, step, fmt.Appendf(nil, "%s: %v %s", args[0], err, out))
+				}
+			}
+			if err := report(fixture, step, []byte("bound")); err != nil {
+				return err
+			}
+		case "rebound-stop":
+			out, err := invoke(binary, []string{"__hook", "claude"}, map[string]any{"hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "after rebind"})
+			if err != nil {
+				return err
+			}
+			if err := report(fixture, step, out); err != nil {
+				return err
+			}
 		case "digest", "continued":
 			if err := turn(binary, fixture, launch, step); err != nil {
 				return err

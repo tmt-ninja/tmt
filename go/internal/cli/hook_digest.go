@@ -223,7 +223,7 @@ func (app application) prepareClaudeDigestFromStore(ctx context.Context, root ho
 func (app application) observeClaudeStop(ctx context.Context, root home.Root, stop claude.Stop,
 	launch *core.HookCaptureLaunch, activityOnly bool,
 ) {
-	if launch == nil && !activityOnly && app.observeIndependentClaudeStop(ctx, root, stop) {
+	if launch == nil && !activityOnly && app.observeIndependentClaudeStop(ctx, root, stop, nil, false) {
 		return
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
@@ -232,6 +232,14 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 	}
 	defer closeStore()
 	capture, main, err := app.proveClaudeStop(ctx, root, store, stop, launch, process.Runner{}, claudeOrdinaryStop)
+	if err == hookDigestRefusal("launch:binding") && launch != nil && validDigestHookLaunch(*launch) {
+		if activityOnly && claude.HasSetupStopObserver() {
+			return
+		}
+		app.store = store
+		app.observeIndependentClaudeStop(ctx, root, stop, &hookCoordinates{IdentityID: launch.IdentityID, BindingID: launch.BindingID}, activityOnly)
+		return
+	}
 	if err != nil || main.PID == 0 {
 		return
 	}
@@ -257,11 +265,17 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 	}
 }
 
-func (app application) observeIndependentClaudeStop(ctx context.Context, root home.Root, stop claude.Stop) bool {
+func (app application) observeIndependentClaudeStop(ctx context.Context, root home.Root, stop claude.Stop, launch *hookCoordinates, activityOnly bool) bool {
+	if activityOnly {
+		stop.Final = nil
+	}
 	var selection string
 	_, handled := app.withIndependentClaude(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
 		_ core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if launch != nil && !reboundClaudeTurn(current, runtime, *launch, stop.Session) {
+			return hookReport{}
+		}
 		capture, ok := store.(ports.CaptureStore)
 		if !ok {
 			return hookReport{}
@@ -277,9 +291,8 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 			CaptureSelectionFingerprint: selection,
 		}
 		// Native observe_turn queues the consented usage follow-up with the
-		// turn end (provider_hook_command.rs:504-507, :537-541); this path is
-		// never activity-only. Without consent nothing of usage is queued.
-		preparation.FollowUp = turnEndFollowUp(claude.UsageConsented(root), stop.Transcript)
+		// full turn end only (provider_hook_command.rs:504-507, :537-541).
+		preparation.FollowUp = turnEndFollowUp(!activityOnly && claude.UsageConsented(root), stop.Transcript)
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)
