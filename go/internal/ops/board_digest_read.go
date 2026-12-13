@@ -51,11 +51,22 @@ type boardDigest struct {
 	window                         DigestWindow
 	held                           *heldPanel
 	cells, painting                []heldCell
+	hover                          *OpsTarget
 	last                           map[string]time.Time
 	menu                           *digestMenu
 }
 
-func (a *boardApp) digestViewed(_ *boardView) { a.digest.due = true }
+func (a *boardApp) digestViewed(view *boardView) {
+	a.digest.due = true
+	if view.home != nil && view.home.workspace.labelProblem != nil {
+		a.notice = &boardNotice{text: view.home.workspace.labelProblem.Message, failed: true}
+	}
+	if view.home == nil || !slices.Contains(view.home.workspace.labelSources, "digest") {
+		a.labels = suppliedLabels{}
+	} else if a.labels.digestSource == 0 {
+		a.labels.digestSource = 1
+	}
+}
 
 func (a *boardApp) digestReadJobs() []LaneJob {
 	d := &a.digest
@@ -65,12 +76,8 @@ func (a *boardApp) digestReadJobs() []LaneJob {
 	d.reading, d.due = true, false
 	window := a.digestWindow
 	path := a.snapshot().ConfigPath
+	sources := slices.Clone(a.snapshot().labelSources)
 	return []LaneJob{{work: func(core *Core) func(*boardApp) {
-		config, err := ReadConfig(path)
-		var sources []string
-		if err == nil {
-			sources, err = config.labelSources()
-		}
 		var fresh []labelSource
 		deadline := time.Now().Add(5 * time.Second)
 		for _, name := range sources {
@@ -93,12 +100,9 @@ func (a *boardApp) digestReadJobs() []LaneJob {
 		return func(a *boardApp) {
 			d := &a.digest
 			d.reading = false
-			if d.writing || a.digestWindow != window || a.snapshot() == nil || a.snapshot().ConfigPath != path {
+			if d.writing || a.digestWindow != window || a.snapshot() == nil || a.snapshot().ConfigPath != path || !slices.Equal(a.snapshot().labelSources, sources) {
 				d.due = true
 				return
-			}
-			if err != nil {
-				a.notice = &boardNotice{text: err.Message, failed: true}
 			}
 			a.applyDigestLabels(sources, fresh, window, time.Now())
 		}

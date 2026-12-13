@@ -53,6 +53,7 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if event.Kind == tui.MouseMoved {
+		a.hoverHeld(tui.Position{X: event.Column, Y: event.Row})
 		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
 			c.movePointer(event.Column, event.Row)
 		}

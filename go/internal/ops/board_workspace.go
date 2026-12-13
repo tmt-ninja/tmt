@@ -287,6 +287,8 @@ type OpsWorkspaceSnapshot struct {
 	Hosts           map[string]map[OpsKeyScope]WorkspaceKeys
 	Sections        map[OpsTarget]map[OpsKeyScope]WorkspaceKeys
 	ConfigPath      string
+	labelSources    []string
+	labelProblem    *SquadError
 	// Forms are the provider forms open on members; FormsRead is false when
 	// the read failed or Core lacks it, FormsStale when they are the last ones
 	// read before that.
@@ -300,6 +302,7 @@ func (s *OpsWorkspaceSnapshot) configure(config *Config) *SquadError {
 	s.ShellCounts = s.Roster.counts(nil)
 	s.Keys, s.Hosts = map[OpsKeyScope]WorkspaceKeys{}, map[string]map[OpsKeyScope]WorkspaceKeys{}
 	s.ConfigPath = config.Path()
+	s.labelSources, s.labelProblem = config.labelSources()
 	for _, scope := range allKeyScopes {
 		keys, err := config.WorkspaceKeys(scope, "", nil)
 		if err != nil {

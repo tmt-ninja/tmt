@@ -20,6 +20,10 @@ func TestBoardDigestSourcesAndRetention(t *testing.T) {
 		m.Set("digestStatus", response)
 	})
 	a.digestWindow = DigestWeek
+	a.digestViewed(a.view)
+	if a.labels.digestSource != 1 {
+		t.Fatal("missing initial loading state")
+	}
 	read := func() {
 		t.Helper()
 		jobs := a.digestReadJobs()
@@ -47,6 +51,11 @@ func TestBoardDigestSourcesAndRetention(t *testing.T) {
 	a.applyDigestLabels([]string{"digest"}, nil, DigestWeek, now.Add(31*time.Second))
 	if _, _, ok := a.labels.digest(); ok {
 		t.Fatal("expired labels")
+	}
+	a.snapshot().labelSources = nil
+	a.digestViewed(a.view)
+	if a.labels.digestSource != 0 {
+		t.Fatal("disabled source still paints")
 	}
 	for _, tc := range []struct {
 		sources string

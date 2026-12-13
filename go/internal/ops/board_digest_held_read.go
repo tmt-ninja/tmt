@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -14,6 +15,69 @@ type heldPage struct {
 	items   []heldItem
 	more    bool
 	problem string
+}
+
+// The effective policy is display-only. If the overview is unavailable,
+// the panel still shows the member's configured Digest setting.
+type heldReceiving struct {
+	mode, source string
+	nextChange   *uint64
+}
+
+func readHeldReceiving(core *Core, id, name string) *heldReceiving {
+	doc, err := core.APIWithin("orchestration.read", Obj("view", "overview", "rangeDays", Num(1), "memberQuery", name), time.Second)
+	if err != nil {
+		return nil
+	}
+	members, _ := Arr(Path(doc, "members"))
+	for _, member := range members {
+		if Path(member, "identityId") != id {
+			continue
+		}
+		field := Path(member, "effective", "receiving")
+		mode, _ := Str(Path(field, "value", "mode"))
+		switch mode {
+		case "direct", "auto":
+		case "hold":
+			mode = "hold all"
+		case "urgent":
+			mode = "urgent only"
+		case "batch":
+			ms, ok := U64(Path(field, "value", "intervalMs"))
+			if !ok || ms == 0 {
+				return nil
+			}
+			for _, unit := range []struct {
+				ms    uint64
+				label string
+			}{{3600000, "h"}, {60000, "m"}, {1000, "s"}, {1, "ms"}} {
+				if ms%unit.ms == 0 {
+					mode = fmt.Sprintf("batch %d%s", ms/unit.ms, unit.label)
+					break
+				}
+			}
+		default:
+			return nil
+		}
+		source, _ := Str(Path(field, "source", "kind"))
+		if source == "" {
+			return nil
+		}
+		if planID, ok := Str(Path(field, "source", "planId")); ok {
+			plans, _ := Arr(Path(doc, "plans"))
+			for _, plan := range plans {
+				if Path(plan, "id") == planID {
+					if title, ok := Str(Path(plan, "name")); ok && title != "" {
+						source = title
+					}
+					break
+				}
+			}
+		}
+		next, _ := digestNullable(member, "nextChangeAtMs")
+		return &heldReceiving{mode, singleLine(source), next}
+	}
+	return nil
 }
 
 // Only incoming requests in the recipient's unassigned batch are actionable.
