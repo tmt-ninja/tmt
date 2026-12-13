@@ -17,6 +17,13 @@ type linkHit struct {
 	occurrence    int
 	// transcript is the conversation a web link or run belongs to.
 	transcript *sessionKey
+	// checklist is the item a checklist caption resolved to when painted.
+	checklist *checklistItemRef
+}
+
+type checklistItemRef struct {
+	key checklistKey
+	id  ChecklistID
 }
 
 func (h linkHit) sameTranscriptURL(other linkHit) bool {
@@ -91,8 +98,20 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 	look := a.look
 	for index := offset; index < min(len(lines), offset+min(shown, int(area.Height))); index++ {
 		for _, link := range lines[index] {
-			// Checklist captions are links only in the reader, and join with checklists.
-			if link.target.kind == linkChecklist || link.column >= int(area.Width) {
+			// Checklist captions are links only in the reader, to an item of
+			// the selected conversation's list.
+			var checklist *checklistItemRef
+			if link.target.kind == linkChecklist {
+				if !presentation.reader {
+					continue
+				}
+				key, item := a.checklistItemReference(link.target.value)
+				if item == nil {
+					continue
+				}
+				checklist = &checklistItemRef{key, item.Item.ID}
+			}
+			if link.column >= int(area.Width) {
 				continue
 			}
 			width := uint16(min(link.width, int(area.Width)-link.column))
@@ -100,7 +119,7 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 				continue
 			}
 			hit := linkHit{surface: area, area: tui.NewRect(area.X+uint16(link.column), area.Y+uint16(index-offset), width, 1),
-				target: link.target, reader: presentation.reader, occurrence: link.occurrence}
+				target: link.target, reader: presentation.reader, occurrence: link.occurrence, checklist: checklist}
 			if presentation.transcript != nil && (link.target.kind == linkURL) {
 				transcript := *presentation.transcript
 				hit.transcript = &transcript

@@ -112,17 +112,7 @@ func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
 	app.view.home.workspace.SquadLooks = nil
 	app.tab = TabAgents
 	app.notes = notesState{lists: map[checklistKey]*notesEntry{{room: sceneRoom, member: sceneMember}: {summary: checklistSummary{counts: &checklistCounts{todo: 2}}}}}
-	document, err := Decode([]byte(`{"spaceId":"work-space","pages":[{"pageId":"12345678-aaaa-4aaa-8aaa-123456789abc","workNumber":"TUI-12","title":"Terminal resize",
-		"summary":{"status":"working","sections":[{"id":"12345678-cccc-4ccc-8ccc-123456789abc","title":"Resize details","state":"working"}],
-		"todos":[{"id":"12345678-bbbb-4bbb-8bbb-123456789abc","number":"TUI-13","text":"Check narrow pane","checked":false}]}}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, ok := decodeWorkSnapshot(document)
-	if !ok {
-		t.Fatal("work snapshot")
-	}
-	app.work.apply(time.Now(), snapshot, false)
+	workReferencesFixture(t, app)
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
 	if scene == "colab-todo-picker" {
 		typeText(app, "##")
@@ -205,4 +195,20 @@ func TestSlashOpensSkillsOnlyWhileTheTokenIsSkillShapedAndTabInsertsAFold(t *tes
 	if folds := app.input.text.Folds(); app.input.text.String() != "ask /tmt-colab " || len(folds) != 1 || folds[0].Label != skillFold+"tmt-colab" {
 		t.Fatalf("%q %+v", app.input.text.String(), folds)
 	}
+}
+
+// workReferencesFixture is work_references: one page with a section and a
+// to-do.
+func workReferencesFixture(t *testing.T, app *boardApp) {
+	document, err := Decode([]byte(`{"spaceId":"work-space","pages":[{"pageId":"12345678-aaaa-4aaa-8aaa-123456789abc","workNumber":"TUI-12","title":"Terminal resize",
+		"summary":{"status":"working","sections":[{"id":"12345678-cccc-4ccc-8ccc-123456789abc","title":"Resize details","state":"working"}],
+		"todos":[{"id":"12345678-bbbb-4bbb-8bbb-123456789abc","number":"TUI-13","text":"Check narrow pane","checked":false}]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok := decodeWorkSnapshot(document)
+	if !ok {
+		t.Fatal("work snapshot")
+	}
+	app.work.apply(time.Now(), snapshot, false)
 }

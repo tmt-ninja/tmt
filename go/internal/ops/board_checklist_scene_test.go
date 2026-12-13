@@ -218,3 +218,78 @@ func notesListCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+func notesSeedOf(app *boardApp, kind noteKind) notesSeed {
+	at := uint64(1_000)
+	return notesSeed{key: *app.conversationChecklistKey(), actor: app.view.meID, kind: kind, title: "review_the_build",
+		reference: "https://example.com/review_the_build?ref=chat#jobs",
+		source:    noteSource{kind: "final", author: "worker", atMS: &at, reference: "request aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}
+}
+
+// notesAddCase is add_case: Add to checklist forms.
+func notesAddCase(t *testing.T, scene string, look Look) *boardApp {
+	app, key := notesReadWith(t, look, nil)
+	app.view.home.workspace.SquadLooks = map[string]Look{}
+	kind := noteTodo
+	if scene == "notes-add-link" {
+		kind = noteLink
+	}
+	seed := notesSeedOf(app, kind)
+	at := nowMS() - 150_000
+	seed.source.atMS = &at
+	if scene != "notes-add-link" {
+		seed.title, seed.reference = "Rerun P02 on the final head in a quiet window", ""
+	}
+	switch scene {
+	case "notes-add-mixed":
+		seed.source = noteSource{kind: "mixed"}
+	case "notes-add-unavailable":
+		seed.source = noteSource{}
+	}
+	// The form comes from the reader; its background holds the message the
+	// Source line names.
+	app.focus = 1
+	app.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "submittedAtMs", Num(at),
+		"response", "Read [review_the_build](https://example.com/review_the_build?ref=chat#jobs) before shipping.\nRerun P02 on the final head in a quiet window.")}
+	app.addToNotes(seed)
+	if scene == "notes-add-conflict" {
+		pressKey(app, tui.KeyEnter, 0)
+		current := notesPreviewOf(nil).Current
+		notesRefused(app, key, &ChecklistError{Code: ChecklistConflict, Message: "Changed elsewhere", Current: &current})
+	}
+	return app
+}
+
+// notesReferenceCase is reference_case: checklist references in Talk.
+func notesReferenceCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	release := notesTodo(1)
+	release.Item.ID, release.Item.Content.Title = "a72c3333-3333-4333-8333-333333333301", "Check release notes"
+	pkg := notesTodo(2)
+	pkg.Item.ID, pkg.Item.Content.Title = "d0413333-3333-4333-8333-333333333302", "Verify package"
+	app, key := notesReadWith(t, look, []ChecklistItemView{release, pkg})
+	app.view.home.workspace.SquadLooks = map[string]Look{}
+	switch scene {
+	case "notes-reference-completion":
+		workReferencesFixture(t, app)
+		pressKey(app, tui.KeyEnter, 0)
+		typeText(app, "#")
+	case "notes-reference-menu", "work-reference-menu":
+		current := app.notes.preview(key).Current
+		response := "Please review " + checklistReferenceText(current, current.Items[0]) + "."
+		if scene == "work-reference-menu" {
+			workReferencesFixture(t, app)
+			response = "Please review #TUI-13."
+		}
+		app.view.replies = []*Object{Obj("recipientId", key.member, "requestId", "checklist-reference", "response", response)}
+		app.focus = 1
+		drawSized(app, width, height)
+		pressKey(app, tui.KeyRight, 0)
+		pressKey(app, tui.KeyEnter, 0)
+	case "notes-reference-draft":
+		pressKey(app, tui.KeyEnter, 0)
+		typeText(app, "Please take a look.")
+		app.key(tui.NewKeyEvent(tui.CharKey('l'), tui.KeyModControl))
+		typeText(app, "#")
+	}
+	return app
+}

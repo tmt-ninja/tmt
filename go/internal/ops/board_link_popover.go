@@ -249,6 +249,11 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
 	case strings.HasPrefix(id, "unavailable:"):
 		a.say(strings.TrimPrefix(id, "unavailable:"))
+	case strings.HasPrefix(id, "checklist-item:"):
+		parts := strings.Split(strings.TrimPrefix(id, "checklist-item:"), "\n")
+		if len(parts) == 3 {
+			a.openChecklistItem(checklistKey{parts[0], parts[1]}, ChecklistID(parts[2]))
+		}
 	case strings.HasPrefix(id, "link-open:"):
 		a.openWebLink(strings.TrimPrefix(id, "link-open:"))
 	case strings.HasPrefix(id, "link-copy:"):

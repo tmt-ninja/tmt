@@ -764,3 +764,19 @@ func (a *boardApp) notesKey(key tui.KeyEvent) bool {
 	}
 	return a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
 }
+
+// openChecklistLink is a checklist caption's menu: Open in checklist.
+func (a *boardApp) openChecklistLink(hit linkHit) {
+	ref := hit.checklist
+	if ref == nil {
+		return
+	}
+	key, item := a.checklistItemReference(string(ref.id))
+	if item == nil || key != ref.key {
+		a.say("This checklist item is unavailable.")
+		return
+	}
+	anchor := hit.area
+	a.menu = &boardMenu{title: singleLine(item.Item.Content.Title), anchor: &anchor, entries: []boardMenuEntry{{label: "Open in checklist",
+		id: "checklist-item:" + key.room + "\n" + key.member + "\n" + string(ref.id)}}}
+}

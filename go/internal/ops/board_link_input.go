@@ -190,6 +190,8 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 		a.talkRunAction(target.fence, target.talkRunAction())
 	case linkMember:
 		a.openMemberMenu(target.value, hit.area)
+	case linkChecklist:
+		a.openChecklistLink(hit)
 	default:
 		a.say("This control is not available in this build yet.")
 	}
