@@ -358,6 +358,20 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
+		case "after-first-tool":
+			previous, err := os.ReadFile(filepath.Join(dir, "captured-request-paste"))
+			if err != nil {
+				return err
+			}
+			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"initialNumSteps":13,"lastUserInput":%q}`, session, string(previous))
+		case "captured-request-prompt":
+			// agy-customizations/docs/hooks.md, PreInvocation: 0 on user
+			// input and 1 on the first call after tool results (#7650).
+			if _, err := os.Stat(filepath.Join(dir, "zero-based")); err == nil {
+				body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":0,"initialNumSteps":10,"lastUserInput":%q}`, session, pasted)
+				break
+			}
+			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":%q}`, session, pasted)
 		case "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later":
 			queued, err := os.ReadFile(filepath.Join(dir, "queued-input"))
 			if err != nil {
@@ -379,7 +393,7 @@ func runAgyDigestFixture(dir, executable string) error {
 				break
 			}
 			fallthrough
-		case "digest-idle-prompt", "captured-request-prompt":
+		case "digest-idle-prompt":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":%q}`, session, pasted)
 		case "stop-before-flush", "stop-past-budget", "stop-empty":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"Stop","executionNum":2,"fullyIdle":true}`, session)

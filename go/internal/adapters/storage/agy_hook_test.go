@@ -2,9 +2,9 @@ package storage
 
 import (
 	"reflect"
-
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -1580,5 +1580,46 @@ func TestAgyStartRefusalFencesDiagnosticAndNativeHousekeeping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAgyStopCannotAddAnotherOrdinaryFinalWithoutANewStart(t *testing.T) {
+	store, _, input := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	input.ObservedAtMs = uint64(time.Now().UnixMilli())
+	prepare := func() *core.HookCaptureEvent {
+		t.Helper()
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			input.CaptureSelectionFingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(input.Expected.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e, err := store.PrepareHookCapture(ctx, input)
+		if err != nil || e == nil || e.Capture == nil {
+			t.Fatalf("prepare: %+v %v", e, err)
+		}
+		return e
+	}
+	check := func(e *core.HookCaptureEvent, want core.HookCaptureOutcome) {
+		t.Helper()
+		receipt, err := store.CommitCapture(ctx, *e)
+		if err != nil || receipt.Outcome != want {
+			t.Fatalf("receipt = %+v, want %s (%v)", receipt, want, err)
+		}
+	}
+	first := prepare()
+	input.ObservedAtMs++
+	input.Final = &core.HookFinalText{Text: "next", OriginalBytes: 4}
+	pending := prepare()
+	check(first, core.HookCaptureCommitted)
+	check(prepare(), core.HookCaptureNoAdmittedStart)
+	check(pending, core.HookCaptureNoAdmittedStart)
+	input.Final = first.Capture.Response
+	check(prepare(), core.HookCaptureDuplicate)
+	var finals string
+	if err := store.db.QueryRowContext(ctx, "SELECT group_concat(text) FROM recent_responses").Scan(&finals); err != nil || finals != "first answer" {
+		t.Fatalf("finals %q %v", finals, err)
 	}
 }

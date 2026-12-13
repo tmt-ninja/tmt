@@ -184,7 +184,8 @@ func TestAgyStartupMatchesNativeShapeAndModel(t *testing.T) {
 		{"first invocation", `,"invocationNum":1,"modelName":"auto","lastUserInput":"hello world"`, "", StartupResumed},
 		{"named first invocation", `,"hookEventName":"PreInvocation","invocationNum":1,"modelName":"gemini-2.5-pro"`, "gemini-2.5-pro", StartupResumed},
 		{"later invocation", `,"invocationNum":2`, "", ""},
-		{"zero invocation", `,"invocationNum":0`, "", ""},
+		{"zero invocation", `,"invocationNum":0`, "", StartupResumed},
+		{"post-tool invocation", `,"invocationNum":1,"initialNumSteps":13`, "", ""},
 		{"wrong named invocation", `,"hookEventName":"SessionStart","invocationNum":1`, "", ""},
 		{"stop", `,"terminationReason":"NO_TOOL_CALL","executionNum":1,"fullyIdle":true`, "", ""},
 		{"stop event", `,"hookEventName":"Stop"`, "", ""},
@@ -215,6 +216,15 @@ func TestAgyStartupMatchesNativeShapeAndModel(t *testing.T) {
 	}
 }
 
+func TestAgyZeroBasedPreInvocation(t *testing.T) {
+	for _, name := range []string{"", `"hookEventName":"PreInvocation",`} {
+		got, ok := DecodePreInvocation([]byte(`{"conversationId":"s",` + name + `"invocationNum":0,"initialNumSteps":10,"lastUserInput":"hello"}`))
+		if !ok || got.Session != "s" || got.Invocation != 1 || got.Prompt == nil || *got.Prompt != "hello" || got.QueuedInput != nil {
+			t.Fatalf("zero invocation: %+v %v", got, ok)
+		}
+	}
+}
+
 func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
 	for _, tc := range []struct {
 		name, fields  string
@@ -225,9 +235,12 @@ func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
 		{"unnamed first", `"invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"`, 1, "gemini-2.5-pro-high", ""},
 		{"empty prompt", `"invocationNum":1,"lastUserInput":""`, 1, "", ""},
 		{"whitespace retained", `"invocationNum":1,"lastUserInput":" "`, 1, "", " "},
+		{"first post-tool call", `"hookEventName":"PreInvocation","invocationNum":1,"initialNumSteps":13,"lastUserInput":"candidate"`, 2, "", "candidate"},
 		{"later tool completion", `"invocationNum":2,"lastUserInput":"candidate","modelName":"gemini-2.5-pro"`, 2, "gemini-2.5-pro", "candidate"},
 		{"null optional fields", `"invocationNum":1,"fullyIdle":null,"terminationReason":null,"lastUserInput":null`, 1, "", ""},
-		{"zero", `"invocationNum":0`, 0, "", ""},
+		{"ordinal overflow", `"invocationNum":18446744073709551615,"initialNumSteps":3`, 0, "", ""},
+		{"negative steps", `"invocationNum":0,"initialNumSteps":-1`, 0, "", ""},
+		{"negative", `"invocationNum":-1`, 0, "", ""},
 		{"session start", `"hookEventName":"SessionStart","invocationNum":1`, 0, "", ""},
 		{"subagent", `"invocationNum":1,"parentConversationId":"parent"`, 0, "", ""},
 		{"battle", `"invocationNum":1,"isBattleMode":true`, 0, "", ""},

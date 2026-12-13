@@ -2882,7 +2882,7 @@ func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
 	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, route := range []string{"stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later"} {
+	for _, route := range []string{"zero-tools", "zero-followup", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later"} {
 		t.Run(route, func(t *testing.T) {
 			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
 		})
@@ -4631,7 +4631,12 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
 		}
-	case "dispatch":
+	case "dispatch", "zero-tools", "zero-followup":
+		if route != "dispatch" {
+			if err := os.WriteFile(filepath.Join(private, "fixture", "zero-based"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		body, err := json.Marshal(map[string]any{"version": 1, "operation": "dispatch.create", "identity": "Sender",
 			"input": map[string]any{"operationId": "66666666-6666-4666-8666-666666666666", "recipientIds": []core.IdentityID{worker}, "message": message}})
 		if err != nil {
@@ -4664,7 +4669,14 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	var recordsReply bool
 	if err := db.QueryRowContext(ctx, "SELECT state,prompt_text,records_reply FROM request_passthrough WHERE request_id=?", request).
 		Scan(&bound, &prompt, &recordsReply); err != nil || bound != "bound" || prompt != paste || !recordsReply {
-		t.Fatalf("%s reply capture = %q, %q, %v, %v", route, bound, prompt, recordsReply, err)
+		var diagnostic string
+		if e := db.QueryRowContext(ctx, "SELECT json_array(step,reason,detail) FROM launch_observations").Scan(&diagnostic); e != nil {
+			t.Fatal(e)
+		}
+		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s", route, bound, prompt, recordsReply, err, diagnostic)
+	}
+	if route == "zero-followup" {
+		callback("after-first-tool")
 	}
 	if strings.HasPrefix(route, "stop-") {
 		// Hold the real queue claim until Stop returns without its late step.
@@ -4859,6 +4871,25 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	want := map[bool]string{false: "Captured Digest answer.", true: "Answered before the final."}[route == "send-now refused"]
 	if final.Final.Body != want {
 		t.Fatalf("%s final body = %q, want %q (capture %s)", route, final.Final.Body, want, state)
+	}
+	if strings.HasPrefix(route, "zero-") {
+		page, err := store.ReadConversationHistory(ctx, storage.ConversationHistoryQuery{Viewer: sender, Member: worker, Limit: 10}, hookNowMs())
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("page: %+v %v", page, err)
+		}
+		item := page.Items[0]
+		if item.Summary.Attempt.RequestID != request || item.Summary.DeliveryView.State != "answered" || item.ResponsePrefix == nil || *item.ResponsePrefix != want || item.ResponsePrefixTruncated {
+			t.Fatalf("history %+v", item)
+		}
+		var links int
+		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM request_passthrough p
+			JOIN capture_entries i ON i.request_id=p.request_id AND i.kind='input'
+			JOIN capture_entries f ON f.batch_id=i.batch_id AND f.kind='final' AND f.response_sequence=p.answer_response
+			WHERE p.state='answered' AND p.request_id=? AND p.answer_provider='agy'`, request).Scan(&links)
+		if err != nil || links != 1 {
+			t.Fatalf("links=%d err=%v", links, err)
+		}
+		t.Logf("after Stop: state=%s capture=%s correct final, same-batch links=%d", item.Summary.DeliveryView.State, state, links)
 	}
 	return strings.ReplaceAll(paste, string(request), "<request>") + "\n" + final.Final.Body + "\n" + state
 }
