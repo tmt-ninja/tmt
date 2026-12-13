@@ -275,7 +275,7 @@ An admitted start clears it in the same CAS; rebind and retirement clear it with
 the binding. It never creates an identity, changes remembered preferences or
 permits adopting a nested, shared, pane-process or unverified provider. Existing
 exact-session shared-host routing is unchanged. A hand
-resume may complete that existing binding only for the same recorded driver (or
+resume by a different process may complete that existing binding only for the same recorded driver (or
 none), after the old session ended or its exact process is conclusively gone,
 and with the new private main process verified under that pane by PID/start.
 Unknown evidence refuses adoption. A verified private main provider's first prompt or
@@ -290,7 +290,11 @@ verified main caller supplies its current session ID. Core verifies the pane,
 provider ancestry and process incarnation (PID and start), including the live
 launch owner when recorded. Inherited launch coordinates are hints. A verified
 start, prompt, tool observation or turn end can update the remembered session
-without a relaunch. A late SessionEnd applies only to its own key. A new
+without a relaunch. A turn end can repair missing activity, but a late Stop
+or Interrupt cannot displace a turn already attributed to the same process
+on another session. A transcript locator naming the previously recorded
+session also contradicts a turn end reporting a different key. This check
+does not read the transcript. A late SessionEnd applies only to its own key. A new
 process must pass foreground admission or prove the previous incarnation gone.
 Learning a key alone cannot establish a working turn or an idle delivery claim.
 

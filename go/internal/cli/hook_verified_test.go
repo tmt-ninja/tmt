@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,6 +204,21 @@ func verifiedProviderTurn(t *testing.T, bin, driver, change string) {
 		}
 	}
 	check("working")
+	if change == "model" {
+		// The provider can finish the old turn after the new prompt. The
+		// stale Stop must not close this batch or offer its Digest.
+		late := maps.Clone(stop)
+		if driver == "agy" {
+			late["conversationId"] = old
+			late["finalModelOutput"] = "late reply"
+		} else {
+			late["session_id"] = old
+			late["last_assistant_message"] = "late reply"
+		}
+		stage("late-stop", late)
+		verify("late stop")
+		check("working")
+	}
 	if driver == "agy" {
 		path := filepath.Join(world, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript.jsonl")
 		write(path, `{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","input_tokens":8,"output_tokens":2,"model":"gemini-4-argon","content":"fixture reply"}`+"\n")
@@ -236,6 +252,10 @@ func verifiedProviderTurn(t *testing.T, bin, driver, change string) {
 		if err := db.QueryRowContext(ctx, `SELECT locator FROM consumption_sources WHERE identity_id=? AND binding_id=? AND session=? AND driver='agy' AND json_extract(latest,'$.consumption.inputTokens')=0 AND json_extract(latest,'$.consumption.outputTokens')=0`, id, b.ID, session).Scan(&locator); err != nil || locator != session+"/.system_generated/logs/transcript.jsonl" {
 			t.Fatalf("agy usage: %q %v", locator, err)
 		}
+	}
+	var lateReplies int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM recent_responses WHERE identity_id=? AND text='late reply'`, id).Scan(&lateReplies); err != nil || lateReplies != 0 {
+		t.Fatalf("late replies %d %v", lateReplies, err)
 	}
 	var replies int
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM recent_responses r JOIN capture_entries e ON e.response_sequence=r.sequence

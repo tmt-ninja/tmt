@@ -31,7 +31,7 @@ func Run(dir, binary string) error {
 			return nil
 		case "crash":
 			os.Exit(17)
-		case "start", "switch", "prompt", "stop", "rebind":
+		case "start", "switch", "prompt", "late-stop", "stop", "rebind":
 		default:
 			return fmt.Errorf("unexpected stage %q", step)
 		}

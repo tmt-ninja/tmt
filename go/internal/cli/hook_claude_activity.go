@@ -7,7 +7,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -20,11 +19,6 @@ import (
 // launched by TMT (launch) or started on its own. Such an event names,
 // binds, resumes or revives nothing, decides nothing and prints nothing.
 func (app application) runClaudeActivity(ctx context.Context, root home.Root, activity claude.Activity, launch *hookCoordinates) output.Report {
-	// Native :2484-2507: a finished tool matters only while the session
-	// waits; otherwise nothing is verified, read from the host or written.
-	if activity.Kind == ports.ClaudeToolFinished && !storage.HasWaitingClaudeToolSession(ctx, root, activity.Session) {
-		return hookReport{}
-	}
 	if launch == nil {
 		report, _ := app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 			_ core.EndpointProbe, incarnation core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),

@@ -1637,17 +1637,11 @@ IFS= read -r keep
 		}
 		endIndex, wantCalls = index+2, wantCalls+"context\ncontext\n"
 	}
-	endSession := session
 	if provider == "claude" && stopMode != "" {
-		learn := launcher != os.Getenv("TMT_GO_PARITY_NATIVE")
-		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event, learn)
-		if learn {
-			endSession = "22222222-2222-4222-8222-222222222222"
-			wantRow.observed, wantRow.remembered = endSession, endSession
-		}
+		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
 		endIndex, wantCalls = 11, wantCalls+"context\n"
 	}
-	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, endSession)); got != "" {
+	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
 		t.Fatalf("same-key end = %q", got)
 	}
 	wantRow.state, wantRow.transition = "unknown", "ended"
@@ -1659,7 +1653,7 @@ IFS= read -r keep
 		after = want
 		wantCalls += "context\n"
 	}
-	if got := event(endIndex+1, endSession); got != after {
+	if got := event(endIndex+1, session); got != after {
 		t.Fatalf("post-end prompt = %q", got)
 	}
 	calls(wantCalls)
@@ -1744,7 +1738,7 @@ func checkIndependentCodexInterrupts(t *testing.T, ctx context.Context, root hom
 }
 
 func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
-	mode, session, promptContext string, send, prompt func(int, string) string, learn bool,
+	mode, session, promptContext string, send, prompt func(int, string) string,
 ) {
 	t.Helper()
 	queuePath := filepath.Join(root.Dir, "hook-writes.db")
@@ -1812,10 +1806,6 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	stop(9, session, "private final")
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
-	if learn {
-		// The new key is learned, but it has no admitted prompt to answer.
-		wantFinal = strings.Replace(wantFinal, `["no_admitted_start",0]`, `["no_admitted_start",0],["no_admitted_start",1]`, 1)
-	}
 	rows(wantFinal)
 }
 

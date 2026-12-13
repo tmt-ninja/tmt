@@ -66,7 +66,7 @@ function row(result: Result) {
 
 for (const host of ['tmux', 'external'] as const) {
   for (const provider of ['claude', 'codex'] as const) {
-    it(`${host}/${provider}: refuses a live replacement, then adopts an ended session and records its next turn`, async () => {
+    it(`${host}/${provider}: checks same-process session changes and records the resumed turn`, async () => {
       await withE2EFixture(async (fixture) => {
         const created = await fixture.runJsonCli<{ identity: { id: string } }>([
           'identity',
@@ -164,12 +164,22 @@ for (const host of ['tmux', 'external'] as const) {
           JSON.stringify(results)
         ).toBe(true);
         const initial = row(results[3]);
-        const refused = row(results[5]);
+        const switched = row(results[5]);
         const admitted = row(results[8]);
-        expect(refused.id).toBe(initial.id);
-        expect(refused.resume.session).toBe(oldSession);
-        expect(refused.session.unbound).toBe(true);
-        expect(results[4].stdout).toBe('');
+        expect(switched.id).toBe(initial.id);
+        expect(switched.pane).toBe(initial.pane);
+        expect(initial.resume.session).toBe(oldSession);
+        if (host === 'tmux') {
+          expect(switched.resume.session).toBe(newSession);
+          expect(switched.session.unbound).toBe(false);
+          const context = JSON.parse(results[4].stdout).hookSpecificOutput;
+          expect(context.hookEventName).toBe('SessionStart');
+          expect(context.additionalContext).toContain(identityId);
+        } else {
+          expect(switched.resume.session).toBe(oldSession);
+          expect(switched.session.unbound).toBe(true);
+          expect(results[4].stdout).toBe('');
+        }
         expect(admitted.id).toBe(initial.id);
         expect(admitted.pane).toBe(initial.pane);
         expect(admitted.resume.session).toBe(newSession);

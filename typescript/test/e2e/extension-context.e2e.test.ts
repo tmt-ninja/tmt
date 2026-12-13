@@ -107,7 +107,7 @@ describe('extension contributions to the rehydration context', { concurrent: fal
 });
 
 it.each(['claude', 'codex'] as const)(
-  '%s prompt context requires a current session',
+  '%s prompt context follows the verified provider across session changes',
   async (provider) => {
     await withE2EFixture(async (fixture) => {
       const executable = path.join(fixture.wrapperDir, 'tmt-ctxfix');
@@ -159,7 +159,7 @@ it.each(['claude', 'codex'] as const)(
           { args: ['extension', 'hooks', 'enable', 'ctxfix', '--json'] },
           hook('UserPromptSubmit'), // enabling again restores prompt context
           hook('SessionEnd'),
-          hook('UserPromptSubmit'), // ended sessions cannot be revived
+          hook('UserPromptSubmit'), // the same live provider continues after End
         ])
       );
       const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -208,9 +208,14 @@ it.each(['claude', 'codex'] as const)(
       expect(results[2].stdout, 'first admitted prompt').toBe(results[4].stdout);
       expect(results[11].stdout, 'prompt after re-enabling ctxfix').toBe(results[4].stdout);
       expect(fs.readFileSync(path.join(fixture.wrapperDir, 'ctxfix-calls'), 'utf8')).toBe(
-        'context\n'.repeat(4)
+        'context\n'.repeat(6)
       );
-      for (const index of [0, 5, 6, 9, 12, 13]) {
+      for (const index of [5, 13]) {
+        expect(results[index].stdout, `${provider} learned session at step ${index}`).toBe(
+          results[4].stdout
+        );
+      }
+      for (const index of [0, 6, 9, 12]) {
         expect(results[index].stdout, `${provider} silent step ${index}`).toBe('');
       }
       expect(JSON.parse(results[7].stdout)).toMatchObject({ id, sessionState: 'running' });

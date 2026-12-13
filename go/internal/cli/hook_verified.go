@@ -7,6 +7,8 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
@@ -83,10 +85,6 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 	if app.startingHookOffTmux(root) {
 		return hint, scoped
 	}
-	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
-	if failure != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
-		return hint, scoped
-	}
 	store := app.store
 	if store == nil {
 		s, err := openExistingHookStore(ctx, root)
@@ -96,12 +94,34 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		defer s.Close()
 		store = s
 	}
+	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
+	if failure != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
+		return hint, scoped
+	}
+	turnEnd := hookTurnEnd(provider, body)
 	var snap *core.ResumeSnapshot
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		b, err := tx.Bindings().FindByEndpoint(key)
 		if err != nil || b == nil {
 			return err
+		}
+		// A late Stop can come from the same live process. Do not displace
+		// a positively attributed turn or accept contradictory transcript
+		// evidence. Missing activity can still be repaired on a turn end.
+		if turnEnd && b.Session.RuntimeState == "running" && b.Session.ProviderSessionID != nil && *b.Session.ProviderSessionID != session {
+			previous := *b.Session.ProviderSessionID
+			if namesPreviousTranscript(body, previous) {
+				return nil
+			}
+			display, err := tx.Bindings().ReadRuntimeDisplay(b.IdentityID)
+			if err != nil {
+				return err
+			}
+			if display != nil && display.Driver == driver && display.Session == previous && display.Activity != nil &&
+				display.Activity.Session == previous && b.Session.Runtime != nil && display.Activity.Runtime == *b.Session.Runtime {
+				return nil
+			}
 		}
 		snap, err = tx.Bindings().ReadResume(b.IdentityID)
 		return err
@@ -202,4 +222,26 @@ func proveHookOwner(ctx context.Context, observer runtime.Observer, owner core.P
 	}
 	fresh, err := observer.Observe(ctx, child.PID)
 	return err == nil && fresh.Match(child) == runtime.Alive
+}
+
+// Compare only the reported locator. Learning must never open a transcript
+// or treat the name as proof that its caller owns a session.
+func namesPreviousTranscript(body []byte, previous string) bool {
+	var fields struct {
+		Transcript    string `json:"transcript_path"`
+		AgyTranscript string `json:"transcriptPath"`
+	}
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	for _, path := range []string{fields.Transcript, fields.AgyTranscript} {
+		if path == "" {
+			continue
+		}
+		base := filepath.Base(path)
+		if base == previous+".jsonl" || strings.HasSuffix(base, "-"+previous+".jsonl") || strings.Contains(path, "/brain/"+previous+"/") {
+			return true
+		}
+	}
+	return false
 }
