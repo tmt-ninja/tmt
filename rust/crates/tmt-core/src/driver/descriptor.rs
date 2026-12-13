@@ -140,7 +140,7 @@ pub static AGY: DriverDescriptor = DriverDescriptor {
     name: "agy",
     executables: &["agy"],
     hooks: Some(HookFormat::NamedHooksJson),
-    hue: Hue::Neutral,
+    hue: Hue::Cyan,
     support: Support::Full,
     captures_replies: true,
     folds_queued_text: false,

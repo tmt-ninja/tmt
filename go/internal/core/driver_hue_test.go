@@ -13,7 +13,7 @@ func TestBuiltinDriverHuesMatchNativeDescriptors(t *testing.T) {
 		{"claude", DriverHueAmber},
 		{"codex", DriverHueGreen},
 		{"gemini", DriverHueNeutral},
-		{"agy", DriverHueNeutral},
+		{"agy", DriverHueCyan},
 		{"pi", DriverHueNeutral},
 		{"opencode", DriverHueNeutral},
 		{"muse", DriverHueNeutral},

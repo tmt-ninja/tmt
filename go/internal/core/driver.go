@@ -57,7 +57,7 @@ var driverHues = [...]struct {
 	{DriverClaude, DriverHueAmber},
 	{DriverCodex, DriverHueGreen},
 	{DriverGemini, DriverHueNeutral},
-	{DriverAgy, DriverHueNeutral},
+	{DriverAgy, DriverHueCyan},
 	{"pi", DriverHueNeutral},
 	{"opencode", DriverHueNeutral},
 	{"muse", DriverHueNeutral},

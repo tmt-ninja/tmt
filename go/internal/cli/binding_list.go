@@ -359,6 +359,7 @@ type bindingListDocument struct {
 	// with_address appends address and driver.
 	Resume        *bindingResumeDocument `json:"resume,omitempty"`
 	RunningDriver *core.DriverName       `json:"runningDriver,omitempty"`
+	Hue           core.DriverHue         `json:"hue,omitempty"`
 	DriverSupport string                 `json:"driverSupport,omitempty"`
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
@@ -369,6 +370,9 @@ func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+	}
+	if row.RunningDriver != nil {
+		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
 	}
 	if p.pane != nil {
 		row.Pane, row.Command, row.Target, row.CWD, row.Location = &p.pane.ID, p.pane.Command, p.pane.Target, p.pane.CWD, p.pane.Location
