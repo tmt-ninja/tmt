@@ -1,3 +1,4 @@
+import { askMountUrl } from '../src/short-links.js';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vite-plus/test';
 import {
@@ -309,4 +310,19 @@ it('accepts only the declared owner reading hint and removes it from the admitte
     expect(() =>
       FrozenAsk.capture({ ...selected, url: pageLink() + suffix }, destination()),
     ).toThrow();
+});
+
+it('builds the same admitted Ask link regardless of the tab display target', () => {
+  const base = 'https://example.test/colab/pages/' + id(1);
+  for (const suffix of [
+    '?anchor=decisions',
+    '#block-' + id(3),
+    '?read=' + id(4) + '#block-' + id(5),
+  ]) {
+    const url = askMountUrl(new URL(base + suffix));
+    expect(url).toBe(base);
+    const preview = FrozenAsk.capture({ ...selection(), url }, destination());
+    expect(preview.view.message).toContain('Link: https://example.test/p/00000000\n');
+    expect(preview.view.message).not.toContain(suffix);
+  }
 });

@@ -1,3 +1,4 @@
+import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
@@ -37,7 +38,15 @@ export const CHAT_TURN_BATCH = 50;
 /** A Chat turn's identity in history order, as its row's React key. */
 const turnKey = (comment: CommentView) => `${comment.ref.writer}:${comment.messageId}`;
 
-export function ChatPanel({
+export function ChatPanel(props: Parameters<typeof ChatContents>[0]) {
+  return (
+    <ThreadSendFailureProvider>
+      <ChatContents {...props} />
+    </ThreadSendFailureProvider>
+  );
+}
+
+function ChatContents({
   threads,
   asks,
   binding,

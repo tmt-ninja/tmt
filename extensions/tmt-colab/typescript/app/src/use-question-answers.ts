@@ -1,3 +1,4 @@
+import { askMountUrl } from './short-links.js';
 import { type SetStateAction, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
@@ -340,7 +341,7 @@ export function useQuestionAnswers({
           answers,
           recipients: structuredClone(decision.agents),
           title,
-          url: location.href,
+          url: askMountUrl(),
         },
         asks,
       );
@@ -418,7 +419,7 @@ export function useQuestionAnswers({
       quote: anchorQuote(canonical.thread.anchor)?.exact ?? '',
       comment: canonical.comment.body,
       title,
-      url: location.href,
+      url: askMountUrl(),
       batch: {
         group: group.id,
         answers: answers.map(({ question, context }) => ({ question, context })),

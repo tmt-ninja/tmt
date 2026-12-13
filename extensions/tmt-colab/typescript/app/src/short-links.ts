@@ -1,4 +1,13 @@
 import { generatedId, requireValue } from '@tmt/colab-client';
+/** Parent chrome supplies only the mount address. Display hints and reader fragments
+ * are never Ask inputs. The admitted page ID determines the signed short link. */
+export function askMountUrl({
+  origin,
+  pathname,
+}: Pick<Location, 'origin' | 'pathname'> = location) {
+  return origin + pathname;
+}
+
 /** Page prefixes are display-only aliases over the complete admitted catalog. */
 export function validPagePrefix(prefix: string): boolean {
   return (

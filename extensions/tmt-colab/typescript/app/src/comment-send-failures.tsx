@@ -63,6 +63,36 @@ export function ThreadSendFailureProvider({ children }: { children: ReactNode })
 }
 
 /** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
+export function ChatSendFailures({
+  message,
+  binding,
+  blocked,
+}: {
+  message: MessageSendFailure['input']['context']['message'];
+  binding?: AskBinding;
+  blocked: boolean;
+}) {
+  const owner = useContext(ThreadSendFailureContext);
+  const chat = useContext(ConversationPresentation) === 'chat';
+  if (!owner || !chat) return null;
+  const failures = owner.entries.filter(
+    ({ input }) =>
+      input.context.message.writer === message.writer && input.context.message.id === message.id,
+  );
+  if (!failures.length) return null;
+  return (
+    <div className="chat-send-failures">
+      <CommentSendFailures
+        failures={failures}
+        binding={binding}
+        blocked={blocked}
+        retry={owner.retry}
+        settled={owner.settle}
+      />
+    </div>
+  );
+}
+
 export function CommentSendFailures({
   failures,
   binding,
@@ -87,10 +117,24 @@ export function CommentSendFailures({
           // One row per recipient of a message: a settled row leaves without renaming the rest.
           key={`${failure.message}:${failure.recipient.machine}:${failure.recipient.agent}`}
         >
-          <NoticeLine more={failure.uncertain ? text.askUncertain : undefined}>
+          <NoticeLine
+            more={
+              failure.uncertain
+                ? text.askUncertain
+                : failure.stage === 'prepare'
+                  ? text.askPrepareFailed
+                  : text.askAdmissionFailed
+            }
+          >
             {chat && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
             <AgentChip name={failure.agent} /> ·{' '}
             {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
+            {chat && !failure.uncertain && failure.stage && (
+              <span className="failure-stage">
+                {' '}
+                · {failure.stage === 'prepare' ? text.askPrepareStage : text.askAdmissionStage}
+              </span>
+            )}
           </NoticeLine>
           {/* Beside the words, so a long agent name ends in an ellipsis and Ask again stays. */}
           {!failure.uncertain && (

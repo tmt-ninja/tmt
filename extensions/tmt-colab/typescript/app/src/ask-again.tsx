@@ -41,7 +41,7 @@ export function AskAgainAction({
 }) {
   const label = useContext(ConversationPresentation) === 'chat' ? text.chatRetry : undefined;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const [uncertain, setUncertain] = useState(false);
   const sending = useRef(false);
   const owner = useRef(binding);
@@ -58,19 +58,20 @@ export function AskAgainAction({
   useEffect(() => {
     sending.current = false;
     setBusy(false);
-    setError(false);
+    setError(undefined);
   }, [binding]);
   async function send() {
     if (!binding || blocked || sending.current || uncertain || (retry && !retry.begin())) return;
     sending.current = true;
     setBusy(true);
-    setError(false);
+    setError(undefined);
     const captured = structuredClone({ input, recipient, retryOf });
     const current = () => active.current && owner.current === binding && !disabled.current;
     let keepBusy = false;
     // A click abandoned before Send (binding replaced or conversation blocked) is reported,
     // never dropped silently; nothing was sent, so the reader can ask again.
     let abandoned = false;
+    let reason: string = text.askDirectoryFailed;
     try {
       const destinations = await binding.destinations();
       if (!current()) {
@@ -81,7 +82,11 @@ export function AskAgainAction({
         (value) =>
           value.machine === captured.recipient.machine && value.agent === captured.recipient.agent,
       );
-      if (matches.length !== 1) throw new Error('Recipient unavailable');
+      if (matches.length !== 1) {
+        setError(text.askRecipientMissing);
+        return;
+      }
+      reason = text.askPrepareFailed;
       const attempt = await binding.prepare({
         ...captured.input,
         destination: matches[0],
@@ -106,8 +111,9 @@ export function AskAgainAction({
         // Keep the fence until the admitted new record replaces this action.
         return;
       }
+      setError(text.askAdmissionFailed);
     } catch {
-      if (current()) setError(true);
+      if (current()) setError(reason);
     } finally {
       retry?.end();
       if (active.current && owner.current === binding) {
@@ -115,7 +121,7 @@ export function AskAgainAction({
         if (!keepBusy) sending.current = false;
       }
       // A replaced binding already reset busy; the failure still shows on this action.
-      if (abandoned && active.current) setError(true);
+      if (abandoned && active.current) setError(text.askRetryCancelled);
     }
   }
   const Action = label ? BrowserAction : BrowserIconAction;
@@ -136,7 +142,11 @@ export function AskAgainAction({
           }}
         />
       )}
-      {error && <span role="alert">{text.askActionFailed}</span>}
+      {error && (
+        <span role="alert" title={error}>
+          {error}
+        </span>
+      )}
     </span>
   );
 }
