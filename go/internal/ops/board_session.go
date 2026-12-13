@@ -298,6 +298,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.orchReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.notesReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
@@ -327,6 +330,8 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.digestViewed(view)
 			a.err, a.view = nil, view
 			a.observeCursor(view.cursor)
+			// The Activity read is asked again when Core's cursor moved.
+			a.orch.cursor = view.cursor
 			a.reconcileNotesScope()
 			a.snapshotApplied()
 			// Each view brings the saved terminal list read again.

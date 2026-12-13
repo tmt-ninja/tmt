@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -484,4 +485,27 @@ func orchShareNightIDs(t *testing.T, app *boardApp) {
 		}
 	}
 	workspace.ShellCounts = workspace.Roster.counts(nil)
+}
+
+// The Activity read goes on the read lane once per distinct read: a moved
+// cursor asks again, an unchanged one does not.
+func TestActivityReadIsAskedOncePerCursor(t *testing.T) {
+	app := orchCase(t, boardLooks()[0].look)
+	now := time.UnixMilli(1000)
+	if _, ok := app.orchReadJob(now); !ok {
+		t.Fatal("Activity asks its read")
+	}
+	if _, ok := app.orchReadJob(now); ok {
+		t.Fatal("the same read is not asked twice")
+	}
+	cursor := uint64(7)
+	app.orch.cursor = &cursor
+	if _, ok := app.orchReadJob(now); !ok {
+		t.Fatal("a moved cursor asks again")
+	}
+	app.tab = TabAgents
+	app.orch.cursor = nil
+	if _, ok := app.orchReadJob(now); ok {
+		t.Fatal("Agents asks no Activity read")
+	}
 }
