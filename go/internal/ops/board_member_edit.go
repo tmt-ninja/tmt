@@ -642,6 +642,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogReadOnly, Placement: tui.PlacementCenter}
 		areas := dialog.Areas(body, [2]uint16{100, 4}, false)
 		e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+		a.inputBand = &areas.Outer
 		note := areas.Content
 		if note.IsEmpty() {
 			note = areas.Position
@@ -761,6 +762,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	}
 	areas := dialog.Areas(body, [2]uint16{wide, uint16(min(len(lines)+4, 0xffff))}, false)
 	e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	a.inputBand = &areas.Outer
 	var selected *tui.LineRange
 	if c.stage == memberStageForm {
 		if e.dialog.Focus.Kind == tui.FocusField {
@@ -876,6 +878,7 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 	areas := dialog.Areas(body, [2]uint16{100, uint16(min(len(rows)+6, 0xffff))}, false)
 	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 	defer func() { c.edit.hits = hits }()
+	a.inputBand = &areas.Outer
 	c.hits = memberHits{}
 	content := areas.Content
 	c.scroll.Update(content, len(rows)+2, &tui.LineRange{Start: list.row + 2, End: list.row + 3})

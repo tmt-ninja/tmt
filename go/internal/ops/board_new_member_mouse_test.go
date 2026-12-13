@@ -11,6 +11,74 @@ func clickAt(app *boardApp, area tui.Rect) {
 	app.mouse(tui.MouseEvent{Kind: tui.MouseUp, Button: tui.MouseLeft, Column: area.X, Row: area.Y})
 }
 
+func TestPaintedModalMouse(t *testing.T) {
+	for _, scene := range []string{"switch-tool-form", "new-member-form", "edit-member-form", "crud-rename-fields", "review", "result", "close-member-confirm"} {
+		t.Run(scene, func(t *testing.T) {
+			a := sceneCase(t, scene, boardLooks()[0].look)
+			screenOf(a, 160, 48)
+			if a.inputBand == nil || a.inputBand.Contains(tui.Position{}) {
+				t.Fatal("missing centered modal")
+			}
+			selected := *a.workspace.Selected
+			a.jobs = nil
+			clickAt(a, tui.NewRect(0, 0, 1, 1))
+			if *a.workspace.Selected != selected || len(a.jobs) != 0 || a.switchTool != nil && a.switchTool.shown || a.newMember != nil && a.newMember.shown || a.form != nil && a.form.shown {
+				t.Fatal("outside click must only close the modal")
+			}
+		})
+	}
+}
+
+func TestPaintedWorkspaceEditor(t *testing.T) {
+	a := sceneCase(t, "crud-rename-fields", boardLooks()[0].look)
+	a.input.text = tui.NewEditor("alpha")
+	screenOf(a, 160, 48)
+	r := a.form.editorArea
+	if r.Width < 5 || r.Height == 0 {
+		t.Fatal("missing rename field")
+	}
+	r.X += 2
+	clickAt(a, r)
+	if a.input.text.Cursor() != 2 {
+		t.Fatal("rename click should place the caret relative to the editor")
+	}
+}
+
+func TestPaintedSwitchAndReviewControls(t *testing.T) {
+	a := sceneCase(t, "switch-tool-form", boardLooks()[0].look)
+	screenOf(a, 160, 48)
+	c := a.switchTool
+	if c.fieldHits[1] == nil || len(c.choices) == 0 {
+		t.Fatal("no switch fields or choices")
+	}
+	clickAt(a, *c.fieldHits[1])
+	if c.focus != 1 {
+		t.Fatal("model field did not take focus")
+	}
+	choice := c.choices[0]
+	clickAt(a, choice.area)
+	if c.focus != choice.field || c.fields[choice.field].String() != choice.value {
+		t.Fatal("choice did not populate the painted field")
+	}
+	screenOf(a, 160, 48)
+	clickAt(a, *c.controls[controlFirst])
+	if c.shown {
+		t.Fatal("cancel did not hide the switch form")
+	}
+	a = sceneCase(t, "review", boardLooks()[0].look)
+	screenOf(a, 160, 48)
+	apply := a.form.controls[buttonApply]
+	if apply == nil {
+		t.Fatal("missing apply button")
+	}
+	a.jobs = nil
+	clickAt(a, *apply)
+	clickAt(a, *apply)
+	if len(a.jobs) != 1 || a.form.stage != stagePending {
+		t.Fatal("apply must submit exactly once")
+	}
+}
+
 func TestClicksOpenAFieldsListChooseARowAndPickKeep(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.workspaceAction("NewMember")

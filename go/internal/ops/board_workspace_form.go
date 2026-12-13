@@ -173,6 +173,7 @@ type workspaceDraft struct {
 	scroll      tui.ScrollState
 	// controls are the painted Cancel, apply and Discard buttons.
 	controls     [3]*tui.Rect
+	editorArea   tui.Rect
 	typed        string
 	reopened     bool
 	review       tui.DialogState
@@ -469,6 +470,7 @@ func (d *workspaceDraft) reviewText() string {
 
 func (d *workspaceDraft) invalidate() {
 	d.controls = [3]*tui.Rect{}
+	d.editorArea = tui.Rect{}
 }
 
 // workspaceRoom is a squad whose roster and row are complete.

@@ -169,6 +169,7 @@ func (c *switchTool) cycle(back bool) {
 // switchToolKey is one key for the shown switch dialog.
 func (a *boardApp) switchToolKey(key tui.KeyEvent) {
 	c := a.switchTool
+	c.clearHits()
 	if key.Code.Kind == tui.KeyEsc {
 		a.switchToolClose()
 		return
@@ -217,6 +218,44 @@ func (a *boardApp) switchToolKey(key tui.KeyEvent) {
 	}
 	if activate != nil {
 		a.switchToolActivate(*activate)
+	}
+}
+
+func (a *boardApp) switchToolMouse(event tui.MouseEvent) {
+	c := a.switchTool
+	if !left(event, tui.MouseDown) {
+		if c.scroll.Input(tui.Event{Kind: tui.EventMouse, Mouse: event}) {
+			c.readable = false
+			c.clearHits()
+		}
+		return
+	}
+	at := tui.Position{X: event.Column, Y: event.Row}
+	if c.stage == switchForm {
+		for _, choice := range c.choices {
+			if choice.area.Contains(at) {
+				c.focus = choice.field
+				c.fields[c.focus] = tui.NewEditor(choice.value)
+				if c.focus == 0 {
+					c.fields[1].Clear()
+				}
+				c.clearHits()
+				return
+			}
+		}
+		for i, field := range c.fieldHits {
+			if field != nil && field.Contains(at) {
+				c.focus = i
+				return
+			}
+		}
+	}
+	for i, r := range c.controls {
+		if r != nil && r.Contains(at) {
+			c.clearHits()
+			a.switchToolActivate(memberControl(i))
+			return
+		}
 	}
 }
 

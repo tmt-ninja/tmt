@@ -333,6 +333,10 @@ func (a *boardApp) showInAgents(target OpsTarget) {
 	a.workspace.Query = ""
 	a.workspace.Visibility.Scope, a.workspace.Visibility.RevealHidden = nil, true
 	a.tab, a.focus = TabAgents, 0
+	a.revealWorkspaceTarget(target)
+}
+
+func (a *boardApp) revealWorkspaceTarget(target OpsTarget) {
 	snapshot := a.snapshot()
 	if snapshot == nil || !snapshot.Roster.contains(target) {
 		return

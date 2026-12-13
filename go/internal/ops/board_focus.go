@@ -119,7 +119,7 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 		for _, hit := range a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
 			id: control.id, actionable: true, text: " " + control.label + " ", gap: " ",
 			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted)) {
-			a.addRightTabHit(hit.area, control.tab)
+			a.addRightTabHit(hit.area, control.tab, target)
 		}
 		used += chipWidth
 	}
@@ -374,7 +374,7 @@ func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rec
 			tui.PaintLeft(buffer, area, line)
 			// The chip opens the list where it is drawn, for the selected
 			// member.
-			a.addRightTabHit(area, RightChecklist)
+			a.addRightTabHit(area, RightChecklist, &target)
 			return width
 		}
 	}
@@ -386,10 +386,13 @@ type rightTabHit struct {
 	tab  rightTab
 }
 
-// addRightTabHit: Talk and Measure answer while the strip takes presses;
-// Checklist opens the selected member's list while it is visible.
-func (a *boardApp) addRightTabHit(area tui.Rect, tab rightTab) {
-	if tab == RightChecklist && a.selectionVisible() || tab != RightChecklist && a.stripEnabled() {
+// Talk and Measure change tabs. Checklist acts on a specific painted member.
+func (a *boardApp) addRightTabHit(area tui.Rect, tab rightTab, target *OpsTarget) {
+	if tab == RightChecklist {
+		if target != nil && a.selectionVisible() {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: area, owner: *target, kind: hitMemberNotes})
+		}
+	} else if a.stripEnabled() {
 		a.rightTabHits = append(a.rightTabHits, rightTabHit{area, tab})
 	}
 }
@@ -401,13 +404,56 @@ func (a *boardApp) rightTabMouse(event tui.MouseEvent) bool {
 	at := tui.Position{X: event.Column, Y: event.Row}
 	for _, hit := range a.rightTabHits {
 		if hit.area.Contains(at) {
-			if hit.tab == RightChecklist {
-				a.workspaceAction("MemberNotes")
-			} else {
-				a.selectRightTab(hit.tab)
-			}
+			a.selectRightTab(hit.tab)
 			return true
 		}
+	}
+	return false
+}
+
+type workspaceHitKind uint8
+
+const (
+	hitMemberNotes workspaceHitKind = iota
+	hitHostAction
+	hitRoomChecklist
+	hitUsageMember
+)
+
+// The owner is the selection that produced the control. A usage row also
+// names a destination, which may disappear independently of its squad.
+type workspaceActionHit struct {
+	area        tui.Rect
+	owner       OpsTarget
+	kind        workspaceHitKind
+	action      *Action
+	destination OpsTarget
+}
+
+func (a *boardApp) workspaceActionMouse(event tui.MouseEvent) bool {
+	if !left(event, tui.MouseDown) || a.modalOpen() {
+		return false
+	}
+	for _, hit := range a.workspaceActions {
+		if !hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			continue
+		}
+		if a.workspace.Selected == nil || *a.workspace.Selected != hit.owner || !a.selectionVisible() {
+			a.say("The selected row changed. Select it again before using this control.")
+			return true
+		}
+		switch hit.kind {
+		case hitMemberNotes:
+			a.workspaceAction("MemberNotes")
+		case hitHostAction:
+			a.perform(hit.action)
+		case hitRoomChecklist:
+			a.openRoomChecklist(hit.owner.Room)
+		case hitUsageMember:
+			a.revealWorkspaceTarget(hit.destination)
+			a.syncNotesPage()
+		}
+		return true
 	}
 	return false
 }

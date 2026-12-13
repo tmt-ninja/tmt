@@ -80,6 +80,39 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 	}
 }
 
+func (a *boardApp) workspaceFormMouse(event tui.MouseEvent) {
+	d := a.form
+	at := tui.Position{X: event.Column, Y: event.Row}
+	if left(event, tui.MouseDown) {
+		for slot, control := range d.controls {
+			if control == nil || !control.Contains(at) {
+				continue
+			}
+			switch reviewButton(slot) {
+			case buttonCancel:
+				a.workspaceClose()
+				a.input = nil
+			case buttonDiscard:
+				a.workspaceDiscard()
+			case buttonApply:
+				a.workspaceConfirm()
+			}
+			return
+		}
+	}
+	if d.stage != stageFields {
+		d.scroll.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return
+	}
+	r := d.editorArea
+	if a.input != nil && r.Contains(at) && (left(event, tui.MouseDown) || left(event, tui.MouseDrag)) {
+		d.fieldsButton = nil
+		text := &a.input.text
+		skip := text.Layout(r.Width).Reveal(0, r.Height)
+		text.Place(r.Width, skip+int(at.Y-r.Y), int(at.X-r.X), event.Kind == tui.MouseDrag || event.Modifiers.Intersects(tui.KeyModShift))
+	}
+}
+
 // workspaceFieldKey edits the form's field; Enter submits it, and ↓ past
 // its last line reaches the button row.
 func (a *boardApp) workspaceFieldKey(key tui.KeyEvent) {
@@ -88,8 +121,8 @@ func (a *boardApp) workspaceFieldKey(key tui.KeyEvent) {
 		return
 	}
 	width := uint16(80)
-	if a.inputBand != nil {
-		width = a.inputBand.Width
+	if !a.form.editorArea.IsEmpty() {
+		width = a.form.editorArea.Width
 	}
 	switch {
 	case key.Code.Kind == tui.KeyEnter:

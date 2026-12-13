@@ -59,7 +59,7 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	}
 	tui.PaintLeft(buffer, area, text)
 	for _, hit := range hits {
-		a.addRightTabHit(hit[1].(tui.Rect), entries[hit[0].(int)].tab)
+		a.addRightTabHit(hit[1].(tui.Rect), entries[hit[0].(int)].tab, &target)
 	}
 	return uint16(min(text.Width(), int(area.Width)))
 }
@@ -214,6 +214,20 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		status.Spans = append(status.Spans, unread.Spans...)
 	}
 	tui.PaintLeft(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), status)
+	if hasHost && a.selectionVisible() {
+		if action := a.bindings()[hostActionKey]; action != nil && !action.Retired {
+			x := namePad + clistyle.DisplayWidth(name) + scope.Width() + chipGap
+			width := chip.Width() + model.Width()
+			for _, rect := range []tui.Rect{
+				tui.NewRect(area.X+uint16(x), y, uint16(width), 1),
+				tui.NewRect(area.X+uint16(x+width+clistyle.DisplayWidth(separator)), y, uint16(driver.Width()), 1),
+			} {
+				if !rect.IsEmpty() {
+					a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: rect, owner: target, kind: hitHostAction, action: action})
+				}
+			}
+		}
+	}
 	if width := min(unread.Width(), right); width > 0 && a.unreadTarget(target).total > 0 {
 		a.pushUnreadRowHit(tui.NewRect(area.Right()-uint16(width), y, uint16(width), 1), target)
 	}

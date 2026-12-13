@@ -39,6 +39,9 @@ type switchTool struct {
 	stage           switchStage
 	result          string
 	fields          [2]tui.Editor
+	fieldHits       [2]*tui.Rect
+	choices         []switchChoice
+	controls        [3]*tui.Rect
 	tools           []string
 	models          map[string][]string
 	review          *switchReview
@@ -48,6 +51,16 @@ type switchTool struct {
 	// editorWidth is the painted field width the editor scrolls within.
 	editorWidth uint16
 	scroll      tui.ScrollState
+}
+
+type switchChoice struct {
+	area  tui.Rect
+	field int
+	value string
+}
+
+func (c *switchTool) clearHits() {
+	c.fieldHits, c.choices, c.controls = [2]*tui.Rect{}, nil, [3]*tui.Rect{}
 }
 
 func (c *switchTool) finish(kind switchResultKind, text string) {
@@ -284,6 +297,8 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 	}
 	areas := modal.Areas(body, [2]uint16{100, uint16(min(len(wrap(probe.Content.Width))+4+statusRows, 29))}, true, status)
 	modal.Paint(areas, buffer, look.Theme, look.Depth)
+	a.inputBand = &areas.Outer
+	c.clearHits()
 	content := areas.Content
 	lines := wrap(content.Width)
 	c.scroll.Update(content, len(lines), nil)
@@ -294,7 +309,6 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 	loadedForm := c.stage == switchForm && c.loaded != nil
 	readable := body.Height >= 10 && content.Width >= 34 && offset == 0 && len(lines) <= int(content.Height)
 	if loadedForm {
-		var fields [2]*tui.Rect
 		intro := len(noteWrap(c.lines()[0], int(content.Width)))
 		for index := range c.fields {
 			field := &c.fields[index]
@@ -304,7 +318,7 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 				continue
 			}
 			rect := tui.NewRect(content.X+12, content.Y+uint16(y), satSub16(content.Width, 12), 1)
-			fields[index] = &rect
+			c.fieldHits[index] = &rect
 			role := clistyle.RoleText
 			if c.focus == index {
 				role = clistyle.RoleAccent
@@ -322,7 +336,7 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 				tui.PaintLeft(buffer, rect, tui.StyledLine(placeholder, look.role(clistyle.RoleMuted)))
 			}
 		}
-		for index, field := range fields {
+		for index, field := range c.fieldHits {
 			if field == nil || field.Y+1 >= content.Bottom() {
 				continue
 			}
@@ -343,7 +357,14 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 				choices = append(choices, chipChoice{id: "choice-" + strconv.Itoa(n), text: text, gap: " ", actionable: true,
 					selected: value == c.fields[index].String(), disabled: current})
 			}
-			a.paintChips(buffer, tui.NewRect(field.X, field.Y+1, field.Width, 1), []chipGroup{{choices: choices}}, look.role(clistyle.RoleMuted), true)
+			for _, hit := range a.paintChips(buffer, tui.NewRect(field.X, field.Y+1, field.Width, 1), []chipGroup{{choices: choices}}, look.role(clistyle.RoleMuted), true) {
+				for i, choice := range choices {
+					if choice.id == hit.id {
+						c.choices = append(c.choices, switchChoice{hit.area, index, values[i]})
+						break
+					}
+				}
+			}
 		}
 	}
 	if position, ok := c.scroll.OverflowPosition(); ok {
@@ -391,6 +412,11 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 	}
 	row := tui.ButtonRow{Theme: look.Theme, Depth: look.Depth, Align: clistyle.AlignLeft, Active: true}
 	hits := row.Paint(buffer, areas.Footer, buttons)
+	for i, control := range c.buttons() {
+		if i < len(hits) && buttons[i].IsEnabled() {
+			c.controls[control] = hits[i]
+		}
+	}
 	if c.stage == switchReviewing && c.review != nil && c.review.outer != nil {
 		x := areas.Footer.X
 		for _, hit := range hits {

@@ -83,7 +83,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.providerAnswerMouse(event) {
 		return
 	}
-	if a.roomChecklistMouse(event) || a.rightTabMouse(event) {
+	if a.roomChecklistMouse(event) || a.rightTabMouse(event) || a.workspaceActionMouse(event) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
@@ -337,6 +337,10 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		return true
 	}
 	if a.newMember != nil && a.newMember.shown {
+		if a.outsideInput(event) {
+			a.newMemberClose()
+			return true
+		}
 		a.newMemberMouse(event)
 		return true
 	}
@@ -344,12 +348,35 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.idleAlertMouse(event)
 		return true
 	}
-	if !(a.switchTool != nil && a.switchTool.shown || a.offline.dialog != nil && a.offline.dialog.shown || a.form != nil && a.form.shown) && a.help != nil {
+	if a.switchTool != nil && a.switchTool.shown {
+		if a.outsideInput(event) {
+			a.switchToolClose()
+		} else {
+			a.switchToolMouse(event)
+		}
+		return true
+	}
+	if a.form != nil && a.form.shown {
+		if a.outsideInput(event) {
+			a.workspaceClose()
+			a.input = nil
+		} else {
+			a.workspaceFormMouse(event)
+		}
+		return true
+	}
+	if a.offline.dialog != nil && a.offline.dialog.shown {
+		return true
+	}
+	if a.help != nil {
 		a.helpEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return true
 	}
-	return a.switchTool != nil && a.switchTool.shown ||
-		a.offline.dialog != nil && a.offline.dialog.shown || a.form != nil && a.form.shown
+	return false
+}
+
+func (a *boardApp) outsideInput(event tui.MouseEvent) bool {
+	return left(event, tui.MouseDown) && a.inputBand != nil && !a.inputBand.Contains(tui.Position{X: event.Column, Y: event.Row})
 }
 
 // panelMouse: a press on the selected terminal's screen types into it and

@@ -582,6 +582,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	}
 	dialog := tui.Dialog{Title: title, Kind: kind, Placement: tui.PlacementCenter, Hints: c.hint(unavailable), Buttons: buttons}
 	painted := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	a.inputBand = &areas.Outer
 	hit := func(control memberControl) *tui.Rect {
 		for i, each := range controls {
 			if each == control && i < len(painted.Buttons) {

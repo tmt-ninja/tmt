@@ -119,6 +119,15 @@ func TestRightPaneChipsTakePresses(t *testing.T) {
 	press := func(tab rightTab) {
 		t.Helper()
 		screenOf(app, 160, 36)
+		if tab == RightChecklist {
+			for _, hit := range app.workspaceActions {
+				if hit.kind == hitMemberNotes {
+					app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
+					return
+				}
+			}
+			t.Fatal("no painted Checklist action")
+		}
 		for _, hit := range app.rightTabHits {
 			if hit.tab == tab {
 				app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
@@ -138,5 +147,76 @@ func TestRightPaneChipsTakePresses(t *testing.T) {
 	press(RightTalk)
 	if app.rightTab != RightTalk {
 		t.Fatalf("Talk is shown again: %v", app.rightTab)
+	}
+}
+
+func TestPaintedWorkspaceActions(t *testing.T) {
+	for _, tc := range []struct {
+		name, scene string
+		kind        workspaceHitKind
+		index       int
+	}{
+		{"notes", "overview", hitMemberNotes, 0},
+		{"provider", "overview", hitHostAction, 0},
+		{"host", "overview", hitHostAction, 1},
+		{"room", "unread-squads", hitRoomChecklist, 0},
+		{"usage", "unread-squads", hitUsageMember, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, change := range []string{"changed", "hidden", "current"} {
+				a := sceneCase(t, tc.scene, boardLooks()[0].look)
+				screenOf(a, 160, 36)
+				var hits []workspaceActionHit
+				for _, hit := range a.workspaceActions {
+					if hit.kind == tc.kind {
+						hits = append(hits, hit)
+					}
+				}
+				if len(hits) <= tc.index {
+					t.Fatalf("missing painted action: %+v", a.workspaceActions)
+				}
+				hit := hits[tc.index]
+				if a.workspace.Selected == nil || *a.workspace.Selected != hit.owner || !a.selectionVisible() {
+					t.Fatal("missing visible owner")
+				}
+				switch change {
+				case "changed":
+					a.workspace.Selected = ptr(poolTarget())
+				case "hidden":
+					a.workspace.Query = "no-match-in-this-roster"
+					if a.selectionVisible() {
+						t.Fatal("filter did not hide the painted owner")
+					}
+				}
+				selected := *a.workspace.Selected
+				a.jobs = nil
+				a.notice = nil
+				clickAt(a, hit.area)
+				if change != "current" {
+					if a.notice == nil || !strings.Contains(a.notice.text, "selected row changed") || a.roomChecklistShown() || a.rightTab == RightChecklist || len(a.jobs) != 0 || *a.workspace.Selected != selected {
+						t.Fatalf("%s selection: stale click escaped: %+v", change, a.notice)
+					}
+					continue
+				}
+				switch tc.kind {
+				case hitMemberNotes:
+					if a.rightTab != RightChecklist || a.notesOverlay == nil {
+						t.Fatal("member checklist did not open")
+					}
+				case hitHostAction:
+					if len(a.jobs) != 1 || a.jobs[0].progress != "Jumping…" {
+						t.Fatalf("expected one jump: %+v", a.notice)
+					}
+				case hitRoomChecklist:
+					if !a.roomChecklistShown() || a.roomChecklist.room == nil || string(*a.roomChecklist.room) != hit.owner.Room {
+						t.Fatal("wrong room checklist")
+					}
+				case hitUsageMember:
+					if *a.workspace.Selected != hit.destination || !a.workspace.Expanded[hit.owner.Room] {
+						t.Fatal("usage row did not reveal its member")
+					}
+				}
+			}
+		})
 	}
 }

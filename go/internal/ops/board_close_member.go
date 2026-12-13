@@ -286,6 +286,7 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	}
 	draft.scroll.Update(areas.Content, len(lines), nil)
 	hits := dialog.Paint(areas, &review, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	a.inputBand = &areas.Outer
 	draft.close.painted, draft.close.hits = acts, hits
 	for i := 0; i < int(areas.Content.Height) && draft.scroll.Offset()+i < len(lines); i++ {
 		line := lines[draft.scroll.Offset()+i]

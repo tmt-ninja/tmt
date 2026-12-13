@@ -50,7 +50,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		a.renderCloseMember(buffer, draft, body)
 		return
 	}
-	draft.controls = [3]*tui.Rect{}
+	draft.invalidate()
 	look := a.look
 	short := body.Height < 8
 	crud := draft.kind == kindRenameMember || draft.kind == kindRemoveMember
@@ -165,6 +165,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	}
 	demand := uint16(min(max(len(lines), 1)+editorRows+4, 26))
 	areas := areasFor(demand)
+	a.inputBand = &areas.Outer
 	readable := areas.Content.Height > 1
 	complete := readable && len(lines) <= int(areas.Content.Height)
 	compact := publication && review && len(lines) > int(areas.Content.Height)
@@ -237,6 +238,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 			tui.PaintLeft(buffer, tui.NewRect(areas.Content.X, areas.Content.Y+uint16(index), areas.Content.Width, 1), tui.StyledLine(line.text, look.role(line.role)))
 		}
 		input := tui.NewRect(areas.Content.X, areas.Content.Y+uint16(promptHeight), areas.Content.Width, areas.Content.Height-uint16(promptHeight))
+		draft.editorArea = input
 		a.paintEditor(buffer, input)
 		return
 	}

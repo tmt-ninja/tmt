@@ -209,7 +209,10 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 	w.blank(area)
 	if w.y < area.Bottom() {
 		row := tui.ButtonRow{Theme: look.Theme, Depth: look.Depth, Align: clistyle.AlignLeft, Active: !a.modal && !a.searching}
-		row.Paint(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), []tui.Button{tui.SecondaryButton(a.roomChecklistLabel(squad.RoomID))})
+		buttons := row.Paint(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), []tui.Button{tui.SecondaryButton(a.roomChecklistLabel(squad.RoomID))})
+		if len(buttons) > 0 && buttons[0] != nil && a.selectionVisible() {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: *buttons[0], owner: squadTarget(squad.RoomID), kind: hitRoomChecklist})
+		}
 		w.y++
 	}
 	w.rule(area, "Board", tui.Line{})
@@ -291,6 +294,14 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 			layer := tui.EmptyBuffer(rect)
 			if _, err := scene.paint(layer, look, nil, nil); err == nil {
 				mergeBuffer(w.buffer, layer)
+				if a.selectionVisible() {
+					for i, id := range ids[:min(len(ids), int(rows)-1)] {
+						target := memberTarget(&squad.RoomID, id)
+						if a.snapshot().Roster.contains(target) {
+							a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: tui.NewRect(area.X, w.y+1+uint16(i), area.Width, 1), owner: squadTarget(squad.RoomID), kind: hitUsageMember, destination: target})
+						}
+					}
+				}
 			}
 			w.y += rows
 		}
