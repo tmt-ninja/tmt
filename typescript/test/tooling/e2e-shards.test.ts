@@ -66,7 +66,12 @@ describe('Docker E2E shards', () => {
     for (const shard of once) expect(shard.files).toEqual(sorted(shard.files));
   });
 
-  it('balances the current inventory, counting the adapter tests against shard 1', () => {
+  it('balances the current inventory without charging shard 1 for disabled adapters', () => {
+    const ci = readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci.match(/TMT_E2E_ADAPTER_TESTS:.*/g)).toEqual(
+      Array(FULL_E2E_SHARDS).fill("TMT_E2E_ADAPTER_TESTS: '0'")
+    );
+    expect(weights.adapterTestsSeconds).toBe(0);
     const [first, second, third] = splitE2eFiles(files, FULL_E2E_SHARDS, weights);
     const fileSeconds = (shard: { files: string[] }) =>
       shard.files.reduce((sum, file) => sum + (weights.files[file] ?? weights.defaultSeconds), 0);
@@ -96,12 +101,12 @@ describe('Docker E2E shards', () => {
       expect(seconds).toBeGreaterThan(0);
     }
     expect(() =>
-      loadShardWeights('{"adapterTestsSeconds":1,"defaultSeconds":1,"files":{"a":0}}')
+      loadShardWeights('{"adapterTestsSeconds":0,"defaultSeconds":1,"files":{"a":0}}')
     ).toThrow('positive numbers');
     expect(() =>
-      loadShardWeights('{"adapterTestsSeconds":0,"defaultSeconds":1,"files":{}}')
+      loadShardWeights('{"adapterTestsSeconds":53,"defaultSeconds":1,"files":{}}')
     ).toThrow('positive numbers');
-    expect(() => loadShardWeights('{"adapterTestsSeconds":1,"defaultSeconds":1}')).toThrow(
+    expect(() => loadShardWeights('{"adapterTestsSeconds":0,"defaultSeconds":1}')).toThrow(
       'positive numbers'
     );
     const text = readFileSync(
