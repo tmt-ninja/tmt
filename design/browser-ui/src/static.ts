@@ -198,41 +198,20 @@ export interface BrowserChipOption {
   disabled?: boolean;
 }
 
-/**
- * The busy mark (Ben's pick a2) as text: a 2x3 braille cell whose three lit dots go round its
- * six-dot ring, clockwise from the top left. The browser mark draws the same snake as SVG dots
- * (`busyDots`); these frames are its text and TUI parity and the fallback where no SVG is drawn.
- */
+/** Text fallback and TUI frames remain independent of the browser arc. */
 export const busyFrames = ['⠙', '⠸', '⠴', '⠦', '⠇', '⠋'] as const;
 
-/**
- * The browser busy mark's six dots on a 16x16 viewBox, in ring order (clockwise from the top
- * left of the 2x3 cell). Each dot's eased lap is offset by its place in the ring in CSS.
- */
-export const busyDots: readonly (readonly [cx: number, cy: number])[] = [
-  [5, 3],
-  [11, 3],
-  [11, 8],
-  [11, 13],
-  [5, 13],
-  [5, 8],
-];
-/** The radius of each busy-mark dot on the 16x16 viewBox. */
-export const busyDotRadius = 1.6;
+/** A three-quarter circle on a 16px canvas, shared by React and the static host. */
+export const busyArc = 'M8 2a6 6 0 1 1-6 6';
 const SVG = 'http://www.w3.org/2000/svg';
 
-/** The busy mark's SVG (its dots in currentColor), as `BusyMark` renders it. */
 function busySvg(doc: Document): SVGSVGElement {
   const svg = doc.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
-  for (const [cx, cy] of busyDots) {
-    const dot = doc.createElementNS(SVG, 'circle');
-    dot.setAttribute('class', browserUiClasses.busyDot);
-    dot.setAttribute('cx', String(cx));
-    dot.setAttribute('cy', String(cy));
-    dot.setAttribute('r', String(busyDotRadius));
-    svg.append(dot);
-  }
+  const arc = doc.createElementNS(SVG, 'path');
+  arc.setAttribute('class', browserUiClasses.busyDot);
+  arc.setAttribute('d', busyArc);
+  svg.append(arc);
   return svg;
 }
 

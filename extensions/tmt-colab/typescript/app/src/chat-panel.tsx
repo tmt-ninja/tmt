@@ -15,9 +15,11 @@ import type {
 import type { CreatorTarget } from './creator-default.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
 import {
+  ChatReplySlots,
   ChatAgentPlaceholder,
   isChatPending,
-  useMessageStates,
+  useActivityPresentation,
+  agentWorking,
 } from './components/agent-activity.js';
 import { recipientId } from './message-recipient.js';
 import { MessageEchoContext } from './message-echo.js';
@@ -110,8 +112,9 @@ function ChatContents({
   const chats = useMemo(() => threads.filter(isChatThread), [threads]);
   const own = chats.find((thread) => thread.ref.writer === discussion?.deviceId);
   const legacy = useMemo(() => asks.filter((ask) => !ask.thread), [asks]);
-  const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks, false);
-  const messageStates = useMessageStates();
+  const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks);
+  const presentation = useActivityPresentation();
+  const messageStates = presentation.messages;
   const visibleEchoes = useMemo(() => echoes.filter((echo) => !echo.awaitingRetention), [echoes]);
   // Each thread's Asks, matched once per change rather than once per turn drawn (#7489).
   const threadAsks = useMemo(
@@ -174,6 +177,14 @@ function ChatContents({
       showPlaceholder(key, { name: recipient.agentName, at: echo.at, state });
     }
   }
+  // Keep transient approval/dispatch notices at the tail. Only an observed
+  // working operation draws dots in the slot its own reply will replace.
+  const working = [...placeholders.values()].flatMap(({ record }) =>
+    record && agentWorking(presentation, record) !== undefined
+      ? [conversationRecordKey('reply', record.writer, record.operationId)]
+      : [],
+  );
+  const slots = new Set(working);
   // A stable binding can advance disclosure: attachment readers must dispose and reread then.
   const attachmentScope = discussion?.attachments?.scope?.();
   const today = new Date().toDateString();
@@ -341,6 +352,7 @@ function ChatContents({
         aria-label="Page chat"
         historyLabel="Chat"
         messageIds={messageIds}
+        typing={slots}
         ownWriter={discussion?.deviceId}
         earlier={
           unmounted ? () => setTop(turns[Math.max(0, unmounted - CHAT_TURN_BATCH)]) : undefined
@@ -404,17 +416,19 @@ function ChatContents({
               )}
             </div>
           )}
-        {history}
-        {legacy.length > 0 && (
-          <AskPanel
-            readOnly={archived}
-            dayHeadings={legacyDays}
-            records={legacy}
-            binding={binding}
-            blocked={blocked}
-            inline
-          />
-        )}
+        <ChatReplySlots value={slots}>
+          {history}
+          {legacy.length > 0 && (
+            <AskPanel
+              readOnly={archived}
+              dayHeadings={legacyDays}
+              records={legacy}
+              binding={binding}
+              blocked={blocked}
+              inline
+            />
+          )}
+        </ChatReplySlots>
         {senderSends.map((send) => (
           <TerminalSendCard
             key={send.sendId}
@@ -425,6 +439,11 @@ function ChatContents({
         ))}
         <div className="chat-agent-tail">
           {[...placeholders.entries()]
+            .filter(
+              ([, { record }]) =>
+                !record ||
+                !slots.has(conversationRecordKey('reply', record.writer, record.operationId)),
+            )
             .sort(([, left], [, right]) => left.at - right.at)
             .map(([key, placeholder]) => (
               <ChatAgentPlaceholder key={key} recipient={key} {...placeholder} />

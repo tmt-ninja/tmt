@@ -487,6 +487,7 @@ export function LiveStructuredPage({
     <StructuredPage
       anchorBlock={anchor.startsWith('block-') ? anchor.slice(6) : anchor}
       tree={tree}
+      admittedBlocks={records}
       recoveryError={recoveryError}
       recoveryProblems={
         currentOffer ? [...new Set(offerScope?.issues.map(({ reason }) => reason))] : undefined

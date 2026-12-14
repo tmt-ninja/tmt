@@ -1343,6 +1343,7 @@ export function mount(
       <section ref={subscribe}>
         <StructuredPage
           tree={tree}
+          admittedBlocks={view.records}
           editing={editing}
           onFocus={focus}
           onTyped={typed}

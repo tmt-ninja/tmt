@@ -20,7 +20,7 @@ const run = (page: Page, method: string, argument?: unknown) =>
 const turns = (mark: Locator) =>
   mark.evaluate((node) => ({
     name: getComputedStyle(node.querySelector('.tmt-ui-busy-dot') ?? node).animationName,
-    // The a2 mark's six dots each run the one shared rule, offset round the ring.
+    // Each visible mark has one rotating arc.
     running: [...node.querySelectorAll('.tmt-ui-busy-dot')]
       .flatMap((dot) => dot.getAnimations())
       .filter((animation) => animation.effect?.getComputedTiming().iterations === Infinity).length,
@@ -183,21 +183,19 @@ for (const kind of ['fast', 'slow'] as const) {
   });
 }
 
-test('a dispatching ask is a wordless mark that shows after 400 ms', async ({ page }) => {
+test('a dispatching comment stays quiet even after the busy-mark delay', async ({ page }) => {
   await mount(page, async () => {
     await run(page, 'conversation', { surface: 'thread', state: 'dispatching' });
   });
-  // The thread opens with the clock stopped, so the mark's delay starts here.
   await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
-  const state = page.getByTestId('comment-thread').getByTestId('ask-state');
-  await expect(state).toHaveText('');
-  const mark = state.locator('.comment-echo-mark');
-  await expect(mark).not.toHaveAttribute('data-shown');
-  await page.clock.runFor(399);
-  await expect(mark).not.toHaveAttribute('data-shown');
-  await page.clock.runFor(1);
-  await expect(mark).toHaveAttribute('data-shown', 'true');
-  await expect(state).toHaveText('');
+  const entry = page.getByTestId('comment-thread').getByTestId('comment-entry');
+  await expect(entry.getByTestId('ask-state')).toHaveAttribute('data-state', 'dispatching');
+  for (const advance of [0, 399, 1, 400]) {
+    await page.clock.runFor(advance);
+    await expect(
+      entry.locator('.comment-echo-mark, .tmt-ui-busy-mark, .tmt-chat-typing-dots'),
+    ).toHaveCount(0);
+  }
   await capture(page, 'dispatching');
 });
 
@@ -217,32 +215,10 @@ test('a shown mark steps by the shared busy mark and holds one frame under reduc
   await page.clock.runFor(400);
   const mark = markOf(confirm);
   await expect(mark).toHaveAttribute('data-busy', 'true');
-  expect(await turns(mark)).toEqual({ name: 'tmt-ui-busy', running: 6 });
+  expect(await turns(mark)).toEqual({ name: 'tmt-ui-busy', running: 1 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await turns(mark)).toEqual({ name: 'none', running: 0 });
   // The mark stays on screen; only the stepping stops.
   await expect(mark.locator('.tmt-ui-busy-mark')).toBeVisible();
   await settle(page, () => run(page, 'releaseStatus'));
-});
-
-test('a dispatching ask steps its mark by the shared busy mark and holds one frame under reduced motion', async ({
-  page,
-}) => {
-  await mount(page, async () => {
-    await run(page, 'conversation', { surface: 'thread', state: 'dispatching' });
-  });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
-  const mark = page
-    .getByTestId('comment-thread')
-    .getByTestId('ask-state')
-    .locator('.comment-echo-mark');
-  await expect(mark).not.toHaveAttribute('data-shown');
-  await page.clock.runFor(399);
-  await page.clock.runFor(1);
-  await expect(mark).toHaveAttribute('data-shown', 'true');
-  expect(await turns(mark)).toEqual({ name: 'tmt-ui-busy', running: 6 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await turns(mark)).toEqual({ name: 'none', running: 0 });
-  await expect(mark.locator('.tmt-ui-busy-mark')).toBeVisible();
 });

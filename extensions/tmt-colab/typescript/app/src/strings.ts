@@ -32,6 +32,7 @@ const waitingOnPr = 'Waiting on a PR';
 export const FAILED_MARK = '✕';
 
 export const text = {
+  updatedJustNow: 'Updated just now',
   pageOutline: 'Page outline',
   outline: 'Outline',
   /** The outline panel's pin (#6997): a pinned panel stays open until it is unpinned. */

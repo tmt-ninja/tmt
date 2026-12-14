@@ -1,7 +1,14 @@
-import { AgentActivityLine, isChatPending, useMessageStates } from './components/agent-activity.js';
+import { recipientId } from './message-recipient.js';
+import {
+  ChatAgentPlaceholder,
+  ChatReplySlots,
+  AgentActivityLine,
+  isChatPending,
+  useMessageStates,
+} from './components/agent-activity.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import type { AnswerBatchContext, CommentContext } from './thread-store.js';
-import { BrowserAction, BrowserIconAction, BusyMark, useBusyMark } from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { CircleAlert, Clock, Pause, RotateCw } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PreviewAttempt } from './ask-preview.js';
@@ -93,17 +100,6 @@ const refusals: Record<string, string> = {
   REMOTE_CORE_UNAVAILABLE: text.askCoreUnavailable,
 };
 
-/** A dispatching ask is a sent message in flight: its mark has no words and follows the shared
- * busy-mark delay, as a sent message's does, so a fast dispatch changes nothing visible. */
-function DispatchingMark() {
-  const marked = useBusyMark(true);
-  return (
-    <span className="comment-echo-mark" aria-hidden="true" data-shown={marked || undefined}>
-      <BusyMark />
-    </span>
-  );
-}
-
 /** Only admitted sync records enter this view. Responses to Send/retry/abandon
  * never create a page row or reply; the signed own stream remains its owner. */
 export function AskPanel({
@@ -129,6 +125,7 @@ export function AskPanel({
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
   const messageStates = useMessageStates();
+  const slots = useContext(ChatReplySlots);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Map<string, string>>(new Map());
   const busy = useRef(new Set<string>());
@@ -197,6 +194,20 @@ export function AskPanel({
     abandoned: text.askAbandoned,
   };
 
+  const recipientKey = (record: PageAsk) => `${record.writer}:${record.machine}:${record.agent}`;
+  const latest = new Map(records.map((record) => [recipientKey(record), record]));
+  function recheckable(record: PageAsk) {
+    const shared = record.state === 'accepted' ? messageStates?.[record.operationId] : undefined;
+    // "Do not resend" is the answer: a state read beside it would read as the way to resend.
+    return (
+      ['uncertain', 'held', 'dispatching', 'accepted'].includes(record.state) &&
+      record.reply === undefined &&
+      !record.resultUnavailable &&
+      shared?.state !== 'unconfirmed'
+    );
+  }
+  // Only the current operation for each recipient participates. Each keeps its own retry fence.
+  const rechecks = [...latest.values()].filter(recheckable).filter((record) => record.canTrack);
   const turns = records.map((record) => {
     const retryInput =
       typeof suppliedRetryInput === 'function' ? suppliedRetryInput(record) : suppliedRetryInput;
@@ -231,12 +242,8 @@ export function AskPanel({
       record.state === 'accepted' && !record.resultUnavailable
         ? messageStates?.[record.operationId]
         : undefined;
-    // "Do not resend" is the answer: a state read beside it would read as the way to resend.
-    const canRecheck =
-      ['uncertain', 'held', 'dispatching', 'accepted'].includes(record.state) &&
-      record.reply === undefined &&
-      !record.resultUnavailable &&
-      shared?.state !== 'unconfirmed';
+    const targets = renderUser ? rechecks : recheckable(record) ? [record] : [];
+    const canRecheck = targets[0] === record;
     const disabled = !binding || blocked || !record.canTrack || pending.has(record.operationId);
     // Send now is Core's answer and nothing else (#4136): a message of the owner's own device that
     // Core says may be sent now. Colab's approval hold has no Core state, so it never has it, and
@@ -263,7 +270,8 @@ export function AskPanel({
       recipientRecords.at(-1) === record;
     // ChatPanel owns in-flight status. The actions still belong to the operation they act on.
     const chatPending = chat && isChatPending(record, shared);
-    const actions = !readOnly && (canSendNow || canRecheck) && (
+    const canAbandon = record.state === 'uncertain';
+    const actions = !readOnly && (canSendNow || canRecheck || canAbandon) && (
       <span
         className="conversation-status-actions"
         data-paired={(canSendNow && canRecheck) || undefined}
@@ -280,39 +288,55 @@ export function AskPanel({
           />
         )}
         {canRecheck && (
-          <>
-            <BrowserIconAction
-              type="button"
-              variant="text"
-              label={text.askRecheck}
-              icon={<RotateCw />}
-              disabled={disabled}
-              onActivate={(event) => {
-                if (event.isTrusted && record.canTrack) void action(record, 'recheck');
-              }}
-            />
-            {record.state === 'uncertain' && (
-              <button
-                className="ask-status-action"
-                disabled={disabled}
-                onClick={(event) => {
-                  if (event.isTrusted) void action(record, 'abandon');
-                }}
-              >
-                {text.askAbandon}
-              </button>
-            )}
-          </>
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.askRecheck}
+            icon={<RotateCw />}
+            disabled={
+              !binding ||
+              blocked ||
+              targets.every((target) => !target.canTrack) ||
+              targets.some((target) => pending.has(target.operationId))
+            }
+            onActivate={(event) => {
+              if (!event.isTrusted) return;
+              for (const target of targets) void action(target, 'recheck');
+            }}
+          />
+        )}
+        {canAbandon && (
+          <button
+            className="ask-status-action"
+            disabled={disabled}
+            onClick={(event) => {
+              if (event.isTrusted) void action(record, 'abandon');
+            }}
+          >
+            {text.askAbandon}
+          </button>
         )}
       </span>
     );
+    const quiet =
+      waitingForAgent &&
+      !canSendNow &&
+      shared?.state !== 'batched' &&
+      shared?.state !== 'not_sent' &&
+      shared?.state !== 'unconfirmed';
     const status = record.reply === undefined && !chatPending && (
       <span
         className="conversation-status"
         aria-label={`Ask ${agent}`}
+        data-quiet-delivery={quiet || undefined}
         data-message-state={shared?.state}
       >
-        <span role="status" data-testid="ask-state" data-state={record.state}>
+        <span
+          className={quiet ? 'tmt-ui-visually-hidden' : undefined}
+          role="status"
+          data-testid="ask-state"
+          data-state={record.state}
+        >
           <span className="ask-state" data-tone={deliveryState.tone}>
             {!(
               (record.state === 'accepted' && !record.resultUnavailable) ||
@@ -327,7 +351,7 @@ export function AskPanel({
             {record.state === 'accepted' && !record.resultUnavailable ? (
               <AgentActivityLine record={record} />
             ) : record.state === 'dispatching' ? (
-              <DispatchingMark />
+              <span className="tmt-ui-visually-hidden">{text.askDispatching}</span>
             ) : (
               <>
                 {records.length > 1 && !waitingForAgent
@@ -432,7 +456,6 @@ export function AskPanel({
       </span>
     );
     const delivery =
-      !chat ||
       supporting ||
       details ||
       errors.has(record.operationId) ||
@@ -443,13 +466,10 @@ export function AskPanel({
           {details}
         </>
       ) : undefined;
-    return { record, status, delivery, pendingActions, reply };
+    return { record, status, delivery, pendingActions, reply, chatPending };
   });
-  // A person's message shows one status per recipient: Ask again replaces that recipient's line in
-  // place, keyed by the recipient, instead of adding a line (#5911).
-  const recipientKey = (record: PageAsk) => `${record.writer}:${record.machine}:${record.agent}`;
-  const latest = new Map(turns.map((turn) => [recipientKey(turn.record), turn]));
-  const current = turns.filter((turn) => latest.get(recipientKey(turn.record)) === turn);
+  // Ask again replaces the previous operation for its recipient (#5911).
+  const current = turns.filter((turn) => latest.get(recipientKey(turn.record)) === turn.record);
   return (
     <section className="ask-panel" aria-label={text.asks} data-testid="ask-panel">
       {!inline && (
@@ -469,7 +489,7 @@ export function AskPanel({
               {null}
             </div>,
           ]
-        : turns.map(({ record, status, delivery, pendingActions, reply }, index) => {
+        : turns.map(({ record, status, delivery, pendingActions, reply, chatPending }, index) => {
             return (
               <div
                 className="conversation-exchange"
@@ -529,7 +549,22 @@ export function AskPanel({
                     <MarkdownText value={record.message} names={[record.agentName]} />
                   </ConversationTurn>
                 )}
-                {reply}
+                {reply ||
+                  (chatPending &&
+                    slots.has(
+                      conversationRecordKey('reply', record.writer, record.operationId),
+                    ) && (
+                      <ChatAgentPlaceholder
+                        record={record}
+                        name={record.agentName}
+                        recipient={recipientId(record)}
+                        state={
+                          record.state === 'held' || record.state === 'dispatching'
+                            ? record.state
+                            : 'accepted'
+                        }
+                      />
+                    ))}
               </div>
             );
           })}

@@ -695,8 +695,16 @@ test("focus on a selected block's handle stays there while an agent edit redraws
   await handle.focus();
   await expect(handle).toBeFocused();
   // An agent edit elsewhere redraws the page: the handle keeps focus.
+  await expect(host.locator('[data-recent-update]')).toHaveCount(0);
+  const before = await handle.boundingBox();
   await page.evaluate(() => window.agentReplace('h', 'Plan', 'PLAN'));
   await expect(host.locator('[data-block-id="h"]')).toContainText('PLAN');
+  await expect(handle).toBeFocused();
+  const hint = host.locator('[data-recent-update]');
+  await expect(hint).toHaveAttribute('data-block-id', 'h');
+  await expect(hint).toHaveAttribute('data-recent-update', 'Updated just now');
+  expect(await handle.boundingBox()).toEqual(before);
+  await expect(hint).toHaveCount(0);
   await expect(handle).toBeFocused();
 });
 

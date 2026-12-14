@@ -203,6 +203,7 @@ export interface StructuredPageProps {
   recoveryProblems?: readonly (keyof typeof strings.blockDraftRecoveryProblems)[];
   onDismissRecoveryProblems?(): void;
   tree: BlockTree;
+  admittedBlocks?: readonly BlockRecord[];
   drafts?: ReadonlyMap<string, { editing: NonNullable<StructuredPageProps['editing']> }>;
   onDraftChange?(id: string, text: string, caret: number): void;
   onKeepDraft?(id: string): void;
@@ -388,6 +389,19 @@ interface FocusRestore {
   inBlocks: boolean;
 }
 
+const updateTimers = new WeakMap<HTMLElement, number>();
+function markRecentUpdate(block: HTMLElement) {
+  window.clearTimeout(updateTimers.get(block));
+  block.dataset.recentUpdate = strings.updatedJustNow;
+  updateTimers.set(
+    block,
+    window.setTimeout(() => {
+      delete block.dataset.recentUpdate;
+      updateTimers.delete(block);
+    }, 3000),
+  );
+}
+
 /**
  * A structured page drawn from its block tree with the design system's block parts (#6005). Every
  * block draws as static content except the focused text block, which holds the one editor.
@@ -395,6 +409,39 @@ interface FocusRestore {
 export function StructuredPage(props: StructuredPageProps) {
   const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
+  // Compare each incoming projection with what this tab already drew, including its
+  // optimistic writes. A local acknowledgement must not look like another edit.
+  const previous = useRef({ records: props.admittedBlocks, tree: props.tree });
+  useEffect(() => {
+    const before = previous.current;
+    const records = props.admittedBlocks;
+    previous.current = { records, tree: props.tree };
+    if (!records || !before.records || records === before.records || !root.current) return;
+    const changed = new Set<string>();
+    for (const next of records) {
+      if (next.deleted) continue;
+      const prior = before.tree.get(next.id);
+      if (
+        prior &&
+        next.type === prior.type &&
+        next.parent === prior.parent &&
+        next.pos === prior.pos &&
+        next.text === prior.text &&
+        !prior.deleted &&
+        JSON.stringify(next.props) === JSON.stringify(prior.props) &&
+        JSON.stringify(next.marks) === JSON.stringify(prior.marks) &&
+        JSON.stringify(next.cells) === JSON.stringify(prior.cells) &&
+        JSON.stringify(next.cellMarks) === JSON.stringify(prior.cellMarks)
+      )
+        continue;
+      changed.add(next.cells ? next.parent : next.id);
+    }
+    if (!changed.size) return;
+    for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      if (!changed.has(block.dataset.blockId!)) continue;
+      markRecentUpdate(block);
+    }
+  }, [props.admittedBlocks, props.tree]);
   // The page's topics, by their H2s (#7243).
   const topics = props.tree
     .children(PAGE_PARENT)

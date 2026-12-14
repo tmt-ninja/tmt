@@ -2189,6 +2189,56 @@ export function advanceChatOperation(state: 'accepted' | 'replied') {
   emit();
 }
 
+/** One message, a following turn, and independent signed operations for its recipients. */
+export function deliveryGroup({
+  count,
+  phase,
+}: {
+  count: number;
+  phase: 'sending' | 'sent' | 'delivered';
+}) {
+  const thread = current.threads![0];
+  const first = thread.comments[0];
+  const next = {
+    ...first,
+    messageId: id(91),
+    ref: { ...first.ref, id: id(91) },
+    body: 'Next message',
+    at: String(Number(first.at) + 1),
+  };
+  const base = current.asks![0];
+  records = Array.from({ length: count }, (_, index) => ({
+    ...base,
+    operationId: id(50 + index),
+    agent: id(70 + index),
+    agentName: 'Agent ' + (index + 1),
+    state: phase === 'sending' ? ('dispatching' as const) : ('accepted' as const),
+  }));
+  current = {
+    ...current,
+    threads: [{ ...thread, comments: [first, next] }],
+    asks: records,
+    messageStates:
+      phase === 'sending'
+        ? undefined
+        : Object.fromEntries(
+            records.map((record) => [
+              record.operationId,
+              {
+                state: phase,
+                reason: { code: phase, text: phase },
+                latestMs: null,
+                remainingMs: null,
+                canSendNow: false,
+                receivedAt: performance.now(),
+              },
+            ]),
+          ),
+  };
+  emit();
+  return records.map((record) => 'recheck:' + record.operationId);
+}
+
 export function queuedChat(options: {
   replied: number;
   twoAgents?: boolean;
