@@ -111,10 +111,16 @@ func launchSquads(core *Core, names []string) ([]Squad, *SquadError) {
 	return scope, nil
 }
 
-// OpenBoard reads what the board opens with: configuration, the view hint
-// of its layer, the member placements and the squad scope. The first view
-// arrives from Reload.
-func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
+// BoardLaunch holds the admitted scope. Configuration and worker reads
+// start only after the terminal has displayed the opening frame.
+type BoardLaunch struct {
+	options BoardOptions
+	scope   []string
+	resume  *boardResume
+	now     uint64
+}
+
+func AdmitBoard(core *Core, options BoardOptions) (*BoardLaunch, *SquadError) {
 	// The state a reload left for this pid, consumed whether or not it is used.
 	now := nowMS()
 	var resume *boardResume
@@ -132,6 +138,28 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 			return nil, err
 		}
 	}
+	return &BoardLaunch{options, scope, resume, now}, nil
+}
+
+func (l *BoardLaunch) Opening(width, height uint16) *tui.Buffer {
+	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+	var tab *OpsTab
+	if l.resume != nil {
+		tab = &l.resume.shell
+	} else {
+		switch l.options.Tab {
+		case "agents", "overview", "1":
+			tab = ptr(TabAgents)
+		case "activity", "2":
+			tab = ptr(TabActivity)
+		}
+	}
+	paintOpening(buffer, Look{Theme: clistyle.Theme{Base: clistyle.ThemeTerminal}, Depth: envDepth()}, tab)
+	return buffer
+}
+
+func (l *BoardLaunch) Configure(core *Core) (*BoardSession, *SquadError) {
+	options, scope, resume, now := l.options, l.scope, l.resume, l.now
 	config, err := LoadConfig(core)
 	if err != nil {
 		return nil, err

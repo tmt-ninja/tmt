@@ -315,7 +315,7 @@ func (a *app) runCron(sub *Matches) int {
 	action := sub.Sub.Command.Spec.Name
 	clocked := action == "run" || action == "tick"
 	if clocked && a.clock == nil {
-		return notPorted(a.streams, "squad cron "+action)
+		return missingHandler(a.streams, "squad cron "+action)
 	}
 	outcome, err := func() (Outcome, *SquadError) {
 		core, err := discoverCore()

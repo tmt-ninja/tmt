@@ -46,21 +46,14 @@ func (a *app) runUI(sub *Matches) int {
 	view, _ := sub.Value("view")
 	tab, _ := sub.Value("tab")
 	if a.ui == nil {
-		return notPorted(a.streams, "ui")
+		return missingHandler(a.streams, "ui")
 	}
 	core, err := discoverCore()
 	if err != nil {
 		return a.finish(nil, err, nil)
 	}
-	board, err := OpenBoard(core, BoardOptions{Squads: sub.Values("squad"), Layer: view, Tab: tab, ResetView: sub.Flag("reset-view"), Popup: sub.Flag("popup"), Launcher: a.argv})
+	status, err := a.ui(core, BoardOptions{Squads: sub.Values("squad"), Layer: view, Tab: tab, ResetView: sub.Flag("reset-view"), Popup: sub.Flag("popup"), Launcher: a.argv}, a.streams)
 	if err != nil {
-		return a.finish(nil, err, nil)
-	}
-	status := a.ui(core, board, a.streams)
-	if err := board.FinishUnread(core); err != nil {
-		return a.finish(nil, err, nil)
-	}
-	if err := board.Restart(); err != nil {
 		return a.finish(nil, err, nil)
 	}
 	return status

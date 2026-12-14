@@ -2,11 +2,15 @@ package run
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -17,8 +21,11 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	// The PTY needs a full-screen terminal even when the test runner inherited TERM=dumb.
 	t.Setenv("TERM", "xterm-256color")
 	root := t.TempDir()
+	timing, keys := filepath.Join(root, "timing"), filepath.Join(root, "keys")
+	t.Setenv("TMT_OPS_TIMING_TRACE", timing)
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", keys)
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
-		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"config) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		"api) cat >/dev/null; printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
@@ -94,7 +101,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 		return false
 	})
-	if _, err := master.Write([]byte("q")); err != nil {
+	if _, err := master.Write([]byte("MM\x12q")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -109,4 +116,95 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cache, "tmt-ops", "board", "view.json")); err != nil {
 		t.Fatalf("the last view was written on exit: %v", err)
 	}
+
+	var milestones []string
+	for _, row := range traceRecords(t, timing) {
+		if row.Event == "stage" {
+			if strings.HasPrefix(row.Stage, "startup.") {
+				milestones = append(milestones, row.Stage)
+			}
+		} else {
+			milestones = append(milestones, row.Event)
+		}
+	}
+	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.Config::load,first_frame,fresh_board" {
+		t.Fatalf("startup order %s", got)
+	}
+	var effects []string
+	for _, row := range traceRecords(t, keys) {
+		if row.Event == "key_after" {
+			if row.Key == "Char('r')" && !strings.Contains(row.Modifiers, "CONTROL") {
+				t.Fatalf("lost Ctrl-R: %+v", row)
+			}
+			effects = append(effects, row.Key+" "+row.Effect)
+		}
+	}
+	if got := strings.Join(effects, ","); got != "Char('M') none,Char('M') none,Char('r') refresh,Char('q') other" {
+		t.Fatalf("key handling %s", got)
+	}
+}
+
+func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, "tmt")
+	if err := os.WriteFile(core, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TMT_EXECUTABLE", core)
+	t.Setenv("XDG_CACHE_HOME", root)
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", "0")
+	trace := filepath.Join(root, "timing")
+	t.Setenv("TMT_OPS_TIMING_TRACE", trace)
+	master, slave, err := sys.OpenPTY(40, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	fd := int(slave.Fd())
+	// Darwin sets PENDIN on returning to canonical mode. Compare with
+	// a known cooked terminal after the same kernel transition.
+	cooked, err := term.MakeRaw(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Restore(fd, cooked); err != nil {
+		t.Fatal(err)
+	}
+	before, err := term.GetState(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := Main([]string{"tmt-ops", "ui"}, ops.Streams{Stdin: slave, Stdout: slave, Stderr: slave}); status != 1 {
+		t.Fatalf("status %d", status)
+	}
+	after, err := term.GetState(fd)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("terminal state after config error: %v %#v %#v", err, before, after)
+	}
+	rows := traceRecords(t, trace)
+	if len(rows) != 3 || rows[1].Stage != "startup.placeholder" || rows[1].Status != "ok" || rows[2].Stage != "startup.Config::load" || rows[2].Status != "error" {
+		t.Fatalf("unexpected milestones %+v", rows)
+	}
+}
+
+type traceRow struct{ Event, Stage, Key, Modifiers, Effect, Status string }
+
+func traceRecords(t *testing.T, path string) []traceRow {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []traceRow
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	for decoder.More() {
+		var row traceRow
+		if err := decoder.Decode(&row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
