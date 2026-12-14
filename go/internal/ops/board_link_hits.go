@@ -49,7 +49,7 @@ type linkState struct {
 	pendingRunFocus *linkTarget
 	hovered         *linkHit
 	// copiedFence is the fence strip whose copy just succeeded.
-	copiedFence *uint64
+	copiedFence *fenceKey
 	// linkNote is the conversation link the open popover can add to the
 	// checklist; popoverAnchor is where its popover hangs.
 	linkNote      *linkNote
@@ -178,7 +178,7 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 
 func (a *boardApp) paintInlineButton(buffer *tui.Buffer, hit linkHit, focused bool) {
 	look := a.look
-	copied := hit.target.kind == linkFenceCopy && a.links.copiedFence != nil && *a.links.copiedFence == hit.target.fence
+	copied := hit.target.kind == linkFenceCopy && a.links.copiedFence != nil && a.links.copiedFence == hit.target.fence
 	if copied {
 		caption := "✓"
 		if hit.area.Width >= 8 {
@@ -249,8 +249,8 @@ func (a *boardApp) memberLinkHint() string {
 // fenceCopied marks a fence strip copied and says how much went
 // (member_links.rs fence_copied); the mark's two-second expiry joins with
 // the loop's wake clock.
-func (a *boardApp) fenceCopied(key uint64, lines int) {
-	a.links.copiedFence = &key
+func (a *boardApp) fenceCopied(key *fenceKey, lines int) {
+	a.links.copiedFence = key
 	unit := "lines"
 	if lines == 1 {
 		unit = "line"

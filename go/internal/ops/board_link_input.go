@@ -65,7 +65,8 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 	type seenKey struct {
 		kind              linkKind
 		value             string
-		fence             uint64
+		fence             *fenceKey
+		actionID          uint64
 		occurrence        int
 		surface           tui.Rect
 		command, sentText string
@@ -73,7 +74,7 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 	seen := map[seenKey]bool{}
 	var hits []linkHit
 	for _, hit := range candidates {
-		key := seenKey{hit.target.kind, hit.target.value, hit.target.fence, hit.occurrence, hit.surface, "", ""}
+		key := seenKey{hit.target.kind, hit.target.value, hit.target.fence, hit.target.actionID, hit.occurrence, hit.surface, "", ""}
 		if hit.target.command != nil {
 			key.command, key.sentText = hit.target.command.shown, hit.target.command.text
 		}
@@ -185,9 +186,9 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 	case linkWork:
 		a.openWorkLink(target.value, hit.area)
 	case linkTerminalSend:
-		a.terminalSendAction(target.value, terminalSendAction(target.fence))
+		a.terminalSendAction(target.value, terminalSendAction(target.actionID))
 	case linkTalkRun:
-		a.talkRunAction(target.fence, target.talkRunAction())
+		a.talkRunAction(target.actionID, target.talkRunAction())
 	case linkMember:
 		a.openMemberMenu(target.value, hit.area)
 	case linkChecklist:

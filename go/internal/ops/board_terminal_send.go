@@ -299,7 +299,7 @@ func (action terminalSendAction) hint(zoomed bool) (string, string) {
 
 // terminalSendTarget is the link a card's action paints.
 func terminalSendTarget(request string, action terminalSendAction) linkTarget {
-	return linkTarget{kind: linkTerminalSend, value: request, fence: uint64(action)}
+	return linkTarget{kind: linkTerminalSend, value: request, actionID: uint64(action)}
 }
 
 // focusedTerminalSend is the send whose control holds the reader's focus.

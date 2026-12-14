@@ -298,6 +298,25 @@ func commandReaderCase(t *testing.T, look Look, response string) *boardApp {
 	return app
 }
 
+func TestFenceStripIdentity(t *testing.T) {
+	body := "make test"
+	fence := mdFence{body: &body, command: &body}
+	strip := func() []paintedLink {
+		_, links, ok := buildFenceStrip(fence, 40, 0, Look{}, true)
+		if !ok || len(links) != 2 || links[0].target.kind != linkFenceRun || links[1].target.kind != linkFenceCopy {
+			t.Fatal("expected Run and Copy on the strip")
+		}
+		if links[0].target.fence == nil || links[0].target.fence != links[1].target.fence {
+			t.Fatal("Run and Copy must identify the same strip")
+		}
+		return links
+	}
+	first, second := strip(), strip()
+	if first[1].target.equal(second[1].target) {
+		t.Fatal("copying one strip must not mark another identical strip")
+	}
+}
+
 // fenceCase is member_links/tests.rs capture_fence_case.
 func fenceCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
 	app := commandReaderCase(t, look, "Try this:\n\n```sh\nmake test\n```\n\nThen review the output.")
