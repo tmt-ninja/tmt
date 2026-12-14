@@ -338,6 +338,12 @@ evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
 print the bounded private-JSON summary.
 
+On main, `test:stress` runs large page compaction, idle tab and connection soak
+with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
+six days run stress at 02:37 UTC without the weekly matrix. The job checks the
+same binary digests as acceptance and keeps traces private. Only the scheduled
+failure reporter can write the tracking issue.
+
 ## Workspace compilation and partitions
 
 Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops

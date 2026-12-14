@@ -22,11 +22,12 @@ jobs:
           case "$AUDIT" in
             'Design gallery audits') title='Design gallery audits failing on main'; marker='<!-- hourly-design-gallery -->' ;;
             go) title='Nightly Go race failing on main'; marker='<!-- nightly-go-race -->' ;;
+            'Colab browser verification') title='Nightly Colab stress failing on main'; marker='<!-- nightly-colab-stress -->' ;;
             *) echo "Unknown scheduled audit" >&2; exit 1 ;;
           esac
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           body="$marker
-          Latest failure on main at $GITHUB_SHA. [Inspect the failed matrix entries and traces]($run)."
+          Latest failure on main at $GITHUB_SHA. [Inspect the failed jobs]($run)."
           endpoint="repos/$GITHUB_REPOSITORY/issues"
           number=$(gh api --paginate "$endpoint?state=all&creator=github-actions%5Bbot%5D&per_page=100" |
             jq -r --arg marker "$marker" '.[] | select(.pull_request == null and (.body // "" | startswith($marker))) | .number' | sort -n | sed -n '1p')
