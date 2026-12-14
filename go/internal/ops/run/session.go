@@ -159,6 +159,8 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	reload()
 	refreshed, lastInput := time.Now(), time.Now()
 	var previous *tui.Buffer
+	var terminal terminalWorker
+	defer terminal.stop()
 	overlay := board.OverlayOpen()
 	renewMouse := false
 	for {
@@ -190,6 +192,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		width, height, err := term.GetSize(int(out.Fd()))
 		if err == nil && width > 0 && height > 0 {
 			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
+			terminal.sync(board.SyncTerminal())
 			var text strings.Builder
 			if previous == nil || previous.Area != frame.Area {
 				text.WriteString("\x1b[2J")
@@ -217,6 +220,8 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 			renewMouse = event.Kind == tui.EventFocusGained
 			trace.Input(board, event)
 		case event := <-actions.Events():
+			board.Apply(event)
+		case event := <-terminal.events:
 			board.Apply(event)
 		case event := <-reads.Events():
 			board.Apply(event)
