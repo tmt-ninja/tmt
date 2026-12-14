@@ -980,12 +980,16 @@ jobs:
           import sys
 
           image, source, output = sys.argv[1:]
-          container = ["docker", "run", "--rm", "--network", "none"]
-          # Ask the same locked dev-profile tmt-extension-state build for its compiled
-          # dependency paths. Fail on ambiguity instead of selecting a glob.
+          # Cargo and rustc run in separate disposable containers. Keep the
+          # exact dev artifacts in the same job-local mount for both commands.
+          container = [
+              "docker", "run", "--rm", "--network", "none",
+              "--mount", f"type=bind,source={output},target=/mixed",
+          ]
           cargo = subprocess.check_output([
               *container, image, "cargo", "build", "--locked", "--offline",
-              "--profile", "dev", "-p", "tmt-extension-state", "--message-format=json",
+              "--target-dir", "/mixed/target", "--profile", "dev",
+              "-p", "tmt-extension-state", "--message-format=json",
           ], text=True)
           messages = [json.loads(line) for line in cargo.splitlines() if line]
 
@@ -1008,10 +1012,9 @@ jobs:
           }, "bundled SQLite output directory")
           subprocess.run([
               *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
-              "--mount", f"type=bind,source={output},target=/mixed",
               image, "sh", "-eu", "-c",
-              'test -f "$1/libsqlite3.a"; exec rustc --edition 2024 '
-              '-L dependency=/native/rust/target/debug/deps -L "native=$1" '
+              'test -f "$1/libsqlite3.a"; test -f "$2"; exec rustc --edition 2024 '
+              '-L dependency=/mixed/target/debug/deps -L "native=$1" '
               '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
               "mixed-sqlite", sqlite_out, rusqlite,
           ], check=True)
