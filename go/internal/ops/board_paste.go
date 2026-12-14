@@ -14,6 +14,10 @@ func (a *boardApp) paste(text string) {
 	// A paste closes the paste preview and the painted chips.
 	a.composer.pastePreview, a.composer.pasteHits = nil, nil
 	switch {
+	case a.isFramed() || a.typingSelectedTerminal():
+		if _, dialog := a.frameDialog(); !dialog && a.terminal.menu == nil {
+			a.sendTerminalBytes(tui.TerminalPasteBytes(text, a.terminal.modes()))
+		}
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.confirm == nil && (a.cronPaste(text) || a.digestPaste(text)):
