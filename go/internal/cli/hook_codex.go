@@ -453,6 +453,9 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	if event.Model != nil {
 		model = *event.Model
 	}
+	if evidence.mode == core.ResumeRuntimeEmbedded {
+		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
+	}
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error

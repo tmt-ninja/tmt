@@ -131,7 +131,7 @@ IFS= read -r keep
 		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 		output := readStage(stage)
-		waitPrivateHookCaptures(t, ctx, root)
+		waitPrivateHookFlush(t, ctx, root)
 		return output
 	}
 	// Native refused every subsequent start here (hosted probe 183218907f).

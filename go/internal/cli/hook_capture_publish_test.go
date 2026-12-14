@@ -265,6 +265,25 @@ func waitPrivateHookCaptures(t *testing.T, ctx context.Context, root home.Root) 
 	waitForPrivateHookCaptureState(t, ctx, root, nil)
 }
 
+// A committed Stop can still have a detached writer doing follow-up work
+// or its final WAL checkpoint. runHookFlush removes its log only after
+// runHookFlushDatabase closes the store. Wait for both before the next hook.
+func waitPrivateHookFlush(t *testing.T, ctx context.Context, root home.Root) {
+	t.Helper()
+	waitForPrivateHookCaptureState(t, ctx, root, func(context.Context) (string, error) {
+		entries, err := os.ReadDir(root.Dir)
+		if err != nil {
+			return "read hook flusher logs", err
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "hook-flush-") && strings.HasSuffix(entry.Name(), ".log") {
+				return "hook flusher has not completed: " + entry.Name(), nil
+			}
+		}
+		return "", nil
+	})
+}
+
 func waitForPrivateHookCaptureState(t *testing.T, ctx context.Context, root home.Root, afterQueue func(context.Context) (string, error)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -429,3 +429,89 @@ func TestClaudeStartupDiscoversDefaultCallerWithoutStore(t *testing.T) {
 		})
 	}
 }
+
+// Hold the flusher's writer past the ordinary 500 ms busy
+// timeout, but inside the embedded callback's 1.8 s work window.
+func TestEmbeddedCodexResumeWaitsForFlusher(t *testing.T) {
+	root := callerSessionRoot(t)
+	flusher, err := storage.OpenHookFlusher(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer flusher.Close()
+	owner := core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}
+	main := core.ProcessIncarnation{PID: 602, StartIdentity: "child"}
+	intent := ports.LaunchIntent{Expected: mustCallerSessionBinding(t, root), Driver: core.DriverCodex, Owner: owner, CreatedAtMs: 2500, ExpiresAtMs: 3000}
+	err = flusher.Write(t.Context(), func(tx ports.StoreTx) error {
+		if ok, err := tx.Bindings().CreateLaunchIntent(intent); err != nil || !ok {
+			return fmt.Errorf("intent = %t, %v", ok, err)
+		}
+		if b, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: main, ObservedAtMs: 2800}); err != nil || b == nil {
+			return fmt.Errorf("admission = %v, %v", b, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := codexHookEvidence{owner: owner, main: main, mode: core.ResumeRuntimeEmbedded}
+	for i, transition := range []codex.HookTransition{codex.HookStarted, codex.HookEnded} {
+		evidence.expected = mustCallerSessionBinding(t, root)
+		evidence.observedAt = uint64(2850 + 50*i)
+		if ok, err := commitCodexHook(t.Context(), flusher, codex.LifecycleHook{Transition: transition, Session: "first"}, evidence, false); err != nil || !ok {
+			t.Fatalf("%s = %t, %v", transition, ok, err)
+		}
+	}
+	evidence.observedAt = 3010
+	ctx, cancel := context.WithDeadline(t.Context(), hookWorkDeadline(time.Now(), false))
+	defer cancel()
+	store, err := openExistingHookStore(ctx, root)
+	if err != nil || store == nil {
+		t.Fatalf("open hook store: %v", err)
+	}
+	defer store.Close()
+	var snap *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		snap, err = tx.Bindings().ReadResume(intent.Expected.IdentityID)
+		return err
+	}); err != nil || snap == nil || snap.PriorBinding == nil || snap.PriorBinding.Session.RuntimeState != "unknown" {
+		t.Fatalf("ended snapshot = %+v, %v", snap, err)
+	}
+	adoption := ports.InitialSessionAdoption{Expected: *snap.PriorBinding, Fence: snap.Fence, Driver: core.DriverCodex,
+		Runtime: main, ProviderSession: "next", ObservedAtMs: 3000}
+	done := make(chan error, 1)
+	err = flusher.Write(ctx, func(ports.StoreTx) error {
+		go func() {
+			ok, err := commitVerifiedHookSession(ctx, store, adoption, true)
+			if err == nil && !ok {
+				err = errors.New("verified resume refused")
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			return fmt.Errorf("learning finished under writer lock: %v", err)
+		case <-time.After(650 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	evidence.expected = mustCallerSessionBinding(t, root)
+	if evidence.expected.Session.RuntimeState != "running" {
+		t.Fatal("verified session did not restore lifecycle admission")
+	}
+	resume := codex.LifecycleHook{Transition: codex.HookResumed, Session: "next"}
+	if ok, err := commitCodexHook(ctx, store, resume, evidence, true); err != nil || !ok {
+		t.Fatalf("resume = %t, %v", ok, err)
+	}
+	state := mustCallerSessionBinding(t, root).Session
+	if state.RuntimeState != "running" || state.LastTransition == nil || *state.LastTransition != "resumed" || state.ProviderSessionID == nil || *state.ProviderSessionID != "next" {
+		t.Fatalf("after resume: %+v", state)
+	}
+}

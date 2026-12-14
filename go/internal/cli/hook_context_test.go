@@ -1685,11 +1685,7 @@ func checkIndependentCodexStops(t *testing.T, ctx context.Context, root home.Roo
 			t.Fatalf("ownerless Codex Stop output = %q", got)
 		}
 		if mode == "queued" {
-			waitPrivateHookCaptures(t, ctx, root)
-			waitForPrivateFake(t, ctx, func() (bool, error) {
-				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-				return len(logs) == 0, err
-			})
+			waitPrivateHookFlush(t, ctx, root)
 		} else if _, err := os.Lstat(queuePath); !os.IsNotExist(err) {
 			t.Fatalf("direct Stop created a hook queue: %v", err)
 		}
@@ -1724,11 +1720,7 @@ func checkIndependentCodexInterrupts(t *testing.T, ctx context.Context, root hom
 			session, interrupt.turn)); got != "" {
 			t.Fatalf("ownerless Codex Interrupt output = %q", got)
 		}
-		waitPrivateHookCaptures(t, ctx, root)
-		waitForPrivateFake(t, ctx, func() (bool, error) {
-			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-			return len(logs) == 0, err
-		})
+		waitPrivateHookFlush(t, ctx, root)
 		var state string
 		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none')
 			FROM identity_session_preferences WHERE provider_session_id=?`, session).Scan(&state); err != nil || state != interrupt.want {
