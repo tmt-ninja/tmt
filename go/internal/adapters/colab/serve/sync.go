@@ -49,12 +49,19 @@ type frame struct {
 	Index      int             `json:"index"`
 	Count      int             `json:"count"`
 	Bytes      string          `json:"bytes"`
+	Action     string          `json:"action"`
+	Body       json.RawMessage `json:"body"`
+	Ops        json.RawMessage `json:"ops"`
+	Expected   string          `json:"expectedRevision"`
 	Data       string          `json:"data"`
 }
 
 var required = map[string]string{
 	"usage": "", "compact": "",
-	"hello": "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
+	"metadata": "operationId expectedRevision action body",
+	"blocks":   "operationId ops",
+	"work":     "operationId action body",
+	"hello":    "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
 }
@@ -92,12 +99,13 @@ type transfer struct {
 	deadline     time.Time
 }
 type peer struct {
-	server     *Server
-	conn       *websocket.Conn
-	device     colabstore.DeviceContext
-	scope      scope
-	subscribed bool
-	partial    *transfer
+	server         *Server
+	conn           *websocket.Conn
+	device         colabstore.DeviceContext
+	scope          scope
+	subscribed     bool
+	partial        *transfer
+	commitPosition bool
 }
 
 func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabstore.DeviceContext) {
@@ -121,6 +129,11 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		return
 	}
 	p := &peer{server: s, conn: conn, device: device}
+	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
+		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
+			p.commitPosition = true
+		}
+	}
 	s.peers[p] = true
 	s.tunnels.Add(1)
 	s.hub.Unlock()
@@ -248,6 +261,12 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		p.partial = &transfer{start: f, id: ref.ID, hash: hash, deadline: time.Now().Add(30 * time.Second)}
 		return nil
+	case "metadata", "blocks", "work":
+		edit, err := structuredEdit(f)
+		if err != nil {
+			return err
+		}
+		return p.publish(ctx, f, edit)
 	case "savestatus":
 		return p.saveStatus(ctx, f)
 	case "awareness":

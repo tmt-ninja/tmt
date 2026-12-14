@@ -156,6 +156,7 @@ func (o *Owner) baseline(view object, initial bool, stop func() bool) ([]byte, [
 }
 
 type ContentEdit struct {
+	Receipt            *colabschema.BlockReceipt
 	Source             string
 	PublisherAgent     *string
 	Layout, Structured object
@@ -194,7 +195,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 		return nil, nil, err
 	}
 	base = asObject(req["expected_base"])
-	expected, err := editedView(base, req)
+	expected, err := editedView(base, req, edit.Receipt)
 	if err != nil {
 		return nil, nil, err
 	}

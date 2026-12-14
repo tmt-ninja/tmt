@@ -25,7 +25,7 @@ func put(m fieldsMap, k string, v any) {
 
 // EditContent computes the expected closed projection without touching the
 // admitted base. Both the owner and the isolated decoder use this rule.
-func EditContent(base fieldsMap, source string, publisher any, layout, structured fieldsMap) (fieldsMap, error) {
+func EditContent(base fieldsMap, source string, publisher any, layout, structured fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
 	if ValidateContent(base) != nil {
 		return nil, ErrInvalid
 	}
@@ -93,7 +93,7 @@ func EditContent(base fieldsMap, source string, publisher any, layout, structure
 			if meta["pageType"] != "blocks" {
 				return nil, ErrInvalid
 			}
-			next["blocks"], err = applyBlocks(obj(base["blocks"]), body, meta, attr)
+			next["blocks"], err = applyBlocks(obj(base["blocks"]), body, meta, attr, receipt)
 			if err == nil {
 				err = editAttachments(obj(base["blocks"]), obj(next["blocks"]), meta, body["attachments"], stringOf(base["html"]))
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -104,7 +103,7 @@ func Edit(ctx context.Context, root, exe, id, operation string, change func(*pag
 		}
 		defer clear(w.Seed[:])
 		if edit.Structured != nil {
-			edit.Structured["attribution"] = object{"writerId": w.ID, "timeMs": json.Number(number(uint64(time.Now().UnixMilli())))}
+			attribute(edit.Structured, w.ID)
 		}
 		publication, e = o.PrepareContent(ctx, v, w, operation, edit)
 		if e == nil && publication == nil {

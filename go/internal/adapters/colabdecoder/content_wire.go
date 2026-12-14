@@ -199,7 +199,7 @@ func prepareCommand(req object) (object, error) {
 	if err != nil || !reflect.DeepEqual(before, req["expected_base"]) {
 		return nil, ErrRejected
 	}
-	next, err := editedView(before, req)
+	next, err := editedView(before, req, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -214,10 +214,10 @@ func prepareCommand(req object) (object, error) {
 	return object{"batch": batch, "projection": next}, nil
 }
 
-func editedView(before, req object) (object, error) {
+func editedView(before, req object, receipt *colabschema.BlockReceipt) (object, error) {
 	source, ok := req["source"].(string)
 	if !ok || len(source) > sourceLimit {
 		return nil, ErrInvalidInput
 	}
-	return colabschema.EditContent(before, source, req["publisher_agent"], asObject(req["layout"]), asObject(req["structured"]))
+	return colabschema.EditContent(before, source, req["publisher_agent"], asObject(req["layout"]), asObject(req["structured"]), receipt)
 }

@@ -189,11 +189,11 @@ func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.
 	}
 }
 
-func (f *fixture) dial(t *testing.T, n int) *websocket.Conn {
+func (f *fixture) dial(t *testing.T, n int, offers ...string) *websocket.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: device(t, n), Subprotocols: []string{protocol}})
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: device(t, n), Subprotocols: append([]string{protocol}, offers...)})
 	must(t, err)
 	t.Cleanup(func() { conn.CloseNow() })
 	return conn
@@ -580,5 +580,97 @@ func TestTemplateListingFoldsOwnerMetadataAndResolvesDefaults(t *testing.T) {
 	setting("review")
 	if got := read(); len(got.Templates) != 8 || got.Default != "review" || got.Templates[6].ID != id(1) || got.Templates[7].ID != id(3) {
 		t.Fatalf("ambiguous rows: %+v", got)
+	}
+}
+
+func TestStructuredSyncCommitsAndRecoversNegotiatedPosition(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	observer := f.dial(t, 4)
+	f.hello(t, observer, 4)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	original := read().Revision
+	meta := func(n int, rev, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(n), "expectedRevision": rev, "action": action, "body": body})
+		return receive(t, c, "metadataresult")
+	}
+	title := meta(60, original, "page.title", object{"title": "Edited"})
+	if title["state"] != "committed" || title["appliedThrough"] != nil || read().Content["meta"].(object)["title"] != "Edited" {
+		t.Fatal(title)
+	}
+	receive(t, observer, "broadcast")
+	if stale := meta(61, original, "page.title", object{"title": "Stale"}); stale["code"] != "COLAB_STALE_BASE" || read().Revision != title["revision"] {
+		t.Fatal(stale)
+	}
+	converted := meta(62, title["revision"].(string), "page.convert", object{})
+	if converted["state"] != "committed" {
+		t.Fatal(converted)
+	}
+	receive(t, observer, "broadcast")
+	batch := object{"operationId": id(63), "ops": []any{object{"op": "insert", "type": "heading", "id": id(70), "text": "Draft", "props": object{"level": 2}}}}
+	f.send(t, c, "blocks", batch)
+	result := receive(t, c, "blocksresult")
+	if result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	receipt := result["receipt"].(object)
+	if len(receipt["ops"].([]any)) != 1 || receipt["ops"].([]any)[0].(object)["id"] != id(70) || len(receipt["droppedHunks"].([]any)) != 0 {
+		t.Fatal(receipt)
+	}
+	through := result["appliedThrough"].(object)
+	msg := receive(t, observer, "broadcast")
+	if through["streamId"] != msg["streamId"] || through["seq"] != msg["seq"] {
+		t.Fatal("missing commit position", result, msg)
+	}
+	f.send(t, c, "blocks", batch)
+	retry := receive(t, c, "blocksresult")
+	if retry["revision"] != result["revision"] || retry["state"] != "committed" {
+		t.Fatal("retry", retry)
+	}
+	f.send(t, c, "savestatus", object{"operationId": id(63)})
+	recovered := receive(t, c, "saveresult")
+	if recovered["appliedThrough"].(object)["seq"] != through["seq"] {
+		t.Fatal("lost commit position", recovered)
+	}
+	f.send(t, observer, "savestatus", object{"operationId": id(63)})
+	older := receive(t, observer, "saveresult")
+	if older["appliedThrough"] != nil || older["revision"] != result["revision"] {
+		t.Fatal("unexpected legacy response", older)
+	}
+	v := read()
+	if v.Revision != result["revision"] || v.Content["blocks"].(object)[id(70)].(object)["text"].(object)["s"] != "Draft" {
+		t.Fatal("block not persisted")
+	}
+	// A concurrent edit changed the same character. Return the refused
+	// fragment even if none of the incoming text was applied.
+	f.send(t, c, "blocks", object{"operationId": id(65), "ops": []any{object{"op": "text", "id": id(70), "base": "Dxaft", "set": "Dyaft"}}})
+	unchanged := receive(t, c, "blocksresult")
+	if unchanged["state"] != "unchanged" || unchanged["revision"] != v.Revision {
+		t.Fatal(unchanged)
+	}
+	dropped := unchanged["receipt"].(object)["droppedHunks"].([]any)
+	if len(dropped) != 1 || dropped[0].(object)["text"] != "y" || dropped[0].(object)["id"] != id(70) {
+		t.Fatal(dropped)
+	}
+	f.send(t, c, "metadata", object{"operationId": id(66), "expectedRevision": v.Revision, "action": "page.set", "body": object{"agent": nil}})
+	if receive(t, c, "error")["code"] != "INVALID" || read().Revision != v.Revision {
+		t.Fatal("browser modified agent binding")
+	}
+	f.send(t, c, "work", object{"operationId": id(64), "action": "summary.set", "body": object{"line1": "Started", "line2": "Review"}})
+	if work := receive(t, c, "workresult"); work["state"] != "committed" {
+		t.Fatal(work)
+	}
+	if read().Content["meta"].(object)["work"].(object)["summary"].(object)["line1"] != "Started" {
+		t.Fatal("work summary lost")
 	}
 }

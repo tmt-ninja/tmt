@@ -4,20 +4,27 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"unicode/utf8"
 )
 
 func digest(raw []byte) string { sum := sha256.Sum256(raw); return encode(sum[:]) }
 
-func saveResult(op string, out *colabstore.Outcome) object {
+func (p *peer) saveResult(f frame, out *colabstore.Outcome) object {
+	op := f.Operation
 	result := object{"operationId": op, "state": "absent"}
 	if out != nil {
 		result["state"] = out.Status
 		if out.Revision != "" {
 			result["revision"] = out.Revision
+		}
+		if p.commitPosition && (f.Type == "blocks" || f.Type == "savestatus") && out.Status == "committed" && out.Position != nil {
+			result["appliedThrough"] = object{"streamId": out.Key.StreamID, "seq": out.Position.Seq}
 		}
 		if out.Code != "" {
 			result["code"] = out.Code
@@ -41,22 +48,38 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 	if err != nil {
 		return err
 	}
-	return p.send(f.scope, "saveresult", saveResult(f.Operation, out))
+	return p.send(f.scope, "saveresult", p.saveResult(f, out))
 }
 
 func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
-	s := p.server
-	if !colabmodel.ValidGeneratedID(f.Operation) || !utf8.Valid(raw) || len(raw) > 2<<20 || digest(raw) != f.SourceHash {
+	if !utf8.Valid(raw) || len(raw) > 2<<20 || digest(raw) != f.SourceHash {
 		return colabstore.ErrInvalid
+	}
+	return p.publish(ctx, f, colabdecoder.ContentEdit{Source: string(raw)})
+}
+
+// Browser saves and structured mutations use the same owner writer, durable
+// operation lookup, drain admission and final device check.
+func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEdit) error {
+	if !colabmodel.ValidGeneratedID(f.Operation) {
+		return colabstore.ErrInvalid
+	}
+	s := p.server
+	reply := func(result object) error { return p.send(f.scope, f.Type+"result", result) }
+	reject := func(code string) error {
+		return reply(object{"operationId": f.Operation, "state": "rejected", "code": code})
 	}
 	s.gate.Lock()
 	if s.draining {
 		s.gate.Unlock()
 		return colabstore.ErrDenied
 	}
-	if _, pending := s.pending[f.Operation]; pending {
+	if sc, pending := s.pending[f.Operation]; pending {
 		s.gate.Unlock()
-		return p.saveStatus(ctx, f)
+		if sc != f.scope {
+			return colabstore.ErrConflict
+		}
+		return reply(object{"operationId": f.Operation, "state": "pending"})
 	}
 	s.pending[f.Operation] = f.scope
 	s.admitted.Add(1)
@@ -69,31 +92,54 @@ func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 	}()
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+		return err
+	}
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
 		return err
 	}
 	if old != nil {
-		return p.send(f.scope, "saveresult", saveResult(f.Operation, old))
+		return reply(p.saveResult(f, old))
 	}
 	view, err := s.owner.Read(ctx, f.Page)
 	if err != nil {
 		return err
 	}
-	source, ok := view.Content["html"].(string)
-	if !ok || digest([]byte(source)) != f.BaseHash {
-		return p.send(f.scope, "saveresult", object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_STALE_BASE"})
+	if f.Type == "save" {
+		source, ok := view.Content["html"].(string)
+		if !ok || digest([]byte(source)) != f.BaseHash {
+			return reject("COLAB_STALE_BASE")
+		}
+	} else {
+		if f.Type == "metadata" && f.Expected != view.Revision {
+			return reject("COLAB_STALE_BASE")
+		}
+		attribute(edit.Structured, s.local.ID)
 	}
-	pub, err := s.owner.PrepareContent(ctx, view, s.local, f.Operation, colabdecoder.ContentEdit{Source: string(raw)})
+	if f.Type == "blocks" {
+		edit.Receipt = &colabschema.BlockReceipt{}
+	}
+	pub, err := s.owner.PrepareContent(ctx, view, s.local, f.Operation, edit)
 	if err != nil {
-		return err
+		if errors.Is(err, page.ErrTeamTaken) {
+			return reject("COLAB_TEAM_TAKEN")
+		}
+		if errors.Is(err, colabdecoder.ErrInvalidInput) || errors.Is(err, page.ErrInvalid) || errors.Is(err, colabschema.ErrInvalid) {
+			return reject("COLAB_INVALID")
+		}
+		return reject("COLAB_UNAVAILABLE")
 	}
 	if pub == nil {
-		return p.send(f.scope, "saveresult", object{"operationId": f.Operation, "state": "unchanged", "revision": view.Revision})
+		result := object{"operationId": f.Operation, "state": "unchanged", "revision": view.Revision}
+		if edit.Receipt != nil {
+			result["receipt"] = edit.Receipt
+		}
+		return reply(result)
 	}
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err = s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
@@ -105,7 +151,11 @@ func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 	if json.Unmarshal(data, &out) != nil {
 		return colabstore.ErrInvalid
 	}
-	err = p.send(f.scope, "saveresult", saveResult(f.Operation, &out))
+	result := p.saveResult(f, &out)
+	if edit.Receipt != nil && out.Status == "committed" {
+		result["receipt"] = edit.Receipt
+	}
+	err = reply(result)
 	if accepted == colabstore.New && out.Status == "committed" {
 		s.announce(ctx, pub.Manifest())
 	}

@@ -82,7 +82,31 @@ func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
 	return between(a, b)
 }
 func plain(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
-func editText(value, op fieldsMap) (fieldsMap, error) {
+
+// BlockReceipt is produced by the owner while computing the expected
+// projection. The decoder cannot supply or modify an operation receipt.
+type BlockReceipt struct {
+	Ops     []map[string]string `json:"ops"`
+	Dropped []map[string]any    `json:"droppedHunks"`
+}
+
+func (r *BlockReceipt) note(id string, op fieldsMap) {
+	if r == nil {
+		return
+	}
+	name := stringOf(op["op"])
+	if name == "table" {
+		action := stringOf(op["action"])
+		name += "." + action
+		switch action {
+		case "add-row", "remove-row", "set-cell":
+			id = stringOf(op["row"])
+		}
+	}
+	r.Ops = append(r.Ops, map[string]string{"op": name, "id": id})
+}
+
+func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, error) {
 	current := stringOf(value["s"])
 	text := []rune(current)
 	attrs := make([][]string, len(marks))
@@ -149,7 +173,12 @@ func editText(value, op fieldsMap) (fieldsMap, error) {
 		if !ok || !valid || len(base) > blockTextBytes || len(set) > blockTextBytes || has(op, "overlap") && op["overlap"] != "both" && op["overlap"] != "remote" {
 			return nil, ErrInvalid
 		}
-		merged, _ := MergeText(base, current, set, op["overlap"] == "both")
+		merged, dropped := MergeText(base, current, set, op["overlap"] == "both")
+		if receipt != nil {
+			for _, h := range dropped {
+				receipt.Dropped = append(receipt.Dropped, fieldsMap{"id": id, "from": h.From, "to": h.To, "text": h.Text})
+			}
+		}
 		hunks = TextHunks(current, merged)
 	}
 	for _, h := range slices.Backward(hunks) {
@@ -163,10 +192,13 @@ func editText(value, op fieldsMap) (fieldsMap, error) {
 	}
 	return markedText(string(text), attrs), nil
 }
-func applyBlocks(base, body, meta, attr fieldsMap) (fieldsMap, error) {
+func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
 	ops, ok := body["ops"].([]any)
 	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || len(ops) > 256 || !projectionWithinBytes(body, 1<<20) || !validProjectionMillis(attr["timeMs"]) {
 		return nil, ErrInvalid
+	}
+	if receipt != nil {
+		*receipt = BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
 	}
 	blocks := maps.Clone(base)
 	persistTopicCodes(blocks)
@@ -266,7 +298,7 @@ func applyBlocks(base, body, meta, attr fieldsMap) (fieldsMap, error) {
 			} else if !blockTypes[kind].hasText {
 				return nil, ErrInvalid
 			}
-			updated, err := editText(obj(target[field]), op)
+			updated, err := editText(obj(target[field]), op, id, receipt)
 			if err != nil {
 				return nil, err
 			}
@@ -328,12 +360,13 @@ func applyBlocks(base, body, meta, attr fieldsMap) (fieldsMap, error) {
 				block["text"] = plain(title)
 			}
 		case "table":
-			if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"]) {
+			if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"], receipt) {
 				return nil, ErrInvalid
 			}
 		default:
 			return nil, ErrInvalid
 		}
+		receipt.note(id, op)
 		blocks[id] = block
 		if !validBlock(id, block, blocks) || block["type"] == "question" && utf8.RuneCountInString(stringOf(obj(block["text"])["s"])) > questionTitlePoints {
 			return nil, ErrInvalid
@@ -404,7 +437,7 @@ func registerQuestions(base, blocks, meta, attr fieldsMap) error {
 	return nil
 }
 
-func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any) bool {
+func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt *BlockReceipt) bool {
 	columns, _ := props["columns"].([]any)
 	columns = slices.Clone(columns)
 	index := func(name any) int { return slices.IndexFunc(columns, func(v any) bool { return obj(v)["id"] == name }) }
@@ -447,7 +480,7 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any) bool {
 				edit["base"] = op["base"]
 			}
 			put(edit, "overlap", op["overlap"])
-			text, err := editText(old, edit)
+			text, err := editText(old, edit, row, receipt)
 			if err != nil {
 				return false
 			}
