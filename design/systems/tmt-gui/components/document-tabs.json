@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "kind": "component",
+  "tag": "document-tabs",
+  "source": "document-tabs.js",
+  "props": {
+    "items": {
+      "type": "string"
+    },
+    "current": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "words": {
+      "type": "string"
+    }
+  },
+  "slots": [
+    "default"
+  ],
+  "css": "button.css",
+  "uiParts": [
+    "BrowserDocumentTabs"
+  ],
+  "examples": [
+    {
+      "title": "Nine pages open in one window",
+      "markup": "<tmt-ui-document-tabs current=\"GUI discussion board\" items=\"GUI discussion board:team,Core tracking:team:!,gui-4:agent,Release plan,Go rewrite:team,Blog draft,TUI polish:team,tmt-mkt tracking:team:!,Settings notes\"></tmt-ui-document-tabs>",
+      "widths": [
+        1440,
+        390
+      ]
+    }
+  ]
+}

@@ -49,6 +49,7 @@ import {
   WorkNextLine,
 } from '@tmt/browser-ui/work-display';
 import { BrowserTree } from '@tmt/browser-ui/tree';
+import { BrowserDocumentTabs } from '@tmt/browser-ui/document-tabs';
 registerChunk('browser', {
   ui: {
     BrowserMessageRow,
@@ -91,6 +92,7 @@ registerChunk('browser', {
     BrowserCheckbox,
     BrowserDisclosure,
     BrowserTree,
+    BrowserDocumentTabs,
     BrowserSection,
     BrowserStatusTile,
     BrowserToggle,
