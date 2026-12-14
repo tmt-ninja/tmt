@@ -258,20 +258,39 @@ exec ` + shellWord(real) + ` "$@"
 	return &traced, func() string { data, _ := os.ReadFile(trace); return string(data) }
 }
 
-// processAlive reports whether pid still exists, through ps.
-func (w *cliProcessWorld) processAlive(pid int64) bool {
+// tool runs a system tool through clitest with the world's private roots,
+// which clitest requires in every child environment.
+func (w *cliProcessWorld) tool(path string, args ...string) ports.Bounded {
 	w.t.Helper()
-	// clitest requires the world's private roots in every child environment.
 	env := make([]string, 0, len(w.env))
 	for _, key := range slices.Sorted(maps.Keys(w.env)) {
 		env = append(env, key+"="+w.env[key])
 	}
-	result, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-p", strconv.FormatInt(pid, 10)},
-		Env: env, Timeout: 5 * time.Second, MaxOut: 1 << 16})
+	result, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: path, Args: args, Env: env, Timeout: 5 * time.Second, MaxOut: 1 << 16})
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return result.ExitCode == 0
+	return result
+}
+
+// processAlive reports whether pid still exists, through ps.
+func (w *cliProcessWorld) processAlive(pid int64) bool {
+	w.t.Helper()
+	return w.tool("/bin/ps", "-p", strconv.FormatInt(pid, 10)).ExitCode == 0
+}
+
+// processState is ps's stat field for pid.
+func (w *cliProcessWorld) processState(pid int64) string {
+	w.t.Helper()
+	return strings.TrimSpace(string(w.tool("/bin/ps", "-p", strconv.FormatInt(pid, 10), "-o", "stat=").Stdout))
+}
+
+// signal sends a named signal to pid through kill(1).
+func (w *cliProcessWorld) signal(pid int64, name string) {
+	w.t.Helper()
+	if result := w.tool("/bin/kill", "-"+name, strconv.FormatInt(pid, 10)); result.ExitCode != 0 {
+		w.t.Fatalf("kill -%s %d: %+v", name, pid, result)
+	}
 }
 
 // Ported: <driver> <reason> session end permits same-process turnover.
@@ -388,4 +407,186 @@ func TestCodexHooksProcessSessionEndTurnover(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Ported: plain talk reaches an idle Codex after SessionEnd without another
+// start (legacy=false|true).
+func TestCodexHooksProcessIdleTalkAfterSessionEnd(t *testing.T) {
+	t.Parallel()
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "current", true: "legacy-ended-state"}[legacy], func(t *testing.T) {
+			t.Parallel()
+			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				scenario := w.providerScenario()
+				sender, trace := tracedCaller(t, scenario.owner())
+				sender.jsonCommand("name", "Idle sender", "-s")
+				home := filepath.Join(w.sandbox, "idle home")
+				if err := os.Mkdir(home, 0700); err != nil {
+					t.Fatal(err)
+				}
+				program := filepath.Base(w.executable)
+				checkpoint := filepath.Join(w.sandbox, "idle-checkpoint")
+				steps, report := scenario.writeScenario("idle", []map[string]any{
+					codexStart("startup", codexHookSession, "gpt-5.2-codex"),
+					{"args": []string{"__hook", "codex"}, "input": map[string]any{"hook_event_name": "SessionEnd", "session_id": codexHookSession, "reason": "other"}},
+					// This gate changes no provider state. No SessionStart or user input follows End.
+					{"args": []string{"whoami", "--json"}, "checkpoint": checkpoint},
+				})
+				pane := scenario.shell()
+				binding := func() map[string]any {
+					rows := w.rows("SELECT * FROM bindings WHERE pane_id = " + sqlText(pane))
+					if len(rows) != 1 {
+						t.Fatalf("bindings %v", rows)
+					}
+					return rows[0]
+				}
+				var runtime int64
+				t.Cleanup(func() {
+					if runtime != 0 && w.processAlive(runtime) {
+						w.signal(runtime, "CONT")
+					}
+				})
+				var request string
+				results := scenario.launchIn(pane, home, report, map[string]func(){checkpoint: func() {
+					ended := binding()
+					runtime = ended["runtime_pid"].(int64)
+					requireSubset(t, ended, map[string]any{"runtime_state": "unknown", "last_transition": "ended", "observed_provider_session_id": codexHookSession})
+					owner, _ := ended["launch_owner_pid"].(int64)
+					if owner <= 0 || ended["launch_owner_start_identity"] == nil || ended["launch_owner_start_identity"] == "" ||
+						!w.processAlive(runtime) || !w.processAlive(owner) {
+						t.Fatalf("ended binding %v", ended)
+					}
+					if legacy {
+						w.mutate("UPDATE bindings SET runtime_state = 'ended' WHERE pane_id = " + sqlText(pane))
+					}
+					recorded := binding()
+
+					// Exact PID alone is insufficient: a stopped recipient cannot accept input.
+					w.signal(runtime, "STOP")
+					deadline := time.Now().Add(5 * time.Second)
+					for !strings.HasPrefix(w.processState(runtime), "T") {
+						if time.Now().After(deadline) {
+							t.Fatalf("runtime state %q", w.processState(runtime))
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					refused := sender.run("talk", "Idle recipient", "stopped JSON refusal", "--detach", "--force", "--json")
+					doc := jsonObject(t, string(refused.Stdout))
+					message, _ := field(doc, "error.message").(string)
+					suggestion, _ := field(doc, "error.suggestion").(string)
+					if refused.ExitCode != 1 || doc["deliveryState"] != "not_delivered" || field(doc, "error.code") != "DELIVERY_PREPARATION_FAILED" ||
+						!strings.Contains(message, "not delivered live") || !strings.Contains(suggestion, program+" inbox --identity 'Idle recipient' --json") {
+						t.Fatalf("stopped JSON talk %+v %s", refused, refused.Stdout)
+					}
+					human := sender.run("talk", "Idle recipient", "stopped human refusal", "--detach", "--force")
+					stderr := string(human.Stderr)
+					if human.ExitCode != 1 || !strings.Contains(stderr, "not delivered live") ||
+						!strings.Contains(stderr, "In the recipient's pane, start a new turn or session") ||
+						!strings.Contains(stderr, program+" resume 'Idle recipient' there") {
+						t.Fatalf("stopped human talk %+v", human)
+					}
+					if got := trace(); got != "" {
+						t.Fatalf("refused talks reached the transport:\n%s", got)
+					}
+					w.signal(runtime, "CONT")
+
+					sent := sender.jsonCommand("talk", "Idle recipient", "idle delivery without typing", "--detach", "--force")
+					requireSubset(t, sent, map[string]any{"status": "sent", "pane": pane})
+					if _, has := sent["offline"]; has {
+						t.Fatalf("talk %v", sent)
+					}
+					request = sent["requestId"].(string)
+					// Delivery verified the runtime again without repairing the
+					// provider observation.
+					now := binding()
+					before, _ := time.Parse(time.RFC3339Nano, recorded["last_verified_at"].(string))
+					after, err := time.Parse(time.RFC3339Nano, now["last_verified_at"].(string))
+					if err != nil || after.Before(before) {
+						t.Fatalf("last verified %v then %v", recorded["last_verified_at"], now["last_verified_at"])
+					}
+					delete(recorded, "last_verified_at")
+					delete(now, "last_verified_at")
+					if !reflect.DeepEqual(now, recorded) {
+						t.Fatalf("binding changed:\n%v\n%v", now, recorded)
+					}
+					if got := w.rows("SELECT wake_state FROM request_attempts WHERE request_id = " + sqlText(request)); !reflect.DeepEqual(got, []map[string]any{{"wake_state": "sent"}}) {
+						t.Fatalf("attempts %v", got)
+					}
+				}}, w.executable, "run", "--no-channel", "-s", "Idle recipient", scenario.runtime["codex"], w.executable, steps, report, "--listen")
+				received := strings.TrimSuffix(report, ".json") + ".input.json"
+				deadline := time.Now().Add(5 * time.Second)
+				var input []string
+				for {
+					if data, err := os.ReadFile(received); err == nil {
+						if err := json.Unmarshal(data, &input); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("idle runtime consumed no talk")
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				delivered, replies := 0, 0
+				for _, line := range input {
+					if line == "idle delivery without typing" {
+						delivered++
+					}
+					if strings.HasPrefix(line, program+" reply "+request+" ") {
+						replies++
+					}
+				}
+				if delivered != 1 || replies != 1 {
+					t.Fatalf("input %q", input)
+				}
+				// whoami reports fresh runtime readiness; the SQL assertions above
+				// separately prove that the provider observation was not repaired.
+				if len(results) != 3 || jsonObject(t, results[2].Stdout)["sessionState"] != "running" {
+					t.Fatalf("results %+v", results)
+				}
+				if status := scenario.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
+					t.Fatalf("run exit %s", status)
+				}
+			})
+		})
+	}
+}
+
+// Ported: requires the hook runtime to exit and be reaped after publishing
+// its report. A published report is not an exit: the listening runtime stays
+// until its delivery ends, and only then does its shell record the status.
+func TestCodexHooksProcessRuntimeReapedAfterReport(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		scenario := w.providerScenario()
+		home := filepath.Join(w.sandbox, "held home")
+		if err := os.Mkdir(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		steps, report := scenario.writeScenario("held-runtime", []map[string]any{
+			{"args": []string{"name", "Held Reader", "-s", "--json"}}, codexStart("startup", codexHookSession, "gpt-5.2-codex"),
+		})
+		pane := scenario.shell()
+		results := scenario.launchIn(pane, home, report, nil, scenario.runtime["codex"], w.executable, steps, report, "--listen")
+		requireCleanResults(t, results, 2)
+		identity := jsonObject(t, results[0].Stdout)["id"].(string)
+		if !strings.Contains(hookContext(t, results[1].Stdout), identity) {
+			t.Fatalf("start %+v", results[1])
+		}
+		rows := w.rows("SELECT runtime_pid FROM bindings WHERE identity_id = " + sqlText(identity))
+		if len(rows) != 1 || !w.processAlive(rows[0]["runtime_pid"].(int64)) {
+			t.Fatalf("runtime %v", rows)
+		}
+		log := strings.TrimSuffix(report, ".json") + ".log"
+		time.Sleep(100 * time.Millisecond) // the e2e helper's 100 ms negative window
+		if data, _ := os.ReadFile(log); strings.Contains(string(data), "exit ") {
+			t.Fatalf("held runtime exited after its report: %s", data)
+		}
+		scenario.server.Run("send-keys", "-t", pane, "-l", "Submit your response with the command above.")
+		scenario.server.Run("send-keys", "-t", pane, "Enter")
+		if status := scenario.exitStatus(log); status != "0" {
+			t.Fatalf("runtime exit %s", status)
+		}
+	})
 }

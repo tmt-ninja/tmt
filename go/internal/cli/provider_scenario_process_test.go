@@ -198,7 +198,8 @@ func (p *providerScenario) launchIn(pane, home, report string, checkpoints map[s
 		}
 		if time.Now().After(deadline) {
 			log, _ := os.ReadFile(output)
-			w.t.Fatalf("%s did not finish; runtime output:\n%s", filepath.Base(report), log)
+			screen := p.server.Run("capture-pane", "-p", "-t", pane)
+			w.t.Fatalf("%s did not finish; runtime output:\n%s\npane:\n%s", filepath.Base(report), log, strings.TrimSpace(screen))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

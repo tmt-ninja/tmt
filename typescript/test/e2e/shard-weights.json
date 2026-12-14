@@ -16,7 +16,6 @@
     "claude-channel.e2e.test.ts": 121,
     "cli-errors.e2e.test.ts": 10,
     "codex-channel.e2e.test.ts": 111,
-    "codex-hooks.e2e.test.ts": 15,
     "command-options.e2e.test.ts": 2,
     "completion.e2e.test.ts": 18,
     "direct-session.e2e.test.ts": 19,
