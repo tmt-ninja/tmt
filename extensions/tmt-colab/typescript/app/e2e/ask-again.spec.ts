@@ -367,6 +367,32 @@ for (const width of [390, 1440])
     const failure = page.getByTestId('comment-entry').getByTestId('recipient-failure');
     await expect(failure).toContainText('alpha · Not delivered · Preparation');
     const retry = failure.getByRole('button', { name: 'Retry', exact: true });
+    const verifyTrailingRetry = async (stage: string) => {
+      const result = await failure.evaluate((row, selector) => {
+        const action = row.querySelector('button')!;
+        const detail = row.querySelector(selector)!;
+        const reference = document.createElement('span');
+        reference.style.color = 'var(--tmt-ui-color-blocked)';
+        row.append(reference);
+        const blocked = getComputedStyle(reference).color;
+        reference.remove();
+        return {
+          trailing: action.getBoundingClientRect().right === row.getBoundingClientRect().right,
+          stageBefore: detail.getBoundingClientRect().right <= action.getBoundingClientRect().left,
+          separator: getComputedStyle(row.querySelector('.ask-again-action')!, '::before').content,
+          blocked: [row.querySelector('.notice-line')!, detail, action].every(
+            (el) => getComputedStyle(el).color === blocked,
+          ),
+        };
+      }, stage);
+      expect(result).toEqual({
+        trailing: true,
+        stageBefore: true,
+        separator: 'none',
+        blocked: true,
+      });
+    };
+    await verifyTrailingRetry('.failure-stage');
     const captures = process.env.COLAB_AGAIN_CAPTURE_DIR;
     if (captures) {
       mkdirSync(captures, { recursive: true });
@@ -376,6 +402,7 @@ for (const width of [390, 1440])
     await run(page, 'setDirectory', 'fail');
     await retry.click();
     await expect(failure.getByRole('alert')).toHaveText(text.askDirectoryFailed);
+    await verifyTrailingRetry('[role="alert"]');
     const before = await run(page, 'proof');
     expect(before.writes).toBe(1);
     expect(before.sends).toHaveLength(1);

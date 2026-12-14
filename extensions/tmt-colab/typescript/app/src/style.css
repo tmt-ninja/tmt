@@ -2341,7 +2341,15 @@ p.question-history,
 .chat-panel .ask-again-action button {
   flex: none;
 }
-.chat-panel .ask-again-action::before {
+.chat-panel
+  .chat-send-failures
+  :is(.notice-line, .agent-chip, .agent-chip-mark, [role='alert'], .tmt-ui-action:not(:disabled)) {
+  color: var(--tmt-ui-color-blocked);
+}
+.chat-panel .chat-send-failures .ask-again-action [role='alert'] {
+  order: -1;
+}
+.chat-panel .ask-again-action:not(.chat-send-failures *)::before {
   content: '·';
   color: var(--tmt-ui-color-secondary);
 }
