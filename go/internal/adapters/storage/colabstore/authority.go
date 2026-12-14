@@ -1,0 +1,391 @@
+package colabstore
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"slices"
+	"strconv"
+)
+
+func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+func appendStatement(ctx context.Context, tx *sql.Tx, key *Keyring, prev *colabmodel.StatementHead, e *colabmodel.StatementEnvelope) (colabmodel.VerifiedStatement, error) {
+	v, err := e.VerifyNext(key.space, key.owner, prev)
+	if err != nil {
+		return v, err
+	}
+	raw, err := e.JSON()
+	if err != nil {
+		return v, err
+	}
+	head := v.Head
+	member := head.OwnerMember
+	if _, err = tx.ExecContext(ctx, "INSERT INTO membership_log VALUES (?,?,?)", sequence(head.Revision), head.Hash[:], raw); err != nil {
+		return v, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO owner_state VALUES (1,?,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,hash=excluded.hash`, key.space, key.owner[:], sequence(head.Revision), head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:])
+	return v, err
+}
+func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		member, err := key.ManagementMember()
+		if err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(colabmodel.StatementMemberAdd{MemberID: member.ID, Role: "editor", SignKey: b64(member.SigningKey[:]), EncKey: b64(member.EncryptionKey[:]), Pages: []byte("[]")})
+		if err != nil {
+			return nil, err
+		}
+		e, err := key.SignStatement(nil, "member.add", body)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = appendStatement(ctx, tx, key, nil, e); err != nil {
+			return nil, err
+		}
+		record, err := json.Marshal(map[string]any{"kind": "member", "id": member.ID, "role": "editor", "signing_key": member.SigningKey, "encryption_key": member.EncryptionKey, "pages": []string{}, "revoked": false})
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO recipients VALUES ('member',?,?)", member.ID, record); err != nil {
+			return nil, err
+		}
+	}
+	return readLog(ctx, tx, key, page)
+}
+
+// RegisterOwnerDevice creates the space's management enrollment once and
+// issues only a certificate for the supplied device public keys.
+func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string, sign, enc [32]byte, expires uint64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	if err != nil {
+		return err
+	}
+	var hash []byte
+	if err = tx.QueryRowContext(ctx, "SELECT hash FROM membership_log WHERE revision=?", sequence(1)).Scan(&hash); err != nil {
+		return err
+	}
+	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: a.PublicationHead().Revision, SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
+	chain, err := colabmodel.ManagementCertificate(key.seed, c, [32]byte(hash))
+	if err != nil {
+		return err
+	}
+	if _, err = a.Writer(chain, id, "content", a.Head.Revision, &c.IssuedAt); err != nil {
+		return err
+	}
+	raw, err := chain.JSON()
+	if err != nil {
+		return err
+	}
+	list := make([]int, len(raw))
+	for i, b := range raw {
+		list[i] = int(b)
+	}
+	record, err := json.Marshal(map[string]any{"chain": list, "revoked": false})
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO devices VALUES (?,?)", id, record); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
+	if !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	a, err := bootstrap(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	if a.Policy.Epoch != 1 || !a.Policy.Writable() {
+		return ErrInvalid
+	}
+	var secret [32]byte
+	rand.Read(secret[:])
+	if _, err = tx.ExecContext(ctx, "INSERT INTO pages(page,epoch) VALUES (?,'1')", page); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO epoch_secrets VALUES (?,?,?)", page, sequence(1), secret[:]); err != nil {
+		return err
+	}
+	entries, err := seed(a, secret)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 || len(entries) > 200 {
+		return ErrInvalid
+	}
+	state, err := snapshot(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	now := uint64(s.now().UnixMilli())
+	for _, e := range entries {
+		if !e.valid() || e.Stream.Page != page || e.Stream.Epoch != 1 || e.Namespace != Content {
+			return ErrInvalid
+		}
+		cert, err := a.Writer(state.Devices[e.Stream.ID], e.Stream.ID, "content", a.Head.Revision, &now)
+		if err != nil || state.Revoked[e.Stream.ID] || cert.IssuerKind != "member" || cert.IssuerID != a.Head.OwnerMember.ID {
+			return ErrInvalid
+		}
+		obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+		if err != nil {
+			return err
+		}
+		hash, err := obj.Hash()
+		if err != nil || hash != e.Hash {
+			return ErrInvalid
+		}
+		expected := colabmodel.ObjectContext{Space: key.space, Page: page, Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: e.Stream.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+		if _, err = obj.OpenObject(expected, secret, cert.SigningKey); err != nil {
+			return err
+		}
+		if _, err = s.appendIn(ctx, tx, e, true); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (k *Keyring) SealBaseline(c colabmodel.ObjectContext, secret [32]byte, body []byte) (*colabmodel.ObjectEnvelope, error) {
+	if k.closed || c.Space != k.space {
+		return nil, ErrInvalid
+	}
+	return colabmodel.SealBaseline(k.seed, secret, c, body)
+}
+
+type EpochChange struct {
+	Secret   [32]byte
+	Baseline *colabmodel.ObjectEnvelope
+}
+
+func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string) ([]byte, error) {
+	if !colabmodel.ValidGeneratedID(operation) {
+		return nil, ErrInvalid
+	}
+	digest, err := statement.TransitionDigest(key.space, operation, base.Authority.Head.Revision, base.Authority.Page)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var saved []byte
+	var matches bool
+	err = tx.QueryRowContext(ctx, "SELECT outcome,digest=? AND publication_kind IS NULL FROM owner_operations WHERE id=?", digest[:], operation).Scan(&saved, &matches)
+	if err == nil {
+		if !matches {
+			return nil, ErrConflict
+		}
+		return saved, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	page := base.Authority.Page
+	current, err := snapshot(ctx, tx, key, page)
+	if err != nil {
+		return nil, err
+	}
+	if !current.same(base) {
+		return nil, ErrConflict
+	}
+	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
+	if err != nil {
+		return nil, err
+	}
+	statementJSON, err := statement.JSON()
+	if err != nil {
+		return nil, err
+	}
+	statements := []json.RawMessage{statementJSON}
+	wrapLists := [][]json.RawMessage{}
+	switch payload := v.Payload.(type) {
+	case colabmodel.StatementEpochAdvance:
+		if epoch == nil || epoch.Baseline == nil || payload.PageID != page {
+			return nil, ErrInvalid
+		}
+		if len(payload.Cuts) != len(current.Cuts) {
+			return nil, ErrConflict
+		}
+		for i, cut := range current.Cuts {
+			raw, err := cut.Encode()
+			if err != nil || b64(raw) != payload.Cuts[i].Cut || payload.Cuts[i].Epoch != strconv.FormatUint(current.Authority.Policy.Epoch, 10) {
+				return nil, ErrConflict
+			}
+			if cut.CheckpointHash == nil {
+				continue
+			}
+			seq, _ := colabmodel.Decimal(cut.CheckpointSeq, false)
+			result, err := tx.ExecContext(ctx, "UPDATE checkpoints SET pinned=1 WHERE page=? AND epoch=? AND stream=? AND namespace=? AND seq=? AND hash=? AND payload IS NOT NULL", page, payload.Cuts[i].Epoch, cut.StreamID, cut.Namespace, sequence(seq), cut.CheckpointHash[:])
+			if err != nil {
+				return nil, err
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return nil, ErrConflict
+			}
+		}
+		hash, err := epoch.Baseline.Hash()
+		if err != nil || payload.Baseline.ObjectEnvelopeHash != b64(hash[:]) {
+			return nil, ErrInvalid
+		}
+		n, _ := strconv.ParseUint(payload.Epoch, 10, 64)
+		desc, err := json.Marshal(payload.Baseline)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE pages SET epoch=? WHERE page=?", payload.Epoch, page); err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO epoch_secrets VALUES(?,?,?)", page, sequence(n), epoch.Secret[:]); err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO baselines VALUES(?,?,?,?)", page, sequence(n), desc, epoch.Baseline.Bytes()); err != nil {
+			return nil, err
+		}
+		var list []json.RawMessage
+		for _, wrap := range payload.Wraps {
+			h, err := wrap.Header()
+			if err != nil {
+				return nil, err
+			}
+			raw, err := wrap.JSON()
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, raw)
+			if _, err = tx.ExecContext(ctx, "INSERT INTO wraps VALUES(?,?,?,?,?,?)", page, sequence(n), h.RecipientKind, h.RecipientID, sequence(v.Head.Revision), raw); err != nil {
+				return nil, err
+			}
+		}
+		if len(list) > 0 {
+			wrapLists = append(wrapLists, list)
+		}
+		if current.Authority.Policy.Public {
+			share, err := shareStatement(ctx, tx, key, page, "public", n, current.Authority.Policy.CurrentHistory, &v.Head)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = appendStatement(ctx, tx, key, &v.Head, share); err != nil {
+				return nil, err
+			}
+			wire, err := share.JSON()
+			if err != nil {
+				return nil, err
+			}
+			statements = append(statements, wire)
+		}
+	case colabmodel.StatementPage:
+		if payload.PageID != page {
+			return nil, ErrInvalid
+		}
+	case colabmodel.StatementRetention:
+		if payload.PageID != page {
+			return nil, ErrInvalid
+		}
+	case colabmodel.StatementPageHistory:
+		if payload.PageID != page {
+			return nil, ErrInvalid
+		}
+	case colabmodel.StatementPageShare:
+		if payload.PageID != page {
+			return nil, ErrInvalid
+		}
+	default:
+		return nil, ErrInvalid
+	}
+	_, err = readLog(ctx, tx, key, page)
+	if err != nil {
+		return nil, err
+	}
+	if err = capacity(ctx, tx, page, 0, 0); err != nil {
+		return nil, err
+	}
+	outcome, err := json.Marshal(map[string]any{"statements": statements, "wrapLists": wrapLists})
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode string, epoch uint64, current bool, head *colabmodel.StatementHead) (*colabmodel.StatementEnvelope, error) {
+	keys := []colabmodel.StatementPublishedKey{}
+	if mode == "public" {
+		limit := 64
+		if current {
+			limit = 1
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT epoch,secret FROM epoch_secrets WHERE page=? AND epoch<=? ORDER BY epoch DESC LIMIT ?", page, sequence(epoch), limit)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var seq string
+			var raw []byte
+			if err = rows.Scan(&seq, &raw); err != nil {
+				return nil, err
+			}
+			n, err := strconv.ParseUint(seq, 10, 64)
+			if err != nil || len(raw) != 32 {
+				return nil, ErrInvalid
+			}
+			keys = append(keys, colabmodel.StatementPublishedKey{Epoch: strconv.FormatUint(n, 10), Key: b64(raw)})
+			clear(raw)
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+		slices.Reverse(keys)
+	}
+	payload, err := json.Marshal(map[string]any{"pageId": page, "epoch": strconv.FormatUint(epoch, 10), "mode": mode, "publishedKeys": keys})
+	if err != nil {
+		return nil, err
+	}
+	return key.SignStatement(head, "page.share", payload)
+}
+
+// ChangeShare derives public keys from retained epochs, never caller input.
+func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string) ([]byte, error) {
+	a := base.Authority
+	if !a.Policy.Writable() {
+		return nil, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := shareStatement(ctx, tx, key, a.Page, mode, a.Policy.Epoch, a.Policy.CurrentHistory, &a.Head)
+	if rollback := tx.Rollback(); rollback != nil {
+		return nil, rollback
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Transition(ctx, key, base, statement, nil, operation)
+}

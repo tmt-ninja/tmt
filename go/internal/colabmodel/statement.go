@@ -237,3 +237,23 @@ func statementOwnerBinding(payload any, previous *StatementHead) (OwnerMember, e
 	}
 	return owner, nil
 }
+
+// TransitionDigest identifies the admitted local request independently of
+// any fresh epoch secret, nonce or encrypted wrap produced by preparation.
+func (e *StatementEnvelope) TransitionDigest(space, id string, expected uint64, page string) ([32]byte, error) {
+	h, err := DecodeStatementHeader(e.statement)
+	if err != nil || h.Space != space || !ValidGeneratedID(id) || !ValidGeneratedID(page) || expected == 0 || h.Revision != strconv.FormatUint(expected+1, 10) {
+		return [32]byte{}, ErrInvalid
+	}
+	revision := strconv.AppendUint(nil, expected, 10)
+	var input []byte
+	if h.Operation == "epoch.advance" {
+		input, err = frame([]byte("tmt-colab-local-epoch-request-v1"), []byte(space), []byte(id), revision, []byte(page))
+	} else {
+		input, err = frame([]byte("tmt-colab-local-transition-v1"), []byte(space), []byte(id), revision, []byte(h.Operation), e.payload)
+	}
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(input), nil
+}

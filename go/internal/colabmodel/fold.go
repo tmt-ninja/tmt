@@ -1,0 +1,386 @@
+package colabmodel
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	json "encoding/json/v2"
+	"slices"
+	"strconv"
+)
+
+type PagePolicy struct {
+	Epoch                                           uint64
+	Link, Public, CurrentHistory, Archived, Deleted bool
+	RetentionDays                                   *uint64
+	Baseline                                        *BaselineDescriptor
+}
+
+func (p PagePolicy) Writable() bool { return !p.Archived && !p.Deleted }
+func (p *PagePolicy) apply(page string, s VerifiedStatement) error {
+	switch v := s.Payload.(type) {
+	case StatementEpochAdvance:
+		if v.PageID == page {
+			n, _ := Decimal(v.Epoch, false)
+			if !p.Writable() || n != p.Epoch+1 {
+				return ErrInvalid
+			}
+			p.Epoch = n
+			p.Baseline = &v.Baseline
+		}
+	case StatementPageShare:
+		if v.PageID == page {
+			n, _ := Decimal(v.Epoch, false)
+			if p.Deleted || n != p.Epoch {
+				return ErrInvalid
+			}
+			p.Link = v.Mode == "link"
+			p.Public = v.Mode == "public"
+		}
+	case StatementPageHistory:
+		if v.PageID == page {
+			p.CurrentHistory = v.Mode == "current"
+		}
+	case StatementRetention:
+		if v.PageID == page {
+			p.RetentionDays = nil
+			if string(v.Days) != "null" {
+				var days uint64
+				if json.Unmarshal(v.Days, &days) != nil {
+					return ErrInvalid
+				}
+				p.RetentionDays = &days
+			}
+		}
+	case StatementPage:
+		if v.PageID == page {
+			switch s.Header.Operation {
+			case "page.archive":
+				p.Archived = true
+			case "page.unarchive":
+				if !p.Archived || p.Deleted {
+					return ErrInvalid
+				}
+				p.Archived = false
+			case "page.delete":
+				p.Deleted = true
+			}
+		}
+	}
+	return nil
+}
+
+type grant struct {
+	revision        uint64
+	hash, sign, enc [32]byte
+	pages           []string
+	role            string
+	revoked         bool
+}
+type Authority struct {
+	Space, Page string
+	Head        StatementHead
+	Policy      PagePolicy
+	policies    []PagePolicy
+	reductions  []reduction
+	seals       []VerifiedStatement
+	issuers     map[[2]string][]grant
+	revoked     map[string]VerifiedStatement
+}
+
+func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
+	if !ValidGeneratedID(page) || len(log) == 0 {
+		return nil, ErrInvalid
+	}
+	days := uint64(30)
+	a := &Authority{Space: space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}}
+	var prior *StatementHead
+	for _, raw := range log {
+		e, err := ParseStatementJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		s, err := e.VerifyNext(space, owner, prior)
+		if err != nil || a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
+			return nil, ErrInvalid
+		}
+		a.Head = s.Head
+		prior = &a.Head
+		a.policies = append(a.policies, a.Policy)
+	}
+	if a.Head.OwnerMember != member {
+		return nil, ErrInvalid
+	}
+	return a, nil
+}
+func (a *Authority) enroll(s VerifiedStatement) error {
+	if err := a.retainCut(s); err != nil {
+		return err
+	}
+	add := func(kind, id, role, sign, enc string, raw []byte) error {
+		k := [2]string{kind, id}
+		var pages []string
+		if len(a.issuers[k]) > 0 || json.Unmarshal(raw, &pages) != nil {
+			return ErrInvalid
+		}
+		key, err := payloadKey(sign)
+		if err != nil {
+			return err
+		}
+		encryption, err := payloadKey(enc)
+		if err != nil {
+			return err
+		}
+		a.issuers[k] = []grant{{s.Head.Revision, s.Head.Hash, key, encryption, pages, role, false}}
+		return nil
+	}
+	change := func(kind, id, role string) error {
+		k := [2]string{kind, id}
+		history := a.issuers[k]
+		if len(history) == 0 {
+			return ErrInvalid
+		}
+		g := history[len(history)-1]
+		g.revision = s.Head.Revision
+		g.role = role
+		g.revoked = g.revoked || role == ""
+		a.issuers[k] = append(history, g)
+		return nil
+	}
+	switch p := s.Payload.(type) {
+	case StatementMemberAdd:
+		return add("member", p.MemberID, p.Role, p.SignKey, p.EncKey, p.Pages)
+	case StatementLinkAdd:
+		return add("link", p.LinkID, p.Role, p.LinkSignKey, p.LinkEncKey, p.Pages)
+	case StatementBridgeAdd:
+		return add("bridge", p.MachineID, "", p.MachineSignKey, p.EncKey, p.Pages)
+	case StatementMemberRole:
+		return change("member", p.MemberID, p.Role)
+	case StatementMemberRemove:
+		return change("member", p.MemberID, "")
+	case StatementLinkRemove:
+		return change("link", p.LinkID, "")
+	case StatementDeviceRevoke:
+		a.revoked[p.DeviceID] = s
+	}
+	return nil
+}
+
+// Writer checks authority at the signed revision. Current admission additionally
+// checks expiry at the caller's trusted clock.
+func (a *Authority) Writer(chain *CertificateChain, device, namespace string, rev uint64, now *uint64) (Certificate, error) {
+	if chain == nil || rev == 0 || rev > a.Head.Revision || !validNamespace(namespace) {
+		return Certificate{}, ErrInvalid
+	}
+	cert, err := chain.Certificate()
+	issued, ok := Decimal(cert.MembershipRevision, false)
+	if err != nil || !ok || issued > rev || cert.Space != a.Space || cert.DeviceID != device || now != nil && (rev != a.Head.Revision || *now < cert.IssuedAt || *now >= cert.ExpiresAt) {
+		return Certificate{}, ErrInvalid
+	}
+	if r, ok := a.revoked[device]; ok && r.Head.Revision <= rev {
+		return Certificate{}, ErrInvalid
+	}
+	history := a.issuers[[2]string{cert.IssuerKind, cert.IssuerID}]
+	if len(history) == 0 || history[0].revision > issued {
+		return Certificate{}, ErrInvalid
+	}
+	g := history[0]
+	for _, h := range history[1:] {
+		if h.revision > rev {
+			break
+		}
+		g = h
+	}
+	policy := a.policies[rev-1]
+	owner := cert.IssuerKind == "member" && cert.IssuerID == a.Head.OwnerMember.ID
+	if !policy.Writable() || g.revoked || !owner && !slices.Contains(g.pages, a.Page) || cert.IssuerKind == "link" && !policy.Link || g.role != "editor" && !(namespace == "own" && g.role == "commenter") || chain.Verify(g.hash, cert, g.sign) != nil {
+		return Certificate{}, ErrInvalid
+	}
+	return cert, nil
+}
+func (a *Authority) AdmitFold(device string, hash [32]byte) bool {
+	revoke, ok := a.revoked[device]
+	return !ok || revoke.Payload.(StatementDeviceRevoke).ListsFold(hash)
+}
+
+func IssueCertificate(c Certificate, issuerHash, seed [32]byte) (*CertificateChain, error) {
+	raw, err := c.Encode()
+	if err != nil {
+		return nil, err
+	}
+	key := ed25519.NewKeyFromSeed(seed[:])
+	defer clear(key)
+	return &CertificateChain{issuerHash, raw, [64]byte(ed25519.Sign(key, raw))}, nil
+}
+
+func (a *Authority) PublicationHead() PublicationHead {
+	return PublicationHead{strconv.FormatUint(a.Head.Revision, 10), hex.EncodeToString(a.Head.Hash[:])}
+}
+func (a *Authority) Revision(cuts []StreamCut) (string, error) {
+	epoch := strconv.FormatUint(a.Policy.Epoch, 10)
+	type item struct {
+		Cut       string `json:"cut"`
+		Epoch     string `json:"epoch"`
+		Namespace string `json:"namespace"`
+		Page      string `json:"pageId"`
+	}
+	list := make([]item, 0, len(cuts))
+	for _, cut := range cuts {
+		raw, err := cut.Encode()
+		if err != nil {
+			return "", err
+		}
+		list = append(list, item{binaryEncoding.EncodeToString(raw), epoch, cut.Namespace, a.Page})
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return "", err
+	}
+	input, err := frame([]byte("tmt-colab-page-revision-v1"), []byte(a.Space), []byte(a.Page), []byte(a.PublicationHead().Revision), a.Head.Hash[:], []byte(epoch), raw)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(input)
+	return "v1:" + hex.EncodeToString(h[:]), nil
+}
+
+func (a *Authority) EpochTargets(devices map[string]*CertificateChain, now uint64) (map[[2]string][32]byte, error) {
+	targets := map[[2]string][32]byte{}
+	for k, history := range a.issuers {
+		g := history[len(history)-1]
+		if !g.revoked && a.Policy.Writable() && (k[0] == "member" && k[1] == a.Head.OwnerMember.ID || slices.Contains(g.pages, a.Page)) && (k[0] != "link" || a.Policy.Link) {
+			targets[k] = g.enc
+		}
+	}
+	for id, chain := range devices {
+		cert, err := chain.Certificate()
+		if err != nil {
+			return nil, err
+		}
+		issuer := [2]string{cert.IssuerKind, cert.IssuerID}
+		if _, ok := targets[issuer]; !ok || now < cert.IssuedAt || now >= cert.ExpiresAt {
+			continue
+		}
+		if _, ok := a.revoked[id]; ok {
+			continue
+		}
+		g := a.issuers[issuer][0]
+		revision, _ := Decimal(cert.MembershipRevision, false)
+		if cert.Space != a.Space || cert.DeviceID != id || revision < g.revision || revision > a.Head.Revision || chain.Verify(g.hash, cert, g.sign) != nil {
+			return nil, ErrInvalid
+		}
+		targets[[2]string{"device", id}] = cert.EncryptionKey
+	}
+	if len(targets) > 512 {
+		return nil, ErrInvalid
+	}
+	return targets, nil
+}
+
+type reduction struct {
+	revision uint64
+	kind, id string
+	cuts     []StatementCut
+}
+
+func (a *Authority) retainCut(s VerifiedStatement) error {
+	var raw []byte
+	r := reduction{revision: s.Head.Revision}
+	switch p := s.Payload.(type) {
+	case StatementMemberRole:
+		history := a.issuers[[2]string{"member", p.MemberID}]
+		roles := []string{"viewer", "commenter", "editor"}
+		if len(history) == 0 || slices.Index(roles, p.Role) >= slices.Index(roles, history[len(history)-1].role) {
+			return nil
+		}
+		r.kind, r.id, raw = "member", p.MemberID, p.Cuts
+	case StatementMemberRemove:
+		r.kind, r.id, raw = "member", p.MemberID, p.Cuts
+	case StatementLinkRemove:
+		r.kind, r.id, raw = "link", p.LinkID, p.Cuts
+	case StatementDeviceRevoke:
+		r.kind, r.id, raw = "device", p.DeviceID, p.Cuts
+	case StatementEpochAdvance:
+		if p.PageID == a.Page {
+			a.seals = append(a.seals, s)
+		}
+		return nil
+	default:
+		return nil
+	}
+	var err error
+	r.cuts, err = decodeStatementCuts(raw)
+	if err != nil {
+		return err
+	}
+	a.reductions = append(a.reductions, r)
+	return nil
+}
+func findCut(cuts []StatementCut, c ObjectContext, stream string) (StreamCut, bool) {
+	for _, row := range cuts {
+		if row.PageID != c.Page || row.Namespace != c.Namespace || row.Epoch != c.Epoch {
+			continue
+		}
+		raw, err := decodeBinary(row.Cut, 1024)
+		if err != nil {
+			return StreamCut{}, false
+		}
+		cut, err := DecodeStreamCut(raw)
+		if err == nil && cut.StreamID == stream {
+			return cut, true
+		}
+	}
+	return StreamCut{}, false
+}
+
+// AdmitsPrefix prevents a former writer from backdating a new object. A
+// reduction must bind the prefix itself or follow an epoch seal that does.
+func (a *Authority) AdmitsPrefix(cert Certificate, h ObjectHeader, hash [32]byte, revision uint64) bool {
+	c := h.Context
+	if revision == 0 || revision > a.Head.Revision || c.Epoch != strconv.FormatUint(a.policies[revision-1].Epoch, 10) {
+		return false
+	}
+	seq, _ := Decimal(c.StreamSeq, false)
+	for _, r := range a.reductions {
+		if r.revision <= revision || !(r.kind == "device" && r.id == cert.DeviceID || r.kind == cert.IssuerKind && r.id == cert.IssuerID) {
+			continue
+		}
+		cut, ok := findCut(r.cuts, c, cert.DeviceID)
+		if !ok {
+			for _, seal := range a.seals {
+				if seal.Head.Revision <= revision || seal.Head.Revision >= r.revision {
+					continue
+				}
+				advance := seal.Payload.(StatementEpochAdvance)
+				epoch, _ := Decimal(advance.Epoch, false)
+				if epoch != a.policies[revision-1].Epoch+1 {
+					continue
+				}
+				cut, ok = findCut(advance.Cuts, c, cert.DeviceID)
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+		tail, _ := Decimal(cut.TailHeadSeq, true)
+		if seq > tail {
+			return false
+		}
+		switch c.Kind {
+		case "checkpoint":
+			if cut.CheckpointSeq != c.StreamSeq || cut.CheckpointHash == nil || *cut.CheckpointHash != hash {
+				return false
+			}
+		case "fold":
+			if seq == tail && cut.TailHeadHash != c.PrevHash {
+				return false
+			}
+		default:
+			if seq == tail && cut.TailHeadHash != hash {
+				return false
+			}
+		}
+	}
+	return true
+}

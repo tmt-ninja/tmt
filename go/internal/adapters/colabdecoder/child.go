@@ -39,7 +39,13 @@ func RunChild(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 	if !limited {
 		fmt.Fprintln(stderr, memoryUnavailable)
 	}
-	// Baseline production and content preparation stay with the native child.
+	if len(args) == 1 && (args[0] == "baseline" || args[0] == "prepare-content") {
+		if err := contentCommand(args[0], stdin, stdout, limited); err != nil {
+			fmt.Fprintln(stderr, "decoder rejected")
+			return 1
+		}
+		return 0
+	}
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, "decoder rejected")
 		return 1

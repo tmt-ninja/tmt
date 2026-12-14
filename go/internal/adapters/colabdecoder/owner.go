@@ -52,6 +52,7 @@ type Batch struct {
 	Namespace string
 	Baseline  []byte
 	Updates   [][]byte
+	Records   json.RawMessage
 }
 
 // Decoded is an admitted reply: only the supplied updates merged, and the
@@ -87,28 +88,41 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 	for _, update := range batch.Updates {
 		total += len(update)
 	}
+	if batch.Records != nil && (mergeOnly || batch.Namespace != "own" || len(batch.Records) > MaxStateBytes || validateOwnRecords(batch.Records) != nil) {
+		return Decoded{}, ErrInvalidInput
+	}
 	if total > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
 		batch.Namespace != "content" && batch.Namespace != "own" {
 		return Decoded{}, ErrInvalidInput
 	}
 	input := wireBatch(batch, mergeOnly, rebuild)
-	if len(input) > MaxFrameBytes {
-		return Decoded{}, ErrInvalidInput
+	stdout, err := o.run(input, stop)
+	if err != nil {
+		return Decoded{}, err
 	}
-	hash := sha256.Sum256(input)
+	return admitReply(stdout, batch.Namespace, sha256.Sum256(input), mergeOnly, rebuild)
+}
+
+func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, error) {
+	if o.blocked {
+		return nil, ErrCleanupBlocked
+	}
+	if len(input) > MaxFrameBytes {
+		return nil, ErrInvalidInput
+	}
 	output, failure := invoke.Run(invoke.Request{
-		Program: o.program, Args: []string{"__decoder"}, Input: input,
+		Program: o.program, Args: append([]string{"__decoder"}, command...), Input: input,
 		Deadline: time.Now().Add(o.deadline), MaxStreamBytes: MaxFrameBytes,
 		Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.ClearAllowlist}},
 	}, stop)
 	if failure != nil {
 		o.blocked = failure.Cleanup != invoke.CleanupNotStarted && failure.Cleanup != invoke.CleanupConfirmed
-		return Decoded{}, failure
+		return nil, failure
 	}
 	if !output.Status.Success() {
-		return Decoded{}, ErrRejected
+		return nil, ErrRejected
 	}
-	return admitReply(output.Stdout, batch.Namespace, hash, mergeOnly, rebuild)
+	return output.Stdout, nil
 }
 
 // wireBatch is the native frame: members in the native order, the false
@@ -127,6 +141,10 @@ func wireBatch(batch Batch, mergeOnly, rebuild bool) []byte {
 		out = appendJSONString(out, encoded.EncodeToString(update))
 	}
 	out = append(out, ']')
+	if batch.Records != nil {
+		out = append(out, `,"records":`...)
+		out = append(out, batch.Records...)
+	}
 	if mergeOnly {
 		out = append(out, `,"merge_only":true`...)
 	}

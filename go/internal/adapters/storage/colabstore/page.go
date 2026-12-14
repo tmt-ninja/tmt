@@ -1,0 +1,299 @@
+package colabstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+)
+
+type PageSnapshot struct {
+	Authority            *colabmodel.Authority
+	Revision             string
+	Secret               [32]byte
+	Descriptor, Baseline []byte
+	Revoked              map[string]bool
+	Devices              map[string]*colabmodel.CertificateChain
+	Cuts                 []colabmodel.StreamCut
+	Streams              map[string]*PageStream
+	Frozen               bool
+}
+type PageStream struct {
+	Last        uint64
+	Hash        [32]byte
+	Checkpoints map[Namespace]Envelope
+	Updates     []Envelope
+	Anchors     map[uint64]Envelope
+}
+
+func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageSnapshot, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return snapshot(ctx, tx, key, page)
+}
+
+func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+	member, err := key.ManagementMember()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT revision,hash,envelope FROM membership_log ORDER BY revision")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var log [][]byte
+	for rows.Next() {
+		var revision string
+		var hash, raw []byte
+		if err = rows.Scan(&revision, &hash, &raw); err != nil {
+			return nil, err
+		}
+		e, err := colabmodel.ParseStatementJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		digest, err := e.Hash()
+		if err != nil || !bytes.Equal(hash, digest[:]) || revision != sequence(uint64(len(log)+1)) {
+			return nil, ErrInvalid
+		}
+		log = append(log, raw)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	a, err := colabmodel.FoldLog(key.space, page, key.owner, member, log)
+	if err != nil {
+		return nil, err
+	}
+	var pinned bool
+	err = tx.QueryRowContext(ctx, `SELECT space=? AND root=? AND revision=? AND hash=? AND member_id=? AND member_sign=? AND member_enc=? FROM owner_state WHERE singleton=1`, key.space, key.owner[:], sequence(a.Head.Revision), a.Head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:]).Scan(&pinned)
+	if err != nil {
+		return nil, err
+	}
+	if !pinned {
+		return nil, ErrInvalid
+	}
+	return a, nil
+}
+func snapshot(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*PageSnapshot, error) {
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return nil, err
+	}
+	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Streams: map[string]*PageStream{}}
+	epoch := a.Policy.Epoch
+	scope := Stream{Page: page, Epoch: epoch}
+	if err = current(ctx, tx, scope); err != nil {
+		return nil, err
+	}
+	var secret []byte
+	if err = tx.QueryRowContext(ctx, "SELECT secret FROM epoch_secrets WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&secret); err != nil {
+		return nil, err
+	}
+	if len(secret) != 32 {
+		return nil, ErrInvalid
+	}
+	p.Secret = [32]byte(secret)
+	err = tx.QueryRowContext(ctx, "SELECT descriptor,envelope FROM baselines WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&p.Descriptor, &p.Baseline)
+	if err != nil && !(errors.Is(err, sql.ErrNoRows) && epoch == 1) {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT d.id,d.record,COALESCE(r.revoked,0) FROM devices d LEFT JOIN device_registrations r ON d.id=r.device_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var revoked bool
+		var raw []byte
+		if err = rows.Scan(&id, &raw, &revoked); err != nil {
+			return nil, err
+		}
+		var device struct {
+			Chain   []byte
+			Revoked bool
+		}
+		if json.Unmarshal(raw, &device) != nil {
+			return nil, ErrInvalid
+		}
+		chain, err := colabmodel.ParseCertificateChain(device.Chain)
+		if err != nil {
+			return nil, err
+		}
+		cert, err := chain.Certificate()
+		if err != nil || cert.DeviceID != id || cert.Space != a.Space {
+			return nil, ErrInvalid
+		}
+		p.Devices[id] = chain
+		if revoked || device.Revoked {
+			p.Revoked[id] = true
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT stream,frozen FROM streams WHERE page=? AND epoch=?", page, scope.epochKey())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var frozen bool
+		if err = rows.Scan(&id, &frozen); err != nil {
+			return nil, err
+		}
+		if !colabmodel.ValidGeneratedID(id) || len(p.Streams) >= 256 {
+			return nil, ErrInvalid
+		}
+		p.Frozen = p.Frozen || frozen
+		p.Streams[id] = &PageStream{Checkpoints: map[Namespace]Envelope{}, Anchors: map[uint64]Envelope{}}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.Streams)) {
+		scope.ID = id
+		if err = p.Streams[id].load(ctx, tx, scope); err != nil {
+			return nil, err
+		}
+	}
+	p.Cuts = p.streamCuts()
+	p.Revision, err = a.Revision(p.Cuts)
+	return p, err
+}
+
+func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error {
+	rows, err := tx.QueryContext(ctx, `SELECT namespace,seq,hash,digest,head,payload,signer FROM checkpoints c
+ WHERE page=? AND epoch=? AND stream=? AND seq=(SELECT max(seq) FROM checkpoints WHERE page=c.page AND epoch=c.epoch AND stream=c.stream AND namespace=c.namespace)`, scope.Page, scope.epochKey(), scope.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	anchors := map[uint64]bool{}
+	for rows.Next() {
+		var ns Namespace
+		var seq string
+		var hash, digest, head, payload []byte
+		var signer sql.NullString
+		if err = rows.Scan(&ns, &seq, &hash, &digest, &head, &payload, &signer); err != nil {
+			return err
+		}
+		n, err := strconv.ParseUint(seq, 10, 64)
+		sum := sha256.Sum256(payload)
+		if err != nil || len(hash) != 32 || len(head) != 32 || !bytes.Equal(digest, sum[:]) {
+			return ErrInvalid
+		}
+		cp := Envelope{scope, ns, n, [32]byte(hash), [32]byte(head), payload}
+		if !cp.valid() {
+			return ErrInvalid
+		}
+		st.Checkpoints[ns] = cp
+		if signer.Valid {
+			anchors[n] = true
+		}
+		if n == st.Last && st.Hash != cp.Previous {
+			return ErrConflict
+		}
+		if n > st.Last {
+			st.Last = n
+			st.Hash = cp.Previous
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT namespace,seq,hash,digest,payload FROM receipts WHERE page=? AND epoch=? AND stream=? ORDER BY seq`, scope.Page, scope.epochKey(), scope.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var prev [32]byte
+	var last uint64
+	for rows.Next() {
+		var ns Namespace
+		var seq string
+		var hash, digest, payload []byte
+		if err = rows.Scan(&ns, &seq, &hash, &digest, &payload); err != nil {
+			return err
+		}
+		n, err := strconv.ParseUint(seq, 10, 64)
+		if err != nil || len(hash) != 32 || n == 0 {
+			return ErrInvalid
+		}
+		if n != last+1 {
+			// A replica that started at a pair never had the earlier receipts.
+			// A later fold retains just the anchor at its covered boundary.
+			if n == st.Last+1 {
+				prev = st.Hash
+			} else if n > min(st.Checkpoints[Content].Sequence, st.Checkpoints[Own].Sequence) {
+				return ErrGap
+			}
+		}
+		e := Envelope{scope, ns, n, [32]byte(hash), prev, payload}
+		for _, cp := range st.Checkpoints {
+			if cp.Sequence == n && cp.Previous != e.Hash {
+				return ErrConflict
+			}
+		}
+		if n > st.Checkpoints[ns].Sequence || anchors[n] {
+			sum := sha256.Sum256(payload)
+			if !e.valid() || !bytes.Equal(digest, sum[:]) {
+				return ErrInvalid
+			}
+			if anchors[n] {
+				st.Anchors[n] = e
+			}
+			if n > st.Checkpoints[ns].Sequence {
+				st.Updates = append(st.Updates, e)
+			}
+		}
+		last = n
+		prev = e.Hash
+		if n > st.Last {
+			st.Last = n
+			st.Hash = e.Hash
+		}
+	}
+	return rows.Err()
+}
+func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
+	ids := slices.Sorted(maps.Keys(p.Streams))
+	var cuts []colabmodel.StreamCut
+	for _, ns := range []Namespace{Content, Own} {
+		for _, id := range ids {
+			st := p.Streams[id]
+			cp, ok := st.Checkpoints[ns]
+			seq, hash := cp.Sequence, cp.Previous
+			cut := colabmodel.StreamCut{Namespace: string(ns), StreamID: id, CheckpointSeq: strconv.FormatUint(seq, 10)}
+			if ok {
+				cut.CheckpointHash = &cp.Hash
+			}
+			for _, e := range st.Updates {
+				if e.Namespace == ns && e.Sequence > seq {
+					seq = e.Sequence
+					hash = e.Hash
+				}
+			}
+			cut.TailHeadSeq = strconv.FormatUint(seq, 10)
+			cut.TailHeadHash = hash
+			cuts = append(cuts, cut)
+		}
+	}
+	return cuts
+}
+func (p *PageSnapshot) same(other *PageSnapshot) bool {
+	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
+}

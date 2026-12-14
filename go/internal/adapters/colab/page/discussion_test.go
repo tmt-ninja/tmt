@@ -1,0 +1,300 @@
+package page
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	v2 "encoding/json/v2"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"os"
+	"reflect"
+	"testing"
+)
+
+func readVector(t *testing.T, name string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile(vectors + name + ".json")
+	check(t, err)
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	check(t, d.Decode(v))
+}
+func TestQuestionAnswers(t *testing.T) {
+	var v struct {
+		Cases []struct {
+			Name                   string
+			Registry, Expected     []any
+			Threads                []Thread
+			Pending, DeviceWriters []string
+		}
+	}
+	readVector(t, "question-answers-v1", &v)
+	if len(v.Cases) != 13 {
+		t.Fatal(len(v.Cases))
+	}
+	for _, r := range v.Cases {
+		devices := map[string]bool{}
+		for _, s := range r.DeviceWriters {
+			devices[s] = true
+		}
+		got, pending := (Conversations{Threads: r.Threads}).Questions(r.Registry, devices)
+		if !reflect.DeepEqual(got, r.Expected) || !reflect.DeepEqual(pending, r.Pending) {
+			t.Errorf("%s %v", r.Name, pending)
+		}
+	}
+}
+func TestDiscussionStatus(t *testing.T) {
+	var v struct {
+		StatusCases []struct {
+			Name     string
+			Thread   Object
+			Actions  []Object
+			Expected struct {
+				Resolved bool
+				Status   Object
+			}
+		}
+	}
+	readVector(t, "discussion-v1", &v)
+	if len(v.StatusCases) != 13 {
+		t.Fatal(len(v.StatusCases))
+	}
+	for _, r := range v.StatusCases {
+		th := Thread{Id: str(r.Thread["threadId"]), Writer: str(r.Thread["senderDevice"]), Anchor: anchor(r.Thread["anchor"]), Resolved: r.Thread["resolved"] == true, Deleted: r.Thread["deleted"] == true}
+		th.resolve(r.Actions, nil)
+		got, _ := th.Status["ref"].(Reference)
+		depth, _ := th.Status["depth"].(int)
+		if th.Resolved != r.Expected.Resolved || got != ref(r.Expected.Status) || depth != int(integer(strNumber(r.Expected.Status["depth"]))) {
+			t.Errorf("%s %v %v", r.Name, got, depth)
+		}
+	}
+}
+func strNumber(v any) string { n, _ := v.(json.Number); return string(n) }
+func exact(t *testing.T, name string, raw []byte, want string) {
+	t.Helper()
+	if string(raw) == want {
+		return
+	}
+	i := 0
+	for i < min(len(raw), len(want)) && raw[i] == want[i] {
+		i++
+	}
+	t.Errorf("%s differs at %d: got %.110q want %.110q", name, i, raw[i:], want[i:])
+}
+func TestExport(t *testing.T) {
+	var v struct {
+		Input struct {
+			SpaceID, PageID, Title, Epoch, Source string
+			OriginalAuthor, PublisherAgent        string
+			ExportedAtMs                          uint64
+			CreationRecipient                     Object
+			Attachments                           []ExportAttachment
+			AttachmentBytes                       map[string]string
+			MembershipHead                        colabmodel.PublicationHead
+			Own                                   map[string]Object
+			SigningKeys                           map[string]string
+		}
+		ConversationsJSON, ConversationsMarkdown string
+		ManifestUtf8, ManifestWorkUtf8, WorkJSON string
+		Work                                     Object
+	}
+	readVector(t, "export-v1", &v)
+	in := v.Input
+	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: in.SpaceID, PageID: in.PageID, Title: in.Title, Epoch: in.Epoch, MembershipHead: in.MembershipHead}
+	keys := map[string][32]byte{}
+	for k, s := range in.SigningKeys {
+		b, err := hex.DecodeString(s)
+		check(t, err)
+		keys[k] = [32]byte(b)
+	}
+	c.project(in.Own, keys, nil)
+	raw, err := v2.Marshal(c)
+	check(t, err)
+	exact(t, "conversations", raw, v.ConversationsJSON)
+	exact(t, "markdown", []byte(c.Markdown()), v.ConversationsMarkdown)
+	meta := Object{"title": in.Title, "originalAuthor": in.OriginalAuthor, "publisherAgent": in.PublisherAgent, "creationRecipient": in.CreationRecipient}
+	content := Object{"html": in.Source, "meta": meta}
+	assets := ExportAssets{Attachments: in.Attachments, Bytes: map[string][]byte{}}
+	for path, data := range in.AttachmentBytes {
+		decoded, ok := colabmodel.Binary(data, 64<<20)
+		if !ok {
+			t.Fatal(path)
+		}
+		assets.Bytes[path] = decoded
+	}
+	bundle, err := capture(content, c, in.ExportedAtMs, assets)
+	check(t, err)
+	exact(t, "manifest", bundle.File("manifest.json"), v.ManifestUtf8)
+	meta["work"] = v.Work
+	bundle, err = capture(content, c, in.ExportedAtMs, assets)
+	check(t, err)
+	exact(t, "work", bundle.File("work.json"), v.WorkJSON)
+	exact(t, "work manifest", bundle.File("manifest.json"), v.ManifestWorkUtf8)
+}
+
+func TestQuestionForms(t *testing.T) {
+	var forms []struct {
+		Form   json.RawMessage
+		SHA256 string
+	}
+	readVector(t, "question-form-v1", &forms)
+	if len(forms) != 9 {
+		t.Fatal(len(forms))
+	}
+	for _, r := range forms {
+		f, err := ParseForm(r.Form)
+		check(t, err)
+		raw, err := f.Encode()
+		check(t, err)
+		if sha(raw) != r.SHA256 {
+			t.Fatalf("form %s", raw)
+		}
+	}
+	var cases []struct {
+		Name              string
+		Legacy            bool
+		AtUpgrade, AtSend *string
+		Current           []*string
+		Answered          []bool
+	}
+	readVector(t, "question-form-lifecycle-v1", &cases)
+	if len(cases) != 4 {
+		t.Fatal(len(cases))
+	}
+	for _, r := range cases {
+		recorded := r.AtSend
+		if r.Legacy {
+			recorded = r.AtUpgrade
+		}
+		for i, current := range r.Current {
+			if FormApplies(recorded, current) != r.Answered[i] {
+				t.Fatal(r.Name)
+			}
+		}
+	}
+}
+func TestBlocksHTMLExportBoundary(t *testing.T) {
+	var v struct {
+		Cases []struct {
+			Name, HTML string
+			Blocks     Object
+		}
+	}
+	readVector(t, "blocks-html-v1", &v)
+	if len(v.Cases) != 16 {
+		t.Fatal(len(v.Cases))
+	}
+	for _, r := range v.Cases {
+		t.Run(r.Name, func(t *testing.T) {
+			if _, err := BlockForms(r.Blocks); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := v2.Marshal(r.Blocks, v2.Deterministic(true))
+			check(t, err)
+			content := Object{"html": "legacy", "meta": Object{"pageType": "blocks", "convertedAt": json.Number("1")}, "blocks": r.Blocks}
+			// GUI owns rendering. Verify the exact canonical input and separation of
+			// the frozen rendered bytes from the legacy source, including empty pages.
+			assets := ExportAssets{RenderBlocks: func(input []byte) ([]byte, error) {
+				if !bytes.Equal(input, raw) {
+					t.Fatal("renderer input")
+				}
+				return []byte(r.HTML), nil
+			}}
+			b, err := capture(content, Conversations{}, 0, assets)
+			check(t, err)
+			exact(t, "rendered", b.File("page.html"), r.HTML)
+			exact(t, "legacy", b.File("legacy.html"), "legacy")
+			exact(t, "blocks", b.File("blocks.json"), string(raw))
+			var m manifest
+			check(t, json.Unmarshal(b.File("manifest.json"), &m))
+			if m.Files[1].DerivedFrom != "blocks.json" || m.Files[1].Sha256 != sha([]byte(r.HTML)) {
+				t.Fatal("derived file")
+			}
+		})
+	}
+}
+
+func TestAuthenticatedFoldVectors(t *testing.T) {
+	type stored struct{ Seq, EnvelopeHash, Envelope string }
+	var v struct {
+		SpaceID, PageID, Epoch, OwnerKey, EpochSecret string
+		Logs                                          map[string][]string
+		Chains                                        []struct{ DeviceID, Chain string }
+		Cases                                         []struct {
+			Name, Log, Expect string
+			Frames            []struct {
+				StreamID, Namespace string
+				Checkpoint, Anchor  *stored
+			}
+		}
+	}
+	readVector(t, "fold-v1", &v)
+	if len(v.Cases) != 18 {
+		t.Fatal(len(v.Cases))
+	}
+	decode := func(s string) []byte {
+		raw, ok := colabmodel.Binary(s, 1<<20)
+		if !ok {
+			t.Fatal("bad vector encoding")
+		}
+		return raw
+	}
+	owner := [32]byte(decode(v.OwnerKey))
+	devices := map[string]*colabmodel.CertificateChain{}
+	for _, row := range v.Chains {
+		chain, err := colabmodel.ParseCertificateChain(decode(row.Chain))
+		check(t, err)
+		devices[row.DeviceID] = chain
+	}
+	for _, row := range v.Cases {
+		t.Run(row.Name, func(t *testing.T) {
+			var log [][]byte
+			for _, s := range v.Logs[row.Log] {
+				log = append(log, decode(s))
+			}
+			first, err := colabmodel.ParseStatementJSON(log[0])
+			check(t, err)
+			genesis, err := first.VerifyNext(v.SpaceID, owner, nil)
+			check(t, err)
+			a, err := colabmodel.FoldLog(v.SpaceID, v.PageID, owner, genesis.Head.OwnerMember, log)
+			check(t, err)
+			a.Policy.Epoch = integer(v.Epoch)
+			p := &colabstore.PageSnapshot{Authority: a, Devices: devices, Secret: [32]byte(decode(v.EpochSecret)), Streams: map[string]*colabstore.PageStream{}}
+			var folds []colabstore.Envelope
+			for _, f := range row.Frames {
+				if p.Streams[f.StreamID] == nil {
+					p.Streams[f.StreamID] = &colabstore.PageStream{Anchors: map[uint64]colabstore.Envelope{}}
+				}
+				for _, r := range []*stored{f.Anchor, f.Checkpoint} {
+					if r == nil {
+						continue
+					}
+					o, err := colabmodel.ParseObjectJSON(decode(r.Envelope))
+					check(t, err)
+					e, err := entry(o, f.StreamID)
+					check(t, err)
+					e.Sequence = integer(r.Seq)
+					e.Hash = [32]byte(decode(r.EnvelopeHash))
+					e.Namespace = colabstore.Namespace(f.Namespace)
+					if r == f.Anchor {
+						p.Streams[f.StreamID].Anchors[e.Sequence] = e
+					} else {
+						folds = append(folds, e)
+					}
+				}
+			}
+			if len(folds) == 0 {
+				t.Fatal("missing fold")
+			}
+			for _, e := range folds {
+				if _, err = openEntry(p, e, true); err != nil {
+					break
+				}
+			}
+			if (err == nil) != (row.Expect == "admit") {
+				t.Fatalf("want %s, got %v", row.Expect, err)
+			}
+		})
+	}
+}

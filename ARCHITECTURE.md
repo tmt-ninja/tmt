@@ -238,6 +238,9 @@ reads the same frozen wire vectors. The sole native writer owns the capacity-tri
 content cut, edit and bounded recovery receipt in one Colab store transaction.
 The Go `internal/adapters/storage/colabstore` uses the same extension-owned
 `space.db`, migration versions, private layout and pre-upgrade backup names.
+Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion
+edits through the isolated decoder and rechecks the snapshot in the write transaction.
+Exports keep canonical content separate from renderer-supplied HTML.
 
 Trusted parent chrome admits discussion and sends and resolves reply block references
 against the visible page projection. Author HTML runs in an opaque
