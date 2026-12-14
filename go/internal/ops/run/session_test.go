@@ -106,7 +106,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		"config) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
-		"api) cat >/dev/null; printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}'; done ;;\n" +
 		"*) exit 9 ;;\nesac\n"
 	// Hosted keys already configured: no first-run guide over the board.
 	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
@@ -196,6 +196,9 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		t.Fatal("q did not leave the board within 10s")
 	}
 	sequence("\x1b[?1049l") // the terminal was given back
+	if n := bytes.Count(seen, []byte(beginFrame)); n < 2 || n != bytes.Count(seen, []byte(endFrame)) {
+		t.Fatal("expected complete synchronized opening and board updates")
+	}
 	if _, err := os.Stat(filepath.Join(cache, "tmt-ops", "board", "view.json")); err != nil {
 		t.Fatalf("the last view was written on exit: %v", err)
 	}

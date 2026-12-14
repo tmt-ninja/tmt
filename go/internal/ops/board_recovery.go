@@ -442,38 +442,12 @@ func (a *boardApp) renderRecovery(buffer *tui.Buffer, body tui.Rect) {
 	c.readable = review && c.reviewReadable(state, notes)
 }
 
-// reviewReadable: every note and both review choices were painted whole
-// (surface.rs readable), so a restore never activates on a clipped target.
 func (c *recoveryController) reviewReadable(state *pickerState, notes []string) bool {
-	frame := state.frame
-	if frame == nil || frame.Areas.Content.Width < 38 || frame.List == nil {
-		return false
-	}
-	for _, text := range notes {
-		id := recoveryNoteID(text)
-		height := tui.MeasureText(text, tui.WrapFlow(), tui.CellsSpace(frame.Areas.Content.Width))[1]
-		found := false
-		for _, hit := range frame.Hits {
-			found = found || len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == id && hit.Rect.Height == height
-		}
-		if !found {
-			return false
-		}
-	}
 	confirm := "confirm"
 	if c.screen == recoveryDelete {
 		confirm = "delete-confirm"
 	}
-	for _, id := range []string{"cancel", confirm} {
-		found := false
-		for _, row := range frame.List.Geometry {
-			found = found || row.ID == id && int(row.Visible.Height) == row.Lines.End-row.Lines.Start
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return state.reviewReadable(notes, func(_ int, text string) string { return recoveryNoteID(text) }, confirm)
 }
 
 func recoveryStatus(value string) string {

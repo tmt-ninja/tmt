@@ -684,6 +684,31 @@ type sendNowHit struct {
 	to      string
 }
 
+// pressSendNow consumes the painted request once, even if a second key
+// arrives before the board repaints.
+func (a *boardApp) pressSendNow() {
+	hit := a.conversation.sendNowHit
+	if hit == nil || a.view == nil || a.view.me == nil {
+		return
+	}
+	me := *a.view.me
+	a.conversation.sendNowHit = nil
+	a.conversation.sendNowPending = &hit.request
+	a.submit("Sending now…", func(core *Core) func(*boardApp) {
+		message, err := sendNow(core, me, hit.request, hit.to)
+		return func(a *boardApp) {
+			if pending := a.conversation.sendNowPending; pending != nil && *pending == hit.request {
+				a.conversation.sendNowPending = nil
+			}
+			if err != nil {
+				a.say(err.Message)
+				return
+			}
+			a.say(message)
+		}
+	})
+}
+
 // paintSendNowChip paints the chip right-aligned, keeping its key hint
 // readable on the left (conversation.rs send_now_chip).
 func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request, name string) {

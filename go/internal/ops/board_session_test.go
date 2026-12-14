@@ -253,3 +253,87 @@ func TestScopedWorkspaceOpensSettingsAndCreateThroughBindings(t *testing.T) {
 		t.Fatal("create-squad binding did not open the reviewed form")
 	}
 }
+
+func TestMemberSessionRequiresVisibleReviewAndSameObservation(t *testing.T) {
+	a := sessionScene(t, "session-loading", boardLooks()[0].look)
+	a.modal, a.memberSession = false, nil
+	a.openMemberSession()
+	core := fakeTMT(t, `printf '%s\n' '{"identity":"worker","launch":null}'`)
+	runJobs(t, a, core)
+	s := a.memberSession
+	if s == nil || s.loaded == nil {
+		t.Fatal("missing public observation")
+	}
+	draw := func(w, h uint16) { area := tui.NewRect(0, 0, w, h); a.renderMemberSession(tui.EmptyBuffer(area), area) }
+	input := func(keys ...tui.KeyCodeKind) {
+		for _, key := range keys {
+			a.key(plainKey(tui.KeyCode{Kind: key}))
+		}
+	}
+	draw(140, 40)
+	input(tui.KeyDown, tui.KeyEnter)
+	if s.confirmation == nil || s.confirmation.move {
+		t.Fatal("expected resume review")
+	}
+	draw(28, 9)
+	input(tui.KeyEnd, tui.KeyEnter)
+	if a.quit || s.readable {
+		t.Fatal("clipped confirmation was actionable")
+	}
+	draw(140, 40)
+	if !s.readable {
+		t.Fatal("review did not become readable")
+	}
+	a.references.agents = nil
+	input(tui.KeyEnd, tui.KeyEnter)
+	if a.quit || a.handoff != nil || s.confirmation != nil || s.loadFailed == nil {
+		t.Fatal("stale review allowed handoff")
+	}
+}
+
+func TestBoardSendNowConsumesPaintedRequestOnce(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.view.me = ptr("Owner")
+	footer := tui.NewRect(0, 0, 80, 1)
+	paint := func() { a.paintSendNowChip(tui.EmptyBuffer(footer), footer, "req-1", "worker") }
+	paint()
+	if a.conversation.sendNowHit == nil {
+		t.Fatal("Send now not painted")
+	}
+	key := tui.NewKeyEvent(tui.CharKey('s'), tui.KeyModControl)
+	a.key(key)
+	paint()
+	a.key(key)
+	if len(a.jobs) != 1 || a.conversation.sendNowHit != nil {
+		t.Fatal("duplicate send allowed")
+	}
+	core := fakeTMT(t, `[ "$*" = "send-now req-1 --identity Owner --json" ] || exit 2
+printf '%s\n' '{"error":{"code":"REFUSED","message":"Rejected by Core"}}'
+exit 1`)
+	runJobs(t, a, core)
+	if a.conversation.sendNowPending != nil || a.notice == nil || a.notice.text != "Rejected by Core" {
+		t.Fatal("missing Core refusal", a.notice)
+	}
+	paint()
+	if a.conversation.sendNowHit == nil {
+		t.Fatal("retry unavailable after refusal")
+	}
+}
+
+func TestActivityWindowAndEstimateUseTheSelectedData(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.tab = TabActivity
+	a.labels = labelsFromDocument("digest", digestRowsDocument(t, a, true), false)
+	a.openEstimateBasis()
+	evidence := a.orch.jobText
+	if evidence == nil || !strings.Contains(evidence.text, "worker") || !strings.Contains(evidence.text, "gpt-6-sol") || len(evidence.sources) != 2 || evidence.sources[1] != "https://example.test/openai-pricing" {
+		t.Fatalf("missing held evidence %+v", evidence)
+	}
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	a.orchControl(orchControl{kind: controlDigestWindow})
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	if a.digestWindow != DigestWeek || a.activityData.selected != -1 || a.menu != nil {
+		t.Fatal("window choice did not reset selection")
+	}
+}

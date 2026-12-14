@@ -56,6 +56,8 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 			return "Close and delete"
 		case "MoveMembership":
 			return "Move to squad"
+		case "MemberSession":
+			return "Member session"
 		case "MemberNotes":
 			return "Member checklist"
 		case "MarkRead":
@@ -93,6 +95,14 @@ func (a *boardApp) openRowActions() {
 
 // Settings can open the same menu above its own panel.
 func (a *boardApp) showRowActions() {
+	if a.tab == TabActivity && !a.loading && a.input == nil && !a.searching {
+		a.menu = &boardMenu{title: "Actions", entries: []boardMenuEntry{
+			{id: "digest-window", label: "Digest window…"},
+			{id: "estimate-basis", label: "Estimate basis…"},
+			{id: "activity-checklist", label: "Checklist"},
+		}}
+		return
+	}
 	if a.tab != TabAgents || a.loading || a.input != nil || a.searching {
 		return
 	}
@@ -146,7 +156,7 @@ func (a *boardApp) showRowActions() {
 		add("", action)
 	}
 	if target.Kind == TargetMember {
-		for _, name := range []string{"monitor-details", "member-label", "rename-member", "remove-member", "move-membership"} {
+		for _, name := range []string{"monitor-details", "member-session", "member-label", "rename-member", "remove-member", "move-membership"} {
 			extra(name)
 		}
 		if a.unreadTarget(target).total > 0 {

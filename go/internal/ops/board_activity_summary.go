@@ -41,6 +41,10 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	}()))
 	at := r.X + uint16(start)
 	tui.PaintLeft(b, tui.NewRect(at, r.Y, r.Right()-at, 1), controls)
+	if r.Right()-at > 6 {
+		width := min(uint16(clistyle.DisplayWidth(span)), r.Right()-at-6)
+		a.orch.addHit(tui.NewRect(at+6, r.Y, width, 1), orchControl{kind: controlDigestWindow})
+	}
 	status := "Digest unavailable"
 	if summary.digestAvailable {
 		status = fmt.Sprintf("Digest · %d held", summary.held)
