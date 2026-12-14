@@ -3602,6 +3602,30 @@ describe('required CI gate', () => {
     }
   });
 
+  it('runs the shipped Go shards and verifies standalone smoke results before merge', () => {
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/ci.yml', import.meta.url),
+      'utf8'
+    );
+    const job = (id: string) => workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
+    const tests = job('go-tests');
+    const beforeMerge = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+    expect(tests).toContain(
+      `fromJSON((${beforeMerge}) && '["nativecompat"]' || '["standalone","nativecompat"]')`
+    );
+    expect(tests).toContain('shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]');
+    expect(tests).toContain('ORDINARY_TAGS=nativecompat');
+    const checks = job('go-checks');
+    expect(checks).toContain('go test -tags nativecompat -race');
+    const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
+    expect(smoke).toContain(`if: ${beforeMerge}`);
+    expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');
+    expect(smoke).toContain('TestChildEnvPinsTheIsolatedRoot');
+    expect(smoke).toContain('TestVersionWithoutInjectionIsTheFlavorDevVersion');
+    expect(smoke).toContain('grep -q "^--- PASS: $name "');
+    expect(smoke).not.toContain('-tags');
+  });
+
   it('keeps exact unit consumer selection, source discovery and report verification behind one required context', () => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
