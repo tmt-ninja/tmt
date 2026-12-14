@@ -68,17 +68,16 @@ type Streams struct {
 type app struct {
 	streams Streams
 	json    bool
-	// clock is internal/ops/run's clock owner; nil leaves run and tick unported.
+	// run.Main supplies both handlers. Parser-only tests may omit them.
 	clock Clock
-	// ui is internal/ops/run's board session; nil leaves ui unported.
-	ui UI
+	ui    UI
 	// argv is the command line, program first, which a board reload runs again.
 	argv []string
 }
 
 // UI runs the interactive board on the process terminal and returns the
 // exit status.
-type UI func(core *Core, board *BoardSession, streams Streams) int
+type UI func(core *Core, options BoardOptions, streams Streams) (int, *SquadError)
 
 // Main runs tmt ops with argv (program name first) and returns the exit
 // status; clock and ui own the concurrent clock commands and the board.
@@ -167,7 +166,7 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 		_, err := io.WriteString(streams.Stdout, limitsText(document, clistyle.OutputTerminal(streams.Stdout, false, nil)))
 		return exitOf(err, 0)
 	}
-	return notPorted(streams, command)
+	return missingHandler(streams, command)
 }
 
 func exitOf(err error, status int) int {
@@ -177,10 +176,9 @@ func exitOf(err error, status int) int {
 	return status
 }
 
-// notPorted refuses a command this unshipped build does not carry yet.
-func notPorted(streams Streams, what string) int {
+func missingHandler(streams Streams, what string) int {
 	_ = clistyle.WriteError(streams.Stderr, clistyle.DiagnosticTerminal(streams.Stderr, nil),
-		"tmt ops "+what+" is not ported to Go yet", "")
+		"tmt ops "+what+" has no command handler", "")
 	return 1
 }
 

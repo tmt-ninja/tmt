@@ -52,29 +52,80 @@ func readInput(in *os.File, events chan<- tui.Event) {
 
 // UI is the interactive board on the process terminal. The view is
 // written once more after the lanes joined and the terminal is restored.
-func UI(core *ops.Core, board *ops.BoardSession, streams ops.Streams) int {
-	in, out := streams.Stdin, streams.Stdout
-	state, err := term.MakeRaw(int(in.Fd()))
+func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *ops.SquadError) {
+	trace := ops.OpenBoardTrace()
+
+	scopeStart := time.Now()
+	launch, err := ops.AdmitBoard(core, options)
+	trace.Stage("startup.launch_scope", scopeStart, err == nil)
 	if err != nil {
-		_, _ = streams.Stderr.WriteString("tmt ops ui: " + err.Error() + "\n")
-		return 1
+		trace.Close(streams.Stderr)
+		return 1, err
 	}
-	_, _ = out.WriteString(enterScreen)
+	board, status, err := terminalSession(core, launch, streams, trace)
+	if board == nil {
+		trace.Close(streams.Stderr)
+		return status, err
+	}
+	started := time.Now()
+	board.Close()
+	trace.Stage("exit.view_state", started, true)
+	started = time.Now()
+	err = board.FinishUnread(core)
+	trace.Stage("exit.acknowledgments", started, err == nil)
+	trace.Close(streams.Stderr)
+	if err != nil {
+		return 1, err
+	}
+	if err := board.Restart(); err != nil {
+		return 1, err
+	}
+	return status, nil
+}
+
+func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Streams, trace *ops.BoardTrace) (*ops.BoardSession, int, *ops.SquadError) {
+	in, out := streams.Stdin, streams.Stdout
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, sys.TerminalSignals()...)
+	defer signal.Stop(signals)
+	state, err := term.MakeRaw(int(in.Fd()))
+	if err != nil {
+		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
+	}
+	defer func() {
+		_, _ = out.WriteString(leaveScreen)
+		_ = term.Restore(int(in.Fd()), state)
+	}()
+	started := time.Now()
+	w, h, err := term.GetSize(int(out.Fd()))
+	if err == nil {
+		var opening strings.Builder
+		opening.WriteString(enterScreen)
+		frame := launch.Opening(uint16(w), uint16(h))
+		tui.WriteUpdates(&opening, tui.Diff(nil, frame))
+		_, err = out.WriteString(opening.String())
+	}
+	trace.Stage("startup.placeholder", started, err == nil)
+	if err != nil {
+		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
+	}
+	started = time.Now()
+	board, problem := launch.Configure(core)
+	trace.Stage("startup.Config::load", started, problem == nil)
+	if problem != nil {
+		return nil, 1, problem
+	}
 	actions, reads, runs := StartLane(core), StartLane(core), StartLane(core)
-	status := session(board, in, out, signals, actions, reads, runs)
-	signal.Stop(signals)
+	status := session(board, in, out, signals, actions, reads, runs, trace)
+	started = time.Now()
 	actions.Close()
 	reads.Close()
 	runs.Close()
-	_, _ = out.WriteString(leaveScreen)
-	_ = term.Restore(int(in.Fd()), state)
-	board.Close()
-	return status
+	trace.Stage("exit.lane", started, true)
+	return board, status, nil
 }
 
-func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane) int {
+func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace) int {
 	// The reader stays in Read until the process exits; it only sends.
 	input := make(chan tui.Event, 64)
 	go readInput(in, input)
@@ -82,7 +133,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	defer ticker.Stop()
 	actions.Submit(board.StartJobs()...)
 	reload := func() {
-		if job, ok := board.Reload(); ok {
+		if job, ok := trace.Reload(board); ok {
 			reads.Submit(job)
 		}
 	}
@@ -124,6 +175,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 				}
 			}
 			previous = frame
+			trace.Drawn(board)
 			// The painted frame decides the selected conversation's read.
 			reads.Submit(board.ReadJobs()...)
 		}
@@ -133,7 +185,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 				return 0
 			}
 			lastInput = time.Now()
-			board.Input(event)
+			trace.Input(board, event)
 		case event := <-actions.Events():
 			board.Apply(event)
 		case event := <-reads.Events():
