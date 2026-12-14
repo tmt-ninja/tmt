@@ -5162,8 +5162,9 @@ While an agent is observed working, three unwrapped dots sit where the reply tex
 start, once per agent. The reply replaces them in place under the original message.
 Sending and approval holds alone never imply that an agent has started working.
 At the live end, Chat follows arrivals with a short height and opacity transition.
-Reading earlier turns preserves the reader's position as history loads or new messages
-arrive, with `New messages` to jump to the end. Reduced motion skips the transition.
+While reading earlier turns, incoming messages and history loads preserve the reader's
+position. Sending a message on this device follows it to the end. Reduced motion skips
+the transition.
 Recovery actions stay bound to their original
 operation, and the optimistic display does not admit a delivery or release a draft.
 An owned Chat bubble has its message menu on its leading side. The control is

@@ -243,7 +243,7 @@ export function ConversationWindow({
       }
     }
     previous.current = ids;
-    if (opened || (own && !chat) || (added.length && following.current)) latest();
+    if (opened || own || (added.length && following.current)) latest();
     else if (added.some((id) => !landing || !mine(id))) setPending(true);
   }, [messageIds, ownWriter, latest, typing]);
   useLayoutEffect(() => {
