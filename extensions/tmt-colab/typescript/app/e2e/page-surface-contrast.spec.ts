@@ -134,68 +134,70 @@ const measure = (page: Page, backdrop: string) =>
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     for (const [paint, { options, backdrop }] of Object.entries(pages))
-      for (const [name, mount] of Object.entries(cases))
-        test(`${name} stays readable on a ${paint} page in the ${theme} theme at ${width}`, async ({
-          page,
-        }) => {
-          await page.setViewportSize({ width, height: 1100 });
-          await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-          await page.goto('/');
-          await run(page, 'mount');
-          await mount(page, options);
-          await expect(
-            page.locator('.inline-block-layer:not([data-detached])').first(),
-          ).toBeVisible();
-          await expect(
-            page.frameLocator('#ask-page-fixture iframe').locator('html'),
-          ).toHaveAttribute('data-theme', theme);
-          // The frame reports what the page paints once it has loaded; a bare page paints white.
-          // A reading and a review band sit on the app's paper and keep the app's scheme.
-          const cardsOnPage = name === 'question group' || name === 'question';
-          const scheme = paint === 'dark' ? 'dark' : 'light';
-          if (cardsOnPage)
+      test(`cards stay readable on a ${paint} page in the ${theme} theme at ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 1100 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.goto('/');
+        for (const [name, mount] of Object.entries(cases))
+          await test.step(name, async () => {
+            await run(page, 'mount');
+            await mount(page, options);
             await expect(
-              page
-                .locator('.page-cards', {
-                  has: page.locator('.inline-block-layer:not([data-detached])'),
-                })
-                .first(),
-            ).toHaveAttribute('data-theme', scheme);
-          const { text, cards } = await measure(page, backdrop);
-          if (process.env.CONTRAST_DEBUG)
-            console.log(
-              name,
-              paint,
-              theme,
-              JSON.stringify(text.map((t) => [t.text, t.ratio.toFixed(2), t.ink, t.surface])),
-              JSON.stringify(cards),
-            );
-          expect(text.length).toBeGreaterThan(0);
-          // A measurement that is not a number would pass every bound below.
-          expect(text.every((entry) => Number.isFinite(entry.ratio))).toBe(true);
-          // Text requires 4.5:1; an aria-hidden status glyph is a non-text indicator (3:1).
-          expect(text.filter((entry) => entry.ratio < (entry.indicator ? 3 : 4.5))).toEqual([]);
-          // Every card is the painted scheme's sheet with a 1px light rule and no dark edge; the 3:1 boundary
-          // floor does not apply to it, by Ben's decision (#4068, as for floating panels in #4025).
-          const sheet = rgb(tokens.browser.surface.sheet[scheme]);
-          const rule = rgb(tokens.browser.surface.rule[scheme]);
-          // A reading and a review band hold no card of these two kinds.
-          if (cardsOnPage) expect(cards.length).toBeGreaterThan(0);
-          expect(
-            cards.filter(
-              (card) =>
-                card.fill !== sheet || card.rule !== `1px solid ${rule}` || card.other !== 'none',
-            ),
-          ).toEqual([]);
-          const captures = process.env.COLAB_CONTRAST_CAPTURE_DIR;
-          if (captures) {
-            mkdirSync(captures, { recursive: true });
-            await page.screenshot({
-              fullPage: true,
-              path: `${captures}/${name.replaceAll(' ', '-')}-${paint}-${theme}-${width}.png`,
-            });
-          }
-        });
+              page.locator('.inline-block-layer:not([data-detached])').first(),
+            ).toBeVisible();
+            await expect(
+              page.frameLocator('#ask-page-fixture iframe').locator('html'),
+            ).toHaveAttribute('data-theme', theme);
+            // The frame reports what the page paints once it has loaded; a bare page paints white.
+            // A reading and a review band sit on the app's paper and keep the app's scheme.
+            const cardsOnPage = name === 'question group' || name === 'question';
+            const scheme = paint === 'dark' ? 'dark' : 'light';
+            if (cardsOnPage)
+              await expect(
+                page
+                  .locator('.page-cards', {
+                    has: page.locator('.inline-block-layer:not([data-detached])'),
+                  })
+                  .first(),
+              ).toHaveAttribute('data-theme', scheme);
+            const { text, cards } = await measure(page, backdrop);
+            if (process.env.CONTRAST_DEBUG)
+              console.log(
+                name,
+                paint,
+                theme,
+                JSON.stringify(text.map((t) => [t.text, t.ratio.toFixed(2), t.ink, t.surface])),
+                JSON.stringify(cards),
+              );
+            expect(text.length).toBeGreaterThan(0);
+            // A measurement that is not a number would pass every bound below.
+            expect(text.every((entry) => Number.isFinite(entry.ratio))).toBe(true);
+            // Text requires 4.5:1; an aria-hidden status glyph is a non-text indicator (3:1).
+            expect(text.filter((entry) => entry.ratio < (entry.indicator ? 3 : 4.5))).toEqual([]);
+            // Every card is the painted scheme's sheet with a 1px light rule and no dark edge; the 3:1 boundary
+            // floor does not apply to it, by Ben's decision (#4068, as for floating panels in #4025).
+            const sheet = rgb(tokens.browser.surface.sheet[scheme]);
+            const rule = rgb(tokens.browser.surface.rule[scheme]);
+            // A reading and a review band hold no card of these two kinds.
+            if (cardsOnPage) expect(cards.length).toBeGreaterThan(0);
+            expect(
+              cards.filter(
+                (card) =>
+                  card.fill !== sheet || card.rule !== `1px solid ${rule}` || card.other !== 'none',
+              ),
+            ).toEqual([]);
+            const captures = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+            if (captures) {
+              mkdirSync(captures, { recursive: true });
+              await page.screenshot({
+                fullPage: true,
+                path: `${captures}/${name.replaceAll(' ', '-')}-${paint}-${theme}-${width}.png`,
+              });
+            }
+          });
+      });
 
 for (const [width, theme, painted] of [
   [1200, 'light', 'dark'],

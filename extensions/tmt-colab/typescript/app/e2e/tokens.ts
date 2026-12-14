@@ -26,3 +26,15 @@ export function headerHeight(width: number): number {
     ]!,
   );
 }
+
+/** A colour at a share of its strength over a page colour: what the page shows under a tint. */
+export const over = (accent: string, share: number, page: string) =>
+  `#${[1, 3, 5]
+    .map((at) => {
+      const top = parseInt(accent.slice(at, at + 2), 16);
+      const below = parseInt(page.slice(at, at + 2), 16);
+      return Math.round(below + (top - below) * share)
+        .toString(16)
+        .padStart(2, '0');
+    })
+    .join('')}`;

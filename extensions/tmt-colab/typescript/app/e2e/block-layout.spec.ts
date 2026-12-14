@@ -34,91 +34,85 @@ const gapBetween = async (page: Page, above: string, below: string) =>
   Math.round(((await box(page, block(below))).top - (await box(page, block(above))).bottom) * 10) /
   10;
 
-test('a section card draws as a section, with its meta', async ({ page }) => {
+test('section, prose and question spacing on the same block page', async ({ page }) => {
   const host = await mountLayout(page);
-  const card = host.locator('[data-block-id="sec"] > [data-slot="card-block"]');
-  await expect(card).toHaveAttribute('data-variant', 'section');
-  await expect(card.locator('.tmt-block-card-meta')).toHaveText('3 項未完成');
-  // A card with no variant stays the framed card, and shows no meta.
-  const plain = host.locator('[data-block-id="plain"] > [data-slot="card-block"]');
-  await expect(plain).toHaveAttribute('data-variant', 'card');
-  await expect(plain.locator('.tmt-block-card-meta')).toHaveCount(0);
-});
+  await test.step('a section card draws as a section, with its meta', async () => {
+    const card = host.locator('[data-block-id="sec"] > [data-slot="card-block"]');
+    await expect(card).toHaveAttribute('data-variant', 'section');
+    await expect(card.locator('.tmt-block-card-meta')).toHaveText('3 項未完成');
+    // A card with no variant stays the framed card, and shows no meta.
+    const plain = host.locator('[data-block-id="plain"] > [data-slot="card-block"]');
+    await expect(plain).toHaveAttribute('data-variant', 'card');
+    await expect(plain.locator('.tmt-block-card-meta')).toHaveCount(0);
+  });
 
-test('a section reads as the start of a section: a strong title, its meta beside it, a rule, and the body in line', async ({
-  page,
-}) => {
-  await mountLayout(page);
-  const card = block('sec');
-  const title = await box(page, card, '.tmt-block-card-title');
-  const meta = await box(page, card, '.tmt-block-card-meta');
-  const head = await box(page, card, '.tmt-block-card-head');
-  // The title is not a caption: at least 13px, semibold.
-  const type = await page.evaluate((card) => {
-    const style = getComputedStyle(document.querySelector(`${card} .tmt-block-card-title`)!);
-    const rule = getComputedStyle(document.querySelector(`${card} .tmt-block-card-head`)!);
-    return {
-      size: parseFloat(style.fontSize),
-      weight: Number(style.fontWeight),
-      rule: parseFloat(rule.borderBottomWidth),
-    };
-  }, card);
-  expect(type.size).toBeGreaterThanOrEqual(13);
-  expect(type.weight).toBeGreaterThanOrEqual(600);
-  // The meta sits beside the title on its line, 12px away, inside the prose column.
-  expect(Math.round(meta.left - title.right)).toBeLessThanOrEqual(13);
-  expect(Math.abs(meta.top + meta.bottom - (title.top + title.bottom))).toBeLessThan(8);
-  expect(meta.right - head.left).toBeLessThanOrEqual(720);
-  // A hairline closes the head.
-  expect(type.rule).toBeGreaterThanOrEqual(1);
-  // The first block's text starts where the title does, not 8px in.
-  const text = await box(page, block('in-p'), 'p');
-  expect(Math.abs(text.left - title.left)).toBeLessThanOrEqual(0.5);
-});
+  await test.step('a section reads as the start of a section: a strong title, its meta beside it, a rule, and the body in line', async () => {
+    const card = block('sec');
+    const title = await box(page, card, '.tmt-block-card-title');
+    const meta = await box(page, card, '.tmt-block-card-meta');
+    const head = await box(page, card, '.tmt-block-card-head');
+    // The title is not a caption: at least 13px, semibold.
+    const type = await page.evaluate((card) => {
+      const style = getComputedStyle(document.querySelector(`${card} .tmt-block-card-title`)!);
+      const rule = getComputedStyle(document.querySelector(`${card} .tmt-block-card-head`)!);
+      return {
+        size: parseFloat(style.fontSize),
+        weight: Number(style.fontWeight),
+        rule: parseFloat(rule.borderBottomWidth),
+      };
+    }, card);
+    expect(type.size).toBeGreaterThanOrEqual(13);
+    expect(type.weight).toBeGreaterThanOrEqual(600);
+    // The meta sits beside the title on its line, 12px away, inside the prose column.
+    expect(Math.round(meta.left - title.right)).toBeLessThanOrEqual(13);
+    expect(Math.abs(meta.top + meta.bottom - (title.top + title.bottom))).toBeLessThan(8);
+    expect(meta.right - head.left).toBeLessThanOrEqual(720);
+    // A hairline closes the head.
+    expect(type.rule).toBeGreaterThanOrEqual(1);
+    // The first block's text starts where the title does, not 8px in.
+    const text = await box(page, block('in-p'), 'p');
+    expect(Math.abs(text.left - title.left)).toBeLessThanOrEqual(0.5);
+  });
 
-test('blocks in a card keep the page rhythm: tight runs and the heading space above', async ({
-  page,
-}) => {
-  await mountLayout(page);
-  // Each pair of neighbours, at the root and in the card: the same space between them.
-  const pairs = [
-    ['p', 'l1'],
-    ['l1', 'l2'],
-    ['l3', 't1'],
-    ['t1', 't2'],
-    ['t2', 'h2'],
-    ['h2', 'h3'],
-    ['h3', 'after'],
-  ] as const;
-  for (const [a, b] of pairs) {
-    const root = await gapBetween(page, `root-${a}`, `root-${b}`);
-    const card = await gapBetween(page, `in-${a}`, `in-${b}`);
-    expect(card, `${a} to ${b} in the card, like the page's ${root}px`).toBe(root);
-  }
-  // The rhythm itself: a run of list items is tight, a heading has its space above.
-  expect(await gapBetween(page, 'in-l1', 'in-l2')).toBe(0);
-  expect(await gapBetween(page, 'in-t1', 'in-t2')).toBe(0);
-  expect(await gapBetween(page, 'in-t2', 'in-h2')).toBe(32);
-  expect(await gapBetween(page, 'in-h2', 'in-h3')).toBe(22);
-});
+  await test.step('blocks in a card keep the page rhythm: tight runs and the heading space above', async () => {
+    // Each pair of neighbours, at the root and in the card: the same space between them.
+    const pairs = [
+      ['p', 'l1'],
+      ['l1', 'l2'],
+      ['l3', 't1'],
+      ['t1', 't2'],
+      ['t2', 'h2'],
+      ['h2', 'h3'],
+      ['h3', 'after'],
+    ] as const;
+    for (const [a, b] of pairs) {
+      const root = await gapBetween(page, `root-${a}`, `root-${b}`);
+      const card = await gapBetween(page, `in-${a}`, `in-${b}`);
+      expect(card, `${a} to ${b} in the card, like the page's ${root}px`).toBe(root);
+    }
+    // The rhythm itself: a run of list items is tight, a heading has its space above.
+    expect(await gapBetween(page, 'in-l1', 'in-l2')).toBe(0);
+    expect(await gapBetween(page, 'in-t1', 'in-t2')).toBe(0);
+    expect(await gapBetween(page, 'in-t2', 'in-h2')).toBe(32);
+    expect(await gapBetween(page, 'in-h2', 'in-h3')).toBe(22);
+  });
 
-test('prose keeps a 720px measure, and tables and cards keep the stage width', async ({ page }) => {
-  await mountLayout(page);
-  const stage = (await box(page, '#structured-page-fixture .tmt-block-doc-body')).width;
-  expect(stage).toBeGreaterThan(900);
-  expect(stage).toBeLessThan(1100);
-  for (const id of ['prose', 'root-p', 'root-l1', 'root-t1', 'root-h2', 'in-p', 'in-l1', 'in-t1'])
-    expect((await box(page, block(id))).width, id).toBeLessThanOrEqual(720);
-  // The long paragraph fills the measure rather than a narrower column.
-  expect((await box(page, block('prose'))).width).toBeGreaterThan(680);
-  for (const id of ['sec', 'plain', 'table'])
-    expect((await box(page, block(id))).width, id).toBeGreaterThan(900);
-});
+  await test.step('prose keeps a 720px measure, and tables and cards keep the stage width', async () => {
+    const stage = (await box(page, '#structured-page-fixture .tmt-block-doc-body')).width;
+    expect(stage).toBeGreaterThan(900);
+    expect(stage).toBeLessThan(1100);
+    for (const id of ['prose', 'root-p', 'root-l1', 'root-t1', 'root-h2', 'in-p', 'in-l1', 'in-t1'])
+      expect((await box(page, block(id))).width, id).toBeLessThanOrEqual(720);
+    // The long paragraph fills the measure rather than a narrower column.
+    expect((await box(page, block('prose'))).width).toBeGreaterThan(680);
+    for (const id of ['sec', 'plain', 'table'])
+      expect((await box(page, block(id))).width, id).toBeGreaterThan(900);
+  });
 
-test('consecutive questions are 16px apart, on the page and in a card', async ({ page }) => {
-  await mountLayout(page);
-  expect(await gapBetween(page, 'q1', 'q2')).toBe(16);
-  expect(await gapBetween(page, 'sq1', 'sq2')).toBe(16);
+  await test.step('consecutive questions are 16px apart, on the page and in a card', async () => {
+    expect(await gapBetween(page, 'q1', 'q2')).toBe(16);
+    expect(await gapBetween(page, 'sq1', 'sq2')).toBe(16);
+  });
 });
 
 for (const width of [1440, 390])

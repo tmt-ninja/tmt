@@ -25,10 +25,13 @@ const textLeft = (node: Locator) =>
     throw new Error('no text');
   });
 
-async function mount(page: Page, width: number, theme: 'light' | 'dark', layout = 'column') {
+async function openShell(page: Page, width: number, theme: 'light' | 'dark') {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await page.goto('/');
+}
+async function mount(page: Page, width: number, theme: 'light' | 'dark', layout = 'column') {
+  await openShell(page, width, theme);
   await run(page, 'mount', { statusAgents: true, layout });
 }
 const sizes = [
@@ -41,58 +44,57 @@ const sizes = [
 ] as const;
 
 for (const [width, theme] of sizes) {
-  test(`a reading band sits on the column of its passage at ${width} ${theme}`, async ({
-    page,
-  }) => {
-    await mount(page, width, theme);
-    await run(page, 'reading', { count: 2, darkPage: theme === 'dark' });
-    const band = page.locator('[data-inline-reading]').first();
-    await expect(band).not.toHaveAttribute('data-detached');
-    const passage = await edges(frame(page).locator('tmt-read').first());
-    const bar = await edges(band.locator('.needs-you-bar'));
-    expect(bar.left).toBeCloseTo(passage.left, 0);
-    expect(bar.right).toBeCloseTo(passage.right, 0);
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`band-reading-${width}-${theme}.png`) });
-  });
+  test(`column bands follow their passages at ${width} ${theme}`, async ({ page }) => {
+    await openShell(page, width, theme);
+    await test.step(`a reading band sits on the column of its passage at ${width} ${theme}`, async () => {
+      await run(page, 'mount', { statusAgents: true, layout: 'column' });
+      await run(page, 'reading', { count: 2, darkPage: theme === 'dark' });
+      const band = page.locator('[data-inline-reading]').first();
+      await expect(band).not.toHaveAttribute('data-detached');
+      const passage = await edges(frame(page).locator('tmt-read').first());
+      const bar = await edges(band.locator('.needs-you-bar'));
+      expect(bar.left).toBeCloseTo(passage.left, 0);
+      expect(bar.right).toBeCloseTo(passage.right, 0);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`band-reading-${width}-${theme}.png`) });
+    });
 
-  test(`a review band and its Goes to line sit on the column at ${width} ${theme}`, async ({
-    page,
-  }) => {
-    await mount(page, width, theme);
-    await run(page, 'review', { sections: 1, darkPage: theme === 'dark' });
-    const card = page.locator('.review-card').first();
-    await expect(page.locator('[data-inline-review]').first()).not.toHaveAttribute('data-detached');
-    const passage = await edges(frame(page).locator('tmt-review').first());
-    const bar = await edges(card.locator('.needs-you-bar'));
-    expect(bar.left).toBeCloseTo(passage.left, 0);
-    expect(bar.right).toBeCloseTo(passage.right, 0);
-    // The line under the band starts where the band's own text starts.
-    const recipient = card.locator('.review-recipient');
-    await expect(recipient).toContainText('Goes to');
-    expect(await textLeft(recipient)).toBeCloseTo(
-      await textLeft(card.locator('.needs-you-line')),
-      0,
-    );
-    const line = await edges(recipient);
-    expect(line.right).toBeLessThanOrEqual(bar.right + 0.5);
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`band-review-${width}-${theme}.png`) });
-  });
+    await test.step(`a review band and its Goes to line sit on the column at ${width} ${theme}`, async () => {
+      await run(page, 'mount', { statusAgents: true, layout: 'column' });
+      await run(page, 'review', { sections: 1, darkPage: theme === 'dark' });
+      const card = page.locator('.review-card').first();
+      await expect(page.locator('[data-inline-review]').first()).not.toHaveAttribute(
+        'data-detached',
+      );
+      const passage = await edges(frame(page).locator('tmt-review').first());
+      const bar = await edges(card.locator('.needs-you-bar'));
+      expect(bar.left).toBeCloseTo(passage.left, 0);
+      expect(bar.right).toBeCloseTo(passage.right, 0);
+      // The line under the band starts where the band's own text starts.
+      const recipient = card.locator('.review-recipient');
+      await expect(recipient).toContainText('Goes to');
+      expect(await textLeft(recipient)).toBeCloseTo(
+        await textLeft(card.locator('.needs-you-line')),
+        0,
+      );
+      const line = await edges(recipient);
+      expect(line.right).toBeLessThanOrEqual(bar.right + 0.5);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`band-review-${width}-${theme}.png`) });
+    });
 
-  test(`a compact question block sits on the column of its passage at ${width} ${theme}`, async ({
-    page,
-  }) => {
-    await mount(page, width, theme);
-    await run(page, 'chipPage', { count: 1, darkPage: theme === 'dark' });
-    const row = page.locator('.question-line').first();
-    await expect(row).toBeVisible();
-    const passage = await edges(frame(page).locator('#host-text'));
-    const block = await edges(page.locator('.question-compact-block'));
-    expect(block.left).toBeCloseTo(passage.left, 0);
-    expect(block.right).toBeCloseTo(passage.right, 0);
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`band-question-${width}-${theme}.png`) });
+    await test.step(`a compact question block sits on the column of its passage at ${width} ${theme}`, async () => {
+      await run(page, 'mount', { statusAgents: true, layout: 'column' });
+      await run(page, 'chipPage', { count: 1, darkPage: theme === 'dark' });
+      const row = page.locator('.question-line').first();
+      await expect(row).toBeVisible();
+      const passage = await edges(frame(page).locator('#host-text'));
+      const block = await edges(page.locator('.question-compact-block'));
+      expect(block.left).toBeCloseTo(passage.left, 0);
+      expect(block.right).toBeCloseTo(passage.right, 0);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`band-question-${width}-${theme}.png`) });
+    });
   });
 }
 

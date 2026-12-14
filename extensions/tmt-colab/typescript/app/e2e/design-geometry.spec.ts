@@ -14,38 +14,6 @@ async function mount(page: Page) {
   );
 }
 
-test('a busy action centres its mark on the label for every variant and theme', async ({
-  page,
-}) => {
-  await mount(page);
-  const offsets = await page.$$eval('#geometry-fixture section > .tmt-ui-action', (actions) =>
-    actions.map((action) => {
-      const centre = (element: Element) => {
-        const box = element.getBoundingClientRect();
-        return box.top + box.height / 2;
-      };
-      const mark = action.querySelector('.tmt-ui-action-mark > .tmt-ui-busy-mark')!;
-      const label = action.querySelector('.tmt-ui-action-label')!;
-      return {
-        name: action.textContent,
-        variant: action.getAttribute('data-variant'),
-        offset: Math.abs(centre(mark) - centre(label)),
-      };
-    }),
-  );
-  expect(offsets.map((entry) => entry.variant).sort()).toEqual([
-    'destructive',
-    'destructive',
-    'primary',
-    'primary',
-    'secondary',
-    'secondary',
-    'text',
-    'text',
-  ]);
-  for (const entry of offsets) expect(entry.offset, entry.name ?? '').toBeLessThanOrEqual(0.5);
-});
-
 /** Each chip's remove control against the chip's inner box (inside its border). */
 async function removeInsets(page: Page, selector: string) {
   return page.$$eval(selector, (chips) =>
@@ -69,33 +37,59 @@ async function removeInsets(page: Page, selector: string) {
   );
 }
 
-test('a browser chip remove control is a segment flush with the chip inner edges', async ({
-  page,
-}) => {
+test('busy marks and chip targets on the same design sheet', async ({ page }) => {
   await mount(page);
-  const chips = await removeInsets(page, '#geometry-fixture .tmt-ui-chip');
-  expect(chips).toHaveLength(2);
-  for (const chip of chips) {
-    expect(Math.abs(chip.top), `${chip.name} top`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(chip.right), `${chip.name} right`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(chip.bottom), `${chip.name} bottom`).toBeLessThanOrEqual(0.5);
-  }
-});
+  await test.step('a busy action centres its mark on the label for every variant and theme', async () => {
+    const offsets = await page.$$eval('#geometry-fixture section > .tmt-ui-action', (actions) =>
+      actions.map((action) => {
+        const centre = (element: Element) => {
+          const box = element.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        const mark = action.querySelector('.tmt-ui-action-mark > .tmt-ui-busy-mark')!;
+        const label = action.querySelector('.tmt-ui-action-label')!;
+        return {
+          name: action.textContent,
+          variant: action.getAttribute('data-variant'),
+          offset: Math.abs(centre(mark) - centre(label)),
+        };
+      }),
+    );
+    expect(offsets.map((entry) => entry.variant).sort()).toEqual([
+      'destructive',
+      'destructive',
+      'primary',
+      'primary',
+      'secondary',
+      'secondary',
+      'text',
+      'text',
+    ]);
+    for (const entry of offsets) expect(entry.offset, entry.name ?? '').toBeLessThanOrEqual(0.5);
+  });
 
-// The size-owning pill chip (#5821 A5c): a round remove control, centred, inset equally on its
-// three edges.
-test('a pill chip remove control is round and inset equally from the chip edges', async ({
-  page,
-}) => {
-  await mount(page);
-  const chips = await removeInsets(page, '#geometry-fixture [data-slot="chip"]');
-  expect(chips).toHaveLength(2);
-  for (const chip of chips) {
-    expect(Math.abs(chip.width - chip.height), `${chip.name} round`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(chip.top - chip.bottom), `${chip.name} centred`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(chip.right - chip.top), `${chip.name} inset`).toBeLessThanOrEqual(0.5);
-    expect(chip.top, `${chip.name} inside`).toBeGreaterThan(0);
-  }
+  await test.step('a browser chip remove control is a segment flush with the chip inner edges', async () => {
+    const chips = await removeInsets(page, '#geometry-fixture .tmt-ui-chip');
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(Math.abs(chip.top), `${chip.name} top`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(chip.right), `${chip.name} right`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(chip.bottom), `${chip.name} bottom`).toBeLessThanOrEqual(0.5);
+    }
+  });
+
+  // The size-owning pill chip (#5821 A5c): a round remove control, centred, inset equally on its
+  // three edges.
+  await test.step('a pill chip remove control is round and inset equally from the chip edges', async () => {
+    const chips = await removeInsets(page, '#geometry-fixture [data-slot="chip"]');
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(Math.abs(chip.width - chip.height), `${chip.name} round`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(chip.top - chip.bottom), `${chip.name} centred`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(chip.right - chip.top), `${chip.name} inset`).toBeLessThanOrEqual(0.5);
+      expect(chip.top, `${chip.name} inside`).toBeGreaterThan(0);
+    }
+  });
 });
 
 /** The tab icon at 16/24/32 px and the full mark at 256 px, rasterised from the generated files

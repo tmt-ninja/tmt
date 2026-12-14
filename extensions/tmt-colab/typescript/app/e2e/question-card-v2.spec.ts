@@ -17,18 +17,6 @@ async function mount(page: Page, width: number, scheme: 'light' | 'dark') {
   await page.goto('/');
   await run(page, 'mount', {});
 }
-const luminance = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const contrast = (a: string, b: string) => {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-};
-
 // The shard model has no room for more cases: two views cover both widths and both schemes.
 for (const [width, scheme] of [
   [1440, 'light'],
@@ -123,15 +111,6 @@ for (const [width, scheme] of [
     await expect(card.getByRole('button', { name: 'Follow up' })).toBeVisible();
   });
 }
-
-test('waiting and answered colours meet contrast on the sheet', () => {
-  for (const scheme of ['light', 'dark'] as const)
-    for (const role of ['waiting', 'working'] as const)
-      expect(
-        contrast(tokens.browser.color[role][scheme], tokens.browser.surface.sheet[scheme]),
-        `${role} ${scheme}`,
-      ).toBeGreaterThanOrEqual(4.5);
-});
 
 test('a batch card stacks waiting questions and keeps one primary Send', async ({ page }) => {
   await mount(page, 1440, 'light');
