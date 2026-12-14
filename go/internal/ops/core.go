@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // Core reaches TMT only through the tmt executable: its argv commands with
@@ -16,7 +17,7 @@ type Core struct {
 	executable string
 	// stop, when set, cancels a call (a superseded board load).
 	stop func() bool
-	// deadline, when set, bounds every call instead of the per-call timeout.
+	// The reminder hook owns a single deadline and process group for all calls.
 	deadline time.Time
 }
 
@@ -129,14 +130,21 @@ func invocationError(err *invoke.Error) *SquadError {
 
 func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env invoke.Environment) (*finished, *SquadError) {
 	deadline := time.Now().Add(timeout)
+	launch := invoke.LaunchOptions{Environment: env}
 	if !c.deadline.IsZero() {
 		deadline = c.deadline
+		launch.Group = invoke.InheritCallerGroup
 	}
 	output, err := invoke.Run(invoke.Request{
 		Program: c.executable, Args: argv, Input: input, Deadline: deadline,
-		MaxStreamBytes: coreOutputLimit, Launch: invoke.LaunchOptions{Environment: env},
+		MaxStreamBytes: coreOutputLimit, Launch: launch,
 	}, c.stop)
 	if err != nil {
+		// An inherited child can still be running after a pipe or output
+		// failure. Do not disarm the watchdog and leave it behind.
+		if err.Cleanup == invoke.CleanupCallerOwned && sys.OwnsProcessGroup() {
+			_ = sys.KillChildGroup(os.Getpid())
+		}
 		return nil, invocationError(err)
 	}
 	return &finished{success: output.Status.Success(), code: output.Status.Code, stdout: output.Stdout, stderr: output.Stderr}, nil

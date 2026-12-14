@@ -12,9 +12,6 @@ import (
 // Version is the tmt-ops version the release stamps.
 var Version = "0.1.0-dev"
 
-// hookPrefix is Core's hook protocol argument (hook_protocol.rs PREFIX).
-const hookPrefix = "__tmt-hooks"
-
 // usageExit is the status of invalid command syntax, as in Core.
 const usageExit = 1
 
@@ -86,9 +83,6 @@ type UI func(core *Core, board *BoardSession, streams Streams) int
 // Main runs tmt ops with argv (program name first) and returns the exit
 // status; clock and ui own the concurrent clock commands and the board.
 func Main(argv []string, streams Streams, clock Clock, ui UI) int {
-	if len(argv) > 1 && argv[1] == hookPrefix {
-		return notPorted(streams, "hook protocol")
-	}
 	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock, ui: ui, argv: argv}
 	routed := bareIsList(argv)
 	bare := len(routed) != len(argv)
