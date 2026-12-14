@@ -144,7 +144,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "89692ef5c2ba5d6e13f5ccc3c6bfbc4cff67ee9f4f8dfb8e28444b3c36984cdb",
+        "sha256": "bbb3b2b8a5718e42f5ebda92a819ac3539f1f08ac91355deb2d470996d53e357",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -177,7 +177,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "bf502568a6a529cd5a04a5e291a30531cea277c1c1ddf99a1dc8a5b77da79640",
+        "sha256": "8c585a5c061d9c08fce82cfffa8e3e25c3ad9453d05f6048d6f190a7129ecf7e",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

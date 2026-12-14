@@ -153,13 +153,14 @@ jobs:
           binary="tmt-$PRODUCT"
           if [ "$PRODUCT" = cli ]; then binary=tmt; fi
           snapshot="$RUNNER_TEMP/release-version-state.json"
+          # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = ops ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = cli ] || [ "$PRODUCT" = ops ]; then
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "${go_args[@]}" "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
-            go/scripts/go-native-artifact.sh "${go_args[@]}" "$TARGET" "${tag#*v}" target/distrib
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
+            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "${tag#*v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
