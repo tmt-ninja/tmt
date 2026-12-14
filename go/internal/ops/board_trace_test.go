@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,40 @@ func TestBoardTraceRefusesSymlinkAndRedactsInput(t *testing.T) {
 	for _, owner := range []string{"Overlay", "Input"} {
 		if got := traceCode(tui.CharKey('x'), owner); got != "<text>" {
 			t.Errorf("%s recorded %s", owner, got)
+		}
+	}
+}
+
+func TestKeyTraceRedactsMemberFrameTyping(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	builtIn(app)
+	app.openMemberFrame(app.workspace.Selected.Identity)
+	board := &BoardSession{app: app}
+	path := filepath.Join(t.TempDir(), "keys")
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", path)
+	t.Setenv("TMT_OPS_TIMING_TRACE", "0")
+	trace := OpenBoardTrace()
+	trace.Input(board, tui.KeyInputEvent(tui.CharKey('q'), 0))
+	var warnings bytes.Buffer
+	trace.Close(&warnings)
+	data, err := os.ReadFile(path)
+	if err != nil || warnings.Len() != 0 {
+		t.Fatalf("trace: %v %s", err, warnings.String())
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("expected before and after, got %d", len(lines))
+	}
+	for i, line := range lines {
+		var row struct {
+			Event, Key, Owner string
+			Verb              *string
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Event != [2]string{"key_before", "key_after"}[i] || row.Key != "<text>" || row.Owner != "Input" || row.Verb != nil {
+			t.Fatal("framed typing was traced as a board command")
 		}
 	}
 }

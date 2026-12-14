@@ -213,7 +213,7 @@ func traceTarget(s *OpsTarget) any {
 
 func (a *boardApp) traceOwner() string {
 	switch {
-	case a.input != nil || a.searching || a.providerAnswer.ownsTyping() || a.typingSelectedTerminal():
+	case a.isFramed() || a.input != nil || a.searching || a.providerAnswer.ownsTyping() || a.typingSelectedTerminal():
 		return "Input"
 	case a.modalOpen() || a.standalone.shown:
 		return "Overlay"
