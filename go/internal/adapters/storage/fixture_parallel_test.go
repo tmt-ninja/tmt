@@ -1,8 +1,9 @@
-//go:build !race
-
 package storage
 
 import "testing"
 
-// Serial fixtures avoid SQLite contention in the ordinary test suite.
-func parallelStorageFixture(*testing.T) {}
+// Each participating fixture owns its database in both build modes.
+func parallelStorageFixture(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+}

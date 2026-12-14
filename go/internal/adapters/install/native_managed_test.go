@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -331,21 +331,14 @@ func snapshotNativeInspection(t *testing.T, prefix string) map[string]nativeInsp
 
 func buildNativeManagedFixture(t *testing.T, executable, version string) {
 	t.Helper()
-	module, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"build", "-o", executable, "-ldflags", "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=" + version}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	defer cancel()
+	flags := []string{"-ldflags", "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=" + version}
 	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
+		flags = append(flags, "-tags=nativecompat")
 	}
-	args = append(args, "./cmd/tmt")
-	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
-		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
-		Env: clitest.FixtureCompilerEnvironment(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
-	})
-	if err != nil || result.ExitCode != 0 {
-		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
+	if err := clitest.CopyBuild(ctx, executable, "../../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
 	}
 }
 

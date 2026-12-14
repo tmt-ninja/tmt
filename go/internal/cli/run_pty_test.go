@@ -727,6 +727,10 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check", "bare"} {
 		t.Run(resume, func(t *testing.T) {
+			// The Pi seed changes process-wide TMPDIR.
+			if resume != "pi" {
+				t.Parallel()
+			}
 			verifyPTYReentry(t, resume)
 		})
 	}

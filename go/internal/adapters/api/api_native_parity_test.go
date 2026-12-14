@@ -48,12 +48,12 @@ func forEachAPIRuntime(t *testing.T, test func(t *testing.T, w *apiWorld)) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	core := filepath.Join(t.TempDir(), flavor.Binary)
-	args := []string{"-o", core}
+	var flags []string
 	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
+		flags = append(flags, "-tags=nativecompat")
 	}
-	if body, err := clitest.FixtureBuild(ctx, append(args, "../../../cmd/tmt")...).CombinedOutput(); err != nil {
-		t.Fatalf("build private Core: %v\n%s", err, body)
+	if err := clitest.CopyBuild(ctx, core, "../../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
 	}
 	for _, rt := range []apiRuntime{
 		{"go", core, flavor.EnvHome, home.DatabaseName},
@@ -285,10 +285,12 @@ func missingTargetCase(t *testing.T, operation, unboundCode string) {
 }
 
 func TestAPINamesAMissingIdentityOrPaneForPaneScreenAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	missingTargetCase(t, "pane.screen", "PANE_NOT_FOUND")
 }
 
 func TestAPINamesAMissingIdentityOrAnUnavailableStreamForTerminalStreamAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	missingTargetCase(t, "terminal.stream", "TERMINAL_STREAM_UNAVAILABLE")
 }
 
@@ -306,6 +308,7 @@ func (w *apiWorld) rootExists() bool {
 }
 
 func TestAPIRejectsReadAttributionBeforeCreatingStateAndPreservesExistingRecords(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		reads := []string{"capabilities", "storage.root", "changes.cursor"}
 		refuseAttribution := func() {
@@ -351,6 +354,7 @@ func TestAPIRejectsReadAttributionBeforeCreatingStateAndPreservesExistingRecords
 }
 
 func TestAPIDiscoversCapabilitiesThroughTheExternalDigestRootCommandWithoutCreatingState(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		bin := filepath.Join(w.sandbox, "bin")
 		if err := os.Mkdir(bin, 0700); err != nil {
@@ -405,6 +409,7 @@ func (w *apiWorld) cursor() any {
 }
 
 func TestAPIReportsOneChangeCursorThatWritesAdvanceAndReadsLeaveAlone(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		cursor := func() any {
 			t.Helper()
@@ -449,6 +454,7 @@ func TestAPIReportsOneChangeCursorThatWritesAdvanceAndReadsLeaveAlone(t *testing
 }
 
 func TestAPIAdvancesTheChangeCursorForEveryChangeToTheIdentityRosterAndNeverForListingIt(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		roster := func() []string {
 			t.Helper()
@@ -490,6 +496,7 @@ func TestAPIAdvancesTheChangeCursorForEveryChangeToTheIdentityRosterAndNeverForL
 }
 
 func TestAPIPinsConsumptionHistoryBatchesOfOneRefreshToOneCutAndRefusesStaleFutureOrUnalignedCuts(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		first, second := w.identity("Meter A"), w.identity("Meter B")
 		ask := func(identityID string, extra map[string]any) apiResult {
@@ -544,6 +551,7 @@ func (w *apiWorld) jsonCLI(args ...string) map[string]any {
 }
 
 func TestAPIProjectsOneRoomRosterExactlyLikeTheOrdinaryReadsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		alice, bob, outsider := w.identity("Alice"), w.identity("Bob"), w.identity("Carol")
 		w.jsonCLI("room", "create", "Squad")
@@ -623,6 +631,7 @@ func TestAPIProjectsOneRoomRosterExactlyLikeTheOrdinaryReadsWithoutMutation(t *t
 }
 
 func TestAPIReadsOnlySavedIdentityNotebooksWithoutCreatingMissingFiles(t *testing.T) {
+	t.Parallel()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		owner := w.identity("Writer")
 		file := filepath.Join(w.root, "notes", owner, "notes.md")
@@ -666,6 +675,7 @@ func (w *apiWorld) exec(statement string, args ...any) {
 }
 
 func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor(t *testing.T) {
+	t.Parallel()
 	paged := map[string][]string{}
 	defer func() {
 		if native, ok := paged["native"]; ok && !slices.Equal(paged["go"], native) {
@@ -795,6 +805,7 @@ var (
 // the path-derived skills rootsStamp, the sandbox root, the identity this
 // test creates, and the user identity's generated id in user.* answers.
 func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
+	t.Parallel()
 	answers := map[string]map[string]string{}
 	var operations = map[string][]any{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
@@ -857,6 +868,7 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 // rows, verbatim SQL) with an unavailable final and a failure entry, using one
 // fixed clock for both runtimes so only the identity id is masked.
 func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UnixMilli()
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
@@ -900,6 +912,7 @@ func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 // identity with a set status, one without, and an unknown id; only the
 // created ids and the status clock values are masked.
 func TestAPIIdentitiesStatusMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	answers := map[string]string{}
 	unknown := randomUUID(t)
 	clock := regexp.MustCompile(`"(updatedAtMs|expiresAtMs)":\d+`)
@@ -923,6 +936,7 @@ func TestAPIIdentitiesStatusMatchesNativeBytes(t *testing.T) {
 // PROJECTION's third arm) are seeded with one fixed clock for both runtimes;
 // only the created ids are masked.
 func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UnixMilli()
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
@@ -971,6 +985,7 @@ func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
 // (numbered by first appearance), *Ms clock values and the id-derived
 // changePosition tokens.
 func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	requestID := regexp.MustCompile(`req_[0-9a-zA-Z_-]+`)
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	position := regexp.MustCompile(`"changePosition":"[^"]*"`)
@@ -1043,6 +1058,7 @@ func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
 // Native answer_command.rs selects one incoming request before submission.
 // Refusals must leave both offline requests intact, with no host invocation.
 func TestAnswerSelectionMatchesNative(t *testing.T) {
+	t.Parallel()
 	type refusalOutput struct {
 		json  string
 		human string
@@ -1189,6 +1205,7 @@ func TestAnswerSelectionMatchesNative(t *testing.T) {
 // remembered session are seeded through the usage change log; only their
 // ids are masked.
 func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		first, second := w.identity("Usage First"), w.identity("Usage Second")
@@ -1223,6 +1240,7 @@ func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
 // bucket carries latest and its Details fields, and an unknown id answers
 // found:false. Masked: created ids and *Ms clock values.
 func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	unknown, epoch := randomUUID(t), randomUUID(t)
 	// One pinned cut for every runtime, so the window's bucket grid does not
@@ -1260,6 +1278,7 @@ func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 // credits and serviceTier after its Details. Masked: created ids and *Ms
 // clock values.
 func TestAPIConsumptionRollupMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	// One pinned cut for every runtime (a 5-second boundary no older than a
 	// minute at read time, native pin_refused); the rollup bucket sits on
@@ -1295,6 +1314,7 @@ func TestAPIConsumptionRollupMatchesNativeBytes(t *testing.T) {
 // write and a second retirement of the retired room. Each answer's status
 // and bytes are compared; masked: created ids and *Ms clock values.
 func TestAPIRetainedRoomAnswersMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+(Ms|At))":\d+`)
 	answers := map[string][]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
@@ -1359,6 +1379,7 @@ func TestAPIRetainedRoomAnswersMatchNativeBytes(t *testing.T) {
 // Masked: the job's UUID, a routine slot's derived operation id, created
 // request ids and *Ms clock values.
 func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	requests := regexp.MustCompile(`req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	derived := regexp.MustCompile(`"operationId":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"`)
@@ -1449,6 +1470,7 @@ func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
 // mark, a turn_boundary claim with its page, the active-claim repeat and
 // an idle claim. Masked: created ids, attempt tokens and *Ms clock values.
 func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	token := regexp.MustCompile(`"attemptToken":"[^"]*"`)
@@ -1504,6 +1526,7 @@ func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
 // whenBusy false and true before and after the due mark. Masked: created
 // ids and *Ms clock values.
 func TestAPIChecklistFlushOfflineMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	unknown := randomUUID(t)
@@ -1557,6 +1580,7 @@ func TestAPIChecklistFlushOfflineMatchesNativeBytes(t *testing.T) {
 // waits for a member with no binding, so no step can type into a pane.
 // Masked: *Ms clock values.
 func TestAPIWakeStepOfflineMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	answers := map[string][]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
@@ -1593,6 +1617,7 @@ func TestAPIWakeStepOfflineMatchesNativeBytes(t *testing.T) {
 }
 
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		measured, open := w.identity("Waker A"), w.identity("Waker B")

@@ -31,14 +31,12 @@ import (
 func TestWorkspaceBuiltinRevivesPrivateSavedMember(t *testing.T) {
 	buildDir := t.TempDir()
 	executable := filepath.Join(buildDir, flavor.Binary)
-	args := []string{"-o", executable}
+	var flags []string
 	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
+		flags = append(flags, "-tags=nativecompat")
 	}
-	args = append(args, "../../../cmd/tmt")
-	build := clitest.FixtureBuild(t.Context(), args...)
-	if body, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build private Core: %v\n%s", err, body)
+	if err := clitest.CopyBuild(t.Context(), executable, "../../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
 	}
 	const fake = `package main
 
@@ -75,7 +73,7 @@ func main() {
 		t.Fatal(err)
 	}
 	fakeBinary := filepath.Join(buildDir, "codex")
-	build = clitest.FixtureBuild(t.Context(), "-o", fakeBinary, source)
+	build := clitest.FixtureBuild(t.Context(), "-o", fakeBinary, source)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private fake Codex: %v\n%s", err, body)
 	}

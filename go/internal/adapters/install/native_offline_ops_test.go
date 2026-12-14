@@ -19,6 +19,7 @@ import (
 )
 
 func TestOfflineOpsActivationMatchesNative(t *testing.T) {
+	t.Parallel()
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,9 +29,8 @@ func TestOfflineOpsActivationMatchesNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	command := filepath.Join(world, "fixture-tmt")
-	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", command, "../../../cmd/tmt")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build private Go CLI: %v\n%s", err, output)
+	if err := clitest.CopyBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
 	}
 	const binary = "tmt-ops"
 	artifact := []byte("private Ops fixture, never executed")
@@ -154,6 +154,7 @@ func TestOfflineOpsActivationMatchesNative(t *testing.T) {
 }
 
 func TestOfflineExtensionProductsMatchNative(t *testing.T) {
+	t.Parallel()
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -163,9 +164,8 @@ func TestOfflineExtensionProductsMatchNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	command := filepath.Join(world, "fixture-tmt")
-	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", command, "../../../cmd/tmt")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build private Go CLI: %v\n%s", err, output)
+	if err := clitest.CopyBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		product string

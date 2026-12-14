@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -31,6 +33,55 @@ func FixtureBuild(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", append([]string{"build"}, args...)...)
 	cmd.Env = FixtureCompilerEnvironment()
 	return cmd
+}
+
+// CachedBuild links a repository fixture once per package test process and
+// exact flag set. The result belongs to BeginProcessRoots. Callers that need
+// a particular basename, or may change the binary, must use CopyBuild.
+func CachedBuild(ctx context.Context, pkg string, flags ...string) (string, error) {
+	if buildRoot == "" {
+		return "", errors.New("fixture build outside guarded process roots")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	key := strings.Join(append([]string{pkg}, flags...), "\x00")
+	build := sync.OnceValues(func() (string, error) {
+		dir, err := os.MkdirTemp(buildRoot, "build-")
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(dir, "fixture")
+		args := append(slices.Clone(flags), "-o", path, pkg)
+		if out, err := FixtureBuild(ctx, args...).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("build %s: %w\n%s", pkg, err, out)
+		}
+		return path, nil
+	})
+	entry, _ := builds.LoadOrStore(key, build)
+	return entry.(func() (string, error))()
+}
+
+var buildRoot string
+var builds sync.Map
+
+// CopyBuild gives each world its own executable inode.
+func CopyBuild(ctx context.Context, dst, pkg string, flags ...string) error {
+	path, err := CachedBuild(ctx, pkg, flags...)
+	if err != nil {
+		return err
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0700)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, src)
+	return errors.Join(err, file.Close())
 }
 
 // FixtureCompilerEnvironment is the pre-guard Go toolchain environment for
@@ -538,7 +589,12 @@ func BeginProcessRoots() (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	cleanup := func() error { return os.RemoveAll(dir) }
+	buildRoot = dir
+	cleanup := func() error {
+		buildRoot = ""
+		builds.Clear()
+		return os.RemoveAll(dir)
+	}
 	fixtureHome := filepath.Join(dir, "home")
 	if err := os.Mkdir(fixtureHome, 0700); err != nil {
 		return nil, errors.Join(err, cleanup())
