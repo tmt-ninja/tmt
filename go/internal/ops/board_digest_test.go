@@ -64,7 +64,7 @@ func TestBoardDigestSourcesAndRetention(t *testing.T) {
 	}{
 		{`[]`, nil, false}, {`["digest","stats-2"]`, []string{"digest", "stats-2"}, false}, {`["ops"]`, nil, true}, {`["-bad"]`, nil, true}, {`["digest","digest"]`, nil, true},
 	} {
-		path := a.snapshot().ConfigPath
+		path := sceneConfigFile(t, a)
 		if err := os.WriteFile(path, []byte("[labels]\nsources="+tc.sources+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}

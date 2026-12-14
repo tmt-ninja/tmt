@@ -36,7 +36,7 @@ func TestQuestionMarkOpensHelpAndChoosingMotionSavesItOnTheLane(t *testing.T) {
 	if app.help == nil {
 		t.Fatal("a value row keeps the panel open")
 	}
-	config := app.snapshot().ConfigPath
+	config := sceneConfigFile(t, app)
 	core := fakeTMT(t, `case "$1" in
 config) printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(config, "ops.toml")+`config.toml"}}' ;;
 *) exit 9 ;;

@@ -11,7 +11,7 @@ import (
 // idleTMT answers the squad's room and the config paths of the scene.
 func idleTMT(t *testing.T, app *boardApp) *Core {
 	t.Helper()
-	config := app.snapshot().ConfigPath
+	config := sceneConfigFile(t, app)
 	return fakeTMT(t, `case "$1 $2" in
 "room show") printf '%s\n' '{"room":{"id":"`+sceneRoom+`","name":"squad-product","retired":false}}' ;;
 config*) printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(config, "ops.toml")+`config.toml"}}' ;;

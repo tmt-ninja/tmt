@@ -29,6 +29,7 @@ func boardLooks() []struct {
 }
 
 func TestOpeningFramesMatchTheNativeBoard(t *testing.T) {
+	t.Parallel()
 	activity := TabActivity
 	terminal := boardLooks()[2].look.Theme
 	for _, look := range []struct {

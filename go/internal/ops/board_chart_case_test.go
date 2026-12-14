@@ -267,10 +267,7 @@ func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
 		}
 	default:
 		editor := open()
-		config, err := ReadConfig(filepath.Join(t.TempDir(), "idle-editor.toml"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		config := &Config{document: mustParseTOML(t, "")}
 		editor.pending = false
 		setting, serr := config.IdleAlert(editor.name)
 		if serr != nil {
@@ -949,10 +946,7 @@ func newMemberLoaded(t *testing.T) *launchLoaded {
 	if problem != "" {
 		t.Fatal(problem)
 	}
-	config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-new-member-missing"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	config := &Config{document: mustParseTOML(t, "")}
 	return &launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt",
 		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}}}}
 }
@@ -1122,10 +1116,7 @@ func switchCase(t *testing.T, scene string, look Look) *boardApp {
 		if problem != "" {
 			t.Fatal(problem)
 		}
-		config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-switch-missing"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		config := &Config{document: mustParseTOML(t, "")}
 		app.finishedSwitchLoad(&launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt", choices: map[string]launchChoices{}})
 		c.fields[0] = tui.NewEditor("claude")
 	}

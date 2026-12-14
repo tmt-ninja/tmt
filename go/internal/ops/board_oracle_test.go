@@ -130,30 +130,34 @@ func modifierDebug(modifier tui.Modifier) string {
 // "from:count=style" runs, styles named by their Debug text.
 func encodeFrame(buffer *tui.Buffer) (lines, runs []string) {
 	width := int(buffer.Area.Width)
+	var text, row strings.Builder
 	for y := 0; y*width < len(buffer.Content); y++ {
-		cells := append([]tui.BufferCell(nil), buffer.Content[y*width:(y+1)*width]...)
-		// The recorder reads the TestBackend, which ratatui's diff never
-		// writes past a wide grapheme: those cells keep the blank default.
-		for index := 0; index < len(cells); index++ {
-			for skip := clistyle.DisplayWidth(cells[index].Symbol) - 1; skip > 0 && index+1 < len(cells); skip-- {
-				index++
-				cells[index] = tui.BufferCell{Symbol: " "}
+		cells := buffer.Content[y*width : (y+1)*width]
+		text.Grow(width)
+		from, skip := 0, 0
+		var style tui.BufferCell
+		for index, cell := range cells {
+			// The TestBackend leaves cells covered by a wide grapheme blank.
+			if skip > 0 {
+				cell = tui.BufferCell{Symbol: " "}
+				skip--
+			} else if len(cell.Symbol) != 1 || cell.Symbol[0] >= 0x80 {
+				skip = clistyle.DisplayWidth(cell.Symbol) - 1
 			}
-		}
-		var text strings.Builder
-		for _, cell := range cells {
 			text.WriteString(cell.Symbol)
-		}
-		lines = append(lines, strings.TrimRight(text.String(), " \t\n"))
-		var row []string
-		from := 0
-		for index := 1; index <= len(cells); index++ {
-			if index == len(cells) || cellDebug(cells[index]) != cellDebug(cells[from]) {
-				row = append(row, fmt.Sprintf("%d:%d=%s", from, index-from, cellDebug(cells[from])))
-				from = index
+			cell.Symbol = ""
+			if index == 0 {
+				style = cell
+			} else if cell != style {
+				fmt.Fprintf(&row, "%d:%d=%s ", from, index-from, cellDebug(style))
+				from, style = index, cell
 			}
 		}
-		runs = append(runs, strings.Join(row, " "))
+		fmt.Fprintf(&row, "%d:%d=%s", from, width-from, cellDebug(style))
+		lines = append(lines, strings.TrimRight(text.String(), " \t\n"))
+		runs = append(runs, row.String())
+		text.Reset()
+		row.Reset()
 	}
 	return lines, runs
 }
@@ -193,6 +197,7 @@ func assertFrame(t *testing.T, state, look string, buffer *tui.Buffer) {
 }
 
 func TestBoardOracleDecodes(t *testing.T) {
+	t.Parallel()
 	oracle, err := loadBoardOracle()
 	if err != nil {
 		t.Fatal(err)
