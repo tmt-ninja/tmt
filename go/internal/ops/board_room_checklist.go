@@ -516,7 +516,7 @@ func (a *boardApp) roomInput(c *roomChecklist, event tui.Event) {
 			// its parent; any other screen hides the dialog where it is.
 			switch c.screen.kind {
 			case roomConfirm:
-				a.roomChoose(c, "cancel")
+				a.roomChoose(c, "cancel", nil)
 			case roomActions, roomFilters:
 				c.show(roomScreen{kind: roomList}, "")
 			case roomMembers:
@@ -676,12 +676,15 @@ func (a *boardApp) roomInput(c *roomChecklist, event tui.Event) {
 	if c.screen.kind == roomList {
 		state = c.list
 	}
+	// input consumes the frame. Confirm must check visibility against the
+	// same paint that routed this event, never a reconstructed list.
+	painted := state.frame
 	if input := state.input(event); input != nil && input.Kind == tui.PickerInputEvent && input.Event.Kind == tui.PickerConfirm {
-		a.roomChoose(c, input.Event.Value)
+		a.roomChoose(c, input.Event.Value, painted)
 	}
 }
 
-func (a *boardApp) roomChoose(c *roomChecklist, id string) {
+func (a *boardApp) roomChoose(c *roomChecklist, id string, painted *tui.FrameMap) {
 	switch c.screen.kind {
 	case roomRooms:
 		if id == "refresh" {
@@ -820,7 +823,7 @@ func (a *boardApp) roomChoose(c *roomChecklist, id string) {
 		case "review":
 			c.review()
 		case "confirm":
-			c.apply(a)
+			c.apply(a, painted)
 		}
 	case roomReorder:
 		switch id {
@@ -935,9 +938,9 @@ func (c *roomChecklist) deleting() bool {
 	return c.submit != nil && c.submit.Action.Kind == ActionItem && c.submit.Action.Mutation.Kind == MutationDelete
 }
 
-func (c *roomChecklist) apply(a *boardApp) {
+func (c *roomChecklist) apply(a *boardApp, frame *tui.FrameMap) {
 	visible := false
-	if frame := c.panel.frame; frame != nil && frame.List != nil {
+	if frame != nil && frame.List != nil {
 		for _, row := range frame.List.Geometry {
 			visible = visible || row.ID == "confirm" && row.Visible.Height > 0 && row.Visible.Width >= 14
 		}
