@@ -13,8 +13,40 @@ import tempfile
 race = importlib.import_module("race-shards")
 pair_skips = importlib.import_module("pair-skips")
 GO = [*race.GO_TEST, "-tags", "nativecompat"]
-MATRIX = ("cli-0", "cli-1", "remainder")
 EXECUTABLES = {"tmt", "tmt-driver-herdr"}
+
+# Keep the release readers/writers together, independently of same-command
+# output comparisons. Mixed scenarios (e.g. PTY reentry) stay intact. The
+# budgeted workspace cases still run alone, including the Rust codec pair.
+COMPATIBILITY = {
+    "test/parity": (
+        "TestFreshSchemaMatchesNative",
+        "TestNativeReleasePinsNameEveryNativeTarget",
+        "TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts",
+        "TestRollbackAfterManagedCodexCapture",
+        "TestRollbackFlushesPendingAgyFinalAsEmpty",
+    ),
+    "internal/adapters/storage": ("TestTrialRehearsalOnNativeRootMatchesNative",),
+    "internal/adapters/install": (
+        "TestLegacyNativeHandoffSameLayoutMatchesNative",
+        "TestNativePRLockedTransferMatchesNative",
+        "TestOfflineCLIActivationMatchesNative",
+        "TestOfflineOpsActivationMatchesNative",
+        "TestOfflineExtensionProductsMatchNative",
+    ),
+    "internal/cli": (
+        "TestLaunchRowsConfirmAcrossRuntimes",
+        "TestPTYServeReentryConfirmsCommittedRuntime",
+        "TestPTYCallerContextMatchesNative",
+        "TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe",
+        "TestShippedHerdrApprovalPinsActivePrivateReceipt",
+        "TestNativeRenameDatabaseMatchesMainOnPrivateRoots",
+        "TestAbsentExtensionCommandsBeforeTheDefaultRootCutover",
+        "TestExtensionInstallPathsBeforeTheDefaultRootCutover",
+        "TestManagedExtensionInstallMovesTheDefaultRootFirst",
+        "TestExtensionLifecycleHumanMatchesNative",
+    ),
+}
 
 
 def digest(path):
@@ -35,18 +67,22 @@ def assignments(plan):
     if (len(workspace) != int(os.environ["WORKSPACE_BUDGET_COUNT"])
             or any(pkg not in budget_packages for pkg, _ in workspace)):
         raise ValueError("Nativecompat workspace inventory differs from the isolated selection")
-    cli_package = module + "/internal/cli"
-    cli = {key for key in inventory - workspace if key[0] == cli_package}
-    parts = {"cli-0": set(), "cli-1": set(), "remainder": inventory - workspace - cli,
-             "workspace": workspace}
+    compatibility = race.identities([[module + "/" + pkg, name]
+                                     for pkg, names in COMPATIBILITY.items() for name in names],
+                                    "nativecompat state and rollback")
+    # -run and -skip match names across packages. Reject stale names and
+    # collisions before scheduling, even when a package moves.
+    names = {name for _, name in compatibility}
+    race.exact(compatibility, {key for key in inventory - workspace if key[1] in names},
+               "nativecompat state and rollback")
+    remaining = inventory - workspace - compatibility
+    cli = {key for key in remaining if key[0] == module + "/internal/cli"}
     # Standalone race durations are the available proxy; membership comes
     # only from the nativecompat listing, with a default for unknown names.
     costs = race.duration_weights().get("internal/cli", {})
-    load = dict.fromkeys(MATRIX[:2], 0)
-    for key in sorted(cli, key=lambda key: (-costs.get(key[1], 100), key)):
-        shard = min(load, key=lambda shard: (load[shard], len(parts[shard]), shard))
-        parts[shard].add(key)
-        load[shard] += costs.get(key[1], 100)
+    left, right = race.balance(cli, 2, costs)
+    parts = {"cli-0": left, "cli-1": right, "remainder": remaining - cli,
+             "compatibility": compatibility, "workspace": workspace}
     if any(not part for part in parts.values()):
         raise ValueError("Nativecompat plan has an empty partition")
     return parts
@@ -86,8 +122,9 @@ def setup(path, inputs, cli):
         print(f"TMT_GO_HERDR_ORACLE={inputs / 'tmt-driver-herdr'}", file=env)
 
 
-def run_pairs(args, module, selected):
+def run_pairs(args, module, selected, *, require_all):
     started, finished = set(), {}
+    skipped = False
     with tempfile.TemporaryDirectory() as temp:
         allow = Path(temp) / "allow.txt"
         original = Path("test/parity/pair-skip-allow.txt")
@@ -103,6 +140,9 @@ def run_pairs(args, module, selected):
                 checker.stdin.write(line)
                 event = json.loads(line)
                 name, action = event.get("Test"), event["Action"]
+                if require_all and action == "skip" and name:
+                    race.report(f"Required compatibility case skipped: {event['Package']} {name}")
+                    skipped = True
                 if not name or "/" in name:
                     continue
                 key = event["Package"], name
@@ -117,7 +157,7 @@ def run_pairs(args, module, selected):
             checker.stdin.close()
             test_status = child.wait()
             skip_status = checker.wait()
-            status = test_status or skip_status
+            status = test_status or skip_status or int(skipped)
             report = Path(temp) / "skips.txt"
             if report.exists():
                 race.report(report.read_text().rstrip())
@@ -127,18 +167,24 @@ def run_pairs(args, module, selected):
 def run(shard, path, output):
     document = load_plan(path)
     module = document["module"]
-    selected = assignments(document)[shard]
+    parts = assignments(document)
+    selected = parts[shard]
     budget = race.budget_pattern().pattern
+    oracle = Path(os.environ["TMT_GO_PARITY_NATIVE"])
+    if not oracle.is_absolute() or digest(oracle) != document["oracles"]["tmt"]:
+        raise ValueError("Wrong pinned native CLI for nativecompat pairs")
     if shard == "workspace":
         args = ["-p", "1", "-run", budget, *os.environ["WORKSPACE_BUDGET_PACKAGES"].split()]
         status, started, finished = race.record_tests(GO, "25m", args)
     else:
         if shard == "remainder":
-            args = ["-skip", budget, *(pkg for pkg in document["packages"] if pkg != module + "/internal/cli")]
+            excluded = "|".join(sorted(name for _, name in parts["compatibility"]))
+            args = ["-skip", f"{budget}|^({excluded})$",
+                    *(pkg for pkg in document["packages"] if pkg != module + "/internal/cli")]
         else:
             names = "|".join(sorted(name for _, name in selected))
-            args = ["-run", f"^({names})$", "./internal/cli"]
-        status, started, finished = run_pairs(args, module, selected)
+            args = ["-run", f"^({names})$", *sorted({pkg for pkg, _ in selected})]
+        status, started, finished = run_pairs(args, module, selected, require_all=shard == "compatibility")
     race.write_receipt(output, module, status, started, finished, planSha256=digest(path))
     return status
 
@@ -147,7 +193,7 @@ def verify(path, directory):
     document = load_plan(path)
     module = document["module"]
     parts = assignments(document)
-    primary = set().union(*(parts[shard] for shard in MATRIX))
+    primary = set().union(*(tests for shard, tests in parts.items() if shard != "workspace"))
     for package, test in pair_skips.read_allowed(Path("test/parity/pair-skip-allow.txt")):
         if (package, test.split("/", 1)[0]) not in primary:
             raise ValueError(f"Paired skip allow-list entry did not run in the primary suite: {package} {test}")
@@ -157,6 +203,8 @@ def verify(path, directory):
         if record["planSha256"] != digest(path):
             raise ValueError(f"{shard} ran a different nativecompat plan")
         results = race.receive(record, shard, expected, document["context"], module)
+        if shard in ("compatibility", "workspace") and "skip" in results.values():
+            raise ValueError(f"Required {shard} evidence skipped")
         if record["exitCode"] != 0 or "fail" in results.values() or union.intersection(results):
             raise ValueError(f"Failed or overlapping nativecompat partition: {shard}")
         union.update(results)

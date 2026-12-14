@@ -84,6 +84,11 @@ Selected missing, failed, cancelled or unexpectedly skipped work and empty disco
 cannot satisfy required gates. Publication reuses the native aggregate's scope-skip
 proof with check-suite provenance, never recomputed selection or bare skips.
 
+The [Go dispatch planner](go/scripts/pairs-shards.py) separates pinned state handoff
+and rollback from command comparisons within one exact nativecompat inventory.
+The [release pins](go/test/parity/native-release.pins) supply the historical readers
+and writers. Reviewed output differences belong in the affected Go test fixtures.
+
 ## Runtime layers
 
 `go/internal/core` owns pure domain policy. `internal/ports` defines interfaces over
