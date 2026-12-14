@@ -16,7 +16,7 @@ export function componentPreview(): Plugin {
   }
   for (const name of readdirSync('e2e').filter((name) => name.endsWith('.ts'))) {
     const source = readFileSync(path.join('e2e', name), 'utf8');
-    for (const [, entry] of source.matchAll(/['"`]\/((?:src|test)\/[\w-]+\.tsx?)['"`]/g))
+    for (const [, entry] of source.matchAll(/['"`]\/((?:src|test|e2e)\/[\w-]+\.tsx?)['"`]/g))
       input[entry] = entry;
   }
   const style = '\0component-style:';
@@ -27,10 +27,20 @@ export function componentPreview(): Plugin {
       return {
         build: {
           outDir: 'node_modules/.colab-preview',
+          // Render probes watch component names and crash fixtures inspect exception text.
+          minify: false,
+          cssMinify: false,
           rollupOptions: {
             input,
             preserveEntrySignatures: 'strict',
-            output: { entryFileNames: '[name].js' },
+            output: {
+              entryFileNames: '[name].js',
+              // Keep the lazy TUI model observable at its own URL in the network trace.
+              chunkFileNames: (chunk) =>
+                chunk.moduleIds.some((id) => id.endsWith('/docs/tui/model.ts'))
+                  ? 'docs/tui/model.js'
+                  : 'assets/[name]-[hash].js',
+            },
           },
         },
       };
@@ -39,10 +49,15 @@ export function componentPreview(): Plugin {
       this.emitFile({ type: 'asset', fileName: 'index.html', source: readFileSync('index.html') });
     },
     configurePreviewServer(server) {
-      server.middlewares.use((request, _response, next) => {
-        const [url, query] = (request.url ?? '').split('?');
-        if (Object.hasOwn(input, url.slice(1)) && !url.endsWith('.html'))
-          request.url = url + '.js' + (query ? '?' + query : '');
+      server.middlewares.use((request, response, next) => {
+        const url = request.url?.split('?')[0] ?? '';
+        // A rewrite would evaluate the same file twice, under the source URL used by
+        // page.evaluate and the built URL used by HTML and other modules.
+        if (Object.hasOwn(input, url.slice(1)) && !url.endsWith('.html')) {
+          response.setHeader('Content-Type', 'text/javascript');
+          response.end(`export * from ${JSON.stringify(url + '.js')};`);
+          return;
+        }
         next();
       });
     },

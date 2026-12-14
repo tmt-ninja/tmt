@@ -22,7 +22,8 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', reducedMotion: 'reduce' },
   reporter: [[process.env.CI ? 'dot' : 'list'], [`${guard}/web-server-reporter.ts`]],
   webServer: {
-    command: `./node_modules/.bin/vp build --mode e2e && node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
+    // React's development build keeps the Profiler callbacks used by first-commit tests.
+    command: `NODE_ENV=development ./node_modules/.bin/vp build --mode e2e && node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
     env: { TMT_PLAYWRIGHT_SERVER_EXIT: serverExit, TMT_PLAYWRIGHT_RUNNER_PID: String(process.pid) },
     url: baseURL,
     reuseExistingServer: false,
