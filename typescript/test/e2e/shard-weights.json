@@ -7,7 +7,6 @@
   "adapterTestsSeconds": 0,
   "defaultSeconds": 5,
   "files": {
-    "activity-hooks.e2e.test.ts": 4,
     "binding-reconciliation.e2e.test.ts": 15,
     "caller-context.e2e.test.ts": 9,
     "capture-limits.e2e.test.ts": 3,

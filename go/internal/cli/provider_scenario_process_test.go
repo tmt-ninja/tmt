@@ -18,7 +18,7 @@ import (
 )
 
 // providerScenario runs the e2e image's provider runtime,
-// go/test/fixtures/claude-hook-fixture, installed as `claude` or `codex`, in
+// go/test/fixtures/claude-hook-fixture, installed as `claude`, `codex` or `agy`, in
 // a private tmux pane: each scenario step runs the arm's CLI from inside that
 // provider process and the fixture stages one {code, badge, stdout, stderr}
 // report, as typescript/test/e2e does with /opt/tmt-tests/claude and
@@ -45,7 +45,7 @@ func (w *cliProcessWorld) providerScenario() *providerScenario {
 	fixture := filepath.Join(w.t.TempDir(), "fixture")
 	buildPrivateFixture(w.t, w.ctx, fixture, "../../test/fixtures/claude-hook-fixture")
 	runtime := map[string]string{}
-	for _, provider := range []string{"claude", "codex"} {
+	for _, provider := range []string{"claude", "codex", "agy"} {
 		dir := filepath.Join(w.sandbox, "runtime-"+provider)
 		if err := os.Mkdir(dir, 0700); err != nil {
 			w.t.Fatal(err)
@@ -244,11 +244,16 @@ func readScenarioReport(t *testing.T, report string) []scenarioResult {
 // owner is a caller in the scenario server's first pane, as the e2e
 // fixture's runJsonCli is: it initializes that server for the scenario.
 func (p *providerScenario) owner() *cliProcessWorld {
+	return p.callerIn(strings.TrimSpace(p.server.Run("display-message", "-p", "#{pane_id}")))
+}
+
+// callerIn is a caller whose tmux pane is pane, as runJsonCli with a pane.
+func (p *providerScenario) callerIn(pane string) *cliProcessWorld {
 	caller := *p.w
 	caller.env = maps.Clone(p.w.env)
 	caller.env["PATH"] = clitest.ToolPath
 	caller.env["TMUX"] = p.server.Socket + "," + strings.TrimSpace(p.server.Run("display-message", "-p", "#{pid}")) + ",0"
-	caller.env["TMUX_PANE"] = strings.TrimSpace(p.server.Run("display-message", "-p", "#{pane_id}"))
+	caller.env["TMUX_PANE"] = pane
 	return &caller
 }
 
