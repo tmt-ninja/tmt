@@ -67,7 +67,6 @@
   "test/e2e/workspace-snapshot.e2e.test.ts": 58.279,
   "test/native/answer.test.ts": 1.868,
   "test/native/api.test.ts": 30.137,
-  "test/native/binding.test.ts": 3.92,
   "test/native/caller-isolation.test.ts": 0.639,
   "test/native/caller-pane-budget.test.ts": 12.184,
   "test/native/check.test.ts": 1.83,

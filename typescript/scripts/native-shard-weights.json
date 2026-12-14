@@ -8,7 +8,6 @@
   "files": {
     "answer.test.ts": 2,
     "api.test.ts": 25,
-    "binding.test.ts": 4,
     "caller-isolation.test.ts": 1,
     "caller-pane-budget.test.ts": 13,
     "check.test.ts": 3,
