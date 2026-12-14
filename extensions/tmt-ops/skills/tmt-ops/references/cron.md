@@ -57,9 +57,10 @@ tmt ops sq cron rm product c1
 Members can add, edit, pause, resume and remove their own jobs. Only the user or
 squad lead can manage other members’ jobs, reassign jobs or send now. Ops
 notifies the lead of member changes when possible. `--identity`
-selects an explicit actor; otherwise the verified caller wins, then the user
-only when no caller exists. An ordinary identified member cannot fall back
-to the user. Add accepts `--paused`; edit accepts the same schedule flags or
+selects an explicit actor. Otherwise Ops uses the verified caller. Only an
+unbound caller identified as human can use the recorded user by default.
+Unbound agents and unknown callers must supply `--identity`.
+Add accepts `--paused`; edit accepts the same schedule flags or
 `--message`. Reassignment clears no owner but retains its pause; resume separately.
 
 Messages must be nonempty and are retained exactly, without substitution. Jobs
