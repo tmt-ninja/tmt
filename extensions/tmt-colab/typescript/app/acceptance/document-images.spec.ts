@@ -1,12 +1,34 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import { patchArgs, createPage, revokeMachine, freePort, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+
+function observeReads(page: Page, reads: Response[]) {
+  page.on('response', (response) => {
+    if (response.url().includes('/objects/read/')) reads.push(response);
+  });
+}
+
+async function decodedBlockImage(page: Page, name: string) {
+  const image = page.getByRole('img', { name, exact: true });
+  await expect(image).toHaveAttribute('src', /^blob:/);
+  await expect(image).toHaveJSProperty('naturalWidth', 1);
+}
+
+// The server hides a failed permit recheck as 404. Keep the original 200 gate
+// even if the browser later recovers by minting a fresh permit.
+function decodedRead(reads: Response[]) {
+  expect(reads.map((read) => read.status())).toEqual([200]);
+  const response = reads[0]!;
+  expect(response.request().method()).toBe('GET');
+  return response;
+}
+
 /** For the report of a failed case (#7402): what the page's frame holds where its images should
  * be. Only the labels of its image placeholders and the size of its body: no URL, no page text. A
  * refused image leaves a labelled placeholder; a frame without its images leaves none. */
@@ -127,24 +149,17 @@ test('mounted block images use exact private ciphertext GETs and close with read
       ]),
     );
 
-    const observe = (context: typeof owner.context) =>
-      context.waitForEvent('request', {
-        predicate: (request) => request.url().includes('/objects/read/'),
-      });
-    const ownerGet = observe(owner.context);
-    const page = await openPage(door, owner, created);
-    const request = await ownerGet;
-    const response = (await request.response())!;
-    expect(response.status()).toBe(200);
+    const ownerReads: Response[] = [];
+    const page = await openPage(door, owner, created, (tab) => observeReads(tab, ownerReads));
+    await decodedBlockImage(page, 'Exact original');
+    const response = decodedRead(ownerReads);
+    const request = response.request();
     const bytes = await response.body();
     const digest = createHash('sha256').update(bytes).digest('hex');
     const etag = `"${digest}"`;
     expect(response.headers()['etag']).toBe(etag);
     expect(response.headers()['cache-control']).toBe('private, no-cache');
     expect(bytes.equals(PNG)).toBe(false);
-    const tile = page.getByRole('img', { name: 'Exact original' });
-    await expect(tile).toHaveAttribute('src', /^blob:/);
-    await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
 
     const url = request.url();
     const proof = (await request.headerValue('tmt-object-proof'))!;
@@ -184,12 +199,13 @@ test('mounted block images use exact private ciphertext GETs and close with read
       ).status(),
     ).toBe(400);
 
-    const otherGet = observe(owner.context);
-    const otherTab = await openPage(door, owner, created);
-    const otherRequest = await otherGet;
+    const otherReads: Response[] = [];
+    const otherTab = await openPage(door, owner, created, (tab) => observeReads(tab, otherReads));
+    await decodedBlockImage(otherTab, 'Exact original');
+    const otherRequest = decodedRead(otherReads).request();
     const otherProof = (await otherRequest.headerValue('tmt-object-proof'))!;
+    expect(otherProof).toMatch(/^[0-9a-f-]{36}$/);
     expect(otherProof).not.toBe(proof);
-    expect((await otherRequest.response())!.status()).toBe(200);
     expect(
       (await otherTab.request.get(url, { headers: { 'tmt-object-proof': otherProof } })).status(),
     ).toBe(404);
@@ -204,23 +220,21 @@ test('mounted block images use exact private ciphertext GETs and close with read
     colab(['share', 'mode', readerSource.pageId, 'link', '--yes']);
     const link = colab(['share', 'link', 'add', readerSource.pageId, '--yes']);
     // The opaque reader frame still uses its existing trusted-parent data URL bridge.
-    let readerGet: ReturnType<typeof observe> | undefined;
+    const readerReads: Response[] = [];
     const reader = await openReaderLink(
       world,
       door,
       link.readerPath,
       'object-http-reader',
-      (page) => {
-        readerGet = observe(page.context());
-      },
+      (page) => observeReads(page, readerReads),
     );
     const readerTile = reader.page.frameLocator('iframe').locator('#reader-original');
     await expect(readerTile).toHaveAttribute('src', /^data:image\/png;base64,/);
-    const readerRequest = await readerGet!;
+    await expect(readerTile).toHaveJSProperty('naturalWidth', 1);
+    const readerRequest = decodedRead(readerReads).request();
     const readerHeaders = {
       'tmt-object-proof': (await readerRequest.headerValue('tmt-object-proof'))!,
     };
-    expect((await readerRequest.response())!.status()).toBe(200);
     colab(['share', 'link', 'reset', readerSource.pageId, link.linkId, '--yes']);
     await expect(
       reader.page.getByRole('heading', { name: 'Access ended', level: 2 }),
@@ -270,8 +284,13 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
     );
     const minted: string[][] = [];
     const requests: string[] = [];
-    owner.context.on('page', (page) =>
-      page.on('websocket', (socket) => {
+    const reads: Response[] = [];
+    const page = await openPage(door, owner, created, (tab) => {
+      observeReads(tab, reads);
+      tab.on('request', (request) => {
+        if (request.url().includes('/objects/read/')) requests.push(request.url());
+      });
+      tab.on('websocket', (socket) => {
         socket.on('framesent', ({ payload }) => {
           if (typeof payload !== 'string' || !payload.includes('"httpreadbatch"')) return;
           const request = JSON.parse(payload).request;
@@ -279,23 +298,20 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
             request.selectors.map((selector: { attachmentId: string }) => selector.attachmentId),
           );
         });
-      }),
-    );
-    owner.context.on('request', (request) => {
-      if (request.url().includes('/objects/read/')) requests.push(request.url());
+      });
     });
-    const page = await openPage(door, owner, created);
+    // Both descriptors must reach the negotiated batch. Its indexed replies
+    // arrive independently, so the first decoded tile says nothing about the second.
+    await expect.poll(() => minted.map((batch) => batch.length)).toEqual([2]);
+    expect(new Set(minted[0])).toEqual(new Set(ids));
+    await expect.poll(() => reads.map((read) => read.status())).toEqual([200, 200]);
     for (let index = 1; index <= ids.length; index++) {
-      const image = page.getByRole('img', { name: `Batch image ${index}` });
-      await expect(image).toHaveAttribute('src', /^blob:/);
-      await expect
-        .poll(() => image.evaluate((tile: HTMLImageElement) => tile.naturalWidth))
-        .toBe(1);
+      await decodedBlockImage(page, `Batch image ${index}`);
     }
     expect(minted).toHaveLength(1);
-    expect(new Set(minted[0])).toEqual(new Set(ids));
     expect(new Set(requests).size).toBe(2);
     expect(requests).toHaveLength(2);
+    expect(reads.map((read) => read.request().method())).toEqual(['GET', 'GET']);
   });
 });
 

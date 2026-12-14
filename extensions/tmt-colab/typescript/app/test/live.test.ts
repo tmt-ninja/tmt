@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { uploadBlockFile } from '../src/block-uploads.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
 import type { LiveAskOptions } from '../src/live-ask.js';
 import {
@@ -971,7 +972,7 @@ it('slow Ask verification keeps one latest view while source export reads the co
   }
 });
 
-it('the first snapshot shows the document at once; threads and asks follow once verified', async () => {
+it('the first snapshot shows the document at once; threads, asks and block uploads wait for verification', async () => {
   asks.project.mockClear();
   let release!: () => void;
   asks.project.mockImplementationOnce(
@@ -1016,6 +1017,11 @@ it('the first snapshot shows the document at once; threads and asks follow once 
       attachmentSettled = true;
     });
     expect(await live.discussion.attachments.limits()).toEqual({ reason: 'unavailable' });
+    const upload = vi
+      .spyOn(live.files.attachments, 'upload')
+      .mockRejectedValue(new Error('refused'));
+    const input = { filename: 'notes.txt', mediaType: 'text/plain', bytes: Uint8Array.of(65) };
+    const dropped = expect(uploadBlockFile(live.files, input)).rejects.toThrow('refused');
     // Before any object request, the document read is rejected by the availability fence.
     const earlyRead = await live.discussion.attachments
       .read(documentRead)
@@ -1025,6 +1031,7 @@ it('the first snapshot shows the document at once; threads and asks follow once 
     expect((earlyRead as Error).message).not.toBe('reached the snapshot');
     await vi.advanceTimersByTimeAsync(0);
     expect(attachmentSettled).toBe(false);
+    expect(upload).not.toHaveBeenCalled();
     const seen: PageView[] = [];
     live.subscribe(
       (value) => seen.push(value),
@@ -1035,6 +1042,12 @@ it('the first snapshot shows the document at once; threads and asks follow once 
     release();
     await settling;
     expect(attachmentSettled).toBe(true);
+    await dropped;
+    expect(upload).toHaveBeenCalledExactlyOnceWith(
+      input,
+      live.files.target(),
+      expect.any(Function),
+    );
     await vi.waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[1].discussionPending).toBeUndefined();
     expect(seen[1].attachmentsReady).toBe(true);
@@ -1065,8 +1078,16 @@ it('attachment readiness refuses when first-view verification fails', async () =
   try {
     expect((await live.snapshot()).discussionPending).toBe(true);
     const settling = live.discussion.attachments.settle();
+    const upload = vi.spyOn(live.files.attachments, 'upload');
+    const dropped = uploadBlockFile(live.files, {
+      filename: 'notes.txt',
+      mediaType: 'text/plain',
+      bytes: Uint8Array.of(65),
+    });
     fail(new Error('Invalid discussion signature'));
     await expect(settling).rejects.toThrow();
+    await expect(dropped).rejects.toThrow();
+    expect(upload).not.toHaveBeenCalled();
     expect(await live.discussion.attachments.limits()).toEqual({ reason: 'unavailable' });
   } finally {
     live.close();

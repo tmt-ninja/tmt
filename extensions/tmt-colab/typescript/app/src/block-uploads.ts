@@ -2,6 +2,7 @@ import { attachment } from '@tmt/colab-client';
 import { attachmentFilename, RASTER_TYPES, storedMediaType } from './attachment-file.js';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
 import type { BlockType } from './block-model.js';
+import type { DocumentFiles } from './document-files.js';
 
 /**
  * Files a person adds to a page of blocks (#6202): each is uploaded against the page's attachment
@@ -13,6 +14,12 @@ import type { BlockType } from './block-model.js';
 export interface BlockFiles {
   count(): number;
   upload(input: AttachmentInput): Promise<StoredAttachment>;
+}
+
+export async function uploadBlockFile(files: DocumentFiles, input: AttachmentInput) {
+  // The first document can accept a drop while its attachment view is still verifying.
+  await files.attachments.settle?.();
+  return files.attachments.upload(input, files.target(), () => {});
 }
 
 /** Why a file is not added. */

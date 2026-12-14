@@ -10,7 +10,7 @@ import {
 import { text as strings } from './strings.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
-import type { BlockFiles } from './block-uploads.js';
+import { uploadBlockFile, type BlockFiles } from './block-uploads.js';
 import type { BlockImageSource } from './block-images.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
 import { blockRecords } from './block-projection.js';
@@ -282,8 +282,7 @@ export function LiveStructuredPage({
       pageFiles?.addToBlocks
         ? {
             count: () => listed.current,
-            upload: (input: AttachmentInput) =>
-              pageFiles.attachments.upload(input, pageFiles.target(), () => {}),
+            upload: (input: AttachmentInput) => uploadBlockFile(pageFiles, input),
           }
         : undefined,
     [pageFiles],
