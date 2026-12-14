@@ -101,6 +101,11 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 		return false
 	})
+	requests := bytes.Count(seen, []byte(mouseReports))
+	if _, err := master.Write([]byte("??")); err != nil {
+		t.Fatal(err)
+	}
+	until("mouse reports after closing Help", func() bool { return bytes.Count(seen, []byte(mouseReports)) > requests })
 	if _, err := master.Write([]byte("MM\x12q")); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +144,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 			effects = append(effects, row.Key+" "+row.Effect)
 		}
 	}
-	if got := strings.Join(effects, ","); got != "Char('M') none,Char('M') none,Char('r') refresh,Char('q') other" {
+	if got := strings.Join(effects, ","); got != "Char('?') none,<text> none,Char('M') none,Char('M') none,Char('r') refresh,Char('q') other" {
 		t.Fatalf("key handling %s", got)
 	}
 }

@@ -366,6 +366,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.cronViewed(view)
 			a.digestViewed(view)
 			a.err, a.view = nil, view
+			b.refresh = view.refresh
 			a.sampleMeters(nowMS())
 			a.observeCursor(view.cursor)
 			// The Activity read is asked again when Core's cursor moved.
@@ -390,6 +391,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				a.workspace.Selected = nil
 			}
 			a.pruneMemberPlacement()
+			if a.workspace.Selected == nil {
+				if rows := a.rows(); len(rows) > 0 {
+					a.workspace.Selected = &rows[0].Target
+				}
+			}
 		}
 	}}, true
 }
@@ -405,6 +411,10 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	refresh, _, err := config.RefreshSetting("")
+	if err != nil {
+		return nil, err
+	}
 	listed, listedErr := core.JSON("ls")
 	me, _, err := ResolveYou(core)
 	if err != nil {
@@ -414,7 +424,7 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	view := &boardView{cursor: cursor, home: home, homeRate: rates}
+	view := &boardView{cursor: cursor, home: home, homeRate: rates, refresh: refresh}
 	if home != nil {
 		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
 	}
@@ -502,3 +512,6 @@ func changeCursor(core *Core) *uint64 {
 	}
 	return nil
 }
+
+// OverlayOpen tells the terminal loop when a dialog has returned control.
+func (b *BoardSession) OverlayOpen() bool { return b.app.modalOpen() || b.app.standalone.shown }
