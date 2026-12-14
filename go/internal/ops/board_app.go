@@ -78,6 +78,7 @@ type boardApp struct {
 	// popup closes the board after a successful jump (ui --popup); opener is
 	// the view's opener program; refreshWanted asks the loop for a read.
 	popup         bool
+	viewLayer     *string
 	opener        []string
 	startProgram  func([]string) error
 	refreshWanted bool
@@ -183,6 +184,7 @@ type boardApp struct {
 	references boardInventory
 	// memberSession is the open Session modal.
 	memberSession *memberSession
+	handoff       *reloadLauncher
 	// usageReport is the last delivered usage report.
 	usageReport *heldUsageReport
 	// localZone reads chart times; nil is UTC.

@@ -21,6 +21,8 @@ import (
 // draws only changed cells.
 
 const (
+	beginFrame   = "\x1b[?2026h"
+	endFrame     = "\x1b[?2026l"
 	mouseReports = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	enterScreen  = "\x1b[?1049h\x1b[?25l" + mouseReports + "\x1b[?2004h\x1b[2J"
 	leaveScreen  = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
@@ -107,11 +109,14 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 	board.Close()
 	trace.Stage("exit.view_state", started, true)
 	started = time.Now()
-	err = board.FinishUnread(core)
-	trace.Stage("exit.acknowledgments", started, err == nil)
+	unreadErr := board.FinishUnread(core)
+	trace.Stage("exit.acknowledgments", started, unreadErr == nil)
 	trace.Close(streams.Stderr)
 	if err != nil {
 		return 1, err
+	}
+	if unreadErr != nil {
+		return 1, unreadErr
 	}
 	if err := board.Restart(); err != nil {
 		return 1, err
@@ -181,8 +186,10 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		if os.Getenv("TMUX") == "" {
 			opening.WriteString("\x1b[?u\x1b[c")
 		}
+		opening.WriteString(beginFrame)
 		frame := launch.Opening(uint16(w), uint16(h))
 		tui.WriteUpdates(&opening, tui.Diff(nil, frame))
+		opening.WriteString(endFrame)
 		_, err = out.WriteString(opening.String())
 	}
 	trace.Stage("startup.placeholder", started, err == nil)
@@ -195,14 +202,17 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	if problem != nil {
 		return nil, 1, problem
 	}
-	actions, reads, runs := StartLane(core), StartLane(core), StartLane(core)
+	board.RegisterPane(core)
+	reader := core.BoardReader()
+	actions, reads, runs := StartLane(core), StartLane(reader), StartLane(core)
 	status := session(board, tty, signals, actions, reads, runs, trace)
 	started = time.Now()
 	actions.Close()
 	reads.Close()
 	runs.Close()
-	trace.Stage("exit.lane", started, true)
-	return board, status, nil
+	problem = reader.CloseReader()
+	trace.Stage("exit.lane", started, problem == nil)
+	return board, status, problem
 }
 
 func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace) int {
@@ -267,7 +277,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
 			terminal.sync(board.SyncTerminal())
 			if text := output.paint(board, frame); text != "" {
-				if _, err := out.WriteString(text); err != nil {
+				if _, err := out.WriteString(beginFrame + text + endFrame); err != nil {
 					return 1
 				}
 			}

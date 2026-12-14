@@ -22,6 +22,51 @@ type boardPane struct {
 	lastUse      uint64
 }
 
+type boardRegistration struct {
+	path  string
+	board boardPane
+	used  time.Time
+}
+
+// RegisterPane advertises only a verified foreground board, never a popup.
+// The first launch room stays fixed as the selection moves.
+func (b *BoardSession) RegisterPane(core *Core) {
+	dir := cacheDirectory("board-panes")
+	if b.app.popup || dir == "" {
+		return
+	}
+	host := currentBoardHost(core)
+	if host == nil {
+		return
+	}
+	pane, ok := host.invokingPane()
+	if !ok || pane == "" {
+		return
+	}
+	if host.herdr != "" {
+		pane, _ = Str(Path(herdrPane(pane), "terminal_id"))
+	}
+	board := boardPane{server: host.server(), pane: pane, pid: uint32(os.Getpid())}
+	if scope := b.app.workspace.Visibility.Scope; len(scope) > 0 {
+		board.room = ptr(scope[0])
+	}
+	if !host.live(board) {
+		return
+	}
+	b.registration = &boardRegistration{path: filepath.Join(dir, strconv.Itoa(os.Getpid())+".json"), board: board}
+	b.registration.touch()
+}
+
+func (r *boardRegistration) touch() {
+	r.used = time.Now()
+	var room any
+	if r.board.room != nil {
+		room = *r.board.room
+	}
+	doc := Obj("server", r.board.server, "pane", r.board.pane, "pid", uint64(r.board.pid), "room", room, "last_use", nowMS())
+	_ = cacheReplace(r.path, []byte(Encode(doc)))
+}
+
 func decodeBoardPane(value any) (boardPane, bool) {
 	server, ok1 := Str(Path(value, "server"))
 	pane, ok2 := Str(Path(value, "pane"))

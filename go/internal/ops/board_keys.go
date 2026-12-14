@@ -195,6 +195,9 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	esc := key.Code.Kind == tui.KeyEsc
 	switch {
+	case a.memberSession != nil:
+		a.memberSessionEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.menu != nil && a.menu.anchor != nil:
 		a.menuKey(key)
 		return true
@@ -234,6 +237,12 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.orch.jobText != nil:
 		if key.Code.Kind == tui.KeyEsc || key.Code == tui.CharKey('q') {
 			a.orch.jobText = nil
+		} else if key.Code == tui.CharKey('y') && a.orch.jobText.sources != nil {
+			if len(a.orch.jobText.sources) == 0 {
+				a.say("Digest reported no price sources to copy.")
+			} else {
+				a.copyJob(strings.Join(a.orch.jobText.sources, "\n"), copyDestination)
+			}
 		} else {
 			a.orch.jobText.scroll.Input(tui.Event{Kind: tui.EventKey, Key: key})
 		}
@@ -333,6 +342,11 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	}
 	if a.searching && a.input == nil && !a.modalOpen() {
 		a.searchKey(key)
+		return
+	}
+	if key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('s') && a.conversation.sendNowHit != nil && !a.modalOpen() &&
+		(a.composerFocused() || a.input == nil && a.bindings()["ctrl-s"] == nil) {
+		a.pressSendNow()
 		return
 	}
 	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
@@ -539,6 +553,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openKeepPicker()
 	case "MarkRead":
 		a.markReadSelected()
+	case "MemberSession":
+		a.openMemberSession()
 	case "MemberNotes":
 		a.openNotes()
 	case "Timers", "AllTimers":

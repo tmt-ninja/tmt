@@ -2,8 +2,10 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
@@ -172,4 +174,66 @@ func (a *boardApp) digestSavings(identities []string) savingsSummary {
 
 func (a *boardApp) compactSavingsCaption(summary savingsSummary, width int) (string, bool) {
 	return compactSavingsCaption(summary, a.digestWindow, a.savingsUnit(), width)
+}
+
+func (a *boardApp) openDigestWindow() {
+	menu := &boardMenu{title: "Digest window"}
+	for _, w := range []DigestWindow{DigestDay, DigestWeek, DigestMonth} {
+		label := w.label()
+		if w == a.digestWindow {
+			label += " (current)"
+			menu.selected = len(menu.entries)
+		}
+		menu.entries = append(menu.entries, boardMenuEntry{id: "digest-window:" + w.argument(), label: label})
+	}
+	a.menu = menu
+}
+
+// Hold the selected row and the price sources together while Evidence is open.
+func (a *boardApp) openEstimateBasis() {
+	var ids []string
+	title := "All agents"
+	for _, row := range a.rows() {
+		if row.Target.Kind != TargetMember {
+			continue
+		}
+		if a.workspace.Selected != nil && *a.workspace.Selected == row.Target {
+			title = singleLine(row.Title)
+			ids = []string{row.Target.Identity}
+			break
+		}
+		ids = append(ids, row.Target.Identity)
+	}
+	summary := a.digestSavings(ids)
+	lines := []string{title + " · " + a.digestWindow.label(), savingsCaption(summary, a.digestWindow, a.savingsUnit(), 90)}
+	sources := []string{}
+	status, stale, _ := a.labels.digest()
+	if status != nil {
+		observed := "Status observed: " + time.UnixMilli(int64(status.observedAtMS)).UTC().Format(time.RFC3339)
+		if stale {
+			observed += " (stale)"
+		}
+		lines = append(lines, observed)
+	}
+	if status == nil || status.pricing == nil {
+		lines = append(lines, "Price table unavailable.")
+	} else {
+		p := status.pricing
+		lines = append(lines, "Price table: "+p.version+" · "+p.asOf+" · "+p.basis+" · "+p.origin)
+		for _, rate := range p.shown(time.UnixMilli(int64(a.nowMS)).UTC().Format(time.DateOnly)) {
+			line := rate.model.modelID + " · " + usdText(rate.model.perMillionInput) + " per million input tokens"
+			if rate.starts != nil {
+				line += " starting " + *rate.starts
+			}
+			lines = append(lines, line)
+		}
+		for _, model := range p.models {
+			if !slices.Contains(sources, model.source) {
+				sources = append(sources, model.source)
+			}
+		}
+		lines = append(lines, sources...)
+	}
+	lines = append(lines, "Digest estimates how many input tokens it kept out of context. Cost uses list prices for uncached input.", "Esc close · y copy price sources")
+	a.orch.jobText = &activityJobText{title: "Estimate basis · Evidence", text: sanitize(strings.Join(lines, "\n")), sources: sources}
 }

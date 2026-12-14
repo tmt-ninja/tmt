@@ -80,6 +80,7 @@ func (a *boardApp) activityJobAction(key rune) {
 
 type activityJobText struct {
 	title, text string
+	sources     []string
 	scroll      tui.ScrollState
 	outer       tui.Rect
 }

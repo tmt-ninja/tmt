@@ -18,7 +18,8 @@ import (
 
 // BoardSession is one open `tmt ops ui`.
 type BoardSession struct {
-	app *boardApp
+	registration *boardRegistration
+	app          *boardApp
 	// refresh is how often the shown view is read again; nil never.
 	refresh *time.Duration
 	// reading: a reload is out; another is not asked for until it lands.
@@ -230,6 +231,9 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 	if board.layer == "" {
 		board.layer = "default"
 	}
+	if board.layer != "default" {
+		app.viewLayer = &board.layer
+	}
 	app.reload = startReloadWatch(options.Launcher, now)
 	app.notes.enable()
 	app.orch = newOrchState(uint64(time.Now().UnixMilli()))
@@ -280,6 +284,9 @@ func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = o
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
+	if r := b.registration; r != nil && (event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventFocusGained || event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseDown) && time.Since(r.used) >= time.Second {
+		r.touch()
+	}
 	if b.view != nil && b.view.hint != nil {
 		a := b.app
 		selected, tab, pool, query := a.workspace.Selected, a.tab, a.workspace.PoolExpanded, a.workspace.Query
@@ -368,6 +375,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 		view, err := loadBoardView(core)
 		return func(a *boardApp) {
 			b.reading = false
+			defer func() {
+				if s := a.memberSession; s != nil {
+					a.sessionCurrent(s)
+				}
+			}()
 			if err != nil {
 				a.err = &err.Message
 				return
@@ -491,10 +503,15 @@ func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
 	return b.restart != nil
 }
 
-// Restart runs the command that started the board again in this process,
-// after the terminal is restored; it returns only why it could not, and
-// nil when the session did not end for a reload.
+// Restart replaces the restored board process with a reviewed member
+// command or the board launcher when reloading.
 func (b *BoardSession) Restart() *SquadError {
+	if command := b.app.handoff; command != nil {
+		if err := b.exec(command); err != nil {
+			return unavailable(err.Error())
+		}
+		return nil
+	}
 	if b.restart == nil {
 		return nil
 	}
@@ -503,6 +520,10 @@ func (b *BoardSession) Restart() *SquadError {
 
 // Close writes the latest view once, after the lanes joined.
 func (b *BoardSession) Close() {
+	if b.registration != nil {
+		_ = removeIfPresent(b.registration.path)
+		b.registration = nil
+	}
 	if b.view != nil {
 		b.view.flush(b.app)
 	}

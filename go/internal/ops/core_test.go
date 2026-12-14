@@ -70,3 +70,30 @@ esac`)
 		t.Fatalf("anonymous write = %s, %v", Encode(document), err)
 	}
 }
+
+func TestBoardReaderSharesOneSessionAndClosesItAfterLaneExit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SESSION_LOG", filepath.Join(dir, "log"))
+	owner := fakeTMT(t, `[ "$*" = "api --session" ] || exit 1
+echo opened >> "$SESSION_LOG"
+while read -r request; do
+ case "$request" in
+ *changes.cursor*) echo '{"cursor":7}' ;;
+ *) echo '{"error":{"code":"BAD_READ","message":"refused"}}' ;;
+ esac
+done
+echo closed >> "$SESSION_LOG"`).BoardReader()
+	reader := owner.Cancellable(func() bool { return false })
+	cursor := changeCursor(reader)
+	_, failure := reader.API("unknown", Obj())
+	if err := owner.CloseReader(); err != nil {
+		t.Fatal(err)
+	}
+	if cursor == nil || *cursor != 7 || failure == nil || failure.Code != "BAD_READ" {
+		t.Fatalf("cursor %v, failure %v", cursor, failure)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "log"))
+	if err != nil || string(log) != "opened\nclosed\n" {
+		t.Fatalf("session lifecycle %q %v", log, err)
+	}
+}

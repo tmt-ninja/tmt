@@ -19,6 +19,7 @@ type Core struct {
 	stop func() bool
 	// The reminder hook owns a single deadline and process group for all calls.
 	deadline time.Time
+	reader   *boardAPIReader
 }
 
 const (
@@ -277,6 +278,59 @@ func (c *Core) API(operation string, input any) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
 }
 
+// The reader belongs to one board read lane. Its cancellable Core copy
+// shares ownership with the caller that joins the lane.
+type boardAPIReader struct {
+	channel *invoke.LineChannel
+	failure *SquadError
+}
+
+// BoardReader scopes a persistent public API session to the serial read lane.
+func (c *Core) BoardReader() *Core { return &Core{executable: c.executable, reader: &boardAPIReader{}} }
+
+// CloseReader joins the session after the lane stops and before any exec.
+func (c *Core) CloseReader() *SquadError {
+	r := c.reader
+	if r.channel != nil {
+		_, err := r.channel.Close(time.Now().Add(coreTimeout), nil)
+		r.channel = nil
+		r.checkCleanup(err)
+	}
+	return r.failure
+}
+
+func (r *boardAPIReader) checkCleanup(err *invoke.Error) {
+	if err != nil && err.Cleanup == invoke.CleanupUnconfirmed {
+		r.failure = unavailable("Could not confirm that the board API session stopped.")
+	}
+}
+
+func (c *Core) readFrame(request *Object, timeout time.Duration) (any, *SquadError) {
+	deadline := time.Now().Add(timeout)
+	r := c.reader
+	if r.failure != nil {
+		return nil, r.failure
+	}
+	if r.channel == nil {
+		channel, err := c.openAPIChannel(deadline, c.stop)
+		if err != nil {
+			return nil, invocationError(err)
+		}
+		r.channel = channel
+	}
+	frame, err := r.channel.Exchange([]byte(Encode(request)), deadline, c.stop)
+	if err != nil {
+		r.checkCleanup(err)
+		c.CloseReader()
+		return nil, invocationError(err)
+	}
+	doc, failure := coreDocument(&finished{stdout: frame, success: true})
+	if failure == nil && Path(doc, "error") != nil {
+		return nil, resourceError(doc)
+	}
+	return doc, failure
+}
+
 // APIWithin is one versioned `tmt api` request bounded by within.
 func (c *Core) APIWithin(operation string, input any, within time.Duration) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
@@ -299,6 +353,9 @@ func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadEr
 	}
 	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) || c.deadline.IsZero() && timeout <= 0 {
 		return nil, unavailable("tmt did not finish in time; the outcome is unknown.")
+	}
+	if c.reader != nil {
+		return c.readFrame(request, timeout)
 	}
 	f, err := c.finish([]string{"api"}, []byte(Encode(request)), timeout, invoke.Environment{})
 	if err != nil {
