@@ -37,11 +37,7 @@ func forEachConfigRuntime(t *testing.T, test func(t *testing.T, w *configWorld))
 		t.Skip("the trial build reads the native root only")
 	}
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-		name := flavor.WorkspaceFile
-		if w.binary == "tmt" {
-			name = "tmt.json"
-		}
-		world := &configWorld{cliProcessWorld: w, local: filepath.Join(w.sandbox, name)}
+		world := &configWorld{cliProcessWorld: w, local: w.workspaceFile(w.sandbox)}
 		test(t, world)
 		if !world.stores {
 			w.requireNoDatabase()
@@ -50,6 +46,12 @@ func forEachConfigRuntime(t *testing.T, test func(t *testing.T, w *configWorld))
 }
 
 func (w *configWorld) exec(dir string, env map[string]string, args ...string) (ports.Bounded, error) {
+	return w.start(dir, env, nil, args...)
+}
+
+// start runs one command without failing the test, so callers may run it
+// from another goroutine. env entries override the world's environment.
+func (w *cliProcessWorld) start(dir string, env map[string]string, stdin []byte, args ...string) (ports.Bounded, error) {
 	merged := maps.Clone(w.env)
 	maps.Copy(merged, env)
 	list := make([]string, 0, len(merged))
@@ -57,8 +59,24 @@ func (w *configWorld) exec(dir string, env map[string]string, args ...string) (p
 		list = append(list, key+"="+value)
 	}
 	slices.Sort(list)
-	return clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: dir, Env: list,
+	return clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: dir, Env: list, Stdin: stdin,
 		Timeout: 10 * time.Second, MaxOut: 1 << 20})
+}
+
+// workspaceFile is the arm's settings file name in a directory.
+func (w *cliProcessWorld) workspaceFile(dir string) string {
+	if w.binary == "tmt" {
+		return filepath.Join(dir, "tmt.json")
+	}
+	return filepath.Join(dir, flavor.WorkspaceFile)
+}
+
+// rootKey is the environment key that selects the arm's root.
+func (w *cliProcessWorld) rootKey() string {
+	if w.binary == "tmt" {
+		return "TMT_HOME"
+	}
+	return flavor.EnvHome
 }
 
 func (w *configWorld) runIn(dir string, args ...string) ports.Bounded {
@@ -780,11 +798,7 @@ func TestConfigProcessWrites(t *testing.T) {
 	t.Run("explicit root", func(t *testing.T) {
 		forEachConfigRuntime(t, func(t *testing.T, w *configWorld) {
 			override := filepath.Join(w.sandbox, "custom root's files")
-			key := flavor.EnvHome
-			if w.binary == "tmt" {
-				key = "TMT_HOME"
-			}
-			result, err := w.exec(w.sandbox, map[string]string{key: override}, "config", "set", "ui.paneBadge", "on", "--global", "--json")
+			result, err := w.exec(w.sandbox, map[string]string{w.rootKey(): override}, "config", "set", "ui.paneBadge", "on", "--global", "--json")
 			if err != nil || result.ExitCode != 0 || strings.TrimSpace(string(result.Stdout)) != `{"ok":true}` {
 				t.Fatalf("%+v (%v)", result, err)
 			}
