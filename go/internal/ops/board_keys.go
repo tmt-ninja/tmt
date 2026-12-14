@@ -459,6 +459,8 @@ func (a *boardApp) workspaceAction(name string) {
 	case "Search":
 		a.focus, a.searching = 0, true
 		a.searchEditor = tui.NewEditor(a.workspace.Query)
+	case "ClearScope":
+		a.workspace.Visibility.Scope = nil
 	case "Fold", "Expand":
 		a.foldOrExpand(name == "Fold")
 	case "RunCommand":
