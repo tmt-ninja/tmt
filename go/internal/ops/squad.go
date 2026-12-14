@@ -177,6 +177,9 @@ func (s *Squad) Members(core *Core, metadata bool) ([]*Member, *SquadError) {
 	}
 	members, _, err := s.RosterSnapshot(core, metadata)
 	if err != nil {
+		if err.Code == "API_UNAVAILABLE" {
+			err.Message = "rooms.roster for squad " + s.Name + ": " + err.Message
+		}
 		return nil, err
 	}
 	joinPresence(members, listed)

@@ -224,6 +224,19 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.roomChecklistShown():
 		a.roomChecklistEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.orch.jobText != nil:
+		if key.Code.Kind == tui.KeyEsc || key.Code == tui.CharKey('q') {
+			a.orch.jobText = nil
+		} else {
+			a.orch.jobText.scroll.Input(tui.Event{Kind: tui.EventKey, Key: key})
+		}
+		return true
+	case a.orch.why != nil:
+		a.orchWhyEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.planFormShown() && a.confirm == nil:
+		a.activityPlanEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.notesModal() && a.help == nil:
 		a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
@@ -308,6 +321,21 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
+	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
+		a.leaderboard.toggle()
+		return
+	}
+	if a.input == nil && !a.modalOpen() && !a.searching && key.Code == tui.CharKey('W') && !key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) && a.bindings()["W"] == nil {
+		a.changeLiveSetting("board.live_window")
+		return
+	}
+	if a.flowKey(key) {
+		return
+	}
+	if key.Code == tui.CharKey('3') && key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["3"] == nil {
+		a.flow.open = true
+		return
+	}
 	// `v` swaps the chat and the agent's live screen, unless `v` is bound.
 	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && !a.searching && a.input == nil && !a.modalOpen() &&
 		key.Code == tui.CharKey('v') && key.Modifiers == 0 && a.bindings()["v"] == nil && a.conversationTarget() != nil {
@@ -355,8 +383,15 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 		a.focus = 0
 		return
 	}
+	if a.orchKey(key) {
+		return
+	}
 	name, ok := eventName(key)
 	if !ok {
+		return
+	}
+	// Shift-Tab walks the Activity sections backwards.
+	if action := a.bindings()[name]; action != nil && !action.Retired && name == "backtab" && action.UI != nil && action.UI.action == "OrchestrationSection" && a.orchBound("OrchestrationSection", true) {
 		return
 	}
 	if action := a.bindings()[name]; action != nil && !action.Retired {
@@ -398,9 +433,9 @@ func (a *boardApp) workspaceAction(name string) {
 	case "Help":
 		a.openHelp(false)
 	case "Agents":
-		a.tab = TabAgents
+		a.selectTab(TabAgents)
 	case "Activity":
-		a.tab = TabActivity
+		a.selectTab(TabActivity)
 	case "Previous":
 		a.workspaceSelect(a.selectedIndex() - 1)
 	case "Next":
@@ -468,6 +503,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.markReadSelected()
 	case "MemberNotes":
 		a.openNotes()
+	case "Timers", "AllTimers":
+		a.openCronList(name == "AllTimers")
 	case "MonitorDetails":
 		a.selectRightTab(RightMeasure)
 	case "MoveMembership":

@@ -120,10 +120,22 @@ func (a *boardApp) tabLine(area tui.Rect) (tui.Line, [][2]any) {
 		}
 	}
 	labels := []string{TabAgents.label(), TabActivity.label()}
-	line, hits := tabStripLine(labels, keys, int(a.tab), area, a.look, false)
+	selected := int(a.tab)
+	if a.liveBoard() {
+		labels = append(labels, "Flow")
+		var key *string
+		if a.bindings()["3"] == nil {
+			key = ptr("3")
+		}
+		keys = append(keys, key)
+		if a.flow.open {
+			selected = 2
+		}
+	}
+	line, hits := tabStripLine(labels, keys, selected, area, a.look, false)
 	scope := len(a.workspace.Visibility.Scope)
 	if scope != 0 && line.Width()+clistyle.DisplayWidth(" Scope "+strconv.Itoa(scope)+" × ") > int(area.Width) {
-		line, hits = tabStripLine(labels, keys, int(a.tab), area, a.look, true)
+		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
 	}
 	return line, hits
 }
@@ -136,6 +148,9 @@ func (a *boardApp) paintTabs(buffer *tui.Buffer, area tui.Rect) {
 	}
 	used := uint16(line.Width())
 	tui.PaintLeft(buffer, area, line)
+	if a.flow.open {
+		return
+	}
 	for _, scope := range a.scopeLabels() {
 		label := " " + scope + " "
 		width := uint16(clistyle.DisplayWidth(label) + 2)

@@ -298,6 +298,12 @@ func (c *Config) Settings(context *string, tmux bool, section *int) (*BoardSetti
 	out.push("terminal.scrollback", Num(int64(scrollback)), source)
 	startup, notice := c.StartupTab()
 	out.push("board.startup_tab", startup, c.configSource([]string{"board", "startup_tab"}, "default:last"))
+	prefs, err := c.WorkspacePreferences()
+	if err != nil {
+		return nil, err
+	}
+	out.push("board.live_board", !prefs.LiveBoardOff, c.configSource([]string{"board", "live_board"}, "default:true"))
+	out.push("board.live_window", prefs.LiveWindow.liveLabel(), c.configSource([]string{"board", "live_window"}, "default:60s"))
 	if notice != "" {
 		out.Notices = append(out.Notices, notice)
 	}
@@ -671,7 +677,7 @@ func (c *Config) bindingSettings(key string, tmux bool, panes []Pane, section *i
 
 // settingKeyInScope is which keys a scope can edit.
 func settingKeyInScope(key string, squad *string) bool {
-	if key == "board.startup_tab" || key == "opener" {
+	if key == "board.startup_tab" || key == "board.live_board" || key == "board.live_window" || key == "opener" {
 		return squad == nil
 	}
 	switch key {

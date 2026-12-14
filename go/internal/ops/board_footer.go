@@ -210,6 +210,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 			}
 		}
 	}
+	keys = append(keys, a.heldHint()...)
 	if enter := bindings["enter"]; enter != nil && a.rowAllows(enter) &&
 		!(enter.UI != nil && (enter.UI.action == "PaneTalk" || enter.UI.action == "PaneMeasure" || uiIs(enter, "Quit", "Help", "KeepReply"))) {
 		keys = append(keys, keyHint{"⏎", a.hintWord(enter)})
@@ -334,6 +335,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
+	case a.heldHoverHint() != "":
+		line = tui.StyledLine(fit(" "+a.heldHoverHint(), int(area.Width)), a.role(clistyle.RoleMuted))
 	case a.memberLinkHint() != "":
 		role := clistyle.RoleAccent
 		if a.tab == TabAgents {
@@ -354,7 +357,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		} else if a.tab == TabAgents {
 			line = paintHints(a.workspacePairs(width), a.look, clistyle.RoleText)
 		} else if a.tab == TabActivity {
-			line = paintHints(a.digestHints(width), a.look, clistyle.RoleText)
+			line = paintHints(a.digestHints(width), a.look, clistyle.RoleAccent)
 		}
 		if a.tab == TabAgents && len(line.Spans) > 0 {
 			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)

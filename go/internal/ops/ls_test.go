@@ -104,3 +104,37 @@ esac`)
 		t.Fatal(cached)
 	}
 }
+
+func TestAggregateListNamesUnavailableRoster(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("FIXTURE_DIR", root)
+	core := fakeTMT(t, `case "$*" in
+  "config show --json") printf '{"paths":{"global":"%s/config.toml"}}' "$FIXTURE_DIR";;
+  "room list --json") echo '{"rooms":[{"name":"squad-product","id":"p"},{"name":"squad-reviews","id":"r"}]}';;
+  "ls --room p --json"|"ls --room r --json") echo '{"identities":[]}';;
+  "inbox "*) echo '{"items":[],"more":false}';;
+  api)
+    read -r request
+    case "$request" in
+      *'"user.identity"'*) echo '{"identityId":"ben","name":"Ben"}';;
+      *'"rooms.roster"'*'"room":"p"'*) echo '{"members":[]}';;
+      *'"requests.list"'*) echo '{"items":[],"nextBefore":null}';;
+      *'"rooms.roster"'*'"room":"r"'*)
+        echo reviews >> "$FIXTURE_DIR/calls"
+        echo '{"error":{"code":"API_UNAVAILABLE","message":"Operation could not be confirmed."}}'
+        exit 1;;
+      *) exit 9;;
+    esac;;
+  *) exit 9;;
+esac`)
+	t.Setenv("TMT_EXECUTABLE", core.Executable())
+	status, out, stderr := run(t, "squad", "ls", "--json")
+	const want = `{"error":{"code":"API_UNAVAILABLE","message":"rooms.roster for squad reviews: Operation could not be confirmed."}}`
+	if status != 1 || strings.TrimSpace(out) != want || stderr != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", status, out, stderr)
+	}
+	if calls, err := os.ReadFile(filepath.Join(root, "calls")); err != nil || string(calls) != "reviews\n" {
+		t.Fatalf("expected one failed roster read, got %q (%v)", calls, err)
+	}
+}

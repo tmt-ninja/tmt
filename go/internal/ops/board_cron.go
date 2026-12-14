@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -11,7 +12,7 @@ import (
 // The board's held cron observation (board/cronboard.rs State, Cron),
 // its counts (overview/cron_counts.rs), the bounded Timers preview
 // (overview/timers.rs) and timer rows (timer_rows.rs). Paint only reads
-// it; reading and writing timers belongs to S6.
+// it. The read lane publishes one snapshot at a time.
 
 type clockKind int
 
@@ -35,10 +36,13 @@ type cronClock struct {
 
 // boardCron is one successful read; every field is from the same instant.
 type boardCron struct {
-	jobs   []JobView
-	clock  cronClock
-	place  *string
-	readMS int64
+	zones   map[string]*time.Location
+	actor   ManagementActor
+	refusal string
+	jobs    []JobView
+	clock   cronClock
+	place   *string
+	readMS  int64
 }
 
 type cronCount struct{ active, total uint32 }
@@ -77,10 +81,13 @@ func (s cronSummary) count(scope cronCountScope) (cronCount, bool) {
 }
 
 type cronState struct {
-	cron    *boardCron
-	failure *string
-	reads   uint32
-	counts  cronSummary
+	due, reading, writing bool
+	list                  *cronList
+	draft                 *cronDraft
+	cron                  *boardCron
+	failure               *string
+	reads                 uint32
+	counts                cronSummary
 }
 
 // replace admits a read; a failed one keeps the previous jobs beside its reason.

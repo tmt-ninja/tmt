@@ -34,7 +34,12 @@ func parseSettingValue(key, text string) (string, *SquadError) {
 			return "", invalidConfig("`board.startup_tab` must be last, agents or activity (overview opens agents).")
 		}
 		return tomlString(tab), nil
-	case "reminders.enabled", "idle_alert.enabled":
+	case "board.live_window":
+		if _, ok := parseLiveWindow(text); !ok {
+			return "", invalidConfig(liveWindowError)
+		}
+		return tomlString(text), nil
+	case "board.live_board", "reminders.enabled", "idle_alert.enabled":
 		if text != "true" && text != "false" {
 			return "", invalidConfig("`" + key + "` must be true or false.")
 		}

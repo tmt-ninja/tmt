@@ -163,6 +163,13 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.deleteLabelDefinition()
 	case strings.HasPrefix(id, "label-definition:"):
 		a.openLabelDefinition(strings.TrimPrefix(id, "label-definition:"))
+	case strings.HasPrefix(id, "digest-owner:"):
+		a.ownerChosen(strings.TrimPrefix(id, "digest-owner:"))
+	case strings.HasPrefix(id, "matrix-allow:"):
+		a.matrixAllowChosen(strings.TrimPrefix(id, "matrix-allow:"))
+	case strings.HasPrefix(id, "matrix-scope:"):
+		room := strings.TrimPrefix(id, "matrix-scope:")
+		a.matrixPick(orchMatrixScope{room: room, leads: room == ""})
 	default:
 		a.say("This choice is not available in this build yet.")
 	}

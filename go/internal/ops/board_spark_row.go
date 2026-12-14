@@ -3,6 +3,7 @@ package ops
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -20,7 +21,8 @@ type sparkRow struct {
 	total, share string
 	muted, quota bool
 	// driver is a quota row's board name.
-	driver string
+	driver        string
+	providerStyle tui.Style
 }
 
 type sparkData struct {
@@ -166,6 +168,7 @@ func sparkPlotLayout(width uint16, data sparkData, quota bool) (int, uint16) {
 }
 
 type sparkScene struct {
+	providers              []sparkRow
 	node                   *tui.SceneNode
 	rows                   uint16
 	quotaWidth, sparkWidth uint16
@@ -263,7 +266,7 @@ func newSparkScene(data sparkData, width, quotaWidth uint16, scale uint64, pendi
 	if err != nil {
 		return nil, err
 	}
-	return &sparkScene{node: node, rows: uint16(len(rows)), quotaWidth: quotaWidth, sparkWidth: uint16(sparkWidth),
+	return &sparkScene{node: node, providers: visible, rows: uint16(len(rows)), quotaWidth: quotaWidth, sparkWidth: uint16(sparkWidth),
 		noData: data.noData, pending: pending, nameWidth: data.nameWidth}, nil
 }
 
@@ -287,6 +290,17 @@ func (s *sparkScene) paint(buffer *tui.Buffer, look Look, quotas []*tui.Line, in
 			id = ids[len(ids)-1]
 		}
 		role := clistyle.RoleText
+		if !s.pending {
+			field, rest, _ := strings.Cut(id, "-")
+			if field == "name" || field == "spark" || field == "total" {
+				value, _, _ := strings.Cut(rest, "-")
+				if i, err := strconv.Atoi(value); err == nil && i >= 0 && i < len(s.providers) {
+					if style := s.providers[i].providerStyle; style != tui.NewStyle() {
+						return style, clistyle.AlignLeft
+					}
+				}
+			}
+		}
 		switch {
 		case s.pending:
 			role = clistyle.RoleDim

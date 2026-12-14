@@ -159,10 +159,20 @@ func installRate(app *boardApp, name string, input rateInput, settings TokenRate
 
 const meteredNow = uint64(1_791_600_000_000)
 
+func publishTestHues(app *boardApp) {
+	if app.references.agents == nil {
+		app.references.agents = map[string]inventoryAgent{}
+	}
+	for driver, hue := range map[string]string{"claude": "amber", "codex": "green"} {
+		app.references.agents["hue-"+driver] = inventoryAgent{runtime: ptr(driver), hue: hue}
+	}
+}
+
 // metered is home::tests::oracle::metered: the overview with the product
 // squad's rate seeded from the contract history and two limit standings.
 func metered(t *testing.T, look Look, now uint64) *boardApp {
 	app := sceneCase(t, "overview", look)
+	publishTestHues(app)
 	app.nowMS = now
 	seed := fixtureSeeds(t, historyFixture(t))["a"]
 	offset := meteredNow/5_000*5_000 - 25_000
@@ -196,7 +206,7 @@ func metered(t *testing.T, look Look, now uint64) *boardApp {
 
 // activityScene is agents_activity_frames for its static states.
 func activityScene(t *testing.T, state string, look Look) *boardApp {
-	windowMS, window := uint64(3_600_000), ActivityWindow(3)
+	windowMS, window := uint64(3_600_000), ActivityHour
 	switch state {
 	case "activity-1m", "activity-partial":
 		windowMS, window = 60_000, 0

@@ -773,6 +773,10 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 			}
 		}
 	}
+	for i, row := range rows.rows {
+		driver, _, _ := strings.Cut(row.driver, ".")
+		rows.rows[i].providerStyle = a.groupStyle(driver)
+	}
 	scene, err := newSparkScene(rows, area.Width, quotaWidth, scale, false)
 	if err != nil {
 		panic(err)

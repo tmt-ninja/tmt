@@ -125,6 +125,7 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	a.leaderboard.area = tui.Rect{}
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits, a.rightTabHits = nil, nil, nil, nil, nil
@@ -147,8 +148,24 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		return
 	}
 	header, tabs, body, footer := workspaceBands(buffer.Area)
+	if !a.liveBoard() {
+		a.flow.open = false
+	}
+	if a.flow.open {
+		tui.PaintLeft(buffer, header, tui.StyledLine(" ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic", a.role(clistyle.RoleText)))
+		a.paintTabs(buffer, tabs)
+		a.paintFlow(buffer, body, footer)
+		if a.modalOpen() {
+			a.renderBoardOverlays(buffer, body)
+		}
+		return
+	}
 	a.paintShell(buffer, header)
 	a.paintTabs(buffer, tabs)
+	if a.instruments(area) {
+		body = a.workspaceBody(area)
+		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), a.liveUsageAt(a.nowMS), nil)
+	}
 	// Read before the body paints: the shell gap's rule meets the column divider.
 	var divider *uint16
 	if gap := body.Y - tabs.Bottom(); gap > 0 && a.tab == TabAgents {
@@ -161,38 +178,11 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.renderWorkspace(buffer, body)
 	if divider != nil {
-		paintTopRule(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 1), *divider, a.look)
+		paintTopRule(buffer, tui.NewRect(area.X, body.Y-1, area.Width, 1), *divider, a.look)
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
-	// Help is the lowest overlay: dialogs opened from it paint above.
-	a.renderProviderAnswer(buffer, body)
-	a.renderTerminalKeys(buffer, body)
-	a.renderStandalone(buffer, body)
-	a.renderHelp(buffer, body)
-	a.renderSwitchTool(buffer, body)
-	a.renderIdleEditor(buffer, body)
-	a.renderNewMember(buffer, body)
-	a.renderMemberSession(buffer, body)
-	a.renderOfflineResume(buffer, body)
-	if a.notesModal() {
-		a.notesOverlay.render(a, buffer, a.look, body)
-	}
-	a.renderRecovery(buffer, body)
-	if a.roomChecklistShown() {
-		a.roomChecklist.render(buffer, a.look, body)
-	}
-	a.renderChartControls(buffer)
-	a.renderQuotaDetails(buffer, body)
-	if a.unreadOverlay != nil {
-		a.unreadOverlay.render(buffer, a, body)
-	}
-	a.renderPastePreview(buffer, body)
-	a.renderConfirm(buffer, body)
-	a.renderMenu(buffer, body)
-	a.renderSettings(buffer, body)
-	a.renderThemePicker(buffer, body)
-	a.renderWorkspaceForm(buffer, body)
+	a.renderBoardOverlays(buffer, body)
 	a.paintMentions(buffer)
 	a.paintSkills(buffer)
 	if a.modalOpen() {
@@ -215,6 +205,43 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintSelection(buffer)
 	a.paintJumpOver(buffer)
 	a.paintUnreadHover(buffer)
+}
+
+// A preview requested on Activity can arrive after the switch to Flow.
+func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
+	// Help is the lowest overlay: dialogs opened from it paint above.
+	a.renderProviderAnswer(buffer, body)
+	a.renderTerminalKeys(buffer, body)
+	a.renderStandalone(buffer, body)
+	a.renderHelp(buffer, body)
+	a.renderSwitchTool(buffer, body)
+	a.renderIdleEditor(buffer, body)
+	a.renderNewMember(buffer, body)
+	a.renderMemberSession(buffer, body)
+	a.renderOfflineResume(buffer, body)
+	if a.notesModal() {
+		a.notesOverlay.render(a, buffer, a.look, body)
+	}
+	a.renderRecovery(buffer, body)
+	a.renderOrchWhy(buffer, body)
+	if message := a.orch.jobText; message != nil {
+		message.paint(buffer, body, a.look)
+	}
+	a.renderPlanForm(buffer, body)
+	if a.roomChecklistShown() {
+		a.roomChecklist.render(buffer, a.look, body)
+	}
+	a.renderChartControls(buffer)
+	a.renderQuotaDetails(buffer, body)
+	if a.unreadOverlay != nil {
+		a.unreadOverlay.render(buffer, a, body)
+	}
+	a.renderPastePreview(buffer, body)
+	a.renderConfirm(buffer, body)
+	a.renderMenu(buffer, body)
+	a.renderSettings(buffer, body)
+	a.renderThemePicker(buffer, body)
+	a.renderWorkspaceForm(buffer, body)
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the

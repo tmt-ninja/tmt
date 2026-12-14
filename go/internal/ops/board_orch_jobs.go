@@ -1,0 +1,202 @@
+package ops
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Core's public job list as display rows (cron_service/rows.rs): one
+// bounded view:"jobs" read, no per-job read.
+
+const (
+	cronRowsPage  = 64
+	cronRowsPages = 4
+	// cronRecentRuns: Core lists at most this many recent runs.
+	cronRecentRuns = 5
+)
+
+type cronJobState uint8
+
+const (
+	cronJobReady cronJobState = iota
+	// cronJobHeld: the owner's routine holds runs, or a slot waits.
+	cronJobHeld
+	cronJobPaused
+	cronJobNoOwner
+)
+
+// cronHold is why a held job waits: the routine's source and when it ends.
+type cronHold struct {
+	kind    string
+	planID  *string
+	untilMS *uint64
+}
+
+type cronLastRun struct {
+	atMS uint64
+	// acceptance is Core's word: queued, recipient_unavailable,
+	// route_restricted or held_for_person.
+	acceptance string
+}
+
+func readCronLastRun(run any) (cronLastRun, bool) {
+	at, ok1 := U64(Path(run, "recordedAtMs"))
+	acceptance, ok2 := Str(Path(run, "acceptance"))
+	return cronLastRun{at, acceptance}, ok1 && ok2
+}
+
+type cronJobRow struct {
+	jobID, displayID string
+	revision         uint64
+	roomID           *string
+	// key is the Ops selector writes use; nil for a job made with tmt orch
+	// job, which stays read-only here.
+	key                       *JobKey
+	ownerID, ownerName, title *string
+	messagePreview, schedule  string
+	state                     cronJobState
+	pausedBy                  *string
+	hold                      *cronHold
+	nextRunMS                 *uint64
+	// recentRuns: up to the 5 newest, newest first.
+	recentRuns []cronLastRun
+}
+
+// name is the title, else the message's first line.
+func (j cronJobRow) name() string {
+	if j.title != nil && strings.TrimSpace(*j.title) != "" {
+		return *j.title
+	}
+	first, _, _ := strings.Cut(j.messagePreview, "\n")
+	return strings.TrimSuffix(first, "\r")
+}
+
+// nextMS is when it runs next: a held job's is when its hold ends.
+func (j cronJobRow) nextMS() *uint64 {
+	switch {
+	case j.state == cronJobHeld && j.hold != nil:
+		if j.hold.untilMS != nil {
+			return j.hold.untilMS
+		}
+		return j.nextRunMS
+	case j.state == cronJobPaused || j.state == cronJobNoOwner:
+		return nil
+	}
+	return j.nextRunMS
+}
+
+func orchOptText(v any) *string {
+	if text, ok := Str(v); ok {
+		return &text
+	}
+	return nil
+}
+
+func readCronJobRow(row any) (cronJobRow, bool) {
+	var job cronJobRow
+	id, ok := Str(Path(row, "jobId"))
+	if !ok {
+		return job, false
+	}
+	job.jobID = id
+	legacy := Path(row, "legacy")
+	room, roomOK := Str(Path(legacy, "roomId"))
+	number, numberOK := U64(Path(legacy, "cronId"))
+	switch {
+	case roomOK && numberOK:
+		job.key = &JobKey{RoomID: room, ID: "c" + strconv.FormatUint(number, 10)}
+	case legacy != nil:
+		return job, false
+	}
+	switch state, _ := Str(Path(row, "state")); state {
+	case "on":
+		job.state = cronJobReady
+	case "held":
+		job.state = cronJobHeld
+	case "paused":
+		job.state = cronJobPaused
+	case "no_owner":
+		job.state = cronJobNoOwner
+	default:
+		return job, false
+	}
+	if job.state == cronJobHeld {
+		source := Path(row, "routine", "source")
+		kind, ok := Str(Path(source, "kind"))
+		if !ok {
+			kind = "base"
+		}
+		job.hold = &cronHold{kind: kind, planID: orchOptText(Path(source, "planId"))}
+		if until, ok := U64(Path(source, "slot", "endMs")); ok {
+			job.hold.untilMS = &until
+		}
+	}
+	schedule, err := CronScheduleFromDocument(Path(row, "schedule"))
+	if err != nil {
+		return job, false
+	}
+	display, ok1 := Str(Path(row, "displayId"))
+	revision, ok2 := U64(Path(row, "revision"))
+	if !ok1 || !ok2 {
+		return job, false
+	}
+	target := Path(row, "target")
+	job.displayID, job.revision, job.schedule = display, revision, ScheduleText(schedule)
+	job.roomID, job.ownerID, job.ownerName = orchOptText(Path(target, "squadRoomId")), orchOptText(Path(target, "identityId")), orchOptText(Path(target, "identityName"))
+	job.title, job.pausedBy = orchOptText(Path(row, "title")), orchOptText(Path(row, "manualPause", "by"))
+	if preview, ok := Str(Path(row, "messagePreview")); ok {
+		job.messagePreview = preview
+	}
+	if next, ok := U64(Path(row, "nextRunAtMs")); ok {
+		job.nextRunMS = &next
+	}
+	if runs, ok := Arr(Path(row, "recentRuns")); ok {
+		for _, run := range runs[:min(len(runs), cronRecentRuns)] {
+			if read, ok := readCronLastRun(run); ok {
+				job.recentRuns = append(job.recentRuns, read)
+			}
+		}
+	} else if read, ok := readCronLastRun(Path(row, "lastRun")); ok {
+		job.recentRuns = []cronLastRun{read}
+	}
+	return job, true
+}
+
+type cronJobRows struct {
+	rows []cronJobRow
+	// more: more jobs exist than the bounded read covers.
+	more bool
+}
+
+// readCronJobRows lists every job through Core's public API, in pages. An
+// older Core without the view refuses it: nil, not an error.
+func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (*cronJobRows, string) {
+	rows := &cronJobRows{}
+	var cursor any
+	for page := range cronRowsPages {
+		value, err := api("orchestration.read", Obj("view", "jobs", "limit", Num(cronRowsPage), "cursor", cursor))
+		if err != nil {
+			if page == 0 && err.Code == "ORCH_INPUT_INVALID" {
+				return nil, ""
+			}
+			return nil, err.Message
+		}
+		jobs, ok := Arr(Path(value, "jobs"))
+		if !ok {
+			return nil, "Invalid Core job list."
+		}
+		for _, row := range jobs {
+			job, ok := readCronJobRow(row)
+			if !ok {
+				return nil, "Invalid Core job row."
+			}
+			rows.rows = append(rows.rows, job)
+		}
+		cursor = Path(value, "nextCursor")
+		if cursor == nil {
+			return rows, ""
+		}
+	}
+	rows.more = true
+	return rows, ""
+}

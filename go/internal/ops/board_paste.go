@@ -17,6 +17,8 @@ func (a *boardApp) paste(text string) {
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.confirm == nil && (a.cronPaste(text) || a.digestPaste(text)):
+	case a.confirm == nil && a.planFormShown():
+		a.activityPlanEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.confirm == nil && a.roomChecklistShown():
 		a.roomChecklistEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.confirm == nil && a.notesOverlay != nil:

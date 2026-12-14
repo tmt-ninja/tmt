@@ -8,7 +8,14 @@ package ops
 // perform runs one bound action on the selection.
 func (a *boardApp) perform(action *Action) {
 	if action.UI != nil {
-		a.workspaceAction(action.UI.action)
+		if !a.orchBound(action.UI.action, false) {
+			a.workspaceAction(action.UI.action)
+		}
+		return
+	}
+	// On Activity's Owner page, o chooses the Digest owner.
+	if action.Verb == "digest" && a.tab == TabActivity && a.orch.onPage(deckOwner) {
+		a.ownerControl(orchControl{kind: controlOwnerChoose})
 		return
 	}
 	switch action.Verb {
@@ -38,7 +45,10 @@ func (a *boardApp) perform(action *Action) {
 	case "menu":
 		a.openRowActions()
 		return
-	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
+	case "digest":
+		a.openDigest(a.workspace.Selected)
+		return
+	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}

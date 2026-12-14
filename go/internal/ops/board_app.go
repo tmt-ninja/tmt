@@ -15,6 +15,7 @@ import (
 // boardHome is a loaded workspace view (board/home Home).
 type boardHome struct {
 	workspace OpsWorkspaceSnapshot
+	live      rateView
 	// reducedMotion is [board.token_rate] reduced_motion.
 	reducedMotion bool
 }
@@ -146,6 +147,11 @@ type boardApp struct {
 	// roomChecklist is the room Checklist modal; a retained draft outlives
 	// it closing.
 	roomChecklist *roomChecklist
+	// tabAnchors keep each tab's selection while the other is shown
+	// (shell/mod.rs anchors).
+	tabAnchors [2]*OpsTarget
+	// orch is the Activity tab's orchestration view state.
+	orch orchState
 	// roomCountHits are the squad rows' todo counts the last paint drew.
 	roomCountHits           []roomCountHit
 	workspaceActions        []workspaceActionHit
@@ -154,6 +160,10 @@ type boardApp struct {
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab
 	meters                  map[string]*boardMeter
+	history                 liveHistory
+	leaderboard             burnPanel
+	activityData            activityData
+	flow                    liveFlow
 	cron                    cronState
 	digest                  boardDigest
 	labels                  suppliedLabels
@@ -295,6 +305,9 @@ func (a *boardApp) rows() []OpsTreeRow {
 	snapshot := a.snapshot()
 	if snapshot == nil {
 		return nil
+	}
+	if a.tab == TabActivity {
+		return a.activityRows(snapshot)
 	}
 	draft := a.moving.draft()
 	rows := a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, draft)

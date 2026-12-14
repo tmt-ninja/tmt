@@ -52,7 +52,24 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
+	if a.flow.open {
+		if a.overlayMouse(event) || a.leaderboard.mouse(event) {
+			return
+		}
+		if left(event, tui.MouseDown) {
+			for _, hit := range a.tabHits {
+				if hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) && hit.tab < 2 {
+					a.flow.open = false
+					a.selectTab(OpsTab(hit.tab))
+					return
+				}
+			}
+		}
+		a.flow.heat.mouse(event)
+		return
+	}
 	if event.Kind == tui.MouseMoved {
+		a.hoverHeld(tui.Position{X: event.Column, Y: event.Row})
 		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
 			c.movePointer(event.Column, event.Row)
 		}
@@ -74,6 +91,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.overlayMouse(event) {
 		return
 	}
+	if !a.modalOpen() && a.leaderboard.mouse(event) {
+		return
+	}
 	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist {
 		if outer := c.modalOuter(); outer != nil && outer.Contains(tui.Position{X: event.Column, Y: event.Row}) && a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event}) {
 			a.focus = 1
@@ -83,7 +103,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.providerAnswerMouse(event) {
 		return
 	}
-	if a.roomChecklistMouse(event) || a.rightTabMouse(event) || a.workspaceActionMouse(event) {
+	if a.roomChecklistMouse(event) || a.rightTabMouse(event) || a.workspaceActionMouse(event) || a.orchMouse(event) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
@@ -115,6 +135,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		for _, hit := range a.tabHits {
 			if hit.area.Contains(at) {
 				a.focus = 0
+				if hit.tab == 2 {
+					a.flow.open = true
+					return
+				}
 				a.workspaceAction([...]string{"Agents", "Activity"}[min(hit.tab, 1)])
 				return
 			}
@@ -243,6 +267,28 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			a.standaloneEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 			return true
 		}
+	}
+	if a.planFormShown() && a.confirm == nil {
+		a.activityPlanEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
+	if message := a.orch.jobText; message != nil {
+		if left(event, tui.MouseDown) && !message.outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			a.orch.jobText = nil
+		} else {
+			message.scroll.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
+	}
+	if a.orch.why != nil {
+		// An outside press closes the dialog and is taken.
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if outer := a.orch.why.view.outer(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(at)) {
+			a.orch.why = nil
+		} else {
+			a.orchWhyEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		}
+		return true
 	}
 	if a.roomChecklistShown() {
 		// An outside press closes the sheet and is taken.

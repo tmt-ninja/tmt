@@ -1,0 +1,120 @@
+package ops
+
+import (
+	"slices"
+	"time"
+)
+
+const (
+	liveHourMS = 3_600_000
+	liveSlots  = liveHourMS / rateSlotMS
+)
+
+// The chart window is a projection. Switching it never discards the fine ring
+// or starts another read. Only a new roster needs a fresh historical seed.
+type liveHistory struct {
+	meter        *boardMeter
+	roster       []string
+	reading, due bool
+	retryAt      uint64
+}
+
+func (a *boardApp) sampleMeters(now uint64) {
+	if a.snapshot() == nil {
+		return
+	}
+	a.nowMS = now
+	home := a.view.home
+	h := &a.history
+	ids := sortedKeys(home.live.input.resumes)
+	next := map[string]*boardMeter{}
+	for name, v := range a.view.homeRate {
+		if !v.settings.Enabled {
+			continue
+		}
+		m := a.homeMeter(name)
+		if m == nil {
+			m = newBoardMeter(v.settings, v.input, now)
+			h.due = true
+		} else {
+			m.sample(&v.input, now)
+		}
+		next[name] = m
+	}
+	a.meters = next
+	if !slices.Equal(ids, h.roster) {
+		h.roster, h.due, h.retryAt = ids, true, 0
+	}
+	v := home.live
+	if h.meter == nil {
+		h.meter = newBoardMeter(v.settings, v.input, now)
+	} else {
+		h.meter.sample(&v.input, now)
+	}
+}
+
+func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
+	h := &a.history
+	if !h.due || h.reading || len(h.roster) == 0 || a.nowMS < h.retryAt || (len(a.meters) == 0 && !a.liveBoard()) {
+		return LaneJob{}, false
+	}
+	ids := h.roster
+	through := a.nowMS / rateSlotMS * rateSlotMS
+	h.reading, h.due = true, false
+	return LaneJob{work: func(core *Core) func(*boardApp) {
+		seeds, ok := readLiveHistory(ids, through, core.APIWithin)
+		return func(a *boardApp) {
+			h := &a.history
+			h.reading = false
+			if a.snapshot() == nil || !slices.Equal(ids, h.roster) {
+				return
+			}
+			if !ok {
+				// Do not erase good samples or spin the read lane on an unavailable Core.
+				h.retryAt, h.due = a.nowMS+30_000, true
+				return
+			}
+			h.meter.seed(a.view.home.live.input, seeds, a.nowMS, true)
+			a.applyHistory(historyRead{seeds: seeds, reseedRecent: true})
+		}
+	}}, true
+}
+
+// Pin one closed cut across pages. Sixteen identities leave space for driver
+// splits inside the transport's 16 MiB response cap. All pages share a deadline.
+func readLiveHistory(ids []string, through uint64, read func(string, any, time.Duration) (any, *SquadError)) (map[string]*historySeed, bool) {
+	deadline := time.Now().Add(4 * time.Second)
+	seeds := map[string]*historySeed{}
+	for page := range slices.Chunk(ids, 16) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, false
+		}
+		response, err := read("consumption.history", Obj("identityIds", stringsJSON(page), "windowsMs", []any{Num(liveHourMS)}, "maxBuckets", Num(liveSlots), "throughMs", Num(through)), remaining)
+		if err != nil {
+			return nil, false
+		}
+		rows, ok := Arr(Path(response, "identities"))
+		if !ok || len(rows) != len(page) {
+			return nil, false
+		}
+		seen := map[string]bool{}
+		for _, row := range rows {
+			id, ok := Str(Path(row, "id"))
+			found, valid := Bool(Path(row, "found"))
+			if !ok || !valid || seen[id] || !slices.Contains(page, id) {
+				return nil, false
+			}
+			seen[id] = true
+			if !found {
+				continue
+			}
+			seed, ok := readHistoryCut(response, row, liveHourMS, int(liveSlots), &through)
+			if !ok {
+				return nil, false
+			}
+			seeds[id] = seed
+		}
+	}
+	return seeds, true
+}

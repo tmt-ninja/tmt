@@ -274,6 +274,7 @@ func (r *OpsRoster) contains(target OpsTarget) bool {
 
 // OpsWorkspaceSnapshot is the acquired workspace the board paints.
 type OpsWorkspaceSnapshot struct {
+	Budgets         []AllowanceBudget
 	Roster          OpsRoster
 	ShellCounts     ShellCounts
 	HiddenCount     int
@@ -287,6 +288,8 @@ type OpsWorkspaceSnapshot struct {
 	Hosts           map[string]map[OpsKeyScope]WorkspaceKeys
 	Sections        map[OpsTarget]map[OpsKeyScope]WorkspaceKeys
 	ConfigPath      string
+	labelSources    []string
+	labelProblem    *SquadError
 	// Forms are the provider forms open on members; FormsRead is false when
 	// the read failed or Core lacks it, FormsStale when they are the last ones
 	// read before that.
@@ -297,9 +300,15 @@ type OpsWorkspaceSnapshot struct {
 
 // configure derives counts and the configured keys per scope and host.
 func (s *OpsWorkspaceSnapshot) configure(config *Config) *SquadError {
+	budgets, problem := config.AllowanceBudgets()
+	if problem != nil {
+		return problem
+	}
+	s.Budgets = budgets
 	s.ShellCounts = s.Roster.counts(nil)
 	s.Keys, s.Hosts = map[OpsKeyScope]WorkspaceKeys{}, map[string]map[OpsKeyScope]WorkspaceKeys{}
 	s.ConfigPath = config.Path()
+	s.labelSources, s.labelProblem = config.labelSources()
 	for _, scope := range allKeyScopes {
 		keys, err := config.WorkspaceKeys(scope, "", nil)
 		if err != nil {

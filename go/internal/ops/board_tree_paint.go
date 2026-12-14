@@ -529,6 +529,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			if painted.state != nil {
 				a.pushUnreadRowHit(*painted.state, row.Target)
 			}
+			a.paintHeldCell(buffer, stripe, slots, row)
 			a.hits = append(a.hits, boardHit{area: stripe, kind: hitRow, row: at, target: row.Target})
 		}
 		if len(rows) == 0 && offset == 0 {
@@ -575,7 +576,7 @@ func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) 
 // its divider; the conversation pane joins with agents_focus.
 func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 	if a.tab == TabActivity {
-		a.paintDigestActivity(buffer, area)
+		a.renderActivity(buffer, area)
 		return
 	}
 	if whole, ok := a.agentsBody(area); ok && a.tab == TabAgents && whole.placement.conversation == nil && a.composerProjection() != nil {

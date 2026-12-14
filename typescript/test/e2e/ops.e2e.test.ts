@@ -334,10 +334,19 @@ async function searchMember(
   await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
   fixture.tmux(['send-keys', '-t', board, '/']);
   fixture.tmux(['send-keys', '-t', board, '-l', name]);
-  fixture.tmux(['send-keys', '-t', board, 'Enter']);
   const query = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Wait for the editor to own the complete query before committing it.
+  // Both paints share the original committed-filter deadline.
+  const deadline = Date.now() + 10_000;
+  const editing = new RegExp(`/[ \t]+${query}▏`);
+  await fixture.waitForCapture(
+    (screen) => editing.test(screen) && screen.includes('⏎ done · Esc clear'),
+    board,
+    deadline - Date.now()
+  );
+  fixture.tmux(['send-keys', '-t', board, 'Enter']);
   const committed = new RegExp(`\\/[ \\t]+${query}[ \\t]+${count}[ \\t]+×`);
-  await fixture.waitForCapture((screen) => committed.test(screen), board);
+  await fixture.waitForCapture((screen) => committed.test(screen), board, deadline - Date.now());
   fixture.tmux(['send-keys', '-t', board, 'End']);
 }
 
@@ -2298,6 +2307,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
       expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      const keyTrace = path.join(fixture.root, 'pty-board-navigation.jsonl');
       const out = path.join(fixture.root, 'pty-member.out');
       const pidFile = path.join(fixture.root, 'pty-member.pid');
       // The member records what reached it, and its terminal size on request.
@@ -2370,7 +2380,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           'send-keys',
           '-t',
           shell.pane,
-          'tmt ops ui --squad product; echo PTY_BOARD_EXIT=$?',
+          `TMT_OPS_TEST_KEY_TRACE=${quote(keyTrace)} tmt ops ui --squad product; echo PTY_BOARD_EXIT=$?`,
           'Enter',
         ]);
         await fixture.waitForCapture(
@@ -2452,23 +2462,32 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           // (a saved member needs --force) and closes the terminal its supervisor kept
           // (host/pty.rs close_removed).
           const program = Number(fs.readFileSync(pidFile, 'utf8'));
+          const worker = durableIdentity(fixture, 'worker');
           if (table().some((row) => row.pid === program && row.ppid !== 1)) {
             process.kill(program, 'SIGTERM');
           }
-          await fixture.waitFor(() => exited(program), 10_000, 'the member program ended');
+          // The launcher commits EndLaunch after it reaps the shell. Removing
+          // against the earlier binding can conflict with that final write.
+          await fixture.waitFor(
+            () =>
+              exited(program) &&
+              durableState(fixture).bindings.some(
+                (row) =>
+                  row.identity_id === worker.id &&
+                  row.runtime_pid === program &&
+                  row.runtime_state === 'ended'
+              ),
+            10_000,
+            'the member program exited and its binding ended'
+          );
           const removed = await fixture.runCli(['rm', 'worker', '--force', '--json']);
           const answer = `${removed.code} ${removed.stdout}${removed.stderr}`;
-          try {
-            await fixture.waitFor(
-              () => owned.every(exited),
-              10_000,
-              `member processes gone after tmt rm (${answer}): ${owned.filter((pid) => !exited(pid)).join(' ')}`
-            );
-          } catch (error) {
-            const row = table().find((candidate) => candidate.pid === supervisor);
-            if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
-            throw error;
-          }
+          expect(removed.code, answer).toBe(0);
+          await fixture.waitFor(
+            () => owned.every(exited),
+            10_000,
+            `member processes gone after tmt rm (${answer}): ${owned.filter((pid) => !exited(pid)).join(' ')}`
+          );
           const directory = path.join(fixture.globalDir, 'pty');
           const left = (fs.existsSync(directory) ? fs.readdirSync(directory) : []).filter(
             (name) => name.endsWith('.sock') || name.endsWith('.lock')
@@ -2476,9 +2495,18 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           expect(left, 'the supervisor removed its socket and lock').toEqual([]);
         } catch (error) {
           first ??= error;
+          const row = table().find((candidate) => candidate.pid === supervisor);
+          if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
         }
       }
-      if (first !== undefined) throw first;
+      if (first !== undefined) {
+        const navigation = fs.existsSync(keyTrace)
+          ? fs.readFileSync(keyTrace, 'utf8').trim().split('\n').slice(-48).join('\n')
+          : '(no key trace)';
+        throw new Error(`${String(first)}\nTMT_OPS_TEST_KEY_TRACE:\n${navigation}`, {
+          cause: first,
+        });
+      }
     });
   });
 

@@ -223,6 +223,12 @@ func loadHome(core *Core, config *Config, squads []Squad, me *Me, listed any, li
 		return nil, nil, err
 	}
 	home.reducedMotion = settings.ReducedMotion
+	// Live rates include the Common pool and count a member of two squads once.
+	input := rateInput{names: map[string]string{}, resumes: map[string]any{}}
+	for id, member := range home.workspace.Roster.Members {
+		input.names[id], input.resumes[id] = member.Name, resumes[id]
+	}
+	home.live = rateView{input: input, settings: settings}
 	return home, rates, nil
 }
 

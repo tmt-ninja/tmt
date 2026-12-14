@@ -203,6 +203,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	}
 	app.reload = startReloadWatch(options.Launcher, now)
 	app.notes.enable()
+	app.orch = newOrchState(uint64(time.Now().UnixMilli()))
 	if resume != nil {
 		app.workspace.Visibility = resume.visibility
 		app.pendingResume = resume
@@ -283,6 +284,12 @@ func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
 // answers read after a view arrived (refresh.rs HomeLeads).
 func (b *BoardSession) ReadJobs() []LaneJob {
 	var jobs []LaneJob
+	if job, ok := b.app.activityReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.flowJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.selectedJob(); ok {
 		jobs = append(jobs, job)
 	}
@@ -297,10 +304,16 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.orchReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.notesReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
 	jobs = append(jobs, b.app.cronReadJobs()...)
+	if job, ok := b.app.liveHistoryJob(); ok {
+		jobs = append(jobs, job)
+	}
 	return append(jobs, b.app.digestReadJobs()...)
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
@@ -325,7 +338,10 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.cronViewed(view)
 			a.digestViewed(view)
 			a.err, a.view = nil, view
+			a.sampleMeters(nowMS())
 			a.observeCursor(view.cursor)
+			// The Activity read is asked again when Core's cursor moved.
+			a.orch.cursor = view.cursor
 			a.reconcileNotesScope()
 			a.snapshotApplied()
 			// Each view brings the saved terminal list read again.
