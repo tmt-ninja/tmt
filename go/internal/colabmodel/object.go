@@ -190,6 +190,12 @@ func (e *ObjectEnvelope) signatureInput() ([]byte, error) {
 	return frame([]byte("tmt-colab-signature-v1"), e.header, objectNonce[:], hash[:])
 }
 
+// VerifyAuthor checks the encrypted object without opening its plaintext.
+func (e *ObjectEnvelope) VerifyAuthor(key [32]byte) bool {
+	input, err := e.signatureInput()
+	return err == nil && VerifySignature(key[:], input, e.signature[:])
+}
+
 func (e *ObjectEnvelope) Hash() ([32]byte, error) {
 	raw, err := frame([]byte("tmt-colab-envelope-hash-v1"), e.header, objectNonce[:], e.ciphertext, e.signature[:])
 	if err != nil {

@@ -1,0 +1,267 @@
+package serve
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+type object = map[string]any
+
+const local = "/.tmt/colab/local/"
+const StopPath = local + "stop"
+const ListPath = local + "page-list"
+const ManagementPath = "/.tmt/colab/management"
+const protocol = "colab-sync-v2"
+
+func strict(raw []byte, target any) error {
+	return jsonv2.Unmarshal(raw, target, jsonv2.RejectUnknownMembers(true))
+}
+func encode(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
+func number(n uint64) string   { return strconv.FormatUint(n, 10) }
+func reply(w http.ResponseWriter, status int, kind string, body []byte) {
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+func respond(w http.ResponseWriter, status int, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		status = 500
+		raw = []byte(`{"code":"INVALID"}`)
+	}
+	reply(w, status, "application/json", raw)
+}
+func deny(w http.ResponseWriter, status int) {
+	code := map[int]string{400: "INVALID", 403: "DENIED", 404: "NOT FOUND", 409: "CONFLICT", 413: "CAPACITY", 503: "UNAVAILABLE"}[status]
+	respond(w, status, object{"code": code})
+}
+func result(w http.ResponseWriter, data any, err error) {
+	switch {
+	case err == nil:
+		respond(w, 200, data)
+	case errors.Is(err, colabstore.ErrDenied):
+		deny(w, 403)
+	case errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabstore.ErrStaleEpoch):
+		deny(w, 409)
+	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+		deny(w, 400)
+	case errors.Is(err, colabstore.ErrCapacity):
+		deny(w, 413)
+	default:
+		deny(w, 503)
+	}
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", policy)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	name := r.URL.Path
+	if r.Proto != "HTTP/1.1" || r.RequestURI != name || !strings.HasPrefix(name, "/") || strings.Contains(name, "//") || len(r.TransferEncoding) != 0 || r.ContentLength < 0 || r.Method != "GET" && r.Method != "POST" || r.Method == "GET" && r.ContentLength != 0 {
+		deny(w, 400)
+		return
+	}
+	for k, vs := range r.Header {
+		if len(vs) != 1 && (strings.HasPrefix(k, "Tmt-") || k == "Origin" || strings.HasPrefix(k, "Sec-Websocket-")) {
+			deny(w, 400)
+			return
+		}
+	}
+	if name == "/.tmt/remote/describe" {
+		if r.Method != "GET" || r.Header.Get("Tmt-Describe") != "1" || !mountPath.MatchString(r.Header.Get("Tmt-Mount")) {
+			deny(w, 400)
+			return
+		}
+		respond(w, 200, navigation(r.Header.Get("Tmt-Describe-Features")))
+		return
+	}
+	private := strings.HasPrefix(name, "/.tmt/")
+	if private {
+		for k := range r.Header {
+			if strings.HasPrefix(k, "Tmt-") || k == "Origin" || k == "Upgrade" {
+				deny(w, 403)
+				return
+			}
+		}
+		if r.Method != "POST" {
+			deny(w, 400)
+			return
+		}
+	}
+	var device colabstore.DeviceContext
+	if raw := r.Header.Get("Tmt-Device-Context"); raw != "" {
+		if strict([]byte(raw), &device) != nil {
+			deny(w, 403)
+			return
+		}
+		if _, err := device.Key(); err != nil {
+			deny(w, 403)
+			return
+		}
+	}
+	if name == "/sync" {
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		s.upgrade(w, r, device)
+		return
+	}
+	if r.Header.Get("Upgrade") != "" {
+		deny(w, 400)
+		return
+	}
+	if r.Method == "GET" && !strings.HasPrefix(name, "/api/") {
+		s.app.serve(w, r, device.Owner)
+		return
+	}
+	if !private && !device.Owner {
+		deny(w, 403)
+		return
+	}
+	max := int64(64 << 10)
+	switch name {
+	case ManagementPath:
+		max = 4 << 20
+	case local + "page-publish":
+		max = 6 << 20
+	}
+	if r.ContentLength > max {
+		deny(w, 413)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err != nil || !utf8.Valid(body) {
+		deny(w, 400)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if name == StopPath {
+		if len(body) != 0 {
+			deny(w, 400)
+			return
+		}
+		respond(w, 200, object{"stopping": true, "door": s.door})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		s.Stop()
+		return
+	}
+	if name == "/api/session" && r.Method == "GET" {
+		respond(w, 200, object{"deviceId": device.ID, "publicKey": device.PublicKey, "grantRevision": number(device.Revision), "name": device.Name})
+		return
+	}
+	if name == "/api/devices/register" && r.Method == "POST" {
+		var req colabstore.Registration
+		if strict(body, &req) != nil {
+			deny(w, 400)
+			return
+		}
+		raw, err := s.owner.Store.Register(ctx, s.owner.Key, device, req)
+		result(w, json.RawMessage(raw), err)
+		return
+	}
+	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+		deny(w, 403)
+		return
+	}
+	switch r.Method + " " + name {
+	case "POST " + ListPath, "GET /api/pages":
+		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+		result(w, data, err)
+	case "POST " + local + "storage", "POST /api/storage", "POST " + local + "reclaim", "POST /api/storage/reclaim":
+		s.storage(ctx, w, body, strings.HasSuffix(name, "/reclaim"))
+	case "POST " + ManagementPath:
+		data, err := s.manage(ctx, body)
+		result(w, data, err)
+	case "POST " + local + "page-publish":
+		data, err := s.publish(ctx, body)
+		result(w, data, err)
+	case "POST " + local + "page-compact":
+		var req struct {
+			Version int    `json:"version"`
+			Page    string `json:"page"`
+		}
+		if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+			deny(w, 400)
+			return
+		}
+		s.writer.Lock()
+		defer s.writer.Unlock()
+		v, err := s.owner.Read(ctx, req.Page)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		count, err := s.owner.Compact(ctx, v, s.local, s.local.ID)
+		result(w, object{"pageId": req.Page, "combined": count}, err)
+	default:
+		deny(w, 404)
+	}
+}
+
+func navigation(features string) object {
+	out := object{"version": 1, "rail": object{"label": "Work", "icon": "file-text", "path": "/", "order": 100}, "menu": []object{{"id": "pages", "label": "All pages", "path": "/work/list"}}, "settings": []any{}, "entry": "/assets/colab-module.js"}
+	for _, f := range strings.Split(features, ",") {
+		switch strings.TrimSpace(f) {
+		case "home":
+			out["homePage"] = "/"
+		case "modules":
+			out["modules"] = []object{{"id": "design", "rootAppFamily": "/design", "rail": object{"label": "Design", "icon": "palette", "path": "/design/", "order": 101}, "menu": []any{}, "settings": []any{}, "entry": "/assets/colab-module.js"}}
+		}
+	}
+	return out
+}
+func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte, reclaim bool) {
+	var req struct {
+		Version int    `json:"version"`
+		Page    string `json:"page"`
+		DryRun  bool   `json:"dryRun"`
+	}
+	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+		deny(w, 400)
+		return
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	usage, err := s.owner.Store.Usage(ctx, s.owner.Key, req.Page)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	if usage.Skipped == nil || *usage.Skipped != "archived" {
+		v, err := s.owner.Read(ctx, req.Page)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		meta, _ := v.Content["meta"].(object)
+		title, _ := meta["title"].(string)
+		usage.Title = &title
+	}
+	if !reclaim {
+		respond(w, 200, usage)
+		return
+	}
+	if !req.DryRun {
+		deny(w, 503)
+		return
+	}
+	respond(w, 200, object{"version": 1, "page": req.Page, "dryRun": true, "freeable": usage.Freeable, "freed": object{"history": 0, "files": nil}, "kept": []string{}, "skipped": usage.Skipped})
+}

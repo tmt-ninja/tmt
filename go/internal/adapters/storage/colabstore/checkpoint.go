@@ -19,6 +19,10 @@ func (s *Store) Checkpoint(ctx context.Context, e Envelope, signer *string) (Acc
 		return 0, err
 	}
 	defer tx.Rollback()
+	return s.commitCheckpoint(ctx, tx, e, signer)
+}
+
+func (s *Store) commitCheckpoint(ctx context.Context, tx *sql.Tx, e Envelope, signer *string) (Accepted, error) {
 	result, err := checkpointIn(ctx, tx, e, signer)
 	if err != nil || result == Replay {
 		return result, err

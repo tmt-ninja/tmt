@@ -1,0 +1,369 @@
+package serve
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+const frameLimit = 64 << 10
+const chunkSize = 32 << 10
+
+type scope struct {
+	Space string `json:"space"`
+	Page  string `json:"page"`
+	Epoch string `json:"epoch"`
+}
+type wireCursor struct {
+	Stream    string               `json:"streamId"`
+	Namespace colabstore.Namespace `json:"namespace"`
+	Seq       string               `json:"seq"`
+	Hash      string               `json:"envelopeHash"`
+}
+type frame struct {
+	scope
+	Version    int             `json:"version"`
+	Type       string          `json:"type"`
+	Device     string          `json:"device"`
+	Membership string          `json:"membershipRevision"`
+	Cursors    []wireCursor    `json:"cursors"`
+	Stream     string          `json:"streamId"`
+	Seq        string          `json:"seq"`
+	Hash       string          `json:"envelopeHash"`
+	Envelope   json.RawMessage `json:"envelope"`
+	Operation  string          `json:"operationId"`
+	Source     json.RawMessage `json:"source"`
+	BaseHash   string          `json:"baseSha256"`
+	SourceHash string          `json:"sourceSha256"`
+	ObjectID   string          `json:"objectId"`
+	Index      int             `json:"index"`
+	Count      int             `json:"count"`
+	Bytes      string          `json:"bytes"`
+	Data       string          `json:"data"`
+}
+
+var required = map[string]string{
+	"hello": "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
+	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
+	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
+}
+
+func parseFrame(raw []byte) (frame, error) {
+	var f frame
+	var fields map[string]json.RawMessage
+	if len(raw) > frameLimit || strict(raw, &f) != nil || json.Unmarshal(raw, &fields) != nil || f.Version != 1 || !colabmodel.ValidGeneratedID(f.Page) || f.Page == colabmodel.SpaceScopePage || !colabmodel.ValidSpaceID(f.Space) {
+		return f, colabstore.ErrInvalid
+	}
+	names, ok := required[f.Type]
+	if !ok {
+		return f, colabstore.ErrInvalid
+	}
+	keys := strings.Fields(names)
+	if len(fields) != len(keys)+5 {
+		return f, colabstore.ErrInvalid
+	}
+	for _, name := range keys {
+		if v := fields[name]; len(v) == 0 || string(v) == "null" {
+			return f, colabstore.ErrInvalid
+		}
+	}
+	if _, ok := colabmodel.Decimal(f.Epoch, false); !ok {
+		return f, colabstore.ErrInvalid
+	}
+	return f, nil
+}
+
+type transfer struct {
+	start        frame
+	id, hash     string
+	count, index int
+	data         []byte
+	deadline     time.Time
+}
+type peer struct {
+	server     *Server
+	conn       *websocket.Conn
+	device     colabstore.DeviceContext
+	scope      scope
+	subscribed bool
+	partial    *transfer
+}
+
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabstore.DeviceContext) {
+	if r.Method != "GET" || !slices.ContainsFunc(strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ","), func(v string) bool { return strings.TrimSpace(v) == protocol }) {
+		deny(w, 400)
+		return
+	}
+	if s.owner.Store.AdmitDevice(r.Context(), s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+		deny(w, 403)
+		return
+	}
+	s.hub.Lock()
+	if len(s.peers) >= 16 {
+		s.hub.Unlock()
+		deny(w, 503)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	if err != nil {
+		s.hub.Unlock()
+		return
+	}
+	p := &peer{server: s, conn: conn, device: device}
+	s.peers[p] = true
+	s.tunnels.Add(1)
+	s.hub.Unlock()
+	defer func() {
+		conn.CloseNow()
+		s.hub.Lock()
+		delete(s.peers, p)
+		s.hub.Unlock()
+		s.tunnels.Done()
+	}()
+	conn.SetReadLimit(frameLimit)
+	for {
+		deadline := time.Now().Add(120 * time.Second)
+		if p.partial != nil {
+			deadline = p.partial.deadline
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		kind, raw, err := conn.Read(ctx)
+		cancel()
+		if err != nil || kind != websocket.MessageText {
+			return
+		}
+		f, err := parseFrame(raw)
+		if err != nil || f.Space != s.Space() {
+			return
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
+		err = p.handle(ctx, f)
+		cancel()
+		if err != nil {
+			p.partial = nil
+			code := "INVALID"
+			switch {
+			case errors.Is(err, colabstore.ErrDenied):
+				code = "DENIED"
+			case errors.Is(err, colabstore.ErrResync):
+				code = "RESYNC_REQUIRED"
+			case errors.Is(err, colabstore.ErrStaleEpoch):
+				code = "STALE_EPOCH"
+			case errors.Is(err, colabstore.ErrConflict):
+				code = "CONFLICT"
+			case errors.Is(err, colabstore.ErrGap):
+				code = "GAP"
+			case errors.Is(err, colabstore.ErrCapacity):
+				code = "CAPACITY"
+			}
+			if p.send(f.scope, "error", object{"code": code}) != nil || code == "DENIED" {
+				return
+			}
+		}
+	}
+}
+func (p *peer) send(sc scope, kind string, fields object) error {
+	fields["version"], fields["type"], fields["space"], fields["page"], fields["epoch"] = 1, kind, sc.Space, sc.Page, sc.Epoch
+	raw, err := json.Marshal(fields)
+	if err != nil || len(raw) > frameLimit {
+		return colabstore.ErrCapacity
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return p.conn.Write(ctx, websocket.MessageText, raw)
+}
+
+func (p *peer) handle(ctx context.Context, f frame) error {
+	s := p.server
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+		return err
+	}
+	if p.partial != nil || f.Type == "chunk" {
+		return p.chunk(ctx, f)
+	}
+	switch f.Type {
+	case "hello", "subscribe", "ack":
+		if f.Type == "hello" && f.Device != p.device.ID {
+			return colabstore.ErrDenied
+		}
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		return p.catchup(ctx, f, epoch)
+	case "append", "save":
+		payload, hash := f.Envelope, f.Hash
+		if f.Type == "save" {
+			payload, hash = f.Source, f.SourceHash
+		}
+		var value string
+		if json.Unmarshal(payload, &value) == nil {
+			raw, ok := colabmodel.Binary(value, chunkSize)
+			if !ok {
+				return colabstore.ErrInvalid
+			}
+			return p.apply(ctx, f, raw)
+		}
+		var ref struct {
+			ID string `json:"objectId"`
+		}
+		if strict(payload, &ref) != nil || !colabmodel.ValidObjectID(ref.ID) {
+			return colabstore.ErrInvalid
+		}
+		p.partial = &transfer{start: f, id: ref.ID, hash: hash, deadline: time.Now().Add(30 * time.Second)}
+		return nil
+	case "savestatus":
+		return p.saveStatus(ctx, f)
+	case "awareness":
+		if f.Device != p.device.ID || len(f.Data) > 4096 {
+			return colabstore.ErrInvalid
+		}
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		if !p.subscribed || p.scope != f.scope {
+			return colabstore.ErrDenied
+		}
+		for q := range s.peers {
+			if q != p && q.subscribed && q.scope == f.scope && s.owner.Store.AdmitDevice(ctx, s.owner.Key, q.device, f.Page, epoch) == nil {
+				if q.send(f.scope, "awareness", object{"device": f.Device, "data": f.Data}) != nil {
+					q.conn.CloseNow()
+				}
+			}
+		}
+		return nil
+	}
+	return colabstore.ErrInvalid
+}
+
+func (p *peer) chunk(ctx context.Context, f frame) error {
+	t := p.partial
+	if t == nil || f.Type != "chunk" || t.start.scope != f.scope || t.id != f.ObjectID || t.hash != f.Hash || t.index != f.Index || f.Count <= 0 || f.Index >= f.Count || t.index > 0 && t.count != f.Count || time.Now().After(t.deadline) {
+		return colabstore.ErrInvalid
+	}
+	limit := colabmodel.MaxEnvelopeBytes
+	if t.start.Type == "save" {
+		limit = 2 << 20
+	}
+	raw, ok := colabmodel.Binary(f.Bytes, chunkSize)
+	if !ok || len(raw) == 0 || f.Count > (limit+chunkSize-1)/chunkSize || len(t.data)+len(raw) > limit || f.Index+1 < f.Count && len(raw) != chunkSize {
+		return colabstore.ErrInvalid
+	}
+	t.data = append(t.data, raw...)
+	t.index++
+	t.count = f.Count
+	if t.index < t.count {
+		return nil
+	}
+	p.partial = nil
+	if t.start.Type == "save" {
+		sum := sha256.Sum256(t.data)
+		if hex.EncodeToString(sum[:]) != t.id {
+			return colabstore.ErrInvalid
+		}
+	} else {
+		obj, err := colabmodel.ParseObjectBytes(t.data)
+		if err != nil {
+			return err
+		}
+		h, err := obj.Header()
+		if err != nil || h.ObjectID != t.id {
+			return colabstore.ErrInvalid
+		}
+	}
+	return p.apply(ctx, t.start, t.data)
+}
+
+func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
+	if f.Type == "save" {
+		return p.save(ctx, f, raw)
+	}
+	if f.Stream != p.device.ID {
+		return colabstore.ErrDenied
+	}
+	seq, ok := colabmodel.Decimal(f.Seq, false)
+	if !ok {
+		return colabstore.ErrInvalid
+	}
+	obj, err := colabmodel.ParseObjectBytes(raw)
+	if err != nil {
+		return err
+	}
+	h, err := obj.Header()
+	if err != nil {
+		return err
+	}
+	hash, err := obj.Hash()
+	if err != nil || encode(hash[:]) != f.Hash {
+		return colabstore.ErrInvalid
+	}
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	e := colabstore.Envelope{Stream: colabstore.Stream{Page: f.Page, ID: f.Stream, Epoch: epoch}, Namespace: colabstore.Namespace(h.Context.Namespace), Sequence: seq, Hash: hash, Previous: h.Context.PrevHash, Bytes: raw}
+	s := p.server
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	checkpoint := h.Context.Kind == "checkpoint"
+	accepted, err := s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
+	if err != nil {
+		return err
+	}
+	err = p.send(f.scope, "receipt", object{"streamId": f.Stream, "seq": f.Seq, "envelopeHash": f.Hash})
+	if accepted == colabstore.New && !checkpoint {
+		s.broadcast(ctx, f.scope, e, nil)
+	}
+	return err
+}
+
+func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope, chains []object) {
+	for q := range s.peers {
+		if !q.subscribed || q.scope != sc {
+			continue
+		}
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, q.device, sc.Page, e.Stream.Epoch) != nil {
+			q.conn.CloseNow()
+			continue
+		}
+		data := object{"streamId": e.Stream.ID, "seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
+		if len(chains) > 0 {
+			data["chains"] = chains
+		}
+		if q.deliver(sc, "broadcast", data, data, "envelope", e.Bytes, e.Hash) != nil {
+			q.conn.CloseNow()
+		}
+	}
+}
+
+func (p *peer) deliver(sc scope, kind string, data, entry object, key string, raw []byte, hash [32]byte) error {
+	if len(raw) <= chunkSize {
+		entry[key] = encode(raw)
+		return p.send(sc, kind, data)
+	}
+	obj, err := colabmodel.ParseObjectBytes(raw)
+	if err != nil {
+		return err
+	}
+	h, err := obj.Header()
+	if err != nil {
+		return err
+	}
+	entry[key] = object{"objectId": h.ObjectID}
+	if err = p.send(sc, kind, data); err != nil {
+		return err
+	}
+	count := (len(raw) + chunkSize - 1) / chunkSize
+	for i := 0; i < count; i++ {
+		part := raw[i*chunkSize : min(len(raw), (i+1)*chunkSize)]
+		if err = p.send(sc, "chunk", object{"objectId": h.ObjectID, "envelopeHash": encode(hash[:]), "index": i, "count": count, "bytes": encode(part)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

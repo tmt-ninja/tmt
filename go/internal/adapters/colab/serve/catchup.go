@@ -1,0 +1,238 @@
+package serve
+
+import (
+	"cmp"
+	"context"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+type streamKey struct {
+	id string
+	ns colabstore.Namespace
+}
+type part struct {
+	e          colabstore.Envelope
+	checkpoint bool
+}
+
+func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
+	s := p.server
+	if len(f.Cursors) > 256 {
+		return colabstore.ErrCapacity
+	}
+	positions := map[streamKey]colabstore.Cursor{}
+	for _, c := range f.Cursors {
+		key := streamKey{c.Stream, c.Namespace}
+		_, dup := positions[key]
+		n, ok := colabmodel.Decimal(c.Seq, true)
+		hash, valid := colabmodel.Binary(c.Hash, 32)
+		if dup || !ok || !valid || len(hash) != 32 || !colabmodel.ValidGeneratedID(c.Stream) {
+			return colabstore.ErrInvalid
+		}
+		cursor := colabstore.Cursor{Sequence: n, Hash: [32]byte(hash)}
+		if err := s.owner.Store.ResolveCursor(ctx, colabstore.Stream{Page: f.Page, ID: c.Stream, Epoch: epoch}, c.Namespace, cursor, f.Type == "ack"); err != nil {
+			return err
+		}
+		positions[key] = cursor
+	}
+	if f.Type == "ack" {
+		if p.scope != f.scope {
+			return colabstore.ErrDenied
+		}
+		return nil
+	}
+	p.subscribed = false
+	p.scope = f.scope
+	var after uint64
+	if f.Type == "hello" {
+		n, ok := colabmodel.Decimal(f.Membership, true)
+		if !ok {
+			return colabstore.ErrInvalid
+		}
+		after = n
+	}
+	boot, err := s.owner.Store.BootstrapOwner(ctx, s.owner.Key, p.device, f.Page, epoch, after)
+	if err != nil {
+		return err
+	}
+	snap := boot.Snapshot
+	head := snap.Authority.Head
+	root := s.owner.Key.OwnerPublic()
+	membership := object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:]), "ownerKey": encode(root[:])}
+	first := object{"membershipHead": membership, "baseline": nil, "streams": []any{}, "more": true}
+	if len(snap.Descriptor) > 0 {
+		first["baseline"] = encode(snap.Descriptor)
+	}
+	remaining := boot.Statements
+	budget := 60 << 10
+	if len(snap.Baseline) > 0 {
+		budget = 0
+	}
+	membership["statements"], remaining = prefix(remaining, budget, 64)
+	membership["more"] = len(remaining) > 0
+	if len(snap.Baseline) > 0 {
+		obj, err := colabmodel.ParseObjectBytes(snap.Baseline)
+		if err != nil {
+			return err
+		}
+		hash, err := obj.Hash()
+		if err != nil {
+			return err
+		}
+		entry := object{"envelopeHash": encode(hash[:])}
+		first["baselineObject"] = entry
+		err = p.deliver(f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
+		if err != nil {
+			return err
+		}
+	} else if err = p.send(f.scope, "catchup", first); err != nil {
+		return err
+	}
+	for len(remaining) > 0 {
+		entries, rest := prefix(remaining, 60<<10, 64)
+		if len(entries) == 0 {
+			return colabstore.ErrCapacity
+		}
+		if err = p.send(f.scope, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
+			return err
+		}
+		remaining = rest
+	}
+
+	var parts []part
+	hasStreams := false
+	for id, st := range snap.Streams {
+		for ns, cp := range st.Checkpoints {
+			hasStreams = true
+			if positions[streamKey{id, ns}].Sequence == 0 {
+				next, err := s.owner.Store.NamespaceNext(ctx, cp.Stream, ns, colabstore.Cursor{})
+				if err != nil {
+					return err
+				}
+				if next != nil && next.Checkpoint {
+					if cp.Hash != next.Hash {
+						return colabstore.ErrResync
+					}
+					parts = append(parts, part{cp, true})
+				}
+			}
+		}
+		for _, e := range st.Updates {
+			hasStreams = true
+			if e.Sequence > positions[streamKey{id, e.Namespace}].Sequence {
+				parts = append(parts, part{e, false})
+			}
+		}
+	}
+	for wraps := boot.Wraps; ; {
+		entries, rest := prefix(wraps, 60<<10, 512)
+		if len(wraps) > 0 && len(entries) == 0 {
+			return colabstore.ErrCapacity
+		}
+		if err = p.send(f.scope, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			break
+		}
+		wraps = rest
+	}
+	slices.SortFunc(parts, func(x, y part) int {
+		if x.checkpoint != y.checkpoint {
+			if x.checkpoint {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(x.e.Stream.ID, y.e.Stream.ID), cmp.Compare(x.e.Sequence, y.e.Sequence), cmp.Compare(x.e.Namespace, y.e.Namespace))
+	})
+	seen := map[string]bool{}
+	anchored := map[string]bool{}
+	for _, part := range parts {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		e := part.e
+		obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+		if err != nil {
+			return err
+		}
+		h, err := obj.Header()
+		if err != nil {
+			return err
+		}
+		hash, err := obj.Hash()
+		if err != nil || hash != e.Hash || h.Context.Page != f.Page || h.Context.Space != f.Space || h.Context.Epoch != f.Epoch || h.Context.Namespace != string(e.Namespace) || h.Context.StreamSeq != number(e.Sequence) {
+			return colabstore.ErrInvalid
+		}
+		chains := []object{}
+		for _, id := range []string{e.Stream.ID, h.Context.AuthorDevice} {
+			if seen[id] {
+				continue
+			}
+			chain := snap.Devices[id]
+			if chain == nil {
+				return colabstore.ErrDenied
+			}
+			raw, err := chain.JSON()
+			if err != nil {
+				return err
+			}
+			chains = append(chains, object{"deviceId": id, "chain": encode(raw)})
+			seen[id] = true
+		}
+		if h.CoveredDevice != nil {
+			key := e.Stream.ID + ":" + number(e.Sequence)
+			if !anchored[key] {
+				anchor, ok := snap.Streams[e.Stream.ID].Anchors[e.Sequence]
+				if !ok {
+					return colabstore.ErrResync
+				}
+				if err = p.stream(anchor, "anchor", chains); err != nil {
+					return err
+				}
+				anchored[key] = true
+				chains = []object{}
+			}
+		}
+		kind := "tail"
+		if part.checkpoint {
+			kind = "checkpoint"
+		}
+		if err = p.stream(e, kind, chains); err != nil {
+			return err
+		}
+	}
+	if hasStreams {
+		if err = p.send(f.scope, "catchup", object{"streams": []any{}, "more": false}); err != nil {
+			return err
+		}
+	}
+	p.subscribed = true
+	return nil
+}
+
+func prefix(list []string, budget, max int) ([]string, []string) {
+	entries := []string{}
+	for len(list) > 0 && len(entries) < max && budget >= len(list[0])+4 {
+		entries = append(entries, list[0])
+		budget -= len(list[0]) + 4
+		list = list[1:]
+	}
+	return entries, list
+}
+
+func (p *peer) stream(e colabstore.Envelope, kind string, chains []object) error {
+	entry := object{"seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
+	stream := object{"streamId": e.Stream.ID, "namespace": e.Namespace, "checkpoint": nil, "tail": []object{}}
+	if kind == "tail" {
+		stream[kind] = []object{entry}
+	} else {
+		stream[kind] = entry
+	}
+	data := object{"chains": chains, "streams": []object{stream}, "more": true}
+	return p.deliver(p.scope, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
+}

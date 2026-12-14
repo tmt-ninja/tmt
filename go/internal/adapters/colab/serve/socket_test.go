@@ -1,0 +1,344 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
+		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(clitest.RunGuarded(m, false))
+}
+
+func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func wire(t *testing.T, v any) []byte { t.Helper(); b, err := json.Marshal(v); must(t, err); return b }
+
+type fixture struct {
+	*Server
+	root   string
+	client *http.Client
+	done   chan error
+}
+
+func start(t *testing.T, before func()) *fixture {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "cs-")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := ReadApp(fstest.MapFS{
+		"index.html":    {Data: []byte(`<head></head><script src="./assets/owner.js"></script>`)},
+		"renderer.html": {Data: []byte("opaque")}, "reader.html": {Data: []byte("<head></head>")},
+		"assets/owner.js": {Data: []byte("owner")}, "assets/recovery.js": {Data: []byte("reconnect")}, "assets/app.css": {Data: []byte("body{}")},
+	})
+	must(t, err)
+	s, err := Bind(t.Context(), root, exe, app)
+	must(t, err)
+	s.beforeSave = before
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", s.Path)
+	}}
+	f := &fixture{s, root, &http.Client{Transport: tr}, make(chan error, 1)}
+	go func() { f.done <- s.Run(context.Background(), "attached"); close(f.done) }()
+	t.Cleanup(func() {
+		s.Stop()
+		select {
+		case err := <-f.done:
+			must(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("serve did not exit")
+		}
+		tr.CloseIdleConnections()
+	})
+	return f
+}
+func (f *fixture) request(t *testing.T, method, path string, body []byte, h http.Header, want int) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(body))
+	must(t, err)
+	if h != nil {
+		req.Header = h.Clone()
+	}
+	resp, err := f.client.Do(req)
+	must(t, err)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	must(t, err)
+	if resp.StatusCode != want {
+		t.Fatalf("%s status %d: %s", path, resp.StatusCode, data)
+	}
+	return data
+}
+
+func device(t *testing.T, n int) http.Header {
+	remote := colabmodel.SigningPublicKey([32]byte{9})
+	c := colabstore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "http://localhost", PublicKey: encode(remote[:]), Kind: "browser"}
+	return http.Header{"Tmt-Device-Context": {string(wire(t, c))}}
+}
+func proof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
+	var input []byte
+	for _, b := range [][]byte{[]byte("tmt-ext-cert-v1"), []byte("colab"), []byte(purpose), key[:], []byte(number(issued))} {
+		input = binary.BigEndian.AppendUint32(input, uint32(len(b)))
+		input = append(input, b...)
+	}
+	seed := [32]byte{9}
+	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input)
+	return colabmodel.DeviceProof{PublicKey: encode(key[:]), IssuedAt: issued, Signature: encode(sig)}
+}
+
+func (f *fixture) register(t *testing.T, n int) {
+	now := uint64(time.Now().UnixMilli())
+	req := colabstore.Registration{ID: id(n), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{byte(n)}), now), Enc: proof("enc", [32]byte{7}, now)}
+	h := device(t, n)
+	const path = "/api/devices/register"
+	first := f.request(t, "POST", path, wire(t, req), h, 200)
+	retry := f.request(t, "POST", path, wire(t, req), h, 200)
+	if !bytes.Equal(first, retry) || !bytes.Contains(first, []byte("issuerStatement")) {
+		t.Fatal("unstable registration")
+	}
+	req.Sign = req.Enc
+	f.request(t, "POST", path, wire(t, req), h, 403)
+}
+func (f *fixture) create(t *testing.T) {
+	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: "1", ID: id(33), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(1), Title: "Welcome", Source: "first"}))})
+	code, _, err := Post(t.Context(), f.root, ManagementPath, body)
+	must(t, err)
+	if code != 200 {
+		t.Fatalf("create %d", code)
+	}
+}
+
+func TestPublicEntriesUseRemoteMountForMountedAndRootForwardedRequests(t *testing.T) {
+	f := start(t, nil)
+	for _, mount := range []string{"/r/abcdefghijklmnop/x/colab/", "/r/234567abcdefghij/x/colab/"} {
+		for _, entry := range []string{mount + "p/00000000", "/p/00000000"} {
+			for _, owner := range []bool{true, false} {
+				h := http.Header{}
+				if owner {
+					h = device(t, 4)
+				}
+				h.Set("Tmt-Mount", mount)
+				got := string(f.request(t, "GET", "/"+strings.TrimPrefix(strings.TrimPrefix(entry, mount), "/"), nil, h, 200))
+				if !strings.Contains(got, `content="`+mount+`"`) || !strings.Contains(got, `src="`+mount+`assets/recovery.js"`) || strings.Contains(got, f.Space()) || strings.Contains(got, id(1)) {
+					t.Fatal(got)
+				}
+			}
+		}
+	}
+	for _, mount := range []string{"", "../", "//evil.test/r/abcdefghijklmnop/x/colab/", "/r/abcdefghijklmnop/x/remote/", "/r/ABCDEFGHIJKLMNOP/x/colab/", "/r/abcdefghijklmn01/x/colab/", "/r/abcdefghijklmnop/x/colab/?next=/"} {
+		f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {mount}}, 400)
+	}
+	f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {"/r/abcdefghijklmnop/x/colab/", "/r/abcdefghijklmnop/x/colab/"}}, 400)
+	f.request(t, "GET", "/assets/owner.js", nil, nil, 404)
+	f.request(t, "GET", "/assets/owner.js", nil, device(t, 4), 200)
+}
+func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.T) {
+	f := start(t, nil)
+	f.create(t)
+	body := wire(t, object{"version": 1, "page": id(1), "dryRun": true})
+	for _, name := range []string{local + "storage", local + "reclaim"} {
+		f.request(t, "POST", name, body, device(t, 4), 403)
+		f.request(t, "POST", name, body, http.Header{"Tmt-Mount": {"/r/abcdefghijklmnop/x/colab/"}}, 403)
+	}
+	for _, name := range []string{"/api/storage", "/api/storage/reclaim"} {
+		f.request(t, "POST", name, body, http.Header{"Tmt-Device-Context": {"malformed"}}, 403)
+		f.request(t, "POST", name, body, device(t, 4), 403)
+	}
+	f.register(t, 4)
+	for _, name := range []string{"/api/storage", local + "storage"} {
+		var h http.Header
+		if name == "/api/storage" {
+			h = device(t, 4)
+		}
+		var result colabstore.Usage
+		must(t, json.Unmarshal(f.request(t, "POST", name, body, h, 200), &result))
+		if result.Content <= 0 || result.Page != id(1) {
+			t.Fatal(result)
+		}
+	}
+}
+
+func (f *fixture) dial(t *testing.T, n int) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: device(t, n), Subprotocols: []string{protocol}})
+	must(t, err)
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+func (f *fixture) send(t *testing.T, c *websocket.Conn, kind string, fields object) {
+	t.Helper()
+	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), "1", kind
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	must(t, c.Write(ctx, websocket.MessageText, wire(t, fields)))
+}
+func receive(t *testing.T, c *websocket.Conn, kind string) object {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	_, raw, err := c.Read(ctx)
+	must(t, err)
+	var fields object
+	must(t, json.Unmarshal(raw, &fields))
+	if fields["type"] != kind {
+		t.Fatalf("wanted %s, got %.320s", kind, raw)
+	}
+	return fields
+}
+func (f *fixture) hello(t *testing.T, c *websocket.Conn, n int) []object {
+	f.send(t, c, "hello", object{"device": id(n), "membershipRevision": "0", "cursors": []any{}})
+	var entries []object
+	for range 15 {
+		out := receive(t, c, "catchup")
+		for _, stream := range out["streams"].([]any) {
+			for _, e := range stream.(object)["tail"].([]any) {
+				entries = append(entries, e.(object))
+			}
+		}
+		f.send(t, c, "ack", object{"cursors": []any{}})
+		if out["more"] == false {
+			return entries
+		}
+	}
+	t.Fatal("unbounded catchup")
+	return nil
+}
+func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *testing.T) {
+	for i := range 2 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			f := start(t, nil)
+			f.create(t)
+			f.register(t, 4)
+			f.register(t, 5)
+			a, b := f.dial(t, 4), f.dial(t, 5)
+			if len(f.hello(t, a, 4)) != 1 || len(f.hello(t, b, 5)) != 1 {
+				t.Fatal("missing seed")
+			}
+			snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+			must(t, err)
+			var first object
+			for n, c := range map[int]*websocket.Conn{4: a, 5: b} {
+				obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "1", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
+				must(t, err)
+				hash, err := obj.Hash()
+				must(t, err)
+				fields := object{"streamId": id(n), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(obj.Bytes())}
+				if n == 4 {
+					first = fields
+				}
+				f.send(t, c, "append", fields)
+				if receive(t, c, "receipt")["envelopeHash"] != fields["envelopeHash"] {
+					t.Fatal("wrong receipt")
+				}
+				for _, tab := range []*websocket.Conn{a, b} {
+					msg := receive(t, tab, "broadcast")
+					if msg["envelope"] != fields["envelope"] || msg["streamId"] != id(n) {
+						t.Fatal("wrong broadcast")
+					}
+				}
+				raw, err := f.owner.Store.Payload(t.Context(), colabstore.Stream{Page: id(1), ID: id(n), Epoch: 1}, 1)
+				must(t, err)
+				if !bytes.Equal(raw, obj.Bytes()) {
+					t.Fatal("stored bytes changed")
+				}
+			}
+			f.send(t, a, "append", first)
+			receive(t, a, "receipt")
+			b.CloseNow()
+			reopened := f.dial(t, 5)
+			tail := f.hello(t, reopened, 5)
+			if len(tail) != 3 {
+				t.Fatalf("tail %d", len(tail))
+			}
+			f.send(t, a, "subscribe", object{"cursors": []any{}})
+			receive(t, a, "catchup")
+		})
+	}
+}
+func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	f := start(t, func() { close(entered); <-release })
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	f.create(t)
+	f.register(t, 4)
+	origin := f.dial(t, 4)
+	source := []byte("<p>Saved before replacement</p>")
+	f.send(t, origin, "save", object{"operationId": id(25), "baseSha256": digest([]byte("first")), "sourceSha256": digest(source), "source": encode(source)})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("save never admitted")
+	}
+	go f.Stop()
+	observer := f.dial(t, 4)
+	f.send(t, observer, "savestatus", object{"operationId": id(25)})
+	if receive(t, observer, "saveresult")["state"] != "pending" {
+		t.Fatal("missing pending state")
+	}
+	if _, err := os.Stat(f.Path); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case err := <-f.done:
+		must(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("replacement failed to drain")
+	}
+	if _, err := os.Stat(f.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("socket survived")
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	next, err := Bind(t.Context(), f.root, exe, nil)
+	must(t, err)
+	defer next.Discard()
+	v, err := next.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != string(source) {
+		t.Fatal("admitted save lost")
+	}
+	out, err := next.owner.Store.Recorded(t.Context(), next.Space(), id(1), "1", next.local.ID, id(25))
+	must(t, err)
+	if out == nil || out.Status != "committed" {
+		t.Fatal("missing durable receipt")
+	}
+}

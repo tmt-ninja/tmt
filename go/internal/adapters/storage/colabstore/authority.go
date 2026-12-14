@@ -70,6 +70,13 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.issueDevice(ctx, tx, key, id, sign, enc, expires); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id string, sign, enc [32]byte, expires uint64) error {
 	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
 	if err != nil {
 		return err
@@ -78,7 +85,10 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 	if err = tx.QueryRowContext(ctx, "SELECT hash FROM membership_log WHERE revision=?", sequence(1)).Scan(&hash); err != nil {
 		return err
 	}
-	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: a.PublicationHead().Revision, SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
+	if len(hash) != 32 {
+		return ErrInvalid
+	}
+	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: "1", SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
 	chain, err := colabmodel.ManagementCertificate(key.seed, c, [32]byte(hash))
 	if err != nil {
 		return err
@@ -101,7 +111,7 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 	if _, err = tx.ExecContext(ctx, "INSERT INTO devices VALUES (?,?)", id, record); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
@@ -224,7 +234,8 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	wrapLists := [][]json.RawMessage{}
 	switch payload := v.Payload.(type) {
 	case colabmodel.StatementEpochAdvance:
-		if epoch == nil || epoch.Baseline == nil || payload.PageID != page {
+		n, ok := colabmodel.Decimal(payload.Epoch, false)
+		if !ok || n != current.Authority.Policy.Epoch+1 || epoch == nil || epoch.Baseline == nil || payload.PageID != page {
 			return nil, ErrInvalid
 		}
 		if len(payload.Cuts) != len(current.Cuts) {
@@ -251,7 +262,6 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 		if err != nil || payload.Baseline.ObjectEnvelopeHash != b64(hash[:]) {
 			return nil, ErrInvalid
 		}
-		n, _ := strconv.ParseUint(payload.Epoch, 10, 64)
 		desc, err := json.Marshal(payload.Baseline)
 		if err != nil {
 			return nil, err

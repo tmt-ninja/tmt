@@ -198,6 +198,13 @@ func (a *Authority) Writer(chain *CertificateChain, device, namespace string, re
 	}
 	return cert, nil
 }
+
+// RevokedDevice reports a revocation in the verified current owner log.
+func (a *Authority) RevokedDevice(device string) bool {
+	_, ok := a.revoked[device]
+	return ok
+}
+
 func (a *Authority) AdmitFold(device string, hash [32]byte) bool {
 	revoke, ok := a.revoked[device]
 	return !ok || revoke.Payload.(StatementDeviceRevoke).ListsFold(hash)

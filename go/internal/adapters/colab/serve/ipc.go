@@ -1,0 +1,225 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// Post performs one private IPC operation, with no redirect or retry after
+// an uncertain write. Both ends of the dial must name the same owned socket.
+func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+	dir := filepath.Join(root, "colab")
+	name := filepath.Join(dir, "door.sock")
+	check := func() (os.FileInfo, error) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() || info.Mode().Perm()&0077 != 0 || !sys.FileOwnedByEffectiveUser(info) {
+			return nil, os.ErrPermission
+		}
+		sock, err := os.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if sock.Mode().Type() != os.ModeSocket || sock.Mode().Perm()&0077 != 0 || !sys.FileOwnedByEffectiveUser(sock) {
+			return nil, os.ErrPermission
+		}
+		return sock, nil
+	}
+	first, err := check()
+	if err != nil {
+		return 0, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
+	defer cancel()
+	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", name)
+		if err != nil {
+			return nil, err
+		}
+		now, err := check()
+		if err != nil || !os.SameFile(first, now) {
+			conn.Close()
+			return nil, os.ErrPermission
+		}
+		return conn, nil
+	}}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost"+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength < 0 || resp.ContentLength > 8<<20 {
+		return 0, nil, colabstore.ErrCapacity
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
+	if err != nil || int64(len(raw)) != resp.ContentLength {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	return resp.StatusCode, raw, nil
+}
+
+type Management struct {
+	Space     string `json:"space"`
+	Page      string `json:"page"`
+	Revision  string `json:"expectedRevision"`
+	ID        string `json:"operationId"`
+	Operation string `json:"operation"`
+	Payload   string `json:"payload"`
+	Actor     string `json:"actor,omitempty"`
+}
+type Create struct {
+	Page      string `json:"pageId"`
+	Title     string `json:"title"`
+	Source    string `json:"source"`
+	PageType  string `json:"pageType,omitempty"`
+	Publisher string `json:"publisherAgent,omitempty"`
+	Layout    object `json:"layout,omitempty"`
+	Recipient object `json:"creationRecipient,omitempty"`
+}
+
+func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
+	var m Management
+	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
+		return nil, colabstore.ErrInvalid
+	}
+	payload, ok := colabmodel.Binary(m.Payload, 3<<20)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	if m.Revision != catalog.Revision && !(m.Operation == "page.create" && m.Revision == "0" && catalog.Revision == "1") {
+		return nil, colabstore.ErrConflict
+	}
+	if m.Operation == "page.create" {
+		var create Create
+		if strict(payload, &create) != nil || create.Page != m.Page || create.Title == "" || len(create.Title) > 256<<10 || len(create.Source) > 2<<20 {
+			return nil, colabstore.ErrInvalid
+		}
+		meta := object{"title": create.Title}
+		content := object{"meta": meta, "html": create.Source}
+		if create.Publisher != "" {
+			meta["publisherAgent"] = create.Publisher
+			meta["originalAuthor"] = create.Publisher
+		}
+		if create.Recipient != nil {
+			meta["creationRecipient"] = create.Recipient
+		}
+		if create.Layout != nil {
+			meta["layout"] = create.Layout["kind"]
+			if reason := create.Layout["reason"]; reason != nil {
+				meta["layoutReason"] = reason
+			}
+		}
+		if create.PageType != "" {
+			if create.Source != "" || create.PageType != "blocks" || create.Layout != nil {
+				return nil, colabstore.ErrInvalid
+			}
+			meta["pageType"] = "blocks"
+			content["blocks"] = object{}
+		}
+		if err = s.owner.Create(ctx, m.Page, s.local, content); err != nil {
+			return nil, err
+		}
+		return object{"operationId": m.ID, "pageId": m.Page, "epoch": "1"}, nil
+	}
+	var fields object
+	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {
+		return nil, colabstore.ErrInvalid
+	}
+	delete(fields, "pageId")
+	v, err := s.owner.Read(ctx, m.Page)
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	if m.Operation == "epoch.advance" && len(fields) == 0 {
+		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
+	} else {
+		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
+	}
+	if err == nil {
+		s.disconnect(m.Page)
+	}
+	return json.RawMessage(data), err
+}
+
+func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
+	var req struct {
+		Version int             `json:"version"`
+		Action  string          `json:"action"`
+		Job     json.RawMessage `json:"signedJob"`
+		Packet  string          `json:"packet"`
+		Chain   string          `json:"chain"`
+	}
+	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" {
+		return nil, colabstore.ErrInvalid
+	}
+	job, err := colabmodel.ParseJob(req.Job)
+	m := job.Manifest
+	if err != nil || m.Evidence == nil || m.StreamID != s.local.ID || m.SpaceID != s.Space() {
+		return nil, colabstore.ErrDenied
+	}
+	chain, ok := colabmodel.Binary(req.Chain, 8192)
+	if !ok || digest(chain) != m.Evidence.ChainHash {
+		return nil, colabstore.ErrInvalid
+	}
+	packet, ok := colabmodel.Binary(req.Packet, m.PacketBytes)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	base, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
+	if err != nil {
+		return nil, err
+	}
+	if base.Devices[s.local.ID] == nil {
+		return nil, colabstore.ErrDenied
+	}
+	current, err := base.Devices[s.local.ID].JSON()
+	if err != nil || !bytes.Equal(chain, current) {
+		return nil, colabstore.ErrDenied
+	}
+	data, accepted, err := s.owner.Store.Publish(ctx, s.owner.Key, base, job, packet)
+	if err != nil {
+		return nil, err
+	}
+	var out colabstore.Outcome
+	if err = json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	if accepted == colabstore.New && out.Status == "committed" {
+		s.announce(ctx, m)
+	}
+	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
+}
+
+var ErrUnavailable = errors.New("Colab serve is unavailable")

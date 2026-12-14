@@ -1,0 +1,197 @@
+package colabstore
+
+import (
+	"context"
+	"database/sql"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"strconv"
+)
+
+func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*colabmodel.Authority, binding, error) {
+	var empty binding
+	if _, err := c.Key(); err != nil {
+		return nil, empty, err
+	}
+	b, err := loadBinding(ctx, tx, c)
+	if err != nil {
+		return nil, empty, ErrDenied
+	}
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return nil, empty, err
+	}
+	if a.Policy.Deleted {
+		return nil, empty, ErrDenied
+	}
+	if page != colabmodel.SpaceScopePage {
+		if a.Policy.Epoch != epoch {
+			return nil, empty, ErrStaleEpoch
+		}
+		if err = current(ctx, tx, Stream{Page: page, Epoch: epoch}); err != nil {
+			return nil, empty, err
+		}
+	}
+	cert, err := checkBinding(ctx, tx, a, b)
+	now := uint64(s.now().UnixMilli())
+	if err != nil || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(c.ID) {
+		return nil, empty, ErrDenied
+	}
+	if b.Context.Revision < c.Revision {
+		b.Context = c
+		if err = saveBinding(ctx, tx, b); err != nil {
+			return nil, empty, err
+		}
+	}
+	return a, b, nil
+}
+
+func (s *Store) AdmitDevice(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, _, err = s.admitDevice(ctx, tx, key, c, page, epoch); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AppendDevice keeps live admission, signed routing, replay and fork freezes
+// in the same immediate transaction. Sync never decodes the Yjs payload.
+func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext, e Envelope, checkpoint bool) (Accepted, error) {
+	if !e.valid() || e.Stream.ID != c.ID || e.Stream.Page == colabmodel.SpaceScopePage {
+		return 0, ErrInvalid
+	}
+	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+	if err != nil {
+		return 0, ErrInvalid
+	}
+	h, err := obj.Header()
+	if err != nil || h.CoveredDevice != nil {
+		return 0, ErrInvalid
+	}
+	hash, err := obj.Hash()
+	if err != nil || hash != e.Hash {
+		return 0, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	a, b, err := s.admitDevice(ctx, tx, key, c, e.Stream.Page, e.Stream.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	kind := "update"
+	if checkpoint {
+		kind = "checkpoint"
+	}
+	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+	if !a.Policy.Writable() || h.Context != expected || !obj.VerifyAuthor(b.Signing) {
+		return 0, ErrDenied
+	}
+	var accepted Accepted
+	if checkpoint {
+		return s.commitCheckpoint(ctx, tx, e, nil)
+	} else {
+		accepted, err = s.appendIn(ctx, tx, e, false)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	if accepted == 0 {
+		return 0, ErrConflict
+	}
+	return accepted, nil
+}
+
+type Bootstrap struct {
+	Snapshot          *PageSnapshot
+	Statements, Wraps []string
+}
+
+// BootstrapOwner returns only this device's and its management member's
+// envelopes. The membership rows were authenticated by snapshot in this tx.
+func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch, after uint64) (*Bootstrap, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	a, b, err := s.admitDevice(ctx, tx, key, c, page, epoch)
+	if err != nil {
+		return nil, err
+	}
+	if after > a.Head.Revision {
+		return nil, ErrResync
+	}
+	p, err := snapshot(ctx, tx, key, page)
+	if err != nil {
+		return nil, err
+	}
+	if err = forwardWraps(ctx, tx, key, b, a.Head.Revision); err != nil {
+		return nil, err
+	}
+	result := &Bootstrap{Snapshot: p}
+	rows, err := tx.QueryContext(ctx, "SELECT envelope FROM membership_log WHERE revision>? ORDER BY revision", sequence(after))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		total += len(raw)
+		if total > pageBytes {
+			return nil, ErrCapacity
+		}
+		result.Statements = append(result.Statements, b64(raw))
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT envelope FROM wraps WHERE page=? AND epoch<=? AND revision<=?
+ AND ((kind='device' AND recipient=?) OR (kind='member' AND recipient=?))
+ AND epoch IN (SELECT epoch FROM epoch_secrets WHERE page=? AND epoch<=? ORDER BY epoch DESC LIMIT 64)
+ ORDER BY epoch,kind,recipient,revision LIMIT 513`, page, sequence(epoch), sequence(a.Head.Revision), c.ID, a.Head.OwnerMember.ID, page, sequence(epoch))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if len(raw) > 2048 || len(result.Wraps) >= 512 {
+			return nil, ErrCapacity
+		}
+		w, err := colabmodel.ParseWrapJSON(raw)
+		if err != nil || w.VerifyOwner(key.owner) != nil {
+			return nil, ErrInvalid
+		}
+		h, err := w.Header()
+		n, ok := colabmodel.Decimal(h.Epoch, false)
+		if err != nil || !ok || n > epoch || h.Space != key.space || h.Page != page || !(h.RecipientKind == "device" && h.RecipientID == c.ID && h.RecipientKey == b.Encryption || h.RecipientKind == "member" && h.RecipientID == a.Head.OwnerMember.ID && h.RecipientKey == a.Head.OwnerMember.EncryptionKey) {
+			return nil, ErrInvalid
+		}
+		if !a.Policy.CurrentHistory || n == epoch {
+			result.Wraps = append(result.Wraps, b64(raw))
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}

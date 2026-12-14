@@ -1,0 +1,256 @@
+package colabstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+// DeviceContext is supplied only by the Remote door over the private socket.
+type DeviceContext struct {
+	ID        string `json:"deviceId"`
+	Kind      string `json:"kind"`
+	Origin    string `json:"origin"`
+	Name      string `json:"name"`
+	PublicKey string `json:"publicKey"`
+	Owner     bool   `json:"owner"`
+	Revision  uint64 `json:"grantRevision"`
+}
+
+func (c DeviceContext) Key() ([32]byte, error) {
+	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	if !c.Owner || c.Revision == 0 || !colabmodel.ValidGeneratedID(c.ID) || !ok || !colabmodel.ValidSigningKey(raw) || c.Kind != "browser" && c.Kind != "addon" && c.Kind != "cli" {
+		return [32]byte{}, ErrDenied
+	}
+	return [32]byte(raw), nil
+}
+
+var ErrDenied = errors.New("Colab device access denied")
+
+type Registration struct {
+	ID   string                 `json:"deviceId"`
+	Sign colabmodel.DeviceProof `json:"sign"`
+	Enc  colabmodel.DeviceProof `json:"enc"`
+}
+type binding struct {
+	Context    DeviceContext `json:"context"`
+	Signing    [32]byte      `json:"signing"`
+	Encryption [32]byte      `json:"encryption"`
+	Outcome    []int         `json:"outcome"`
+}
+
+func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*colabmodel.CertificateChain, error) {
+	var record []byte
+	if err := tx.QueryRowContext(ctx, "SELECT record FROM devices WHERE id=?", id).Scan(&record); err != nil {
+		return nil, err
+	}
+	var d struct {
+		Chain   []byte
+		Revoked bool
+	}
+	if json.Unmarshal(record, &d) != nil || d.Revoked {
+		return nil, ErrDenied
+	}
+	return colabmodel.ParseCertificateChain(d.Chain)
+}
+
+func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte, error) {
+	var zero [32]byte
+	if key.closed {
+		return "", zero, ErrDenied
+	}
+	id, seed, enc, err := colabmodel.LocalWriter(key.seed, key.space)
+	if err != nil {
+		return "", zero, err
+	}
+	defer clear(seed[:])
+	sign := colabmodel.SigningPublicKey(seed)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", zero, err
+	}
+	defer tx.Rollback()
+	chain, err := deviceChain(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp); err != nil {
+			return "", zero, err
+		}
+	} else if err != nil {
+		return "", zero, err
+	} else {
+		cert, err := chain.Certificate()
+		if err != nil || cert.SigningKey != sign || cert.EncryptionKey != enc || cert.DeviceID != id || cert.Space != key.space {
+			return "", zero, ErrDenied
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return "", zero, err
+	}
+	return id, seed, nil
+}
+
+func loadBinding(ctx context.Context, tx *sql.Tx, c DeviceContext) (binding, error) {
+	var b binding
+	var raw []byte
+	var revoked bool
+	var rev string
+	if err := tx.QueryRowContext(ctx, "SELECT binding,revoked,grant_revision FROM device_registrations WHERE device_id=?", c.ID).Scan(&raw, &revoked, &rev); err != nil {
+		return b, err
+	}
+	if revoked || json.Unmarshal(raw, &b) != nil || b.Context.ID != c.ID || b.Context.PublicKey != c.PublicKey || b.Context.Revision > c.Revision || rev != sequence(b.Context.Revision) {
+		return b, ErrDenied
+	}
+	return b, nil
+}
+
+func saveBinding(ctx context.Context, tx *sql.Tx, b binding) error {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO device_registrations VALUES (?,?,0,?)
+ ON CONFLICT(device_id) DO UPDATE SET binding=excluded.binding,grant_revision=excluded.grant_revision`, b.Context.ID, raw, sequence(b.Context.Revision))
+	return err
+}
+
+func checkBinding(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, b binding) (colabmodel.Certificate, error) {
+	chain, err := deviceChain(ctx, tx, b.Context.ID)
+	if err != nil {
+		return colabmodel.Certificate{}, ErrDenied
+	}
+	cert, err := chain.Certificate()
+	var initial []byte
+	if err != nil || cert.DeviceID != b.Context.ID || cert.Space != a.Space || cert.SigningKey != b.Signing || cert.EncryptionKey != b.Encryption || cert.IssuerKind != "member" || cert.IssuerID != a.Head.OwnerMember.ID {
+		return cert, ErrDenied
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT hash FROM membership_log WHERE revision=?", sequence(1)).Scan(&initial); err != nil {
+		return cert, err
+	}
+	if len(initial) != 32 || chain.Verify([32]byte(initial), cert, a.Head.OwnerMember.SigningKey) != nil {
+		return cert, ErrDenied
+	}
+	return cert, nil
+}
+
+func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r Registration) ([]byte, error) {
+	remote, err := c.Key()
+	if err != nil || r.ID != c.ID {
+		return nil, ErrDenied
+	}
+	now := uint64(s.now().UnixMilli())
+	sign, err := r.Sign.Verify(remote, "sign", now)
+	if err != nil {
+		return nil, ErrDenied
+	}
+	enc, err := r.Enc.Verify(remote, "enc", now)
+	if err != nil {
+		return nil, ErrDenied
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	if err != nil {
+		return nil, err
+	}
+	b, err := loadBinding(ctx, tx, c)
+	renew := true
+	const day = 24 * 60 * 60 * 1000
+	if err == nil {
+		if b.Signing != sign || b.Encryption != enc {
+			return nil, ErrConflict
+		}
+		cert, err := checkBinding(ctx, tx, a, b)
+		if err != nil || now < cert.IssuedAt {
+			return nil, ErrDenied
+		}
+		renew = cert.ExpiresAt < now+30*day || cert.MembershipRevision != "1"
+		if renew {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM devices WHERE id=?", c.ID); err != nil {
+				return nil, err
+			}
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	} else if _, err = deviceChain(ctx, tx, c.ID); !errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	if renew {
+		if err = s.issueDevice(ctx, tx, key, c.ID, sign, enc, now+365*day); err != nil {
+			return nil, err
+		}
+	}
+	chain, err := deviceChain(ctx, tx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := chain.JSON()
+	if err != nil {
+		return nil, err
+	}
+	var statement []byte
+	if err = tx.QueryRowContext(ctx, "SELECT envelope FROM membership_log WHERE revision=?", sequence(1)).Scan(&statement); err != nil {
+		return nil, err
+	}
+	outcome, err := json.Marshal(map[string]json.RawMessage{"chain": raw, "issuerStatement": statement})
+	if err != nil {
+		return nil, err
+	}
+	b = binding{c, sign, enc, make([]int, len(outcome))}
+	for i, v := range outcome {
+		b.Outcome[i] = int(v)
+	}
+	if err = saveBinding(ctx, tx, b); err != nil {
+		return nil, err
+	}
+	if err = forwardWraps(ctx, tx, key, b, a.Head.Revision); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+func forwardWraps(ctx context.Context, tx *sql.Tx, key *Keyring, b binding, rev uint64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,s.secret FROM pages p JOIN epoch_secrets s ON s.page=p.page AND s.epoch=printf('%020d',p.epoch)
+ WHERE NOT EXISTS(SELECT 1 FROM wraps w WHERE w.page=p.page AND w.epoch=s.epoch AND w.kind='device' AND w.recipient=?) ORDER BY p.page LIMIT 512`, b.Context.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var page, epoch string
+		var raw []byte
+		if err = rows.Scan(&page, &epoch, &raw); err != nil {
+			return err
+		}
+		if len(raw) != 32 {
+			return ErrInvalid
+		}
+		a, err := readLog(ctx, tx, key, page)
+		if err != nil {
+			return err
+		}
+		if a.Policy.Deleted || epoch != strconv.FormatUint(a.Policy.Epoch, 10) {
+			continue
+		}
+		h := colabmodel.WrapHeader{Space: key.space, Page: page, Epoch: epoch, RecipientKind: "device", RecipientID: b.Context.ID, RecipientKey: b.Encryption, SignerKey: key.owner, MembershipRevision: strconv.FormatUint(rev, 10)}
+		wrap, err := key.SealWrap(h, [32]byte(raw))
+		clear(raw)
+		if err != nil {
+			return err
+		}
+		wire, err := wrap.JSON()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO wraps VALUES(?,?,?,?,?,?)", page, sequence(a.Policy.Epoch), "device", b.Context.ID, sequence(rev), wire); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
