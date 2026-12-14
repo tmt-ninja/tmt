@@ -3680,6 +3680,36 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(smoke).not.toContain('-tags');
   });
 
+  it('separates CGO modes and schedules the full race suite with its collector on main', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
+    const job = (workflow: string, id: string) =>
+      workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
+    for (const id of ['go-checks', 'go-tests']) {
+      expect(job(ci, id)).toContain("CGO_ENABLED: '0'");
+      expect(job(ci, id)).not.toMatch(/CGO_ENABLED: '1'|go test -race/);
+    }
+    expect(ci).not.toContain('GO_FULL_RACE');
+    expect(go).toContain("schedule:\n    - cron: '37 2 * * *'");
+    expect(go).toContain("GO_FULL_RACE: ${{ github.event_name == 'schedule' }}");
+    for (const id of ['race-shard', 'race-nativecompat', 'race']) {
+      expect(job(go, id)).toContain(
+        "github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      );
+      if (id !== 'race') {
+        expect(job(go, id)).toContain("CGO_ENABLED: '1'");
+        expect(job(ci, 'go-' + id)).toContain("CGO_ENABLED: '1'");
+      }
+    }
+    for (const id of ['test', 'dist'])
+      expect(job(go, id)).toContain("github.event_name != 'schedule'");
+    const report = job(go, 'report-nightly');
+    expect(report).toContain("failure() && github.event_name == 'schedule'");
+    expect(report).toContain('needs: race');
+    expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
+    expect(report).toContain('issues: write');
+  });
+
   it('shares the Go CI cache but permits only the main push remainder shard to save', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
@@ -4865,7 +4895,9 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       "contains(github.event.pull_request.labels.*.name, 'colab-acceptance')"
     );
     expect(acceptance).toMatch(/^ {4}concurrency:\n {6}group: colab-acceptance-/m);
-    expect(acceptance).toContain('cancel-in-progress: false');
+    expect(acceptance).toContain(
+      "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}"
+    );
     expect(acceptance).toContain('runs-on: ubuntu-24.04');
     expect(acceptance).toContain('timeout-minutes: 30');
     expect(acceptance.indexOf('name: Record acceptance job start')).toBeLessThan(
@@ -4932,6 +4964,17 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(acceptance).not.toContain('dist-hosted');
     expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
     const served = job('colab-served');
+    expect(app).toContain('&app-chromium-restore');
+    expect(app).toContain(
+      'colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}'
+    );
+    for (const consumer of [acceptance, served]) {
+      expect(consumer).toContain('PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers');
+      expect(consumer).toContain('- *app-playwright-version\n      - *app-chromium-restore');
+      expect(consumer.indexOf('*app-chromium-restore')).toBeLessThan(
+        consumer.indexOf('playwright install chromium')
+      );
+    }
     expect(served).toContain('needs: [changes, colab-binaries]');
     expect(served).toContain(
       "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
@@ -5275,11 +5318,21 @@ describe('hourly browser UI gallery audits', () => {
     expect(browser).not.toMatch(/pull_request|push:|merge_group|issues: write/);
     expect(browser).toContain("if: github.ref == 'refs/heads/main'");
     expect(report).toContain("needs.browser-ui.result == 'failure'");
-    expect(report).toContain('concurrency: design-gallery-failure');
+    expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
     expect(report).toContain('issues: write');
-    expect(report).not.toContain('actions/checkout');
-    expect(report).toContain('gh api --method PATCH');
-    expect(report).toContain('gh api --method POST');
+    const reporter = readFileSync(
+      new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
+      'utf8'
+    );
+    expect(reporter).toContain(
+      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    );
+    expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
+    expect(reporter).toContain('<!-- hourly-design-gallery -->');
+    expect(reporter).toContain('<!-- nightly-go-race -->');
+    expect(reporter).not.toContain('actions/checkout');
+    expect(reporter).toContain('gh api --method PATCH');
+    expect(reporter).toContain('gh api --method POST');
     const chrome = job('colab-chrome');
     const chromiumSteps = (text: string) =>
       text.slice(

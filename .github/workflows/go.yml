@@ -3,6 +3,7 @@
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
 # head. Linux dispatches split ordinary and concurrent packages as in ci.yml.
+# Nightly main runs only full race and its nativecompat complement.
 # Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
@@ -14,6 +15,8 @@
 # heads; a member branch that changes what Colab reaches asks for it.
 name: go
 on:
+  schedule:
+    - cron: '37 2 * * *'
   push:
     branches: [poc/go]
     paths:
@@ -62,6 +65,7 @@ defaults:
 # unchanged. One exact-name list drives both -skip and -run, and the guard
 # fails if any name no longer matches a test.
 env:
+  GO_FULL_RACE: ${{ github.event_name == 'schedule' }}
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '27'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
@@ -69,10 +73,10 @@ env:
 
 jobs:
   test:
-    if: ${{ !inputs.release_prepare }}
+    if: github.event_name != 'schedule' && !inputs.release_prepare
     # macOS runs as three shards (race-shards.py ORDINARY_SHARDS): internal/cli
-    # alone took 12 of the single macOS job's 18 minutes. The Ubuntu job keeps
-    # its name and its whole run.
+    # alone took 12 of the single macOS job's 18 minutes. On Linux dispatches
+    # the race jobs cover the packages excluded from the ordinary run.
     name: test (${{ matrix.os }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
@@ -199,7 +203,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race-shard:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -245,7 +249,10 @@ jobs:
           overwrite: true
 
   race-nativecompat:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: >-
+      !cancelled() && needs.race-shard.result == 'success' &&
+      ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && !inputs.release_prepare && needs.test.result == 'success'))
     needs: [test, race-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -281,7 +288,9 @@ jobs:
           overwrite: true
 
   race:
-    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: >-
+      !cancelled() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.release_prepare))
     needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -302,6 +311,13 @@ jobs:
       - name: Verify disjoint Go coverage and nativecompat complement
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
+
+  report-nightly:
+    needs: race
+    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
 
   # Nativecompat pairs compare against the pinned published native release.
   native-pairs-oracles:
@@ -485,7 +501,7 @@ jobs:
   # or script downloads the tmt-go artifact, and release_prepare dispatches
   # build and verify their own archives, where this job does not run. A red run's tmt-go artifact is untested bytes.
   dist:
-    if: ${{ !inputs.release_prepare }}
+    if: github.event_name != 'schedule' && !inputs.release_prepare
     concurrency:
       group: go-dist-${{ github.ref }}
       cancel-in-progress: true

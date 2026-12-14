@@ -106,7 +106,11 @@ instrumentation. Each mode isolates its workspace budget tests at `-p 1`.
 `Go race` checks disjoint coverage of `go list ./...`, exact test receipts and
 the nativecompat complement (standalone skips and tag-only tests in their
 assigned mode). Narrow scopes skip both. The Rust-oracle pairs stay in
-`go.yml` on dispatch only.
+`go.yml` on dispatch only. Go checks and ordinary tests keep CGO disabled.
+The separate race workers use CGO. At 02:37 UTC on main, `go.yml` assigns
+all packages to the nine race shards, including the workspace budget pass,
+then verifies their union and nativecompat complement. A failed nightly
+run opens or updates its own issue via the scheduled failure reporter.
 
 Linux Go CI workers restore the module and build caches by OS, architecture
 and the hash of `go/go.mod` and `go/go.sum`. Only a successful race remainder
@@ -319,11 +323,12 @@ serve/door/assets/reader-entry input or an input selected by `selectColabApp`. T
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
-Real-binary acceptance runs weekly/manually or on `colab-acceptance` PRs. Only adding
-that exact label triggers acceptance; removing it never does. Opening a PR never does:
-a PR created with the label also gets its `labeled` event, which starts the one wave for
-that head. Pushes and reopening a labelled PR start a wave. Label edits skip
-selector/interop; job concurrency prevents cancelling in-flight checks. Four shards
+Real-binary acceptance runs on main pushes, weekly/manual runs and selected PRs.
+If the diff selects acceptance, adding the label does not duplicate it. Otherwise
+adding `colab-acceptance` starts the wave, including for a PR opened with the label.
+New PR heads can cancel superseded work. Label edits never interrupt acceptance.
+Main pushes keep separate SHA groups for release evidence. Served and acceptance
+restore the same versioned Chromium cache as component specs. Eight shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
 per direct file. Each tests the default merge ref and records head/merge SHAs in
@@ -331,7 +336,7 @@ per direct file. Each tests the default merge ref and records head/merge SHAs in
 x64 Chromium with one worker in 30 minutes. Rust restores never save. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
-print the bounded private-JSON summary; acceptance never cancels active runs.
+print the bounded private-JSON summary.
 
 ## Workspace compilation and partitions
 

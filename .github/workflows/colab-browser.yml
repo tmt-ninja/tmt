@@ -245,11 +245,13 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Read pinned Playwright version
+      - &app-playwright-version
+        name: Read pinned Playwright version
         id: playwright
         working-directory: extensions/tmt-colab/typescript/app
         run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium from the main-owned cache
+      - &app-chromium-restore
+        name: Restore Chromium from the main-owned cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
@@ -386,6 +388,10 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Point Playwright at the shared Chromium directory
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - *app-playwright-version
+      - *app-chromium-restore
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
@@ -453,7 +459,7 @@ jobs:
     concurrency:
       group: colab-acceptance-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Eight single-worker jobs run whole spec files. The allocator balances measured test time
@@ -480,10 +486,13 @@ jobs:
       - name: Prepare public evidence and private browser output
         run: |
           mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - *app-playwright-version
+      - *app-chromium-restore
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript

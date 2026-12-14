@@ -84,27 +84,6 @@ jobs:
   report:
     needs: browser-ui
     if: failure() && github.ref == 'refs/heads/main' && needs.browser-ui.result == 'failure'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    concurrency: design-gallery-failure
     permissions:
       issues: write
-    steps:
-      - name: Record the latest failed audit in one tracking issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          title='Design gallery audits failing on main'
-          marker='<!-- hourly-design-gallery -->'
-          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          body="$marker
-          Latest failure on main at $GITHUB_SHA. [Inspect the failed matrix entries and traces]($run)."
-          endpoint="repos/$GITHUB_REPOSITORY/issues"
-          number=$(gh api --paginate "$endpoint?state=all&creator=github-actions%5Bbot%5D&per_page=100" \
-            --jq '.[] | select(.pull_request == null and (.body // "" | startswith("<!-- hourly-design-gallery -->"))) | .number' | sort -n | sed -n '1p')
-          if [ -n "$number" ]; then
-            gh api --method PATCH "$endpoint/$number" -f state=open -f body="$body" --silent
-          else
-            gh api --method POST "$endpoint" -f title="$title" -f body="$body" --silent
-          fi
+    uses: ./.github/workflows/report-scheduled-failure.yml

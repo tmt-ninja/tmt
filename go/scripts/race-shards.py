@@ -47,13 +47,17 @@ RACE_PACKAGES = frozenset({
 })
 
 
+def full_race():
+    return os.environ.get("GO_FULL_RACE") == "true"
+
+
 def partition(module, packages):
     all_packages = set(packages)
     race = {f"{module}/{p}" for p in RACE_PACKAGES}
     ordinary = all_packages - race
     if len(all_packages) != len(packages) or not ordinary or not race <= all_packages:
         raise ValueError(f"Invalid Go package inventory, missing race packages: {sorted(race - all_packages)}")
-    return race, ordinary
+    return (all_packages, set()) if full_race() else (race, ordinary)
 
 
 def package_list():
@@ -414,7 +418,8 @@ def verify_ordinary(directory, race_inventory, module, context):
     ordinary = {}
     failed = False
     budget = budget_pattern()
-    for kind in ("ordinary", "ordinary-workspace"):
+    inventory = set()
+    for kind in (() if full_race() else ("ordinary", "ordinary-workspace")):
         record = read_receipt(directory, "go-race-ordinary", f"{kind}.json")
         if record["allPackages"] != all_packages or record["packages"] != sorted(packages):
             raise ValueError(f"Inconsistent package partition in {kind}")
@@ -452,7 +457,8 @@ def record_nativecompat(directory, output):
     race, ordinary_packages = partition(module, packages)
     # Include nativecompat-only tests as well as standalone runtime skips.
     inventory = list_tests(sorted(race), GO_NATIVE_RACE)
-    inventory |= list_tests(sorted(ordinary_packages), [*GO_TEST, "-tags", "nativecompat"])
+    if ordinary_packages:
+        inventory |= list_tests(sorted(ordinary_packages), [*GO_TEST, "-tags", "nativecompat"])
     selected = (inventory - standalone.keys()) | (skipped & inventory)
     report(f"Nativecompat discovery: {time.monotonic() - start:.2f}s.")
 
@@ -470,7 +476,7 @@ def record_nativecompat(directory, output):
         status = status or exit_code
         started.update(runs)
         finished.update(results)
-    report(f"Nativecompat race commands: {time.monotonic() - start:.2f}s.")
+    report(f"Nativecompat commands: {time.monotonic() - start:.2f}s.")
     write_receipt(output, module, status, started, finished,
                   requested=sorted(skipped), inventory=sorted(inventory),
                   absent=sorted(skipped - inventory),

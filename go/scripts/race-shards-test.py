@@ -67,6 +67,25 @@ class PartitionTest(unittest.TestCase):
     def test_exact_disjoint_receipts(self):
         self.assertEqual(suite["verify"](self.directory), 0)
 
+    def test_nightly_covers_every_package_without_ordinary_receipts(self):
+        with patch.dict(os.environ, GO_FULL_RACE="true"):
+            for path in self.directory.glob("go-race-ordinary/*.json"):
+                path.unlink()
+            reference = json.loads((self.directory / "go-race-remainder/race-remainder.json").read_text())
+            packages = reference["allPackages"]
+            self.assertEqual(suite["partition"]("m", packages), (set(packages), set()))
+            inventory = set(map(tuple, reference["inventory"]))
+            inventory.update([(self.ordinary, "TestOrdinary"), (self.ordinary, "TestOrdinaryBudget")])
+            for shard in suite["SHARDS"]:
+                keys = suite["select"](inventory, shard, "m", {})
+                self.receipt(shard, "race-" + shard, keys, assigned=sorted(keys),
+                             inventory=sorted(inventory), allPackages=packages, packages=sorted(packages))
+            self.assertEqual(suite["verify"](self.directory), 0)
+            with patch.dict(os.environ, WORKSPACE_BUDGET_COUNT="3"), self.assertRaises(ValueError):
+                suite["verify"](self.directory)
+        with self.assertRaises(ValueError):
+            suite["verify"](self.directory)
+
     def test_reject_incomplete_or_overlapping_receipts(self):
         for filename, field, value in (
             ("ordinary/ordinary", "packages", [self.ordinary, "m/internal/cli"]),

@@ -1070,7 +1070,7 @@ jobs:
           done
       - name: Go script tests
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
-        # Colab parity identities; go.yml runs only on dispatch.
+        # Colab parity identities; go.yml also checks them on dispatch.
         run: |
           python3 -I scripts/race-shards-test.py
           node --test scripts/go-dist-plan.test.mjs
