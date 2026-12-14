@@ -228,9 +228,13 @@ func (a *Action) Name() string {
 
 // Argv fills each argument from a row.
 func (a *Action) Argv(row any) ([]string, string) {
+	return a.argvParameters(TemplateParameters{Row: row})
+}
+
+func (a *Action) argvParameters(parameters TemplateParameters) ([]string, string) {
 	out := make([]string, 0, len(a.Args))
 	for _, arg := range a.Args {
-		value, problem := arg.Argument(TemplateParameters{Row: row})
+		value, problem := arg.Argument(parameters)
 		if problem != "" {
 			return nil, problem
 		}
@@ -297,15 +301,7 @@ func parseBindings(entries []bindingEntry, place string) (Bindings, string) {
 
 // ArgvWithBoardPane fills arguments with the invoking board's pane.
 func (a *Action) ArgvWithBoardPane(row any, boardPane string) ([]string, string) {
-	out := make([]string, 0, len(a.Args))
-	for _, arg := range a.Args {
-		value, problem := arg.Argument(TemplateParameters{Row: row, BoardPane: &boardPane})
-		if problem != "" {
-			return nil, problem
-		}
-		out = append(out, value)
-	}
-	return out, ""
+	return a.argvParameters(TemplateParameters{Row: row, BoardPane: &boardPane})
 }
 
 // NeedsBoardPane reports a {board_pane} argument.

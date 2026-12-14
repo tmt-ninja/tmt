@@ -277,3 +277,34 @@ func TestPaintedWorkspaceActions(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchMemberChecklistCompletionClearsBothCounts(t *testing.T) {
+	app, key := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1)})
+	typeText(app, "/worker")
+	pressKey(app, tui.KeyEnter, 0)
+	pressKey(app, tui.KeyEnd, 0)
+	frame := screenOf(app, 180, 50)
+	if !strings.Contains(frame, "· 1 todo") || !strings.Contains(frame, "Checklist 1") {
+		t.Fatalf("initial counts missing\n%s", frame)
+	}
+	app.key(tui.NewKeyEvent(tui.CharKey('l'), tui.KeyModControl))
+	if !strings.Contains(screenOf(app, 180, 50), "Todo · 1") {
+		t.Fatal("Ctrl-L did not open the selected checklist")
+	}
+	done := notesView(1, nil, true, false)
+	done.Item.Revision = 2
+	app.notesFinished(notesCompleted{key: key, epoch: app.notes.entry(key).epoch, kind: notesRead, preview: notesPreviewOf([]ChecklistItemView{done})})
+	frame = screenOf(app, 180, 50)
+	if !strings.Contains(frame, "Done · 1") || !strings.Contains(frame, "✓ item 1") {
+		t.Fatalf("completion missing\n%s", frame)
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	frame = screenOf(app, 180, 50)
+	if app.notesOverlay != nil || app.workspace.Query != "worker" || !strings.Contains(frame, "worker") || !strings.Contains(frame, "Checklist") || strings.Contains(frame, "Checklist 1") || strings.Contains(frame, "· 1 todo") {
+		t.Fatal("stale completion counts")
+	}
+	typeText(app, "q")
+	if !app.quit {
+		t.Fatal("q did not leave the board after Escape")
+	}
+}

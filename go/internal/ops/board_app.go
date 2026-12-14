@@ -78,6 +78,7 @@ type boardApp struct {
 	// the view's opener program; refreshWanted asks the loop for a read.
 	popup         bool
 	opener        []string
+	startProgram  func([]string) error
 	refreshWanted bool
 	// reload watches for a replaced launcher or a reload request;
 	// pendingResume is a reload's carried state until the home view lands;

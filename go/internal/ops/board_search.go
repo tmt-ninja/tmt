@@ -11,10 +11,7 @@ import (
 
 // Search owns the keyboard until Enter commits or Escape clears it. The
 // workspace query is the projection used for row filtering and view hints.
-func (a *boardApp) searchKey(key tui.KeyEvent) bool {
-	if !a.searching && (a.workspace.Query == "" || key.Code.Kind != tui.KeyEsc) {
-		return false
-	}
+func (a *boardApp) searchKey(key tui.KeyEvent) {
 	switch key.Code.Kind {
 	case tui.KeyEsc:
 		a.searchEditor.Clear()
@@ -23,10 +20,10 @@ func (a *boardApp) searchKey(key tui.KeyEvent) bool {
 		a.searching = false
 	case tui.KeyUp:
 		a.workspaceSelect(a.selectedIndex() - 1)
-		return true
+		return
 	case tui.KeyDown:
 		a.workspaceSelect(a.selectedIndex() + 1)
-		return true
+		return
 	default:
 		if key.Code.Kind == tui.KeyBackspace && key.Modifiers == 0 && a.searchEditor.IsEmpty() {
 			a.searching = false
@@ -35,7 +32,6 @@ func (a *boardApp) searchKey(key tui.KeyEvent) bool {
 		}
 	}
 	a.applySearch()
-	return true
 }
 
 func (a *boardApp) searchPaste(text string) {
@@ -71,8 +67,12 @@ func (a *boardApp) applySearch() {
 	if a.searchPreviewTab == nil && a.workspace.Selected != nil {
 		a.searchPreviewTab = ptr(a.tab)
 	}
-	for i, row := range a.rows() {
-		if matchesQuery(row.Title, query) {
+	a.selectSearchMatch(a.rows())
+}
+
+func (a *boardApp) selectSearchMatch(rows []OpsTreeRow) {
+	for i, row := range rows {
+		if matchesQuery(row.Title, a.workspace.Query) {
 			a.workspaceSelect(i)
 			break
 		}

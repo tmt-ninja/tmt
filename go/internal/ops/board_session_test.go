@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,7 +97,7 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	return launch.Configure(core)
+	return launch.Configure(core, spawnDetached)
 }
 
 func TestScopedSearchOwnsKeysAndCommitsTheMatchingMember(t *testing.T) {
@@ -130,7 +131,7 @@ func TestScopedSearchOwnsKeysAndCommitsTheMatchingMember(t *testing.T) {
 		t.Fatalf("End selected %+v owner %s", selected, a.traceOwner())
 	}
 	press(tui.KeyCode{Kind: tui.KeyEsc})
-	if a.workspace.Query != "" || !a.selectionVisible() {
+	if a.workspace.Query != "" || !a.selectionVisible() || len(a.workspace.Visibility.Scope) != 1 {
 		t.Fatal("clearing hid the selected member")
 	}
 	press(tui.CharKey('/'))
@@ -138,6 +139,81 @@ func TestScopedSearchOwnsKeysAndCommitsTheMatchingMember(t *testing.T) {
 	board.Input(tui.Event{Kind: tui.EventPaste, Paste: strings.Repeat("x", 4096)})
 	if a.workspace.Query != "q M" || a.quit {
 		t.Fatalf("paste changed search or ran a command: %q", a.workspace.Query)
+	}
+}
+
+func TestScopedSearchCommittedBeforeRosterSelectsAMatch(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _ := board.Reload()
+	board.Draw(160, 50)
+	typeText(board.app, "/worker")
+	pressKey(board.app, tui.KeyEnter, 0)
+	board.Apply(job.Run(core))
+	if !bufferContains(board.Draw(160, 50), "1 of 1") || board.app.workspace.Selected == nil || board.app.workspace.Selected.Identity != sceneMember {
+		t.Fatalf("query %q selected %+v", board.app.workspace.Query, board.app.workspace.Selected)
+	}
+}
+
+func TestSearchCountTracksSelectedMatch(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	roster := &app.snapshot().Roster
+	const second = "22222222-3333-4333-8333-222222222222"
+	roster.Members[second] = &OpsMember{ID: second, Name: "worker-two"}
+	roster.Squads[0].Members = append(roster.Squads[0].Members, second)
+	typeText(app, "/worker")
+	pressKey(app, tui.KeyEnter, 0)
+	pressKey(app, tui.KeyEnd, 0)
+	frame := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 50))
+	app.renderFrame(frame)
+	if !bufferContains(frame, "2 of 2") {
+		t.Fatalf("selected %+v", app.workspace.Selected)
+	}
+}
+
+func TestManualRefreshAdoptsBindingsWhileHelpIsOpen(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _ := board.Reload()
+	board.Apply(job.Run(core))
+	if !bufferContains(board.Draw(100, 24), "room product") {
+		t.Fatal("missing scoped room")
+	}
+	app := board.app
+	if err := os.WriteFile(app.snapshot().ConfigPath, []byte("[board]\nrefresh = \"off\"\n[bind]\n0 = \"help\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.key(tui.NewKeyEvent(tui.CharKey('r'), tui.KeyModControl))
+	if !board.WantsReload() {
+		t.Fatal("no refresh")
+	}
+	job, _ = board.Reload()
+	typeText(app, "?")
+	board.Draw(100, 24)
+	board.Apply(job.Run(core))
+	if board.Refresh() != nil || !bufferContains(board.Draw(100, 24), "show effective scoped bindings") {
+		t.Fatal("missing refreshed help")
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	typeText(app, "0")
+	if app.help == nil {
+		t.Fatal("new help key not active")
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	typeText(app, "/worker")
+	pressKey(app, tui.KeyEnter, 0)
+	job, _ = board.Reload()
+	board.Apply(job.Run(core))
+	if app.workspace.Selected == nil || app.workspace.Selected.Identity != sceneMember || !bufferContains(board.Draw(160, 50), "1 of 1") {
+		t.Fatal("refresh lost the selected search result")
 	}
 }
 
@@ -154,6 +230,22 @@ func TestScopedWorkspaceOpensSettingsAndCreateThroughBindings(t *testing.T) {
 	board.Input(tui.KeyInputEvent(tui.CharKey(','), 0))
 	if !board.OverlayOpen() || !bufferContains(board.Draw(170, 50), "Squad settings: product") {
 		t.Fatal("comma must open the settings rows for the selected squad")
+	}
+	pressKey(board.app, tui.KeyEnd, 0)
+	board.Draw(170, 50)
+	pressKey(board.app, tui.KeyEnter, 0)
+	runJobs(t, board.app, core)
+	if !bufferContains(board.Draw(170, 50), "Space on/off") {
+		t.Fatal("squad settings did not open on the idle alert")
+	}
+	typeText(board.app, " ")
+	raw, readErr := os.ReadFile(board.app.snapshot().ConfigPath)
+	if readErr != nil || !strings.Contains(string(raw), "[squad.product.idle_alert]") {
+		t.Fatalf("toggle %s, %v", raw, readErr)
+	}
+	pressKey(board.app, tui.KeyEsc, 0)
+	if board.app.settings != nil || !bufferContains(board.Draw(170, 50), "Enter apply or open") {
+		t.Fatal("Esc did not return to workspace settings")
 	}
 	board.Input(tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0))
 	board.Input(tui.KeyInputEvent(tui.CharKey('N'), 0))
