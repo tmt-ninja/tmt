@@ -24,8 +24,6 @@
     "extension-upgrade-proof.test.ts": 33,
     "herdr.test.ts": 1,
     "host-templates.test.ts": 4,
-    "identity-context.test.ts": 4,
-    "identity-status.test.ts": 2,
     "identity.test.ts": 11,
     "inbox.test.ts": 6,
     "installation.test.ts": 8,
