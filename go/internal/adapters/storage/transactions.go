@@ -38,11 +38,34 @@ func (s *Storage) Read(ctx context.Context, fn func(ports.StoreTx) error) error 
 }
 
 func (s *Storage) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
-	err := s.transact(ctx, false, func(r records) error { return fn(r) })
+	allowance := s.hookAllowance
+	write := func(r records) error { return fn(r) }
+	var err error
+	if until, ok := ctx.Value(hookWriterDeadlineKey{}).(time.Time); ok && !allowance.IsZero() {
+		// Only an existing capture store opts into this lifecycle budget.
+		// Keep the original context for the commit after BEGIN IMMEDIATE.
+		allowance = until
+		err = s.withBusyConnection(ctx, until, false, func(conn *sql.Conn) error {
+			return transactOn(ctx, s.beginOn(conn), false, write)
+		})
+	} else {
+		err = s.transact(ctx, false, write)
+	}
 	if fault, ok := err.(*HookWriteFailure); ok {
-		fault.allowanceSpent = !s.hookAllowance.IsZero() && !time.Now().Before(s.hookAllowance)
+		fault.allowanceSpent = !allowance.IsZero() && !time.Now().Before(allowance)
 	}
 	return err
+}
+
+type hookWriterDeadlineKey struct{}
+
+// WithHookWriterReserve lets a lifecycle writer wait until the work deadline
+// less the time reserved for committing. Reads retain their own contention cap.
+func WithHookWriterReserve(ctx context.Context, reserve time.Duration) context.Context {
+	if deadline, ok := ctx.Deadline(); ok && reserve > 0 {
+		return context.WithValue(ctx, hookWriterDeadlineKey{}, deadline.Add(-reserve))
+	}
+	return ctx
 }
 
 type hookWritePhaseKey struct{}
@@ -116,19 +139,23 @@ func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, 
 	return cursor, usage, nil
 }
 
+func (s *Storage) withReadConnection(ctx context.Context, read func(*sql.Conn) error) error {
+	deadline, _ := ctx.Deadline()
+	return s.withBusyConnection(ctx, deadline, true, read)
+}
+
 // Pin the connection through restoration. PRAGMA busy_timeout applies to the
 // whole connection, including later writes in the same API session. The driver
 // also interrupts each busy wait on ctx.Done, even after earlier statements
 // have consumed part of this budget.
-func (s *Storage) withReadConnection(ctx context.Context, read func(*sql.Conn) error) (err error) {
+func (s *Storage) withBusyConnection(ctx context.Context, deadline time.Time, capOnly bool, use func(*sql.Conn) error) (err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return read(conn)
+	if deadline.IsZero() {
+		return use(conn)
 	}
 	previous, err := connectionBusyTimeout(ctx, conn)
 	if err != nil {
@@ -138,14 +165,14 @@ func (s *Storage) withReadConnection(ctx context.Context, read func(*sql.Conn) e
 	if remaining <= 0 {
 		return context.DeadlineExceeded
 	}
-	if previous <= remaining {
-		return read(conn)
+	if capOnly && previous <= remaining {
+		return use(conn)
 	}
 	defer restoreBusyTimeout(ctx, conn, previous, &err)
 	if err := setBusyTimeout(ctx, conn, remaining); err != nil {
 		return err
 	}
-	return read(conn)
+	return use(conn)
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {

@@ -98,7 +98,7 @@ func openExistingHookStore(ctx context.Context, root home.Root) (*storage.Storag
 	if !ok || ctx.Err() != nil {
 		return nil, nil
 	}
-	wait := min(500*time.Millisecond, time.Until(deadline)-100*time.Millisecond)
+	wait := min(500*time.Millisecond, time.Until(deadline)-hookCommitReserve)
 	if wait <= 0 {
 		return nil, nil
 	}

@@ -86,6 +86,50 @@ func TestHookQueuePrepareBusyAllowsOneDirectCapture(t *testing.T) {
 	}
 }
 
+func TestHookWriterReserveScopesBusyTimeout(t *testing.T) {
+	parallelStorageFixture(t)
+	root := testRoot(t)
+	testStorageAt(t, root)
+	store, err := OpenExistingCapture(t.Context(), root, 500*time.Millisecond)
+	if err != nil || store == nil {
+		t.Fatalf("open capture store: %v", err)
+	}
+	defer store.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	const reserve = 100 * time.Millisecond
+	deadline, _ := ctx.Deadline()
+	until := deadline.Add(-reserve)
+	refused := errors.New("refused")
+	for _, result := range []error{nil, refused} {
+		before := time.Until(until).Milliseconds()
+		err := store.Write(WithHookWriterReserve(ctx, reserve), func(tx ports.StoreTx) error {
+			var ms int64
+			if err := tx.(records).one("PRAGMA busy_timeout").Scan(&ms); err != nil {
+				return err
+			}
+			if ms < time.Until(until).Milliseconds() || ms > before {
+				t.Fatalf("writer used %d ms outside remaining budget", ms)
+			}
+			return result
+		})
+		if err != result {
+			t.Fatalf("write = %v, want %v", err, result)
+		}
+		var restored int
+		if err := store.db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&restored); err != nil || restored != 500 {
+			t.Fatalf("restored busy timeout = %d, %v", restored, err)
+		}
+	}
+	err = store.Write(WithHookWriterReserve(ctx, 2*time.Second), func(ports.StoreTx) error {
+		t.Fatal("write entered the commit reserve")
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("exhausted writer budget = %v", err)
+	}
+}
+
 func TestHookWriteDiagnosticKeepsTransactionPhase(t *testing.T) {
 	store := bindingFixture(t)
 	ctx := t.Context()

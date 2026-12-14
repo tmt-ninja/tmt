@@ -1748,7 +1748,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `provider_hook_command.rs::execute` BUDGET (2000 ms, or the Codex channel's
     `MAXIMUM_HOOK_WORK_DURATION` 1500 ms) from the top of the callback (native `execute` line 57, after argument parsing) less the 200 ms
     parent reserve (line 84); a lifecycle commit is refused when less than
-    100 ms remain (`commit_observation`, line 2964); context rendering gets the
+    100 ms remain (`commit_observation`, line 2964). Embedded Codex lifecycle
+    writes and verified SessionStart learning use the remaining work time
+    less that 100 ms reserve for SQLite contention (#7701). Both use the same
+    absolute deadline. Failure recording still has zero busy wait. Context rendering gets the
     work deadline less 200 ms (1943, 2613); a result after the work deadline
     is discarded for native's failure output (empty hook output, `{}` for Pi,
     the lifecycle error line unless a decoded turn ended, and `hook budget

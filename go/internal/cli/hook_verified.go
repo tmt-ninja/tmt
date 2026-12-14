@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -183,12 +184,7 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 			}
 		}
 		event := ports.InitialSessionAdoption{Expected: *b, Fence: snap.Fence, Driver: driver, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
-		var learned bool
-		err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
-			var err error
-			learned, err = tx.Bindings().LearnVerifiedSession(event)
-			return err
-		})
+		learned, err := commitVerifiedHookSession(ctx, store, event, start)
 		if err != nil || !learned {
 			return hint, scoped
 		}
@@ -206,6 +202,21 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		}
 	}
 	return hookCoordinates{}, false
+}
+
+// After SessionEnd the binding must be running again before a resume can
+// pass lifecycle admission. Both transactions draw on the same work deadline.
+func commitVerifiedHookSession(ctx context.Context, store ports.Store, event ports.InitialSessionAdoption, start bool) (bool, error) {
+	if event.Driver == core.DriverCodex && start {
+		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
+	}
+	var learned bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		learned, err = tx.Bindings().LearnVerifiedSession(event)
+		return err
+	})
+	return learned, err
 }
 
 func proveHookOwner(ctx context.Context, observer runtime.Observer, owner core.ProcessIncarnation, child runtime.Incarnation, panePID int) bool {
