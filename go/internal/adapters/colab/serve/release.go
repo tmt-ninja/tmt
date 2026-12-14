@@ -103,7 +103,12 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 		return nil, nil
 	}
 	c := &candidate{filepath.Join(active, "tmt-colab"), value.Version, value.Hashes["tmt-colab"]}
-	if len(c.digest) != 64 {
+	// A failed preflight is terminal for this version. Keep reporting it,
+	// but do not rehash the executable on every watcher tick.
+	r.mu.Lock()
+	failed := r.failed == c.version
+	r.mu.Unlock()
+	if failed || len(c.digest) != 64 {
 		return c, invalidRelease
 	}
 	file, err := owned(dir, "tmt-colab", 512<<20)
@@ -151,11 +156,7 @@ func (r *release) check(ctx context.Context, space string) bool {
 		return false
 	}
 	r.installed = c.version
-	failed := r.failed == c.version
 	r.mu.Unlock()
-	if failed {
-		return false
-	}
 	if err == nil {
 		out, failure := invoke.Run(invoke.Request{Program: c.program, Args: []string{"serve", "--upgrade-check", "--inherit-serve-lock", "--json", "--no-open"}, Deadline: time.Now().Add(30 * time.Second), MaxStreamBytes: 16384}, func() bool { return ctx.Err() != nil })
 		var ready struct {
