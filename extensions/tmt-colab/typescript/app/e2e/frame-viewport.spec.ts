@@ -31,10 +31,6 @@ async function mount(page: Page) {
       contentType: 'text/html',
       body:
         '<!doctype html><html><head><meta charset="utf-8">' +
-        // The dev server's React modules expect the refresh preamble its own pages carry.
-        '<script type="module">import R from "/@react-refresh";R.injectIntoGlobalHook(window);' +
-        'window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;' +
-        'window.__vite_plugin_react_preamble_installed__=true;</script>' +
         '</head><body style="margin:0">' +
         `<header style="position:fixed;inset:0 0 auto;height:${HEADER}px;background:#888;z-index:5"></header>` +
         `<div id="probe" style="margin-top:${HEADER}px"></div>` +

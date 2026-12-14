@@ -12,6 +12,7 @@ import '@tmt/browser-ui/ui.css';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
 import {
+  Component,
   Fragment,
   useCallback,
   useEffect,
@@ -22,6 +23,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import {
   BrowserAction,
@@ -389,6 +391,40 @@ interface FocusRestore {
   inBlocks: boolean;
 }
 
+type ReadingProps = Pick<StructuredPageProps, 'tree' | 'admittedBlocks'> & {
+  root: RefObject<HTMLDivElement | null>;
+};
+type ReadingAnchor = { block: HTMLElement; top: number };
+
+// Take the snapshot before React inserts siblings. Measuring in a layout effect alone
+// would already see the new positions. Local optimistic inserts are in the prior tree.
+class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | null> {
+  getSnapshotBeforeUpdate(previous: ReadingProps): ReadingAnchor | null {
+    const { admittedBlocks: next, root } = this.props;
+    const prior = previous.admittedBlocks;
+    if (!next || !prior || next.length <= prior.length || !root.current || !window.scrollY)
+      return null;
+    if (!next.some((record) => !record.deleted && !previous.tree.get(record.id))) return null;
+    for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      const { top, bottom } = block.getBoundingClientRect();
+      if (top >= window.innerHeight) break;
+      if (bottom > 0) return { block, top };
+    }
+    return null;
+  }
+
+  componentDidUpdate(_previous: ReadingProps, _state: object, anchor?: ReadingAnchor | null) {
+    if (!anchor?.block.isConnected) return;
+    // The browser may already have compensated. Only correct the remaining displacement.
+    const delta = anchor.block.getBoundingClientRect().top - anchor.top;
+    if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+  }
+
+  render() {
+    return null;
+  }
+}
+
 const updateTimers = new WeakMap<HTMLElement, number>();
 function markRecentUpdate(block: HTMLElement) {
   window.clearTimeout(updateTimers.get(block));
@@ -601,6 +637,7 @@ export function StructuredPage(props: StructuredPageProps) {
           />
         </aside>
       )}
+      <ReadingPosition root={root} tree={props.tree} admittedBlocks={props.admittedBlocks} />
       <BlockDocument
         ref={root}
         data-comment-lane=""

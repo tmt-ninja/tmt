@@ -28,6 +28,7 @@ const (
 // CoreClient runs one-shot public tmt subprocesses: no Core dependency,
 // storage or PATH fallback.
 type CoreClient struct {
+	launch     invoke.LaunchOptions
 	executable string
 }
 
@@ -134,7 +135,7 @@ func (c *CoreClient) API(input []byte, stop func() bool, limit int) (jsontext.Va
 
 func (c *CoreClient) call(argv []string, input []byte, stop func() bool, deadline time.Time, limit int) (jsontext.Value, error) {
 	output, failure := invoke.Run(invoke.Request{Program: c.executable, Args: argv, Input: input, Deadline: deadline,
-		MaxStreamBytes: limit}, stop)
+		MaxStreamBytes: limit, Launch: c.launch}, stop)
 	if failure != nil {
 		return nil, invocationError(failure)
 	}
@@ -189,4 +190,10 @@ func errorCode(err error) string {
 		return coded.Code
 	}
 	return ""
+}
+
+// Serving returns a client whose child calls retain the door lease. Startup
+// discovery runs on the original client before the lease exists.
+func (c *CoreClient) Serving(launch invoke.LaunchOptions) *CoreClient {
+	return &CoreClient{executable: c.executable, launch: launch}
 }

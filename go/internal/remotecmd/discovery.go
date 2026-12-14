@@ -1,0 +1,114 @@
+package remotecmd
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+func discovery(command string, args []string, out, stderr *os.File) int {
+	projection := control.Ordinary
+	asJSON := false
+	invalid := func() int {
+		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), "invalid "+command+" options", "")
+		return 1
+	}
+	for _, arg := range args {
+		switch {
+		case arg == "--json" && !asJSON:
+			asJSON = true
+		case command == "status" && projection == control.Ordinary && arg == "--objects":
+			projection = control.Objects
+		case command == "status" && projection == control.Ordinary && arg == "--machine":
+			projection = control.Machine
+		default:
+			return invalid()
+		}
+	}
+	if !asJSON && projection != control.Ordinary {
+		return invalid()
+	}
+	return result(discover(command, projection, asJSON, out), asJSON, out, stderr)
+}
+
+func discover(command string, projection control.Projection, asJSON bool, out *os.File) error {
+	core, err := operations.DiscoverCore()
+	if err != nil {
+		return err
+	}
+	root, err := core.StorageRoot(func() bool { return false }, time.Now().Add(operations.CoreCall))
+	if err != nil {
+		var e *remoteprotocol.Error
+		if errors.As(err, &e) && !strings.HasPrefix(e.Code, "REMOTE_") {
+			return remoteprotocol.NewError("REMOTE_CORE_UNAVAILABLE", fmt.Sprintf("Core storage.root failed: %v", e))
+		}
+		return err
+	}
+	client := control.Client{Directory: filepath.Join(root, "remote")}
+	ctx := context.Background()
+	term := clistyle.OutputTerminal(out, asJSON, nil)
+	if command == "stop" {
+		stopped, err := client.Stop(ctx)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			deadline, cancel := context.WithTimeout(ctx, control.StopWait)
+			defer cancel()
+			if err := remotestore.ConfirmStop(deadline, root); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(out, map[string]bool{"stopped": true})
+			}
+			return clistyle.WriteSuccess(out, term, "Stopped Remote; paired devices are kept")
+		}
+	} else {
+		live, err := client.Status(ctx, projection)
+		if err != nil {
+			return err
+		}
+		if live != nil {
+			if asJSON {
+				return writeJSON(out, live)
+			}
+			var origin, path string
+			if json.Unmarshal(live["origin"], &origin) != nil || json.Unmarshal(live["path"], &path) != nil {
+				return errors.New("invalid live address")
+			}
+			if err := clistyle.WriteSuccess(out, term, "Remote is running"); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(out, origin+path)
+			return err
+		}
+	}
+	port, known, err := remotestore.StoppedPort(ctx, root)
+	if err != nil {
+		return remotestore.DoorError(err)
+	}
+	answer := map[string]any{"running": false}
+	detail := "Remote is not running"
+	if command == "status" {
+		answer["lastPort"] = nil
+		if known {
+			answer["lastPort"] = port
+			detail += fmt.Sprintf("; last bound port %d", port)
+		}
+	}
+	if asJSON {
+		return writeJSON(out, answer)
+	}
+	return clistyle.WriteWarning(out, term, detail, "")
+}

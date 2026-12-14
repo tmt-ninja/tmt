@@ -24,10 +24,13 @@ import (
 // (native tests/support/core.rs): a link named tmt to this test binary
 // answers as Core from the files in its directory.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "lease-core" && os.Getenv("TMT_TEST_LEASE_OWNER") != "" {
+		os.Exit(leasePeer())
+	}
 	if filepath.Base(os.Args[0]) == "tmt" {
 		os.Exit(fakeCore(filepath.Dir(os.Args[0]), os.Args[1:]))
 	}
-	os.Exit(clitest.RunGuarded(m, false))
+	os.Exit(clitest.RunGuarded(m, os.Getenv("TMT_TEST_LEASE_OWNER") != ""))
 }
 
 type coreFixture struct {

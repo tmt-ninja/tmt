@@ -1,6 +1,7 @@
 import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
 import { build, defineConfig } from 'vite-plus';
+import { componentPreview } from './component-preview.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -144,7 +145,7 @@ export default defineConfig(({ mode }) => ({
     sortImports: false,
     sortPackageJson: false,
   },
-  base: './',
+  base: mode === 'e2e' ? '/' : './',
   // The decoder worker is the first importer of `yjs` in dev. Pre-bundling it up front keeps
   // Vite from discovering it mid-run and reloading the page under a running test.
   optimizeDeps: { include: ['yjs'] },
@@ -243,37 +244,10 @@ export default defineConfig(({ mode }) => ({
     },
     {
       name: 'colab-renderer-policy',
-      configureServer(server) {
-        // Use the native policy owner, avoiding a second dev-only policy copy.
-        const source = readFileSync(
-          new URL('../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
-          'utf8',
-        );
-        const policy = source.match(/pub const RENDERER_POLICY: &str = "([^"]+)";/)?.[1];
-        if (!policy) throw new Error('Missing native renderer policy');
-        server.middlewares.use((request, response, next) => {
-          const path = request.url?.split('?')[0] ?? '';
-          if (
-            path === '/assets/recovery.js' ||
-            /^\/r\/[a-z0-9]+\/x\/colab\/assets\/recovery\.js$/.test(path)
-          ) {
-            request.url = '/src/guidance.ts';
-          }
-          if (
-            path === '/renderer.html' ||
-            /^\/r\/[a-z0-9]+\/x\/colab\/renderer\.html$/.test(path)
-          ) {
-            // Mirror the native exact renderer route for mounted protocol fixtures.
-            // Vite otherwise serves the app fallback at this prefix.
-            request.url = '/renderer.html';
-            response.setHeader('Content-Security-Policy', policy);
-            response.setHeader('Referrer-Policy', 'no-referrer');
-            response.setHeader('X-Content-Type-Options', 'nosniff');
-          }
-          next();
-        });
-      },
+      configureServer: (server) => rendererPolicy(server, false),
+      configurePreviewServer: mode === 'e2e' ? (server) => rendererPolicy(server, true) : undefined,
     },
+    ...(mode === 'e2e' ? [componentPreview()] : []),
   ],
   // `reader` is the public read-only entry: one fixed-name script, stylesheet and decoder worker,
   // so the native server can allowlist exactly these files for unpaired browsers.
@@ -359,11 +333,52 @@ export default defineConfig(({ mode }) => ({
                 // (the Design docs chrome, #6272) stay inside it rather than split into chunks.
                 rollupOptions: { output: { codeSplitting: false } },
               }
-            : {
-                rollupOptions: { output: diagramChunk },
-                license: {
-                  fileName:
-                    mode === 'production' ? 'THIRD-PARTY-NOTICES.json' : 'THIRD-PARTY-NOTICES.txt',
+            : mode === 'e2e'
+              ? {}
+              : {
+                  rollupOptions: { output: diagramChunk },
+                  license: {
+                    fileName:
+                      mode === 'production'
+                        ? 'THIRD-PARTY-NOTICES.json'
+                        : 'THIRD-PARTY-NOTICES.txt',
+                  },
                 },
-              },
 }));
+
+function rendererPolicy(
+  server: Pick<import('vite-plus').ViteDevServer, 'middlewares'>,
+  preview: boolean,
+) {
+  // Use the native policy owner, avoiding a second dev-only policy copy.
+  const source = readFileSync(
+    new URL('../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
+    'utf8',
+  );
+  const policy = source.match(/pub const RENDERER_POLICY: &str = "([^"]+)";/)?.[1];
+  if (!policy) throw new Error('Missing native renderer policy');
+  server.middlewares.use((request, response, next) => {
+    const path = request.url?.split('?')[0] ?? '';
+    if (
+      path === '/assets/recovery.js' ||
+      /^\/r\/[a-z0-9]+\/x\/colab\/assets\/recovery\.js$/.test(path)
+    ) {
+      // A mounted URL would resolve the built entry's relative chunks under the mount.
+      if (preview) {
+        response.writeHead(302, { Location: '/src/guidance.ts' });
+        response.end();
+        return;
+      }
+      request.url = '/src/guidance.ts';
+    }
+    if (path === '/renderer.html' || /^\/r\/[a-z0-9]+\/x\/colab\/renderer\.html$/.test(path)) {
+      // Mirror the native exact renderer route for mounted protocol fixtures.
+      // Vite otherwise serves the app fallback at this prefix.
+      request.url = '/renderer.html';
+      response.setHeader('Content-Security-Policy', policy);
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+    next();
+  });
+}

@@ -3921,7 +3921,7 @@ describe('required CI gate', () => {
     expect(exported.default?.use.trace).toBe('retain-on-failure');
     expect(exported.default?.use).not.toHaveProperty('video');
     expect(source).not.toContain('COLAB_CHROME_REQUIRED');
-    expect(exported.default).toMatchObject({ timeout: 30000, retries: 0, workers: 1 });
+    expect(exported.default).toMatchObject({ timeout: 30000, retries: 0, workers: 2 });
   });
   it.each([
     { available: '11534336', status: 0, action: 'run' },

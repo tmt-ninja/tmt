@@ -18,6 +18,7 @@ import {
   $setSelection,
   defineExtension,
   HISTORY_MERGE_TAG,
+  SKIP_DOM_SELECTION_TAG,
   type LexicalEditor,
   type TextNode,
 } from 'lexical';
@@ -30,6 +31,16 @@ import { byteLength } from './closed.js';
 
 /** The editor's update tag for text the page sent, so the change is not reported back as typing. */
 const PAGE_TAG = 'tmt-block-page-text';
+
+// An editor remains mounted after focus moves to a composer. Keep its merged selection
+// in Lexical without moving the browser selection (and subsequent typing) back into it.
+function pageUpdateTags(editor: LexicalEditor, initial = false) {
+  const root = editor.getRootElement();
+  const tags = [PAGE_TAG, HISTORY_MERGE_TAG];
+  if (!initial && !root?.contains(root.ownerDocument.activeElement))
+    tags.push(SKIP_DOM_SELECTION_TAG);
+  return tags;
+}
 
 const blockTextExtension = defineExtension({
   name: 'TmtBlockText',
@@ -408,8 +419,9 @@ function Editor({
     // Keys the editor took after `text` was made (a batch settles between two keys, and this redraw
     // runs after the second) are not the page's to replace: they merge onto `text` from the text
     // they were typed into, as typing merges onto the page's text, and go out as typing (#6221).
-    const seen =
-      shownTexts.current.editor === editor ? shownTexts.current.texts : new Set<string>();
+    // Initial text and the explicit focus on mount share the same Lexical update.
+    const initial = shownTexts.current.editor !== editor;
+    const seen = initial ? new Set<string>() : shownTexts.current.texts;
     const late = from !== undefined && now !== from && seen.has(from);
     const shown = late ? textMerge.merge(from, text, now, 'both').text : text;
     shownTexts.current = { editor, texts: new Set([shown, now]) };
@@ -420,7 +432,7 @@ function Editor({
         late
           ? $replace(shown, undefined, caretThrough(now, shown, at))
           : $replace(text, displayMarks, caret),
-      { tag: [PAGE_TAG, HISTORY_MERGE_TAG] },
+      { tag: pageUpdateTags(editor, initial) },
     );
     // Only a new text from the page moves the caret; the caret alone never does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -443,7 +455,7 @@ function Editor({
           : $selected();
         $replace(text, displayMarks, anchor, focus);
       },
-      { tag: [PAGE_TAG, HISTORY_MERGE_TAG] },
+      { tag: pageUpdateTags(editor) },
     );
   }, [editor, displayMarks, text]);
   useEffect(() => {

@@ -14,7 +14,7 @@ import {
   startDoor,
   type Door,
   type PairedBrowser,
-} from './harness/browser.js';
+} from '../acceptance/harness/browser.js';
 import {
   patchArgs,
   annotationInput,
@@ -28,9 +28,9 @@ import {
   run,
   sendChat,
   type CreatedPage,
-} from './harness/ask.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import type { AcceptanceWorld, Agent } from './harness/world.js';
+} from '../acceptance/harness/ask.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
+import type { AcceptanceWorld, Agent } from '../acceptance/harness/world.js';
 
 test.afterEach(disposeActiveWorlds);
 
