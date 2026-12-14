@@ -305,8 +305,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		tui.PaintLeft(buffer, area, paintHints(a.notesHints(c, int(area.Width)), a.look, clistyle.RoleMuted))
 		return
 	}
-	// A message input without a band of its own edits on the key line.
-	if input := a.input; input != nil && input.compose == composeTalk && a.inputBand == nil && a.err == nil {
+	// A message or label without a band of its own edits on the key line.
+	if input := a.input; input != nil && (input.compose == composeTalk || a.labelDraft != nil && a.labelDraft.field != "") && a.inputBand == nil && a.err == nil {
 		prompt := input.prompt + " › "
 		width := uint16(min(clistyle.DisplayWidth(prompt), int(area.Width/3)))
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(prompt, a.role(clistyle.RoleAccent)))

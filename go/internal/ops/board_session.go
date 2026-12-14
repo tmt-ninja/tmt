@@ -158,7 +158,7 @@ func (l *BoardLaunch) Opening(width, height uint16) *tui.Buffer {
 	return buffer
 }
 
-func (l *BoardLaunch) Configure(core *Core) (*BoardSession, *SquadError) {
+func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (*BoardSession, *SquadError) {
 	options, scope, resume, now := l.options, l.scope, l.resume, l.now
 	config, err := LoadConfig(core)
 	if err != nil {
@@ -184,17 +184,18 @@ func (l *BoardLaunch) Configure(core *Core) (*BoardSession, *SquadError) {
 		return nil, err
 	}
 	app := &boardApp{
-		tab:       TabAgents,
-		workspace: OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
-		look:      Look{Theme: theme, Depth: envDepth()},
-		chart:     newUsageChart(),
-		scrolls:   scrollOffsets{},
-		follow:    true,
-		driver:    CurrentKeyDriver().Table(),
-		clipboard: clipboard,
-		opener:    opener,
-		popup:     options.Popup,
-		nowMS:     nowMS(),
+		tab:          TabAgents,
+		workspace:    OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
+		look:         Look{Theme: theme, Depth: envDepth()},
+		chart:        newUsageChart(),
+		scrolls:      scrollOffsets{},
+		follow:       true,
+		driver:       CurrentKeyDriver().Table(),
+		clipboard:    clipboard,
+		opener:       opener,
+		startProgram: startProgram,
+		popup:        options.Popup,
+		nowMS:        nowMS(),
 	}
 	// A real session lists built-in members' terminals and reads the
 	// selected conversation on its own.
@@ -392,7 +393,12 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			}
 			a.pruneMemberPlacement()
 			if a.workspace.Selected == nil {
-				if rows := a.rows(); len(rows) > 0 {
+				rows := a.rows()
+				// The editor can commit before the first roster arrives.
+				// A parent displayed for context isn't itself a match.
+				if a.tab == TabAgents && a.workspace.Query != "" {
+					a.selectSearchMatch(rows)
+				} else if len(rows) > 0 {
 					a.workspace.Selected = &rows[0].Target
 				}
 			}

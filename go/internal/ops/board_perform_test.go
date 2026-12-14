@@ -3,8 +3,12 @@ package ops
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 func TestJumpFocusesTheSelectedMembersPaneAndAPopupClosesAfterIt(t *testing.T) {
@@ -72,5 +76,78 @@ esac`)
 	runJobs(t, app, core)
 	if raw, _ := os.ReadFile(copied); string(raw) != "worker" {
 		t.Fatalf("copied %q, notice %+v", raw, app.notice)
+	}
+}
+
+func TestMemberJUsesFrozenLiteralArgumentsAndBoardCaller(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	keys := Bindings{"j": mustParseAction(`run probe "with space" {board_pane} {pane} {task} {{left-of}}`)}
+	app.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*app.workspace.Selected: {ScopeMember: {Bindings: keys}}}
+	const task = "one argument ; $(echo bad)"
+	row := app.selectedRow()
+	row.Set("pane", Obj("id", "%7", "location", Obj("host", "tmux"))).Set("fields", Obj("task", task, "board_pane", "%99"))
+	var got []string
+	app.startProgram = func(argv []string) error { got = argv; return nil }
+	typeText(app, "j")
+	row.Set("fields", Obj("task", "changed"))
+	runJobs(t, app, fakeTMT(t, `case "$1" in whoami) echo '{"pane":"%3"}';; *) exit 9;; esac`))
+	if !slices.Equal(got, []string{"probe", "with space", "%3", "%7", task, "{left-of}"}) {
+		t.Fatalf("argv %q notice %+v", got, app.notice)
+	}
+	got = nil
+	typeText(app, "j")
+	runJobs(t, app, fakeTMT(t, `echo '{}'`))
+	if got != nil || app.notice == nil || !strings.Contains(app.notice.text, "board_pane") {
+		t.Fatalf("missing caller: argv %q notice %+v", got, app.notice)
+	}
+}
+
+func TestTabCyclesVisibleBoardPanes(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	drawSized(app, 160, 50)
+	pressKey(app, tui.KeyTab, 0)
+	if app.focused() != PaneReplies {
+		t.Fatalf("Tab focused %v", app.focused())
+	}
+	drawSized(app, 160, 50)
+	pressKey(app, tui.KeyTab, tui.KeyModShift)
+	if app.focused() != PaneRows {
+		t.Fatalf("backtab focused %v", app.focused())
+	}
+}
+
+func TestAuthoredJSwapsFromListReaderAndSquadLead(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.driver = "tmux"
+	snapshot := app.snapshot()
+	snapshot.Roster.Squads[0].Lead = ptr(sceneMember)
+	if err := os.WriteFile(snapshot.ConfigPath, []byte("[bind]\nj = \"swap left\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := ReadConfig(snapshot.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.configure(config); err != nil {
+		t.Fatal(err)
+	}
+	core := fakeTMT(t, `case "$1 $2 $3 $4" in
+"focus `+sceneMember+` --into left") echo '{"with":{"pane":"%2"},"already":true,"swapped":null}' ;;
+*) exit 9 ;;
+esac`)
+	for _, place := range []string{"list", "reader", "squad"} {
+		switch place {
+		case "reader":
+			pressKey(app, tui.KeyTab, 0)
+		case "squad":
+			pressKey(app, tui.KeyTab, 0)
+			app.workspace.Selected = ptr(squadTarget(sceneRoom))
+		}
+		drawSized(app, 160, 51)
+		typeText(app, "j")
+		runJobs(t, app, core)
+		if app.notice == nil || app.notice.text != "worker is already beside the board." {
+			t.Fatalf("%s: %+v scope %v", place, app.notice, app.scope())
+		}
 	}
 }

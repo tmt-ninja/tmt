@@ -35,7 +35,7 @@ func (a *boardApp) perform(action *Action) {
 	case "talk", "reply":
 		a.composeMessage()
 		return
-	case "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "run", "notes":
+	case "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "notes":
 		a.say(action.Verb + " opens with the conversation surfaces; not available in this build yet.")
 		return
 	case "theme":
@@ -49,7 +49,17 @@ func (a *boardApp) perform(action *Action) {
 	case "digest":
 		a.openDigest(a.workspace.Selected)
 		return
-	case "token-window", "view", "pick-tab", "tab", "toggle", "next-pane":
+	case "next-pane":
+		collapsed := a.collapsedPanes()
+		for step := 1; step <= len(focusPanes); step++ {
+			next := (a.focus + step) % len(focusPanes)
+			if !collapsed[focusPanes[next]] {
+				a.focus = next
+				break
+			}
+		}
+		return
+	case "token-window", "view", "pick-tab", "tab", "toggle":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}
@@ -115,6 +125,30 @@ func (a *boardApp) perform(action *Action) {
 	parameters := TemplateParameters{Row: row, Ops: a.parameterObservations(row)}
 	name, _ := Str(Path(row, "name"))
 	switch action.Verb {
+	case "run":
+		// Freeze the selected occurrence. Only Core can supply the calling
+		// board's pane, and only an explicit {board_pane} needs that read.
+		parameters.Row = mustClone(row)
+		start := a.startProgram
+		a.submitAct("Opening…", func(core *Core) (string, *SquadError) {
+			if action.NeedsBoardPane() {
+				caller, err := core.JSON("whoami")
+				if err != nil {
+					return "", err
+				}
+				if pane, ok := Str(Path(caller, "pane")); ok {
+					parameters.BoardPane = &pane
+				}
+			}
+			argv, problem := action.argvParameters(parameters)
+			if problem != "" {
+				return "", newError("SQUAD_ACTION_REFUSED", "run: "+problem+".")
+			}
+			if err := start(argv); err != nil {
+				return "", newError("SQUAD_ACTION_FAILED", err.Error())
+			}
+			return "Started " + argv[0] + ".", nil
+		})
 	case "swap":
 		direction := ""
 		if len(action.Args) > 0 {

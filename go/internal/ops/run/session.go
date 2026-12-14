@@ -93,6 +93,15 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 	return status, nil
 }
 
+func startProgram(argv []string) error {
+	child, err := ops.StartDetached(argv)
+	if err != nil {
+		return err
+	}
+	go child.Wait()
+	return nil
+}
+
 func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Streams, trace *ops.BoardTrace) (*ops.BoardSession, int, *ops.SquadError) {
 	in, out := streams.Stdin, streams.Stdout
 	signals := make(chan os.Signal, 4)
@@ -120,7 +129,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
 	}
 	started = time.Now()
-	board, problem := launch.Configure(core)
+	board, problem := launch.Configure(core, startProgram)
 	trace.Stage("startup.Config::load", started, problem == nil)
 	if problem != nil {
 		return nil, 1, problem
