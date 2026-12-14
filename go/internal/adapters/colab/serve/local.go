@@ -163,3 +163,31 @@ func Edit(ctx context.Context, root, exe, id, operation string, change func(*pag
 	}
 	return &out, nil
 }
+
+func Compact(ctx context.Context, root, exe, id string) (object, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if errors.Is(err, colabstore.ErrAlreadyServing) {
+		raw, err := json.Marshal(object{"version": 1, "page": id})
+		if err != nil {
+			return nil, err
+		}
+		code, data, err := Post(ctx, root, local+"page-compact", raw)
+		if err != nil {
+			return nil, err
+		}
+		var reply object
+		if code != 200 || strict(data, &reply) != nil || reply["pageId"] != id {
+			return nil, ErrUnavailable
+		}
+		return reply, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer s.release()
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.owner.CompactPage(ctx, v, s.local)
+}

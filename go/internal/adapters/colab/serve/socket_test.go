@@ -414,3 +414,64 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 	}
 	f.request(t, "POST", "/api/storage", []byte("{}"), device(t, 2), 403)
 }
+
+func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.request(t, "GET", "/api/pages", nil, nil, 403)
+	read := func() colabstore.Catalog {
+		raw := f.request(t, "GET", "/api/pages", nil, device(t, 2), 200)
+		var c colabstore.Catalog
+		must(t, json.Unmarshal(raw, &c))
+		if len(c.Pages) != 1 || c.Pages[0].Title != "Welcome" {
+			t.Fatal("missing display title")
+		}
+		return c
+	}
+	first := read()
+	cached, err := f.Catalog(t.Context())
+	must(t, err)
+	if cached.Pages[0].Title != "Welcome" || cached.Token != first.Token {
+		t.Fatal("display projection changed list progress")
+	}
+	f.register(t, 2)
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if err := f.owner.Store.RecordTitle(t.Context(), cached.Pages[0], "stale"); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("accepted stale title", err)
+	}
+	if next := read(); next.Token == first.Token {
+		t.Fatal("unchanged list after rotation")
+	}
+	if got := colabstore.DisplayTitle(" \tA\u202e  B\u2067 C "); got != "A B C" {
+		t.Fatal(got)
+	}
+}
+
+func TestSocketUsageAndCLICompactionAgree(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	conn := f.dial(t, 2)
+	f.send(t, conn, "usage", object{})
+	u := receive(t, conn, "usageresult")["usage"].(object)
+	if u["updates"].(float64) < 1 || u["updateLimit"] != float64(200) {
+		t.Fatal("wrong page usage", u)
+	}
+	f.send(t, conn, "compact", object{})
+	r := receive(t, conn, "compactresult")["report"].(object)
+	if r["compacted"] != true || r["after"].(object)["updates"] != float64(0) {
+		t.Fatal("no checkpoint", r)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	again, err := Compact(t.Context(), f.root, exe, id(1))
+	must(t, err)
+	if again["skipped"] != "nothing-to-combine" || again["sourceSha256"] != r["sourceSha256"] {
+		t.Fatal("non-idempotent", again)
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != "first" {
+		t.Fatal("compact changed source")
+	}
+}

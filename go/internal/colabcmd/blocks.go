@@ -1,15 +1,16 @@
 package colabcmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -105,18 +106,56 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 	return []any{op}, nil
 }
 
+// The verified projection is a tree. Resolve equal sibling positions by ID
+// so a batch and its replay always list the same order.
+func blockTree(blocks object, all bool) []object {
+	children := map[string][]object{}
+	for id, value := range blocks {
+		b := value.(object)
+		if b["deleted"] != nil && !all {
+			continue
+		}
+		row := maps.Clone(b)
+		row["id"] = id
+		parent := row["parent"].(string)
+		children[parent] = append(children[parent], row)
+	}
+	rows := []object{}
+	var visit func(string, int)
+	visit = func(parent string, depth int) {
+		siblings := children[parent]
+		slices.SortFunc(siblings, func(a, b object) int {
+			return cmp.Or(cmp.Compare(a["pos"].(string), b["pos"].(string)), cmp.Compare(a["id"].(string), b["id"].(string)))
+		})
+		for _, row := range siblings {
+			row["depth"] = depth
+			rows = append(rows, row)
+			visit(row["id"].(string), depth+1)
+		}
+	}
+	visit("root", 0)
+	return rows
+}
+
 func (c *command) block(ctx context.Context, args []string) error {
 	if len(args) < 2 || !colabmodel.ValidGeneratedID(args[1]) {
 		return colabstore.ErrInvalid
 	}
 	verb, id := args[0], args[1]
-	if verb == "get" && len(args) == 3 {
+	if verb == "get" && len(args) == 3 || verb == "ls" && (len(args) == 2 || len(args) == 3 && args[2] == "--all") {
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 			v, err := o.Read(ctx, id)
 			if err != nil {
 				return err
 			}
-			blocks, _ := v.Content["blocks"].(object)
+			blocks, ok := v.Content["blocks"].(object)
+			if !ok {
+				return colabstore.ErrInvalid
+			}
+			if verb == "ls" {
+				meta, _ := v.Content["meta"].(object)
+				return c.print(object{"pageId": id, "title": meta["title"], "revision": v.Revision, "blocks": blockTree(blocks, len(args) == 3)})
+			}
 			b, ok := blocks[args[2]].(object)
 			if !ok {
 				return colabstore.ErrInvalid
@@ -149,12 +188,5 @@ func (c *command) block(ctx context.Context, args []string) error {
 			ids = append(ids, key)
 		}
 	}
-	operation := newID()
-	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
-	})
-	if err != nil {
-		return err
-	}
-	return c.print(object{"operationId": operation, "pageId": id, "revision": out.Revision, "changed": out.Status == "committed", "blockIds": ids})
+	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": ids})
 }

@@ -2,6 +2,11 @@ package page
 
 import (
 	"context"
+	"maps"
+	"reflect"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -37,6 +42,30 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
 			if err != nil {
 				return 0, err
+			}
+			// A stream's content may depend on another writer. Check its
+			// replacement against the entire page before installing either cut.
+			batch := colabdecoder.Batch{Namespace: string(ns)}
+			expected := v.Own[stream]
+			if ns == colabstore.Content {
+				batch.Baseline = v.batch.Baseline
+				expected = v.Content
+				for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+					if id == stream {
+						batch.Updates = append(batch.Updates, merged)
+					} else {
+						batch.Updates = append(batch.Updates, v.streams[id][ns]...)
+					}
+				}
+			} else {
+				batch.Updates = [][]byte{merged}
+			}
+			check, err := o.Decoder.Decode(batch, stopped(ctx))
+			if err != nil {
+				return 0, err
+			}
+			if !reflect.DeepEqual(expected, check.Projection) {
+				return 0, ErrInvalid
 			}
 		}
 		c := writerContext(a, w, string(ns))

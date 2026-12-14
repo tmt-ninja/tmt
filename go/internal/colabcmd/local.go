@@ -56,6 +56,21 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 	if args[0] == "page" {
 		args = args[1:]
+		if len(args) >= 2 {
+			switch args[0] {
+			case "compact":
+				if len(args) != 2 || !colabmodel.ValidGeneratedID(args[1]) {
+					return colabstore.ErrInvalid
+				}
+				result, err := serve.Compact(ctx, c.root, c.exe, args[1])
+				if err != nil {
+					return err
+				}
+				return c.print(result)
+			case "convert", "title", "icon", "set", "state":
+				return c.metadata(ctx, args[0], args[1], args[2:])
+			}
+		}
 	}
 	if len(args) >= 2 && args[0] == "patch" {
 		return c.patch(ctx, args[1], args[2:])
@@ -71,7 +86,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
 			return c.print(catalog)
 		}
-		if len(args) != 2 || args[0] != "read" && args[0] != "show" {
+		if len(args) != 2 || args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
 		}
 		var id string
@@ -91,11 +106,28 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return err
 		}
 		source, _ := v.Content["html"].(string)
+		if args[0] == "threads" {
+			conversations := v.Conversations()
+			if c.json {
+				return c.print(conversations)
+			}
+			_, err = io.WriteString(c.out, conversations.Markdown())
+			return err
+		}
 		if !c.json && args[0] == "read" {
 			_, err = io.WriteString(c.out, source)
 			return err
 		}
-		return c.print(object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": v.Content["meta"], "blocks": v.Content["blocks"]})
+		local, seed, err := o.Store.LocalWriter(ctx, o.Key)
+		clear(seed[:])
+		if err != nil {
+			return err
+		}
+		usage, err := v.Usage(local)
+		if err != nil {
+			return err
+		}
+		return c.print(object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": v.Content["meta"], "blocks": v.Content["blocks"], "usage": usage})
 	})
 }
 

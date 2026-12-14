@@ -336,6 +336,9 @@ func applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *Pag
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", page); err != nil {
+			return nil, err
+		}
 	case colabmodel.StatementRetention:
 		if payload.PageID != page {
 			return nil, ErrInvalid

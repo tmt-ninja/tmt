@@ -7,11 +7,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"maps"
 	"reflect"
 	"slices"
+)
+
+var (
+	ErrTeamTaken  = errors.New("COLAB_TEAM_TAKEN")
+	ErrAgentTaken = errors.New("COLAB_AGENT_TAKEN")
 )
 
 func entry(obj *colabmodel.ObjectEnvelope, stream string) (colabstore.Envelope, error) {
@@ -73,6 +80,31 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 }
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
 	switch edit.Structured["kind"] {
+	case "workfields":
+		fields := object(edit.Structured["body"])
+		team, agent := str(fields["team"]), str(object(fields["agent"])["id"])
+		if team != "" || agent != "" {
+			ids, err := o.Store.Pages(ctx, o.Key)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				if id == v.snapshot.Authority.Page {
+					continue
+				}
+				other, err := o.Read(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				meta := object(other.Content["meta"])
+				if team != "" && meta["team"] == team {
+					return nil, ErrTeamTaken
+				}
+				if agent != "" && object(meta["agent"])["id"] == agent {
+					return nil, ErrAgentTaken
+				}
+			}
+		}
 	case "title", "icon":
 		if !v.ownerDevice(w.ID) {
 			return nil, ErrInvalid
@@ -177,37 +209,48 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 	return &Publication{p, job, packet}, nil
 }
 func (v *View) admit(updates [][]byte) error {
-	parts := [][]byte{v.batch.Baseline}
-	parts = append(parts, v.batch.Updates...)
+	size := len(v.batch.Baseline)
 	for _, stream := range v.streams {
-		parts = append(parts, stream[colabstore.Own]...)
+		for _, parts := range stream {
+			for _, part := range parts {
+				size += len(part)
+			}
+		}
 	}
-	parts = append(parts, updates...)
-	size := 0
-	for _, part := range parts {
+	for _, part := range updates {
 		size += len(part)
 	}
-	const limit = 5_000_000
-	if size <= limit {
+	if size <= gzipLimit {
 		return nil
 	}
+	_, err := v.compressed(updates, gzipLimit)
+	return err
+}
+
+func (v *View) compressed(updates [][]byte, limit int) (int, error) {
+	parts := [][]byte{v.batch.Baseline}
+	parts = append(parts, v.batch.Updates...)
+	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+		parts = append(parts, v.streams[id][colabstore.Own]...)
+	}
+	parts = append(parts, updates...)
 	var out bytes.Buffer
 	writer := gzip.NewWriter(&out)
 	for _, part := range parts {
 		if _, err := writer.Write(part); err != nil {
-			return err
+			return 0, err
 		}
-		if out.Len() > limit {
-			return colabstore.ErrCapacity
+		if limit > 0 && out.Len() > limit {
+			return 0, colabstore.ErrCapacity
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return err
+		return 0, err
 	}
-	if out.Len() > limit {
-		return colabstore.ErrCapacity
+	if limit > 0 && out.Len() > limit {
+		return 0, colabstore.ErrCapacity
 	}
-	return nil
+	return out.Len(), nil
 }
 
 // LocalWrite freezes the signed job and original packet for one IPC submission.

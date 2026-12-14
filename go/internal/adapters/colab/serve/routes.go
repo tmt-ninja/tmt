@@ -231,7 +231,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == "/api/pages" && r.Method == "GET" {
-		data, err := s.Catalog(ctx)
+		data, err := s.listed(ctx)
 		result(w, data, err)
 		return
 	}
@@ -267,8 +267,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			result(w, nil, err)
 			return
 		}
-		count, err := s.owner.Compact(ctx, v, s.local, s.local.ID)
-		result(w, object{"pageId": req.Page, "combined": count}, err)
+		report, err := s.owner.CompactPage(ctx, v, s.local)
+		result(w, report, err)
 	default:
 		deny(w, 404)
 	}
@@ -346,7 +346,7 @@ func (s *Server) hold(ctx context.Context, w http.ResponseWriter, after string) 
 			return
 		}
 		if token != after {
-			data, err := s.Catalog(ctx)
+			data, err := s.listed(ctx)
 			result(w, data, err)
 			return
 		}

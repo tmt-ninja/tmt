@@ -53,6 +53,7 @@ type frame struct {
 }
 
 var required = map[string]string{
+	"usage": "", "compact": "",
 	"hello": "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
@@ -193,6 +194,32 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.chunk(ctx, f)
 	}
 	switch f.Type {
+	case "usage", "compact":
+		if !s.admit() {
+			return colabstore.ErrDenied
+		}
+		defer s.admitted.Done()
+		s.writer.Lock()
+		defer s.writer.Unlock()
+		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+			return err
+		}
+		v, err := s.owner.Read(ctx, f.Page)
+		var fields object
+		if err == nil {
+			fields = object{}
+			if f.Type == "usage" {
+				fields["usage"], err = v.Usage(s.local.ID)
+			} else {
+				s.hub.Lock()
+				fields["report"], err = s.owner.CompactPage(ctx, v, s.local)
+				s.hub.Unlock()
+			}
+		}
+		if err != nil {
+			fields = object{"error": object{"code": "COLAB_UNAVAILABLE", "message": "Page measurement or compaction failed"}}
+		}
+		return p.send(f.scope, f.Type+"result", fields)
 	case "hello", "subscribe", "ack":
 		if f.Type == "hello" && f.Device != p.device.ID {
 			return colabstore.ErrDenied

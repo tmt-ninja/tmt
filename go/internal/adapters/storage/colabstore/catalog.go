@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -92,8 +93,9 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 	now := s.now().UnixMilli()
 	pins := map[string]int64{}
 	recent := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,'')
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,'')
 FROM pages p LEFT JOIN cloud_page_rows cloud ON p.page=cloud.page AND p.epoch=cloud.epoch
+LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
 ORDER BY p.page LIMIT 1001`)
 	if err != nil {
@@ -103,7 +105,8 @@ ORDER BY p.page LIMIT 1001`)
 	for rows.Next() {
 		p := CatalogPage{Warnings: []string{}}
 		var pin *int64
-		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber); err != nil {
+		var title, at string
+		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber, &at, &title); err != nil {
 			return nil, err
 		}
 		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
@@ -132,6 +135,9 @@ ORDER BY p.page LIMIT 1001`)
 			}
 		}
 		p.Archived = a.Policy.Archived
+		if !p.Archived && at == progress[p.ID].content {
+			p.Title = DisplayTitle(title)
+		}
 		p.Sharing = "private"
 		if a.Policy.Public {
 			p.Sharing = "public"
@@ -186,6 +192,52 @@ ORDER BY p.page LIMIT 1001`)
 		return cmp.Compare(pins[a.ID], pins[b.ID])
 	})
 	return c, nil
+}
+
+// DisplayTitle follows the owner-only page_titles projection. Never render
+// control characters or directional overrides from a stored page name.
+func DisplayTitle(title string) string {
+	clean := strings.Join(strings.FieldsFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || r == 0x61c || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
+	}), " ")
+	if len(clean) > 512 {
+		return ""
+	}
+	return clean
+}
+
+func (s *Store) RecordTitle(ctx context.Context, p CatalogPage, title string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var revision string
+	if err = tx.QueryRowContext(ctx, "SELECT revision FROM owner_state").Scan(&revision); err != nil {
+		return err
+	}
+	n, err := strconv.ParseUint(revision, 10, 64)
+	if err != nil {
+		return err
+	}
+	values, _, err := pageProgress(ctx, tx, strconv.FormatUint(n, 10))
+	if err != nil {
+		return err
+	}
+	at, ok := values[p.ID]
+	if !ok || p.Archived || at.fingerprint != p.Fingerprint {
+		return ErrConflict
+	}
+	if title = DisplayTitle(title); title == "" {
+		_, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", p.ID)
+	} else {
+		_, err = tx.ExecContext(ctx, `INSERT INTO page_titles(page,progress,title) VALUES (?,?,?)
+ON CONFLICT(page) DO UPDATE SET progress=excluded.progress,title=excluded.title`, p.ID, at.content, title)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Pages(ctx context.Context, key *Keyring) ([]string, error) {

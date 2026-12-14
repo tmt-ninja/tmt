@@ -71,6 +71,32 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 	if run("", "block", "get", id, block)["revision"] != changed["revision"] {
 		t.Fatal("partial write")
 	}
+	title := run("", "page", "title", id, "Weekly", "--expected-revision", changed["revision"].(string))
+	if err := c.local(t.Context(), []string{"page", "state", id, "done", "--expected-revision", changed["revision"].(string)}); err == nil {
+		t.Fatal("accepted a stale edit")
+	}
+	run("", "page", "set", id, "--team", "planning", "--priority", "high", "--expected-revision", title["revision"].(string))
+	meta := run("", "page", "read", id)["meta"].(object)
+	if meta["title"] != "Weekly" || meta["priority"] != "high" || meta["team"] != "planning" {
+		t.Fatal("metadata missing")
+	}
+	if run("", "threads", id)["title"] != "Weekly" {
+		t.Fatal("wrong discussion page")
+	}
+	rows := run("", "block", "ls", id)["blocks"].([]any)
+	if len(rows) != 2 || rows[0].(object)["id"] != block {
+		t.Fatal("unstable block order")
+	}
+	run("", "block", "delete", id, block)
+	if len(run("", "block", "ls", id)["blocks"].([]any)) != 1 || len(run("", "block", "ls", id, "--all")["blocks"].([]any)) != 2 {
+		t.Fatal("incorrect deleted block visibility")
+	}
+	second := run("", "page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"page", "set", second, "--team", "planning"}); err == nil || err.Error() != "COLAB_TEAM_TAKEN" {
+		t.Fatal("duplicated team", err)
+	}
+	run("", "page", "set", id, "--clear-team")
+	run("", "page", "set", second, "--team", "planning")
 }
 func TestAnchorsUseOriginalSource(t *testing.T) {
 	got, err := replaceAnchors("a b", []string{"b", "a"}, []string{"c", "b"})
