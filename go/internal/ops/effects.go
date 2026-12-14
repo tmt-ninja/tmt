@@ -226,6 +226,36 @@ func tmuxRun(socket string, args []string, input []byte) (string, error) {
 	return strings.TrimSpace(run.stdout), nil
 }
 
+// BoardTerminalFeatures observes the host once. The terminal session owns
+// requesting and releasing the modes, never changing server options.
+func BoardTerminalFeatures() (shiftEnter, links bool) {
+	socket := tmuxSocket()
+	if socket != "" {
+		mode, _ := tmuxRun(socket, []string{"show-options", "-sv", "extended-keys"}, nil)
+		if mode == "on" || mode == "always" {
+			format, _ := tmuxRun(socket, []string{"show-options", "-sv", "extended-keys-format"}, nil)
+			shiftEnter = format == "csi-u"
+		}
+	}
+	if force := invoke.Getenv("FORCE_HYPERLINK"); force != "" {
+		return shiftEnter, force != "0"
+	}
+	if socket != "" {
+		info, _ := tmuxRun(socket, []string{"display-message", "-p", "#{version} #{client_termfeatures}"}, nil)
+		version, features, _ := strings.Cut(info, " ")
+		major, minor, ok := tmuxVersion("tmux " + version)
+		return shiftEnter, ok && (major > 3 || major == 3 && minor >= 4) && strings.Contains(","+features+",", ",hyperlinks,")
+	}
+	if invoke.Getenv("STY") != "" {
+		return false, false
+	}
+	program, term := invoke.Getenv("TERM_PROGRAM"), invoke.Getenv("TERM")
+	vte, _ := strconv.Atoi(invoke.Getenv("VTE_VERSION"))
+	return false, program == "iTerm.app" || program == "WezTerm" || program == "ghostty" || program == "vscode" ||
+		term == "xterm-kitty" || term == "xterm-ghostty" || term == "alacritty" || strings.HasPrefix(term, "foot") ||
+		invoke.Getenv("KITTY_WINDOW_ID") != "" || invoke.Getenv("WT_SESSION") != "" || invoke.Getenv("KONSOLE_VERSION") != "" || vte >= 5000
+}
+
 func tmuxVersion(text string) (int, int, bool) {
 	number, ok := strings.CutPrefix(strings.TrimSpace(text), "tmux ")
 	if !ok {
