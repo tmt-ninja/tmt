@@ -308,7 +308,7 @@ func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
 
 // bindingCase is settings::tests::host_action::capture_case: the binding
 // editor over a selected member with a task field and a tmux pane.
-func bindingCase(t *testing.T, scene string, look Look) *boardApp {
+func bindingCase(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	app := sceneBoard(t, look)
 	target := memberTarget(ptr(sceneRoom), sceneMember)
 	app.workspace.Selected = &target
@@ -368,7 +368,7 @@ func bindingCase(t *testing.T, scene string, look Look) *boardApp {
 	if scene == "bindings-inventory-scrolled" {
 		// Down to the scope row, one frame for the viewport, then End.
 		overlay.bindingScope = true
-		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1])))
 		overlay.prompt.list.Scroll.Step(tui.BottomStep())
 	}
 	return app
@@ -541,7 +541,7 @@ func accountCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 // driverCase is terminal_keys::tests::capture_case for the chip scenes.
-func driverCase(t *testing.T, scene string, look Look) *boardApp {
+func driverCase(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.home.workspace.SquadLooks = nil
 	if scene == "terminal-keys-before" {
@@ -591,7 +591,7 @@ func driverCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	if strings.HasSuffix(scene, "-keys") || taken {
 		// One frame places the chip; the menu opens under it.
-		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1])))
 		if area := app.driverChipArea; area != nil {
 			app.openDriverKeys(*area)
 			app.modal = true
@@ -1315,7 +1315,7 @@ func terminalScreenOf(text string) *programScreen {
 }
 
 // terminalsCase is member_terminals/scenes.rs capture_case.
-func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
+func terminalsCase(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	app := sceneBoard(t, look)
 	builtIn(app)
 	member := *app.workspace.Selected
@@ -1358,22 +1358,22 @@ func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
 		app.modal = true
 	}
 	if scene == "terminals-panel-selected" {
-		dragOverBranch(t, app)
+		dragOverBranch(t, app, size)
 	}
 	return app
 }
 
 // dragOverBranch drags over the painted "On branch", as the native capture_at does.
-func dragOverBranch(t *testing.T, app *boardApp) {
+func dragOverBranch(t *testing.T, app *boardApp, size [2]uint16) {
 	t.Helper()
 	{
-		buffer := tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1]))
+		buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
 		app.renderFrame(buffer)
 		x, y, found := uint16(0), uint16(0), false
-		for row := uint16(0); row < sceneSize[1] && !found; row++ {
-			for column := uint16(0); column < sceneSize[0] && !found; column++ {
+		for row := uint16(0); row < size[1] && !found; row++ {
+			for column := uint16(0); column < size[0] && !found; column++ {
 				text := ""
-				for at := column; at < sceneSize[0]; at++ {
+				for at := column; at < size[0]; at++ {
 					text += buffer.At(at, row).Symbol
 				}
 				x, y, found = column, row, strings.HasPrefix(text, "On branch")

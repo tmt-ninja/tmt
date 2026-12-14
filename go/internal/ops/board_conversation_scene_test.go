@@ -67,7 +67,7 @@ func reportedMarkdownCase(t *testing.T, scene string, look Look) *boardApp {
 // conversationRefreshCase is conversation/tests/refresh.rs capture_case: a
 // loading mark, or held content while a read refreshes it, or the one
 // complete publication that follows.
-func conversationRefreshCase(t *testing.T, scene string, look Look) *boardApp {
+func conversationRefreshCase(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	app := loadingConversation(t, look)
 	app.view.home.workspace.SquadLooks = nil
 	if scene == "conversation-loading" {
@@ -82,7 +82,7 @@ func conversationRefreshCase(t *testing.T, scene string, look Look) *boardApp {
 		app.applyConversation(*plan, testProjectionWithPane(plan, body, &pane))
 	}
 	read("The retained conversation is available.\nThis exact source stays visible during refresh.", "Retained provider output.")
-	app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+	app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1])))
 	app.rowDetails.sentStale = true
 	for _, session := range app.conversation.sessions {
 		session.paneFresh = false
