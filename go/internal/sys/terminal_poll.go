@@ -5,6 +5,7 @@ package sys
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -66,7 +67,19 @@ func TerminalSignals() []os.Signal {
 func TerminalSuspendSignal() os.Signal { return unix.SIGTSTP }
 
 // SuspendSelf stops only this process after its terminal has been released.
-func SuspendSelf() error { return unix.Kill(os.Getpid(), unix.SIGSTOP) }
+func SuspendSelf() error {
+	// A process-directed stop can reach another thread. Returning from
+	// kill does not prove the process has stopped and resumed. Subscribe
+	// first so an immediate continuation cannot be lost.
+	resumed := make(chan os.Signal, 1)
+	signal.Notify(resumed, unix.SIGCONT)
+	defer signal.Stop(resumed)
+	if err := unix.Kill(os.Getpid(), unix.SIGSTOP); err != nil {
+		return err
+	}
+	<-resumed
+	return nil
+}
 
 func IsTerminalResize(signal os.Signal) bool { return signal == unix.SIGWINCH }
 
