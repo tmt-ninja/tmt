@@ -27,7 +27,6 @@
     "exchange-watermarks.e2e.test.ts": 2,
     "executable-selection.e2e.test.ts": 11,
     "extension-api.e2e.test.ts": 3,
-    "extension-context.e2e.test.ts": 5,
     "extension-upgrade-notice.e2e.test.ts": 13,
     "grouped-session.e2e.test.ts": 4,
     "hand-resume.e2e.test.ts": 43,
