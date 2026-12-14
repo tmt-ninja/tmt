@@ -18,25 +18,18 @@ func TestHumanProfileProcess(t *testing.T) {
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		w.calibrateTripwire()
 		w.createIdentity("Alice")
-		human := func(want string, args ...string) {
-			t.Helper()
-			got := w.run(args...)
-			if got.ExitCode != 0 || string(got.Stdout) != want || len(got.Stderr) != 0 {
-				t.Fatalf("%q: exit %d stdout %q stderr %q", args, got.ExitCode, got.Stdout, got.Stderr)
-			}
-		}
-		human("✓ Set role profile for 'Alice'\n", "role", "set", "Review code", "--identity", "Alice")
-		human("Identity 'Alice'\nReview code\n", "role", "show", "--identity", "Alice")
-		human("✓ Cleared role profile for 'Alice'\n", "role", "clear", "--identity", "Alice")
+		w.requireText("✓ Set role profile for 'Alice'\n", "role", "set", "Review code", "--identity", "Alice")
+		w.requireText("Identity 'Alice'\nReview code\n", "role", "show", "--identity", "Alice")
+		w.requireText("✓ Cleared role profile for 'Alice'\n", "role", "clear", "--identity", "Alice")
 		shown := w.jsonCommand("role", "show", "--identity", "Alice")
 		identity := shown["identity"].(map[string]any)
 		if role, ok := shown["role"]; !ok || role != nil || identity["name"] != "Alice" || identity["lifetime"] != "saved" {
 			t.Fatalf("cleared role %v", shown)
 		}
-		human("✓ Set preamble for Alice\n", "preamble", "set", "Alice", "Be helpful")
-		human("Preamble for Alice:\nBe helpful\n", "preamble", "show", "Alice")
+		w.requireText("✓ Set preamble for Alice\n", "preamble", "set", "Alice", "Be helpful")
+		w.requireText("Preamble for Alice:\nBe helpful\n", "preamble", "show", "Alice")
 		requireJSONEqual(t, "shown", w.jsonCommand("preamble", "show", "Alice"), map[string]any{"agent": "Alice", "preamble": "Be helpful"})
-		human("✓ Cleared preamble for Alice\n", "preamble", "clear", "Alice")
+		w.requireText("✓ Cleared preamble for Alice\n", "preamble", "clear", "Alice")
 		requireJSONEqual(t, "cleared", w.jsonCommand("preamble", "show", "Alice"), map[string]any{"agent": "Alice", "preamble": nil})
 		original := w.jsonCommand("role", "set", "Review code", "--identity", "Alice")
 		missing := w.run("role", "set", "--file", filepath.Join(w.sandbox, "missing-role.txt"), "--identity", "Alice")

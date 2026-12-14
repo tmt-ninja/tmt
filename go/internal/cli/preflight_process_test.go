@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,65 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
-	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
-
-// Verify PATH selects the private tripwire and that both its exit and log
-// are observable. Offline cases reject any subsequent invocation.
-func (w *cliProcessWorld) calibrateTripwire() {
-	w.t.Helper()
-	path, ok := invoke.FindExecutable("tmux", w.env["PATH"])
-	if !ok || path != filepath.Join(w.sandbox, "task-owned-tripwire", "tmux") {
-		w.t.Fatalf("unexpected tmux path %q", path)
-	}
-	probe := *w
-	probe.executable = path
-	result := probe.run()
-	log, err := os.ReadFile(w.tripwire)
-	if result.ExitCode != 97 || len(result.Stdout)+len(result.Stderr) != 0 || err != nil || string(log) != "\n" {
-		w.t.Fatalf("tripwire result %+v, log %q (%v)", result, log, err)
-	}
-	if err := os.Remove(w.tripwire); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-func (w *cliProcessWorld) preflightError(status int, code string, args ...string) string {
-	w.t.Helper()
-	return w.commandError(status, code, append(args, "--json")...)
-}
-
-func (w *cliProcessWorld) commandError(status int, code string, args ...string) string {
-	w.t.Helper()
-	result := w.run(args...)
-	var doc struct {
-		Error struct{ Code, Message string }
-	}
-	if result.ExitCode != status || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc.Error.Code != code || doc.Error.Message == "" {
-		w.t.Fatalf("%q: want exit %d and %s, got %+v stdout %q stderr %q", args, status, code, result, result.Stdout, result.Stderr)
-	}
-	if len(args) == 3 && args[0] == "identity" && args[1] == "show" && strings.Contains(string(result.Stdout), "--identity") {
-		w.t.Fatalf("unexpected identity selector in %q", result.Stdout)
-	}
-	return doc.Error.Message
-}
-
-func (w *cliProcessWorld) requireEmptyTables(tables ...string) {
-	w.t.Helper()
-	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	defer db.Close()
-	for _, table := range tables {
-		var count int
-		if err := db.QueryRowContext(w.ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
-			w.t.Fatalf("%s count %d (%v)", table, count, err)
-		}
-	}
-}
 
 func TestOutsideFocusPreflight(t *testing.T) {
 	t.Parallel()

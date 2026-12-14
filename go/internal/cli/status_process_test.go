@@ -4,19 +4,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
-
-	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
-
-func (w *cliProcessWorld) storedRows(statement string) []map[string]any {
-	w.t.Helper()
-	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	defer db.Close()
-	return storagetest.QueryRows(w.t, w.ctx, db, statement)
-}
 
 func (w *cliProcessWorld) statusSnapshot() map[string][]map[string]any {
 	w.t.Helper()
@@ -25,16 +13,6 @@ func (w *cliProcessWorld) statusSnapshot() map[string][]map[string]any {
 		"status":     w.storedRows("SELECT * FROM identity_status ORDER BY identity_id"),
 		"requests":   w.storedRows("SELECT count(*) FROM request_attempts"),
 		"profiles":   w.storedRows("SELECT count(*) FROM office_local_profiles"),
-	}
-}
-
-func (w *cliProcessWorld) requireOutput(args []string, parts ...string) {
-	w.t.Helper()
-	result := w.run(args...)
-	for _, part := range parts {
-		if result.ExitCode != 0 || !strings.Contains(string(result.Stdout), part) {
-			w.t.Fatalf("%q: expected %q, got exit %d %q %q", args, part, result.ExitCode, result.Stdout, result.Stderr)
-		}
 	}
 }
 

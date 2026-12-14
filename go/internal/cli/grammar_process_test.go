@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -10,20 +9,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
-
-func (w *cliProcessWorld) unchangedSandbox() func() {
-	w.t.Helper()
-	w.calibrateTripwire()
-	before := snapshotInstallFixture(w.t, w.sandbox)
-	return func() {
-		w.t.Helper()
-		if !maps.Equal(before, snapshotInstallFixture(w.t, w.sandbox)) {
-			w.t.Fatal("command changed sandbox before admission")
-		}
-		w.requireNoDatabase()
-		w.requireNoTmux()
-	}
-}
 
 func (w *cliProcessWorld) brokenConfig() {
 	w.t.Helper()
@@ -177,7 +162,23 @@ func TestFormerOutputFlagsProcess(t *testing.T) {
 			t.Fatalf("literal: %q %q", literal.Stdout, literal.Stderr)
 		}
 		want := flavor.DevVersion + "\n"
-		if w.binary == "tmt" {
+		if w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") {
+			// The paired release reports its pinned version, not go/VERSION.
+			data, err := os.ReadFile("../../test/parity/native-release.pins")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = ""
+			for _, line := range strings.Split(string(data), "\n") {
+				if fields := strings.Fields(line); len(fields) == 5 && fields[0] == "tmt" {
+					want = strings.TrimPrefix(fields[1], "v") + "\n"
+					break
+				}
+			}
+			if want == "" {
+				t.Fatal("missing tmt pin")
+			}
+		} else if w.binary == "tmt" {
 			data, err := os.ReadFile("../../VERSION")
 			if err != nil {
 				t.Fatal(err)

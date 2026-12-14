@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,8 +16,10 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -116,5 +121,112 @@ func (w *cliProcessWorld) requireNoDatabase() {
 	w.t.Helper()
 	if _, err := os.Lstat(w.database); !errors.Is(err, fs.ErrNotExist) {
 		w.t.Fatalf("database was created: %v", err)
+	}
+}
+
+func (w *cliProcessWorld) jsonCommand(args ...string) map[string]any {
+	w.t.Helper()
+	result := w.run(append(args, "--json")...)
+	var doc map[string]any
+	if result.ExitCode != 0 || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc == nil {
+		w.t.Fatalf("%q: exit %d stdout %q stderr %q", args, result.ExitCode, result.Stdout, result.Stderr)
+	}
+	return doc
+}
+
+func (w *cliProcessWorld) storedRows(statement string) []map[string]any {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	return storagetest.QueryRows(w.t, w.ctx, db, statement)
+}
+
+func (w *cliProcessWorld) requireOutput(args []string, parts ...string) {
+	w.t.Helper()
+	result := w.run(args...)
+	for _, part := range parts {
+		if result.ExitCode != 0 || !strings.Contains(string(result.Stdout), part) {
+			w.t.Fatalf("%q: expected %q, got exit %d %q %q", args, part, result.ExitCode, result.Stdout, result.Stderr)
+		}
+	}
+}
+
+func (w *cliProcessWorld) requireText(want string, args ...string) {
+	w.t.Helper()
+	got := w.run(args...)
+	if got.ExitCode != 0 || len(got.Stderr) != 0 || string(got.Stdout) != want {
+		w.t.Fatalf("%q: exit %d stdout %q stderr %q, want %q", args, got.ExitCode, got.Stdout, got.Stderr, want)
+	}
+}
+
+func (w *cliProcessWorld) unchangedSandbox() func() {
+	w.t.Helper()
+	w.calibrateTripwire()
+	before := snapshotInstallFixture(w.t, w.sandbox)
+	return func() {
+		w.t.Helper()
+		if !maps.Equal(before, snapshotInstallFixture(w.t, w.sandbox)) {
+			w.t.Fatal("command changed sandbox before admission")
+		}
+		w.requireNoDatabase()
+		w.requireNoTmux()
+	}
+}
+
+// Verify PATH selects the private tripwire and that both its exit and log
+// are observable. Offline cases reject any subsequent invocation.
+func (w *cliProcessWorld) calibrateTripwire() {
+	w.t.Helper()
+	path, ok := invoke.FindExecutable("tmux", w.env["PATH"])
+	if !ok || path != filepath.Join(w.sandbox, "task-owned-tripwire", "tmux") {
+		w.t.Fatalf("unexpected tmux path %q", path)
+	}
+	probe := *w
+	probe.executable = path
+	result := probe.run()
+	log, err := os.ReadFile(w.tripwire)
+	if result.ExitCode != 97 || len(result.Stdout)+len(result.Stderr) != 0 || err != nil || string(log) != "\n" {
+		w.t.Fatalf("tripwire result %+v, log %q (%v)", result, log, err)
+	}
+	if err := os.Remove(w.tripwire); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *cliProcessWorld) preflightError(status int, code string, args ...string) string {
+	w.t.Helper()
+	return w.commandError(status, code, append(args, "--json")...)
+}
+
+func (w *cliProcessWorld) commandError(status int, code string, args ...string) string {
+	w.t.Helper()
+	result := w.run(args...)
+	var doc struct {
+		Error struct{ Code, Message string }
+	}
+	if result.ExitCode != status || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc.Error.Code != code || doc.Error.Message == "" {
+		w.t.Fatalf("%q: want exit %d and %s, got %+v stdout %q stderr %q", args, status, code, result, result.Stdout, result.Stderr)
+	}
+	if len(args) == 3 && args[0] == "identity" && args[1] == "show" && strings.Contains(string(result.Stdout), "--identity") {
+		w.t.Fatalf("unexpected identity selector in %q", result.Stdout)
+	}
+	return doc.Error.Message
+}
+
+func (w *cliProcessWorld) requireEmptyTables(tables ...string) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	for _, table := range tables {
+		var count int
+		if err := db.QueryRowContext(w.ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
+			w.t.Fatalf("%s count %d (%v)", table, count, err)
+		}
 	}
 }

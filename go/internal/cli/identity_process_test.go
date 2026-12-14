@@ -15,16 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func (w *cliProcessWorld) jsonCommand(args ...string) map[string]any {
-	w.t.Helper()
-	result := w.run(append(args, "--json")...)
-	var doc map[string]any
-	if result.ExitCode != 0 || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc == nil {
-		w.t.Fatalf("%q: exit %d stdout %q stderr %q", args, result.ExitCode, result.Stdout, result.Stderr)
-	}
-	return doc
-}
-
 func (w *cliProcessWorld) createIdentity(name string) string {
 	w.t.Helper()
 	return w.jsonCommand("identity", "create", name)["identity"].(map[string]any)["id"].(string)
