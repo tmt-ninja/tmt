@@ -24,6 +24,7 @@ type oracleFrame struct {
 	Width, Height        uint16
 	Lines, Styles        []string
 	Hits, Tabs, Selected string
+	Input, Actions       string
 }
 
 type boardOracle struct {
@@ -54,6 +55,8 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 			Hits     string `json:"hits"`
 			Tabs     string `json:"tabs"`
 			Selected string `json:"selected"`
+			Input    string `json:"input"`
+			Actions  string `json:"actions"`
 		} `json:"frames"`
 	}
 	if err := json.Unmarshal(data, &encoded); err != nil {
@@ -62,7 +65,7 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 	oracle := &boardOracle{styles: encoded.Styles, frames: map[string]oracleFrame{}}
 	for _, frame := range encoded.Frames {
 		decoded := oracleFrame{State: frame.State, Look: frame.Look, Width: frame.Width, Height: frame.Height,
-			Hits: frame.Hits, Tabs: frame.Tabs, Selected: frame.Selected}
+			Hits: frame.Hits, Tabs: frame.Tabs, Selected: frame.Selected, Input: frame.Input, Actions: frame.Actions}
 		for _, index := range frame.Lines {
 			decoded.Lines = append(decoded.Lines, encoded.Lines[index])
 		}
@@ -222,11 +225,111 @@ func TestBoardOracleDecodes(t *testing.T) {
 	if colored != 528 {
 		t.Fatalf("unexpected provider color frame count: %d", colored)
 	}
-	if len(oracle.frames) != 9632 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9664 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
 	if _, runs := encodeFrame(blank); runs[0] != "0:3="+cellDebug(blank.Content[0]) || !strings.Contains(runs[0], "fg: Reset, bg: Reset") {
 		t.Fatal(runs)
+	}
+}
+
+// debugTarget writes a selection as Rust's derived Debug of OpsTarget.
+func debugTarget(target *OpsTarget) string {
+	if target == nil {
+		return "None"
+	}
+	room := func() string {
+		if target.HasRoom {
+			return fmt.Sprintf("Some(%q)", target.Room)
+		}
+		return "None"
+	}
+	var shown string
+	switch target.Kind {
+	case TargetDigestAll:
+		shown = "DigestAll"
+	case TargetPool:
+		shown = "Pool"
+	case TargetLocalTerminals:
+		shown = "LocalTerminals"
+	case TargetSavedTerminal:
+		shown = fmt.Sprintf("SavedTerminal(%q)", target.Terminal)
+	case TargetHidden:
+		shown = "Hidden"
+	case TargetSquad:
+		shown = fmt.Sprintf("Squad(%q)", target.Room)
+	case TargetMember:
+		shown = fmt.Sprintf("Member { room_id: %s, identity_id: %q }", room(), target.Identity)
+	case TargetTerminal:
+		shown = fmt.Sprintf("Terminal { room_id: %s, identity_id: %q, terminal_id: %q }", room(), target.Identity, target.Terminal)
+	}
+	return "Some(" + shown + ")"
+}
+
+func debugRect(r tui.Rect) string {
+	return fmt.Sprintf("Rect { x: %d, y: %d, width: %d, height: %d }", r.X, r.Y, r.Width, r.Height)
+}
+
+func debugActions(hits []workspaceActionHit) string {
+	target := func(t OpsTarget) string { return strings.TrimSuffix(strings.TrimPrefix(debugTarget(&t), "Some("), ")") }
+	var rows []string
+	for _, h := range hits {
+		var choice string
+		switch h.kind {
+		case hitMemberNotes:
+			choice = "MemberNotes"
+		case hitHostAction:
+			if h.action.Verb != "jump" || len(h.action.Args) != 0 {
+				panic("unexpected oracle host binding")
+			}
+			choice = fmt.Sprintf("Action(Action { verb: Jump, args: [], text: %q })", h.action.Text)
+		case hitRoomChecklist:
+			choice = fmt.Sprintf("RoomChecklist(%q)", h.owner.Room)
+		case hitUsageMember:
+			choice = "WorkspaceTarget(" + target(h.destination) + ")"
+		}
+		rows = append(rows, fmt.Sprintf("(%s, %s, %s)", debugRect(h.area), target(h.owner), choice))
+	}
+	return "[" + strings.Join(rows, ", ") + "]"
+}
+
+// assertBoardState compares the recorded selection with the board's.
+func assertBoardState(t *testing.T, state, look string, width, height uint16, app *boardApp) {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := oracle.frames[oracleKey(state, look, width, height)]
+	input := "None"
+	if app.inputBand != nil {
+		input = "Some(" + debugRect(*app.inputBand) + ")"
+	}
+	if want.Input != "" && input != want.Input {
+		t.Errorf("%s %s %dx%d input: got %s want %s", state, look, width, height, input, want.Input)
+	}
+	if got := debugActions(app.workspaceActions); want.Actions != "" && got != want.Actions {
+		t.Errorf("%s %s %dx%d actions: got %s want %s", state, look, width, height, got, want.Actions)
+	}
+	var tabs []string
+	for _, hit := range app.tabHits {
+		tabs = append(tabs, fmt.Sprintf("TabHit { y: %d, x: %d, width: %d, tab: %d }", hit.area.Y, hit.area.X, hit.area.Width, hit.tab))
+	}
+	if got := "[" + strings.Join(tabs, ", ") + "]"; want.Tabs != "" && got != want.Tabs {
+		t.Fatalf("%s %s %dx%d tabs:\n got %s\nwant %s", state, look, width, height, got, want.Tabs)
+	}
+	var hits []string
+	for _, hit := range app.hits {
+		target := [...]string{"row: " + fmt.Sprint(hit.row), "target: Quota", "target: AllRoomTimers"}[hit.kind]
+		hits = append(hits, fmt.Sprintf("Hit { y: %d, x: %d, width: %d, %s }", hit.area.Y, hit.area.X, hit.area.Width, target))
+	}
+	if got := "[" + strings.Join(hits, ", ") + "]"; want.Hits != "" && got != want.Hits {
+		t.Fatalf("%s %s %dx%d hits:\n got %s\nwant %s", state, look, width, height, got, want.Hits)
+	}
+	if want.Selected != "" {
+		if got := debugTarget(app.workspace.Selected); got != want.Selected {
+			t.Fatalf("%s %s %dx%d selected:\n got %s\nwant %s", state, look, width, height, got, want.Selected)
+		}
 	}
 }

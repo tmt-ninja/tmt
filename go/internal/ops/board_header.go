@@ -79,7 +79,7 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	for index, control := range controls {
 		buttons[index] = tui.SecondaryButton(control.label).WithIdle(a.role(clistyle.RoleMuted)).WithEnabled(enabled)
 	}
-	row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modal && !a.searching}
+	row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modalOpen() && !a.searching}
 	for index, rect := range row.Paint(buffer, *painted.control, buttons) {
 		if rect == nil || controls[index].key == "" {
 			continue
@@ -130,7 +130,10 @@ func (a *boardApp) tabLine(area tui.Rect) (tui.Line, [][2]any) {
 
 // paintTabs paints the strip and, after it, the scope chip that fits.
 func (a *boardApp) paintTabs(buffer *tui.Buffer, area tui.Rect) {
-	line, _ := a.tabLine(area)
+	line, hits := a.tabLine(area)
+	for _, hit := range hits {
+		a.tabHits = append(a.tabHits, tabHit{area: hit[1].(tui.Rect), tab: hit[0].(int)})
+	}
 	used := uint16(line.Width())
 	tui.PaintLeft(buffer, area, line)
 	for _, scope := range a.scopeLabels() {

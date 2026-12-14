@@ -509,24 +509,29 @@ func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) 
 	if err != nil {
 		return Outcome{}, err
 	}
+	return finishRemove(core, squad, member, paused, leaveErr), nil
+}
+
+// finishRemove reports a leave and clears the member's squad fields after it.
+func finishRemove(core *Core, squad *Squad, member resolved, paused []any, leaveErr *SquadError) Outcome {
 	cleared := []any{}
 	document := Obj("squad", squad.Name, "removed", nil, "cleared", cleared, "pausedTimers", paused)
 	if leaveErr != nil {
-		return removalFailed(document, "membership", leaveErr), nil
+		return removalFailed(document, "membership", leaveErr)
 	}
 	document.Set("removed", Obj("id", member.id, "name", member.name))
 	fields, err := memberFields(core, squad, member.id)
 	if err != nil {
-		return removalFailed(document, "metadata read", err), nil
+		return removalFailed(document, "metadata read", err)
 	}
 	for _, field := range sortedKeys(fields) {
 		if _, err := core.JSON("identity", "meta", "rm", squad.Prefix()+field, "--identity", member.id); err != nil {
-			return removalFailed(document, "metadata clear", err), nil
+			return removalFailed(document, "metadata clear", err)
 		}
 		cleared = append(cleared, field)
 		document.Set("cleared", cleared)
 	}
-	return done(document), nil
+	return done(document)
 }
 
 // removalFailed reports where removal stopped; lost transport is Unknown, not Not applied.

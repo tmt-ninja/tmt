@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"sort"
 	"strings"
 
@@ -71,6 +72,14 @@ type memberTerminals struct {
 		id   string
 		area tui.Rect
 	}
+	// surface is the panel screen this frame painted; selection a drag over one.
+	surface   *panelSurface
+	selection *panelSelection
+	// queued is what the person asked for, in order; out: a job is with the lane.
+	queued []terminalTask
+	out    bool
+	// automatic lists on its own (off in fixtures); swept: the list of every member was asked.
+	automatic, swept bool
 }
 
 func (m *memberTerminals) rows(identity string) []terminalRow {
@@ -208,6 +217,9 @@ func (a *boardApp) withTerminalRows(rows []OpsTreeRow) []OpsTreeRow {
 // wantedTerminalStream is the terminal stream the board keeps open when it
 // is one of these terminals: the live one selected in the list.
 func (a *boardApp) wantedTerminalStream() (string, streamAddress, bool) {
+	if shell, ok := a.framedShell(); ok {
+		return shell.address.pane, shell.address, true
+	}
 	if a.isFramed() {
 		framed, _ := a.terminal.framedIdentity()
 		if !strings.HasPrefix(framed, "term_") {
@@ -253,21 +265,29 @@ func programLabel(program string) string {
 }
 
 // terminalClose closes the selected terminal, asking first while a program
-// runs; the close itself joins with the action lane.
+// runs; an ended row is only dropped.
 func (a *boardApp) terminalClose() {
 	identity, row := a.selectedTerminal()
 	if row == nil {
 		return
 	}
-	if row.busy && !row.ended {
+	if row.ended {
+		a.terminals.forget(identity, row.id)
+		a.selectMemberOf(identity)
+		return
+	}
+	if row.busy {
 		line := "A program is still running. Closing ends it."
 		if row.program != nil {
 			line = "A program is still running (" + programLabel(*row.program) + "). Closing ends it."
 		}
-		a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false)
+		id := row.id
+		a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false, func(a *boardApp) {
+			a.terminals.close(identity, id, true)
+		})
 		return
 	}
-	_ = identity
+	a.terminals.close(identity, row.id, false)
 }
 
 // renderTerminalPanel is the right panel while a terminal row is selected:
@@ -347,6 +367,9 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	if screen != nil {
 		live := view.condition.kind == conditionLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
+		surface := snapshotSurface(buffer, row.id, screenArea)
+		a.terminals.surface = &surface
+		a.paintPanelSelection(buffer, surface)
 		if typing && live {
 			caret := programCaret(screenArea, screen)
 			a.terminal.caret = caret
@@ -462,4 +485,80 @@ func paintTerminalRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, sour
 func (a *boardApp) typingSelectedTerminal() bool {
 	_, row := a.selectedTerminal()
 	return row != nil && a.terminals.typing != nil && *a.terminals.typing == row.id
+}
+
+// all is every listed row with its member, members in id order.
+func (m *memberTerminals) all() []struct {
+	identity string
+	row      *terminalRow
+} {
+	var rows []struct {
+		identity string
+		row      *terminalRow
+	}
+	ids := make([]string, 0, len(m.members))
+	for id := range m.members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		for index := range m.members[id].rows {
+			rows = append(rows, struct {
+				identity string
+				row      *terminalRow
+			}{id, &m.members[id].rows[index]})
+		}
+	}
+	return rows
+}
+
+// terminalLabel is "member > name" for a listed terminal that has not ended.
+func (a *boardApp) terminalLabel(terminal string) (string, bool) {
+	identity, row := a.terminals.find(terminal)
+	if row == nil || row.ended {
+		return "", false
+	}
+	member, ok := a.references.agents[identity]
+	if !ok {
+		return "", false
+	}
+	return sanitize(member.name) + " > " + sanitize(row.title()), true
+}
+
+// syncTerminalLinks copies live terminal labels into the held inventory, so
+// a transcript names each tmt/terminal/<id> (mentions.rs).
+func (a *boardApp) syncTerminalLinks() {
+	links := map[string]terminalLink{}
+	ended := map[string]bool{}
+	for _, entry := range a.terminals.all() {
+		if label, ok := a.terminalLabel(entry.row.id); ok {
+			links[entry.row.id] = terminalLink{identity: entry.identity, label: label}
+		}
+		if entry.row.ended {
+			ended[entry.row.id] = true
+		}
+	}
+	if !maps.Equal(links, a.references.terminals) || !maps.Equal(ended, a.references.endedTerminals) {
+		a.references.terminals, a.references.endedTerminals = links, ended
+		a.references.generation++
+	}
+}
+
+// terminalCandidateID prefixes a member terminal mention candidate; its fold
+// is labelled `member > name`.
+const terminalCandidateID = "terminal:"
+
+// terminalCandidates is one candidate per live member terminal.
+func (a *boardApp) terminalCandidates() []tui.Candidate {
+	if !a.messageField() {
+		return nil
+	}
+	var candidates []tui.Candidate
+	for _, entry := range a.terminals.all() {
+		if label, ok := a.terminalLabel(entry.row.id); ok {
+			candidates = append(candidates, tui.Candidate{ID: terminalCandidateID + entry.row.id, Kind: "terminal", Label: label,
+				Insertion: terminalReference + entry.row.id})
+		}
+	}
+	return candidates
 }

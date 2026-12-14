@@ -17,7 +17,28 @@ import (
 type boardInput struct {
 	prompt string
 	text   tui.Editor
+	// compose is what the input writes: a workspace field, or a message to
+	// `to` at target in squad, its draft kept under draftKey (App.input).
+	compose  inputCompose
+	to       string
+	squad    string
+	target   *OpsTarget
+	draftKey *draftKey
+	// keepReply asks Core to keep the reply to this message.
+	keepReply bool
+	// inlineQuotes is each quote fold's provenance.
+	inlineQuotes map[uint64]quoteSource
 }
+
+type inputCompose int
+
+const (
+	composeWorkspace inputCompose = iota
+	composeTalk
+)
+
+// draftKey is a draft's sender and recipient identities.
+type draftKey struct{ sender, recipient string }
 
 type workspaceKind int
 
@@ -152,6 +173,7 @@ type workspaceDraft struct {
 	scroll      tui.ScrollState
 	// controls are the painted Cancel, apply and Discard buttons.
 	controls     [3]*tui.Rect
+	editorArea   tui.Rect
 	typed        string
 	reopened     bool
 	review       tui.DialogState
@@ -448,6 +470,7 @@ func (d *workspaceDraft) reviewText() string {
 
 func (d *workspaceDraft) invalidate() {
 	d.controls = [3]*tui.Rect{}
+	d.editorArea = tui.Rect{}
 }
 
 // workspaceRoom is a squad whose roster and row are complete.
@@ -599,7 +622,7 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 	a.form = &workspaceDraft{kind: kind, room: room, member: member, identities: snapshot.Roster.Members, shown: true,
 		timerImpact: timers, losesLead: losesLead, review: reviewStart(kind, false)}
 	if kind == kindRemoveMember {
-		a.form.close = &closeDialog{}
+		a.form.close = &closeDialog{viewer: a.viewer()}
 	}
 	a.workspaceFormNext()
 	if dropped != "" {

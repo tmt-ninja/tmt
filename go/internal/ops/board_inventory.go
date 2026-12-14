@@ -1,6 +1,13 @@
 package ops
 
-import "github.com/tmt-ninja/tmt/go/internal/clistyle"
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
 
 // boardInventory is the global identity listing the refresh worker holds
 // (board/inventory.rs): each agent's public parameters. Its reader and the
@@ -8,25 +15,26 @@ import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 type boardInventory struct {
 	agents map[string]inventoryAgent
 	err    *string
+	// candidates are the mention picker's agents, sorted by label, kind and id.
+	candidates []tui.Candidate
+	// terminals are the listed member terminals transcripts name, and the
+	// ones the board saw end (mentions.rs sync_terminal_links).
+	terminals      map[string]terminalLink
+	endedTerminals map[string]bool
+	// generation changes with every replacement, so transcripts that
+	// resolved names against it render again.
+	generation uint64
 }
 
 type inventoryAgent struct {
 	parameters *Object
 	name       string
+	// canonical is Core's canonical name, empty when it does not say.
+	canonical string
 	// runtime and model are read once from the row (inventory.rs Agent).
 	runtime, model *string
-	// hue is the provider's published hue (inventory.rs provider_hue).
-	hue *clistyle.Role
-}
-
-func providerHue(row *Object) *clistyle.Role {
-	hue, _ := Str(row.Get("hue"))
-	role, ok := map[string]clistyle.Role{"magenta": clistyle.RoleReview, "cyan": clistyle.RoleLink,
-		"amber": clistyle.RoleWaiting, "green": clistyle.RoleWorking, "neutral": clistyle.RoleMuted}[hue]
-	if !ok {
-		return nil
-	}
-	return &role
+	// Core publishes the hue per identity. Charts and header chips use different roles.
+	hue string
 }
 
 var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram"}
@@ -34,6 +42,7 @@ var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume",
 // inventoryFromListed reads `identities` rows with an id and a name.
 func inventoryFromListed(listed *Object) boardInventory {
 	inventory := boardInventory{agents: map[string]inventoryAgent{}}
+	candidates := map[string]tui.Candidate{}
 	rows, _ := listed.Get("identities").([]any)
 	for _, value := range rows {
 		row, ok := value.(*Object)
@@ -51,7 +60,9 @@ func inventoryFromListed(listed *Object) boardInventory {
 				parameters.Set(key, row.Get(key))
 			}
 		}
-		agent := inventoryAgent{parameters: parameters, name: name, hue: providerHue(row)}
+		canonical, _ := Str(row.Get("canonicalName"))
+		hue, _ := Str(row.Get("hue"))
+		agent := inventoryAgent{parameters: parameters, name: name, canonical: canonical, hue: hue}
 		if text, ok := Str(row.Get("runningDriver")); ok {
 			agent.runtime = &text
 		}
@@ -59,8 +70,23 @@ func inventoryFromListed(listed *Object) boardInventory {
 			agent.model = &model
 		}
 		inventory.agents[id] = agent
+		candidates["agent:"+id] = tui.Candidate{ID: "agent:" + id, Kind: "agent", Label: name, Insertion: mentionTrigger + agent.mention()}
 	}
+	for _, candidate := range candidates {
+		inventory.candidates = append(inventory.candidates, candidate)
+	}
+	slices.SortFunc(inventory.candidates, func(a, b tui.Candidate) int {
+		return cmp.Or(strings.Compare(a.Label, b.Label), strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID))
+	})
 	return inventory
+}
+
+// mention is the name a mention uses: Core's canonical name, else the name.
+func (a inventoryAgent) mention() string {
+	if a.canonical == "" {
+		return a.name
+	}
+	return a.canonical
 }
 
 // sessionEvidence is a member's read-only public session observation

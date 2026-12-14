@@ -127,7 +127,19 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
+	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits, a.rightTabHits = nil, nil, nil, nil, nil
+	a.workspaceActions = nil
 	a.counters.begin()
+	a.beginScrollFrame()
+	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
+	a.conversation.responseArea, a.conversation.pane = nil, nil
+	a.unread.painted = nil
+	a.providerAnswer.actionHit = nil
+	a.kept.invalidateHits()
+	a.kept.keepHits = nil
+	a.unreadHits, a.unreadCounted = nil, a.unreadPending()
+	a.links.beginFrame()
+	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
 	defer a.counters.finish()
 	if a.isFramed() {
@@ -154,27 +166,42 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
 	// Help is the lowest overlay: dialogs opened from it paint above.
+	a.renderProviderAnswer(buffer, body)
 	a.renderTerminalKeys(buffer, body)
+	a.renderStandalone(buffer, body)
 	a.renderHelp(buffer, body)
 	a.renderSwitchTool(buffer, body)
 	a.renderIdleEditor(buffer, body)
 	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderOfflineResume(buffer, body)
+	if a.notesModal() {
+		a.notesOverlay.render(a, buffer, a.look, body)
+	}
 	a.renderRecovery(buffer, body)
+	if a.roomChecklistShown() {
+		a.roomChecklist.render(buffer, a.look, body)
+	}
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
+	if a.unreadOverlay != nil {
+		a.unreadOverlay.render(buffer, a, body)
+	}
+	a.renderPastePreview(buffer, body)
 	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
+	a.renderThemePicker(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
-	if a.modal {
+	a.paintMentions(buffer)
+	a.paintSkills(buffer)
+	if a.modalOpen() {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
 		a.look.selectedWords(buffer, a.ink, a.tinted)
 	}
 	// The hovered idle-alert cell reads as a control.
-	if area := a.idleHoverArea; area != nil && !a.modal {
+	if area := a.idleHoverArea; area != nil && !a.modalOpen() {
 		for y := area.Y; y < area.Bottom(); y++ {
 			for x := area.X; x < area.Right(); x++ {
 				if cell := buffer.At(x, y); cell != nil {
@@ -183,6 +210,11 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
+	a.paintCronOver(buffer)
+	a.paintDigestOver(buffer)
+	a.paintSelection(buffer)
+	a.paintJumpOver(buffer)
+	a.paintUnreadHover(buffer)
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the

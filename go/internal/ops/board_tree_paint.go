@@ -142,7 +142,7 @@ func plural(count int, one, many string) string {
 
 // memberOpenHint is `z open` beside the selected live member.
 func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
-	if !a.stripEnabled() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
+	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
 		return nil
 	}
 	snapshot := a.snapshot()
@@ -199,6 +199,17 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		}
 		return len(squadsOf(&snapshot.Roster, target.Identity))
 	}
+	bound := a.work.bindings(&snapshot.Roster)
+	workHint := func(target OpsTarget) *tui.Line {
+		entry, ok := bound[target.Identity]
+		if target.Kind != TargetMember || !ok {
+			return nil
+		}
+		// The native chip is a Line styled muted whose spans tree_row copies
+		// without the line style, so it draws in the terminal's default.
+		line := tui.LineFromSpans(tui.RawSpan(entry.binding.chip(entry.count)))
+		return &line
+	}
 	var totals tui.Line
 	switch {
 	case a.moving != nil:
@@ -227,7 +238,10 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
 	rows := a.rows()
 	// Only a lifted agent adds a line; otherwise every row is its own line.
-	placement := a.movingPlacement(rows)
+	placement := a.savedMovingPlacement(rows)
+	if placement == nil {
+		placement = a.movingPlacement(rows)
+	}
 	landing, landed := -1, false
 	if placement != nil {
 		landing, landed = a.existingLanding(rows)
@@ -285,6 +299,12 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
+				a.addHit(stripe, hitRow, at)
+				continue
+			}
+			if row.Target.Kind == TargetLocalTerminals || row.Target.Kind == TargetSavedTerminal {
+				a.paintSavedRow(buffer, stripe, slots, rows, at, selected)
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			if row.Target.Kind == TargetTerminal {
@@ -295,6 +315,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					paintTerminalRow(buffer, stripe, slots, row, terminal.ended, nil, !continues(rows, at+1, row.Depth),
 						continues(rows, at+1, max(row.Depth-1, 0)), selected, look)
 				}
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			stateSlot, _ := slotOf(slots, FieldState)
@@ -311,7 +332,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					age := turnAge(a.nowMS, *label.at)
 					label.age = &age
 				}
-				primary, task := a.activityProjection(row, label, stateWidth)
+				primary, task, todo := a.activityProjection(row, label, stateWidth)
 				width := 0
 				spans := primary
 				for _, span := range primary {
@@ -319,6 +340,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				if task != nil {
 					spans = append(spans, *task)
+				}
+				if todo != nil {
+					spans = append(spans, *todo)
 				}
 				for _, span := range spans {
 					attention = append(attention, span.Style == look.role(clistyle.RoleUnread) || span.Style == look.role(clistyle.RoleWaiting) || span.Style == look.role(clistyle.RoleBlocked))
@@ -343,7 +367,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				var members []stripMember
 				for _, id := range ids {
-					entry := stripMember{id: id}
+					entry := stripMember{id: id, unread: a.unreadCount(id)}
 					if member := snapshot.Roster.Members[id]; member != nil {
 						activity := MemberActivity{Activity: member.Activity, Waiting: member.Waiting}
 						if squad != nil {
@@ -373,6 +397,36 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 				width := state.Width()
 				primaryWidth = &width
+				if todo := a.todoSpan(row, width, stateWidth); todo != nil {
+					// The squad's count opens its room Checklist.
+					if row.Target.Kind == TargetSquad {
+						a.roomCountHits = append(a.roomCountHits, roomCountHit{tui.NewRect(stateSlot.X+uint16(width)+3, stripe.Y, uint16(todo.Width()-3), 1), row.Target.Room})
+					}
+					state.Spans = append(state.Spans, *todo)
+				}
+			}
+			if row.Target.Kind == TargetMember {
+				// An open provider form stands in for the member's state.
+				if forms := snapshot.memberForms(row.Target.Identity); len(forms) > 0 {
+					marker, role := "◆ form", clistyle.RoleWaiting
+					switch {
+					case snapshot.FormsStale:
+						marker, role = "◆ stale form", clistyle.RoleMuted
+					case len(forms) > 1:
+						marker = "◆ " + itoa(len(forms)) + " forms"
+					}
+					summary := ""
+					if len(forms) == 1 || snapshot.FormsStale {
+						summary = " " + singleLine(forms[0].summary())
+					}
+					summaryRole := clistyle.RoleText
+					if snapshot.FormsStale {
+						summaryRole = clistyle.RoleMuted
+					}
+					width := clistyle.DisplayWidth(marker)
+					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(role)), tui.StyledSpan(summary, look.role(summaryRole)))
+					primaryWidth, attention = &width, []bool{true, snapshot.FormsStale}
+				}
 			}
 			expanded := at+1 < len(rows) && rows[at+1].Depth > row.Depth
 			switch row.Target.Kind {
@@ -431,14 +485,14 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				// A member's terminals and standalone saved children join with S6.
-				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
-				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
-				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
+				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && (a.workspace.memberHasChildren(row.Target, &snapshot.Roster) || a.hasSavedChildren(row.Target, rows))), state: state, statePrimaryWidth: primaryWidth,
+				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected, unread: a.unreadTarget(row.Target).total > 0,
+				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), workHint: workHint(row.Target), squads: squadCount(row.Target), query: a.workspace.Query,
 			}, look)
 			if row.Target.Kind == TargetMember {
 				waiting := row.Activity != nil && row.Activity.Waiting
 				blocked := row.State != nil && *row.State == "blocked"
-				stage := a.rowFlashStage(targetKey(row.Target), waiting, blocked, 0, !snapshot.Preferences.MotionOff, a.nowMS)
+				stage := a.rowFlashStage(targetKey(row.Target), waiting, blocked, a.unreadTarget(row.Target).total, !snapshot.Preferences.MotionOff, a.nowMS)
 				if stage > 0 && look.Depth != clistyle.NoColor {
 					role := clistyle.RoleTrack
 					if stage == 2 {
@@ -472,6 +526,10 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					a.ink = append(a.ink, *rect)
 				}
 			}
+			if painted.state != nil {
+				a.pushUnreadRowHit(*painted.state, row.Target)
+			}
+			a.hits = append(a.hits, boardHit{area: stripe, kind: hitRow, row: at, target: row.Target})
 		}
 		if len(rows) == 0 && offset == 0 {
 			message, action := "No agents in this view", (*[2]string)(nil)
@@ -516,9 +574,13 @@ func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) 
 // renderWorkspace paints the Agents body: the Usage band, the list and
 // its divider; the conversation pane joins with agents_focus.
 func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
+	if a.tab == TabActivity {
+		a.paintDigestActivity(buffer, area)
+		return
+	}
 	if whole, ok := a.agentsBody(area); ok && a.tab == TabAgents && whole.placement.conversation == nil && a.composerProjection() != nil {
 		// Without a conversation pane the composer takes the body's last rows.
-		height := min(composerRows(composerPadded(a.screen.Height)), area.Height)
+		height := min(composerRows(a.composerProjection().text, satSub16(area.Width, composerGutter*2), composerPadded(a.screen.Height)), area.Height)
 		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-height, satSub16(area.Width, composerGutter*2), height)
 		a.inputBand = &band
 		area.Height -= height
@@ -541,6 +603,7 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 	if place.list != nil {
 		a.paintTree(buffer, *place.list, split)
 	}
+	a.conversation.pane = place.conversation
 	if place.conversation != nil {
 		if a.tab == TabAgents && a.rightTab == RightMeasure {
 			a.renderMeasure(buffer, *place.conversation)

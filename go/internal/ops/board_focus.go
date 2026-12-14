@@ -90,8 +90,19 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 	}
 	checklistTarget := target != nil && target.Kind == TargetMember && target.HasRoom
 	if a.rightTab == RightChecklist && checklistTarget {
-		// The active Checklist chip joins with S6; the rule keeps its title.
-		return rule
+		// The active Checklist chip survives narrow widths: the inactive
+		// tabs go first, then its label shortens.
+		capWidth := 0
+		if cap := a.checklistCap(); cap != nil {
+			capWidth = cap.Width()
+		}
+		title := minTitle
+		if int(rule.Width) >= keep {
+			title = max(keep, minTitle)
+		}
+		if int(rule.Width) < lead+width+capWidth+clistyle.DisplayWidth(" Checklist ")+title {
+			controls = nil
+		}
 	} else if int(rule.Width) < width+lead+minTitle {
 		return rule
 	}
@@ -105,9 +116,11 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 			used += capWidth
 		}
 		chipWidth := uint16(clistyle.DisplayWidth(control.label) + 3)
-		a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
+		for _, hit := range a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
 			id: control.id, actionable: true, text: " " + control.label + " ", gap: " ",
-			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted))
+			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted)) {
+			a.addRightTabHit(hit.area, control.tab, target)
+		}
 		used += chipWidth
 	}
 	if target != nil {
@@ -131,6 +144,9 @@ func selectionMessage(state SelectionState) string {
 // renderFocus paints the conversation pane for the selection.
 func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if area.IsEmpty() {
+		return
+	}
+	if a.showSavedSummary(buffer, area) {
 		return
 	}
 	if _, row := a.selectedTerminal(); row != nil {
@@ -209,13 +225,38 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
 		contentY = min(area.Y+1, area.Bottom())
 	}
+	if a.rightTab == RightChecklist && a.notesOverlay != nil && raw != nil {
+		a.notesOverlay.renderPage(a, buffer, tui.NewRect(area.X, contentY, area.Width, satSub16(area.Bottom(), contentY)))
+		return
+	}
+	if a.rightTab == RightTalk && a.input == nil && selected.Kind == TargetMember && len(snapshot.memberForms(selected.Identity)) > 0 {
+		// An open provider form takes the conversation's place.
+		lines := a.formLines(snapshot, selected.Identity, raw, area.Width)
+		a.conversation.active = nil
+		label := a.providerAnswerHint()
+		if label != "" && satSub16(area.Bottom(), contentY) < 2 {
+			label = ""
+		}
+		if label != "" {
+			hit := tui.NewRect(area.X+1, contentY, min(uint16(clistyle.DisplayWidth(label)), satSub16(area.Width, 1)), 1)
+			if !hit.IsEmpty() {
+				if !a.modalOpen() {
+					a.providerAnswer.actionHit = &hit
+				}
+				tui.PaintLeft(buffer, hit, tui.StyledLine(label, look.role(clistyle.RoleLink)))
+			}
+			contentY++
+		}
+		a.showLines(buffer, PaneReplies, tui.NewRect(area.X, contentY, area.Width, satSub16(area.Bottom(), contentY)), lines)
+		return
+	}
 	plain := row != nil && row.Get("plainProgram") != nil
 	projection := a.composerProjection()
-	admitted := retained == nil && !plain && projection != nil && projection.hasKey && a.composerStart() != ""
+	admitted := retained == nil && !plain && projection != nil && (projection.key != nil) && a.composerStart() != ""
 	reserved := uint16(2)
 	padded := composerPadded(a.screen.Height)
 	if admitted {
-		reserved = composerRows(padded) + 3
+		reserved = composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded) + 3
 	}
 	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), reserved))
 	w.y = metadata.Y
@@ -232,22 +273,48 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	memberHeader := selected.Kind == TargetMember && raw != nil
 	if !memberHeader && w.y == area.Y+1 {
 		w.blank(area)
-	} else if !memberHeader {
-		w.rule(area, "Conversation", tui.Line{})
+	} else if !memberHeader || a.conversation.screenMode {
+		var spinner tui.Line
+		title := "Conversation"
+		if recipient != nil {
+			if glyph := a.conversationSpinner(*recipient); glyph != nil {
+				spinner = neutralLine(*glyph, look)
+			}
+			if a.conversation.screenMode && retained == nil {
+				title = a.screenTitle(*recipient, int(area.Width))
+			}
+		}
+		w.rule(area, title, spinner)
 	}
 	if recipient == nil {
 		w.line(area, neutralLine(" No current recipient observed.", look))
 		return
 	}
-	// A recipient without an observed identity row says so; otherwise a
-	// conversation with no observed exchanges paints nothing, and the
-	// exchange engine joins with S5 Talk.
-	if id, _ := Str(row.Get("id")); row == nil || id == "" {
-		paintEmptyState(buffer, tui.NewRect(area.X, w.y, area.Width, satSub16(area.Bottom(), w.y)), "Selected agent unavailable.", nil, look)
+	available := satSub16(area.Bottom(), w.y)
+	input := uint16(0)
+	if admitted {
+		input = min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded), available)
+	}
+	gap := uint16(0)
+	if input > 0 && available > input {
+		gap = 1
+	}
+	content := tui.NewRect(area.X, w.y, area.Width, satSub16(available, input+gap))
+	if a.conversation.screenMode && retained == nil {
+		// The live screen takes the exchanges' place; the composer below stays.
+		a.renderScreen(buffer, content, *recipient)
+		if admitted {
+			band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
+			a.inputBand = &band
+		}
 		return
 	}
+	if selected.Kind == TargetMember {
+		content = a.paintKeptReplies(buffer, content, selected.Identity, retained == nil)
+	}
+	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
+	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
 	if admitted {
-		input := min(composerRows(padded), satSub16(area.Bottom(), w.y))
 		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
 		a.inputBand = &band
 	}
@@ -287,7 +354,7 @@ func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rec
 		room -= max(keep, minTitle)
 	}
 	full := "Checklist"
-	if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+	if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 		full = checklistChip(&summary)
 	}
 	choices := []string{full, "Checklist"}
@@ -303,9 +370,90 @@ func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rec
 		line := tui.LineFromSpans(spans...)
 		if line.Width() <= room {
 			width := uint16(line.Width())
-			tui.PaintLeft(buffer, tui.NewRect(rest.X, rest.Y, width, 1), line)
+			area := tui.NewRect(rest.X, rest.Y, width, 1)
+			tui.PaintLeft(buffer, area, line)
+			// The chip opens the list where it is drawn, for the selected
+			// member.
+			a.addRightTabHit(area, RightChecklist, &target)
 			return width
 		}
 	}
 	return 0
+}
+
+type rightTabHit struct {
+	area tui.Rect
+	tab  rightTab
+}
+
+// Talk and Measure change tabs. Checklist acts on a specific painted member.
+func (a *boardApp) addRightTabHit(area tui.Rect, tab rightTab, target *OpsTarget) {
+	if tab == RightChecklist {
+		if target != nil && a.selectionVisible() {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: area, owner: *target, kind: hitMemberNotes})
+		}
+	} else if a.stripEnabled() {
+		a.rightTabHits = append(a.rightTabHits, rightTabHit{area, tab})
+	}
+}
+
+func (a *boardApp) rightTabMouse(event tui.MouseEvent) bool {
+	if !left(event, tui.MouseDown) || a.modalOpen() {
+		return false
+	}
+	at := tui.Position{X: event.Column, Y: event.Row}
+	for _, hit := range a.rightTabHits {
+		if hit.area.Contains(at) {
+			a.selectRightTab(hit.tab)
+			return true
+		}
+	}
+	return false
+}
+
+type workspaceHitKind uint8
+
+const (
+	hitMemberNotes workspaceHitKind = iota
+	hitHostAction
+	hitRoomChecklist
+	hitUsageMember
+)
+
+// The owner is the selection that produced the control. A usage row also
+// names a destination, which may disappear independently of its squad.
+type workspaceActionHit struct {
+	area        tui.Rect
+	owner       OpsTarget
+	kind        workspaceHitKind
+	action      *Action
+	destination OpsTarget
+}
+
+func (a *boardApp) workspaceActionMouse(event tui.MouseEvent) bool {
+	if !left(event, tui.MouseDown) || a.modalOpen() {
+		return false
+	}
+	for _, hit := range a.workspaceActions {
+		if !hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			continue
+		}
+		if a.workspace.Selected == nil || *a.workspace.Selected != hit.owner || !a.selectionVisible() {
+			a.say("The selected row changed. Select it again before using this control.")
+			return true
+		}
+		switch hit.kind {
+		case hitMemberNotes:
+			a.workspaceAction("MemberNotes")
+		case hitHostAction:
+			a.perform(hit.action)
+		case hitRoomChecklist:
+			a.openRoomChecklist(hit.owner.Room)
+		case hitUsageMember:
+			a.revealWorkspaceTarget(hit.destination)
+			a.syncNotesPage()
+		}
+		return true
+	}
+	return false
 }

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -19,6 +20,12 @@ type boardMoving struct {
 	member, name   string
 	source, target *string
 	order          *movingOrder
+	// applying: its membership operation is on the lane; awaitingRoster:
+	// it applied and the landing waits for the roster to show it.
+	applying, awaitingRoster bool
+	// stays names the squads the agent stays in when the move only leaves
+	// its source.
+	stays *string
 }
 
 func sameRoom(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
@@ -190,15 +197,30 @@ func (a *boardApp) existingLanding(rows []OpsTreeRow) (int, bool) {
 }
 
 func (a *boardApp) paintLifted(buffer *tui.Buffer, area tui.Rect, rows []OpsTreeRow, depth int) {
-	m := a.moving
-	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "⇅ " + shortName(m.name) + "  → " + m.targetName(rows)
+	title, ok := a.savedMovingTitle(rows)
+	if m := a.moving; !ok && m != nil {
+		title, ok = shortName(m.name)+"  → "+m.targetName(rows), true
+	}
+	if !ok {
+		return
+	}
+	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "⇅ " + title
 	style := a.look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
 	fill := max(int(area.Width)-clistyle.DisplayWidth(text), 0)
 	tui.PaintLeft(buffer, area, tui.LineFromSpans(tui.StyledSpan(text, style), tui.RawSpan(strings.Repeat(" ", fill))))
 }
 
 func (a *boardApp) paintPlaceholder(buffer *tui.Buffer, area tui.Rect, depth int) {
-	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "┆ " + shortName(a.moving.name) + " · moving"
+	var name string
+	switch {
+	case a.saved.moving != nil:
+		name = a.saved.moving.row.command
+	case a.moving != nil:
+		name = a.moving.name
+	default:
+		return
+	}
+	text := " " + strings.Repeat("  ", min(depth, int(area.Width)/2)) + "┆ " + shortName(name) + " · moving"
 	tui.PaintLeft(buffer, area, tui.StyledLine(text, a.look.role(clistyle.RoleDim)))
 }
 
@@ -245,15 +267,20 @@ func completeForPlacement(roster *OpsRoster, room *string) bool {
 	return false
 }
 
-// admittedMemberOrder is the group's order over its live members. With no
-// saved placement, unread members first joins with the unread counts (S5).
+// admittedMemberOrder is the group's order over its live members; with no
+// saved placement, unread members first.
 func (a *boardApp) admittedMemberOrder(room *string) (MemberOrder, bool) {
 	snapshot := a.snapshot()
 	if snapshot == nil || !completeForPlacement(&snapshot.Roster, room) {
 		return nil, false
 	}
-	group, _ := a.workspace.Placements.group(room)
-	return group.admitted(placementMembers(&snapshot.Roster, room)), true
+	members := placementMembers(&snapshot.Roster, room)
+	group, placed := a.workspace.Placements.group(room)
+	if !placed {
+		unread := a.unreadIdentities()
+		slices.SortStableFunc(members, func(x, y string) int { return boolRank(unread[y]) - boolRank(unread[x]) })
+	}
+	return group.admitted(members), true
 }
 
 // beginMembershipMove lifts the selected agent to choose another squad

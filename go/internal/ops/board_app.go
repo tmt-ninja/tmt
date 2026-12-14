@@ -1,9 +1,11 @@
 package ops
 
 import (
+	"slices"
+	"time"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"time"
 )
 
 // The board's state (board/app.rs App): the frame reads it, input changes
@@ -13,13 +15,22 @@ import (
 // boardHome is a loaded workspace view (board/home Home).
 type boardHome struct {
 	workspace OpsWorkspaceSnapshot
+	// reducedMotion is [board.token_rate] reduced_motion.
+	reducedMotion bool
 }
 
 // boardView is the shown view (board/app View).
 type boardView struct {
-	home           *boardHome
-	me, meID       *string
+	// cursor is Core's change cursor read just before this load; nil when
+	// it could not be read.
+	cursor   *uint64
+	home     *boardHome
+	me, meID *string
+	// references is the identity listing this read took (refresh.rs).
+	references     *boardInventory
 	historyPending bool
+	// replies is the view's bounded reply metadata (refresh.rs View.replies).
+	replies []*Object
 	// homeRate is each squad's held rate observation, by squad name.
 	homeRate map[string]rateView
 }
@@ -43,25 +54,110 @@ type boardApp struct {
 	input       *boardInput
 	err         *string
 	asciiGlyphs bool
-	look        Look
+	// keyboardEnhanced: the terminal reports Shift+Enter (App.keyboard_enhanced).
+	keyboardEnhanced bool
+	// composer keeps unsent messages; inputViewport is the painted editor.
+	composer      composerState
+	inputViewport *tui.Rect
+	mentions      mentionState
+	skills        skillsState
+	look          Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
+	// tabHits are the tab strip\'s painted tabs.
+	tabHits []tabHit
+	// quit: the person asked to leave the board.
+	quit bool
+	// jobs wait for the loop to hand them to the action lane.
+	jobs []LaneJob
+	// savingPlacement: a placement write is on the lane.
+	// popup closes the board after a successful jump (ui --popup); opener is
+	// the view's opener program; refreshWanted asks the loop for a read.
+	popup         bool
+	opener        []string
+	refreshWanted bool
+	// reload watches for a replaced launcher or a reload request;
+	// pendingResume is a reload's carried state until the home view lands;
+	// inFlight counts action-lane jobs not yet applied.
+	reload        reloadWatch
+	pendingResume *boardResume
+	inFlight      int
+	// placementPruneFailed: a prune save failed; no other prune runs this session.
+	placementPruneFailed bool
+	savingPlacement      bool
+	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
+	clipboard []string
+	// lastClick is the previous row press, for double-click.
+	lastClick *lastClick
+	// hits are the painted rows, quota lines and timer footers a press reaches.
+	hits []boardHit
 	// terminals are the built-in members\' extra terminals.
 	terminals memberTerminals
 	// confirm is the open confirm dialog.
-	confirm          *boardConfirm
-	chart            *usageChart
-	scrolls          scrollOffsets
-	follow           bool
-	driver           string // hosted, tmux or herdr
-	rightTab         rightTab
-	checklists       map[checklistKey]checklistSummary
-	headerHover      headerControl
-	searchPreviewTab *OpsTab
-	meters           map[string]*boardMeter
-	cron             cronState
-	labels           suppliedLabels
-	digestWindow     DigestWindow
+	confirm     *boardConfirm
+	chart       *usageChart
+	scrolls     scrollOffsets
+	scrollFrame scrollFrame
+	// leads is the originator results page; rowDetails the conversation's
+	// held finals, sends and bodies; kept the kept-reply marks.
+	leads leadsState
+	// leadsDue: a view arrived and its originator read is still to offer.
+	leadsDue bool
+	// unread is the acknowledgment writer and the answers the last frame
+	// painted.
+	unread unreadSession
+	// terminalSendState is the selected agent's terminal sends.
+	terminalSendState terminalSends
+	// standalone is the Run command controller.
+	standalone standaloneState
+	// providerAnswer is the provider form answer dialog and its drafts.
+	providerAnswer providerAnswerState
+	// saved is the saved terminals: their rows, preview and move.
+	saved savedTerminals
+	// runWorker holds the run session for the run lane.
+	runWorker *runWorker
+	// unreadOverlay is the open Unread overlay; unreadPlace where Esc left
+	// it; unreadSession numbers openings.
+	unreadOverlay *unreadOverlay
+	unreadPlace   *unreadPlace
+	unreadSession uint64
+	// unreadHits are the painted counts a press opens; unreadHover the one
+	// under the pointer; unreadCounted whether anything counted this frame.
+	unreadHits    []unreadHit
+	unreadHover   *tui.Rect
+	unreadCounted bool
+	// composerUnreadHover is the pointer over the composer's unread chip;
+	// composerUnreadHit the chip the last frame painted.
+	composerUnreadHover bool
+	composerUnreadHit   *composerUnreadHit
+	rowDetails          rowDetailState
+	kept                keptState
+	// conversation holds each conversation; selected is the selected read
+	// the loop keeps current; sentTexts caches prompt bodies across reads.
+	conversation convState
+	links        linkState
+	selected     selectedState
+	sentTexts    sentTexts
+	follow       bool
+	driver       string // hosted, tmux or herdr
+	rightTab     rightTab
+	notes        notesState
+	notesOverlay *notesController
+	// roomChecklist is the room Checklist modal; a retained draft outlives
+	// it closing.
+	roomChecklist *roomChecklist
+	// roomCountHits are the squad rows' todo counts the last paint drew.
+	roomCountHits           []roomCountHit
+	workspaceActions        []workspaceActionHit
+	rightTabHits            []rightTabHit
+	roomChecklistGeneration uint64
+	headerHover             headerControl
+	searchPreviewTab        *OpsTab
+	meters                  map[string]*boardMeter
+	cron                    cronState
+	digest                  boardDigest
+	labels                  suppliedLabels
+	digestWindow            DigestWindow
 	// limits are the held provider standings; nil until the first read.
 	limits []limitStanding
 	// burn and flashes are the tree's motion cues.
@@ -83,6 +179,10 @@ type boardApp struct {
 	help *boardHelp
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
+	// work is the Colab owner-list read behind ticket chips and # references.
+	work workState
+	// themePicker is the open theme preview.
+	themePicker *themePicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
 	// idleAlertHover is the squad whose idle-alert cell is under the
@@ -92,6 +192,8 @@ type boardApp struct {
 	// idleEditor is the open idle-alert editor; rowsEnd is the row after
 	// the last tree row this frame painted.
 	idleEditor *idleEditor
+	// idleGeneration numbers each opened idle-alert editor.
+	idleGeneration uint64
 	// notice is the held footer notice.
 	notice *boardNotice
 	// menu is the open action menu; labelDraft the label definition being edited.
@@ -104,6 +206,8 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// terminalKeysDraft is a closed form kept for the next open.
+	terminalKeysDraft *terminalKeysForm
 	// offline is the once-per-run offline-resume ask.
 	offline offlineResume
 	// switchTool is the Switch AI tool dialog, shown or kept.
@@ -192,7 +296,54 @@ func (a *boardApp) rows() []OpsTreeRow {
 	if snapshot == nil {
 		return nil
 	}
-	return a.withTerminalRows(a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft()))
+	draft := a.moving.draft()
+	rows := a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, draft)
+	// Unread members lead their siblings where no saved or drafted order
+	// owns the group.
+	if unread := a.unreadIdentities(); len(unread) > 0 {
+		group := func(row OpsTreeRow) (*string, bool) {
+			if row.Target.Kind != TargetMember {
+				return nil, false
+			}
+			var room *string
+			if row.Target.HasRoom {
+				room = &row.Target.Room
+			}
+			if _, placed := a.workspace.Placements.group(room); placed {
+				return nil, false
+			}
+			if draft != nil && sameOptional(draft.room, room) {
+				return nil, false
+			}
+			return room, true
+		}
+		for start := 0; start < len(rows); {
+			room, ok := group(rows[start])
+			end := start + 1
+			for ok && end < len(rows) {
+				next, sibling := group(rows[end])
+				if !sibling || !sameOptional(room, next) {
+					break
+				}
+				end++
+			}
+			if ok {
+				siblings := rows[start:end]
+				slices.SortStableFunc(siblings, func(x, y OpsTreeRow) int {
+					return boolRank(unread[y.Target.Identity]) - boolRank(unread[x.Target.Identity])
+				})
+			}
+			start = end
+		}
+	}
+	return a.withSavedRows(a.withTerminalRows(rows))
+}
+
+func boolRank(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func (a *boardApp) selectionState() SelectionState {
@@ -318,7 +469,7 @@ func (a *boardApp) selectedHost() string {
 }
 
 func (a *boardApp) stripEnabled() bool {
-	return !a.loading && !a.modal && a.input == nil && !a.searching
+	return !a.loading && !a.modalOpen() && a.input == nil && !a.searching
 }
 
 func (a *boardApp) rowScope() OpsKeyScope {
@@ -613,3 +764,29 @@ func (a *boardApp) uiKey(name, preferred string) string {
 }
 
 func (a *boardApp) role(role clistyle.Role) tui.Style { return a.look.role(role) }
+
+// tabHit is one painted tab of the strip.
+type tabHit struct {
+	area tui.Rect
+	tab  int
+}
+
+type hitKind int
+
+const (
+	hitRow hitKind = iota
+	hitQuota
+	hitAllRoomTimers
+)
+
+// boardHit is app.rs Hit: one painted line a press reaches.
+type boardHit struct {
+	area   tui.Rect
+	kind   hitKind
+	row    int
+	target OpsTarget
+}
+
+func (a *boardApp) addHit(area tui.Rect, kind hitKind, row int) {
+	a.hits = append(a.hits, boardHit{area: tui.NewRect(area.X, area.Y, area.Width, 1), kind: kind, row: row})
+}

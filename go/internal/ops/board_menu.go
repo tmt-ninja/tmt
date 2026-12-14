@@ -31,6 +31,10 @@ const (
 	choiceLinkOpen
 	choiceLinkShow
 	choiceCommandShow
+	choiceFileCopy
+	choiceFileShow
+	choiceCommandCopy
+	choiceLinkNote
 )
 
 type menuChip struct {
@@ -45,7 +49,8 @@ type boardMenuEntry struct {
 	label     string
 	kind      menuChoiceKind
 	// id names the choice for the input port.
-	id string
+	id        string
+	rowAction *rowAction
 }
 
 type boardMenu struct {
@@ -77,7 +82,10 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	surface := &menuSurface{}
 	for _, entry := range entries {
 		surface.leadingChips = surface.leadingChips || entry.chip != nil
-		surface.link = surface.link || entry.kind == choiceLinkCopy || entry.kind == choiceLinkOpen || entry.kind == choiceLinkShow
+		switch entry.kind {
+		case choiceLinkCopy, choiceLinkOpen, choiceLinkShow, choiceFileCopy, choiceFileShow:
+			surface.link = true
+		}
 	}
 	if len(entries) > 0 && entries[0].kind == choiceHeading {
 		surface.heading = 1
@@ -89,7 +97,7 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 		footer := menuFooter
 		copies, shows := true, false
 		for _, entry := range entries {
-			copies = copies && entry.kind == choiceLinkCopy
+			copies = copies && (entry.kind == choiceLinkCopy || entry.kind == choiceFileCopy || entry.kind == choiceCommandCopy)
 			shows = shows || entry.kind == choiceCommandShow
 		}
 		switch {
@@ -104,8 +112,12 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	if surface.footer != nil {
 		cursorWidth = 2
 	}
+	// The widest key; a list without keys gives them no column.
 	keyWidth := 1
-	for _, entry := range entries {
+	for index, entry := range entries {
+		if index == 0 {
+			keyWidth = 0
+		}
 		keyWidth = max(keyWidth, clistyle.DisplayWidth(entry.key))
 	}
 	escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(clistyle.Escape(title))

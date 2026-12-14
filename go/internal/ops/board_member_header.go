@@ -18,7 +18,7 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	checklist := target.Kind == TargetMember && target.HasRoom
 	label := "Checklist"
 	if checklist {
-		if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+		if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 			label = checklistChip(&summary)
 		}
 	}
@@ -54,10 +54,13 @@ func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target Ops
 	if len(hits) != len(entries) {
 		text, hits = tabStripLine([]string{"Talk", "Measure", "Checklist"}[:len(entries)], keys, selected, area, a.look, true)
 		if len(hits) != len(entries) {
-			text, _ = tabStripLine([]string{"Talk", "Meas", "List"}[:len(entries)], keys, selected, area, a.look, true)
+			text, hits = tabStripLine([]string{"Talk", "Meas", "List"}[:len(entries)], keys, selected, area, a.look, true)
 		}
 	}
 	tui.PaintLeft(buffer, area, text)
+	for _, hit := range hits {
+		a.addRightTabHit(hit[1].(tui.Rect), entries[hit[0].(int)].tab, &target)
+	}
 	return uint16(min(text.Width(), int(area.Width)))
 }
 
@@ -80,7 +83,12 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	look := a.look
 	y := area.Y
 	tab := tui.NewRect(area.X, y, area.Width, min(area.Height, 1))
-	a.paintMemberTabs(buffer, tab, target)
+	used := a.paintMemberTabs(buffer, tab, target)
+	if a.rightTab == RightTalk && !a.conversation.screenMode && tab.Width >= used+2 {
+		if glyph := a.conversationSpinner(target); glyph != nil {
+			tui.PaintLeft(buffer, tui.NewRect(tab.X+used+1, tab.Y, 1, 1), neutralLine(*glyph, look))
+		}
+	}
 	y += tab.Height
 	if y >= area.Bottom() {
 		return y
@@ -98,6 +106,13 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	}
 	// No unread answer has no mark (#7256).
 	unread := tui.Line{Spans: []tui.Span{tui.RawSpan("0 unread")}, Style: muted}
+	if line := unreadLine(a.unreadTarget(target), look, a.glyphs()); line != nil {
+		unread = *line
+	}
+	if a.kept.owns(target.Identity) && len(a.kept.items) > 0 {
+		status.Spans = append(status.Spans, tui.StyledSpan(" · ", look.role(clistyle.RoleDim)),
+			tui.StyledSpan(clistyle.MarkKeepReply.Glyph(a.glyphs())+" "+itoa(len(a.kept.items))+" kept", look.role(clistyle.RoleWaiting)))
+	}
 	name = singleLine(name)
 	scopeName := "COMMON POOL"
 	if squad != nil {
@@ -132,8 +147,8 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	if hasRuntime {
 		provider, providerRole = providerLabel(runtime), clistyle.RoleWaiting
 	}
-	if isObserved && observed.hue != nil {
-		providerRole = *observed.hue
+	if isObserved {
+		providerRole = memberChipRole(observed.hue, providerRole)
 	}
 	chipStyle := tui.ScreenFill(look.Theme, providerRole, look.Depth, tui.FillSolid).WithModifier(tui.ModifierBold)
 	if !chipStyle.HasBg {
@@ -199,6 +214,23 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		status.Spans = append(status.Spans, unread.Spans...)
 	}
 	tui.PaintLeft(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), status)
+	if hasHost && a.selectionVisible() {
+		if action := a.bindings()[hostActionKey]; action != nil && !action.Retired {
+			x := namePad + clistyle.DisplayWidth(name) + scope.Width() + chipGap
+			width := chip.Width() + model.Width()
+			for _, rect := range []tui.Rect{
+				tui.NewRect(area.X+uint16(x), y, uint16(width), 1),
+				tui.NewRect(area.X+uint16(x+width+clistyle.DisplayWidth(separator)), y, uint16(driver.Width()), 1),
+			} {
+				if !rect.IsEmpty() {
+					a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: rect, owner: target, kind: hitHostAction, action: action})
+				}
+			}
+		}
+	}
+	if width := min(unread.Width(), right); width > 0 && a.unreadTarget(target).total > 0 {
+		a.pushUnreadRowHit(tui.NewRect(area.Right()-uint16(width), y, uint16(width), 1), target)
+	}
 	return y + 1
 }
 

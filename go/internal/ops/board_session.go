@@ -1,0 +1,460 @@
+package ops
+
+import (
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The interactive board ops/run drives (board/mod.rs run and session):
+// the loop there owns the terminal, input, timers and workers; this side
+// paints, takes events and names the work. Nothing here starts a goroutine.
+
+// BoardSession is one open `tmt ops ui`.
+type BoardSession struct {
+	app *boardApp
+	// refresh is how often the shown view is read again; nil never.
+	refresh *time.Duration
+	// reading: a reload is out; another is not asked for until it lands.
+	reading bool
+	// view is the layer's view hint and writer; nil without a cache directory.
+	view *viewSession
+	// layer is the admitted view layer a reload carries; restart is the
+	// state of a reload that ended the session, nil otherwise.
+	layer   string
+	restart *boardResume
+	// exec replaces the process (execLauncher; a fake in tests).
+	exec func(*reloadLauncher) error
+}
+
+// envDepth is Depth::from_env for the board's own terminal.
+func envDepth() clistyle.Depth {
+	if value, ok := invoke.LookupEnv("NO_COLOR"); ok && value != "" {
+		return clistyle.NoColor
+	}
+	if value, _ := invoke.LookupEnv("COLORTERM"); value == "truecolor" || value == "24bit" {
+		return clistyle.TrueColor
+	}
+	return clistyle.ANSI16
+}
+
+// BoardOptions are `tmt ops ui`'s options.
+type BoardOptions struct {
+	// Squads scope the session to these squads by name.
+	Squads []string
+	// Layer is the view layer (default view.json); Tab an explicit startup tab.
+	Layer, Tab string
+	ResetView  bool
+	// Popup closes the board after a successful jump.
+	Popup bool
+	// Launcher is the argv that started this board, which a reload runs again.
+	Launcher []string
+}
+
+// resolveLaunch is Squad::resolve_launch: a squad by name through its room.
+func resolveLaunch(core *Core, name string) (*Squad, *SquadError) {
+	if !validSquadName(name) {
+		return nil, squadNameInvalid(name)
+	}
+	squad := Squad{Name: name}
+	shown, err := core.API("rooms.roster", Obj("room", roomName(name), "metadataPrefix", squad.Prefix()))
+	return namedRoom(name, shown, err)
+}
+
+// launchScope resolves --squad names once, in order, without repeats.
+func launchScope(core *Core, names []string) ([]string, *SquadError) {
+	squads, err := launchSquads(core, names)
+	if err != nil {
+		return nil, err
+	}
+	var scope []string
+	for _, squad := range squads {
+		scope = append(scope, squad.RoomID)
+	}
+	return scope, nil
+}
+
+// launchSquads are the --squad names' squads, in order, without repeats.
+func launchSquads(core *Core, names []string) ([]Squad, *SquadError) {
+	var scope []Squad
+	seen := map[string]bool{}
+	for _, name := range names {
+		squad, err := resolveLaunch(core, name)
+		if err != nil {
+			if err.Code == "SQUAD_NOT_FOUND" {
+				if valid, listErr := ListSquads(core); listErr == nil {
+					var names []string
+					for _, each := range valid {
+						names = append(names, each.Name)
+					}
+					sort.Strings(names)
+					known := "(none)"
+					if len(names) > 0 {
+						known = strings.Join(names, ", ")
+					}
+					return nil, newError(err.Code, err.Message+" Valid squads: "+known+".")
+				}
+			}
+			return nil, err
+		}
+		if !seen[squad.RoomID] {
+			seen[squad.RoomID] = true
+			scope = append(scope, *squad)
+		}
+	}
+	return scope, nil
+}
+
+// OpenBoard reads what the board opens with: configuration, the view hint
+// of its layer, the member placements and the squad scope. The first view
+// arrives from Reload.
+func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
+	// The state a reload left for this pid, consumed whether or not it is used.
+	now := nowMS()
+	var resume *boardResume
+	if directory := reloadDirectory(); directory != "" {
+		resume = takeResume(directory, os.Getpid(), now)
+	}
+	var scope []string
+	if resume != nil {
+		// An exec continues the admitted layer and scope, never the original
+		// reset, and a renamed launch name cannot stop it.
+		options.Layer, options.ResetView, options.Tab = resume.layer, false, ""
+	} else {
+		var err *SquadError
+		if scope, err = launchScope(core, options.Squads); err != nil {
+			return nil, err
+		}
+	}
+	config, err := LoadConfig(core)
+	if err != nil {
+		return nil, err
+	}
+	if err := MigrateMe(core, config); err != nil {
+		return nil, err
+	}
+	theme, _, err := config.Theme("")
+	if err != nil {
+		return nil, err
+	}
+	clipboard, err := config.configProgram("clipboard")
+	if err != nil {
+		return nil, err
+	}
+	opener, err := config.configProgram("opener")
+	if err != nil {
+		return nil, err
+	}
+	refresh, _, err := config.RefreshSetting("")
+	if err != nil {
+		return nil, err
+	}
+	app := &boardApp{
+		tab:       TabAgents,
+		workspace: OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
+		look:      Look{Theme: theme, Depth: envDepth()},
+		chart:     newUsageChart(),
+		scrolls:   scrollOffsets{},
+		follow:    true,
+		driver:    CurrentKeyDriver().Table(),
+		clipboard: clipboard,
+		opener:    opener,
+		popup:     options.Popup,
+		nowMS:     nowMS(),
+	}
+	// A real session lists built-in members' terminals and reads the
+	// selected conversation on its own.
+	app.terminals.automatic = true
+	app.selected.managed = true
+	preference, startupNotice := config.StartupTab()
+	tab := options.Tab
+	if tab == "" && preference != "last" && resume == nil {
+		tab = preference
+	}
+	switch tab {
+	case "agents", "overview", "1":
+		app.tab = TabAgents
+	case "activity", "2":
+		app.tab = TabActivity
+	}
+	placementNotice := ""
+	if root, err := stateRoot(core); err != nil {
+		placementNotice = "Member placement unavailable: " + err.Message
+	} else if placements, problem := readPlacements(root); problem != "" {
+		placementNotice = "Member placement unavailable: " + problem
+	} else {
+		app.workspace.Placements = placements
+	}
+	for _, notice := range []string{config.obsoleteWorkNotice(), config.obsoleteBoardNotice(), startupNotice, placementNotice} {
+		if notice != "" {
+			app.notice = &boardNotice{text: notice}
+			break
+		}
+	}
+	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher}
+	if board.layer == "" {
+		board.layer = "default"
+	}
+	app.reload = startReloadWatch(options.Launcher, now)
+	app.notes.enable()
+	if resume != nil {
+		app.workspace.Visibility = resume.visibility
+		app.pendingResume = resume
+		if app.notice == nil {
+			app.notice = &boardNotice{text: reloadedNotice()}
+		}
+	}
+	if directory := cacheDirectory("board"); directory != "" {
+		board.view = openViewSession(viewLayerPath(directory, options.Layer), tab != "", options.ResetView)
+		if resume != nil {
+			board.view.hint = nil
+		}
+		if hint := board.view.hint; hint != nil && hint.controls != nil {
+			// The restored Digest window is the app's from the start.
+			app.digestWindow = hint.controls.digestWindow
+		}
+	}
+	return board, nil
+}
+
+// Draw paints the whole frame at width × height.
+func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
+	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+	b.app.nowMS = nowMS()
+	if b.app.view == nil {
+		tab := b.app.tab
+		paintOpening(buffer, b.app.look, &tab)
+		return buffer
+	}
+	if b.app.standalone.tick(time.Now()) {
+		b.app.syncTalkRunCard()
+	}
+	b.app.renderFrame(buffer)
+	b.app.unreadDrawn()
+	b.app.advanceKeptJump()
+	return buffer
+}
+
+// Input takes one terminal event. Moving before the view hint applied
+// drops the hint (view_state.rs Session::input).
+func (b *BoardSession) Input(event tui.Event) {
+	if b.view != nil && b.view.hint != nil {
+		a := b.app
+		selected, tab, pool, query := a.workspace.Selected, a.tab, a.workspace.PoolExpanded, a.workspace.Query
+		expanded := map[string]bool{}
+		for id, open := range a.workspace.Expanded {
+			expanded[id] = open
+		}
+		defer func() {
+			sameSelected := (selected == nil) == (a.workspace.Selected == nil) && (selected == nil || *selected == *a.workspace.Selected)
+			if !sameSelected || a.tab != tab || a.workspace.PoolExpanded != pool || a.workspace.Query != query || !reflect.DeepEqual(expanded, a.workspace.Expanded) {
+				b.view.navigated()
+			}
+		}()
+	}
+	switch event.Kind {
+	case tui.EventKey:
+		b.app.key(event.Key)
+	case tui.EventMouse:
+		b.app.mouse(event.Mouse)
+	case tui.EventPaste:
+		b.app.paste(event.Paste)
+	}
+}
+
+// Quit: the person asked to leave.
+func (b *BoardSession) Quit() bool { return b.app.quit }
+
+func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
+func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
+
+// RunJobs are the Run command's session jobs, for their own lane: a run
+// holds its session for minutes and must not wait behind other work.
+func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
+
+// ReadJobs are the read-lane jobs the last frame asks for: the selected
+// conversation's read when it changed, and the originator results and
+// answers read after a view arrived (refresh.rs HomeLeads).
+func (b *BoardSession) ReadJobs() []LaneJob {
+	var jobs []LaneJob
+	if job, ok := b.app.selectedJob(); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.leadsJob(); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.unreadOverlayJob(); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.savedListJob(); ok {
+		jobs = append(jobs, job)
+	} else if job, ok := b.app.savedPreviewJob(); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.notesReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
+	jobs = append(jobs, b.app.cronReadJobs()...)
+	return append(jobs, b.app.digestReadJobs()...)
+}
+func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
+func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
+
+// Reload is the next read of the shown view for the read lane; false
+// while one is out.
+func (b *BoardSession) Reload() (LaneJob, bool) {
+	if b.reading {
+		return LaneJob{}, false
+	}
+	b.reading = true
+	return LaneJob{work: func(core *Core) func(a *boardApp) {
+		view, err := loadBoardView(core)
+		return func(a *boardApp) {
+			b.reading = false
+			if err != nil {
+				a.err = &err.Message
+				return
+			}
+			a.applyProviderForms(view)
+			a.cronViewed(view)
+			a.digestViewed(view)
+			a.err, a.view = nil, view
+			a.observeCursor(view.cursor)
+			a.reconcileNotesScope()
+			a.snapshotApplied()
+			// Each view brings the saved terminal list read again.
+			a.saved.refreshDue = true
+			a.leadsDue = true
+			if view.meID != nil && view.home != nil {
+				a.unread.writer.legacy(*view.meID, view.home.workspace.ReadMarkers)
+			}
+			// A failed listing keeps the last good one, so resolved mentions keep
+			// their links (#6398); with none yet, the failure is kept.
+			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
+				generation := a.references.generation
+				a.references = *references
+				a.references.generation = generation + 1
+				a.syncTerminalLinks()
+			}
+			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
+				a.workspace.Selected = nil
+			}
+			a.pruneMemberPlacement()
+		}
+	}}, true
+}
+
+// loadBoardView is refresh.rs load for the home view.
+func loadBoardView(core *Core) (*boardView, *SquadError) {
+	cursor := changeCursor(core)
+	squads, err := ListSquads(core)
+	if err != nil {
+		return nil, err
+	}
+	config, err := LoadConfig(core)
+	if err != nil {
+		return nil, err
+	}
+	listed, listedErr := core.JSON("ls")
+	me, _, err := ResolveYou(core)
+	if err != nil {
+		return nil, err
+	}
+	home, rates, err := loadHome(core, config, squads, me, listed, listedErr)
+	if err != nil {
+		return nil, err
+	}
+	view := &boardView{cursor: cursor, home: home, homeRate: rates}
+	if home != nil {
+		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
+	}
+	if listedErr != nil {
+		message := listedErr.Message
+		view.references = &boardInventory{agents: map[string]inventoryAgent{}, err: &message}
+	} else if object, ok := listed.(*Object); ok {
+		inventory := inventoryFromListed(object)
+		view.references = &inventory
+	}
+	if me != nil {
+		view.me, view.meID = &me.Name, &me.ID
+	}
+	return view, nil
+}
+
+// ViewJob restores a pending view hint once a complete view exists and
+// names the quiet write of the current view, at most every 2s.
+func (b *BoardSession) ViewJob(now time.Time) (LaneJob, bool) {
+	b.app.restorePending()
+	if b.view == nil {
+		return LaneJob{}, false
+	}
+	return b.view.tick(b.app, now)
+}
+
+// WantsReload: the person asked for a refresh since the last call.
+func (b *BoardSession) WantsReload() bool {
+	wanted := b.app.refreshWanted
+	b.app.refreshWanted = false
+	return wanted
+}
+
+// ReloadDue polls for a replaced launcher or a reload request and, once
+// one is pending, nothing holds it back and no input came for a second,
+// keeps the state to carry and reports that the session should end.
+func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
+	a := b.app
+	a.reload.poll(now)
+	if !a.reload.pending() || a.reloadBlocked() || now.Sub(lastInput) < a.reload.idle {
+		return false
+	}
+	var ratios map[string]uint16
+	var order []string
+	if b.view != nil {
+		ratios, order = b.view.ratios, b.view.ratioOrder
+	}
+	b.restart = a.resume(ratios, order, b.layer)
+	return b.restart != nil
+}
+
+// Restart runs the command that started the board again in this process,
+// after the terminal is restored; it returns only why it could not, and
+// nil when the session did not end for a reload.
+func (b *BoardSession) Restart() *SquadError {
+	if b.restart == nil {
+		return nil
+	}
+	return b.app.reload.restart(b.restart, nowMS(), b.exec)
+}
+
+// Close writes the latest view once, after the lanes joined.
+func (b *BoardSession) Close() {
+	if b.view != nil {
+		b.view.flush(b.app)
+	}
+}
+
+// FinishUnread drains, after the lanes joined, the acknowledgments a frame
+// already admitted and the pending local marks; a failure says how to
+// retry. A walk continuation is a new read and waits for the next start.
+func (b *BoardSession) FinishUnread(core *Core) *SquadError {
+	return b.app.finishUnread(core)
+}
+
+// changeCursor is Core's change cursor (changes.rs cursors); nil when
+// Core cannot say.
+func changeCursor(core *Core) *uint64 {
+	document, err := core.API("changes.cursor", Obj())
+	if err != nil {
+		return nil
+	}
+	if cursor, ok := U64(Path(document, "cursor")); ok {
+		return &cursor
+	}
+	return nil
+}

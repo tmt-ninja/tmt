@@ -207,6 +207,39 @@ func (c *Core) JSON(args ...string) (any, *SquadError) {
 	return coreDocument(f)
 }
 
+// ResumeShow is `tmt resume --show -- <identity>`: the recorded launch.
+func (c *Core) ResumeShow(identity string) (any, *SquadError) {
+	f, err := c.finish([]string{"resume", "--show", "--", identity}, nil, 5*time.Second, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
+// JSONFinished runs `tmt <args> --json` bounded by within and returns its
+// document with whether it exited zero: a partial result still prints one.
+// An error document is returned as the document.
+func (c *Core) JSONFinished(args []string, within time.Duration) (any, bool, *SquadError) {
+	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
+	if err != nil {
+		return nil, false, err
+	}
+	document, decodeErr := Decode(f.stdout)
+	if decodeErr != nil {
+		return nil, false, unavailable("tmt returned no JSON document.")
+	}
+	return document, f.success, nil
+}
+
+// JSONWithin is JSON bounded by within.
+func (c *Core) JSONWithin(args []string, within time.Duration) (any, *SquadError) {
+	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
 // JSONWithOperands puts operands after -- so text starting with - is never
 // read as an option.
 func (c *Core) JSONWithOperands(args, operands []string) (any, *SquadError) {
@@ -234,6 +267,11 @@ func (c *Core) ConfigShow() (any, *SquadError) {
 // API is one versioned `tmt api` request.
 func (c *Core) API(operation string, input any) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
+}
+
+// APIWithin is one versioned `tmt api` request bounded by within.
+func (c *Core) APIWithin(operation string, input any, within time.Duration) (any, *SquadError) {
+	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
 }
 
 // APIWrite attributes its originator: an identity, or anonymous.

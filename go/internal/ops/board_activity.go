@@ -6,7 +6,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
 )
 
 // A row's STATE cell (board/activity.rs, state_cell.rs, team_strip.rs,
@@ -145,9 +144,10 @@ func overMark(glyphs clistyle.Glyphs, look Look) tui.Span {
 }
 
 type stripMember struct {
-	id    string
-	state *string
-	over  bool
+	id     string
+	state  *string
+	over   bool
+	unread unreadCount
 }
 
 // teamStrip is each observed member's mark once, the lead first, then the
@@ -188,9 +188,14 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 	var spans []tui.Span
 	used, running := 0, false
 	for index, member := range ordered {
-		entry := stateMark(member.state, look, glyphs)
-		if member.over {
-			entry = overMark(glyphs, look)
+		var entry tui.Line
+		switch {
+		case member.unread.total > 0:
+			entry = *unreadLine(member.unread, look, glyphs)
+		case member.over:
+			entry = tui.LineFromSpans(overMark(glyphs, look))
+		default:
+			entry = tui.LineFromSpans(stateMark(member.state, look, glyphs))
 		}
 		gap := 0
 		if len(spans) > 0 {
@@ -212,14 +217,15 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 		if gap > 0 {
 			spans = append(spans, tui.RawSpan(" "))
 		}
-		if !member.over && member.state != nil && *member.state == "working" {
+		// The unread override uses the same dot as the running state.
+		if member.unread.total > 0 || !member.over && member.state != nil && *member.state == "working" {
 			running = true
 			if emphasize {
-				entry.Style = entry.Style.WithModifier(tui.ModifierBold)
+				entry.Spans[0].Style = entry.Spans[0].Style.WithModifier(tui.ModifierBold)
 			}
 		}
 		used += gap + entry.Width()
-		spans = append(spans, entry)
+		spans = append(spans, entry.Spans...)
 	}
 	if tag != nil {
 		spans = append(spans, tui.RawSpan("  "), *tag)
@@ -246,11 +252,43 @@ func activityRole(state string) clistyle.Role {
 
 // activityProjection is a member's STATE spans in width cells: the glyph,
 // the activity words, then the task when it fits.
-func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, width int) (primary []tui.Span, task *tui.Span) {
+func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, width int) (primary []tui.Span, task *tui.Span, todo *tui.Span) {
 	if width == 0 {
-		return nil, nil
+		return nil, nil, a.todoSpan(row, 0, width)
 	}
 	glyphs := a.glyphs()
+	if unread := unreadLine(a.unreadTarget(row.Target), a.look, glyphs); unread != nil {
+		used := 0
+		for index, part := range unread.Spans {
+			content := fit(part.Content, min(clistyle.DisplayWidth(part.Content), max(width-used, 0)))
+			if content == "" {
+				break
+			}
+			used += clistyle.DisplayWidth(content)
+			role := clistyle.RoleMuted
+			if index == 0 {
+				role = clistyle.RoleUnread
+			}
+			primary = append(primary, tui.StyledSpan(content, a.role(role)))
+		}
+		// The unread words replace the activity word, so a task equal to that
+		// word still follows; only a repeat of the shown words is left out.
+		shown := ""
+		for _, part := range primary[min(1, len(primary)):] {
+			shown += part.Content
+		}
+		if label.task != nil && *label.task != strings.TrimSpace(shown) {
+			// A suffix that does not fit whole is dropped, never cut inside a word.
+			if tail := " · " + *label.task; clistyle.DisplayWidth(tail) <= width-used {
+				span := tui.StyledSpan(tail, a.role(taskRole(row)))
+				task = &span
+			}
+		}
+		if task != nil {
+			used += task.Width()
+		}
+		return primary, task, a.todoSpan(row, used, width)
+	}
 	symbol := stateGlyph(&label.state, glyphs)
 	role := activityRole(label.state)
 	switch {
@@ -270,7 +308,52 @@ func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, widt
 		span := tui.StyledSpan(*tail, a.role(taskRole(row)))
 		task = &span
 	}
-	return primary, task
+	widthOf := func(primary []tui.Span) int {
+		used := 0
+		for _, span := range primary {
+			used += span.Width()
+		}
+		if task != nil {
+			used += task.Width()
+		}
+		return used
+	}
+	todo = a.todoSpan(row, widthOf(primary), width)
+	// Unknown activity yields its word, never its mark, to a count that would
+	// not fit beside it (#7256).
+	if todo == nil && label.state == "unknown" && len(primary) == 2 && strings.TrimSpace(primary[1].Content) == label.state {
+		if bare := a.todoSpan(row, widthOf(primary[:1]), width); bare != nil {
+			primary, todo = primary[:1], bare
+		}
+	}
+	return primary, task, todo
+}
+
+// todoSpan is " · N todo" from the held checklist counts, when it fits
+// whole after used cells (columns.rs todo_text, row_label).
+func (a *boardApp) todoSpan(row *OpsTreeRow, used, width int) *tui.Span {
+	var key checklistKey
+	switch {
+	case row.Target.Kind == TargetMember && row.Target.HasRoom:
+		key = checklistKey{room: row.Target.Room, member: row.Target.Identity}
+	case row.Target.Kind == TargetSquad:
+		key = checklistKey{room: row.Target.Room}
+	default:
+		return nil
+	}
+	summary, ok := a.notes.summary(key)
+	if !ok || summary.counts == nil || summary.counts.todo == 0 {
+		return nil
+	}
+	text := " · " + itoa(summary.counts.todo) + " todo"
+	if key.member == "" {
+		text = " · ○ " + itoa(summary.counts.todo) + " todo"
+	}
+	if used+clistyle.DisplayWidth(text) > width {
+		return nil
+	}
+	span := tui.StyledSpan(text, a.role(clistyle.RoleMuted))
+	return &span
 }
 
 // scrollOffsets is each pane's first shown line (board/scroll.rs Scrolls).
@@ -285,22 +368,7 @@ func tableViewport(area tui.Rect) int {
 
 // showTable paints a table's viewport and, under it, its range line.
 func (a *boardApp) showTable(buffer *tui.Buffer, pane Pane, area tui.Rect, content int, paint func(body tui.Rect, offset int)) {
-	viewport := tableViewport(area)
-	offset := min(a.scrolls[pane], max(content-viewport, 0))
-	a.scrolls[pane] = offset
-	paint(tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: uint16(viewport)}, offset)
-	if viewport >= int(area.Height) {
-		return
-	}
-	below := max(content-(offset+viewport), 0)
-	end := min(content, offset+viewport)
-	start := 0
-	if content > 0 {
-		start = offset + 1
-	}
-	more := tuicomponents.MoreHint{}.Label(uint64(below), tuicomponents.MoreDirectionDown, false)
-	indicator := tui.NewRect(satAdd16(area.X, 1), area.Y+uint16(viewport), satSub16(area.Width, 1), 1)
-	tui.PaintLeft(buffer, indicator, tui.StyledLine(fmt.Sprintf("%d–%d / %d rows  ·  %s", start, end, content, more), a.role(clistyle.RoleDim)))
+	a.paintViewport(buffer, pane, area, content, indicatorTable, nil, paint)
 }
 
 // revealTableRange keeps lines in view.
