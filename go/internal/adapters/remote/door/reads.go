@@ -56,11 +56,12 @@ type flight struct {
 
 // Reads shares one bounded invocation per key, including unavailable answers.
 type Reads struct {
-	exe   string
-	wait  time.Duration
-	run   func(invoke.Request, func() bool) (*invoke.Output, *invoke.Error)
-	mu    sync.Mutex
-	slots map[readTarget]*flight
+	Launch invoke.LaunchOptions
+	exe    string
+	wait   time.Duration
+	run    func(invoke.Request, func() bool) (*invoke.Output, *invoke.Error)
+	mu     sync.Mutex
+	slots  map[readTarget]*flight
 }
 
 func NewReads(exe string) *Reads {
@@ -96,7 +97,7 @@ func (r *Reads) body(ctx context.Context, key readTarget) (data []byte) {
 		close(f.done)
 	}()
 	deadline, _ := ctx.Deadline()
-	out, err := r.run(invoke.Request{Program: r.exe, Args: key.args(), Deadline: deadline, MaxStreamBytes: commandBytes}, func() bool { return parent.Err() != nil })
+	out, err := r.run(invoke.Request{Program: r.exe, Args: key.args(), Deadline: deadline, MaxStreamBytes: commandBytes, Launch: r.Launch}, func() bool { return parent.Err() != nil })
 	if err != nil {
 		if err.Cleanup != invoke.CleanupUnconfirmed {
 			switch err.Kind {

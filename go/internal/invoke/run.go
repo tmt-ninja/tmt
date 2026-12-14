@@ -56,6 +56,9 @@ type Environment struct {
 
 // LaunchOptions are applied to the child before exec.
 type LaunchOptions struct {
+	// Lifetime is a borrowed lease retained by the child across exec. This
+	// fences a successor even if the supervising process dies during a call.
+	Lifetime *os.File
 	// Dir is an absolute working directory, or "" to inherit.
 	Dir         string
 	Environment Environment
@@ -229,6 +232,9 @@ func environment(policy Environment) []string {
 // startChild starts program with its three streams piped to the parent.
 func startChild(program string, args []string, launch LaunchOptions) (*child, *Error) {
 	cmd := exec.Command(program, args...)
+	if launch.Lifetime != nil {
+		cmd.ExtraFiles = []*os.File{launch.Lifetime}
+	}
 	if launch.Dir != "" {
 		if !filepath.IsAbs(launch.Dir) {
 			return nil, failure(FailureSpawn, errors.New("child working directory must be absolute"))

@@ -1,0 +1,225 @@
+package remotecmd
+
+import (
+	"context"
+	legacy "encoding/json"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+type serveOptions struct {
+	foreground, background, worker, json bool
+	port                                 *uint16
+}
+
+func parseServe(args []string) (serveOptions, error) {
+	var o serveOptions
+	invalid := errors.New("invalid serve options")
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		k, v, has := strings.Cut(args[i], "=")
+		if seen[k] || has && k != "--port" {
+			return o, invalid
+		}
+		seen[k] = true
+		switch k {
+		case "--foreground":
+			o.foreground = true
+		case "--background":
+			o.background = true
+		case "--worker":
+			o.worker = true
+		case "--json":
+			o.json = true
+		case "--port":
+			if !has {
+				i++
+				if i >= len(args) {
+					return o, invalid
+				}
+				v = args[i]
+			}
+			n, err := strconv.ParseUint(v, 10, 16)
+			if err != nil {
+				return o, invalid
+			}
+			port := uint16(n)
+			o.port = &port
+		default:
+			return o, invalid
+		}
+	}
+	if o.foreground && o.background || o.worker && !o.foreground {
+		return o, invalid
+	}
+	return o, nil
+}
+
+const startupHint = "inspect tmt remote status; use tmt remote stop before starting again"
+
+var handshake = extserve.Handshake{
+	Unconfirmed: *extserve.NewStartupError("REMOTE_STARTUP_UNCONFIRMED", "Remote startup could not be confirmed.").WithHint(startupHint),
+	Cancelled:   *extserve.NewStartupError("REMOTE_STARTUP_CANCELLED", "Remote startup was cancelled before handoff."),
+	Timing:      extserve.Timing{Startup: control.ServeStartup, CleanupWait: control.StopWait, RecordBytes: 4096},
+}
+
+type descriptor struct {
+	Address string `json:"address"`
+	Binding string `json:"binding"`
+	Machine string `json:"machineId"`
+	Profile string `json:"profile"`
+	Calls   int    `json:"startupCoreCalls"`
+	State   string `json:"state"`
+	Window  string `json:"windowId"`
+}
+
+func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
+	var d descriptor
+	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
+		return nil, &handshake.Unconfirmed
+	}
+	origin, path, ok := strings.Cut(d.Address, "/r/")
+	if !ok || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) {
+		return nil, &handshake.Unconfirmed
+	}
+	return raw, nil
+}
+
+func failure(err error) *extserve.StartupError {
+	var startup *extserve.StartupError
+	var refusal *remoteprotocol.Error
+	switch {
+	case errors.As(err, &startup):
+		return startup
+	case errors.As(err, &refusal):
+		return extserve.NewStartupError(refusal.Code, refusal.Message)
+	case errors.Is(err, context.Canceled):
+		return &handshake.Cancelled
+	default:
+		return extserve.NewStartupError("REMOTE_IO", "Remote serving failed; inspect status or use foreground mode.")
+	}
+}
+
+func diagnostic(file *os.File) (func(error), error) {
+	r, err := extserve.ClearErrorRecord(file, handshake.Timing.RecordBytes)
+	if err != nil {
+		return nil, err
+	}
+	return func(err error) {
+		code := failure(err).Code
+		switch code {
+		case "REMOTE_PORT_BUSY":
+			r.Failure("bind", code, "The requested port is busy.")
+		case "REMOTE_STATE_UNSAFE":
+			r.Failure("state", code, "Remote state was refused as unsafe.")
+		case "REMOTE_CORE_UNCERTAIN":
+			r.Failure("core", code, "Core invocation cleanup is unconfirmed.")
+		case "REMOTE_STARTUP_CANCELLED":
+			r.Failure("handoff", code, "Startup ended before handoff.")
+		default:
+			r.Failure("serve", "REMOTE_SERVE_FAILED", "Remote serving failed; inspect status or use foreground mode.")
+		}
+	}, nil
+}
+func serve(opts serveOptions, out, stderr *os.File) error {
+	var stop atomic.Bool
+	launcher := !opts.foreground && (!opts.json || opts.background)
+	signals := extserve.RegisterSignals(&stop, launcher)
+	defer signals.Close()
+	if opts.worker {
+		h, startErr := extserve.Adopt(&handshake, &stop)
+		if startErr != nil {
+			return startErr
+		}
+		defer h.Close()
+		err := foreground(opts, out, stderr, &stop, h)
+		if err != nil {
+			e := failure(err)
+			if len(e.Message) > 1024 || strings.ContainsAny(e.Message, "\r\n\x00") {
+				e = extserve.NewStartupError(e.Code, "Remote startup failed.")
+			}
+			h.Fail(e, e.Code != "REMOTE_CORE_UNCERTAIN")
+		}
+		return err
+	}
+	if !launcher {
+		return foreground(opts, out, stderr, &stop, nil)
+	}
+	program, err := os.Executable()
+	if err != nil {
+		return &handshake.Unconfirmed
+	}
+	args := []string{"serve", "--foreground", "--worker"}
+	if opts.port != nil {
+		args = append(args, "--port", strconv.Itoa(int(*opts.port)))
+	}
+	raw, startErr := extserve.Start(extserve.Launch{Program: program, Args: args, Handshake: &handshake}, &stop, validateReady)
+	if startErr != nil {
+		return startErr
+	}
+	var d descriptor
+	if json.Unmarshal(raw, &d) != nil {
+		return &handshake.Unconfirmed
+	}
+	if err := publish(out, d, opts.json, true); err != nil {
+		return extserve.NewStartupError("REMOTE_READY_OUTPUT", "Remote readiness output was not completed; startup may have succeeded.").WithHint(startupHint)
+	}
+	return nil
+}
+
+func publish(out *os.File, d descriptor, asJSON, detached bool) error {
+	if asJSON {
+		return writeJSON(out, d)
+	}
+	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
+		return err
+	}
+	origin, _, _ := strings.Cut(d.Address, "/r/")
+	if _, err := fmt.Fprintln(out, origin+"/"); err != nil {
+		return err
+	}
+	if detached {
+		_, err := fmt.Fprintln(out, "Manage this door: tmt remote status; tmt remote stop")
+		return err
+	}
+	return nil
+}
+func writeJSON(out *os.File, v any) error {
+	b, err := json.Marshal(v, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(b, '\n'))
+	return err
+}
+func result(err error, asJSON bool, out, stderr *os.File) int {
+	if err == nil {
+		return 0
+	}
+	e := failure(err)
+	hint := ""
+	if e.Hint != nil {
+		hint = *e.Hint
+	}
+	if asJSON && e.Code != "REMOTE_READY_OUTPUT" {
+		message := e.Message
+		if hint != "" {
+			message += ": " + hint
+		}
+		_ = writeJSON(out, map[string]any{"error": map[string]string{"code": e.Code, "message": message}})
+	} else {
+		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), e.Message, hint)
+	}
+	return 1
+}

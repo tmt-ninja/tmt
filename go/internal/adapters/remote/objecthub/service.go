@@ -212,3 +212,9 @@ func (s *Service) WhileIdle(ctx context.Context, action func()) (bool, error) {
 	action()
 	return true, nil
 }
+
+// ListenerAbsent distinguishes an extension that is not running from a
+// broken handshake or an unsafe listener. Only the former is silent.
+func ListenerAbsent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || sys.SocketConnectionRefused(err)
+}
