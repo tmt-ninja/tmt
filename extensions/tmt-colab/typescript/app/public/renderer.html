@@ -1366,18 +1366,20 @@
               root,
               NodeFilter.SHOW_TEXT | (boundaries ? NodeFilter.SHOW_COMMENT : 0),
             );
+            // One DOM position per normalized code point. Keep parallel arrays rather than
+            // allocating a range object for every character of a large page.
             const points = [],
-              spans = [],
-              units = [];
+              nodes = [],
+              offsets = [],
+              pointAtUnit = [];
             let node,
               count = 0,
-              unit = 0,
               white = false;
             while ((node = walker.nextNode())) {
               if (++count > 20000 || performance.now() > deadline) throw new Error('text budget');
               if (node.parentElement?.closest(excluded)) continue;
               if (node.nodeType === Node.COMMENT_NODE) {
-                if (boundaries.has(node.data)) boundaries.set(node.data, unit);
+                if (boundaries.has(node.data)) boundaries.set(node.data, pointAtUnit.length);
                 continue;
               }
               let offset = 0;
@@ -1385,30 +1387,27 @@
                 const end = offset + point.length;
                 if ((offset & 127) === 0 && performance.now() > deadline)
                   throw new Error('text budget');
-                if (/\s/u.test(point)) {
-                  if (!white && points.length) {
-                    points.push(' ');
-                    spans.push({ node, start: offset, end });
-                    units.push(unit++);
-                  }
-                  white = true;
-                } else {
-                  points.push(point);
-                  spans.push({ node, start: offset, end });
-                  units.push(unit);
-                  unit += point.length;
-                  white = false;
+                const space = /\s/u.test(point);
+                if (!space || (!white && points.length)) {
+                  // String.indexOf returns a UTF-16 offset. A low surrogate is never a start.
+                  pointAtUnit.push(points.length);
+                  if (point.length === 2) pointAtUnit.push(-1);
+                  points.push(space ? ' ' : point);
+                  nodes.push(node);
+                  offsets.push(offset);
                 }
+                white = space;
                 if (points.length > 256 * 1024) throw new Error('text budget');
                 offset = end;
               }
             }
             if (points.at(-1) === ' ') {
               points.pop();
-              spans.pop();
-              units.pop();
+              nodes.pop();
+              offsets.pop();
+              pointAtUnit.pop();
             }
-            return { points, spans, units, text: points.join('') };
+            return { points, nodes, offsets, pointAtUnit, text: points.join('') };
           }
           let selecting = false,
             completedSelection = false,
@@ -1607,12 +1606,11 @@
                 let start = -1,
                   end = -1;
                 const deadline = performance.now() + 20;
-                for (let i = 0; i < map.spans.length; i++) {
+                for (let i = 0; i < map.points.length; i++) {
                   if ((i & 127) === 0 && performance.now() > deadline)
                     throw new Error('selection budget');
-                  const span = map.spans[i];
-                  const a = range.comparePoint(span.node, span.start),
-                    b = range.comparePoint(span.node, span.end);
+                  const a = range.comparePoint(map.nodes[i], map.offsets[i]),
+                    b = range.comparePoint(map.nodes[i], map.offsets[i] + map.points[i].length);
                   if (a === 1) break;
                   if (a === 0 && b === 0) {
                     if (start < 0) start = i;
@@ -2198,8 +2196,8 @@
               if (++candidates > 64 || performance.now() > deadline)
                 throw new Error('match budget');
               if (
-                map.text.slice(0, offset).endsWith(selector.prefix) &&
-                map.text.slice(offset + selector.exact.length).startsWith(selector.suffix)
+                map.text.endsWith(selector.prefix, offset) &&
+                map.text.startsWith(selector.suffix, offset + selector.exact.length)
               ) {
                 matches++;
                 selected = offset;
@@ -2208,24 +2206,32 @@
             }
             if (performance.now() > deadline) throw new Error('match budget');
             if (matches !== 1) return;
-            const start = map.units.indexOf(selected),
+            const start = map.pointAtUnit[selected],
               end = start + [...selector.exact].length - 1;
-            if (start < 0 || !map.spans[end]) return;
-            const a = map.spans[start],
-              b = map.spans[end],
-              range = document.createRange();
-            range.setStart(a.node, a.start);
-            range.setEnd(b.node, b.end);
+            if (start < 0 || !map.nodes[end]) return;
+            const range = document.createRange();
+            range.setStart(map.nodes[start], map.offsets[start]);
+            range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
             return range;
           }
           // The quote of an authored heading: its normalized text between the whitespace that
           // surrounds it, accepted only when it equals the title the parent admitted.
           function headingSelector(map, heading, title) {
-            const start = map.spans.findIndex((span) => heading.contains(span.node));
+            // The walk is in document order. Skip the text before this heading in logarithmic
+            // time instead of walking the page prefix again for every review and reading.
+            let start = 0,
+              limit = map.nodes.length;
+            while (start < limit) {
+              const mid = (start + limit) >>> 1;
+              if (
+                heading.compareDocumentPosition(map.nodes[mid]) & Node.DOCUMENT_POSITION_PRECEDING
+              )
+                start = mid + 1;
+              else limit = mid;
+            }
             let end = start;
-            while (end >= 0 && end < map.spans.length && heading.contains(map.spans[end].node))
-              end++;
-            if (start < 0 || end <= start) return;
+            while (end < map.nodes.length && heading.contains(map.nodes[end])) end++;
+            if (end === start) return;
             // Normalized whitespace at the edges is surrounding context, not question text.
             let first = start,
               last = end;
@@ -2320,18 +2326,14 @@
                   choice.removeAttribute('hidden');
                   frameHidden.delete(choice);
                 }
-              // The page's text is read only when something needs it: on a large page the walk
-              // spends its whole budget and fails (#5891), and with nothing to match the answer
-              // is the same.
+              // Only the three block lists consume thread associations. Ordinary comments
+              // already match in resolve(), so a page without these blocks needs no second walk.
               const map =
-                  questionThreads.length ||
-                  questionBlocks.length ||
-                  reviewBlocks.length ||
-                  readingBlocks.length
+                  questionBlocks.length || reviewBlocks.length || readingBlocks.length
                     ? collect()
                     : null,
                 deadline = performance.now() + 20;
-              const threads = questionThreads.map((thread) => ({
+              const threads = (map ? questionThreads : []).map((thread) => ({
                 id: thread.id,
                 exact: thread.selector.exact,
                 range: quoteRange(map, thread.selector, deadline),
