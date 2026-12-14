@@ -14,7 +14,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func (c *command) structured(ctx context.Context, id, revision, kind, action string, body, receipt object) error {
@@ -114,21 +113,15 @@ func (c *command) identity(selector string) (object, error) {
 	if selector == "" {
 		return nil, colabstore.ErrInvalid
 	}
-	out, failure := invoke.Run(invoke.Request{Program: c.core, Args: []string{"identity", "show", "--json", "--", selector}, Deadline: time.Now().Add(time.Second), MaxStreamBytes: 64 << 10}, c.stop.Load)
-	var result struct {
-		Identity struct{ ID, Name string }
-		Error    struct{ Code string }
+	agent, err := serve.LookupIdentity(c.core, selector, c.stop.Load)
+	if err == nil {
+		return agent, nil
 	}
-	if failure == nil && json.Unmarshal(out.Stdout, &result) == nil {
-		if out.Status.Success() && colabmodel.ValidCoreID(result.Identity.ID) && result.Identity.Name != "" && (!colabmodel.ValidCoreID(selector) || selector == result.Identity.ID) {
-			return object{"id": result.Identity.ID, "name": result.Identity.Name}, nil
-		}
-		if result.Error.Code == "NAME_NOT_FOUND" || result.Error.Code == "IDENTITY_NOT_FOUND" {
-			return nil, errors.New("COLAB_QUESTION_AGENT_UNKNOWN")
-		}
+	if errors.Is(err, serve.ErrIdentityUnknown) {
+		return nil, errors.New("COLAB_QUESTION_AGENT_UNKNOWN")
 	}
 	if colabmodel.ValidCoreID(selector) {
 		return object{"id": selector, "name": selector}, nil
 	}
-	return nil, errors.New("COLAB_IDENTITY_UNVERIFIED")
+	return nil, err
 }

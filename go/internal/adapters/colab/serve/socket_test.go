@@ -49,7 +49,9 @@ type fixture struct {
 	done   chan error
 }
 
-func start(t *testing.T) *fixture {
+func start(t *testing.T) *fixture { return startWithCore(t, "") }
+
+func startWithCore(t *testing.T, core string) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
@@ -64,6 +66,7 @@ func start(t *testing.T) *fixture {
 	must(t, err)
 	s, err := Bind(t.Context(), root, exe, app)
 	must(t, err)
+	s.core = core
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", s.Path)
 	}}
@@ -672,5 +675,71 @@ func TestStructuredSyncCommitsAndRecoversNegotiatedPosition(t *testing.T) {
 	}
 	if read().Content["meta"].(object)["work"].(object)["summary"].(object)["line1"] != "Started" {
 		t.Fatal("work summary lost")
+	}
+}
+
+func TestMetadataIdentitySelection(t *testing.T) {
+	core := t.TempDir() + "/core"
+	must(t, os.WriteFile(core, []byte(fmt.Sprintf(`#!/bin/sh
+case "$*" in
+"identity show --json -- reviewer") echo '{"identity":{"id":"%s","name":"Reviewer"}}' ;;
+"identity show --json -- unknown") echo '{"error":{"code":"NAME_NOT_FOUND"}}'; exit 1 ;;
+*) exit 1 ;;
+esac
+`, id(84))), 0700))
+	f := startWithCore(t, core)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	rev := read().Revision
+	meta := func(n int, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(n), "expectedRevision": rev, "action": action, "body": body})
+		return receive(t, c, "metadataresult")
+	}
+	for selector, code := range map[string]string{"unknown": "COLAB_IDENTITY_UNKNOWN", id(85): "COLAB_IDENTITY_UNVERIFIED"} {
+		result := meta(80, "page.set", object{"owner": selector})
+		if result["code"] != code || read().Revision != rev {
+			t.Fatal(result)
+		}
+	}
+	result := meta(81, "page.set", object{"owner": "reviewer"})
+	if result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	owner := read().Content["meta"].(object)["owner"].(object)
+	if owner["id"] != id(84) || owner["name"] != "Reviewer" {
+		t.Fatal(owner)
+	}
+	must(t, os.Remove(core))
+	if retry := meta(81, "page.set", object{"owner": "reviewer"}); retry["revision"] != result["revision"] || retry["state"] != "committed" {
+		t.Fatal(retry)
+	}
+	rev = read().Revision
+	creator := meta(82, "creator.set", object{"agent": owner})
+	if creator["state"] != "committed" || read().Content["meta"].(object)["creator"].(object)["agent"].(object)["id"] != id(84) {
+		t.Fatal(creator)
+	}
+}
+
+func TestStructuredSelectionRejectsInjectedFields(t *testing.T) {
+	for action, bodies := range map[string][]object{
+		"page.set":       {{"agent": nil}, {"owner": object{"id": id(3), "name": "label"}}, {"owner": " padded"}, {"owner": "a\nb"}},
+		"creator.set":    {{"agent": object{"id": id(3), "name": "label"}, "machineId": id(4)}},
+		"question.agent": {{"id": id(3), "selector": nil}, {"id": id(3), "agent": object{}}, {"id": id(3), "selector": "recipient", "name": "label"}},
+	} {
+		for _, body := range bodies {
+			if _, err := structuredEdit(frame{Type: "metadata", Expected: "rev", Action: action, Body: wire(t, body)}); err == nil {
+				t.Fatalf("accepted %s %v", action, body)
+			}
+		}
 	}
 }

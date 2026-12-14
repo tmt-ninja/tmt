@@ -2,11 +2,17 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func attribute(edit object, writer string) {
@@ -57,7 +63,7 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			kind = "pagestate"
 		case "page.set":
 			// Only Core can resolve owner selectors. The agent binding is CLI-only.
-			if _, agent := body["agent"]; agent || body["owner"] != nil {
+			if _, agent := body["agent"]; agent || body["owner"] != nil && !validSelector(body["owner"]) {
 				return invalid, colabstore.ErrInvalid
 			}
 			kind = "workfields"
@@ -69,6 +75,17 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 				body["convertedAt"] = json.Number(number(uint64(time.Now().UnixMilli())))
 			}
 			kind = "conversion"
+		case "creator.set":
+			if len(body) != 1 || body["agent"] == nil {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "creator"
+		case "question.agent":
+			_, selected := body["selector"]
+			if body["id"] == nil || (selected && (!validSelector(body["selector"]) || len(body) != 2)) || (!selected && len(body) != 1) {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "questions"
 		case "question.handle", "question.reopen":
 			kind = "questions"
 		default:
@@ -83,4 +100,58 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 		return invalid, colabstore.ErrInvalid
 	}
 	return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
+}
+
+var ErrIdentityUnknown = errors.New("COLAB_IDENTITY_UNKNOWN")
+var errIdentityUnverified = errors.New("COLAB_IDENTITY_UNVERIFIED")
+
+func validSelector(value any) bool {
+	s, ok := value.(string)
+	return ok && s != "" && len(s) <= 256 && strings.TrimSpace(s) == s && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// LookupIdentity requires a positive Core observation. Only the local CLI
+// can choose a fallback for an unavailable directory.
+func LookupIdentity(core, selector string, stop func() bool) (object, error) {
+	out, failure := invoke.Run(invoke.Request{Program: core, Args: []string{"identity", "show", "--json", "--", selector}, Deadline: time.Now().Add(time.Second), MaxStreamBytes: 64 << 10}, stop)
+	var result struct {
+		Identity struct{ ID, Name string }
+		Error    struct{ Code string }
+	}
+	if failure == nil && json.Unmarshal(out.Stdout, &result) == nil {
+		id, name := result.Identity.ID, result.Identity.Name
+		if out.Status.Success() {
+			if colabmodel.ValidCoreID(id) && name != "" && len(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl) && (!colabmodel.ValidCoreID(selector) || selector == id) {
+				return object{"id": id, "name": name}, nil
+			}
+		} else if result.Error.Code == "NAME_NOT_FOUND" || result.Error.Code == "IDENTITY_NOT_FOUND" {
+			return nil, ErrIdentityUnknown
+		}
+	}
+	return nil, errIdentityUnverified
+}
+
+// Resolve only new operations after checking the durable outcome and revision.
+// A retry must not depend on today's directory or change the observed label.
+func (s *Server) resolveSelection(ctx context.Context, action string, body object) error {
+	var key, field string
+	switch action {
+	case "question.agent":
+		key, field = "selector", "agent"
+	case "page.set":
+		key, field = "owner", "owner"
+	default:
+		return nil
+	}
+	selector, ok := body[key].(string)
+	if !ok {
+		return nil
+	}
+	agent, err := LookupIdentity(s.core, selector, func() bool { return ctx.Err() != nil })
+	if err != nil {
+		return err
+	}
+	delete(body, key)
+	body[field] = agent
+	return nil
 }

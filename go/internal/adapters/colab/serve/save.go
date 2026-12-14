@@ -116,6 +116,9 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 		if f.Type == "metadata" && f.Expected != view.Revision {
 			return reject("COLAB_STALE_BASE")
 		}
+		if err := s.resolveSelection(ctx, f.Action, edit.Structured["body"].(object)); err != nil {
+			return reject(err.Error())
+		}
 		attribute(edit.Structured, s.local.ID)
 	}
 	if f.Type == "blocks" {
