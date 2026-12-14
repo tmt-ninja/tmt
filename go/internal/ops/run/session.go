@@ -1,6 +1,7 @@
 package run
 
 import (
+	"errors"
 	"os"
 	"os/signal"
 	"strings"
@@ -127,20 +128,51 @@ func startProgram(argv []string) error {
 	return nil
 }
 
+type boardTTY struct {
+	in, out  *os.File
+	state    *term.State
+	keyboard keyboardMode
+}
+
+func (tty *boardTTY) leave() error {
+	if tty.state == nil {
+		return nil
+	}
+	state := tty.state
+	tty.state = nil
+	_, err := tty.out.WriteString(tty.keyboard.disable() + leaveScreen)
+	return errors.Join(err, term.Restore(int(tty.in.Fd()), state))
+}
+
+func (tty *boardTTY) suspend() error {
+	if err := tty.leave(); err != nil {
+		return err
+	}
+	if err := sys.SuspendSelf(); err != nil {
+		return err
+	}
+	state, err := term.MakeRaw(int(tty.in.Fd()))
+	if err != nil {
+		return err
+	}
+	tty.state = state
+	// The input reader is still live. Restore the negotiated mode without
+	// sending another keyboard query into the draft.
+	_, err = tty.out.WriteString(enterScreen + tty.keyboard.enable())
+	return err
+}
+
 func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Streams, trace *ops.BoardTrace) (*ops.BoardSession, int, *ops.SquadError) {
 	in, out := streams.Stdin, streams.Stdout
 	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, sys.TerminalSignals()...)
+	signal.Notify(signals, append(sys.TerminalSignals(), sys.TerminalSuspendSignal())...)
 	defer signal.Stop(signals)
 	state, err := term.MakeRaw(int(in.Fd()))
 	if err != nil {
 		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
 	}
-	var keyboard keyboardMode
-	defer func() {
-		_, _ = out.WriteString(keyboard.disable() + leaveScreen)
-		_ = term.Restore(int(in.Fd()), state)
-	}()
+	tty := &boardTTY{in: in, out: out, state: state}
+	defer tty.leave()
 	started := time.Now()
 	w, h, err := term.GetSize(int(out.Fd()))
 	if err == nil {
@@ -164,7 +196,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		return nil, 1, problem
 	}
 	actions, reads, runs := StartLane(core), StartLane(core), StartLane(core)
-	status := session(board, in, out, signals, actions, reads, runs, trace, &keyboard)
+	status := session(board, tty, signals, actions, reads, runs, trace)
 	started = time.Now()
 	actions.Close()
 	reads.Close()
@@ -173,7 +205,8 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	return board, status, nil
 }
 
-func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace, keyboard *keyboardMode) int {
+func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace) int {
+	in, out, keyboard := tty.in, tty.out, &tty.keyboard
 	shift, links := ops.BoardTerminalFeatures()
 	output := boardOutput{hyperlinks: links}
 	var report chan struct{}
@@ -266,7 +299,11 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		case event := <-runs.Events():
 			board.Apply(event)
 		case signal := <-signals:
-			if !sys.IsTerminalResize(signal) {
+			if signal == sys.TerminalSuspendSignal() {
+				if err := tty.suspend(); err != nil {
+					return 1
+				}
+			} else if !sys.IsTerminalResize(signal) {
 				return 128 + sys.TerminalSignalNumber(signal)
 			}
 			output.previous = nil
