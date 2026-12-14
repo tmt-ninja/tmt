@@ -55,6 +55,7 @@ func (f *cronFixture) calls(command string) int {
 
 func TestTheFirstLookReadsNothingAndTheNextScanTellsTheLeadOnce(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	f.enableIdle("30m")
 	since := int64(idleNow - 45*idleMinute)
 	f.idleWorker(since)
@@ -91,6 +92,7 @@ func TestTheFirstLookReadsNothingAndTheNextScanTellsTheLeadOnce(t *testing.T) {
 
 func TestARestartedIdleClockAsksAgainAndCoreMakesItANoOp(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	f.enableIdle("30m")
 	f.idleWorker(idleNow - 45*idleMinute)
 	first := f.started()
@@ -103,6 +105,7 @@ func TestARestartedIdleClockAsksAgainAndCoreMakesItANoOp(t *testing.T) {
 
 func TestAFailedIdleDispatchIsReportedAndRetriedWithTheSameOperation(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	f.enableIdle("30m")
 	since := int64(idleNow - 45*idleMinute)
 	f.idleWorker(since)
@@ -139,6 +142,7 @@ func TestAnUncertainIdleOutcomeIsRecoveredWithDispatchShowAndNeverDuplicated(t *
 
 func TestASquadWithTheIdleAlertOffCostsNoCoreCall(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	f.idleWorker(idleNow - 3_600_000)
 	watch := f.started()
 	for minute := int64(1); minute < 4; minute++ {

@@ -87,6 +87,7 @@ func digestChoiceFixture() digestAsk {
 
 func TestBoardDigestRechecksBeforeChanging(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	ask := digestChoiceFixture()
 	f.change(func(m *Object) { m.Set("caller", cronLead) })
 	actor, problem := ask.grant(f.core)

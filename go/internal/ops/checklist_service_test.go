@@ -10,6 +10,7 @@ import (
 
 func TestChecklistCollaboratorCreateAndManagerAssignmentAreDistinctAndInert(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	service := f.service()
 	untouched := map[string][]byte{}
 	for _, name := range []string{"pending", "agent-state", "requests", "config.json", "ops.toml"} {
@@ -57,6 +58,7 @@ func TestChecklistCollaboratorCreateAndManagerAssignmentAreDistinctAndInert(t *t
 
 func TestChecklistIndependentItemEditsStaleGuardsAndFullArchivedOrderSurviveRestart(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	service := f.manager()
 	mustApply := func(s *ChecklistService, request *ChecklistRequest) ChecklistApplied {
 		t.Helper()
@@ -110,6 +112,7 @@ func TestChecklistIndependentItemEditsStaleGuardsAndFullArchivedOrderSurviveRest
 
 func TestChecklistARetiredUserLeavesNoActorAndASameNameMemberIsNeverAdopted(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	user := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	f.change(func(m *Object) {
 		firstOf(m.Get("members")).(*Object).Set("id", user)
@@ -136,6 +139,7 @@ func TestChecklistARetiredUserLeavesNoActorAndASameNameMemberIsNeverAdopted(t *t
 
 func TestChecklistTitleOnlyCreateNormalizesEmptyOptionalBodyBeforePublication(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	request := &ChecklistRequest{clRoom, clChecklist, ChecklistAction{Kind: ActionCreate, ItemID: clItem, InventoryAbsent: true,
 		Content: ItemContent{Title: "title only", Body: strp("")}}}
 	result, err := f.service().Apply(request)
@@ -150,6 +154,7 @@ func TestChecklistTitleOnlyCreateNormalizesEmptyOptionalBodyBeforePublication(t 
 
 func TestChecklistTheLogNamesTheAdmittedCallerAndReadingItChangesNothing(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	service := f.service()
 	if page, err := service.Events(0, 100); err != nil || len(page.Events) != 0 || page.Gap != "" || f.opsExists() {
 		t.Fatal(page, err)
