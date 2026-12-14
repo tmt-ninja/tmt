@@ -318,7 +318,7 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.moving != nil && a.movingKey(key) {
 		return
 	}
-	if a.overlayKey(key) {
+	if a.overlayKey(key) || (a.input == nil && !a.modalOpen() && a.searchKey(key)) {
 		return
 	}
 	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
@@ -446,6 +446,7 @@ func (a *boardApp) workspaceAction(name string) {
 		a.workspaceSelect(len(a.rows()) - 1)
 	case "Search":
 		a.focus, a.searching = 0, true
+		a.searchEditor = tui.NewEditor(a.workspace.Query)
 	case "Fold", "Expand":
 		a.foldOrExpand(name == "Fold")
 	case "RunCommand":
@@ -476,6 +477,10 @@ func (a *boardApp) workspaceAction(name string) {
 		a.terminalClose()
 	case "MemberBack":
 		a.closeMemberFrame()
+	case "CreateSquad":
+		a.workspaceBegin(kindCreate)
+	case "RemoveMembership":
+		a.workspaceBegin(kindRemove)
 	case "NewMember":
 		a.openNewMember()
 	case "MemberLabel":

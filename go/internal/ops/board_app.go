@@ -24,6 +24,7 @@ type boardHome struct {
 type boardView struct {
 	// cursor is Core's change cursor read just before this load; nil when
 	// it could not be read.
+	refresh  *time.Duration
 	cursor   *uint64
 	home     *boardHome
 	me, meID *string
@@ -51,6 +52,7 @@ type boardApp struct {
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
 	modal, searching bool
+	searchEditor     tui.Editor
 	// input is the open editor and its prompt (App.input).
 	input       *boardInput
 	err         *string

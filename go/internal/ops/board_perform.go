@@ -41,7 +41,8 @@ func (a *boardApp) perform(action *Action) {
 	case "theme":
 		a.openThemePicker()
 	case "settings":
-		a.openSettingsJob(nil, false)
+		a.openHelp(true)
+		return
 	case "menu":
 		a.openRowActions()
 		return

@@ -401,7 +401,7 @@ const recordedParts: RecordedComponent[] = [
   component('tabs', {
     slug: 'tabs',
     title: 'Tab bar',
-    source: [board('header'), board('workspace_form_render')],
+    source: [board('view'), board('header')],
   }),
   component('dialog', {
     slug: 'button',
@@ -425,13 +425,13 @@ const recordedParts: RecordedComponent[] = [
   component('list', {
     slug: 'list',
     title: 'List row',
-    source: [widget('list'), board('workspace_form_render')],
+    source: [widget('list'), board('tree_paint')],
   }),
   component('list', {
     slug: 'selection',
     title: 'Selection cursor',
     lead: 'Identifies the input-owning pane and selected row while retaining context when focus moves.',
-    source: [widget('list'), board('workspace_form_render')],
+    source: [widget('list'), board('tree_paint')],
     anatomy: sample('agents', [9, 14]),
     parts: [
       { name: 'Focused pane rule', row: 10, text: '━━ Squads' },
@@ -455,13 +455,13 @@ const recordedParts: RecordedComponent[] = [
   component('table', {
     slug: 'table-columns',
     title: 'Table columns',
-    source: [widget('collection'), board('workspace_form_render')],
+    source: [widget('collection'), board('tree_paint')],
   }),
   component('overlay', {
     slug: 'scroll-indicator',
     title: 'Scroll position indicator',
     lead: 'Reports the recorded visible row range and remaining content.',
-    source: [widget('scroll'), board('workspace_form_render')],
+    source: [widget('scroll'), board('tree_paint')],
     anatomy: sample('dense', [15, 16]),
     parts: [
       { name: 'Visible range', row: 16, text: '150–153 / 153 rows' },
@@ -569,12 +569,12 @@ const recordedParts: RecordedComponent[] = [
     slug: 'confirm-dialog',
     title: 'Confirm dialog',
     lead: 'Shows the operation and its consequences before a membership change is confirmed.',
-    source: [widget('dialog'), board('workspace_form_render')],
+    source: [widget('dialog'), board('confirm')],
   }),
   component('overlay', {
     slug: 'overlay',
     title: 'Menu and overlay',
-    source: [widget('modal'), widget('picker'), board('view')],
+    source: [widget('modal'), widget('picker'), board('menu')],
   }),
   component('text-input', {
     slug: 'text-input',
@@ -654,7 +654,7 @@ const recordedParts: RecordedComponent[] = [
     slug: 'error',
     title: 'Error and stale state',
     lead: 'Explains failed observations while retaining the last known content.',
-    source: [board('footer'), board('workspace_form_render')],
+    source: [board('footer'), board('tree_paint')],
   }),
 ];
 
@@ -710,7 +710,7 @@ export const componentDocs: ComponentDoc[] = [
       description: 'The Ops workspace context and reserved header regions.',
     },
   ]),
-  modulePage('tabs', 'Tab bar', board('header'), [
+  modulePage('tabs', 'Tab bar', board('view'), [
     {
       part: 'tabs',
       name: 'Workspace tabs',

@@ -291,15 +291,15 @@ it.each(nativeStages)('preserves Rust embedded source inputs in %s', (file, stag
       (input) => !copiedAt(text, input, workdir).includes(path.posix.join(destination, input))
     );
   expect(missing(block)).toEqual([]);
-  const token = 'design/tokens/tokens.json';
-  expect(inputs).toContain(token);
-  const absent = block.replace(/^COPY design\/tokens\/tokens\.json.*\n/gm, '');
-  expect(missing(absent)).toEqual([token]);
+  const stylesheet = 'design/browser-ui/generated/static.css';
+  expect(inputs).toContain(stylesheet);
+  const absent = block.replace(/^COPY design\/browser-ui\/generated\/static\.css.*\n/gm, '');
+  expect(missing(absent)).toEqual([stylesheet]);
   const misplaced = block.replace(
-    /^(COPY design\/tokens\/tokens\.json )\S+$/m,
-    '$1/wrong/tokens.json'
+    /^(COPY design\/browser-ui\/generated\/static\.css )\S+$/m,
+    '$1/wrong/static.css'
   );
-  expect(missing(misplaced)).toEqual([token]);
+  expect(missing(misplaced)).toEqual([stylesheet]);
 });
 
 it('places the native caller fixture in the Docker E2E image', () => {
