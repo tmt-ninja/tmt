@@ -17,6 +17,33 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if _, err := out.WriteString("\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	events := make(chan tui.Event, 8)
+	go readInput(in, events)
+	var got []tui.Event
+	for event := range events {
+		got = append(got, event)
+	}
+	want := []tui.Event{
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModAlt),
+		tui.KeyInputEvent(tui.CharKey('j'), tui.KeyModControl),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModNone),
+		tui.PasteInputEvent("a\rb\nc"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded board events: %+v", got)
+	}
+}
+
 func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	// The PTY needs a full-screen terminal even when the test runner inherited TERM=dumb.
 	t.Setenv("TERM", "xterm-256color")
