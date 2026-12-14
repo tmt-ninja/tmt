@@ -60,7 +60,7 @@ func (w *cliProcessWorld) start(dir string, env map[string]string, stdin []byte,
 	}
 	slices.Sort(list)
 	return clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: dir, Env: list, Stdin: stdin,
-		Timeout: 10 * time.Second, MaxOut: 1 << 20})
+		Timeout: 10 * time.Second, MaxOut: 4 << 20})
 }
 
 // workspaceFile is the arm's settings file name in a directory.
