@@ -1,0 +1,227 @@
+package page
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type FileInfo struct {
+	Name        string `json:"name"`
+	SizeBytes   int    `json:"sizeBytes"`
+	Sha256      string `json:"sha256"`
+	DerivedFrom string `json:"derivedFrom,omitempty"`
+}
+type disclosure struct {
+	Included bool   `json:"included"`
+	Scope    string `json:"scope"`
+	Format   string `json:"format"`
+	Version  int    `json:"version"`
+}
+type recipient struct {
+	MachineID string `json:"machineId"`
+	AgentID   string `json:"agentId"`
+}
+type ExportAttachment struct {
+	AttachmentID   string         `json:"attachmentId"`
+	Source         string         `json:"source"`
+	Reference      jsontext.Value `json:"reference"`
+	Filename       string         `json:"filename"`
+	MediaType      string         `json:"mediaType"`
+	PlaintextBytes string         `json:"plaintextBytes"`
+	State          string         `json:"state"`
+	Reason         string         `json:"reason,omitempty"`
+	Sha256         string         `json:"sha256,omitempty"`
+	File           string         `json:"file,omitempty"`
+}
+type manifest struct {
+	Format            string                     `json:"format"`
+	Version           int                        `json:"version"`
+	SpaceID           string                     `json:"spaceId"`
+	PageID            string                     `json:"pageId"`
+	Title             string                     `json:"title"`
+	PageType          string                     `json:"pageType,omitempty"`
+	OriginalAuthor    string                     `json:"originalAuthor,omitempty"`
+	Creator           any                        `json:"creator,omitempty"`
+	Questions         any                        `json:"questions,omitempty"`
+	PublisherAgent    string                     `json:"publisherAgent,omitempty"`
+	CreationRecipient *recipient                 `json:"creationRecipient,omitempty"`
+	ExportedAtMs      uint64                     `json:"exportedAtMs"`
+	MembershipHead    colabmodel.PublicationHead `json:"membershipHead"`
+	Epoch             string                     `json:"epoch"`
+	Plaintext         bool                       `json:"plaintext"`
+	Discussions       disclosure                 `json:"discussions"`
+	Attachments       []ExportAttachment         `json:"attachments"`
+	Files             []FileInfo                 `json:"files"`
+}
+type Bundle struct{ files map[string][]byte }
+
+func (b Bundle) File(name string) []byte { return bytes.Clone(b.files[name]) }
+func sha(raw []byte) string              { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
+
+// ExportAssets is supplied by the renderer and attachment owners. Derived
+// markup is always separate from the canonical source.
+type ExportAssets struct {
+	RenderBlocks func([]byte) ([]byte, error)
+	Standalone   func([]byte) ([]byte, error)
+	Attachments  []ExportAttachment
+	Bytes        map[string][]byte
+}
+
+func (v *View) Conversations() Conversations {
+	a := v.snapshot.Authority
+	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead()}
+	keys := map[string][32]byte{}
+	owners := map[string]bool{}
+	for id := range v.Own {
+		if chain := v.snapshot.Devices[id]; chain != nil {
+			cert, err := chain.Certificate()
+			if err != nil {
+				continue
+			}
+			keys[id] = cert.SigningKey
+			owners[id] = cert.IssuerKind == "member" && cert.IssuerID == a.Head.OwnerMember.ID
+		}
+	}
+	c.project(v.Own, keys, owners)
+	return c
+}
+func (v *View) Export(at uint64, assets ExportAssets) (Bundle, error) {
+	if !v.snapshot.Authority.Policy.Writable() {
+		return Bundle{}, ErrInvalid
+	}
+	return capture(v.Content, v.Conversations(), at, assets)
+}
+
+func capture(content Object, c Conversations, at uint64, assets ExportAssets) (Bundle, error) {
+	meta := object(content["meta"])
+	m := manifest{Format: "tmt-colab-page-export", Version: 1, SpaceID: c.SpaceID, PageID: c.PageID, Title: c.Title, PageType: str(meta["pageType"]), OriginalAuthor: str(meta["originalAuthor"]), Creator: meta["creator"], Questions: meta["questions"], PublisherAgent: str(meta["publisherAgent"]), ExportedAtMs: at, MembershipHead: c.MembershipHead, Epoch: c.Epoch, Plaintext: true, Discussions: disclosure{true, "current-epoch", c.Format, 1}, Attachments: assets.Attachments}
+	if r := object(meta["creationRecipient"]); r != nil {
+		m.CreationRecipient = &recipient{str(r["machineId"]), str(r["agentId"])}
+	}
+	b := Bundle{files: map[string][]byte{}}
+	add := func(name string, data []byte, derived string) {
+		b.files[name] = data
+		m.Files = append(m.Files, FileInfo{name, len(data), sha(data), derived})
+	}
+	source := []byte(str(content["html"]))
+	switch m.PageType {
+	case "blocks":
+		if assets.RenderBlocks == nil {
+			return Bundle{}, ErrInvalid
+		}
+		raw, err := json.Marshal(content["blocks"], json.Deterministic(true))
+		if err != nil {
+			return Bundle{}, err
+		}
+		html, err := assets.RenderBlocks(bytes.Clone(raw))
+		if err != nil {
+			return Bundle{}, err
+		}
+		add("blocks.json", raw, "")
+		add("page.html", bytes.Clone(html), "blocks.json")
+		if meta["convertedAt"] != nil {
+			add("legacy.html", source, "")
+		}
+	case "shell":
+		raw, err := json.Marshal(meta["shell"], json.Deterministic(true))
+		if err != nil {
+			return Bundle{}, err
+		}
+		add("shell.json", raw, "")
+	case "":
+		add("page.html", source, "")
+	default:
+		return Bundle{}, ErrInvalid
+	}
+	if work := meta["work"]; work != nil {
+		raw, err := json.Marshal(work, json.Deterministic(true))
+		if err != nil {
+			return Bundle{}, err
+		}
+		add("work.json", raw, "")
+	}
+	if assets.Standalone != nil && m.PageType == "" {
+		derived, err := assets.Standalone(bytes.Clone(source))
+		if err != nil {
+			return Bundle{}, err
+		}
+		if derived != nil {
+			add("standalone.html", bytes.Clone(derived), "page.html")
+		}
+	}
+	raw, err := json.Marshal(c, json.Deterministic(true))
+	if err != nil {
+		return Bundle{}, err
+	}
+	md := []byte(c.Markdown())
+	if len(raw)+len(md) > 8<<20 {
+		return Bundle{}, ErrInvalid
+	}
+	add("conversations.json", raw, "")
+	add("conversations.md", md, "")
+	budget := 64 << 20
+	for _, r := range m.Attachments {
+		selector, err := colabmodel.ParseAttachmentSelector(r.Reference)
+		if err != nil || selector.AttachmentID != r.AttachmentID {
+			return Bundle{}, ErrInvalid
+		}
+		if r.State != "included" {
+			if r.File != "" || r.Sha256 != "" {
+				return Bundle{}, ErrInvalid
+			}
+			continue
+		}
+		data, ok := assets.Bytes[r.File]
+		budget -= len(data)
+		if !ok || budget < 0 || r.File != "attachments/"+r.AttachmentID || b.files[r.File] != nil || sha(data) != r.Sha256 || number(uint64(len(data))) != r.PlaintextBytes {
+			return Bundle{}, ErrInvalid
+		}
+		b.files[r.File] = bytes.Clone(data)
+	}
+	b.files["manifest.json"], err = json.Marshal(m, json.Deterministic(true))
+	return b, err
+}
+
+// Publish writes a private, fresh directory. Never replace an existing file.
+func (b Bundle) Publish(parent string) (string, error) {
+	if len(b.files["manifest.json"]) == 0 {
+		return "", ErrInvalid
+	}
+	dir, err := os.MkdirTemp(parent, "colab-export-")
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return dir, err
+	}
+	defer root.Close()
+	if err = root.Mkdir("attachments", 0700); err != nil {
+		return dir, err
+	}
+	for name, raw := range b.files {
+		if !filepath.IsLocal(name) || strings.Contains(name, "..") {
+			return dir, ErrInvalid
+		}
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return dir, err
+		}
+		_, writeErr := file.Write(raw)
+		err = file.Close()
+		if writeErr != nil {
+			return dir, writeErr
+		}
+		if err != nil {
+			return dir, err
+		}
+	}
+	return dir, nil
+}

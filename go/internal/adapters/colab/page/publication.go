@@ -1,0 +1,202 @@
+package page
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"reflect"
+	"slices"
+)
+
+func entry(obj *colabmodel.ObjectEnvelope, stream string) (colabstore.Envelope, error) {
+	h, err := obj.Header()
+	if err != nil {
+		return colabstore.Envelope{}, err
+	}
+	c := h.Context
+	epoch, _ := colabmodel.Decimal(c.Epoch, false)
+	seq, _ := colabmodel.Decimal(c.StreamSeq, false)
+	hash, err := obj.Hash()
+	return colabstore.Envelope{Stream: colabstore.Stream{Page: c.Page, ID: stream, Epoch: epoch}, Namespace: colabstore.Namespace(c.Namespace), Sequence: seq, Hash: hash, Previous: c.PrevHash, Bytes: obj.Bytes()}, err
+}
+func writerContext(a *colabmodel.Authority, w Writer, ns string) colabmodel.ObjectContext {
+	return colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: ns, AuthorDevice: w.ID, MembershipRevision: a.PublicationHead().Revision}
+}
+
+func (o *Owner) Create(ctx context.Context, page string, w Writer, content Object) error {
+	chunks, err := o.Decoder.InitialUpdates(content, stopped(ctx))
+	if err != nil {
+		return err
+	}
+	return o.Store.NewPage(ctx, o.Key, page, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+		c := writerContext(a, w, "content")
+		var entries []colabstore.Envelope
+		for i, chunk := range chunks {
+			c.StreamSeq = number(uint64(i + 1))
+			obj, err := colabmodel.SealObject(c, secret, w.Seed, chunk)
+			if err != nil {
+				return nil, err
+			}
+			e, err := entry(obj, w.ID)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, e)
+			c.PrevHash = e.Hash
+		}
+		return entries, nil
+	})
+}
+
+type Publication struct {
+	base   *colabstore.PageSnapshot
+	job    colabmodel.SignedJob
+	packet []byte
+}
+
+func (p *Publication) Manifest() colabmodel.Manifest {
+	m := p.job.Manifest
+	m.Entries = slices.Clone(m.Entries)
+	return m
+}
+func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.Accepted, error) {
+	return o.Store.Publish(ctx, o.Key, p.base, p.job, p.packet)
+}
+func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
+	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
+}
+func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+	switch edit.Structured["kind"] {
+	case "title", "icon":
+		if !v.ownerDevice(w.ID) {
+			return nil, ErrInvalid
+		}
+	}
+	updates, _, err := o.Decoder.PrepareContent(v.batch, v.Content, edit, stopped(ctx))
+	if err != nil || len(updates) == 0 {
+		return nil, err
+	}
+	return prepare(v, w, op, "content", updates)
+}
+
+type Record struct {
+	Root  string `json:"root"`
+	Key   string `json:"key"`
+	Value Object `json:"value"`
+}
+
+func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, records []Record) (*Publication, error) {
+	for _, r := range records {
+		if r.Value["kind"] == "thread-status" && !v.ownerDevice(w.ID) {
+			return nil, ErrInvalid
+		}
+	}
+	raw, err := json.Marshal(records)
+	if err != nil {
+		return nil, err
+	}
+	batch := colabdecoder.Batch{Namespace: "own", Updates: v.streams[w.ID][colabstore.Own], Records: raw}
+	decoded, err := o.Decoder.Decode(batch, stopped(ctx))
+	if err != nil {
+		return nil, err
+	}
+	own := object(decoded.Projection)
+	if !scoped(own, v.snapshot.Authority, w.ID) {
+		return nil, ErrInvalid
+	}
+	threads := len(object(own["threads"]))
+	for writer, roots := range v.Own {
+		if writer != w.ID {
+			threads += len(object(roots["threads"]))
+		}
+	}
+	if threads > 1000 {
+		return nil, colabstore.ErrCapacity
+	}
+	if reflect.DeepEqual(own, v.Own[w.ID]) {
+		return nil, nil
+	}
+	return prepare(v, w, op, "own", [][]byte{decoded.Merged})
+}
+func (v *View) ownerDevice(id string) bool {
+	chain := v.snapshot.Devices[id]
+	if chain == nil {
+		return false
+	}
+	cert, err := chain.Certificate()
+	return err == nil && cert.IssuerKind == "member" && cert.IssuerID == v.snapshot.Authority.Head.OwnerMember.ID
+}
+func prepare(v *View, w Writer, op, ns string, updates [][]byte) (*Publication, error) {
+	p := v.snapshot
+	a := p.Authority
+	cert, err := a.Writer(p.Devices[w.ID], w.ID, ns, a.Head.Revision, nil)
+	if err != nil || cert.SigningKey != colabmodel.SigningPublicKey(w.Seed) || p.Revoked[w.ID] || p.Frozen {
+		return nil, ErrInvalid
+	}
+	if err = v.admit(updates); err != nil {
+		return nil, err
+	}
+	c := writerContext(a, w, ns)
+	var seq uint64
+	if st := p.Streams[w.ID]; st != nil {
+		seq = st.Last
+		c.PrevHash = st.Hash
+	}
+	var objects []*colabmodel.ObjectEnvelope
+	for _, update := range updates {
+		seq++
+		c.StreamSeq = number(seq)
+		obj, err := colabmodel.SealObject(c, p.Secret, w.Seed, update)
+		if err != nil {
+			return nil, err
+		}
+		c.PrevHash, err = obj.Hash()
+		if err != nil {
+			return nil, err
+		}
+		objects = append(objects, obj)
+	}
+	m := colabmodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.PublicationHead(), BaseRevision: p.Revision}
+	job, packet, err := colabmodel.SignPublication(m, objects, w.Seed)
+	if err != nil {
+		return nil, err
+	}
+	return &Publication{p, job, packet}, nil
+}
+func (v *View) admit(updates [][]byte) error {
+	parts := [][]byte{v.batch.Baseline}
+	parts = append(parts, v.batch.Updates...)
+	for _, stream := range v.streams {
+		parts = append(parts, stream[colabstore.Own]...)
+	}
+	parts = append(parts, updates...)
+	size := 0
+	for _, part := range parts {
+		size += len(part)
+	}
+	const limit = 5_000_000
+	if size <= limit {
+		return nil
+	}
+	var out bytes.Buffer
+	writer := gzip.NewWriter(&out)
+	for _, part := range parts {
+		if _, err := writer.Write(part); err != nil {
+			return err
+		}
+		if out.Len() > limit {
+			return colabstore.ErrCapacity
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	if out.Len() > limit {
+		return colabstore.ErrCapacity
+	}
+	return nil
+}

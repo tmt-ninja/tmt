@@ -228,6 +228,10 @@ func RichTextValue(runs []TextRun) (map[string]any, bool) {
 		}
 		at += count
 	}
+	return markedText(text.String(), attrs), true
+}
+
+func markedText(text string, attrs [][]string) map[string]any {
 	projected := make([]any, 0)
 	for _, run := range canonicalMarks(attrs) {
 		entry := map[string]any{
@@ -240,7 +244,7 @@ func RichTextValue(runs []TextRun) (map[string]any, bool) {
 		}
 		projected = append(projected, entry)
 	}
-	return map[string]any{"s": text.String(), "marks": projected}, true
+	return map[string]any{"s": text, "marks": projected}
 }
 
 // TextRun is one run of a Y.Text: its characters and the marks on them.

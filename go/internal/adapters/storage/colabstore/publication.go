@@ -1,0 +1,180 @@
+package colabstore
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	json "encoding/json/v2"
+	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"strconv"
+)
+
+type JobKey struct {
+	OperationID   string `json:"operationId"`
+	JobDigest     string `json:"jobDigest"`
+	SpaceID       string `json:"spaceId"`
+	PageID        string `json:"pageId"`
+	OriginalEpoch string `json:"originalEpoch"`
+	StreamID      string `json:"streamId"`
+}
+type Position struct {
+	Seq  string `json:"seq"`
+	Hash string `json:"envelopeHash"`
+}
+type Outcome struct {
+	Status   string                     `json:"status"`
+	Key      JobKey                     `json:"key"`
+	Count    int                        `json:"count,omitzero"`
+	Position *Position                  `json:"finalPosition,omitzero"`
+	Revision string                     `json:"committedRevision,omitzero"`
+	Evidence *colabmodel.NativeEvidence `json:"nativeEvidence,omitzero"`
+	Code     string                     `json:"code,omitzero"`
+}
+
+func publicationKey(m colabmodel.Manifest) (JobKey, error) {
+	digest, err := m.Digest()
+	return JobKey{m.OperationID, digest, m.SpaceID, m.PageID, m.Epoch, m.StreamID}, err
+}
+
+func lookup(ctx context.Context, tx *sql.Tx, key JobKey) ([]byte, error) {
+	var raw, digest []byte
+	var space, page, epoch, stream sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT outcome,digest,space,page,original_epoch,original_stream FROM owner_operations WHERE id=?", key.OperationID).Scan(&raw, &digest, &space, &page, &epoch, &stream)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if b64(digest) != key.JobDigest || space.String != key.SpaceID || page.String != key.PageID || epoch.String != key.OriginalEpoch || stream.String != key.StreamID {
+		return nil, ErrConflict
+	}
+	var out Outcome
+	if len(raw) > 65536 || json.Unmarshal(raw, &out, json.RejectUnknownMembers(true)) != nil || out.Key != key || out.Status != "committed" && out.Status != "rejected" {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+func (s *Store) admitJob(ctx context.Context, tx *sql.Tx, ring *Keyring, m colabmodel.Manifest) (*PageSnapshot, colabmodel.Certificate, JobKey, []byte, error) {
+	key, err := publicationKey(m)
+	if err != nil || key.SpaceID != ring.space {
+		return nil, colabmodel.Certificate{}, key, nil, ErrInvalid
+	}
+	p, err := snapshot(ctx, tx, ring, m.PageID)
+	if err != nil {
+		return nil, colabmodel.Certificate{}, key, nil, err
+	}
+	now := uint64(s.now().UnixMilli())
+	cert, err := p.Authority.Writer(p.Devices[m.StreamID], m.StreamID, m.Kind, p.Authority.Head.Revision, &now)
+	if err != nil {
+		return nil, cert, key, nil, err
+	}
+	if p.Revoked[m.StreamID] {
+		return nil, cert, key, nil, ErrInvalid
+	}
+	raw, err := lookup(ctx, tx, key)
+	return p, cert, key, raw, err
+}
+func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmodel.Manifest) ([]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, _, key, raw, err := s.admitJob(ctx, tx, ring, m)
+	if err != nil || raw != nil {
+		return raw, err
+	}
+	return json.Marshal(Outcome{Status: "unknown", Key: key})
+}
+
+// Publish accepts the batch checked by the page owner outside SQLite. It
+// reauthenticates the exact bytes and rechecks all preparation fences.
+func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	m := job.Manifest
+	current, cert, key, saved, err := s.admitJob(ctx, tx, ring, m)
+	if err != nil {
+		return nil, 0, err
+	}
+	objects, err := job.Verify(packet, cert.SigningKey[:])
+	if err != nil {
+		return nil, 0, err
+	}
+	if saved != nil {
+		return saved, Replay, nil
+	}
+	out := Outcome{Key: key, Status: "rejected"}
+	charge := len(key.OperationID) + 32 + len("content") + len(key.SpaceID) + len(key.PageID) + len(key.OriginalEpoch) + len(key.StreamID)
+	if _, err = tx.ExecContext(ctx, "SAVEPOINT publication"); err != nil {
+		return nil, 0, err
+	}
+	switch {
+	case !current.Authority.Policy.Writable():
+		out.Code = "COLAB_PAGE_INACTIVE"
+	case !current.same(base) || current.Revision != m.BaseRevision || current.Authority.PublicationHead() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
+		out.Code = "COLAB_STALE_BASE"
+	default:
+		err = capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)
+		for _, obj := range objects {
+			if err != nil {
+				break
+			}
+			h, headerErr := obj.Header()
+			if headerErr != nil {
+				return nil, 0, headerErr
+			}
+			hash, hashErr := obj.Hash()
+			if hashErr != nil {
+				return nil, 0, hashErr
+			}
+			seq, _ := colabmodel.Decimal(h.Context.StreamSeq, false)
+			e := Envelope{Stream{m.PageID, m.StreamID, current.Authority.Policy.Epoch}, Namespace(m.Kind), seq, hash, h.Context.PrevHash, obj.Bytes()}
+			var result Accepted
+			result, err = s.appendIn(ctx, tx, e, true)
+			if err == nil && result != New {
+				err = ErrGap
+			}
+		}
+		switch {
+		case errors.Is(err, ErrCapacity):
+			out.Code = "COLAB_CAPACITY"
+		case errors.Is(err, ErrGap), errors.Is(err, ErrConflict):
+			out.Code = "COLAB_STREAM_GAP"
+		case err != nil:
+			return nil, 0, err
+		default:
+			next, err := snapshot(ctx, tx, ring, m.PageID)
+			if err != nil {
+				return nil, 0, err
+			}
+			last := m.Entries[len(m.Entries)-1]
+			out = Outcome{Status: "committed", Key: key, Count: len(objects), Position: &Position{last.Seq, last.EnvelopeHash}, Revision: next.Revision, Evidence: m.Evidence}
+		}
+	}
+	if out.Status == "rejected" {
+		if _, err = tx.ExecContext(ctx, "ROLLBACK TO publication"); err != nil {
+			return nil, 0, err
+		}
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = capacity(ctx, tx, m.PageID, charge+len(raw), 1); err != nil {
+		return nil, 0, err
+	}
+	digest, _ := colabmodel.Binary(key.JobDigest, 32)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO owner_operations(id,digest,outcome,publication_kind,space,page,original_epoch,original_stream) VALUES (?,?,?,'content',?,?,?,?)`, m.OperationID, digest, raw, m.SpaceID, m.PageID, m.Epoch, m.StreamID); err != nil {
+		return nil, 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return bytes.Clone(raw), New, nil
+}
