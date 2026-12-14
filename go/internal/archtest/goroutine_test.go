@@ -9,23 +9,24 @@ import (
 	"testing"
 )
 
-// concurrentPackages are the only production packages that start goroutines.
-// For a new go statement elsewhere, move the concurrency into an existing
-// owner or agree the new owner with the lead and update this list and
-// the corresponding CI race selection together.
+// concurrentPackages lists production goroutine owners. Agree new owners
+// with the lead and update the CI race selection together with this guard.
 var concurrentPackages = []string{
-	"internal/cli",
-	"internal/adapters/pty",
-	"internal/adapters/process",
+	// Full-package race coverage.
 	"internal/adapters/channel",
-	"internal/adapters/tick",
+	"internal/adapters/extserve",
+	"internal/adapters/process",
+	"internal/adapters/pty",
 	"internal/adapters/release",
 	"internal/adapters/remote/door",
 	"internal/adapters/remote/objecthub",
-	// The object channel bus: one reader goroutine per opened channel.
+	"internal/adapters/tick",
 	"internal/extobjects/carrier",
 	"internal/ops/run",
-	"internal/adapters/extserve",
+
+	// CLI and storage both exercise concurrency, but storage only starts
+	// goroutines in tests and must stay outside the production allowlist.
+	"internal/cli",
 }
 
 func TestGoroutinesOnlyInConcurrentPackages(t *testing.T) {
@@ -42,10 +43,19 @@ func TestGoroutinesOnlyInConcurrentPackages(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(tree, func(n ast.Node) bool {
-			if g, ok := n.(*ast.GoStmt); ok {
-				t.Errorf("%s: a go statement outside the concurrent packages (%s); see concurrentPackages",
-					fset.Position(g.Pos()), strings.Join(concurrentPackages, ", "))
+			switch node := n.(type) {
+			case *ast.GoStmt:
+			case *ast.CallExpr:
+				// objecthub, for example, launches only via WaitGroup.Go.
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Go" {
+					return true
+				}
+			default:
+				return true
 			}
+			t.Errorf("%s: goroutine outside the concurrent packages (%s); see concurrentPackages",
+				fset.Position(n.Pos()), strings.Join(concurrentPackages, ", "))
 			return true
 		})
 	}
