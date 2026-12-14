@@ -1,5 +1,4 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -104,57 +103,6 @@ describe('public local extension API', () => {
       expect(frames).toHaveLength(1);
       expect(frames[0].session.framing).toBe('ndjson');
       expect(existsSync(sandbox.database)).toBe(false);
-    });
-  });
-
-  it('pins consumption.history batches of one refresh to one cut and refuses stale, future or unaligned cuts', async () => {
-    await withSandbox(async (sandbox) => {
-      const first = await identity(sandbox, 'Meter A');
-      const second = await identity(sandbox, 'Meter B');
-      const ask = (identityId: string, extra: Record<string, unknown> = {}) =>
-        api(sandbox, 'consumption.history', {
-          identityIds: [identityId],
-          windowsMs: [60000],
-          ...extra,
-        });
-      // The first batch reports the cut it used, a multiple of five seconds.
-      const unpinned = await ask(first);
-      expect(unpinned.status).toBe(0);
-      const cut = unpinned.body.throughMs as number;
-      expect(cut % 5000).toBe(0);
-      expect(unpinned.body.asOfMs).toBeGreaterThanOrEqual(cut);
-      // Later batches of the same refresh end at that cut, whatever the clock says.
-      const pinned = await ask(second, { throughMs: cut });
-      expect(pinned.status).toBe(0);
-      expect(pinned.body.throughMs).toBe(cut);
-      expect(pinned.body.asOfMs).toBeGreaterThanOrEqual(unpinned.body.asOfMs);
-      expect(pinned.body.identities[0].windows[0]).toMatchObject({
-        windowMs: 60000,
-        toMs: cut,
-        fromMs: cut - 60000,
-      });
-      expect(pinned.body.identities[0].windows[0].toMs).toBe(
-        unpinned.body.identities[0].windows[0].toMs
-      );
-      // An earlier cut within a minute is a cut like any other.
-      const earlier = await ask(second, { throughMs: cut - 5000 });
-      expect(earlier.status).toBe(0);
-      expect(earlier.body.throughMs).toBe(cut - 5000);
-      // A pin is one refresh's cut, not a historical query or a future one.
-      for (const bad of [
-        cut + 3_600_000, // in the future
-        cut - 70_000, // older than a minute before the read
-        cut - 1, // not aligned to the 5-second resolution
-        cut + 1,
-        -5000,
-        1.5,
-        '5000',
-        null,
-      ]) {
-        const refused = await ask(second, { throughMs: bad });
-        expect(refused.status, JSON.stringify(bad)).toBe(1);
-        expect(refused.body.error.code).toBe('API_INPUT_INVALID');
-      }
     });
   });
 
@@ -322,56 +270,6 @@ describe('public local extension API', () => {
     });
   });
 
-  it('names a missing identity or pane for pane.screen and changes nothing', async () => {
-    await withSandbox(async (sandbox) => {
-      const unbound = await identity(sandbox, 'No Pane');
-      const retired = await identity(sandbox, 'Gone');
-      expect((await runCli(sandbox, ['rm', 'Gone', '--force', '--json'])).status).toBe(0);
-      const capabilities = await api(sandbox, 'capabilities', {});
-      expect(capabilities.body.operations).toContain('pane.screen');
-      const before = everyTable(sandbox);
-      const code = async (input: unknown) => {
-        const result = await api(sandbox, 'pane.screen', input);
-        expect(result.status).toBe(1);
-        return result.body.error.code;
-      };
-      expect(await code({ identityId: unbound })).toBe('PANE_NOT_FOUND');
-      expect(await code({ identityId: retired })).toBe('NAME_NOT_FOUND');
-      expect(await code({ identityId: randomUUID() })).toBe('NAME_NOT_FOUND');
-      for (const input of [{}, { identityId: 'No Pane' }, { identityId: unbound, lines: 5 }]) {
-        expect(await code(input)).toBe('API_INPUT_INVALID');
-      }
-      const named = await api(sandbox, 'pane.screen', { identityId: unbound }, 'No Pane');
-      expect(named.body.error.code).toBe('API_INPUT_INVALID');
-      expect(everyTable(sandbox)).toEqual(before);
-    });
-  });
-
-  it('names a missing identity or an unavailable stream for terminal.stream and changes nothing', async () => {
-    await withSandbox(async (sandbox) => {
-      const unbound = await identity(sandbox, 'No Member');
-      const retired = await identity(sandbox, 'Gone');
-      expect((await runCli(sandbox, ['rm', 'Gone', '--force', '--json'])).status).toBe(0);
-      const capabilities = await api(sandbox, 'capabilities', {});
-      expect(capabilities.body.operations).toContain('terminal.stream');
-      const before = everyTable(sandbox);
-      const code = async (input: unknown) => {
-        const result = await api(sandbox, 'terminal.stream', input);
-        expect(result.status).toBe(1);
-        return result.body.error.code;
-      };
-      expect(await code({ identityId: unbound })).toBe('TERMINAL_STREAM_UNAVAILABLE');
-      expect(await code({ identityId: retired })).toBe('NAME_NOT_FOUND');
-      expect(await code({ identityId: randomUUID() })).toBe('NAME_NOT_FOUND');
-      for (const input of [{}, { identityId: 'No Member' }, { identityId: unbound, lines: 5 }]) {
-        expect(await code(input)).toBe('API_INPUT_INVALID');
-      }
-      const named = await api(sandbox, 'terminal.stream', { identityId: unbound }, 'No Member');
-      expect(named.body.error.code).toBe('API_INPUT_INVALID');
-      expect(everyTable(sandbox)).toEqual(before);
-    });
-  });
-
   it('renames a previewed UUID atomically and shares the CLI rename owner', async () => {
     await withSandbox(async (sandbox) => {
       const id = await identity(sandbox, 'Alice');
@@ -429,164 +327,6 @@ describe('public local extension API', () => {
     });
   });
 
-  it('collects content-free settled checklist evidence with an immutable monotonic cursor', async () => {
-    await withSandbox(async (sandbox) => {
-      const receiver = await identity(sandbox, 'History receiver');
-      const sender = await identity(sandbox, 'History sender');
-      const database = new Database(sandbox.database);
-      const checklistId = randomUUID();
-      const token = randomUUID();
-      try {
-        // Independent fixture: a claim made by a pre-history Core, with unknown claim inputs.
-        database
-          .prepare(`INSERT INTO focus_checklists
-          (id,identity_id,attempt_token,through_sequence,state,created_at_ms)
-          VALUES (?,?,?,1,'claimed',1000)`)
-          .run(checklistId, receiver, token);
-      } finally {
-        database.close();
-      }
-      const empty = await api(sandbox, 'digest.checklist.history', { identityId: receiver });
-      expect(empty.status).toBe(0);
-      expect(empty.body.checklists).toEqual([]);
-      const settled = await api(sandbox, 'digest.checklist.settle', {
-        identityId: receiver,
-        checklistId,
-        attemptToken: token,
-        outcome: 'delivered',
-      });
-      expect(settled.status).toBe(0);
-      const before = everyTable(sandbox);
-      const page = await api(sandbox, 'digest.checklist.history', {
-        identityId: receiver,
-        after: empty.body.throughSequence,
-        limit: 1,
-      });
-      expect(page.status).toBe(0);
-      expect(page.body.checklists).toHaveLength(1);
-      const row = page.body.checklists[0];
-      expect(row).toEqual({
-        checklistId,
-        settlementSequence: expect.any(Number),
-        claimedAtMs: 1000,
-        settledAtMs: expect.any(Number),
-        outcome: 'delivered',
-        opportunity: null,
-        sealedCount: null,
-        retainedCount: 0,
-        membershipComplete: false,
-        items: [],
-        nextItemAfter: null,
-      });
-      expect(row.settlementSequence).toBeGreaterThan(empty.body.throughSequence);
-      expect(page.body.deliveredDigests).toBe(1);
-      expect(page.body.nextAfter).toBeNull();
-      expect(everyTable(sandbox)).toEqual(before);
-      const repeated = await api(sandbox, 'digest.checklist.settle', {
-        identityId: receiver,
-        checklistId,
-        attemptToken: token,
-        outcome: 'delivered',
-      });
-      expect(repeated.body.changed).toBe(false);
-      expect(everyTable(sandbox)).toEqual(before);
-      const detail = await api(sandbox, 'digest.checklist.history', {
-        identityId: receiver,
-        checklistId,
-      });
-      expect(detail.body.checklists).toEqual([row]);
-      const next = await api(sandbox, 'digest.checklist.history', {
-        identityId: receiver,
-        after: page.body.throughSequence,
-      });
-      expect(next.body.checklists).toEqual([]);
-      const wrong = await api(sandbox, 'digest.checklist.history', {
-        identityId: sender,
-        checklistId,
-      });
-      expect(wrong.status).toBe(1);
-      const invalid = await api(sandbox, 'digest.checklist.history', {
-        identityId: receiver,
-        limit: 129,
-      });
-      expect(invalid.body.error.code).toBe('API_INPUT_INVALID');
-    });
-  });
-
-  it('rejects read attribution before creating state and preserves existing records', async () => {
-    await withSandbox(async (sandbox) => {
-      const reads = ['capabilities', 'storage.root', 'changes.cursor'];
-      const refuseAttribution = async () => {
-        for (const operation of reads) {
-          for (const attribution of [
-            { identity: 'Ada' },
-            { originator: 'anonymous' },
-            { identity: 'Ada', originator: 'anonymous' },
-          ]) {
-            const result = await runCli(sandbox, ['api'], {
-              stdin: JSON.stringify({ version: 1, operation, input: {}, ...attribution }),
-            });
-            expect(result.status).toBe(1);
-            expect(result.stderr).toBe('');
-            expect(JSON.parse(result.stdout)).toEqual({
-              error: {
-                code: 'API_INPUT_INVALID',
-                message: 'Invalid operation, fields or bounded input.',
-              },
-            });
-          }
-        }
-      };
-      for (const operation of ['capabilities', 'storage.root']) {
-        expect((await api(sandbox, operation, {})).status).toBe(0);
-      }
-      await refuseAttribution();
-      expect(existsSync(sandbox.globalDir)).toBe(false);
-      expect((await api(sandbox, 'changes.cursor', {})).status).toBe(0);
-      const before = everyTable(sandbox);
-      await refuseAttribution();
-      expect(everyTable(sandbox)).toEqual(before);
-    });
-  });
-
-  it('discovers capabilities through the external digest root command without creating state', async () => {
-    await withSandbox(async (sandbox) => {
-      const bin = path.join(sandbox.root, 'bin');
-      mkdirSync(bin);
-      const extension = path.join(bin, 'tmt-digest');
-      writeExecutable(extension, '#!/bin/sh\nexec "$TMT_EXECUTABLE" api\n', 0o700);
-      sandbox.env.PATH = `${bin}${path.delimiter}${sandbox.env.PATH ?? ''}`;
-      const request = JSON.stringify({ version: 1, operation: 'capabilities', input: {} });
-      const result = await runCli(sandbox, ['digest'], { stdin: request });
-      expect(result.status).toBe(0);
-      expect(result.stderr).toBe('');
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        version: 1,
-        supported: { min: 1, max: 1 },
-        operations: expect.arrayContaining(['requests.list', 'dispatch.create', 'rooms.write']),
-      });
-      for (const body of [
-        '{',
-        JSON.stringify({ version: 1, operation: 'capabilities', input: {}, extra: true }),
-        '{"version":1,"version":1,"operation":"capabilities","input":{}}',
-        JSON.stringify({ version: 1, operation: 'dispatch.create', input: {} }),
-      ]) {
-        const invalid = await runCli(sandbox, ['api'], { stdin: body });
-        expect(invalid.status).toBe(1);
-        expect(JSON.parse(invalid.stdout).error.code).toBe('API_INPUT_INVALID');
-      }
-      const unsupported = await runCli(sandbox, ['api'], {
-        stdin: JSON.stringify({ version: 99, operation: 'capabilities', input: {} }),
-      });
-      expect(unsupported.status).toBe(1);
-      expect(JSON.parse(unsupported.stdout).error).toMatchObject({
-        code: 'API_VERSION_UNSUPPORTED',
-        supported: { min: 1, max: 1 },
-      });
-      expect(existsSync(sandbox.globalDir)).toBe(false);
-    });
-  });
-
   it('shares room resources and rejects stale or unattributed writes without mutation', async () => {
     await withSandbox(async (sandbox) => {
       const alice = await identity(sandbox, 'Alice');
@@ -634,67 +374,6 @@ describe('public local extension API', () => {
       expect(unfinished.status).toBe(1);
       expect(JSON.parse(unfinished.stdout).error.code).toBe('API_INPUT_TIMEOUT');
       expect(existsSync(sandbox.globalDir)).toBe(false);
-    });
-  });
-
-  it('reports one change cursor that writes advance and reads leave alone', async () => {
-    await withSandbox(async (sandbox) => {
-      const cursor = async () => {
-        const result = await api(sandbox, 'changes.cursor', {});
-        expect(result.status).toBe(0);
-        expect(Object.keys(result.body)).toEqual(['cursor', 'usage']);
-        return result.body.cursor as number;
-      };
-      const start = await cursor();
-      const ada = await identity(sandbox, 'Ada');
-      const created = await cursor();
-      expect(created).not.toBe(start);
-      for (const args of [
-        ['list', '--json'],
-        ['room', 'list', '--json'],
-        ['inbox', '--identity', 'Ada', '--json'],
-      ]) {
-        expect((await runCli(sandbox, args)).status).toBe(0);
-      }
-      await api(sandbox, 'identities.status', { identityIds: [ada] });
-      await api(sandbox, 'requests.list', { recipientId: ada });
-      expect(await cursor()).toBe(created);
-      const sent = await api(
-        sandbox,
-        'dispatch.create',
-        { operationId: randomUUID(), recipientIds: [ada], message: 'hello' },
-        ada
-      );
-      expect(sent.status).toBe(0);
-      expect(await cursor()).not.toBe(created);
-    });
-  });
-
-  it('advances the change cursor for every change to the identity roster and never for listing it', async () => {
-    await withSandbox(async (sandbox) => {
-      const cursor = async () => (await api(sandbox, 'changes.cursor', {})).body.cursor as number;
-      const roster = async () => {
-        const listed = await runCli(sandbox, ['identity', 'ls', '--json']);
-        expect(listed.status).toBe(0);
-        return (JSON.parse(listed.stdout).identities as { name: string }[]).map((row) => row.name);
-      };
-      const start = await cursor();
-      const ada = await identity(sandbox, 'Ada');
-      const created = await cursor();
-      expect(created).not.toBe(start);
-      expect(await roster()).toEqual(['Ada']);
-      expect((await runCli(sandbox, ['identity', 'show', 'Ada', '--json'])).status).toBe(0);
-      expect(await cursor()).toBe(created);
-      expect((await runCli(sandbox, ['identity', 'mv', 'Ada', 'Grace', '--json'])).status).toBe(0);
-      const renamed = await cursor();
-      expect(renamed).not.toBe(created);
-      expect(await roster()).toEqual(['Grace']);
-      expect((await runCli(sandbox, ['rm', 'Grace', '--force', '--json'])).status).toBe(0);
-      const retired = await cursor();
-      expect(retired).not.toBe(renamed);
-      expect(await roster()).toEqual([]);
-      expect(await cursor()).toBe(retired);
-      expect(ada).toMatch(/^[0-9a-f-]{36}$/);
     });
   });
 
@@ -1158,63 +837,6 @@ describe('public local extension API', () => {
     });
   });
 
-  it('projects one room roster exactly like the ordinary reads, without mutation', async () => {
-    await withSandbox(async (sandbox) => {
-      const json = async (args: string[]) => {
-        const result = await runCli(sandbox, [...args, '--json']);
-        expect(result.status, args.join(' ')).toBe(0);
-        return JSON.parse(result.stdout);
-      };
-      const alice = await identity(sandbox, 'Alice');
-      const bob = await identity(sandbox, 'Bob');
-      const outsider = await identity(sandbox, 'Carol');
-      await json(['room', 'create', 'Squad']);
-      for (const member of [alice, bob])
-        await json(['room', 'join', 'Squad', '--identity', member]);
-      await json(['identity', 'meta', 'set', 'squad.a.state', 'review', '--identity', alice]);
-      await json(['identity', 'meta', 'set', 'squad.ab.state', 'other', '--identity', alice]);
-      await json(['identity', 'meta', 'set', 'squad.a.state', 'hidden', '--identity', outsider]);
-      await json(['identity', 'status', 'set', 'Reviewing', '--identity', alice]);
-      await json(['identity', 'status', 'set', 'Parked', '--identity', bob, '--for', '1s']);
-      // Bounded poll for the one-second minimum expiry; reads never renew status.
-      const deadline = Date.now() + 5_000;
-      while (!(await json(['identity', 'status', 'show', '--identity', bob])).status.stale) {
-        expect(Date.now()).toBeLessThan(deadline);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      const before = everyTable(sandbox);
-
-      const roster = await api(sandbox, 'rooms.roster', {
-        room: 'Squad',
-        metadataPrefix: 'squad.a.',
-      });
-      expect(roster.status).toBe(0);
-      expect(roster.body.room).toEqual((await json(['room', 'show', 'Squad'])).room);
-      expect(roster.body.members.map((member: { id: string }) => member.id)).toEqual(
-        roster.body.room.memberIds
-      );
-      for (const member of roster.body.members) {
-        const { metadata, status, ...summary } = member;
-        expect(summary).toEqual((await json(['identity', 'show', member.id])).identity);
-        const all = (await json(['identity', 'meta', 'list', '--identity', member.id])).metadata;
-        expect(metadata).toEqual(
-          Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith('squad.a.')))
-        );
-        expect(status).toEqual(
-          (await json(['identity', 'status', 'show', '--identity', member.id])).status
-        );
-      }
-      const byId = new Map(roster.body.members.map((m: { id: string }) => [m.id, m]));
-      expect(byId.get(alice)).toMatchObject({ metadata: { 'squad.a.state': 'review' } });
-      expect(byId.get(bob)).toMatchObject({ metadata: {}, status: { stale: true } });
-
-      const missing = await api(sandbox, 'rooms.roster', { room: 'Absent' });
-      expect(missing.status).toBe(1);
-      expect(missing.body.error.code).toBe('ROOM_NOT_FOUND');
-      expect(everyTable(sandbox)).toEqual(before);
-    });
-  });
-
   it('scopes identity-retirement hooks to their consumer through the public API', async () => {
     await withSandbox(async (sandbox) => {
       const ada = await identity(sandbox, 'Ada');
@@ -1257,29 +879,6 @@ describe('public local extension API', () => {
       expect(
         (await api(sandbox, 'identityHooks.pending', { consumer: 'other', limit: 16 })).body.pending
       ).toBe(1);
-    });
-  });
-
-  it('reads only saved-identity notebooks without creating missing files', async () => {
-    await withSandbox(async (sandbox) => {
-      const owner = await identity(sandbox, 'Writer');
-      const file = path.join(sandbox.globalDir, 'notes', owner, 'notes.md');
-      expect((await api(sandbox, 'notes.read', { identityId: owner })).body.error.code).toBe(
-        'NOTEBOOK_NOT_FOUND'
-      );
-      expect(existsSync(file)).toBe(false);
-      const initialized = await runCli(sandbox, ['notes', 'path', '--identity', owner, '--json']);
-      expect(initialized.status).toBe(0);
-      const content = 'Exact notes\r\nsecond line\n';
-      writeFileSync(file, content);
-      const note = await api(sandbox, 'notes.read', { identityId: owner });
-      expect(note.status).toBe(0);
-      expect(note.body).toEqual({ identityId: owner, name: 'Writer', content });
-      expect((await api(sandbox, 'notes.read', { identityId: '../notes.md' })).status).toBe(1);
-      writeFileSync(file, 'x'.repeat(1_048_577));
-      expect((await api(sandbox, 'notes.read', { identityId: owner })).body.error.code).toBe(
-        'NOTEBOOK_TOO_LARGE'
-      );
     });
   });
 

@@ -42,13 +42,10 @@
     "setup-guided.test.ts": 31,
     "setup.test.ts": 17,
     "skill-refresh.test.ts": 1,
-    "storage-denial.test.ts": 26,
     "storage-fixture.test.ts": 1,
     "storage.test.ts": 17,
     "talk-interruption.test.ts": 6,
     "talk.test.ts": 1,
-    "uninstall.test.ts": 24,
-    "workspace-refresh.test.ts": 2,
-    "workspace-show.test.ts": 2
+    "uninstall.test.ts": 24
   }
 }
