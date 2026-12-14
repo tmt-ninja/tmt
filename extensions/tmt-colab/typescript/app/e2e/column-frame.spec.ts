@@ -55,15 +55,6 @@ const column = (width: number) => {
 };
 const blocks = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'grid', 'stubborn', 'b9'];
 
-test('the parent stylesheet and the render frame declare one marker lane', async ({ page }) => {
-  await mount(page, 'column');
-  const lane = (node: Element) => getComputedStyle(node).getPropertyValue('--colab-lane').trim();
-  const parent = await page.locator('.canvas[data-layout="column"]').evaluate(lane);
-  const inFrame = await frame(page).locator('html').evaluate(lane);
-  expect(parent).toBe(`${LANE}px`);
-  expect(inFrame).toBe(parent);
-});
-
 for (const width of [1440, 390])
   for (const layout of ['column', 'full'] as const)
     test(`${layout} pages put every top-level block on one column at ${width}`, async ({
@@ -91,52 +82,50 @@ for (const width of [1440, 390])
           path: capturePath(`column-frame-${layout}-${width}.png`),
           fullPage: true,
         });
+      if (layout === 'column') {
+        await test.step('gaps between blocks are 16, tight 8 and loose 40 px', async () => {
+          const gap = async (before: string, after: string) =>
+            (await edges(frame(page).locator(`#${after}`))).top -
+            (await edges(frame(page).locator(`#${before}`))).bottom;
+          expect(await gap('b1', 'b2')).toBeCloseTo(16, 0);
+          expect(await gap('b2', 'b3')).toBeCloseTo(16, 0);
+          // The author's 40 px section margins and the paragraph's own bottom margin change nothing.
+          expect(await gap('b4', 'b5')).toBeCloseTo(8, 0);
+          expect(await gap('b5', 'b6')).toBeCloseTo(40, 0);
+          expect(await gap('b6', 'grid')).toBeCloseTo(16, 0);
+        });
+        await test.step('a full block touches both edges and keeps its text on the column', async () => {
+          const block = await edges(frame(page).locator('#b7'));
+          expect(block.left).toBeCloseTo(0, 0);
+          expect(block.right).toBeCloseTo(size, 0);
+          for (const id of ['full-title', 'full-text'])
+            expect((await edges(frame(page).locator(`#${id}`))).left).toBeCloseTo(want.left, 0);
+          expect((await edges(frame(page).locator('#full-text'))).right).toBeLessThanOrEqual(
+            want.right + 0.5,
+          );
+        });
+        if (width === 1440) {
+          await test.step('the parent stylesheet and the render frame declare one marker lane', async () => {
+            const lane = (node: Element) =>
+              getComputedStyle(node).getPropertyValue('--colab-lane').trim();
+            const parent = await page.locator('.canvas[data-layout="column"]').evaluate(lane);
+            const inFrame = await frame(page).locator('html').evaluate(lane);
+            expect(parent).toBe(`${LANE}px`);
+            expect(inFrame).toBe(parent);
+          });
+          await test.step('author width, max-width and horizontal margins cannot change a block', async () => {
+            const block = await edges(frame(page).locator('#stubborn'));
+            expect(block.left).toBeCloseTo(want.left, 0);
+            expect(block.right).toBeCloseTo(want.right, 0);
+            // Colours and inner layout stay the author's: the grid keeps two cells.
+            const cells = frame(page).locator('#grid > div');
+            const [first, second] = [await edges(cells.nth(0)), await edges(cells.nth(1))];
+            expect(second.left).toBeGreaterThan(first.right - 1);
+            expect(Math.abs(second.top - first.top)).toBeLessThan(1);
+          });
+        }
+      }
     });
-
-for (const width of [1440, 390])
-  test(`gaps between blocks are 16, tight 8 and loose 40 px at ${width}`, async ({ page }) => {
-    await mount(page, 'column', width);
-    const gap = async (before: string, after: string) =>
-      (await edges(frame(page).locator(`#${after}`))).top -
-      (await edges(frame(page).locator(`#${before}`))).bottom;
-    expect(await gap('b1', 'b2')).toBeCloseTo(16, 0);
-    expect(await gap('b2', 'b3')).toBeCloseTo(16, 0);
-    // The author's 40 px section margins and the paragraph's own bottom margin change nothing.
-    expect(await gap('b4', 'b5')).toBeCloseTo(8, 0);
-    expect(await gap('b5', 'b6')).toBeCloseTo(40, 0);
-    expect(await gap('b6', 'grid')).toBeCloseTo(16, 0);
-  });
-
-test('a full block touches both edges, the marker lane included, and keeps its text on the column', async ({
-  page,
-}) => {
-  for (const width of [1440, 390]) {
-    await mount(page, 'column', width);
-    const size = await frameWidth(page);
-    const want = column(size);
-    const block = await edges(frame(page).locator('#b7'));
-    expect(block.left).toBeCloseTo(0, 0);
-    expect(block.right).toBeCloseTo(size, 0);
-    for (const id of ['full-title', 'full-text'])
-      expect((await edges(frame(page).locator(`#${id}`))).left).toBeCloseTo(want.left, 0);
-    expect((await edges(frame(page).locator('#full-text'))).right).toBeLessThanOrEqual(
-      want.right + 0.5,
-    );
-  }
-});
-
-test('author width, max-width and horizontal margins cannot change a block', async ({ page }) => {
-  await mount(page, 'column');
-  const want = column(await frameWidth(page));
-  const block = await edges(frame(page).locator('#stubborn'));
-  expect(block.left).toBeCloseTo(want.left, 0);
-  expect(block.right).toBeCloseTo(want.right, 0);
-  // Colours and inner layout stay the author's: the grid keeps two cells.
-  const cells = frame(page).locator('#grid > div');
-  const [first, second] = [await edges(cells.nth(0)), await edges(cells.nth(1))];
-  expect(second.left).toBeGreaterThan(first.right - 1);
-  expect(Math.abs(second.top - first.top)).toBeLessThan(1);
-});
 
 for (const layout of ['freeform', 'canvas', undefined] as const)
   test(`${layout ?? 'unset'} pages keep the author's own layout`, async ({ page }) => {
