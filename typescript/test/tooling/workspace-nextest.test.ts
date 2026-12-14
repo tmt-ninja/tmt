@@ -232,6 +232,48 @@ describe('nextest terminal status evidence', () => {
     ).toThrow('unexpected terminal record');
   });
 
+  it('keeps a failed test visible after a large nextest inventory without losing evidence', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'workspace-large-list-'));
+    try {
+      const module = new URL('../../scripts/workspace-nextest.mjs', import.meta.url).href;
+      const script = `
+        import { runWorkspacePhase } from ${JSON.stringify(module)};
+        const directory = ${JSON.stringify(root)};
+        const inventory = JSON.stringify({payload:'x'.repeat(1024 ** 2)});
+        const list = await runWorkspacePhase(directory, 'downloaded-extract-list', 'cargo-nextest', ['nextest','list'], {
+          spawn: () => ({status: 0, signal: null, stdout: inventory, stderr: 'Extracted 133 files\\n'}),
+        });
+        if (list !== inventory) throw new Error('inventory truncated');
+        await runWorkspacePhase(directory, 'nextest-execution', 'cargo-nextest', ['nextest','run'], {
+          spawn: () => ({status: 100, signal: null, stdout: '', stderr: ' FAIL [ 2.665s] ( 203/1634) suite stale_base\\n'}),
+        });
+      `;
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        maxBuffer: 64 * 1024,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      const inventory = JSON.stringify({ payload: 'x'.repeat(1024 ** 2) });
+      expect(result.stdout).toContain(
+        `list bytes=${Buffer.byteLength(inventory)} log=downloaded-extract-list.log\n`
+      );
+      expect(result.stderr).toContain('Extracted 133 files');
+      expect(result.stderr).toContain(
+        'failed phase=nextest-execution exit=100 signal=none error=none FAIL suite stale_base'
+      );
+      expect(readFileSync(path.join(root, 'downloaded-extract-list.log'), 'utf8')).toBe(
+        inventory + 'Extracted 133 files\n'
+      );
+      expect(readFileSync(path.join(root, 'nextest-execution.log'), 'utf8')).toBe(
+        ' FAIL [ 2.665s] ( 203/1634) suite stale_base\n'
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('drains a successful phase before a subsequent verification failure exits', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'workspace-output-drain-'));
     try {
