@@ -442,6 +442,11 @@ a.work-row-title:hover {
 .page-meta-tags {
   align-items: center;
 }
+/* Constrain the picker's theme wrapper and trigger so long chips can ellipsize. */
+.page-meta-tags > [data-tmt-ui],
+.page-meta-labels {
+  max-inline-size: 100%;
+}
 .page-meta-owner,
 .page-meta-add {
   display: inline-flex;
