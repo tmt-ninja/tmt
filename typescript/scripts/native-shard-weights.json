@@ -31,7 +31,6 @@
     "native-installation.test.ts": 38,
     "notes.test.ts": 5,
     "ops.test.ts": 160,
-    "profile.test.ts": 6,
     "reply-batching.test.ts": 27,
     "response.test.ts": 20,
     "room.test.ts": 7,

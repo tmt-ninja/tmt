@@ -90,7 +90,6 @@
   "test/native/native-installation.test.ts": 53.457,
   "test/native/notes.test.ts": 4.335,
   "test/native/ops.test.ts": 181.324,
-  "test/native/profile.test.ts": 6.888,
   "test/native/reply-batching.test.ts": 30.894,
   "test/native/response.test.ts": 21.062,
   "test/native/room.test.ts": 8.562,

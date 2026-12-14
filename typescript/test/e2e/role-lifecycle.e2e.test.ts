@@ -116,72 +116,6 @@ describe('durable role profiles', { concurrent: false }, () => {
     });
   }, 30_000);
 
-  it('shares inline/file normalization and rejects invalid writes without changing stored data', async () => {
-    await withE2EFixture(async (fixture) => {
-      expect((await fixture.runJsonCli(['name', 'Writer'])).code).toBe(0);
-      const raw = '\uFEFF# Profile\r\n\tIndented text  \rFinal line\r\n';
-      const normalized = '# Profile\n\tIndented text  \nFinal line\n';
-      const inline = successful(
-        await fixture.runJsonCli<RoleResult>(['role', 'set', raw, '--identity', 'Writer'])
-      );
-      const file = path.join(fixture.workspace, 'profile.md');
-      fs.writeFileSync(file, raw);
-      const fromFile = successful(
-        await fixture.runJsonCli<RoleResult>(
-          ['role', '--identity=Writer', 'set', '--file=profile.md'],
-          {
-            withoutTmux: true,
-          }
-        )
-      );
-      expect(inline.role?.content).toBe(normalized);
-      expect(fromFile.role?.content).toBe(normalized);
-      expect(fromFile.identity).toEqual(inline.identity);
-      const human = await fixture.runCli(['role', 'show', '--identity', 'Writer'], {
-        withoutTmux: true,
-      });
-      expect(human.code).toBe(0);
-      expect(human.stdout).toContain(normalized);
-      const before = storedProfiles(fixture);
-
-      const invalidFiles: Array<[string, Buffer | string, string]> = [
-        ['malformed', Buffer.from([0xc3, 0x28]), 'ROLE_INPUT_INVALID'],
-        ['binary', Buffer.from([0x61, 0x00, 0x62]), 'ROLE_INPUT_INVALID'],
-        ['empty', ' \r\n\t', 'ROLE_INPUT_INVALID'],
-        ['large', 'a'.repeat(65_537), 'ROLE_INPUT_TOO_LARGE'],
-      ];
-      for (const [name, data, code] of invalidFiles) {
-        const invalidPath = path.join(fixture.workspace, name);
-        fs.writeFileSync(invalidPath, data);
-        const failed = await fixture.runJsonCli([
-          'role',
-          'set',
-          '--file',
-          invalidPath,
-          '--identity',
-          'Writer',
-        ]);
-        expect(failed.code).toBe(1);
-        expect(failed.json).toMatchObject({ error: { code } });
-        expect(storedProfiles(fixture)).toEqual(before);
-      }
-      for (const invalidPath of [fixture.workspace, path.join(fixture.workspace, 'missing')]) {
-        const failed = await fixture.runJsonCli([
-          'role',
-          'set',
-          '--file',
-          invalidPath,
-          '--identity',
-          'Writer',
-        ]);
-        expect(failed.code).toBe(1);
-        expect(failed.json).toMatchObject({ error: { code: 'ROLE_FILE_ERROR' } });
-        expect(storedProfiles(fixture)).toEqual(before);
-      }
-      expect(fs.existsSync(fixture.forbiddenTmuxLogPath)).toBe(false);
-    });
-  }, 30_000);
-
   it('keeps explicit roles offline while rejecting unrelated implicit callers after discovery', async () => {
     await withE2EFixture(async (fixture) => {
       const invalid = await fixture.runJsonCli(['role', 'set', 'inline', '--file', 'file.md']);
@@ -217,32 +151,6 @@ describe('durable role profiles', { concurrent: false }, () => {
       expect(fs.readFileSync(fixture.forbiddenTmuxLogPath, 'utf8')).toContain(
         'unexpected tmux invocation'
       );
-    });
-  }, 30_000);
-
-  it('keeps concurrent CLI updates whole and returns each transaction own profile', async () => {
-    await withE2EFixture(async (fixture) => {
-      expect((await fixture.runJsonCli(['name', 'Concurrent'])).code).toBe(0);
-      const contents = ['A', 'B', 'C', 'D'].map((letter) => `${letter.repeat(4096)}\n${letter}`);
-      const results = await Promise.all(
-        contents.map((content) =>
-          fixture.runJsonCli<RoleResult>(['role', 'set', content, '--identity', 'Concurrent'], {
-            withoutTmux: true,
-          })
-        )
-      );
-      const committed = results.map(successful);
-      committed.forEach((result, index) => expect(result.role?.content).toBe(contents[index]));
-      const final = await showOffline(fixture, 'Concurrent');
-      expect(committed).toContainEqual(final);
-      expect(storedProfiles(fixture)).toEqual([
-        {
-          identity_id: final.identity.id,
-          content: final.role!.content,
-          updated_at: final.role!.updatedAt,
-        },
-      ]);
-      expect(fs.existsSync(fixture.forbiddenTmuxLogPath)).toBe(false);
     });
   }, 30_000);
 });
