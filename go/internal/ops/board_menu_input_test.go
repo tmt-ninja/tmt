@@ -129,3 +129,60 @@ func TestMovingIntoASquadTheAgentIsInReviewsThenOnlyLeavesTheSource(t *testing.T
 		t.Fatalf("notice %+v selected %+v", app.notice, app.workspace.Selected)
 	}
 }
+
+func TestLabelFieldsOwnTypingAndRetainInvalidDrafts(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core := keysTMT(t, app)
+	app.newLabelDefinition()
+	typeText(app, "n")
+	pressKey(app, tui.KeyEnter, 0)
+	if app.input == nil || app.notice == nil || app.notice.text != invalidLabelName {
+		t.Fatal("blank name accepted")
+	}
+	typeText(app, "a1q")
+	pressKey(app, tui.KeyEsc, 0)
+	typeText(app, "n")
+	app.paste(" review")
+	pressKey(app, tui.KeyEnter, 0)
+	typeText(app, "gX")
+	pressKey(app, tui.KeyEnter, 0)
+	if app.input == nil || app.notice == nil || app.notice.text != invalidGlyph {
+		t.Fatal("invalid glyph accepted")
+	}
+	pressKey(app, tui.KeyBackspace, 0)
+	pressKey(app, tui.KeyBackspace, 0)
+	typeText(app, "⭐")
+	pressKey(app, tui.KeyEnter, 0)
+	typeText(app, "s")
+	runJobs(t, app, core)
+	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
+	if app.quit || !strings.Contains(string(raw), `glyph = "⭐", color = "muted", name = "a1q review"`) {
+		t.Fatalf("saved %s notice %+v", raw, app.notice)
+	}
+}
+
+func TestSettingsActionsOpensSelectedRoomChecklist(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.workspace.Selected = ptr(squadTarget(sceneRoom))
+	drawSized(app, 160, 50)
+	typeText(app, ",")
+	for _, kind := range []tui.KeyCodeKind{tui.KeyEnd, tui.KeyUp, tui.KeyUp, tui.KeyEnter} {
+		drawSized(app, 160, 50)
+		pressKey(app, kind, 0)
+	}
+	if app.menu == nil || app.help == nil {
+		t.Fatalf("missing layered Actions menu: %+v", app.notice)
+	}
+	for range len(app.menu.entries) - 1 {
+		pressKey(app, tui.KeyDown, 0)
+	}
+	drawSized(app, 160, 50)
+	pressKey(app, tui.KeyEnter, 0)
+	if !app.roomChecklistShown() || app.roomChecklist.room == nil || string(*app.roomChecklist.room) != sceneRoom {
+		t.Fatalf("wrong checklist: %+v", app.notice)
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	if app.roomChecklistShown() || app.help == nil {
+		t.Fatal("Esc did not return to settings")
+	}
+}

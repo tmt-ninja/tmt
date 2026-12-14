@@ -104,6 +104,8 @@ func (a *boardApp) chooseSetting(index int) {
 			a.openSettingsJob(nil, true)
 		case label == "Theme":
 			a.openThemePicker()
+		case label == "Actions":
+			a.showRowActions()
 		case strings.HasPrefix(label, "Squad settings: "):
 			if squad := a.workspaceSquad(); squad != nil {
 				name := squad.Name

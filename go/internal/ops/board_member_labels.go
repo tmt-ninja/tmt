@@ -15,6 +15,7 @@ type labelDraft struct {
 	// original is the saved definition; nil for a new label.
 	original *BoardLabel
 	value    BoardLabel
+	field    string
 	// pending is a save on the lane.
 	pending bool
 }
@@ -141,8 +142,14 @@ func (a *boardApp) newLabelDefinition() {
 // editLabelField picks a color, or asks for a glyph or name.
 func (a *boardApp) editLabelField(field string) {
 	if field != "color" {
+		draft := a.labelDraft
+		value := draft.value.Name
+		if field == "glyph" {
+			value = draft.value.Glyph
+		}
+		draft.field = field
 		a.menu = nil
-		a.say("Label " + field + "s are typed in the composer; not available in this build yet.")
+		a.input = &boardInput{prompt: "Label " + field, text: tui.NewEditor(value), compose: composeWorkspace}
 		return
 	}
 	var entries []boardMenuEntry
@@ -152,13 +159,47 @@ func (a *boardApp) editLabelField(field string) {
 	a.menu = &boardMenu{title: "Label color", entries: entries}
 }
 
+const (
+	invalidGlyph     = "Use one nonblank character or emoji, one or two cells wide, without joined characters."
+	invalidLabelName = "Label names must be nonblank text."
+)
+
+func (a *boardApp) labelFieldKey(key tui.KeyEvent) {
+	draft := a.labelDraft
+	if key.Code.Kind != tui.KeyEnter && key.Code.Kind != tui.KeyEsc {
+		width := uint16(80)
+		if a.inputViewport != nil {
+			width = a.inputViewport.Width
+		}
+		a.input.text.Key(key, width, inputLimit)
+		return
+	}
+	// Escape retains unfinished text. Only Enter validates the field.
+	value := a.input.text.String()
+	if draft.field == "glyph" {
+		if key.Code.Kind == tui.KeyEnter && !tui.IsSingleCellOrWideGrapheme(value) {
+			a.say(invalidGlyph)
+			return
+		}
+		draft.value.Glyph = value
+	} else {
+		if key.Code.Kind == tui.KeyEnter && !validLabelName(value) {
+			a.say(invalidLabelName)
+			return
+		}
+		draft.value.Name = value
+	}
+	draft.field, a.input = "", nil
+	a.labelDraftMenu()
+}
+
 func (a *boardApp) saveLabelDefinition() {
 	draft := a.labelDraft
 	switch {
 	case !tui.IsSingleCellOrWideGrapheme(draft.value.Glyph):
-		a.say("Use one nonblank character or emoji, one or two cells wide, without joined characters.")
+		a.say(invalidGlyph)
 	case !validLabelName(draft.value.Name):
-		a.say("Label names must be nonblank text.")
+		a.say(invalidLabelName)
 	default:
 		a.applyLabelEdit(labelEdit{kind: labelUpsert, label: draft.value})
 	}

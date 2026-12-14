@@ -282,6 +282,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		// A menu opened from Help's rows takes the keys until it closes.
 		a.menuKey(key)
 		return true
+	case a.input != nil && a.labelDraft != nil && a.labelDraft.field != "":
+		a.labelFieldKey(key)
+		return true
 	case a.help != nil:
 		// The lowest overlay: dialogs opened from its rows take keys first.
 		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
@@ -318,7 +321,11 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.moving != nil && a.movingKey(key) {
 		return
 	}
-	if a.overlayKey(key) || (a.input == nil && !a.modalOpen() && a.searchKey(key)) {
+	if a.overlayKey(key) {
+		return
+	}
+	if a.searching && a.input == nil && !a.modalOpen() {
+		a.searchKey(key)
 		return
 	}
 	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
@@ -354,6 +361,11 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		}
 	}
 	if a.notesKey(key) {
+		return
+	}
+	// A focused checklist gets Escape before a committed search does.
+	if a.input == nil && !a.modalOpen() && key.Code.Kind == tui.KeyEsc && a.workspace.Query != "" {
+		a.searchKey(key)
 		return
 	}
 	if a.input != nil && a.input.compose == composeTalk {

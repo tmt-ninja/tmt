@@ -40,3 +40,44 @@ func TestRenamingAMemberTypesReviewsAndAppliesThroughTheLane(t *testing.T) {
 		t.Fatalf("result = %v %q", app.form.stage, app.form.result)
 	}
 }
+
+func TestEmptyWorkspaceCreationRetainsDiscardsAndReviews(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.snapshot().Roster.Squads = nil
+	const lead = "33333333-3333-4333-8333-333333333333"
+	app.snapshot().Roster.Members[lead] = &OpsMember{ID: lead, Name: "Ben"}
+	app.workspace.Selected = ptr(poolTarget())
+	draw := func() *tui.Buffer {
+		frame := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 50))
+		app.renderFrame(frame)
+		return frame
+	}
+	draw()
+	typeText(app, "Nproduct1")
+	pressKey(app, tui.KeyEsc, 0)
+	typeText(app, "N")
+	frame := draw()
+	if !bufferContains(frame, "product1") || !bufferContains(frame, "Discard") {
+		t.Fatal("reopened draft lost its name or discard control")
+	}
+	for _, key := range []tui.KeyCodeKind{tui.KeyDown, tui.KeyRight, tui.KeyEnter} {
+		pressKey(app, key, 0)
+		draw()
+	}
+	typeText(app, "N")
+	if app.input == nil || app.input.text.String() != "" || bufferContains(draw(), "Discard") {
+		t.Fatal("discard left draft state")
+	}
+	for _, text := range []string{"product", "Ben", "worker", ""} {
+		typeText(app, text)
+		pressKey(app, tui.KeyEnter, 0)
+		draw()
+	}
+	if !bufferContains(draw(), "New squad: product") || len(app.TakeJobs()) != 0 {
+		t.Fatalf("expected review before any write: %+v", app.form)
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	if app.form.stage != stagePending || len(app.TakeJobs()) != 1 {
+		t.Fatalf("missing create: %+v", app.notice)
+	}
+}

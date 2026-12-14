@@ -104,6 +104,28 @@ esac`
 	return fakeTMT(t, script), marker
 }
 
+func TestSavedMemberResultRevealsTheFrozenRoomOnReload(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := board.app
+	form := &newMemberForm{shown: true, stage: memberStageLaunching}
+	app.newMember = form
+	app.finishedCreateMember(form, &memberReview{host: "tmux", save: true}, sceneMember, ptr(sceneRoom), "Created worker in product.", nil)
+	if !board.WantsReload() {
+		t.Fatal("creation did not request a fresh roster")
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	job, _ := board.Reload()
+	board.Apply(job.Run(core))
+	if app.newMember != nil || !app.selectionVisible() || *app.workspace.Selected != memberTarget(ptr(sceneRoom), sceneMember) || !bufferContains(board.Draw(160, 50), "worker") {
+		t.Fatalf("selection after create %+v", app.workspace.Selected)
+	}
+}
+
 func TestCreatingAMemberRunsTheHostCommandAndSelectsTheNewMember(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.references = boardInventory{agents: map[string]inventoryAgent{}}
