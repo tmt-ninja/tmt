@@ -62,7 +62,7 @@ func recordLead(core *Core, squad *Squad, id string, lead bool) *SquadError {
 
 // SetUserName writes Core's user.name and reads back the identity.
 func SetUserName(core *Core, name string) (*Me, *SquadError) {
-	if _, err := core.JSON("config", "set", "user.name", name, "--global"); err != nil {
+	if err := setName(core, name); err != nil {
 		return nil, err
 	}
 	me, err := CurrentUser(core)
