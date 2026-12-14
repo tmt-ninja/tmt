@@ -2892,8 +2892,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   pane-id target listing (target.rs:55/113 pane_presence).
   Read-only, as native: explicit-name selections (orch config write, orch
   talks pairs, terminal member, every --identity form), which native
-  resolves by name without a pane. `profile-binding.e2e.test.ts` :139 is
-  selected; unit `TestImplicitCallerReconcilesItsPaneBeforeTheCommand`.
+  resolves by name without a pane. The marker mismatch is covered by
+  `TestUnverifiedRoleProcess` and `TestImplicitCallerReconcilesItsPaneBeforeTheCommand`.
   Implicit external caller (native caller_context::host, Host::for_caller
   with the approved drivers): `observeImplicitCaller` serves
   callerSelector.observe (identity selection, talk sender, terminal

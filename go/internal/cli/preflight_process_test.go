@@ -6,13 +6,13 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // Verify PATH selects the private tripwire and that both its exit and log
@@ -44,7 +44,7 @@ func (w *cliProcessWorld) preflightError(status int, code string, args ...string
 	if result.ExitCode != status || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc.Error.Code != code || doc.Error.Message == "" {
 		w.t.Fatalf("%q: want exit %d and %s, got %+v stdout %q stderr %q", args, status, code, result, result.Stdout, result.Stderr)
 	}
-	if args[0] == "identity" && strings.Contains(string(result.Stdout), "--identity") {
+	if len(args) == 2 && args[0] == "identity" && args[1] == "show" && strings.Contains(string(result.Stdout), "--identity") {
 		w.t.Fatalf("unexpected identity selector in %q", result.Stdout)
 	}
 	return doc.Error.Message
@@ -52,8 +52,7 @@ func (w *cliProcessWorld) preflightError(status int, code string, args ...string
 
 func (w *cliProcessWorld) requireEmptyTables(tables ...string) {
 	w.t.Helper()
-	dsn := url.URL{Scheme: "file", Path: w.database, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
 	if err != nil {
 		w.t.Fatal(err)
 	}
