@@ -108,6 +108,11 @@ the nativecompat complement (standalone skips and tag-only tests in their
 assigned mode). Narrow scopes skip both. The Rust-oracle pairs stay in
 `go.yml` on dispatch only.
 
+Linux Go CI workers restore the module and build caches by OS, architecture
+and the hash of `go/go.mod` and `go/go.sum`. Only a successful race remainder
+shard on a push to main seeds a missing entry. PRs, merge groups and dispatches
+are read-only. Tests still run with `-count=1` on a hit.
+
 ## Worker gates
 
 The Cargo checks cover retained Rust extension and driver inputs, including

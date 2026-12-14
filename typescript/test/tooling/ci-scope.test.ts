@@ -3680,6 +3680,29 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(smoke).not.toContain('-tags');
   });
 
+  it('shares the Go CI cache but permits only the main push remainder shard to save', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
+    for (const workflow of [ci, go]) {
+      const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
+      expect(restore).toContain('uses: actions/cache/restore@v4');
+      expect(restore).toContain(
+        "key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
+      );
+      expect(restore).not.toContain('restore-keys');
+      expect(workflow).not.toMatch(/go-version-file: go\/go\.mod\n(?! +cache: false)/);
+      expect(workflow).toContain('      - *go-cache-restore');
+    }
+    const writer = ci.split('\n  go-race-shard:\n')[1]!.split('\n  go-race-nativecompat:')[0]!;
+    expect(writer).toContain(
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'remainder' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
+    );
+    const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
+    expect(writer).toContain(key);
+    expect(ci.split(key)).toHaveLength(2);
+    expect(go).not.toContain(key);
+  });
+
   it('keeps exact unit consumer selection, source discovery and report verification behind one required context', () => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),

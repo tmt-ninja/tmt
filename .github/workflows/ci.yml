@@ -555,6 +555,19 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
@@ -1035,6 +1048,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: Format, vet every flavour and build
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -1084,6 +1098,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - &go-race-tmux
         name: Install tmux
         uses: ./.github/actions/apt-install
@@ -1138,6 +1153,7 @@ jobs:
     steps:
       - *go-race-checkout
       - *go-race-setup
+      - *go-cache-restore
       - *go-race-tmux
       - *go-workspace-budget
       # Fixture builds of cmd/tmt run without -race; warm that cache once.
@@ -1157,6 +1173,16 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+      # Remainder compiles both the ordinary fixtures and the race inventory.
+      - name: Save Go modules and build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'remainder' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   go-race-nativecompat:
     name: Go race (nativecompat complement)
@@ -1173,6 +1199,7 @@ jobs:
     steps:
       - *go-race-checkout
       - *go-race-setup
+      - *go-cache-restore
       - *go-race-tmux
       - *go-workspace-budget
       - uses: ./.github/actions/download-artifact-retry
@@ -1543,6 +1570,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: Build the reviewed native runtime
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'

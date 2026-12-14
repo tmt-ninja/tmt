@@ -89,6 +89,19 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: check
         if: runner.os == 'Linux'
         run: |
@@ -201,6 +214,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       # Fixture builds of cmd/tmt run without -race under this job's env;
@@ -245,6 +259,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       - uses: actions/download-artifact@v4
@@ -303,6 +318,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: native oracle
         # The published Rust release pinned in test/parity/native-release.pins,
         # checked against its digest; no Rust is built. The pairs that compare
@@ -361,6 +377,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux and zsh
         # zsh: the zsh half of the completion pair runs /bin/zsh and skips
         # without it. compaudit lists the completion directories compinit
@@ -482,6 +499,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: cross-build
         run: |
           start=$(date +%s)
@@ -588,6 +606,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - *parity-cli-version
       - name: Build the Go CLI
         run: |
@@ -1008,6 +1027,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: Build the Go storage probe
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
@@ -1148,6 +1168,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - uses: ./.github/actions/setup-tooling
       - name: Install frozen app tooling
         working-directory: typescript
