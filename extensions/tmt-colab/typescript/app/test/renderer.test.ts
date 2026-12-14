@@ -310,6 +310,51 @@ test('the source part of the frame key: script-free pages share a key, any scrip
   }
 });
 
+test('late headings skip preceding text and quotes retain normalized DOM offsets (#7693)', () => {
+  const collect = script.slice(
+    script.indexOf('function collect('),
+    script.indexOf('let selecting'),
+  );
+  const match = script.slice(
+    script.indexOf('function quoteRange('),
+    script.indexOf('function resolveQuestions('),
+  );
+  const before = { data: 'a'.repeat(8000) + '🌍  ' };
+  const title = { data: '  Last\t 🌍' };
+  const after = { data: '  End' };
+  const nodes = [before, title, after];
+  const heading = {
+    compareDocumentPosition: vi.fn((node) => (node === before ? 2 : 4)),
+    contains: vi.fn((node) => node === title),
+  };
+  const range = { setStart: vi.fn(), setEnd: vi.fn() };
+  const context = {
+    document: {
+      createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
+      createRange: () => range,
+    },
+    NodeFilter: { SHOW_TEXT: 4 },
+    Node: { COMMENT_NODE: 8, DOCUMENT_POSITION_PRECEDING: 2 },
+    performance: { now: () => 0 },
+    validQuote: () => true,
+    heading,
+  };
+  const selector = runInNewContext(
+    `${collect}\n${match}
+    const map = collect();
+    const selector = headingSelector(map, heading, 'Last 🌍');
+    quoteRange(map, selector, 20);
+    selector`,
+    context,
+  );
+  expect(selector).toEqual({ exact: 'Last 🌍', prefix: 'a'.repeat(30) + '🌍 ', suffix: ' End' });
+  expect(range.setStart).toHaveBeenCalledWith(title, 2);
+  expect(range.setEnd).toHaveBeenCalledWith(title, title.data.length);
+  expect(
+    heading.compareDocumentPosition.mock.calls.length + heading.contains.mock.calls.length,
+  ).toBeLessThan(32);
+});
+
 test('closed details hide body targets through every ancestor but preserve the first summary', () => {
   const start = script.indexOf('function hiddenByClosedDetails(');
   const end = script.indexOf('function resolveSlots()', start);
