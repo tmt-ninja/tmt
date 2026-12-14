@@ -124,6 +124,29 @@ func TestALauncherIsArgvZeroOrFoundOnPath(t *testing.T) {
 	}
 }
 
+func TestReloadedFilterClearsBeforeLaunchScope(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.workspace.Visibility.Scope = []string{sceneRoom}
+	typeText(app, "/work")
+	pressKey(app, tui.KeyEnter, 0)
+	resumed := sceneBoard(t, boardLooks()[0].look)
+	resumed.pendingResume = app.resume(nil, nil, "default")
+	resumed.workspace.Visibility = resumed.pendingResume.visibility
+	resumed.restorePending()
+	drawScene(resumed)
+	if resumed.workspace.Query != "work" || !resumed.selectionVisible() {
+		t.Fatal("reload lost the filtered member")
+	}
+	pressKey(resumed, tui.KeyEsc, 0)
+	if resumed.workspace.Query != "" || len(resumed.workspace.Visibility.Scope) != 1 {
+		t.Fatal("first Escape must clear only the query")
+	}
+	pressKey(resumed, tui.KeyEsc, 0)
+	if len(resumed.workspace.Visibility.Scope) != 0 || resumed.rows()[0].Target != poolTarget() {
+		t.Fatal("second Escape must restore the Common pool")
+	}
+}
+
 func TestADueReloadWaitsForOpenHelpThenCarriesTheViewIntoTheNextProcess(t *testing.T) {
 	core := homeTMT(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
