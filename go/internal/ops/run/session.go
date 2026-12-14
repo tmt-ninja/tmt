@@ -44,6 +44,15 @@ func readInput(in *os.File, events chan<- tui.Event) {
 				break
 			}
 			if ok {
+				// Raw tmux sends Ctrl-J as LF, Enter as CR and Alt-Enter
+				// as ESC CR. Keep them distinct before dispatch. A paste
+				// is a single event whose line endings stay untouched.
+				switch {
+				case buffer[0] == '\n':
+					event = tui.KeyInputEvent(tui.CharKey('j'), tui.KeyModControl)
+				case event.Kind == tui.EventKey && event.Key.Modifiers == tui.KeyModAlt && event.Key.Code == tui.CharKey('\r'):
+					event.Key.Code = tui.KeyCode{Kind: tui.KeyEnter}
+				}
 				events <- event
 			}
 			buffer = buffer[used:]

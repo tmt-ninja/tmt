@@ -14,6 +14,21 @@ func typeText(app *boardApp, text string) {
 	}
 }
 
+func TestTalkRunNewlineKeysNeverSubmit(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.tab = TabAgents
+	app.skills.hold(sceneMember, nil, time.Now())
+	app.composeMessage()
+	typeText(app, "!!printf one")
+	app.key(tui.NewKeyEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModAlt))
+	typeText(app, "printf two")
+	app.key(tui.NewKeyEvent(tui.CharKey('j'), tui.KeyModControl))
+	typeText(app, "printf three")
+	if app.input == nil || app.input.text.String() != "!!printf one\nprintf two\nprintf three" || app.standalone.running() {
+		t.Fatal("Alt+Enter and Ctrl+J must edit one draft without running it")
+	}
+}
+
 func TestTalkKeepsTheDraftPerRecipientAcrossEscAndReopen(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.tab = TabAgents
