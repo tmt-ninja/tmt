@@ -399,27 +399,25 @@ func TestMain(m *testing.M) {
 	os.Exit(status)
 }
 
+// buildPrivateFixture links the cached build under destination. The
+// executed inode is never opened for writing here, so a concurrently forked
+// child cannot hold a writable descriptor to it at exec (ETXTBSY).
 func buildPrivateFixture(t *testing.T, ctx context.Context, destination, pkg string) {
 	t.Helper()
-	cached := cachedFixtureBuild(ctx, pkg)
-	if cached.err != nil {
-		t.Fatal(cached.err)
-	}
-	data, err := os.ReadFile(cached.path)
-	if err == nil {
-		err = os.WriteFile(destination, data, 0700)
-	}
-	if err != nil {
-		t.Fatalf("copy fixture %s: %v", pkg, err)
+	if err := clitest.LinkBuild(ctx, destination, pkg, fixtureBuildFlags()...); err != nil {
+		t.Fatalf("link fixture %s: %v", pkg, err)
 	}
 }
 
-func cachedFixtureBuild(ctx context.Context, pkg string) fixtureBuildResult {
-	var flags []string
+func fixtureBuildFlags() []string {
 	if flavor.NativeCompatible {
-		flags = append(flags, "-tags=nativecompat")
+		return []string{"-tags=nativecompat"}
 	}
-	path, err := clitest.CachedBuild(ctx, pkg, flags...)
+	return nil
+}
+
+func cachedFixtureBuild(ctx context.Context, pkg string) fixtureBuildResult {
+	path, err := clitest.CachedBuild(ctx, pkg, fixtureBuildFlags()...)
 	return fixtureBuildResult{path: path, err: err}
 }
 
