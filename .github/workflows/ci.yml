@@ -756,7 +756,7 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           # Top-level executables and examples, without Cargo's hash-suffixed copies.
           {
-            find debug release -maxdepth 1 -type f -perm -u+x
+            find debug -maxdepth 1 -type f -perm -u+x
             find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
@@ -1590,6 +1590,7 @@ jobs:
       - name: Record the Cargo-owned version
         working-directory: rust
         run: |
+          mkdir -p "target/${{ matrix.target }}/release"
           cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "tmt-cli"))' > target/${{ matrix.target }}/release/version.txt
       - name: Build the native Colab verifier fixture
         working-directory: rust
