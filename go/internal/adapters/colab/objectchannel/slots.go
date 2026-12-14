@@ -18,6 +18,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
+const stagePrefix = ".stage-"
+
 var ErrFull = errors.New("COLAB_ATTACHMENT_SLOTS_FULL")
 
 // Slots belongs to one Colab serve lease. The record is the native v1
@@ -55,10 +57,14 @@ func private(path string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 || !sys.FileOwnedByEffectiveUser(info) {
+	if !privateDir(info) {
 		return ErrDenied
 	}
 	return nil
+}
+
+func privateDir(info os.FileInfo) bool {
+	return info.IsDir() && info.Mode().Perm() == 0700 && sys.FileOwnedByEffectiveUser(info)
 }
 
 func syncDir(path string) error {
@@ -124,11 +130,15 @@ func (s *Slots) claim(ctx context.Context, id string, wait bool) (func(), error)
 	return nil, ctx.Err()
 }
 
-func (s *Slots) ids() ([]string, error) {
+func (s *Slots) entries() ([]os.DirEntry, error) {
 	if err := private(s.dir); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(s.dir)
+	return os.ReadDir(s.dir)
+}
+
+func (s *Slots) ids() ([]string, error) {
+	entries, err := s.entries()
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +149,20 @@ func (s *Slots) ids() ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// An unpublished stage or an unreadable slot has no trusted record clock.
+// The caller holds the allocation lock or the claim for this slot.
+func (s *Slots) sweepOrphan(name string, now uint64) error {
+	path := filepath.Join(s.dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !privateDir(info) || !aged(now, uint64(info.ModTime().UnixMilli()), shortAge) {
+		return nil
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	return syncDir(s.dir)
 }
 
 func (s *Slots) load(id string) (*slot, error) {
@@ -294,7 +318,7 @@ func (s *Slots) Stage(page, filename, replaces string, source []byte, now uint64
 	id := hex.EncodeToString(nonce[:])
 	// Publish the directory only once both files are durable. Pending and
 	// maintenance scans cannot observe a half-created record.
-	tmp, err := os.MkdirTemp(s.dir, ".stage-")
+	tmp, err := os.MkdirTemp(s.dir, stagePrefix)
 	if err != nil {
 		return "", err
 	}

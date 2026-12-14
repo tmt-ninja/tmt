@@ -141,20 +141,37 @@ func (s *Slots) Cancel(ctx context.Context, id string, c *Client, page Page, now
 }
 
 func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) error {
-	ids, err := s.ids()
+	entries, err := s.entries()
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		id := entry.Name()
+		if strings.HasPrefix(id, stagePrefix) {
+			// Stage holds allocate until the durable directory is published.
+			if s.allocate.TryLock() {
+				err := s.sweepOrphan(id, now)
+				s.allocate.Unlock()
+				if err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if !validID(id) {
+			continue
 		}
 		release, err := s.claim(ctx, id, false)
 		if err != nil {
 			continue
 		}
 		x, err := s.load(id)
-		if err == nil && !x.repairPending() {
+		if err != nil {
+			err = s.sweepOrphan(id, now)
+		} else if !x.repairPending() {
 			switch {
 			case x.Done != nil:
 				if aged(now, *x.Done, shortAge) {

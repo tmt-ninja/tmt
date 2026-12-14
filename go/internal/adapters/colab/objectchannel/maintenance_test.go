@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
@@ -83,6 +84,82 @@ func TestSlotBoundsAndRecovery(t *testing.T) {
 	check(t, err)
 	if string(raw) != "untouched" {
 		t.Fatal("outside file changed")
+	}
+}
+
+func TestSweepInvalidSlotDoesNotBlockDoneSlot(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	const now = 2000000000000
+	bad := filepath.Join(s.dir, strings.Repeat("0", 32))
+	check(t, os.Mkdir(bad, 0700))
+	check(t, os.WriteFile(filepath.Join(bad, "slot.json"), []byte("{"), 0600))
+	created := time.UnixMilli(now - shortAge + 1)
+	check(t, os.Chtimes(bad, created, created))
+
+	u := vectors(t)[0].u
+	d := u.descriptor
+	done := slot{dir: filepath.Join(s.dir, strings.Repeat("f", 32)), record: record{
+		Version: 1, Page: d.Page, Filename: d.Filename,
+		Sealed: &frozen{u.begin.TransferID.String(), u.base, d},
+	}}
+	check(t, os.Mkdir(done.dir, 0700))
+	check(t, done.finish(now-shortAge))
+	_, err = s.load(filepath.Base(done.dir))
+	check(t, err)
+	check(t, s.Sweep(t.Context(), nil, nil, now))
+	if _, err := os.Lstat(done.dir); !os.IsNotExist(err) {
+		t.Fatal("aged done slot survived the earlier invalid record")
+	}
+	check(t, private(bad))
+	check(t, s.Sweep(t.Context(), nil, nil, now+1))
+	if _, err := os.Lstat(bad); !os.IsNotExist(err) {
+		t.Fatal("expired invalid slot survived")
+	}
+}
+
+func TestSweepAbandonedStage(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	const now = 2000000000000
+	dir, err := os.MkdirTemp(s.dir, ".stage-")
+	check(t, err)
+	source := filepath.Join(dir, "source")
+	check(t, os.WriteFile(source, []byte("private"), 0600))
+	created := time.UnixMilli(now - shortAge)
+	check(t, os.Chtimes(dir, created, created))
+	outside := t.TempDir()
+	check(t, os.Chtimes(outside, created, created))
+	link := filepath.Join(s.dir, ".stage-link")
+	check(t, os.Symlink(outside, link))
+	check(t, os.Symlink(outside, filepath.Join(s.dir, strings.Repeat("a", 32))))
+	public := filepath.Join(s.dir, ".stage-public")
+	check(t, os.Mkdir(public, 0700))
+	check(t, os.Chmod(public, 0755))
+	check(t, os.Chtimes(public, created, created))
+
+	check(t, s.Sweep(t.Context(), nil, nil, now-1))
+	check(t, private(dir))
+	s.allocate.Lock()
+	err = s.Sweep(t.Context(), nil, nil, now)
+	s.allocate.Unlock()
+	check(t, err)
+	raw, err := os.ReadFile(source)
+	check(t, err)
+	if string(raw) != "private" {
+		t.Fatal("active staging changed")
+	}
+	check(t, s.Sweep(t.Context(), nil, nil, now))
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("abandoned plaintext staging survived")
+	}
+	for _, path := range []string{outside, link, public, filepath.Join(s.dir, strings.Repeat("a", 32))} {
+		_, err := os.Lstat(path)
+		check(t, err)
 	}
 }
 
