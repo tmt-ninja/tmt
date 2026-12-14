@@ -81,3 +81,19 @@ test('refuses a tag or target the CLI does not release', () => {
   for (const args of [['5.0.0'], ['tmt-ops-v0.1.0'], ['v5.0'], ['v5.0.0', 'x86_64-pc-windows-msvc']])
     assert.throws(() => run(...args), undefined, args.join(' '));
 });
+
+test('plans the independent Ops binary, declaration and skill tree for every target', () => {
+  const plan = JSON.parse(run('--ops', 'tmt-ops-v0.1.0-alpha.123'));
+  assert.equal(plan.releases[0].app_name, 'tmt-ops');
+  assert.equal(plan.releases[0].app_version, '0.1.0-alpha.123');
+  const archives = Object.values(plan.artifacts).filter((a) => a.kind === 'executable-zip');
+  assert.equal(archives.length, 3);
+  for (const archive of archives) {
+    assert.equal(archive.name, `tmt-ops-${archive.target_triples[0]}.tar.gz`);
+    assert.deepEqual(archive.assets.map((a) => a.path), [
+      'LICENSE', 'NATIVE-INSTALL.md', 'THIRD-PARTY-NOTICES.txt', 'tmt-ops', 'TMT-USES.json', 'skills',
+    ]);
+  }
+  for (const tag of ['v5.0.0', 'tmt-remote-v0.1.0', 'tmt-ops-v0.1'])
+    assert.throws(() => run('--ops', tag));
+});

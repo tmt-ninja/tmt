@@ -6,15 +6,25 @@
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops] [--notices-only] <target> <version> <out-dir>
 #
 # Needs the pinned Go toolchain. Notices cover the target-specific Go
 # modules linked into both executables and the Go distribution license.
 # A linked module without a license stops the build.
 set -eu
 
+product=cli
+if [ "${1:-}" = --ops ]; then
+  product=ops
+  shift
+fi
+notices_only=false
+if [ "${1:-}" = --notices-only ]; then
+  notices_only=true
+  shift
+fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops] [--notices-only] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -34,33 +44,37 @@ repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 mkdir -p "$out"
 out=$(CDPATH='' cd -- "$out" && pwd -P)
 name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
+if [ "$product" = ops ]; then
+  name="tmt-ops-$target" binary=tmt-ops
+  set -- ./cmd/tmt-ops
+else
+  set -- ./cmd/tmt ./cmd/tmt-driver-herdr
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/go-native-artifact.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
 mkdir "$stage"
 
-# Both executables use the native-compatible Go build.
-(
-  cd "$repo/go"
-  export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
-  go build -trimpath -tags "$tags" \
-    -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
-    -o "$stage/$binary" ./cmd/tmt
-  go build -trimpath -tags "$tags" -ldflags '-s -w' \
-    -o "$stage/tmt-driver-herdr" ./cmd/tmt-driver-herdr
-)
-
 notices="$work/THIRD-PARTY-NOTICES.txt"
 {
-  printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
+  if [ "$product" = ops ]; then
+    printf '%s\n\n' 'Third-party notices for tmt-ops (Go).'
+  else
+    printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
+  fi
   printf '%s\n' '==== Go standard library and runtime ===='
-  cat "$(go env GOROOT)/LICENSE"
+  goroot=$(go env GOROOT)
+  # Homebrew installs the distribution license beside libexec.
+  if [ ! -f "$goroot/LICENSE" ] && [ "${goroot##*/}" = libexec ]; then
+    goroot=${goroot%/libexec}
+  fi
+  cat "$goroot/LICENSE"
   printf '\n'
 } > "$notices"
 modules=$(
   cd "$repo/go" &&
     CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go list -deps -tags "$tags" \
-      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/tmt ./cmd/tmt-driver-herdr
+      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' "$@"
 )
 modules=$(printf '%s\n' "$modules" | sort -u)
 for module in $modules; do
@@ -82,6 +96,31 @@ for module in $modules; do
   [ "$found" = true ] || { echo "Go module $module ships no license file." >&2; exit 1; }
 done
 
+if [ "$notices_only" = true ]; then
+  cp "$notices" "$out/THIRD-PARTY-NOTICES.txt"
+  exit 0
+fi
+
+if [ "$product" = ops ]; then
+  : "${TMT_RELEASE_VERSION_STATE:?Ops requires the captured extension declaration.}"
+  node "${TMT_RELEASE_TOOLING_ROOT:-$repo}/typescript/scripts/release-declaration.mjs" verify "$repo" "$TMT_RELEASE_VERSION_STATE" ops
+  test "$(cat "$repo/go/internal/ops/VERSION")" = "$version"
+fi
+# Both executables use the native-compatible Go build.
+(
+  cd "$repo/go"
+  export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
+  if [ "$product" = ops ]; then
+    go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/ops.Version=$version" -o "$stage/$binary" ./cmd/tmt-ops
+  else
+    go build -trimpath -tags "$tags" \
+      -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
+      -o "$stage/$binary" ./cmd/tmt
+    go build -trimpath -tags "$tags" -ldflags '-s -w' \
+      -o "$stage/tmt-driver-herdr" ./cmd/tmt-driver-herdr
+  fi
+)
+
 cp "$notices" "$stage/THIRD-PARTY-NOTICES.txt"
 cp "$notices" "$out/$target-notices.txt"
 cp "$repo/LICENSE" "$stage/LICENSE"
@@ -91,16 +130,25 @@ chmod 0644 "$stage/LICENSE" "$stage/$doc" "$stage/THIRD-PARTY-NOTICES.txt"
 
 # The archive: the same names and order as the native CLI archive.
 archive="$out/$name.tar.gz"
-chmod 0755 "$stage/tmt-driver-herdr"
-set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt" "$name/tmt-driver-herdr"
+set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
+if [ "$product" = ops ]; then
+  cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
+  cp -R "$repo/extensions/tmt-ops/skills" "$stage/skills"
+  chmod 0644 "$stage/TMT-USES.json"
+  set -- "$name"
+else
+  chmod 0755 "$stage/tmt-driver-herdr"
+  set -- "$@" "$name/tmt-driver-herdr"
+fi
 mac_flags=''
 if [ "$(uname -s)" = Darwin ]; then
   mac_flags='--no-xattrs --no-mac-metadata'
 fi
 (
   cd "$work"
-  # shellcheck disable=SC2086 # mac_flags is two fixed words or empty.
-  COPYFILE_DISABLE=1 tar $mac_flags --no-recursion -czf "$archive" "$@"
+  if [ "$product" = cli ]; then mac_flags="$mac_flags --no-recursion"; fi
+  # shellcheck disable=SC2086 # fixed flags only.
+  COPYFILE_DISABLE=1 tar $mac_flags -czf "$archive" "$@"
 )
 if command -v sha256sum >/dev/null 2>&1; then
   sum=$(sha256sum < "$archive")

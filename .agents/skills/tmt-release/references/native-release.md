@@ -211,18 +211,22 @@ explicit 15 s subprocess budget for debug archive hashing.
 
 ### Ops archives
 
-A candidate skills product's archive (`skills: true` in `.github/components.json`; the archive policy,
-verifier and `component-skills.test.ts` read that one field) adds `skills/` copied from
-`extensions/<name>/skills/` through the
-package's cargo-dist `include` (a package list replaces the workspace list, so it repeats
-the shared files); the installer inventories it from the checksum-verified archive.
+Go Ops uses the independent `tmt-ops-v` tag, `go/internal/ops/VERSION` and
+the `./cmd/tmt-ops` nativecompat closure. The archive includes
+`extensions/tmt-ops/skills/` and the generated `TMT-USES.json`. Playbooks stay
+outside the installed skill inventory. In an injected source checkout with
+`TMT_RELEASE_VERSION_STATE` set, verify a local macOS archive with
 
 ```sh
-scripts/build-native-artifact.sh aarch64-apple-darwin ops > /absolute/ops-manifest.json
-node typescript/scripts/verify-native-artifact.mjs --product ops --manifest /absolute/ops-manifest.json \
-  --archive target/distrib/tmt-ops-aarch64-apple-darwin.tar.gz --target aarch64-apple-darwin \
-  --skills extensions/tmt-ops/skills \
-  --notices rust/target/native-notices/THIRD-PARTY-NOTICES.txt --license LICENSE
+target=aarch64-apple-darwin
+version=$(cat go/internal/ops/VERSION)
+python3 -I go/scripts/go-dist-plan.py --ops "tmt-ops-v$version" "$target" > "$RUNNER_TEMP/plan.json"
+go/scripts/go-native-artifact.sh --ops "$target" "$version" target/distrib
+python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" target/distrib
+node typescript/scripts/verify-native-artifact.mjs --product ops --manifest target/distrib/dist-manifest.json \
+  --archive "target/distrib/tmt-ops-$target.tar.gz" --target "$target" \
+  --skills extensions/tmt-ops/skills --version-state "$TMT_RELEASE_VERSION_STATE" \
+  --notices "target/distrib/$target-notices.txt" --license LICENSE
 ```
 
 Runtime proof runs `tmt-ops --version` and checks `tmt-ops skill show` prints the archived

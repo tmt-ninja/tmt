@@ -166,47 +166,91 @@ fi`
   };
 }
 
+const cargoProducts = ['cli', 'driver-herdr', 'remote', 'colab', 'digest'];
 describe('native artifact stdout', () => {
-  it.each(['cli', 'ops', 'driver-herdr', 'remote', 'colab', 'digest'])(
-    'reserves stdout and selects the %s notice manifest',
-    (product) => {
-      const { root, bin, script, releaseEnv } = artifactFixture(product);
-      const result = spawnSync(script, ['aarch64-apple-darwin', product], {
-        encoding: 'utf8',
-        env: { ...process.env, ...releaseEnv, PATH: `${bin}:${process.env.PATH}` },
-      });
+  it.each(['--notices-only', '--rust-notices-only'])(
+    'uses the Go Ops closure for %s and refuses missing module licenses',
+    (mode) => {
+      const { root, bin, script } = artifactFixture('ops');
+      mkdirSync(path.join(root, 'go/internal/ops'), { recursive: true });
+      mkdirSync(path.join(root, 'go/scripts'));
+      writeFileSync(path.join(root, 'go/internal/ops/VERSION'), '0.1.0-dev\n');
+      writeExecutable(
+        path.join(root, 'go/scripts/go-native-artifact.sh'),
+        readFileSync(path.resolve('../go/scripts/go-native-artifact.sh')),
+        0o700
+      );
+      writeFileSync(path.join(bin, 'LICENSE'), 'Runtime license');
+      mkdirSync(path.join(bin, 'module'));
+      tool(bin, 'cargo', 'exit 96');
+      tool(bin, 'dist', 'exit 97');
+      tool(
+        bin,
+        'go',
+        `case "$1" in
+      env) test "$2" = GOROOT; echo "$FAKE_ROOT" ;;
+      list) test "$7" = ./cmd/tmt-ops; echo example.org/module@v1.0.0 ;;
+      mod) printf '  "Dir": "%s/module",\\n' "$FAKE_ROOT" ;;
+      *) exit 98 ;;
+    esac`
+      );
+      const run = () =>
+        spawnSync(script, [mode, 'aarch64-apple-darwin', 'ops'], {
+          encoding: 'utf8',
+          env: { ...process.env, FAKE_ROOT: bin, PATH: `${bin}:${process.env.PATH}` },
+        });
+      const missing = run();
+      expect(missing.status).not.toBe(0);
+      expect(missing.stderr).toContain('ships no license file');
+      writeFileSync(path.join(bin, 'module/LICENSE'), 'Module license');
+      const result = run();
       expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({ artifacts: {} });
-      if (product === 'colab') expect(result.stderr).toContain('vite diagnostics');
-      else expect(result.stderr).not.toContain('vite diagnostics');
-      expect(result.stderr).toContain('notice diagnostics');
-      expect(result.stderr).toContain('dist diagnostics');
-      if (product === 'cli') {
-        expect(result.stderr).toContain('companion build diagnostics');
-        const companion = path.join(root, 'rust/target/native-companion/tmt-driver-herdr');
-        expect(readFileSync(companion, 'utf8')).toBe('driver package bytes\n');
-        expect(statSync(companion).mode & 0o111).not.toBe(0);
-      } else expect(result.stderr).not.toContain('companion build diagnostics');
-      expect(
-        readFileSync(path.join(root, 'rust/target/native-notices/THIRD-PARTY-NOTICES.txt'), 'utf8')
-      ).toBe(
-        `Rust license notice\n${product === 'colab' ? 'SPA license notice\n' : product === 'cli' ? 'Rust license notice\n' : ''}`
+      expect(result.stdout).toBe('');
+      const notices = readFileSync(
+        path.join(root, 'rust/target/native-notices/THIRD-PARTY-NOTICES.txt'),
+        'utf8'
       );
-      const config = readFileSync(path.join(root, 'rust/target/native-notices/about.toml'), 'utf8');
-      expect(config).toBe(
-        vendored.reduce(
-          (text, [crate, version, name]) =>
-            text.replace(
-              `"__TMT_${crate.toUpperCase()}_LICENSE__"`,
-              JSON.stringify(path.join(root, `rust/licenses/${crate}-${version}/${name}`))
-            ),
-          readFileSync(path.join(root, 'rust/about.toml'), 'utf8')
-        )
-      );
-      expect(config).not.toMatch(/"__TMT_[A-Z]+_LICENSE__"/);
+      expect(notices).toContain('Runtime license');
+      expect(notices).toContain('Module license');
     }
   );
-  it.each(['cli', 'ops', 'driver-herdr', 'remote', 'colab', 'digest'])(
+  it.each(cargoProducts)('reserves stdout and selects the %s notice manifest', (product) => {
+    const { root, bin, script, releaseEnv } = artifactFixture(product);
+    const result = spawnSync(script, ['aarch64-apple-darwin', product], {
+      encoding: 'utf8',
+      env: { ...process.env, ...releaseEnv, PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ artifacts: {} });
+    if (product === 'colab') expect(result.stderr).toContain('vite diagnostics');
+    else expect(result.stderr).not.toContain('vite diagnostics');
+    expect(result.stderr).toContain('notice diagnostics');
+    expect(result.stderr).toContain('dist diagnostics');
+    if (product === 'cli') {
+      expect(result.stderr).toContain('companion build diagnostics');
+      const companion = path.join(root, 'rust/target/native-companion/tmt-driver-herdr');
+      expect(readFileSync(companion, 'utf8')).toBe('driver package bytes\n');
+      expect(statSync(companion).mode & 0o111).not.toBe(0);
+    } else expect(result.stderr).not.toContain('companion build diagnostics');
+    expect(
+      readFileSync(path.join(root, 'rust/target/native-notices/THIRD-PARTY-NOTICES.txt'), 'utf8')
+    ).toBe(
+      `Rust license notice\n${product === 'colab' ? 'SPA license notice\n' : product === 'cli' ? 'Rust license notice\n' : ''}`
+    );
+    const config = readFileSync(path.join(root, 'rust/target/native-notices/about.toml'), 'utf8');
+    expect(config).toBe(
+      vendored.reduce(
+        (text, [crate, version, name]) =>
+          text.replace(
+            `"__TMT_${crate.toUpperCase()}_LICENSE__"`,
+            JSON.stringify(path.join(root, `rust/licenses/${crate}-${version}/${name}`))
+          ),
+        readFileSync(path.join(root, 'rust/about.toml'), 'utf8')
+      )
+    );
+    expect(config).not.toMatch(/"__TMT_[A-Z]+_LICENSE__"/);
+  });
+  it.each(cargoProducts)(
     'generates %s notices without building the companion or invoking cargo-dist',
     (product) => {
       const { bin, script } = artifactFixture(product);
@@ -221,7 +265,7 @@ describe('native artifact stdout', () => {
       expect(noticeOnly.stderr).not.toContain('companion build diagnostics');
     }
   );
-  it.each(['cli', 'ops', 'driver-herdr', 'remote', 'colab', 'digest'])(
+  it.each(cargoProducts)(
     'generates Rust-only %s notices without Node, frontend builds or cargo-dist',
     (product) => {
       const { root, bin, script } = artifactFixture(product);
@@ -241,9 +285,7 @@ describe('native artifact stdout', () => {
   );
   it.each(
     vendored.flatMap(([crate, version, name]) =>
-      ['cli', 'ops', 'driver-herdr', 'remote', 'colab', 'digest'].map(
-        (product) => [crate, version, name, product] as const
-      )
+      cargoProducts.map((product) => [crate, version, name, product] as const)
     )
   )(
     'rejects a corrupted %s license before generating %s notices',
@@ -266,9 +308,7 @@ describe('native artifact stdout', () => {
   );
   it.each(
     vendored.flatMap(([crate, version]) =>
-      ['cli', 'ops', 'driver-herdr', 'remote', 'colab', 'digest'].map(
-        (product) => [crate, version, product] as const
-      )
+      cargoProducts.map((product) => [crate, version, product] as const)
     )
   )('rejects %s version drift before generating %s notices', (crate, version, product) => {
     const { root, bin, script } = artifactFixture(product);

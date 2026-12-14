@@ -87,7 +87,7 @@ export function TuiMock({ path }: { path: string }) {
         </p>
       )}
       <p className="tui-provenance">
-        Source: <code>extensions/tmt-ops/rust/tmt-ops/src/board/home/tests/oracle.json</code>. Each
+        Source: <code>go/internal/ops/testdata/board/home/tests/oracle.json</code>. Each
         selector names an available frozen fixture; no mock-only terminal cells are added.
       </p>
     </main>

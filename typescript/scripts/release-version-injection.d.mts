@@ -10,10 +10,10 @@ export interface VersionSnapshot {
   tag: string;
   version: string;
   oldVersion: string;
-  /** go/VERSION for cli; otherwise the Cargo manifest owning the version. */
+  /** The product version file for Go, or the owning Cargo manifest. */
   manifest: string;
   source: string;
-  /** Cargo state; absent for cli, whose only version source is go/VERSION. */
+  /** Cargo state; absent for Go products. */
   packages?: string[];
   lock?: string;
   hashes: Record<string, string>;

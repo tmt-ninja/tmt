@@ -42,54 +42,6 @@ pub const EXACT_BODIES: &[Exact] = &[
         function: "execute",
         reason: "provider hook protocol: context on stdout, one fixed line on stderr",
     },
-    Exact {
-        package: "tmt-ops",
-        file: "board/mod.rs",
-        function: "run",
-        reason: "the ratatui board owns the terminal; its colors come from `Token::color`",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/terminal/background.rs",
-        function: "query",
-        reason: "bounded OSC 11 background query owned by the board terminal lifecycle",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/terminal/background.rs",
-        function: "seed",
-        reason: "recognizes partial OSC protocol bytes consumed during the startup query",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/terminal.rs",
-        function: "enter",
-        reason: "the ratatui board enters the alternate screen",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/terminal.rs",
-        function: "leave",
-        reason: "the ratatui board restores the terminal",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/terminal.rs",
-        function: "write_modify_other_keys",
-        reason: "the modifyOtherKeys request that lets tmux tell Shift+Enter from Enter, a terminal protocol rather than styling",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "board/hyperlinks.rs",
-        function: "sequence",
-        reason: "the OSC 8 hyperlink open and close the board writes around a conversation's web link labels, a terminal protocol rather than styling; the writer accepts only http and https addresses with no control byte, and anything else renders as plain text",
-    },
-    Exact {
-        package: "tmt-ops",
-        file: "effects.rs",
-        function: "osc52",
-        reason: "an OSC 52 clipboard write, a terminal protocol rather than styling",
-    },
 ];
 
 /// Files still migrating to the shared output owner.

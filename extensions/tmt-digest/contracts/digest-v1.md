@@ -587,8 +587,8 @@ each quote already used its own member's evidenced model, so the total is the su
 of their `usdMicros` list-price quotes. Quotes under different `pricingVersion`s
 are never summed, converted or reconciled; the total is unavailable and the
 consumer says the prices differ. A sum above 9007199254740991 micro-dollars is
-unavailable too. Ops implements this in `sum_costs`
-(`extensions/tmt-ops/rust/tmt-ops/src/labels/digest.rs`).
+unavailable too. Ops implements this in `summarizeSavings`
+(`go/internal/ops/board_labels.go`).
 Ops owns the separate display/toggle consumer; this producer adds no UI.
 
 ### Unbilled models

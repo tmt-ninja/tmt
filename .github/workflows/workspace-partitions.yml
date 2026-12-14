@@ -94,11 +94,17 @@ jobs:
         if: inputs.scope == 'full'
         working-directory: rust
         run: cargo test --locked -p tmt-cli --test architecture
+      - name: Set up Go for Ops
+        if: inputs.scope == 'ops'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Test Ops and architecture
         if: inputs.scope == 'ops'
         working-directory: rust
         run: |
-          node ../typescript/scripts/private-world.mjs -- cargo test --locked -p tmt-ops
+          (cd ../go && env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...)
           cargo test --locked -p tmt-cli --test architecture
       - name: Upload compiled closure
         id: closure

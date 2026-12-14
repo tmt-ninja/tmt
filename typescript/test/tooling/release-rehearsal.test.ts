@@ -26,12 +26,8 @@ describe('active products', () => {
       ),
     };
     expect(activeProducts(blocked)).not.toContain('ops');
-    expect(selectReleaseRehearsal(['extensions/tmt-ops/rust/tmt-ops/Cargo.toml'], blocked)).toEqual(
-      []
-    );
-    expect(selectReleaseRehearsal(['extensions/tmt-ops/rust/tmt-ops/Cargo.toml'], map)).toEqual([
-      'ops',
-    ]);
+    expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], blocked)).toEqual([]);
+    expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], map)).toEqual(['ops']);
   });
   it('lists released native products from the component map, not parked or private ones', () => {
     expect(activeProducts(map)).toEqual(all);

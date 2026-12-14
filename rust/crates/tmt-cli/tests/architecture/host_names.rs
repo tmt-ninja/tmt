@@ -4,17 +4,13 @@
 //! Every other host is external, named by its driver (#570). Human prose
 //! that mentions a host is not a literal equal to its name and stays.
 //!
-//! Squad is outside this guard: its hotkeys and clipboard are tmux-only
-//! extension features that it reaches through tmux itself, and the Herdr
-//! slices revisit them (#479 H6).
 
 use super::{driver_names::owned_literals, source::Source};
 
-const OWNERS: [(&str, &str); 4] = [
+const OWNERS: [(&str, &str); 3] = [
     ("tmt-core", "host.rs"),
     ("tmt-adapters", "host.rs"),
     ("tmt-adapters", "tmux/"),
-    ("tmt-ops", ""),
 ];
 
 pub fn violations(sources: &[Source], names: &[&str]) -> Vec<String> {
@@ -56,7 +52,6 @@ mod tests {
             ("tmt-core", "host.rs"),
             ("tmt-adapters", "host.rs"),
             ("tmt-adapters", "tmux/mod.rs"),
-            ("tmt-ops", "effects.rs"),
         ] {
             assert!(
                 violations(&[source(package, file, text)], &["hostx"]).is_empty(),

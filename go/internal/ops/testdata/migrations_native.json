@@ -1,0 +1,10 @@
+[
+  {
+    "Name": "documents",
+    "SQL": "CREATE TABLE documents(kind TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(kind, key)) WITHOUT ROWID;"
+  },
+  {
+    "Name": "checklist_events",
+    "SQL": "CREATE TABLE checklist_events(\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                checklist_key TEXT NOT NULL,\n                room_id TEXT NOT NULL,\n                member_id TEXT,\n                checklist_id TEXT NOT NULL,\n                item_id TEXT,\n                actor_id TEXT NOT NULL,\n                at_ms INTEGER NOT NULL,\n                action TEXT NOT NULL CHECK(action IN ('add','edit','assign','unassign','complete','reopen','archive','restore','delete','reorder')),\n                revision INTEGER NOT NULL\n            );\n            CREATE INDEX checklist_events_by_list ON checklist_events(checklist_key, id);\n            CREATE INDEX checklist_events_by_room ON checklist_events(room_id, id);\n            CREATE TABLE checklist_event_floor(\n                checklist_key TEXT PRIMARY KEY,\n                legacy INTEGER NOT NULL CHECK(legacy IN (0, 1)),\n                pruned_through INTEGER NOT NULL DEFAULT 0\n            ) WITHOUT ROWID;\n            INSERT INTO checklist_event_floor(checklist_key, legacy) SELECT key, 1 FROM documents WHERE kind = 'checklist';"
+  }
+]

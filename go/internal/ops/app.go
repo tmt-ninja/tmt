@@ -125,7 +125,10 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 		return a.printLines(complete(root, sub.Values("words")))
 	}
 	if command == "skill" {
-		return notPorted(streams, "skill show")
+		return a.showSkill(sub.Sub)
+	}
+	if command == "playbook" {
+		return a.runPlaybook(sub.Sub)
 	}
 	switch command {
 	case "init", "me", "add", "set", "lead", "rm", "delete", "rename", "jump", "back", "open", "copy":

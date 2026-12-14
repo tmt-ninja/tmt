@@ -2,7 +2,7 @@
  * records or changes the Rust oracle. */
 import { readFileSync } from 'node:fs';
 export const root = new URL('../../../../', import.meta.url);
-const oraclePath = 'extensions/tmt-ops/rust/tmt-ops/src/board/home/tests/oracle.json';
+const oraclePath = 'go/internal/ops/testdata/board/home/tests/oracle.json';
 const themePath = 'rust/crates/tmt-cli-style/src/theme.rs';
 /** Every file extract() reads. ci-scope.mjs selects the browser_ui audits for each of them. */
 export const sources = [oraclePath, themePath, 'design/tokens/tokens.json'];

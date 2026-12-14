@@ -1,4 +1,4 @@
-// Code ported from extensions/tmt-ops/rust/tmt-ops/src/specs.rs. Keep in step with it until S7 removes it.
+// Ops command grammar.
 
 package ops
 

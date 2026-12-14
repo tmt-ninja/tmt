@@ -56,9 +56,12 @@ export function readReleaseSourceAtRef(sha, { warm = false, product, ...options 
       const map = parseComponentMap(readFileSync(join(root, '.github/components.json'), 'utf8'), {
         historical: true,
       });
-      const go = map.components.find((component) => component.go)?.go;
+      const producers = map.components.filter(
+        (component) => component.go && (!product || component.name === product)
+      );
       // Only a single-product gate can narrow attribution. Allocation and Project need every closure.
-      const goOnly = product === 'cli' && go?.cargoCompanions.length === 0;
+      const goOnly =
+        product && producers.length === 1 && producers[0].go.cargoCompanions.length === 0;
       if (warm && !goOnly)
         // Cargo fetch resolves/downloads locked dependencies; it never runs captured build scripts.
         execute(
@@ -75,7 +78,7 @@ export function readReleaseSourceAtRef(sha, { warm = false, product, ...options 
         );
       // Module download checks go.sum and fetches sources; it runs no captured code. A module
       // without go.sum has no dependency to fetch (go would only say so on stderr).
-      if (warm && go && existsSync(join(root, 'go/go.sum')))
+      if (warm && producers.length && existsSync(join(root, 'go/go.sum')))
         execute('go', ['mod', 'download'], {
           cwd: join(root, 'go'),
           env: { ...process.env, GOFLAGS: '-mod=readonly', GOTOOLCHAIN: 'local', GOWORK: 'off' },
@@ -86,13 +89,15 @@ export function readReleaseSourceAtRef(sha, { warm = false, product, ...options 
         : options.execute
           ? readCargoWorkspace(root, { runner: options.execute })
           : readCargoWorkspace(root);
-      // The CLI's Go tmt closure over its release platforms, read offline after the download.
-      return {
-        map,
-        workspace: go
-          ? { ...workspace, goTmt: readGoTmtSources(root, execute, go.platforms, go.commands) }
-          : workspace,
-      };
+      // A shared package may select several independent products. Never
+      // attribute an extension-only import to the CLI or vice versa.
+      const goSources = Object.fromEntries(
+        producers.map(({ name, go }) => [
+          name,
+          readGoTmtSources(root, execute, go.platforms, go.commands),
+        ])
+      );
+      return { map, workspace: producers.length ? { ...workspace, goSources } : workspace };
     },
     options
   );

@@ -207,8 +207,8 @@ controls and measurements or give contextual indications. In particular, `◷`
 labels Cron counts and marks an exceeded idle threshold beside a time or
 `idle`, in the attention colour. These glyphs are not listed in
 `design/tokens/tokens.json`. The board's test-only glyph guard
-(`extensions/tmt-ops/rust/tmt-ops/src/board/glyph_guard.rs`) accepts registered
-marks and the explicit structural exceptions in `STRUCTURAL_GLYPHS`, each with
+(`go/internal/ops/board_glyph_test.go`) accepts registered
+marks and the explicit structural exceptions in `structuralGlyphs`, each with
 a reason; other ambiguous-width or emoji glyphs in checked labels fail.
 
 | Glyph        | Use                                                                               |
@@ -650,7 +650,7 @@ entries. The first two lists are empty when #436 closes, the interaction list wh
   inverse of what `command` writes). Each example must invoke its own command
   and parse through the CLI's real parser without running. Core's walk and its
   list are in `rust/crates/tmt-cli/src/cli_style_{tests,allowlist}.rs`;
-  Squad's are the same files in `extensions/tmt-ops/rust/tmt-ops/src/`.
+  Ops checks its command pages in `go/internal/ops/help_test.go`.
 
 - **Hidden-command guard** (`tmt_cli_style::audit::hidden_report`). It walks the
   same grammars, extension trees included, and applies

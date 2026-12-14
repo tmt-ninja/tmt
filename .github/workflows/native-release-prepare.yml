@@ -100,8 +100,8 @@ jobs:
           path: release-source
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-      - name: Set up Go for the CLI
-        if: inputs.product == 'cli'
+      - name: Set up Go for the CLI and Go Ops
+        if: inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '')
         uses: actions/setup-go@v5
         with:
           go-version-file: release-source/go/go.mod
@@ -161,17 +161,19 @@ jobs:
             TMT_NATIVE_REAL_CARGO=$(command -v cargo)
             export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
           fi
-          if [ "$PRODUCT" = cli ]; then
-            # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
+          go_args=()
+          if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
+          if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
+            # Go archives have a product-specific plan and no Cargo build.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "${go_args[@]}" "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
             # The CLI is the Go build (#6938): the same archive, inventory and notices file
             # under native's names, from the nativecompat Go tmt and its companion.
             # cargo-dist cannot build a Go executable, so the target manifest is its plan
             # with the archive checksum filled in (go-dist-manifest.py, tooling like the plan).
-            go/scripts/go-native-artifact.sh "$TARGET" "${RELEASE_TAG#v}" target/distrib
+            go/scripts/go-native-artifact.sh "${go_args[@]}" "$TARGET" "${RELEASE_TAG#*v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
-            cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
+            cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/$TARGET-dist-manifest.json"
             cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
@@ -324,6 +326,8 @@ jobs:
           if [ "$PRODUCT" = cli ]; then
             # The Go CLI's version source (#6938); the injection edits and verifies it with the tag.
             version=$(cat go/VERSION)
+          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then
+            version=$(cat go/internal/ops/VERSION)
           else
             export PATH="$HOME/.tmt-packaging/bin:$PATH" PACKAGE="tmt-$PRODUCT"
             TMT_NATIVE_REAL_CARGO=$(command -v cargo)
@@ -337,10 +341,12 @@ jobs:
             echo "Draft release $RELEASE_TAG is not the $tag that the injected checkout declares." >&2
             exit 1
           fi
-          if [ "$PRODUCT" = cli ]; then
-            # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
+          go_args=()
+          if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
+          if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
+            # Go archives have a product-specific plan and no Cargo build.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$tag" > "$RUNNER_TEMP/plan.json"
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "${go_args[@]}" "$tag" > "$RUNNER_TEMP/plan.json"
             # cargo-dist's global build merges the manifests of its own builds, which the Go
             # CLI does not have: the manifest and sha256.sum come from the plan and the three
             # verified Go archives (go-dist-manifest.py, from tooling), checked against the plan below.

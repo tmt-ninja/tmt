@@ -6,10 +6,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
-// The tmt ops grammar, ported from tmt-ops main.rs grammar() and the
-// grammar() of layout, settings, theme, view, cron_command, cron_clock,
-// digest_command, checklist_command and playbook. Argument order is clap's
-// display order, so keep it as the Rust source adds them.
+// Argument order determines the public help display order.
 
 func squadOption() *Arg {
 	return &Arg{ID: "squad", Long: "squad", ValueName: "NAME", Help: "Select a squad; optional when exactly one exists"}

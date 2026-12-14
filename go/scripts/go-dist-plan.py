@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the Go CLI's release plan, the file `dist plan` wrote for it.
 
-Usage: go-dist-plan.py <tag> [<target>]
+Usage: go-dist-plan.py [--ops] <tag> [<target>]
 
 Prints the plan JSON for the tag (v<version>), for one target or, without a
 target, for all of them. go-dist-manifest.py fills it with the archives'
@@ -40,13 +40,16 @@ def unknown(name):
     return {"name": name, "path": name, "kind": "unknown"}
 
 
-def archive(target):
-    name = f"{APP}-{target}.tar.gz"
+def archive(target, app, binary, ops):
+    name = f"{app}-{target}.tar.gz"
     assets = [unknown(path) for path in INCLUDES]
     assets.append(
-        {"id": f"{APP}-{target}-exe-{BINARY}", "name": BINARY, "path": BINARY, "kind": "executable"}
+        {"id": f"{app}-{target}-exe-{binary}", "name": binary, "path": binary, "kind": "executable"}
     )
-    assets.append(unknown(COMPANION))
+    if ops:
+        assets.extend([unknown("TMT-USES.json"), unknown("skills")])
+    else:
+        assets.append(unknown(COMPANION))
     return name, {
         "name": name,
         "kind": "executable-zip",
@@ -56,15 +59,18 @@ def archive(target):
     }
 
 
-def plan(tag, targets):
-    match = SEMVER.match(tag[1:]) if tag.startswith("v") else None
+def plan(tag, targets, ops=False):
+    app, binary, env_prefix, prefix = (
+        ("tmt-ops", "tmt-ops", "TMT_OPS", "tmt-ops-v") if ops else (APP, BINARY, ENV_PREFIX, "v")
+    )
+    match = SEMVER.fullmatch(tag[len(prefix):]) if tag.startswith(prefix) else None
     if match is None:
-        fail(f"Not a CLI release tag: {tag!r}")
-    version = tag[1:]
+        fail(f"Invalid {app} release tag: {tag!r}")
+    version = tag[len(prefix):]
     names = ["sha256.sum"]
     artifacts = {"sha256.sum": {"name": "sha256.sum", "kind": "unified-checksum"}}
     for target in targets:
-        name, entry = archive(target)
+        name, entry = archive(target, app, binary, ops)
         names += [name, f"{name}.sha256"]
         artifacts[name] = entry
         artifacts[f"{name}.sha256"] = {
@@ -92,10 +98,10 @@ def plan(tag, targets):
         "announcement_title": tag,
         "releases": [
             {
-                "app_name": APP,
+                "app_name": app,
                 "app_version": version,
-                "env": {key: f"{ENV_PREFIX}_{value}" for key, value in env.items()},
-                "display_name": APP,
+                "env": {key: f"{env_prefix}_{value}" for key, value in env.items()},
+                "display_name": app,
                 "display": True,
                 "artifacts": names,
             }
@@ -109,6 +115,9 @@ def plan(tag, targets):
 
 
 def main():
+    ops = sys.argv[1:2] == ["--ops"]
+    if ops:
+        del sys.argv[1]
     if len(sys.argv) not in (2, 3):
         fail(__doc__.strip().splitlines()[2])
     targets = TARGETS
@@ -116,7 +125,7 @@ def main():
         if sys.argv[2] not in TARGETS:
             fail(f"Not a CLI release target: {sys.argv[2]!r}")
         targets = [sys.argv[2]]
-    print(json.dumps(plan(sys.argv[1], targets), indent=2))
+    print(json.dumps(plan(sys.argv[1], targets, ops), indent=2))
 
 
 if __name__ == "__main__":

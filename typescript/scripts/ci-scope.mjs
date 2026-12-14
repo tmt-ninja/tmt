@@ -218,14 +218,11 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (
-    name !== 'cli' ||
-    !go ||
-    typeof go !== 'object' ||
-    Object.keys(go).some((key) => !known.includes(key))
-  )
+  if (!['cli', 'ops'].includes(name))
+    throw new Error('Supported Go producers are only the CLI and Ops.');
+  if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
-      `${label} is only the CLI's platforms, files, commands, cargoCompanions and closureOnly.`
+      `${label} accepts only platforms, files, commands, cargoCompanions and closureOnly.`
     );
   const platforms = nonEmptyStrings(go.platforms, `${label}.platforms`);
   if (platforms.some((platform) => !GO_PLATFORMS.has(platform)))
@@ -235,10 +232,16 @@ function parseGo(name, go, historical) {
   const commands =
     go.commands === undefined ? ['./cmd/tmt'] : nonEmptyStrings(go.commands, `${label}.commands`);
   if (
-    !commands.includes('./cmd/tmt') ||
+    (name === 'ops'
+      ? commands.length !== 1 || commands[0] !== './cmd/tmt-ops'
+      : !commands.includes('./cmd/tmt') || commands.includes('./cmd/tmt-ops')) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
-    throw new Error(`${label}.commands are ./cmd/<name> packages including ./cmd/tmt.`);
+    throw new Error(
+      name === 'ops'
+        ? `${label}.commands must be ./cmd/tmt-ops.`
+        : `${label}.commands are ./cmd/<name> packages including ./cmd/tmt.`
+    );
   if (go.cargoCompanions !== undefined && !historical)
     throw new Error(
       `${label}.cargoCompanions belongs only to historical snapshots; ship Go commands.`
@@ -458,11 +461,12 @@ export function releasedComponentsForPath(path, map = componentMap(), workspace,
       !component.excludes.some((root) => within(root, path));
     if (!workspace) return owned;
     if (!component.go) return owned || inCargoClosure(workspace, component.package, path);
-    if (!workspace.goTmt) throw new Error(`Missing the Go tmt closure of ${component.name}.`);
+    const closure = workspace.goSources?.[component.name];
+    if (!closure) throw new Error(`Missing the Go tmt closure of ${component.name}.`);
     return (
       (owned && !component.go.closureOnly.some((root) => within(root, path))) ||
       component.go.files.includes(path) ||
-      goTmtSourcesInclude(workspace.goTmt, path) ||
+      goTmtSourcesInclude(closure, path) ||
       component.go.cargoCompanions.some((name) => inCargoClosure(workspace, name, path))
     );
   });
@@ -538,6 +542,9 @@ export function selectCiAreas(paths, map = componentMap()) {
 /** Changes to dependency inventories and notice-generation inputs require release notices. */
 export function selectNativeNotices(paths) {
   const inputs = new Set([
+    'go/go.mod',
+    'go/go.sum',
+    'go/scripts/go-native-artifact.sh',
     'rust/Cargo.lock',
     'rust/rust-toolchain.toml',
     'rust/about.toml',
@@ -1043,7 +1050,7 @@ const BROWSER_UI_INPUTS = new Set([
   'typescript/pnpm-lock.yaml',
   // The TUI docs read these at build time (design/browser-ui/docs/tui/generate.mjs `sources`), so
   // an Ops change that drops a listed scene fails its own audits.
-  'extensions/tmt-ops/rust/tmt-ops/src/board/home/tests/oracle.json',
+  'go/internal/ops/testdata/board/home/tests/oracle.json',
   'rust/crates/tmt-cli-style/src/theme.rs',
 ]);
 
