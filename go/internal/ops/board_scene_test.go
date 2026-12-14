@@ -19,6 +19,21 @@ const (
 	sceneMember = "22222222-2222-4222-8222-222222222222"
 )
 
+const classicSceneConfig = "[board]\nlive_board = false\n"
+
+// Only the serial frame matrix shares a file. Tests running lane writes
+// get a private writable config for each board.
+var frameConfigPath string
+
+func sceneConfigFile(t *testing.T, mode os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ops.toml")
+	if err := os.WriteFile(path, []byte(classicSceneConfig), mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func sceneBoard(t *testing.T, look Look) *boardApp {
 	t.Helper()
 	room := sceneRoom
@@ -43,11 +58,9 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		squadTarget(room):                object(`{"name":"product","roomId":"` + room + `","revision":2,"memberIds":["` + sceneMember + `"]}`),
 		memberTarget(&room, sceneMember): object(`{"id":"` + sceneMember + `","name":"worker","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`),
 	}}
-	path := filepath.Join(t.TempDir(), "ops.toml")
-	// The native scene harness uses the classic layout outside the live cases.
-	// Keep the private file and the displayed preferences in sync for lane writes.
-	if err := os.WriteFile(path, []byte("[board]\nlive_board = false\n"), 0o600); err != nil {
-		t.Fatal(err)
+	path := frameConfigPath
+	if path == "" {
+		path = sceneConfigFile(t, 0o600)
 	}
 	config, err := ReadConfig(path)
 	if err != nil {
@@ -523,6 +536,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
+	frameConfigPath = sceneConfigFile(t, 0o400)
+	defer func() { frameConfigPath = "" }()
 	// The oracle records every scene at one frozen clock.
 	frozenNowMS = 1_791_600_000_000
 	defer func() { frozenNowMS = 0 }()
@@ -538,6 +553,9 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 			}
 		}
 	}
+	if data, err := os.ReadFile(frameConfigPath); err != nil || string(data) != classicSceneConfig {
+		t.Fatalf("frame config changed: %q, %v", data, err)
+	}
 }
 
 // sceneSize is the frame a scene is built for; count scenes draw once first.
@@ -550,14 +568,7 @@ func oracleSizes(t *testing.T, state, look string) [][2]uint16 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sizes [][2]uint16
-	for width := uint16(1); width <= 400; width++ {
-		for height := uint16(1); height <= 200; height++ {
-			if _, ok := oracle.frames[oracleKey(state, look, width, height)]; ok {
-				sizes = append(sizes, [2]uint16{width, height})
-			}
-		}
-	}
+	sizes := oracle.sizes[oracleScene{state, look}]
 	if len(sizes) == 0 {
 		t.Fatalf("no recorded %s frames in %s", state, look)
 	}

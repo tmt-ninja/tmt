@@ -1,10 +1,12 @@
 package ops
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +32,10 @@ type oracleFrame struct {
 type boardOracle struct {
 	styles map[string]string
 	frames map[string]oracleFrame
+	sizes  map[oracleScene][][2]uint16
 }
+
+type oracleScene struct{ state, look string }
 
 func oracleKey(state, look string, width, height uint16) string {
 	return fmt.Sprintf("%s|%s|%dx%d", state, look, width, height)
@@ -62,7 +67,7 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 	if err := json.Unmarshal(data, &encoded); err != nil {
 		return nil, err
 	}
-	oracle := &boardOracle{styles: encoded.Styles, frames: map[string]oracleFrame{}}
+	oracle := &boardOracle{styles: encoded.Styles, frames: map[string]oracleFrame{}, sizes: map[oracleScene][][2]uint16{}}
 	for _, frame := range encoded.Frames {
 		decoded := oracleFrame{State: frame.State, Look: frame.Look, Width: frame.Width, Height: frame.Height,
 			Hits: frame.Hits, Tabs: frame.Tabs, Selected: frame.Selected, Input: frame.Input, Actions: frame.Actions}
@@ -72,7 +77,19 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 		for _, index := range frame.Styles {
 			decoded.Styles = append(decoded.Styles, encoded.StyleLines[index])
 		}
-		oracle.frames[oracleKey(frame.State, frame.Look, frame.Width, frame.Height)] = decoded
+		key := oracleKey(frame.State, frame.Look, frame.Width, frame.Height)
+		if _, exists := oracle.frames[key]; exists {
+			return nil, fmt.Errorf("duplicate board frame %s", key)
+		}
+		oracle.frames[key] = decoded
+		scene := oracleScene{frame.State, frame.Look}
+		oracle.sizes[scene] = append(oracle.sizes[scene], [2]uint16{frame.Width, frame.Height})
+	}
+	// Preserve the width-major traversal independently of recorder order.
+	for _, sizes := range oracle.sizes {
+		slices.SortFunc(sizes, func(a, b [2]uint16) int {
+			return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+		})
 	}
 	return oracle, nil
 })
@@ -181,6 +198,21 @@ func TestBoardOracleDecodes(t *testing.T) {
 	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
 	if len(oracle.frames) != 9664 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
+	}
+	indexed := 0
+	for scene, sizes := range oracle.sizes {
+		var previous [2]uint16
+		for _, size := range sizes {
+			key := oracleKey(scene.state, scene.look, size[0], size[1])
+			if _, ok := oracle.frames[key]; !ok || size[0] < previous[0] || size[0] == previous[0] && size[1] <= previous[1] {
+				t.Fatalf("missing or out-of-order frame %s after %v", key, previous)
+			}
+			previous = size
+			indexed++
+		}
+	}
+	if indexed != len(oracle.frames) {
+		t.Fatalf("indexed %d of %d frames", indexed, len(oracle.frames))
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
 	if _, runs := encodeFrame(blank); runs[0] != "0:3="+cellDebug(blank.Content[0]) || !strings.Contains(runs[0], "fg: Reset, bg: Reset") {
