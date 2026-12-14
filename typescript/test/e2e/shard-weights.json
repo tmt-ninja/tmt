@@ -10,7 +10,6 @@
     "binding-reconciliation.e2e.test.ts": 18,
     "caller-context.e2e.test.ts": 10,
     "capture-limits.e2e.test.ts": 2,
-    "change-cursor.e2e.test.ts": 3,
     "check-routing.e2e.test.ts": 15,
     "claude-channel.e2e.test.ts": 134,
     "cli-errors.e2e.test.ts": 11,
