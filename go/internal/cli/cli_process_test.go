@@ -79,7 +79,9 @@ func forEachCLIRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)
 				t.Fatal(err)
 			}
 			script := "#!/bin/sh\nprintf \"%s\\n\" \"$*\" >> \"$TMT_TEST_TMUX_LOG\"\nexit 97\n"
-			if err := os.WriteFile(filepath.Join(tripwireDir, "tmux"), []byte(script), 0700); err != nil {
+			// A hard link to one written copy: no world opens the executed
+			// tripwire for writing while other tests fork (#7731).
+			if err := clitest.LinkScript(filepath.Join(tripwireDir, "tmux"), script); err != nil {
 				t.Fatal(err)
 			}
 			home := filepath.Join(sandbox, "home")
