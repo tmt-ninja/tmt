@@ -61,6 +61,13 @@ func TerminalSignals() []os.Signal {
 	return []os.Signal{unix.SIGWINCH, unix.SIGHUP, unix.SIGINT, unix.SIGQUIT, unix.SIGTERM}
 }
 
+// TerminalSuspendSignal is opt-in for sessions that can restore terminal
+// modes before stopping and re-enter them on continuation.
+func TerminalSuspendSignal() os.Signal { return unix.SIGTSTP }
+
+// SuspendSelf stops only this process after its terminal has been released.
+func SuspendSelf() error { return unix.Kill(os.Getpid(), unix.SIGSTOP) }
+
 func IsTerminalResize(signal os.Signal) bool { return signal == unix.SIGWINCH }
 
 func TerminalSignalNumber(signal os.Signal) int {
