@@ -1,5 +1,6 @@
+import { APP_POLICY, RENDERER_POLICY, atLeastAsStrict } from '../test/document-policy.js';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+
 import { mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { commentsRegion, discussionThread } from '../test/comments-region.js';
@@ -31,44 +32,6 @@ const space = '10000000-0000-4000-8000-000000000001';
 const page1 = '12345678-0000-4000-8000-000000000001';
 const reading = '10000000-0000-4000-8000-000000000401';
 const externalDoor = process.env.TMT_SPA_DOOR_ORIGIN;
-
-const policySource = readFileSync(
-  new URL('../../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
-  'utf8',
-);
-const constant = (name: string) =>
-  policySource.match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1] ?? '';
-/** Today's app document policy and the renderer's, from their one native owner. */
-const APP_POLICY = constant('POLICY');
-const RENDERER_POLICY = constant('RENDERER_POLICY');
-
-/** Whether `actual` allows nothing that `baseline` does not: every baseline directive is present
- * and each of its sources is a source of the baseline, or the directive is `'none'`. Extra
- * directives only narrow what a document may do. */
-function atLeastAsStrict(actual: string, baseline: string): string[] {
-  const parse = (policy: string) =>
-    new Map(
-      policy
-        .split(';')
-        .map((directive) => directive.trim().split(/\s+/))
-        .filter((parts) => parts[0])
-        .map(([name, ...sources]) => [name!.toLowerCase(), new Set(sources)] as const),
-    );
-  const have = parse(actual);
-  const problems: string[] = [];
-  for (const [name, allowed] of parse(baseline)) {
-    // A directive the page leaves out falls back to its default-src.
-    const sources = have.get(name) ?? (name.endsWith('-src') ? have.get('default-src') : undefined);
-    if (!sources) {
-      problems.push(`${name} is missing`);
-      continue;
-    }
-    if (sources.has("'none'") && sources.size === 1) continue;
-    for (const source of sources)
-      if (!allowed.has(source)) problems.push(`${name} allows ${source}`);
-  }
-  return problems;
-}
 
 // Renderer routing may still be fulfilling when a home-only assertion completes.
 // Finish those callbacks before Playwright closes this fixture's page.
@@ -259,29 +222,6 @@ test('a page that opts in to the runtime renders in the shell with the runtime f
     expect.stringMatching(/^\/colab\/assets\/colab-runtime-base-[0-9a-f]{16}\.js$/),
     expect.stringMatching(/^\/colab\/assets\/colab-runtime-react-[0-9a-f]{16}\.js$/),
     '/colab/assets/colab-runtime.css',
-  ]);
-});
-
-test('the policy comparison accepts a stricter document and names every loosening', () => {
-  expect(APP_POLICY).toContain("default-src 'none'");
-  expect(atLeastAsStrict(APP_POLICY, APP_POLICY)).toEqual([]);
-  expect(atLeastAsStrict(`${APP_POLICY}; require-trusted-types-for 'script'`, APP_POLICY)).toEqual(
-    [],
-  );
-  expect(
-    atLeastAsStrict(APP_POLICY.replace("script-src 'self'", "script-src 'none'"), APP_POLICY),
-  ).toEqual([]);
-  expect(
-    atLeastAsStrict(
-      APP_POLICY.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"),
-      APP_POLICY,
-    ),
-  ).toEqual(["script-src allows 'unsafe-inline'"]);
-  expect(
-    atLeastAsStrict(APP_POLICY.replace("connect-src 'self'", 'connect-src *'), APP_POLICY),
-  ).toEqual(['connect-src allows *']);
-  expect(atLeastAsStrict(APP_POLICY.replace("frame-ancestors 'none'", ''), APP_POLICY)).toEqual([
-    'frame-ancestors is missing',
   ]);
 });
 
