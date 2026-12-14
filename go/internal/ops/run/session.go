@@ -39,6 +39,15 @@ func readInput(in *os.File, events chan<- tui.Event) {
 		}
 		buffer = append(buffer, chunk[:n]...)
 		for len(buffer) > 0 {
+			// tmux can deliver two dismissals and the next command in
+			// one read. Neither Escape is the other's Alt prefix.
+			if len(buffer) >= 2 && buffer[0] == '\x1b' && buffer[1] == '\x1b' {
+				esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
+				events <- esc
+				events <- esc
+				buffer = buffer[2:]
+				continue
+			}
 			event, used, ok := tui.DecodeInputEvent(buffer)
 			if !ok && (used == 0 || !utf8.FullRune(buffer)) {
 				break
