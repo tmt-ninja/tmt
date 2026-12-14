@@ -170,25 +170,28 @@ func observeReminder(core *Core, configPath string, squad *Squad, settings Remin
 	return members, reminder, nil
 }
 
-// ReminderContext handles one context_v1 request in the hook's owned group.
+// ReminderContext reads input only when the caller has armed its group deadline.
 func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Time) int {
 	trace := reminderTraceFromEnv(diagnostics)
 	trace.gate("context-start", nil, "not-attempted")
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(in, limit+1))
-	if err != nil || len(data) > limit {
-		return 2
+	if deadline.IsZero() {
+		trace.gate("process-group", nil, "not-attempted")
+		return 0
 	}
-	value, err := Decode(data)
-	input, _ := value.(*Object)
+	input := readHookInput(in)
 	lead, _ := Str(input.Get("identityId"))
-	if err != nil || input.Len() != 2 || input.Get("version") != Num(1) || !uuidLike(lead) {
+	if input.Len() != 2 || !uuidLike(lead) {
 		trace.gate("context-input", nil, "not-attempted")
 		return 2
 	}
 	var summary any
 	if line := reminderSummary(lead, deadline, trace); line != "" {
 		summary = line
+	}
+	// A timed-out Core read can return before the group signal arrives.
+	// An expired hook must not publish a successful empty answer.
+	if !time.Now().Before(deadline) {
+		return 1
 	}
 	if _, err := io.WriteString(out, Encode(Obj("summary", summary))); err != nil {
 		trace.gate("context-output", nil, "unknown")
