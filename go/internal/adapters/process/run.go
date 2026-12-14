@@ -105,6 +105,27 @@ func ExecPermissionErrno(err error) string {
 	return sys.ExecPermissionErrno(err)
 }
 
+// childInput makes small requests and EOF available at exec, so a short-lived
+// hook need not wait for a writer goroutine to be scheduled. An empty pipe
+// holds at least POSIX's minimum PIPE_BUF. Stream larger requests after Start
+// so a child that writes before reading cannot deadlock us.
+func childInput(data []byte) (*os.File, *os.File, error) {
+	const pipeMin = 512
+	reader, writer, err := os.Pipe()
+	if err != nil || len(data) > pipeMin {
+		return reader, writer, err
+	}
+	_, err = writer.Write(data)
+	if closeErr := writer.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = reader.Close()
+		return nil, nil, err
+	}
+	return reader, nil, nil
+}
+
 func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	if !filepath.IsAbs(spec.Path) {
 		return ports.Bounded{}, errors.New("child executable must be absolute")
@@ -133,11 +154,13 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 
 	// With direct descriptors, Go does not create internal copy workers or
 	// own the pipes. Keep the child unreaped until all pipe observations end.
-	stdin, input, err := os.Pipe()
+	stdin, input, err := childInput(spec.Stdin)
 	if err != nil {
 		return ports.Bounded{}, err
 	}
-	defer input.Close()
+	if input != nil {
+		defer input.Close()
+	}
 	defer stdin.Close()
 	stdout, childOut, err := os.Pipe()
 	if err != nil {
@@ -164,9 +187,7 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 	_ = childErr.Close()
 
 	var inputDone <-chan struct{}
-	if len(spec.Stdin) == 0 {
-		_ = input.Close()
-	} else {
+	if input != nil {
 		done := make(chan struct{})
 		inputDone = done
 		go func() {

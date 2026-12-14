@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,35 @@ import (
 func shell(script string) ports.ProcessSpec {
 	return ports.ProcessSpec{
 		Path: "/bin/sh", Args: []string{"-c", script}, Timeout: 30 * time.Second, MaxOut: 64,
+	}
+}
+
+func TestChildInputBeforeStart(t *testing.T) {
+	for _, size := range []int{0, 65, 512, 513} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			want := bytes.Repeat([]byte("x"), size)
+			reader, writer, err := childInput(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			if writer != nil {
+				defer writer.Close()
+			}
+			if (writer != nil) != (size > 512) {
+				t.Fatalf("unexpected streaming mode for %d bytes", size)
+			}
+			if writer != nil {
+				return
+			}
+			if err := reader.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(reader)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("stdin before start = %q, %v", got, err)
+			}
+		})
 	}
 }
 
