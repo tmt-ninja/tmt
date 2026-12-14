@@ -562,6 +562,7 @@ a.work-row-title:hover {
 }
 /* The labels open the project picker: a plain button around the same chips (#7305). */
 button.page-meta-labels {
+  align-items: center;
   padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);

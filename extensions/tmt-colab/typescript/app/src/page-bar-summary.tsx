@@ -25,6 +25,7 @@ import type { WorkFactView } from './reading-details.js';
 import { text } from './strings.js';
 import { computedLabel, computedTone } from './work-band-live.js';
 import type { ManualStatus } from './page-status-details.js';
+import { PageMetaPicker, type Picker } from './page-meta-picker.js';
 import { projectTone } from './projects.js';
 import './page-projects.css';
 import './page-bar-summary.css';
@@ -57,7 +58,7 @@ export function PageBarSummary({
   manual,
   placement = 'bar',
   attribution,
-  addLabel,
+  labelPicker,
   status,
   labels,
   details,
@@ -81,13 +82,13 @@ export function PageBarSummary({
   placement?: 'bar' | 'meta';
   /** Title metadata after status and progress, before project labels. */
   attribution?: ReactNode;
-  addLabel?: ReactNode;
+  labelPicker?: Extract<Picker, { kind: 'labels' }>;
   /** What the status chip opens (#6652): a popover, or on a phone a sheet that also lists the
    * page's projects (`sheet` true). `close` shuts it, for a control inside that opens a window. */
   details?(sheet: boolean, close: () => void): ReactNode;
   /** A viewer's sub-pages where the owner has the status chip (#6652): the band's own toggle. */
   subpages?: ReactNode;
-  /** Opens the page's project picker under the labels, in the bar or on the meta line (#6652). */
+  /** Opens the quick project picker from the bar (#6652). */
   onLabels?(from: DOMRect): void;
   /** Whether the page shows its computed status (`showsComputedStatus`): no chip otherwise. */
   status: boolean;
@@ -119,7 +120,7 @@ export function PageBarSummary({
     setTopbar(bar?.querySelector<HTMLElement>('.tmt-ui-topbar') ?? bar);
   }, [bar]);
   // Leave space for the always-present Add label control in the title row.
-  const shown = labels.slice(0, addLabel ? 2 : LABELS);
+  const shown = labels.slice(0, labelPicker ? 2 : LABELS);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   // The bar keeps only its status dot up to 900px (its labels leave first): the details open as a
   // sheet there, with the projects the bar no longer shows.
@@ -151,7 +152,7 @@ export function PageBarSummary({
       node
     );
   const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
-  if (!status && !viewerSubpages && shown.length === 0 && !addLabel) return attribution ?? null;
+  if (!status && !viewerSubpages && shown.length === 0 && !labelPicker) return attribution ?? null;
   const shownState = inMeta ? (
     label
   ) : (
@@ -189,6 +190,23 @@ export function PageBarSummary({
     >
       {shownState}
     </button>
+  );
+  const chips = inMeta && (
+    <>
+      {shown.map((name) => (
+        <span className={`page-meta-label ${ui.chip}`} key={name}>
+          <span className={ui.chipLabel}>#{name}</span>
+        </span>
+      ))}
+      {labels.length > shown.length && (
+        <span
+          className={`page-meta-label ${ui.chip}`}
+          aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
+        >
+          <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
+        </span>
+      )}
+    </>
   );
   const Labels = onLabels ? 'button' : 'span';
   // A phone's bar has no room beside the title (#6997, Ben's D3): the status and the labels take a
@@ -263,38 +281,15 @@ export function PageBarSummary({
           </span>,
         )}
       {inMeta && attribution}
-      {inMeta && (shown.length > 0 || addLabel) && (
+      {inMeta && (shown.length > 0 || labelPicker) && (
         <span className="page-meta-tags">
-          {shown.length > 0 && (
-            /* The labels open the project picker under them, as the bar's did (#6652, #7305). */
-            <Labels
-              className="page-meta-labels"
-              title={labels.join(', ')}
-              {...(onLabels
-                ? {
-                    type: 'button' as const,
-                    'aria-label': text.pageBar.editLabels(labels.join(', ')),
-                    onClick: (event: MouseEvent<HTMLElement>) =>
-                      onLabels(event.currentTarget.getBoundingClientRect()),
-                  }
-                : {})}
-            >
-              {shown.map((name) => (
-                <span className={`page-meta-label ${ui.chip}`} key={name}>
-                  <span className={ui.chipLabel}>#{name}</span>
-                </span>
-              ))}
-              {labels.length > shown.length && (
-                <span
-                  className={`page-meta-label ${ui.chip}`}
-                  aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
-                >
-                  <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
-                </span>
-              )}
-            </Labels>
+          {labelPicker ? (
+            <PageMetaPicker {...labelPicker}>{chips}</PageMetaPicker>
+          ) : (
+            <span className="page-meta-labels" title={labels.join(', ')}>
+              {chips}
+            </span>
           )}
-          {addLabel}
         </span>
       )}
       {!inMeta && shown.length > 0 && (

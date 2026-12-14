@@ -3867,8 +3867,9 @@ and epoch baselines retain them. A shell cannot carry them.
 
 On a mounted page the Owner control under the title (#7678) shows this Work assignment
 or Unassigned. Assigning or clearing it leaves the creator, attribution, default message
-recipient and access unchanged. The adjacent Add label action is available with no labels
-and edits the page's existing owner-local project memberships. Neither control gives a
+recipient and access unchanged. The adjacent Add label action is available with no labels.
+It and the existing label chips open the same picker for owner-local project memberships.
+Done saves the staged set and Cancel discards it. Neither control gives a
 link reader or editor management rights.
 
 `meta.team` (#7314) names the squad whose Work page this is: 1 to 64 lowercase letters, digits

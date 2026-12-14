@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, ChevronDown, Plus } from 'lucide-react';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import {
@@ -24,9 +24,9 @@ import { useMedia } from './use-media.js';
 
 const t = text.pageMeta;
 type Choice = { id: string; name: string };
-type Picker = { port: ManagementPort; notify(message: string): void } & (
+export type Picker = { port: ManagementPort; notify(message: string): void } & (
   | { kind: 'owner'; view: PageView; binding: PageBinding }
-  | { kind: 'labels'; projects: PageProjectState; pageId: string }
+  | { kind: 'labels'; projects: PageProjectState; pageId: string; children?: ReactNode }
 );
 
 export function PageMetaPicker(props: Picker) {
@@ -41,9 +41,27 @@ export function PageMetaPicker(props: Picker) {
         {t.owner} <strong>{props.view.owner?.name ?? t.noOwner}</strong> <ChevronDown size={13} />
       </button>
     ) : (
-      <button type="button" className="page-meta-add" aria-label={t.addLabel} title={t.addLabel}>
-        <Plus size={14} />
-        {!props.projects.labels.length && t.addLabel}
+      <button
+        type="button"
+        className={props.projects.labels.length ? 'page-meta-labels' : 'page-meta-add'}
+        aria-label={
+          props.projects.labels.length
+            ? text.pageBar.editLabels(props.projects.labels.join(', '))
+            : t.addLabel
+        }
+        title={props.projects.labels.join(', ') || t.addLabel}
+      >
+        {props.children}
+        {props.projects.labels.length ? (
+          <span className="page-meta-add" title={t.addLabel}>
+            <Plus size={14} />
+          </span>
+        ) : (
+          <>
+            <Plus size={14} />
+            {t.addLabel}
+          </>
+        )}
       </button>
     );
   const change = (next: boolean) => {

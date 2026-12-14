@@ -4177,21 +4177,16 @@ function OpenPage({
                           status={barStatus}
                           labels={barLabels}
                           details={barDetails}
-                          onLabels={
-                            !archived && !liveError && transport.management
-                              ? openProjects
+                          labelPicker={
+                            !archived && !liveError && transport.management && pageProjects
+                              ? {
+                                  kind: 'labels',
+                                  projects: pageProjects,
+                                  pageId: snapshot.id,
+                                  port: transport.management,
+                                  notify: showTemplateToast,
+                                }
                               : undefined
-                          }
-                          addLabel={
-                            !archived && !liveError && transport.management && pageProjects ? (
-                              <PageMetaPicker
-                                kind="labels"
-                                projects={pageProjects}
-                                pageId={snapshot.id}
-                                port={transport.management}
-                                notify={showTemplateToast}
-                              />
-                            ) : undefined
                           }
                         />
                       )
