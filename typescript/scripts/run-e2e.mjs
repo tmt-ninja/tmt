@@ -88,8 +88,7 @@ async function build(image, cargoJobs, adapterTests, output) {
       repoRoot,
     ];
     if (output) {
-      // Both targets share the same go-cli stage and builder. Never export a build stage.
-      const base = await run('docker', [
+      return await run('docker', [
         'buildx',
         'build',
         ...dependencyArgs,
@@ -98,18 +97,7 @@ async function build(image, cargoJobs, adapterTests, output) {
         '--tag',
         image,
         '--output',
-        `type=docker,dest=${output}/base.tar`,
-        ...inputs,
-      ]);
-      if (base !== 0 || interrupted) return base;
-      return await run('docker', [
-        'buildx',
-        'build',
-        ...dependencyArgs,
-        '--target',
-        'e2e-cli',
-        '--output',
-        `type=local,dest=${output}`,
+        `type=docker,dest=${output}`,
         ...inputs,
       ]);
     }
@@ -123,6 +111,50 @@ async function build(image, cargoJobs, adapterTests, output) {
   } finally {
     if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+async function prepareBase(mode, image, cargoJobs, output) {
+  const { TMT_E2E_BASE_DIGEST: digest, RUNNER_TEMP: root } = process.env;
+  if (!/^[a-f0-9]{64}$/.test(digest ?? '')) throw new Error('Missing E2E base digest');
+  const base = `tmt-e2e-base:${digest}`;
+  const archive = path.join(root, 'e2e-base.tar');
+  if (mode === '--seed') return build(base, cargoJobs, '0', archive);
+  const loaded = await run('docker', ['load', '--input', archive]);
+  if (loaded || interrupted) return loaded;
+  const inspected = await run('docker', ['image', 'inspect', base], { stdio: 'ignore' });
+  if (inspected || interrupted) throw new Error('Missing exact E2E base after load');
+
+  // Use the daemon's loaded image, even when the dependency build used a remote builder.
+  // Reuse the local Dockerfile's COPYs and CMD. Only their sources change in CI.
+  const [, runtime] = fs.readFileSync(dockerfile, 'utf8').split('FROM e2e-base AS e2e-runtime\n');
+  if (!runtime?.startsWith('COPY . .\n')) throw new Error('Missing current checkout overlay');
+  const overlay = path.join(root, 'Dockerfile.e2e-runtime');
+  fs.writeFileSync(overlay, `FROM ${base} AS e2e-runtime\n${runtime}`);
+  const go = path.join(root, 'e2e-go');
+  const env = { ...process.env };
+  delete env.BUILDX_BUILDER;
+  return run(
+    'docker',
+    [
+      'build',
+      '--target',
+      'e2e-runtime',
+      '--network',
+      'none',
+      '--build-context',
+      `go-cli=${go}`,
+      '--build-context',
+      `go-fixtures=${go}`,
+      '--tag',
+      image,
+      '--output',
+      `type=docker,dest=${output}/base.tar`,
+      '--file',
+      overlay,
+      repoRoot,
+    ],
+    { env }
+  );
 }
 
 async function main() {
@@ -145,15 +177,17 @@ async function main() {
   const { GITHUB_SHA, RUNNER_TEMP } = process.env;
   if (
     mode !== undefined &&
-    (!['--produce', '--consume'].includes(mode) ||
+    (!['--produce', '--consume', '--seed'].includes(mode) ||
       process.argv.length !== 3 ||
       process.env.GITHUB_ACTIONS !== 'true' ||
       !/^[a-f0-9]{40}$/.test(GITHUB_SHA ?? '') ||
       !RUNNER_TEMP ||
       adapterTests !== '0' ||
-      (mode === '--consume') !== Boolean(files))
+      (mode !== '--produce') !== Boolean(files))
   ) {
-    console.error('Expected a CI producer without files or a consumer with a nonempty shard.');
+    console.error(
+      'Expected a CI producer without files or a consumer or seed with a nonempty shard.'
+    );
     return 2;
   }
   const image = mode ? `tmt-e2e:${GITHUB_SHA}` : localImage;
@@ -173,8 +207,9 @@ async function main() {
         `type=bind,src=${cli},dst=/workspace/go/bin/tmt,readonly`
       );
     } else {
-      if (output) fs.mkdirSync(output);
-      const status = await build(image, cargoJobs, adapterTests, output);
+      const status = output
+        ? await prepareBase(mode, image, cargoJobs, output)
+        : await build(image, cargoJobs, adapterTests);
       if (status !== 0 || interrupted || output) return interrupted ? 130 : status;
     }
     // Selectors name container-visible executables. Forward values as single
@@ -208,7 +243,7 @@ async function main() {
     }
     return 1;
   } finally {
-    if (mode !== '--produce') await removeImage(image);
+    if (!mode || mode === '--consume') await removeImage(image);
   }
 }
 

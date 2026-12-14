@@ -151,8 +151,12 @@ A component scope applies only when every native path it changes matches a map r
 unmapped path keeps full scope. Its required `scopedChecks.unitTests` keeps the Linux
 runtime builds and Unit tests when true; a missing or non-boolean value rejects the map.
 Vitest and the splitter discover identical retained files; the guard rejects zero
-or double membership. When shard 1 is selected, one producer builds the test image
-and Go CLI. Each selected shard downloads that run's artifact, loads the image
+or double membership. Selection checks for a base keyed by the recipe, Docker ignore
+rules and all copied inputs (including Rust source trees and pnpm manifests).
+A miss skips the producer and runs the original parallel shard builds. Only main
+pushes save caches: shard 1 exports the tested base on a miss, and on a hit the
+producer can save the Go cache. On a hit the producer builds current Go binaries
+and overlays the checkout and fixtures. Each selected shard downloads that run's artifact, loads the image
 without pulling and mounts the CLI read-only at the default path. Missing inputs
 fail the shard. Pinned Node runs the built-in-only wrapper on the host;
 pnpm activation/frozen install belong to the image. Only the hosted `ubuntu-latest`

@@ -34,6 +34,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      e2e_base_hit: ${{ steps.e2e-base.outputs.cache-hit == 'true' && 'true' || 'false' }}
+      e2e_base_digest: ${{ steps.e2e-base-key.outputs.digest }}
+      e2e_base_key: ${{ steps.e2e-base.outputs.cache-primary-key }}
       verify: ${{ steps.main.outputs.verify || steps.event.outputs.verify }}
       macos: ${{ steps.main.outputs.macos || steps.event.outputs.macos }}
       main_full_admitted: ${{ steps.main.outputs.admitted || 'false' }}
@@ -95,6 +98,19 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Identify the immutable E2E base inputs
+        if: steps.mainfull.outputs.e2e_shard_1 || steps.scope.outputs.e2e_shard_1 || steps.queue.outputs.e2e_shard_1
+        id: e2e-base-key
+        run: node typescript/scripts/e2e-dependency-cache.mjs base >> "$GITHUB_OUTPUT"
+      - name: Check for a reusable E2E base
+        if: steps.e2e-base-key.outputs.digest != ''
+        id: e2e-base
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          lookup-only: true
+          path: ${{ runner.temp }}/e2e-base.tar
+          key: e2e-base-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.e2e-base-key.outputs.digest }}
 
   code-quality:
     name: Code quality
@@ -1411,7 +1427,7 @@ jobs:
   docker-e2e-build:
     name: Build Docker E2E environment
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != '' && needs.changes.outputs.e2e_base_hit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -1427,11 +1443,100 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
+      - name: Restore the exact E2E base
+        id: e2e-base
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/e2e-base.tar
+          key: ${{ needs.changes.outputs.e2e_base_key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Restore E2E Go modules and build cache
+        id: e2e-go
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: e2e-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+      - name: Compile the current Go CLI, Ops and process fixtures
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/e2e-go/go-cli" "$RUNNER_TEMP/e2e-go/go-fixtures"
+          sh scripts/build-cli.sh "$RUNNER_TEMP/docker-e2e/tmt"
+          go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/e2e-go/go-cli/tmt-ops" ./cmd/tmt-ops
+          go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/e2e-go/go-fixtures/" \
+            ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
+            ./test/fixtures/codex-channel-fixture
+      - name: Build the shared E2E image and Go CLI
+        working-directory: typescript
+        env:
+          TMT_E2E_BASE_DIGEST: ${{ needs.changes.outputs.e2e_base_digest }}
+        run: node scripts/run-e2e.mjs --produce
+      - name: Check both exports and identify this attempt
+        id: bundle
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/docker-e2e"
+          test -s tmt
+          test -s base.tar
+          du -h base.tar tmt
+          echo "name=docker-e2e-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Share the E2E image and Go CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: |
+            ${{ runner.temp }}/docker-e2e/base.tar
+            ${{ runner.temp }}/docker-e2e/tmt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Seed the E2E Go cache on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.e2e-go.outputs.cache-hit != 'true' && steps.e2e-go.outputs.cache-primary-key != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.e2e-go.outputs.cache-primary-key }}
+
+  docker-e2e-shard-1:
+    name: Docker E2E shard 1/3
+    needs: [changes, docker-e2e-build]
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != '' && !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.e2e_base_hit == 'true' && needs.docker-e2e-build.result == 'success') || (needs.changes.outputs.e2e_base_hit == 'false' && needs.docker-e2e-build.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
+      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
+      # the retired Rust CLI crates (#6938).
+      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
+      TMT_E2E_ADAPTER_TESTS: '0'
+    steps: &docker-e2e-steps
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
       - name: Name exact native E2E dependencies
+        if: needs.changes.outputs.e2e_base_hit == 'false'
         id: e2e-dependency-key
         run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
       - name: Restore native E2E dependency archive
         id: e2e-dependencies
+        if: needs.changes.outputs.e2e_base_hit == 'false'
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -1445,6 +1550,7 @@ jobs:
           DEPENDENCY_ROOT: ${{ runner.temp }}/tmt-e2e-dependencies
         run: node typescript/scripts/e2e-dependency-cache.mjs admit "$DEPENDENCY_ROOT" "$DEPENDENCY_KEY" >> "$GITHUB_OUTPUT"
       - name: Configure the hosted Docker mirror
+        if: needs.changes.outputs.e2e_base_hit == 'false'
         uses: ./.github/actions/setup-docker-mirror
       - name: Set up Buildx only for an admitted archive
         id: e2e-mirror-builder
@@ -1469,66 +1575,43 @@ jobs:
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
         with:
           cache-binary: false
-      - name: Build the shared E2E image and Go CLI
-        working-directory: typescript
-        env:
-          TMT_E2E_DEPENDENCY_CACHE: ${{ steps.e2e-admission.outputs.usable == 'true' && format('{0}/tmt-e2e-dependencies', runner.temp) || '' }}
-        run: node scripts/run-e2e.mjs --produce
-      - name: Check both exports and identify this attempt
-        id: bundle
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/docker-e2e"
-          test -s tmt
-          test -s base.tar
-          du -h base.tar tmt
-          echo "name=docker-e2e-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Share the E2E image and Go CLI
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.bundle.outputs.name }}
-          path: |
-            ${{ runner.temp }}/docker-e2e/base.tar
-            ${{ runner.temp }}/docker-e2e/tmt
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
-
-  docker-e2e-shard-1:
-    name: Docker E2E shard 1/3
-    needs: [changes, docker-e2e-build]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
-      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
-      # the retired Rust CLI crates (#6938).
-      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
-      TMT_E2E_ADAPTER_TESTS: '0'
-    steps: &docker-e2e-steps
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
       - name: Download the E2E image and Go CLI
+        if: needs.changes.outputs.e2e_base_hit == 'true'
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
         with:
           name: ${{ needs.docker-e2e-build.outputs.bundle }}
           path: ${{ runner.temp }}/docker-e2e
-      - name: Run Docker end-to-end tests
+      - name: Run Docker end-to-end tests from the shared image
+        if: needs.changes.outputs.e2e_base_hit == 'true'
         working-directory: typescript
         run: node scripts/run-e2e.mjs --consume
+      - name: Run Docker end-to-end tests on a cold base
+        if: needs.changes.outputs.e2e_base_hit == 'false'
+        working-directory: typescript
+        env:
+          TMT_E2E_DEPENDENCY_CACHE: ${{ steps.e2e-admission.outputs.usable == 'true' && format('{0}/tmt-e2e-dependencies', runner.temp) || '' }}
+        run: node scripts/run-e2e.mjs
+      - name: Export the tested base from shard 1 on main
+        id: export-base
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'docker-e2e-shard-1' && needs.changes.outputs.e2e_base_hit == 'false' && needs.changes.outputs.e2e_base_key != ''
+        working-directory: typescript
+        env:
+          TMT_E2E_BASE_DIGEST: ${{ needs.changes.outputs.e2e_base_digest }}
+          TMT_E2E_DEPENDENCY_CACHE: ${{ steps.e2e-admission.outputs.usable == 'true' && format('{0}/tmt-e2e-dependencies', runner.temp) || '' }}
+        run: node scripts/run-e2e.mjs --seed
+      - name: Seed the E2E base on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.export-base.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/e2e-base.tar
+          key: ${{ needs.changes.outputs.e2e_base_key }}
 
   docker-e2e-shard-2:
     name: Docker E2E shard 2/3
     needs: [changes, docker-e2e-build]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != '' && !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.e2e_base_hit == 'true' && needs.docker-e2e-build.result == 'success') || (needs.changes.outputs.e2e_base_hit == 'false' && needs.docker-e2e-build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1539,7 +1622,7 @@ jobs:
   docker-e2e-shard-3:
     name: Docker E2E shard 3/3
     needs: [changes, docker-e2e-build]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != '' && !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.e2e_base_hit == 'true' && needs.docker-e2e-build.result == 'success') || (needs.changes.outputs.e2e_base_hit == 'false' && needs.docker-e2e-build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

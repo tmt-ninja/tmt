@@ -214,6 +214,7 @@ describe('complete trusted-main verification', () => {
       verify: 'true',
       macos: 'true',
       main_full_admitted: 'true',
+      e2e_base_hit: 'true',
     };
     return needs;
   };
@@ -317,6 +318,24 @@ describe('complete trusted-main verification', () => {
     extra.unclassified = { result: 'success' };
     expect(mainFullGatePasses(context, extra)).toBe(false);
     expect(mainFullGatePasses(context, null)).toBe(false);
+  });
+
+  it('requires all three shards but only skips the producer on an explicit cold base', () => {
+    const cold = completeNeeds();
+    cold.changes.outputs!.e2e_base_hit = 'false';
+    expect(mainFullGatePasses(context, cold)).toBe(false);
+    cold['docker-e2e-build'].result = 'skipped';
+    expect(mainFullGatePasses(context, cold)).toBe(true);
+    for (const index of [1, 2, 3]) {
+      expect(
+        mainFullGatePasses(context, {
+          ...cold,
+          [`docker-e2e-shard-${index}`]: { result: 'skipped' },
+        })
+      ).toBe(false);
+    }
+    delete cold.changes.outputs!.e2e_base_hit;
+    expect(mainFullGatePasses(context, cold)).toBe(false);
   });
 
   it.each(MAIN_FULL_JOBS)('cannot omit or skip any complete obligation: %s', (name) => {
@@ -4320,7 +4339,10 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs --consume');
     expect(dockerSteps).toContain('uses: ./.github/actions/download-artifact-retry');
     expect(dockerSteps).toContain('name: ${{ needs.docker-e2e-build.outputs.bundle }}');
-    expect(dockerSteps).not.toMatch(/--produce|buildx|actions\/cache/);
+    expect(dockerSteps).not.toContain('--produce');
+    expect(dockerSteps).toContain("if: needs.changes.outputs.e2e_base_hit == 'false'");
+    expect(dockerSteps).toContain("if: needs.changes.outputs.e2e_base_hit == 'true'");
+    expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs\n');
     const producer = job('docker-e2e-build');
     expect(producer).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''"
@@ -4336,9 +4358,14 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(dockerSteps).not.toMatch(/setup-tooling|pnpm|corepack|Install dependencies/);
     for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3']) {
       expect(job(name)).toContain('needs: [changes, docker-e2e-build]');
+      expect(job(name)).toContain(
+        "!cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.e2e_base_hit == 'true' && needs.docker-e2e-build.result == 'success') || (needs.changes.outputs.e2e_base_hit == 'false' && needs.docker-e2e-build.result == 'skipped'))"
+      );
       expect(job(name).match(/^ {4}runs-on: (.+)$/gm)).toEqual(['    runs-on: ubuntu-latest']);
     }
-    const builder = steps(producer).find((step) => step.body.includes('id: e2e-mirror-builder'))!;
+    const builder = steps(job('docker-e2e-shard-1')).find((step) =>
+      step.body.includes('id: e2e-mirror-builder')
+    )!;
     expect(builder.body).toContain('cleanup: false');
     expect(builder.body).toContain(
       'docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435'
@@ -5052,18 +5079,41 @@ it('pins and verifies Node before native-workspace-tests executes Rust tests', (
   expect(job).not.toContain('uses: ./.github/actions/setup-tooling');
 });
 
-it('keeps native E2E archive consumers restore-only and the sole writer main-only', () => {
+it('keeps E2E dependency seeding separate and writes the base and Go caches only on main pushes', () => {
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const producer = ci.slice(ci.indexOf('  docker-e2e-build:'), ci.indexOf('  docker-e2e-shard-1:'));
   expect(producer).not.toContain('docker-e2e-shard-1:');
   expect(producer).toContain('uses: actions/cache/restore@v4');
   expect(producer).toContain('continue-on-error: true');
-  expect(producer).not.toMatch(
-    /actions\/cache\/save|restore-keys|cache-(?:from|to)|fail-on-cache-miss/
+  const shard = ci.slice(ci.indexOf('  docker-e2e-shard-1:'), ci.indexOf('  docker-e2e-shard-2:'));
+  expect(producer + shard).not.toMatch(/restore-keys|cache-(?:from|to)/);
+  expect(producer).toContain(
+    "needs.changes.outputs.e2e_shard_1 != '' && needs.changes.outputs.e2e_base_hit == 'true'"
   );
-  expect(producer).toContain("if: steps.e2e-admission.outputs.usable == 'true'");
-  expect(producer).toContain('node typescript/scripts/e2e-dependency-cache.mjs admit');
-  expect(producer).toContain("steps.e2e-admission.outputs.usable == 'true' && format");
+  expect(producer).toContain('fail-on-cache-miss: true');
+  expect(producer).toContain('sh scripts/build-cli.sh "$RUNNER_TEMP/docker-e2e/tmt"');
+  expect(producer).toContain(
+    'go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/e2e-go/go-cli/tmt-ops" ./cmd/tmt-ops'
+  );
+  expect(ci).toContain('lookup-only: true\n          path: ${{ runner.temp }}/e2e-base.tar');
+  expect(producer).toContain(
+    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.e2e-go.outputs.cache-hit != 'true' && steps.e2e-go.outputs.cache-primary-key != ''\n        uses: actions/cache/save@v4"
+  );
+  expect(producer).toContain('key: ${{ steps.e2e-go.outputs.cache-primary-key }}');
+  expect(shard).toContain(
+    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'docker-e2e-shard-1' && needs.changes.outputs.e2e_base_hit == 'false'"
+  );
+  expect(shard).toContain(
+    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.export-base.outcome == 'success'\n        uses: actions/cache/save@v4"
+  );
+  expect(shard).toContain('key: ${{ needs.changes.outputs.e2e_base_key }}');
+  expect((producer + shard).match(/uses: actions\/cache\/save@v4/g)).toHaveLength(2);
+  expect(shard).toContain('uses: actions/cache/restore@v4');
+  expect(shard).toContain('continue-on-error: true');
+  expect(shard).not.toContain('fail-on-cache-miss');
+  expect(shard).toContain("if: steps.e2e-admission.outputs.usable == 'true'");
+  expect(shard).toContain('node typescript/scripts/e2e-dependency-cache.mjs admit');
+  expect(shard).toContain("steps.e2e-admission.outputs.usable == 'true' && format");
   const seed = readFileSync(
     new URL('../../../.github/workflows/e2e-dependency-cache.yml', import.meta.url),
     'utf8'

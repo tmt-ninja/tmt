@@ -49,28 +49,6 @@ RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
         -exec cp {} /native-artifacts/adapter-tests ';'; \
   fi
 
-# The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
-WORKDIR /src/go
-COPY go/go.mod go/go.sum ./
-RUN go mod download
-COPY go/cmd/ ./cmd/
-COPY go/internal/ ./internal/
-COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
-COPY go/VERSION ./VERSION
-RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/tmt-ops ./cmd/tmt-ops
-
-# CI exports this same CLI separately from the shared test environment.
-FROM scratch AS e2e-cli
-COPY --from=go-cli /go-cli/tmt /tmt
-
-FROM go-cli AS go-fixtures
-COPY go/test/fixtures/ ./test/fixtures/
-RUN mkdir -p /go-fixtures \
-  && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-fixtures/ \
-    ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
-    ./test/fixtures/codex-channel-fixture
-
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS e2e-base
 RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
   npm pack corepack@0.36.0 --pack-destination "$corepack_dir" --silent; \
@@ -87,17 +65,37 @@ WORKDIR /workspace
 COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace.yaml typescript/
 COPY design/browser-ui/package.json design/browser-ui/package.json
 RUN cd typescript && pnpm --filter tmt install --frozen-lockfile
-COPY . .
-# The Rust adapter suite still selects the Rust probe for its command-shape assertions (#7462).
 COPY --from=native-tests /native-artifacts/tmux-probe /opt/tmt-tests/tmux-probe
+COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
+COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
+
+# The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
+WORKDIR /src/go
+COPY go/go.mod go/go.sum ./
+RUN go mod download
+COPY go/cmd/ ./cmd/
+COPY go/internal/ ./internal/
+COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
+COPY go/VERSION ./VERSION
+RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/tmt-ops ./cmd/tmt-ops
+
+FROM go-cli AS go-fixtures
+COPY go/test/fixtures/ ./test/fixtures/
+RUN mkdir -p /go-fixtures \
+  && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-fixtures/ \
+    ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
+    ./test/fixtures/codex-channel-fixture
+
+# CI loads the exact base and supplies the two Go build contexts from this checkout.
+FROM e2e-base AS e2e-runtime
+COPY . .
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /opt/tmt-tests/codex
 COPY --from=go-fixtures /go-fixtures/codex-channel-fixture /opt/tmt-tests/codex-channel-fixture
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/claude
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/hook-runtime/codex
-COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
 # Ops suites find the Ops companion beside the selected CLI, as in a release.
 COPY --from=go-cli /go-cli/tmt-ops /workspace/go/bin/tmt-ops
-COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture
 # Selection changes never invalidate the Cargo or frozen-pnpm build layers above.
@@ -112,5 +110,5 @@ ENV TMT_TEST_TMUX_PROBE='{"executable":"/opt/tmt-tests/tmux-probe","args":[]}'
 CMD ["sh", "-c", "if [ \"${TMT_E2E_ADAPTER_TESTS:-1}\" = 1 ]; then node /opt/tmt-tests/e2e-adapter-tests.mjs; fi && cd /workspace/typescript && for name in $TMT_E2E_FILES; do set -- \"$@\" \"test/e2e/$name\"; done && exec pnpm exec vp test run --config test/e2e/vitest.config.ts \"$@\""]
 
 # Local runs include the CLI. CI mounts the producer's binary here read-only.
-FROM e2e-base
-COPY --from=e2e-cli /tmt /workspace/go/bin/tmt
+FROM e2e-runtime
+COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt

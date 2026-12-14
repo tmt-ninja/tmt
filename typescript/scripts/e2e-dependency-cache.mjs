@@ -15,6 +15,25 @@ const RECIPE_FILES = [
   'typescript/test/e2e/Dockerfile',
 ];
 
+// Unlike the dependency archive, this image contains compiled Rust programs.
+// Include entire source trees (Git tree IDs include modes, paths and contents).
+export function baseImageKey(root) {
+  const recipe = fs.readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
+  const [base, rest] = recipe.split(/^FROM golang:/m);
+  if (!rest || !base.includes(' AS e2e-base\n')) throw new Error('Missing E2E base boundary');
+  const inputs = ['.dockerignore'];
+  for (const line of base.split('\n')) {
+    if (!/^\s*(COPY|ADD)\b/i.test(line) || line.startsWith('COPY --from=native-tests ')) continue;
+    if (!/^COPY (?:[\w./-]+ )+[\w./-]+$/.test(line))
+      throw new Error(`Unsupported E2E input: ${line}`);
+    for (const source of line.split(' ').slice(1, -1)) inputs.push(source.replace(/\/$/, ''));
+  }
+  const tree = execFileSync('git', ['ls-tree', '-z', 'HEAD', '--', ...inputs], { cwd: root });
+  if (tree.toString().split('\0').length !== inputs.length + 1)
+    throw new Error('Incomplete E2E base inputs');
+  return createHash('sha256').update(base).update(tree).digest('hex');
+}
+
 /** Source bytes and ordinary modules are excluded; auto-target paths retain discovery. */
 export function dependencyCacheKey(
   root,
@@ -104,6 +123,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [command, bundle, key] = process.argv.slice(2);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   if (command === 'key') console.log(`key=${dependencyCacheKey(root)}`);
+  else if (command === 'base') console.log(`digest=${baseImageKey(root)}`);
   else if (command === 'stamp') {
     fs.writeFileSync(path.join(bundle, 'cache-key'), key + '\n', { flag: 'wx' });
     const result = inspectDependencyCache(bundle, key);
