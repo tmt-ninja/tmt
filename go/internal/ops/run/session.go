@@ -28,7 +28,7 @@ const (
 // readInput decodes the terminal's bytes into events until the read
 // fails. An unfinished sequence or character waits for the next read; a
 // byte that starts nothing is dropped.
-func readInput(in *os.File, events chan<- tui.Event) {
+func readInput(in *os.File, events chan<- tui.Event, report chan<- struct{}) {
 	defer close(events)
 	var buffer []byte
 	chunk := make([]byte, 4096)
@@ -54,6 +54,19 @@ func readInput(in *os.File, events chan<- tui.Event) {
 			event, used, ok := tui.DecodeInputEvent(buffer)
 			if !ok && (used == 0 || !utf8.FullRune(buffer)) {
 				break
+			}
+			if !ok && buffer[0] == 0x1b && used >= 3 {
+				raw := string(buffer[:used])
+				if report != nil && strings.HasPrefix(raw, "\x1b[?") {
+					switch raw[len(raw)-1] {
+					case 'u':
+						report <- struct{}{}
+						report = nil
+					case 'c':
+						report = nil
+					}
+				}
+				event, ok = keyboardInput(raw)
 			}
 			if ok {
 				// Raw tmux sends Ctrl-J as LF, Enter as CR and Alt-Enter
@@ -123,8 +136,9 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	if err != nil {
 		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
 	}
+	var keyboard keyboardMode
 	defer func() {
-		_, _ = out.WriteString(leaveScreen)
+		_, _ = out.WriteString(keyboard.disable() + leaveScreen)
 		_ = term.Restore(int(in.Fd()), state)
 	}()
 	started := time.Now()
@@ -132,6 +146,9 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	if err == nil {
 		var opening strings.Builder
 		opening.WriteString(enterScreen)
+		if os.Getenv("TMUX") == "" {
+			opening.WriteString("\x1b[?u\x1b[c")
+		}
 		frame := launch.Opening(uint16(w), uint16(h))
 		tui.WriteUpdates(&opening, tui.Diff(nil, frame))
 		_, err = out.WriteString(opening.String())
@@ -147,7 +164,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		return nil, 1, problem
 	}
 	actions, reads, runs := StartLane(core), StartLane(core), StartLane(core)
-	status := session(board, in, out, signals, actions, reads, runs, trace)
+	status := session(board, in, out, signals, actions, reads, runs, trace, &keyboard)
 	started = time.Now()
 	actions.Close()
 	reads.Close()
@@ -156,10 +173,22 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	return board, status, nil
 }
 
-func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace) int {
+func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace, keyboard *keyboardMode) int {
+	shift, links := ops.BoardTerminalFeatures()
+	output := boardOutput{hyperlinks: links}
+	var report chan struct{}
+	if os.Getenv("TMUX") == "" {
+		report = make(chan struct{}, 1)
+	} else if shift {
+		keyboard.tmuxShift = true
+		if _, err := out.WriteString(keyboard.enable()); err != nil {
+			return 1
+		}
+		board.SetKeyboardEnhanced(true)
+	}
 	// The reader stays in Read until the process exits; it only sends.
 	input := make(chan tui.Event, 64)
-	go readInput(in, input)
+	go readInput(in, input, report)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	actions.Submit(board.StartJobs()...)
@@ -170,7 +199,6 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	}
 	reload()
 	refreshed, lastInput := time.Now(), time.Now()
-	var previous *tui.Buffer
 	var terminal terminalWorker
 	defer terminal.stop()
 	overlay := board.OverlayOpen()
@@ -205,25 +233,23 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		if err == nil && width > 0 && height > 0 {
 			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
 			terminal.sync(board.SyncTerminal())
-			var text strings.Builder
-			if previous == nil || previous.Area != frame.Area {
-				text.WriteString("\x1b[2J")
-				previous = nil
-			}
-			if updates := tui.Diff(previous, frame); len(updates) > 0 {
-				tui.WriteUpdates(&text, updates)
-			}
-			if text.Len() > 0 {
-				if _, err := out.WriteString(text.String()); err != nil {
+			if text := output.paint(board, frame); text != "" {
+				if _, err := out.WriteString(text); err != nil {
 					return 1
 				}
 			}
-			previous = frame
 			trace.Drawn(board)
 			// The painted frame decides the selected conversation's read.
 			reads.Submit(board.ReadJobs()...)
 		}
 		select {
+		case <-report:
+			keyboard.enhanced = true
+			if _, err := out.WriteString(keyboard.enable()); err != nil {
+				return 1
+			}
+			board.SetKeyboardEnhanced(true)
+			report = nil
 		case event, ok := <-input:
 			if !ok {
 				return 0
@@ -241,9 +267,9 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 			board.Apply(event)
 		case signal := <-signals:
 			if !sys.IsTerminalResize(signal) {
-				return 0
+				return 128 + sys.TerminalSignalNumber(signal)
 			}
-			previous = nil
+			output.previous = nil
 			renewMouse = true
 		case <-ticker.C:
 			if every := board.Refresh(); every != nil && time.Since(refreshed) >= *every {

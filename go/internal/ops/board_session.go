@@ -271,6 +271,12 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	return buffer
 }
 
+// Cursor returns the visible editor caret from the last paint.
+func (b *BoardSession) Cursor() *tui.Position { return b.app.inputCaret }
+
+// SetKeyboardEnhanced updates the composer's newline hint.
+func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = on }
+
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
