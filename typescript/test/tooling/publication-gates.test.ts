@@ -708,25 +708,27 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(missingReads).toBe(1);
   });
 
-  it('rejects a pass returned after the original cutoff, including time in the lookup', () => {
-    let clock = COLAB_WAIT_MS - 1;
+  it.each([
+    [[run()], true, 'attempt 1) passed'],
+    [[run({ conclusion: 'failure' })], false, 'concluded failure'],
+    [[run({ status: 'in_progress', conclusion: null })], false, '30-minute deadline'],
+    [[], false, 'no main-push Colab browser run'],
+    [[run({ head_sha: 'b'.repeat(40) })], false, 'no main-push Colab browser run'],
+  ] as const)('after a 40-minute upgrade, reads %j once without waiting', (runs, ok, reason) => {
     let reads = 0;
-    const decide = () =>
-      waitForColabRun({
-        read: () => {
-          reads++;
-          clock += 2;
-          return [run()];
-        },
-        sha,
-        deadline: COLAB_WAIT_MS,
-        now: () => clock,
-        sleep: () => {
-          throw new Error('unexpected wait');
-        },
-      });
-    expect(decide()).toMatchObject({ ok: false, reason: expect.stringContaining('deadline') });
-    expect(decide().ok).toBe(false);
+    const outcome = waitForColabRun({
+      read: () => {
+        reads++;
+        return runs;
+      },
+      sha,
+      deadline: COLAB_WAIT_MS,
+      now: () => 40 * 60_000,
+      sleep: () => {
+        throw new Error('unexpected wait');
+      },
+    });
+    expect(outcome).toEqual({ ok, reason: expect.stringContaining(reason) });
     expect(reads).toBe(1);
   });
 

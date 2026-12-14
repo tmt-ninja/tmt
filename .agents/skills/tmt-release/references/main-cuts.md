@@ -345,9 +345,10 @@ release, while an alpha publishes new entries and the gate's summary only report
 or two) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from).
-Upgrade proof overlaps the browser run. Decide reads the Colab verdict first, within
-30 minutes of early-gate completion including queue time. Missing, late or mismatched
-evidence holds the draft. Rehearsals only report that lookup. A failed gate does
+Upgrade proof overlaps the browser run. Decide always reads the Colab verdict, even
+after a long upgrade. Only pending waits are bounded to 30 minutes from early-gate
+completion. Missing, mismatched, failed or still-pending evidence at that decision
+holds the draft. Rehearsals only report that lookup. A failed gate does
 not make the draft a failed build. The draft gets `publication-held.json` (`tag`, `sha`,
 `gate`, `reason`, `runUrl`, `recordedAt`), and later runs list it as held and leave it alone.
 The jobs that evaluate the gates hold the write token, so they run `main`'s code and only read

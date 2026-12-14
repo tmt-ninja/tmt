@@ -107,7 +107,7 @@
           "id:publish"
         ],
         "sha256": "4f1f5694e3b80026db204421ec845dea9bf9a3e9271ebe1e74bba9e2db8424e5",
-        "releaseOnly": "Checking the main-push Colab verdict against the early draft SHA and deadline, deciding the live draft hold marker after upgrade and publishing only a cleared draft require authorized mutations unavailable before merge."
+        "releaseOnly": "Decide reads the main-push Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold and publishing only a cleared draft require authorized mutations unavailable before merge."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],

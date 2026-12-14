@@ -939,8 +939,8 @@ describe('publication-gates.mjs early --release-hold', () => {
 describe('publication-gates.mjs colab', () => {
   const colab = ['colab', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
 
-  it.each(['', 'invalid', '1', '9999999999999'])(
-    'rejects a bad or expired early timestamp %s without reading GitHub',
+  it.each(['', 'invalid', '0', '9999999999999'])(
+    'rejects a missing, malformed or future early timestamp %s without reading GitHub',
     (started) => {
       const { run, calls, candidate } = scenario({ hold: null });
       const outcome = run([...colab, '--sha', candidate, '--started', started]);
@@ -961,7 +961,14 @@ describe('publication-gates.mjs colab', () => {
     [[{}, { conclusion: 'failure' }], 'failure', '/runs/9001 (attempt 1) concluded failure'],
   ] as const)('reads the draft commit runs %j as %s', (runs, result, reason) => {
     const { run, calls, candidate } = scenario({ hold: null, colab: [...runs] });
-    const outcome = run([...colab, '--sha', candidate, '--started', String(Date.now())]);
+    // Even if upgrade proof outlasts the wait window, a completed verdict still decides.
+    const outcome = run([
+      ...colab,
+      '--sha',
+      candidate,
+      '--started',
+      String(Date.now() - 40 * 60_000),
+    ]);
     expect(calls()).toHaveLength(1);
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.output).toMatch(new RegExp(`^colab_result=${result}\ncolab_reason=.*\n$`));

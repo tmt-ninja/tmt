@@ -284,7 +284,7 @@ export function checkColabRun({ runs, sha }) {
   return pass(`${named} passed`);
 }
 
-/** Polls until the run finishes or the deadline; it never starts or reruns a run. */
+/** Always read the verdict. The deadline limits waiting for pending evidence only. */
 export function waitForColabRun({
   read,
   sha,
@@ -293,16 +293,13 @@ export function waitForColabRun({
   sleep,
   intervalMs = 60_000,
 }) {
-  const expired = () => fail('Colab evidence missed the 30-minute deadline after early gates');
   for (;;) {
-    if (now() > deadline) return expired();
     let outcome;
     try {
       outcome = checkColabRun({ runs: read(sha), sha });
     } catch (error) {
       outcome = { ok: false, pending: true, reason: `the run lookup failed: ${error.message}` };
     }
-    if (now() > deadline) return expired();
     if (!outcome.pending) return outcome;
     if (now() + intervalMs > deadline)
       return fail(`${outcome.reason} at the ${Math.round(COLAB_WAIT_MS / 60_000)}-minute deadline`);
