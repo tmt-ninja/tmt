@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,6 +46,10 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 	id := run("", "page", "create", "--structured", "--title", "Planning", "--no-open")["pageId"].(string)
 	inserted := run("", "block", "insert", id, "--type", "paragraph", "--text", "Before")
 	block := inserted["blockIds"].([]any)[0].(string)
+	offline := run("", "open", id[:8], "--block", block)
+	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/colab/p/"+id[:8]+"#anchor=block-"+block || offline["next"].([]any)[0] != "tmt colab serve" {
+		t.Fatalf("offline link: %v", offline)
+	}
 	s, err := serve.Bind(t.Context(), root, exe, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +62,28 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+case "$*" in
+ "remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote members --json --limit 10") echo '{"members":[],"nextCursor":null}' ;;
+ *) echo unexpected > "$0.unexpected"; exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	home := run("", "open")
+	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/colab/" || home["running"] != true || home["paired"] != false {
+		t.Fatalf("home: %v", home)
+	}
+	link := run("", "open", id, "--block", block, "--open")
+	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != "http://127.0.0.1:8888"+offline["path"].(string) {
+		t.Fatalf("block link: %v", link)
+	}
+	if _, err := os.Stat(c.core + ".unexpected"); !os.IsNotExist(err) {
+		t.Fatal("unexpected Remote call for JSON link")
+	}
+	c.core = "/nonexistent/tmt"
 	changed := run(`[{"op":"text","id":"`+block+`","replace":{"find":"Before","with":"After"}},{"op":"insert","type":"heading","text":"Next","props":{"level":2}}]`, "block", "batch", id, "--file", "-")
 	if changed["revision"] == inserted["revision"] || len(changed["blockIds"].([]any)) != 1 {
 		t.Fatal("missing publication")
@@ -88,12 +116,36 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 		t.Fatal("unstable block order")
 	}
 	run("", "block", "delete", id, block)
+	if err := c.local(t.Context(), []string{"open", id, "--block", block}); err == nil || err.Error() != "COLAB_BLOCK_NOT_FOUND" {
+		t.Fatalf("deleted block: %v", err)
+	}
 	if len(run("", "block", "ls", id)["blocks"].([]any)) != 1 || len(run("", "block", "ls", id, "--all")["blocks"].([]any)) != 2 {
 		t.Fatal("incorrect deleted block visibility")
 	}
 	second := run("", "page", "create", "--title", "Second", "--no-open")["pageId"].(string)
 	if err := c.local(t.Context(), []string{"page", "set", second, "--team", "planning"}); err == nil || err.Error() != "COLAB_TEAM_TAKEN" {
 		t.Fatal("duplicated team", err)
+	}
+	const firstTopic = "abcd1000-0000-4000-8000-000000000001"
+	const secondTopic = "abcd2000-0000-4000-8000-000000000002"
+	for _, key := range []string{firstTopic, secondTopic} {
+		run("", "block", "insert", id, "--id", key, "--type", "heading", "--props", `{"topic":true}`, "--text", "A topic")
+	}
+	topics := run("", "block", "ls", id, "--topics")["blocks"].([]any)
+	if len(topics) != 2 || topics[0].(object)["topicCode"] != "T-ABCD" || topics[1].(object)["topicCode"] != "T-ABCD2" {
+		t.Fatalf("topics: %v", topics)
+	}
+	ref := run("", "block", "link", id, "T-ABCD2")["reference"].(string)
+	if ref != "colab://block/"+id+"/"+secondTopic || run("", "block", "get", id, ref)["block"].(object)["id"] != secondTopic {
+		t.Fatal(ref)
+	}
+	if err := c.local(t.Context(), []string{"block", "link", second, ref}); err == nil {
+		t.Fatal("foreign reference accepted")
+	}
+	run("", "block", "delete", id, "T-ABCD")
+	topics = run("", "block", "ls", id, "--topics")["blocks"].([]any)
+	if len(topics) != 1 || topics[0].(object)["topicCode"] != "T-ABCD2" || topics[0].(object)["props"].(object)["code"] != "T-ABCD2" {
+		t.Fatal("topic identity changed", topics)
 	}
 	run("", "page", "set", id, "--clear-team")
 	run("", "page", "set", second, "--team", "planning")
@@ -107,5 +159,19 @@ func TestAnchorsUseOriginalSource(t *testing.T) {
 		if _, err := replaceAnchors("aaabc", finds, make([]string, len(finds))); err == nil {
 			t.Fatal(finds)
 		}
+	}
+}
+
+func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
+	const first = "aaaaaaaa-1111-4111-8111-111111111111"
+	const second = "aaaaaaaa-2222-4222-8222-222222222222"
+	catalog := &colabstore.Catalog{All: []colabstore.PageID{{ID: first, Deleted: true}, {ID: second}}}
+	for _, prefix := range []string{"aaaaaaaa", "aaaaaaaa-", first, "aaaaaaa"} {
+		if _, err := resolvePage(catalog, prefix); err == nil {
+			t.Fatalf("resolved %q", prefix)
+		}
+	}
+	if id, err := resolvePage(catalog, "aaaaaaaa-2"); err != nil || id != second {
+		t.Fatal(id, err)
 	}
 }

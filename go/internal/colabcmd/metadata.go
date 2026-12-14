@@ -26,6 +26,12 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		if revision != "" && v.Revision != revision {
 			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
 		}
+		if kind == "blocks" {
+			blocks, _ := v.Content["blocks"].(object)
+			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
+				return colabdecoder.ContentEdit{}, err
+			}
+		}
 		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
 	})
 	if err != nil {

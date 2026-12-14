@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
 	"slices"
 	"strings"
@@ -52,7 +55,7 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 	switch verb {
 	case "insert":
 	case "move", "delete", "restore", "text", "retype", "reask", "props":
-		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) {
+		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) && !isReference(args[0]) {
 			return nil, colabstore.ErrInvalid
 		}
 		op["id"] = args[0]
@@ -71,7 +74,7 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 		value := args[1]
 		args = args[2:]
 		switch key {
-		case "type", "text", "parent", "after", "cell", "find", "replace":
+		case "id", "type", "text", "parent", "after", "cell", "find", "replace":
 			op[key] = value
 		case "props", "set", "unset":
 			v, err := decodeInput(value)
@@ -142,7 +145,15 @@ func (c *command) block(ctx context.Context, args []string) error {
 		return colabstore.ErrInvalid
 	}
 	verb, id := args[0], args[1]
-	if verb == "get" && len(args) == 3 || verb == "ls" && (len(args) == 2 || len(args) == 3 && args[2] == "--all") {
+	if (verb == "get" || verb == "link") && len(args) == 3 || verb == "ls" {
+		all, topics := slices.Contains(args[2:], "--all"), slices.Contains(args[2:], "--topics")
+		if verb == "ls" {
+			for _, arg := range args[2:] {
+				if arg != "--all" && arg != "--topics" {
+					return colabstore.ErrInvalid
+				}
+			}
+		}
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 			v, err := o.Read(ctx, id)
 			if err != nil {
@@ -154,16 +165,42 @@ func (c *command) block(ctx context.Context, args []string) error {
 			}
 			if verb == "ls" {
 				meta, _ := v.Content["meta"].(object)
-				return c.print(object{"pageId": id, "title": meta["title"], "revision": v.Revision, "blocks": blockTree(blocks, len(args) == 3)})
+				rows := blockTree(blocks, all)
+				if topics {
+					codes := colabschema.TopicCodes(blocks)
+					rows = slices.DeleteFunc(rows, func(row object) bool {
+						code, ok := codes[row["id"].(string)]
+						if ok {
+							row["topicCode"] = code
+						}
+						return !ok
+					})
+				}
+				return c.print(object{"pageId": id, "title": meta["title"], "revision": v.Revision, "blocks": rows})
 			}
-			b, ok := blocks[args[2]].(object)
+			key, err := resolveBlock(id, blocks, args[2])
+			if err != nil {
+				return err
+			}
+			if verb == "link" {
+				if err := linkableBlock(blocks, key); err != nil {
+					return err
+				}
+				ref := "colab://block/" + id + "/" + key
+				if c.json {
+					return c.print(object{"pageId": id, "blockId": key, "reference": ref})
+				}
+				_, err = fmt.Fprintln(c.out, ref)
+				return err
+			}
+			b, ok := blocks[key].(object)
 			if !ok {
 				return colabstore.ErrInvalid
 			}
 			shown := maps.Clone(b)
 			text, _ := shown["text"].(object)
 			base, _ := text["s"].(string)
-			shown["id"], shown["base"], shown["depth"] = args[2], base, 0
+			shown["id"], shown["base"], shown["depth"] = key, base, 0
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
 		})
 	}
@@ -189,4 +226,50 @@ func (c *command) block(ctx context.Context, args []string) error {
 		}
 	}
 	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": ids})
+}
+
+func isReference(value string) bool {
+	return strings.HasPrefix(value, "T-") || strings.HasPrefix(value, "colab://block/")
+}
+func resolveBlock(pageID string, blocks object, value string) (string, error) {
+	if ref, ok := strings.CutPrefix(value, "colab://block/"); ok {
+		page, key, ok := strings.Cut(ref, "/")
+		if !ok || !colabmodel.ValidGeneratedID(key) {
+			return "", colabstore.ErrInvalid
+		}
+		if page != pageID {
+			return "", errors.New("COLAB_BLOCK_NOT_FOUND")
+		}
+		return key, nil
+	}
+	if strings.HasPrefix(value, "T-") {
+		for id, code := range colabschema.TopicCodes(blocks) {
+			if code == value {
+				return id, nil
+			}
+		}
+		return "", errors.New("COLAB_BLOCK_NOT_FOUND")
+	}
+	return value, nil
+}
+
+// Resolve against the same page snapshot used to prepare the signed batch.
+func resolveBlockOps(pageID string, blocks object, ops []any) error {
+	for _, raw := range ops {
+		op := raw.(object)
+		for _, field := range []string{"id", "parent", "after", "row"} {
+			if field == "id" && op["op"] == "insert" || field == "row" && op["action"] == "add-row" {
+				continue
+			}
+			value, _ := op[field].(string)
+			if isReference(value) {
+				key, err := resolveBlock(pageID, blocks, value)
+				if err != nil {
+					return err
+				}
+				op[field] = key
+			}
+		}
+	}
+	return nil
 }

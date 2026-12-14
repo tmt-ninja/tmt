@@ -28,18 +28,19 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
+	if len(args) > 0 && args[0] == "open" {
+		return c.open(ctx, args[1:])
+	}
 	if len(args) == 1 && args[0] == "spaces" {
 		spaces := []object{}
 		key, err := colabstore.ReadKeyring(c.root)
 		if err == nil {
 			defer key.Close()
-			lock, e := colabstore.AcquireServeLock(c.root)
-			if e == nil {
-				lock.Close()
-			} else if !errors.Is(e, colabstore.ErrAlreadyServing) {
-				return e
+			running, err := serving(c.root)
+			if err != nil {
+				return err
 			}
-			spaces = append(spaces, object{"spaceId": key.SpaceID(), "backend": "local", "running": e != nil})
+			spaces = append(spaces, object{"spaceId": key.SpaceID(), "backend": "local", "running": running})
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -89,17 +90,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if len(args) != 2 || args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
 		}
-		var id string
-		for _, p := range catalog.Pages {
-			if len(args[1]) >= 8 && strings.HasPrefix(p.ID, args[1]) {
-				if id != "" {
-					return errors.New("ambiguous page")
-				}
-				id = p.ID
-			}
-		}
-		if id == "" {
-			return errors.New("page not found")
+		id, err := resolvePage(catalog, args[1])
+		if err != nil {
+			return err
 		}
 		v, err := o.Read(ctx, id)
 		if err != nil {

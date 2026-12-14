@@ -213,3 +213,21 @@ func (r remote) machine() (string, string, string) {
 	}
 	return status.Origin, status.Path, status.Machine
 }
+
+// Launch delegates the browser handoff to Remote. Never print its reply or
+// retry a launch that may already have reached the platform opener.
+func Launch(core string, stop func() bool, target string) error {
+	r := remote{core, stop, time.Now().Add(15 * time.Second)}
+	var answer struct {
+		Version     int
+		Link, State string
+		Opened      bool
+	}
+	if err := r.query(&answer, "launch", target, "--open"); err != nil {
+		return err
+	}
+	if answer.Version != 1 || answer.Link == "" || !answer.Opened || answer.State != "opened" {
+		return ErrUnavailable
+	}
+	return nil
+}

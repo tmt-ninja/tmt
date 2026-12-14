@@ -169,6 +169,7 @@ func applyBlocks(base, body, meta, attr fieldsMap) (fieldsMap, error) {
 		return nil, ErrInvalid
 	}
 	blocks := maps.Clone(base)
+	persistTopicCodes(blocks)
 	for _, raw := range ops {
 		op := obj(raw)
 		id, ok := generatedProjectionID(op["id"])
@@ -338,6 +339,7 @@ func applyBlocks(base, body, meta, attr fieldsMap) (fieldsMap, error) {
 			return nil, ErrInvalid
 		}
 	}
+	persistTopicCodes(blocks)
 	if ValidateBlocks(blocks) != nil {
 		return nil, ErrInvalid
 	}
@@ -491,4 +493,57 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any) bool {
 		return false
 	}
 	return true
+}
+
+// TopicCodes returns live headings by ID. Even inactive headings reserve
+// their assigned code. Legacy topics claim the shortest free prefix in ID order.
+func TopicCodes(blocks map[string]any) map[string]string {
+	used := map[string]bool{}
+	active := map[string]string{}
+	var missing []string
+	for id, raw := range blocks {
+		b := obj(raw)
+		props := obj(b["props"])
+		code := stringOf(props["code"])
+		if code != "" {
+			used[code] = true
+		}
+		level, _ := jsonUint(props["level"])
+		if b["type"] != "heading" || props["topic"] != true || level == 3 || has(b, "deleted") {
+			continue
+		}
+		if code != "" {
+			active[id] = code
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	slices.Sort(missing)
+	for _, id := range missing {
+		digits := topicDigits(id)
+		for n := 4; n <= len(digits); n++ {
+			code := "T-" + digits[:n]
+			if !used[code] {
+				used[code] = true
+				active[id] = code
+				break
+			}
+		}
+	}
+	return active
+}
+
+func persistTopicCodes(blocks fieldsMap) {
+	for id, code := range TopicCodes(blocks) {
+		b := obj(blocks[id])
+		props := obj(b["props"])
+		if has(props, "code") {
+			continue
+		}
+		next := maps.Clone(b)
+		updated := maps.Clone(props)
+		updated["code"] = code
+		next["props"] = updated
+		blocks[id] = next
+	}
 }

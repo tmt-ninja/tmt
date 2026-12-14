@@ -1,0 +1,158 @@
+package colabcmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+)
+
+// Keep tombstones in the match set so an old short link cannot silently
+// select another page when their prefixes collide.
+func resolvePage(catalog *colabstore.Catalog, prefix string) (string, error) {
+	var found colabstore.PageID
+	for _, p := range catalog.All {
+		if len(prefix) >= 8 && strings.HasPrefix(p.ID, prefix) {
+			if found.ID != "" {
+				return "", errors.New("COLAB_PAGE_AMBIGUOUS")
+			}
+			found = p
+		}
+	}
+	if found.ID == "" || found.Deleted {
+		return "", errors.New("COLAB_PAGE_NOT_FOUND")
+	}
+	return found.ID, nil
+}
+
+func serving(root string) (bool, error) {
+	lock, err := colabstore.AcquireServeLock(root)
+	if errors.Is(err, colabstore.ErrAlreadyServing) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, lock.Close()
+}
+
+func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
+	v, err := o.Read(ctx, id)
+	if err != nil {
+		return err
+	}
+	blocks, ok := v.Content["blocks"].(object)
+	if !ok {
+		return errors.New("COLAB_NOT_STRUCTURED")
+	}
+	return linkableBlock(blocks, block)
+}
+
+func linkableBlock(blocks object, block string) error {
+	entry, ok := blocks[block].(object)
+	_, deleted := entry["deleted"]
+	if !ok || deleted || entry["type"] == "row" {
+		return errors.New("COLAB_BLOCK_NOT_FOUND")
+	}
+	return nil
+}
+
+func (c *command) open(ctx context.Context, args []string) error {
+	var operand, block string
+	launch := os.Getenv("TMT_AGENT") == ""
+	for len(args) > 0 {
+		word := args[0]
+		args = args[1:]
+		switch word {
+		case "--no-open", "--open":
+			launch = word == "--open"
+		case "--block":
+			if len(args) == 0 || args[0] == "" || block != "" {
+				return colabstore.ErrInvalid
+			}
+			block, args = args[0], args[1:]
+		default:
+			if operand != "" || word == "" || strings.HasPrefix(word, "-") {
+				return colabstore.ErrInvalid
+			}
+			operand = word
+		}
+	}
+	if block != "" && operand == "" {
+		return colabstore.ErrInvalid
+	}
+	path := "/colab/"
+	facts := object{"pageId": nil, "opened": false, "link": nil, "paired": nil}
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		facts["spaceId"] = catalog.Space
+		if operand == "" {
+			return nil
+		}
+		id, err := resolvePage(catalog, operand)
+		if err != nil {
+			return err
+		}
+		facts["pageId"], facts["shortLink"] = id, nil
+		path += "p/" + catalog.ShortID(id)
+		if block != "" {
+			if err := checkBlock(ctx, o, id, block); err != nil {
+				return err
+			}
+			path += "#anchor=block-" + block
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	running, err := serving(c.root)
+	if err != nil {
+		return err
+	}
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	next := []string{}
+	shown := path
+	if door.Origin != "" {
+		shown = door.Origin + path
+		facts["link"] = shown
+		if operand != "" {
+			facts["shortLink"] = shown
+		}
+		if door.Devices != nil {
+			facts["paired"] = *door.Devices > 0
+		}
+		if door.Devices == nil || *door.Devices == 0 {
+			next = append(next, "tmt remote pair")
+		}
+	}
+	if !running {
+		next = append(next, "tmt colab serve")
+	}
+	facts["running"], facts["path"], facts["next"] = running, path, next
+	if c.json {
+		return c.print(facts)
+	}
+	if running && launch && door.Origin != "" && block == "" {
+		if err := serve.Launch(c.core, c.stop.Load, path); err != nil {
+			shown += " (open this link manually)"
+		}
+	}
+	if _, err := fmt.Fprintln(c.out, shown); err != nil {
+		return err
+	}
+	for _, step := range next {
+		if _, err := fmt.Fprintln(c.out, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
