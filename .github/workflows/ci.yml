@@ -1105,7 +1105,18 @@ jobs:
           sh scripts/check-schema-copy.sh
           go build ./...
       - name: Architecture tests
-        run: env -u TMUX -u TMUX_PANE go test -count=1 ./internal/archtest
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest
+      - name: Standalone smoke
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          # Exercise the isolated binary without the shipped version injection.
+          tests='TestVersionWithoutInjectionIsTheFlavorDevVersion|TestDefaultRootIsolatedFlavorIgnoresLegacyRoots|TestChildEnvPinsTheIsolatedRoot'
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -v -count=1 -timeout 2m \
+            -run "^($tests)$" ./internal/cli ./internal/home | tee "$RUNNER_TEMP/standalone.log"
+          for name in ${tests//|/ }; do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
+          done
       - name: Go script tests
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
         # Colab parity identities; go.yml runs only on dispatch.
@@ -1122,7 +1133,7 @@ jobs:
           CGO_ENABLED: '1'
         run: |
           go build ./... && go build -tags nativecompat ./...
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat -race -count=1 -timeout 15m \
             ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
             ./internal/adapters/tick/... ./internal/adapters/release/...
 
@@ -1135,7 +1146,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavour: [standalone, nativecompat]
+        # Main verification keeps the full dual-flavour inventory.
+        flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || '["standalone","nativecompat"]') }}
         shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
     defaults:
       run:

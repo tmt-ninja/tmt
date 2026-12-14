@@ -42,7 +42,7 @@ func TestCreatedIdentityHintMatchesNative(t *testing.T) {
 // entry.ownsCreation is bind's past-the-preflight flag (settleCreation, auto
 // naming), while the outcome hint follows only an identity this bind
 // inserted (native BindResult.created). A repeated bind sets the first and
-// not the second (discovery.e2e.test.ts:17-20).
+// not the second (TestTemporaryBindingHintProcess).
 func TestBindingSuccessHintsOnlyAnInsertedIdentity(t *testing.T) {
 	identity := &core.Identity{ID: "i", Name: "First Agent", CanonicalName: "first agent", Lifetime: core.LifetimeTemporary}
 	binding := &core.Binding{ID: "b", PaneID: "%1"}

@@ -99,10 +99,11 @@ reruns, so successful unchanged-head consumers can be reused.
 
 On full native scope the same context also requires the Go suites: `Go checks`
 (gofmt, vet for the standalone, nativecompat and trial flavours, build and
-`internal/archtest`) and `Go tests`, the standalone and nativecompat flavours
-each in `race-shards.py`'s three ordinary shards with the workspace budget tests
-alone at `-p 1`. `Go checks` also runs the race detector over the concurrent
-packages. Merge groups and main pushes add the full race set, ported from
+`internal/archtest`) and `Go tests`. PRs and merge groups run the three ordinary
+`race-shards.py` shards on nativecompat with workspace budget tests alone at
+`-p 1`. A standalone smoke checks version and root isolation. Main verification
+keeps both full flavours. `Go checks` races the concurrent packages on nativecompat.
+Merge groups and main pushes add the full race set, ported from
 `go.yml` with `race-shards.py` unchanged: `Go race (<shard>)` for nine shards,
 the nativecompat complement, the ordinary standalone receipts and the `Go race`
 verifier, the only race proof a merge gets because local runs never use

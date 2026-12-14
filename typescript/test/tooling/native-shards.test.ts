@@ -22,11 +22,17 @@ describe('Native process shards', () => {
   const sorted = (list: readonly string[]) => [...list].sort();
 
   it('puts every native test file in exactly one shard, for any shard count', () => {
-    expect(files.length).toBeGreaterThan(40);
-    for (const count of [1, 2, 3, 5]) {
-      const shards = splitNativeFiles(files, count, weights);
-      expect(shards, `count ${count}`).toHaveLength(count);
-      expect(sorted(shards.flatMap((shard) => shard.files)), `count ${count}`).toEqual(files);
+    // Keep exercising a large inventory as duplicate process cases move to Go.
+    const expanded = [...files, ...Array.from({ length: 41 }, (_, i) => `extra-${i}.test.ts`)];
+    expect(files.length).toBeGreaterThanOrEqual(FULL_NATIVE_SHARDS);
+    expect(files).toEqual(sorted(files));
+    expect(expanded.length).toBeGreaterThan(40);
+    for (const inventory of [files, expanded]) {
+      for (const count of [1, 2, 3, 5]) {
+        const shards = splitNativeFiles(inventory, count, weights);
+        expect(shards, `count ${count}`).toHaveLength(count);
+        expect(sorted(shards.flatMap((shard) => shard.files))).toEqual(sorted(inventory));
+      }
     }
     // The split CI actually runs: no file in no shard, none in two.
     const [first, second] = nativeShardFiles('full', [], files);

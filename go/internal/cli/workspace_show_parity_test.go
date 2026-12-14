@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,113 +18,16 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // Paired ports of typescript/test/native/workspace-show.test.ts and
 // workspace-refresh.test.ts. Each subtest runs the unchanged assertions on
 // tmt-go and, with TMT_GO_PARITY_NATIVE, on main-derived native tmt.
 
-// workspaceWorld is one private sandbox like cli-process.ts withSandbox plus
-// tmux-tripwire.ts installTmuxTripwire: a task-owned tmux ahead of the
-// provider blocker records every call into the test's temp dir and exits 97.
-type workspaceWorld struct {
-	t          *testing.T
-	ctx        context.Context
-	executable string
-	binary     string // the command name printed in hints
-	root       string // sandbox.globalDir
-	database   string
-	config     string
-	tripwire   string // tmux-invocations.log
-	sandbox    string
-	env        map[string]string
-}
-
-func forEachWorkspaceRuntime(t *testing.T, test func(t *testing.T, w *workspaceWorld)) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	t.Cleanup(cancel)
-	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
-	for _, tc := range []struct{ name, executable, homeKey, database, binary string }{
-		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db", "tmt"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.executable == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
-			sandbox := t.TempDir()
-			// clitest refuses the default XDG_CONFIG_HOME/tmt root that
-			// cli-process.ts uses as globalDir, so the root is explicit.
-			root := filepath.Join(sandbox, "state")
-			tripwireDir := filepath.Join(sandbox, "task-owned-tripwire")
-			if err := os.Mkdir(tripwireDir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			script := "#!/bin/sh\nprintf \"%s\\n\" \"$*\" >> \"$TMT_TEST_TMUX_LOG\"\nexit 97\n"
-			if err := os.WriteFile(filepath.Join(tripwireDir, "tmux"), []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			home := filepath.Join(sandbox, "home")
-			if err := os.Mkdir(home, 0700); err != nil {
-				t.Fatal(err)
-			}
-			w := &workspaceWorld{t: t, ctx: ctx, executable: tc.executable, binary: tc.binary, root: root,
-				database: filepath.Join(root, tc.database), config: filepath.Join(root, "config.json"),
-				tripwire: filepath.Join(sandbox, "tmux-invocations.log"), sandbox: sandbox,
-				env: map[string]string{
-					"HOME": home, "XDG_CONFIG_HOME": filepath.Join(sandbox, "config"), tc.homeKey: root,
-					"CODEX_HOME": filepath.Join(home, ".codex"), "TMT_AGENT": "1", "SHELL": "/bin/sh",
-					"PATH":              tripwireDir + ":" + clitest.ToolPath,
-					"TMT_TEST_TMUX_LOG": filepath.Join(sandbox, "tmux-invocations.log"),
-				}}
-			for _, entry := range tmuxtest.GuardEnv() {
-				key, value, _ := strings.Cut(entry, "=")
-				w.env[key] = value
-			}
-			test(t, w)
-			w.requireNoTmux()
-		})
-	}
-}
-
-func (w *workspaceWorld) run(args ...string) ports.Bounded {
-	w.t.Helper()
-	env := make([]string, 0, len(w.env))
-	for key, value := range w.env {
-		env = append(env, key+"="+value)
-	}
-	slices.Sort(env)
-	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: w.sandbox, Env: env,
-		Timeout: 10 * time.Second, MaxOut: 1 << 20})
-	if err != nil {
-		w.t.Fatalf("%v: %v", args, err)
-	}
-	return res
-}
-
-func (w *workspaceWorld) store(socket string) string {
+func (w *cliProcessWorld) store(socket string) string {
 	sum := sha256.Sum256([]byte(socket))
 	return filepath.Join(w.root, "workspace", hex.EncodeToString(sum[:]))
-}
-
-func (w *workspaceWorld) requireNoTmux() {
-	w.t.Helper()
-	if data, err := os.ReadFile(w.tripwire); !errors.Is(err, fs.ErrNotExist) {
-		w.t.Fatalf("tmux was invoked: %q (%v)", data, err)
-	}
-}
-
-func (w *workspaceWorld) requireNoDatabase() {
-	w.t.Helper()
-	if _, err := os.Lstat(w.database); !errors.Is(err, fs.ErrNotExist) {
-		w.t.Fatalf("database was created: %v", err)
-	}
 }
 
 func workspaceErrorCode(t *testing.T, res ports.Bounded) string {
@@ -225,7 +127,7 @@ func mustJSON(t *testing.T, value any) []byte {
 }
 
 func TestWorkspaceShowRetainsTopologyAndLiteralExtensionArgvWithoutCreatingStoragePublishingOrInvokingTmuxProviders(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -293,7 +195,7 @@ func TestWorkspaceShowRetainsTopologyAndLiteralExtensionArgvWithoutCreatingStora
 }
 
 func TestWorkspaceShowRefusesAbsentMalformedOrSymlinkedSnapshotsWithoutInitializingOrRepairingThem(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		// Outside tmux the built-in store is selected; with no snapshot there it is not found.
 		selection := w.run("workspace", "show", "--json")
 		if selection.ExitCode != 3 || workspaceErrorCode(t, selection) != "WORKSPACE_SNAPSHOT_NOT_FOUND" {
@@ -345,7 +247,7 @@ func TestWorkspaceShowRefusesAbsentMalformedOrSymlinkedSnapshotsWithoutInitializ
 }
 
 func TestWorkspaceNamedCopiesExactBytesListsSelectsPerSocketEnforcesTheCapAndPermitsExplicitRemoval(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -451,7 +353,7 @@ func TestWorkspaceNamedCopiesExactBytesListsSelectsPerSocketEnforcesTheCapAndPer
 }
 
 func TestWorkspaceNamedRejectsChangedRawBytesBeforeAnyRestoreEffectAndReportsInvalidSyntaxAsUsageErrors(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -501,7 +403,7 @@ func TestWorkspaceNamedRejectsChangedRawBytesBeforeAnyRestoreEffectAndReportsInv
 }
 
 func TestWorkspaceGenerationGivesALayoutOnlyCommandWhenNoSavedGenerationRecordsAgentsWithoutEffects(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -535,7 +437,7 @@ func TestWorkspaceGenerationGivesALayoutOnlyCommandWhenNoSavedGenerationRecordsA
 }
 
 func TestWorkspaceGenerationSelectsTheProtectedPreCrashInputAndRefusesASmallerJSONChoiceBeforeHostOrStorageEffects(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -626,7 +528,7 @@ func TestWorkspaceGenerationSelectsTheProtectedPreCrashInputAndRefusesASmallerJS
 }
 
 func TestWorkspaceRefreshSilentlyPreservesCompleteTextJSONAndFailureCodesWhenPriorDataRefusesRefresh(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "absent-socket")
 		w.env["TMUX"] = socket + ",10,0"
 		w.env["TMUX_PANE"] = "%1"
@@ -670,7 +572,7 @@ func TestWorkspaceRefreshSilentlyPreservesCompleteTextJSONAndFailureCodesWhenPri
 }
 
 func TestWorkspaceRefreshSkipsSnapshotFilesystemEffectsOutsideASelectedPane(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		for _, coordinate := range []string{"", "malformed"} {
 			if coordinate == "" {
 				delete(w.env, "TMUX")
@@ -699,7 +601,7 @@ func TestWorkspaceValueParsersMatchNative(t *testing.T) {
 		{"restore", "--fresh"}, {"restore", "--layout-only", "--host", "pty"}, {"restore", "--host", "pty", "--socket", "/tmp/x"},
 	}
 	results := make(map[string][]string)
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		for _, args := range cases {
 			for _, json := range []bool{true, false} {
 				argv := append([]string{"workspace"}, args...)
@@ -738,7 +640,7 @@ func TestWorkspaceValueParsersMatchNative(t *testing.T) {
 // outside binary64 (read as null), is refused like any malformed document.
 // Every expectation holds on both runtimes.
 func TestWorkspaceDocumentsReadNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
-	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")
 		directory := w.store(socket)
 		if err := os.MkdirAll(directory, 0700); err != nil {

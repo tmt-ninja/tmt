@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/parity"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -188,38 +189,7 @@ func (w *apiWorld) everyTable() map[string][]map[string]any {
 
 func (w *apiWorld) query(db *sql.DB, statement string, args ...any) []map[string]any {
 	w.t.Helper()
-	rows, err := db.QueryContext(w.ctx, statement, args...)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	defer rows.Close()
-	columns, err := rows.Columns()
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	var out []map[string]any
-	for rows.Next() {
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		if err := rows.Scan(pointers...); err != nil {
-			w.t.Fatal(err)
-		}
-		row := make(map[string]any, len(columns))
-		for i, column := range columns {
-			if data, ok := values[i].([]byte); ok {
-				values[i] = string(data)
-			}
-			row[column] = values[i]
-		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		w.t.Fatal(err)
-	}
-	return out
+	return storagetest.QueryRows(w.t, w.ctx, db, statement, args...)
 }
 
 func randomUUID(t *testing.T) string {
