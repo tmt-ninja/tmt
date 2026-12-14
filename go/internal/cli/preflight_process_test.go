@@ -37,14 +37,19 @@ func (w *cliProcessWorld) calibrateTripwire() {
 
 func (w *cliProcessWorld) preflightError(status int, code string, args ...string) string {
 	w.t.Helper()
-	result := w.run(append(args, "--json")...)
+	return w.commandError(status, code, append(args, "--json")...)
+}
+
+func (w *cliProcessWorld) commandError(status int, code string, args ...string) string {
+	w.t.Helper()
+	result := w.run(args...)
 	var doc struct {
 		Error struct{ Code, Message string }
 	}
 	if result.ExitCode != status || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil || doc.Error.Code != code || doc.Error.Message == "" {
 		w.t.Fatalf("%q: want exit %d and %s, got %+v stdout %q stderr %q", args, status, code, result, result.Stdout, result.Stderr)
 	}
-	if len(args) == 2 && args[0] == "identity" && args[1] == "show" && strings.Contains(string(result.Stdout), "--identity") {
+	if len(args) == 3 && args[0] == "identity" && args[1] == "show" && strings.Contains(string(result.Stdout), "--identity") {
 		w.t.Fatalf("unexpected identity selector in %q", result.Stdout)
 	}
 	return doc.Error.Message
