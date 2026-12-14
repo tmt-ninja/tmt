@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -102,8 +103,10 @@ func sortedKeys(value map[string]any) []string {
 
 // Ported: records claude and codex usage only for the remembered conversation.
 func TestUsageHooksProcessRememberedConversation(t *testing.T) {
+	t.Parallel()
 	for _, provider := range usageProviders(t) {
 		t.Run(provider.name, func(t *testing.T) {
+			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 				scenario := w.providerScenario()
 				// The fixture owner's own bound identity, as runJsonCli gives it.
@@ -241,4 +244,183 @@ func errorsJoin(errs ...error) error {
 		}
 	}
 	return nil
+}
+
+// Ported: samples <provider> before Stop (claude: and seeds closed history
+// without recounting). The foreground tmt run owner samples the transcript
+// while the runtime holds its Stop at a checkpoint.
+func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
+	t.Parallel()
+	for _, provider := range usageProviders(t) {
+		t.Run(provider.name, func(t *testing.T) {
+			t.Parallel()
+			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				scenario := w.providerScenario()
+				sandbox, err := filepath.EvalSymlinks(w.sandbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				home := filepath.Join(sandbox, "sampling-home")
+				name := usageSession + ".jsonl"
+				if provider.name == "codex" {
+					name = "rollout-2026-10-04-" + name
+				}
+				transcript := filepath.Join(home, provider.tree, name)
+				writeFixture(t, transcript, provider.line)
+				installTurnEndHook(t, w, provider.name, home)
+				hook := func(event string) map[string]any {
+					return map[string]any{"args": []string{"__hook", provider.name}, "input": map[string]any{
+						"hook_event_name": event, "session_id": usageSession, "turn_id": usageOther,
+						"source": "startup", "model": "model-a", "transcript_path": transcript}}
+				}
+				appendReady := filepath.Join(w.sandbox, "append-ready")
+				stopReady := filepath.Join(w.sandbox, "stop-ready")
+				held := hook("Stop")
+				held["checkpoint"] = stopReady
+				scenarioPath, report := scenario.writeScenario("sample", []map[string]any{
+					hook("SessionStart"), hook("UserPromptSubmit"),
+					{"checkpoint": appendReady, "args": []string{"whoami", "--json"}},
+					held, {"args": []string{"ls", "--json"}}, hook("Stop"), {"args": []string{"ls", "--json"}},
+				})
+				type source struct {
+					identity string
+					sampled  int64
+					output   float64
+				}
+				latest := func() *source {
+					rows := w.rows("SELECT s.identity_id, s.sampled_at_ms, s.latest FROM consumption_sources s JOIN identities i ON i.id = s.identity_id WHERE i.name = 'Sample Reader'")
+					if len(rows) == 0 || rows[0]["latest"] == nil {
+						return nil
+					}
+					var doc struct {
+						Consumption struct {
+							Output float64 `json:"outputTokens"`
+						} `json:"consumption"`
+					}
+					if err := json.Unmarshal([]byte(rows[0]["latest"].(string)), &doc); err != nil {
+						t.Fatal(err)
+					}
+					return &source{rows[0]["identity_id"].(string), rows[0]["sampled_at_ms"].(int64), doc.Consumption.Output}
+				}
+				poll := func(what string, limit time.Duration, done func() bool) {
+					t.Helper()
+					deadline := time.Now().Add(limit)
+					for !done() {
+						if time.Now().After(deadline) {
+							t.Fatalf("%s: timed out", what)
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+				}
+				var observed *source
+				var live map[string]any
+				history := map[string]any{}
+				results := scenario.launch(home, report, map[string]func(){
+					appendReady: func() {
+						if _, err := os.Stat(report); err == nil {
+							t.Fatal("report before Stop")
+						}
+						file, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+						if err == nil {
+							_, err = file.WriteString(provider.appended)
+							err = errorsJoin(err, file.Close())
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+						poll("foreground counter advanced before Stop", 8500*time.Millisecond, func() bool {
+							observed = latest()
+							return observed != nil && observed.output == provider.updated["outputTokens"]
+						})
+						listed := scenario.owner().jsonCommand("ls")
+						for _, item := range listed["identities"].([]any) {
+							if row := item.(map[string]any); row["name"] == "Sample Reader" {
+								live = row
+							}
+						}
+						requireSubset(t, live, map[string]any{"session.activity.state": "working"})
+						if consumption := field(live, "resume.consumption").(map[string]any); !subsetOf(provider.updated, consumption) {
+							t.Fatalf("live consumption %v, want %v", consumption, provider.updated)
+						}
+					},
+					stopReady: func() {
+						if provider.name != "claude" {
+							return
+						}
+						// One real closed-bucket history control; the arithmetic is
+						// also covered with explicit timestamps in unit tests.
+						poll("sample bucket closed with confirmed coverage", 7*time.Second, func() bool {
+							through := time.Now().UnixMilli() / 5000 * 5000
+							rows := w.rows(fmt.Sprintf("SELECT coalesce(SUM(covered_ms), 0) AS covered FROM consumption_buckets WHERE identity_id = %s AND from_ms < %d",
+								sqlText(observed.identity), through))
+							return through > observed.sampled/5000*5000 && rows[0]["covered"].(int64) > 0
+						})
+						request, _ := json.Marshal(map[string]any{"version": 1, "operation": "consumption.history",
+							"input": map[string]any{"identityIds": []string{observed.identity}, "windowsMs": []int{60000}, "maxBuckets": 120}})
+						result, err := w.start(w.sandbox, map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude")}, request, "api")
+						if err != nil || result.ExitCode != 0 {
+							t.Fatalf("history: %v %+v", err, result)
+						}
+						history = jsonObject(t, string(result.Stdout))
+					},
+				}, w.executable, "run", "--no-channel", "--save", "Sample Reader", scenario.runtime[provider.name], w.executable, scenarioPath, report)
+				scenario.waitRuntimeExit(provider.name)
+				// The original child exited and the launcher reaped it with status 0.
+				log := strings.TrimSuffix(report, ".json") + ".log"
+				poll("launcher exit", 5*time.Second, func() bool {
+					data, _ := os.ReadFile(log)
+					return strings.Contains(string(data), "exit ")
+				})
+				if data, _ := os.ReadFile(log); !strings.HasSuffix(string(data), "exit 0\n") {
+					t.Fatalf("launcher: %s", data)
+				}
+				requireCleanResults(t, results, 7)
+				if results[3].Stdout != "" || results[5].Stdout != "" {
+					t.Fatalf("Stop printed: %+v", results)
+				}
+				consumption := func(index int) any {
+					return activityRow(t, results[index].Stdout, "Sample Reader")["resume"].(map[string]any)["consumption"]
+				}
+				if want := field(live, "resume.consumption"); !reflect.DeepEqual(consumption(4), want) || !reflect.DeepEqual(consumption(6), want) {
+					t.Fatalf("Stop recounted: %v, %v, live %v", consumption(4), consumption(6), want)
+				}
+				if got := w.rows("SELECT runtime_state FROM bindings WHERE identity_id = " + sqlText(observed.identity)); !reflect.DeepEqual(got, []map[string]any{{"runtime_state": "ended"}}) {
+					t.Fatalf("binding %v", got)
+				}
+				delta := func(key string) int64 {
+					return int64(provider.updated[key].(float64) - provider.consumption[key].(float64))
+				}
+				totals := w.rows("SELECT SUM(input_tokens) AS input, SUM(output_tokens) AS output FROM consumption_buckets WHERE identity_id = " + sqlText(observed.identity))
+				if !reflect.DeepEqual(totals, []map[string]any{{"input": delta("inputTokens"), "output": delta("outputTokens")}}) {
+					t.Fatalf("bucket totals %v", totals)
+				}
+				if provider.name == "claude" {
+					seeded := history["identities"].([]any)[0].(map[string]any)
+					if !subsetOf(provider.updated, field(seeded, "latest.consumption").(map[string]any)) ||
+						seeded["lastSampleAtMs"].(float64) >= history["throughMs"].(float64) {
+						t.Fatalf("seeded %v", seeded)
+					}
+					var input, output, covered float64
+					for _, item := range seeded["windows"].([]any)[0].(map[string]any)["buckets"].([]any) {
+						bucket := item.(map[string]any)
+						input += bucket["inputTokens"].(float64)
+						output += bucket["outputTokens"].(float64)
+						covered += bucket["coveredMs"].(float64)
+					}
+					if int64(input) != delta("inputTokens") || int64(output) != delta("outputTokens") || covered <= 0 {
+						t.Fatalf("history buckets input %v output %v covered %v", input, output, covered)
+					}
+				}
+			})
+		})
+	}
+}
+
+func subsetOf(want, got map[string]any) bool {
+	for key, value := range want {
+		if !reflect.DeepEqual(got[key], value) {
+			return false
+		}
+	}
+	return true
 }
