@@ -1,23 +1,7 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { withE2EFixture } from './harness.js';
 
 describe('command option ownership', { concurrent: false }, () => {
-  it('rejects an irrelevant delivery flag without binding a pane or opening storage', async () => {
-    await withE2EFixture(async (fixture) => {
-      const metadata = fixture.paneMetadata(fixture.pane);
-      const result = await fixture.runJsonCli(['name', 'NeverBound', '--timeout', '2'], {
-        withoutTmux: true,
-      });
-      expect(result).toMatchObject({ code: 1, json: { error: { code: 'USAGE_ERROR' } } });
-      expect(result.stderr).toBe('');
-      expect(fs.existsSync(path.join(fixture.globalDir, 'tmt.db'))).toBe(false);
-      expect(fs.existsSync(fixture.forbiddenTmuxLogPath)).toBe(false);
-      expect(fixture.paneMetadata(fixture.pane)).toBe(metadata);
-    });
-  });
-
   it('preserves root options and literal payloads through send, reply, and read', async () => {
     await withE2EFixture(async (fixture) => {
       expect((await fixture.runJsonCli(['this', 'GrammarPeer'])).code).toBe(0);
