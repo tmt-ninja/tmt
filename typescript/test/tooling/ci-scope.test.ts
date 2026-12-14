@@ -3670,7 +3670,15 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(tests).toContain('shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]');
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     const checks = job('go-checks');
-    expect(checks).toContain('go test -tags nativecompat -race');
+    expect(tests).toContain("GO_SPLIT_CONCURRENT: 'true'");
+    const race = job('go-race');
+    expect(race).not.toContain('matrix:');
+    expect(race).toContain("CGO_ENABLED: '1'");
+    expect(race).toContain('ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent');
+    expect(race).toContain(
+      "if: github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+    );
+    expect(race).toContain('race-standalone.json');
     const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
     expect(smoke).toContain(`if: ${beforeMerge}`);
     expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');
@@ -3698,7 +3706,10 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       );
       if (id !== 'race') {
         expect(job(go, id)).toContain("CGO_ENABLED: '1'");
-        expect(job(ci, 'go-' + id)).toContain("CGO_ENABLED: '1'");
+        if (id === 'race-shard') {
+          expect(job(go, id)).toContain(`|| '["concurrent"]'`);
+          expect(job(go, id)).toContain('"storage","remainder","workspace"');
+        }
       }
     }
     for (const id of ['test', 'dist'])
@@ -3710,7 +3721,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(report).toContain('issues: write');
   });
 
-  it('shares the Go CI cache but permits only the main push remainder shard to save', () => {
+  it('shares the Go CI cache but permits only the main push race job to save', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
     for (const workflow of [ci, go]) {
@@ -3723,9 +3734,9 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       expect(workflow).not.toMatch(/go-version-file: go\/go\.mod\n(?! +cache: false)/);
       expect(workflow).toContain('      - *go-cache-restore');
     }
-    const writer = ci.split('\n  go-race-shard:\n')[1]!.split('\n  go-race-nativecompat:')[0]!;
+    const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
     expect(writer).toContain(
-      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'remainder' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
     );
     const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
     expect(writer).toContain(key);
@@ -3790,10 +3801,11 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
     );
     expect(gate).toContain('test "$GO_RACE" = "$expected"');
-    for (const name of ['go-tests', 'go-race-shard', 'go-race-nativecompat', 'go-race']) {
+    for (const name of ['go-tests', 'go-race']) {
       const worker = job(name);
-      expect(worker).not.toContain("github.event_name != 'pull_request'");
-      expect(worker).toContain("native_scope == 'full'");
+      expect(worker.match(/^    if: (.*)$/m)?.[1]).toBe(
+        "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+      );
     }
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],

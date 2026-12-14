@@ -1057,6 +1057,7 @@ jobs:
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
           go build ./...
+          go build -tags nativecompat ./...
       - name: Standalone smoke
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash
@@ -1077,35 +1078,40 @@ jobs:
           node --test scripts/colab-parity-identities.test.mjs
 
   go-tests:
-    name: Go tests (ordinary)
+    name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Main verification keeps the full dual-flavour inventory.
+        flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || '["standalone","nativecompat"]') }}
+        shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
     defaults:
       run:
         working-directory: go
     env:
       CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      # One exact-name list (owned by go.yml) is skipped by the parallel run and
+      # run alone at -p 1, so the real capture budget shares no CPU (#7400).
       WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
     steps:
-      - &go-race-checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - &go-race-setup
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - *go-cache-restore
-      - &go-race-tmux
-        name: Install tmux
+      - name: Install tmux
         uses: ./.github/actions/apt-install
         with:
           packages: tmux
-      - &go-workspace-budget
-        name: Read the workspace budget list from go.yml
+      - name: Read the workspace budget list from go.yml
         working-directory: .
         run: |
           python3 -I - <<'PY2'
@@ -1118,64 +1124,60 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
           PY2
-      - name: Record the ordinary standalone run
+      - name: Select the nativecompat flavour
+        if: matrix.flavour == 'nativecompat'
+        working-directory: .
         run: |
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
-      - name: Record the ordinary workspace budget run
-        if: ${{ !cancelled() }}
+          # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
+          # GOFLAGS. The version flag matches go.yml's pair legs.
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+      - name: Workspace budget tests
+        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
         run: |
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary-workspace "$RUNNER_TEMP/go-race-ordinary/ordinary-workspace.json"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: go-race-ordinary
-          path: ${{ runner.temp }}/go-race-ordinary/*.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
+          tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
+          listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
-  go-race-shard:
-    name: Go race (${{ matrix.shard }})
+  go-race:
+    name: Go race
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
     defaults:
       run:
         working-directory: go
     env:
       CGO_ENABLED: '1'
-      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+      TMT_GO_TEST_WATCHDOG_SECONDS: '1560'
     steps:
-      - *go-race-checkout
-      - *go-race-setup
-      - *go-cache-restore
-      - *go-race-tmux
-      - *go-workspace-budget
-      # Fixture builds of cmd/tmt run without -race; warm that cache once.
-      - name: Warm the fixture build cache
-        run: go build ./... && go build -tags nativecompat ./...
-      - name: Run and record the race shard
-        env:
-          RACE_SHARD: ${{ matrix.shard }}
-          # Stops before the job limit and prints processes a finished test left alive.
-          TMT_GO_TEST_WATCHDOG_SECONDS: '1560'
-        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+      - uses: actions/checkout@v4
         with:
-          name: go-race-${{ matrix.shard }}
-          path: ${{ runner.temp }}/race-${{ matrix.shard }}.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-      # Remainder compiles both the ordinary fixtures and the race inventory.
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - *go-cache-restore
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Check standalone concurrency on main
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-standalone.json"
+      - name: Check shipped concurrency
+        run: |
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
       - name: Save Go modules and build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'remainder' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -1183,74 +1185,6 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-  go-race-nativecompat:
-    name: Go race (nativecompat complement)
-    needs: [changes, go-tests, go-race-shard]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: go
-    env:
-      CGO_ENABLED: '1'
-      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
-    steps:
-      - *go-race-checkout
-      - *go-race-setup
-      - *go-cache-restore
-      - *go-race-tmux
-      - *go-workspace-budget
-      - uses: ./.github/actions/download-artifact-retry
-        timeout-minutes: 10
-        with:
-          pattern: go-race-*
-          path: ${{ runner.temp }}/go-race
-      - name: Pin the nativecompat CLI version
-        run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
-      - name: Run nativecompat skips and tag-only tests
-        run: |
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
-            "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: go-race-nativecompat
-          path: ${{ runner.temp }}/race-nativecompat.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-
-  go-race:
-    name: Go race
-    needs: [changes, go-tests, go-race-shard, go-race-nativecompat]
-    if: ${{ !cancelled() && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: go
-    env:
-      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
-    steps:
-      - *go-race-checkout
-      - *go-workspace-budget
-      - name: Require every race job to pass
-        env:
-          ORDINARY_RESULT: ${{ needs.go-tests.result }}
-          SHARD_RESULT: ${{ needs.go-race-shard.result }}
-          NATIVE_RESULT: ${{ needs.go-race-nativecompat.result }}
-        run: test "$ORDINARY_RESULT" = success && test "$SHARD_RESULT" = success && test "$NATIVE_RESULT" = success
-      - uses: ./.github/actions/download-artifact-retry
-        if: always()
-        timeout-minutes: 10
-        with:
-          pattern: go-race-*
-          path: ${{ runner.temp }}/go-race
-      - name: Verify disjoint Go coverage and nativecompat complement
-        if: always()
-        run: python3 -I scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
   unit-tests:
     name: Unit tests
@@ -1823,8 +1757,6 @@ jobs:
       - unit-release
       - go-checks
       - go-tests
-      - go-race-shard
-      - go-race-nativecompat
       - go-race
       - unit-tests
       - docker-e2e-build

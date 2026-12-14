@@ -208,7 +208,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
+        shard: ${{ fromJSON(github.event_name == 'schedule' && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","remainder","workspace"]' || '["concurrent"]') }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
@@ -306,7 +306,7 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
+      # Replay at the tested checkout. For nightly receipts export GO_FULL_RACE=true.
       # python3 go/scripts/race-shards.py verify <receipt-dir>
       - name: Verify disjoint Go coverage and nativecompat complement
         if: always()

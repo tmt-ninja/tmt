@@ -97,24 +97,25 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-On full native scope PRs, merge groups and main use the same Go partition.
-`Go checks` runs formatting, vet, builds and script tests. In
-[`race-shards.py`](../../../../go/scripts/race-shards.py), `RACE_PACKAGES` selects
-concurrent owners and their concurrent test drivers for nine race shards.
-`Go tests` runs the remaining packages, including `internal/archtest`, without
-instrumentation. Each mode isolates its workspace budget tests at `-p 1`.
-`Go race` checks disjoint coverage of `go list ./...`, exact test receipts and
-the nativecompat complement (standalone skips and tag-only tests in their
-assigned mode). Narrow scopes skip both. The Rust-oracle pairs stay in
-`go.yml` on dispatch only. Go checks and ordinary tests keep CGO disabled.
-The separate race workers use CGO. At 02:37 UTC on main, `go.yml` assigns
-all packages to the nine race shards, including the workspace budget pass,
-then verifies their union and nativecompat complement. A failed nightly
-run opens or updates its own issue via the scheduled failure reporter.
+On full native scope `Go checks` runs formatting, vet, builds, script tests and
+the pre-merge standalone smoke. PRs and merge groups test the shipped
+nativecompat flavour. Main also tests standalone. For each flavour,
+[`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
+goroutine owners from `concurrentPackages` and named CLI and storage tests
+to one `Go race` job with CGO enabled. The three `Go tests` shards run the
+complement with CGO disabled, including `internal/archtest`. The rest shard
+isolates the workspace budget tests at `-p 1`. The required Unit tests
+gate checks both modes. Narrow scopes skip both.
+
+Linux `go.yml` dispatches use the same split with nativecompat coverage for
+standalone skips and tag-only tests. The Rust-oracle pairs stay on dispatch.
+At 02:37 UTC on main, nine shards run the full race inventory, including the
+workspace budget pass. The nightly collector verifies their exact union and
+nativecompat complement. A failed nightly run opens or updates one issue.
 
 Linux Go CI workers restore the module and build caches by OS, architecture
-and the hash of `go/go.mod` and `go/go.sum`. Only a successful race remainder
-shard on a push to main seeds a missing entry. PRs, merge groups and dispatches
+and the hash of `go/go.mod` and `go/go.sum`. Only a successful Go race
+job on a push to main seeds a missing entry. PRs, merge groups and dispatches
 are read-only. Tests still run with `-count=1` on a hit.
 
 ## Worker gates
