@@ -1,6 +1,7 @@
 package run
 
 import (
+	"io"
 	"os"
 	"time"
 
@@ -8,21 +9,23 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-func hook(args []string, streams ops.Streams) int {
+func hook(args []string, in io.Reader, out, diagnostics io.Writer) int {
 	if len(args) != 2 || args[0] != "1" {
 		return 2
 	}
 	switch args[1] {
 	case "capabilities":
-		if _, err := streams.Stdout.WriteString("TMT-HOOKS/1\ncontext_v1\n"); err != nil {
+		if _, err := io.WriteString(out, "TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n"); err != nil {
 			return 1
 		}
 		return 0
+	case "observe":
+		return ops.ObserveLifecycle(in)
 	case "context":
 		// Only Core's isolated hook group may be signalled. A direct
 		// invocation in another process's group must leave it alone.
 		if !sys.OwnsProcessGroup() {
-			return 0
+			return ops.ReminderContext(in, out, diagnostics, time.Time{})
 		}
 		deadline := time.Now().Add(300 * time.Millisecond)
 		// Cover blocking input, cache access and output as well as Core.
@@ -36,7 +39,7 @@ func hook(args []string, streams ops.Streams) int {
 				<-done
 			}
 		}()
-		return ops.ReminderContext(streams.Stdin, streams.Stdout, streams.Stderr, deadline)
+		return ops.ReminderContext(in, out, diagnostics, deadline)
 	default:
 		return 2
 	}
