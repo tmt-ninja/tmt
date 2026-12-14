@@ -57,7 +57,6 @@
     "rooms.e2e.test.ts": 3,
     "routing.e2e.test.ts": 4,
     "run-harness.e2e.test.ts": 10,
-    "runtime-caller.e2e.test.ts": 5,
     "session-routing.e2e.test.ts": 26,
     "skill-reminder.e2e.test.ts": 1,
     "smoke.e2e.test.ts": 6,
