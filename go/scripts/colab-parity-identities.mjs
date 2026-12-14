@@ -11,9 +11,9 @@ import {
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
   // go.yml's four-shard split uses colab-browser.yml's weights, refitted for its eight shards
-  // (#7481); counts per file from the acceptance outcomes of colab-browser.yml run 48865189944.
-  if (count === 4) return [82, 42, 58, 82];
-  if (count === 6) return [62, 31, 52, 43, 43, 33];
+  // (#7481). Counts come from Playwright discovery including agent pages and Related navigation.
+  if (count === 4) return [81, 46, 58, 82];
+  if (count === 6) return [61, 32, 54, 41, 43, 36];
   throw new Error('Expected four or six Colab acceptance shards');
 }
 
