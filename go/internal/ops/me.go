@@ -144,12 +144,44 @@ func MigrateMe(core *Core, config *Config) *SquadError {
 			if err := markAsPerson(core, recorded.ID); err != nil {
 				return err
 			}
-			if _, err := core.JSON("config", "set", "user.name", recorded.Name, "--global"); err != nil {
+			if err := setName(core, recorded.Name); err != nil {
 				return err
 			}
 		}
 	}
 	return config.ClearMe()
+}
+
+func setName(core *Core, name string) *SquadError {
+	_, err := core.JSON("config", "set", "user.name", name, "--global")
+	return err
+}
+
+// Follow only the marked person. A name that still resolves belongs to
+// the configured user, even if the renamed identity also carries the mark.
+func followUserRename(core *Core, id string) *SquadError {
+	renamed, err := lookupIdentity(core, id)
+	if err != nil || renamed == nil {
+		return err
+	}
+	listed, err := core.JSON("identity", "meta", "list", "--identity", renamed.ID)
+	if err != nil || Path(listed, "metadata", "user") != "true" {
+		return err
+	}
+	shown, err := core.JSON("config", "show")
+	if err != nil {
+		return err
+	}
+	if name, ok := Str(Path(shown, "resolved", "user", "name")); ok {
+		if name == renamed.Name {
+			return nil
+		}
+		current, err := lookupIdentity(core, name)
+		if err != nil || current != nil {
+			return err
+		}
+	}
+	return setName(core, renamed.Name)
 }
 
 // markAsPerson writes Core's reserved `user` entry for the migrated identity
