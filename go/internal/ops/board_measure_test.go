@@ -205,7 +205,7 @@ func metered(t *testing.T, look Look, now uint64) *boardApp {
 }
 
 // activityScene is agents_activity_frames for its static states.
-func activityScene(t *testing.T, state string, look Look) *boardApp {
+func activityScene(t *testing.T, state string, look Look, size [2]uint16) *boardApp {
 	windowMS, window := uint64(3_600_000), ActivityHour
 	switch state {
 	case "activity-1m", "activity-partial":
@@ -287,7 +287,7 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 		app.observeBurn(map[string]*bool{sceneMember: ptr(true)}, future)
 	case "activity-count-mid", "activity-count-settled":
 		// Establish the visible cell, then place the count at a fixed frame.
-		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1])))
 		if target, ok := app.overviewMemberUsage(sceneMember); ok {
 			key := app.memberCounterKey(sceneMember)
 			start := target

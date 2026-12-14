@@ -31,7 +31,7 @@ import (
 // private state file per arm; a plain sleeper stands in for the host server
 // and the pane, so no tmux runs.
 func TestAddExternalHostTargetMatchesNative(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), privateFixtureTimeoutScale*60*time.Second)
 	defer cancel()
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
@@ -333,8 +333,20 @@ esac
 		if _, err := db.ExecContext(ctx, `DELETE FROM bindings WHERE pane_id='fixture_8'`); err != nil {
 			t.Fatal(err)
 		}
-		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"), "ls orphan: "+run("ls", "fx2", "--json"),
+		// Listing can detach a binding. Keep the database state on either
+		// side of ls if the occupied-pane lookup aborts the transcript.
+		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"))
+		afterAdd := identities()
+		lines = append(lines, "ls orphan: "+run("ls", "fx2", "--json"),
 			"marker orphan names Claimed: "+markerNames("Claimed"))
+		afterList := identities()
+		defer func() {
+			if t.Failed() {
+				calls, err := os.ReadFile(filepath.Join(state, "calls"))
+				t.Logf("%s orphan binding after add: %s; after ls: %s\n%s\ndriver calls: %s (read error: %v)",
+					tc.flavor, afterAdd, afterList, strings.Join(lines, "\n"), strings.Join(strings.Fields(string(calls)), " "), err)
+			}
+		}()
 		lines = append(lines, externalRefusedSaveRows(t, ctx, db, state, run)...)
 		lines = append(lines, externalCosmeticRenameRows(t, ctx, db, state, run)...)
 
@@ -399,6 +411,7 @@ func externalRefusedSaveRows(t *testing.T, ctx context.Context, db *sql.DB, stat
 		}
 		return string(data)
 	}
+	step := "after orphan listing"
 	occupiedBinding := func() string {
 		t.Helper()
 		var row string
@@ -407,7 +420,7 @@ func externalRefusedSaveRows(t *testing.T, ctx context.Context, db *sql.DB, stat
 			last_transition,runtime_pid,runtime_start_identity,observed_provider_session_id,
 			launch_owner_pid,launch_owner_start_identity,plain_program,runtime_start_refusal)
 			FROM bindings WHERE pane_id='fixture_2'`).Scan(&row); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: read occupied fixture_2 binding: %v", step, err)
 		}
 		return row
 	}
@@ -437,6 +450,7 @@ func externalRefusedSaveRows(t *testing.T, ctx context.Context, db *sql.DB, stat
 			t.Fatal(err)
 		}
 		want := fmt.Sprintf(`[[%q,%q,1,1]]`, id, tc.lifetime)
+		step = tc.label
 		if got != want || occupiedBinding() != occupied || markerBytes() != marker {
 			t.Fatalf("%s: identity rows %s, want %s; occupied binding and marker must stay exact", tc.label, got, want)
 		}

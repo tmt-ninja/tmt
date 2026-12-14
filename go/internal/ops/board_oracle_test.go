@@ -1,10 +1,12 @@
 package ops
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,9 +29,12 @@ type oracleFrame struct {
 	Input, Actions       string
 }
 
+type sceneLook struct{ state, look string }
+
 type boardOracle struct {
-	styles map[string]string
-	frames map[string]oracleFrame
+	sizesByStateLook map[sceneLook][][2]uint16
+	styles           map[string]string
+	frames           map[string]oracleFrame
 }
 
 func oracleKey(state, look string, width, height uint16) string {
@@ -62,7 +67,11 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 	if err := json.Unmarshal(data, &encoded); err != nil {
 		return nil, err
 	}
-	oracle := &boardOracle{styles: encoded.Styles, frames: map[string]oracleFrame{}}
+	oracle := &boardOracle{
+		styles:           encoded.Styles,
+		frames:           map[string]oracleFrame{},
+		sizesByStateLook: make(map[sceneLook][][2]uint16),
+	}
 	for _, frame := range encoded.Frames {
 		decoded := oracleFrame{State: frame.State, Look: frame.Look, Width: frame.Width, Height: frame.Height,
 			Hits: frame.Hits, Tabs: frame.Tabs, Selected: frame.Selected, Input: frame.Input, Actions: frame.Actions}
@@ -73,6 +82,16 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 			decoded.Styles = append(decoded.Styles, encoded.StyleLines[index])
 		}
 		oracle.frames[oracleKey(frame.State, frame.Look, frame.Width, frame.Height)] = decoded
+	}
+	// Preserve the width-major traversal independently of recording order.
+	for _, frame := range oracle.frames {
+		key := sceneLook{frame.State, frame.Look}
+		oracle.sizesByStateLook[key] = append(oracle.sizesByStateLook[key], [2]uint16{frame.Width, frame.Height})
+	}
+	for _, sizes := range oracle.sizesByStateLook {
+		slices.SortFunc(sizes, func(a, b [2]uint16) int {
+			return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+		})
 	}
 	return oracle, nil
 })

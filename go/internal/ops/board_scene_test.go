@@ -124,12 +124,16 @@ func populatedBoard(t *testing.T, look Look, squads, agents int) *boardApp {
 
 // sceneCase is capture_case for the scenes ported so far.
 func sceneCase(t *testing.T, scene string, look Look) *boardApp {
+	return sceneCaseAt(t, scene, look, [2]uint16{160, 36})
+}
+
+func sceneCaseAt(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	var app *boardApp
 	switch scene {
 	case "notes-add-link", "notes-add-todo", "notes-add-mixed", "notes-add-unavailable", "notes-add-conflict":
 		return notesAddCase(t, scene, look)
 	case "notes-reference-completion", "notes-reference-menu", "work-reference-menu", "notes-reference-draft":
-		return notesReferenceCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return notesReferenceCase(t, scene, look, size[0], size[1])
 	case "todo-pending", "todo-known", "todo-zero", "todo-partial", "todo-unavailable", "todo-done":
 		return notesTodoCase(t, scene, look)
 	case "room-todo-known", "room-todo-empty", "room-todo-pending", "room-todo-partial", "room-todo-unavailable", "room-todo-done", "room-todo-unread":
@@ -145,13 +149,13 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "unread-core-capture":
 		return unreadCoreCaptureCase(t, look)
 	case "terminal-send-pending", "terminal-send-folded", "terminal-send-answering", "terminal-send-refused", "terminal-send-settled":
-		return terminalSendCase(t, scene, look, sceneSize[0])
+		return terminalSendCase(t, scene, look, size[0])
 	case "talk-terminal-mention-menu", "talk-terminal-mention-sent":
-		return terminalMentionCase(t, scene, sceneSize[0], sceneSize[1])
+		return terminalMentionCase(t, scene, size[0], size[1])
 	case "run-command", "run-command-running", "run-command-result", "run-command-kept", "run-command-moving":
 		return runCommandCase(t, scene, look)
 	case "talk-run-marker", "talk-run-running", "talk-run-result", "talk-run-failed-stderr", "talk-run-long-scrolled", "talk-run-closed":
-		return talkRunCase(t, scene, look, sceneSize[0])
+		return talkRunCase(t, scene, look, size[0])
 	case "kept-reply-draft", "kept-reply-list", "kept-reply-expanded", "kept-reply-jumped", "kept-reply-unpin", "kept-reply-not-kept", "kept-reply-yield":
 		return keptHomeCase(t, scene, look)
 	case "kept-reply-keep-hover", "kept-reply-keep-picker", "kept-reply-keep-done", "kept-reply-keep-refused":
@@ -163,9 +167,9 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
 	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled":
-		return activityScene(t, scene, look)
+		return activityScene(t, scene, look, size)
 	case "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many":
-		app = sceneCase(t, "agents", look)
+		app = sceneCaseAt(t, "agents", look, size)
 		switch scene {
 		case "measure-exchanges-one":
 			measureExchanges(t, app, 0, nil)
@@ -176,14 +180,14 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		}
 		return app
 	case "usage-auto", "usage-newest", "usage-short-range", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each":
-		return chartCase(t, scene, look, sceneSize[0])
+		return chartCase(t, scene, look, size[0])
 	case "help-versions":
 		// The versions close Help: one frame sets the scroll limit, then End.
 		app = sceneBoard(t, look)
 		app.view.home.workspace.SquadLooks = nil
 		app.versions = &boardVersions{"5.0.0-alpha.378", "0.1.0-alpha.4"}
 		app.help, app.modal = newBoardHelp(false), true
-		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], 36)))
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], 36)))
 		app.help.ui.list.Scroll.Step(tui.BottomStep())
 		return app
 	case "header-version-same", "header-version-differs":
@@ -197,7 +201,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "quota-details", "quota-details-week":
 		return quotaCase(t, scene, look)
 	case "idle-editor-list-on", "idle-editor-list-off", "idle-editor-hover":
-		app = sceneCase(t, "idle-alert-overview", look)
+		app = sceneCaseAt(t, "idle-alert-overview", look, size)
 		squad := &app.view.home.workspace.Roster.Squads[0]
 		if scene == "idle-editor-list-off" {
 			squad.IdleAlert = &IdleAlertSetting{Enabled: false, AfterMS: 1_800_000}
@@ -215,7 +219,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "idle-editor-form", "idle-editor-off", "idle-editor-impact", "idle-editor-invalid", "idle-editor-saving", "idle-editor-saved", "idle-editor-refused", "idle-editor-partial", "idle-editor-loading", "idle-editor-unavailable", "idle-editor-pool", "idle-editor-unknown":
 		return idleEditorCase(t, scene, look)
 	case "settings-providers":
-		app = sceneCase(t, "agents", look)
+		app = sceneCaseAt(t, "agents", look, size)
 		overlay := newSettingsOverlay(&BoardSettings{Path: "/fixture/ops.toml", Host: "tmux", Entries: []BoardSetting{}})
 		overlay.providers = &providerSection{loading: true}
 		document, _ := Decode([]byte(`{"providers":[
@@ -228,7 +232,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app.settings, app.modal = overlay, true
 		return app
 	case "bindings-list", "bindings-punctuation", "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-j-preset", "bindings-inventory-scrolled":
-		return bindingCase(t, scene, look)
+		return bindingCase(t, scene, look, size)
 	case "agents-label-none", "agents-label-assigned", "agents-label-mixed", "agents-label-stack", "agents-label-menu", "agents-label-editor", "agents-label-form":
 		return labelCase(t, scene, look)
 	case "agents-multi-squad", "agents-move-leave-review", "agents-move-left":
@@ -238,7 +242,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "account-known", "account-waiting", "account-expired", "account-short", "account-multi", "account-details":
 		return accountCase(t, scene, look)
 	case "terminal-keys-before", "hosted-chip", "tmux-chip", "herdr-chip", "hosted-keys", "tmux-keys", "tmux-taken", "herdr-keys", "hosted-edit", "tmux-edit", "herdr-edit", "hosted-setup-return", "tmux-setup-return", "tmux-setup-z", "tmux-setup-copy", "herdr-setup-return", "herdr-setup-z", "herdr-setup-copy":
-		return driverCase(t, scene, look)
+		return driverCase(t, scene, look, size)
 	case "snapshots-generations", "snapshots-generation-preview", "snapshots-save-latest", "snapshots-save-reopened", "action-needed":
 		return recoveryCase(t, scene, look)
 	case "crud-member", "crud-squad", "crud-pool", "crud-rename-fields", "crud-rename-reopened", "crud-rename-review", "crud-rename-pending", "crud-rename-success", "crud-rename-conflict", "crud-leave-squad", "crud-moving", "crud-moving-pool", "close-member-confirm", "close-member-delete-focused", "close-member-refused", "close-member-signalled", "close-member-unavailable", "close-member-running", "close-member-pending", "close-member-pane-kept", "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial", "leads-publication-preview", "leads-publication-empty", "leads-publication-conflict", "leads-publication-denied", "leads-publication-pending":
@@ -254,7 +258,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "frame-connecting", "frame-live", "frame-reconnecting", "frame-paused", "frame-ended", "frame-ended-dismissed", "frame-shell", "frame-session-menu", "frame-members-menu", "frame-checklist-menu":
 		return frameCase(t, scene, look)
 	case "terminals-panel", "terminals-panel-focused", "terminals-panel-selected", "terminals-panel-switching", "terminals-close-confirm", "terminals-row-roles":
-		return terminalsCase(t, scene, look)
+		return terminalsCase(t, scene, look, size)
 	case "header-usage":
 		return metered(t, look, meteredNow)
 	case "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
@@ -384,29 +388,29 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	case "chat-one-turn", "chat-one-turn-restored", "chat-block-working", "chat-block-paragraphs", "chat-block-failed":
 		return oneTurnCase(t, scene, look)
 	case "paste-single", "paste-mixed", "paste-selected", "paste-retained", "paste-ascii", "paste-tiny", "paste-terminal-ten", "paste-terminal-eleven", "paste-removed", "paste-preview", "paste-scrolled", "paste-preview-insert", "paste-preview-refused", "paste-preview-insert-tiny", "paste-form-folded", "paste-form-expanded", "paste-form-tiny":
-		return pasteCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return pasteCase(t, scene, look, size[0], size[1])
 	case "quote-empty", "quote-caret-middle", "quote-two", "quote-three", "quote-exact", "quote-preview", "quote-remove-middle", "quote-tiny", "quote-mixed":
-		return quoteCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return quoteCase(t, scene, look, size[0], size[1])
 	case "file-pending", "file-single", "file-mixed", "file-ascii", "file-tiny":
-		return fileCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return fileCase(t, scene, look, size[0], size[1])
 	case "screen-live", "screen-clipped", "screen-reading", "screen-gone", "screen-stale":
-		return liveScreenCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return liveScreenCase(t, scene, look, size[0], size[1])
 	case "selection-menu-middle", "selection-menu-right-edge", "selection-menu-bottom":
 		return selectionCase(t, scene, look)
 	case "form-question", "form-plan", "form-permission", "form-truncated", "form-two":
 		return providerFormCase(t, scene, look)
 	case "command-popover", "command-forms", "command-prefilled":
-		return commandCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return commandCase(t, scene, look, size[0], size[1])
 	case "talk-fence-copy", "talk-fence-copy-focus", "talk-fence-copied":
-		return fenceCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return fenceCase(t, scene, look, size[0], size[1])
 	case "link-popover", "link-no-browser", "link-full":
-		return linkPopoverCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return linkPopoverCase(t, scene, look, size[0], size[1])
 	case "file-message", "file-inert", "file-sent", "file-popover", "file-full":
-		return fileLinkCase(t, scene, look, sceneSize[0], sceneSize[1])
+		return fileLinkCase(t, scene, look, size[0], size[1])
 	case "jump-latest-new", "jump-latest-short":
 		return jumpCase(t, scene, look)
 	case "conversation-loading", "conversation-refreshing", "conversation-refreshed":
-		return conversationRefreshCase(t, scene, look)
+		return conversationRefreshCase(t, scene, look, size)
 	case "skills-claude", "skills-codex", "skills-filtered", "skills-unsupported", "skills-loading", "skills-empty", "skills-dismissed", "skills-mid-message", "skills-project":
 		return skillsCase(t, scene, look)
 	case "conversation", "composer-empty", "composer-2", "composer-6", "composer-8":
@@ -529,8 +533,7 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "settings-menu", "settings-menu-pool", "squad-settings", "squad-settings-keys", "squad-settings-key-edit", "settings-providers", "agents-label-none", "agents-label-assigned", "agents-label-mixed", "agents-label-stack", "agents-label-menu", "agents-label-editor", "agents-label-form", "agents-nesting-lifted", "agents-moving-across-squads", "terminal-keys-before", "hosted-chip", "tmux-chip", "herdr-chip", "hosted-keys", "tmux-keys", "tmux-taken", "herdr-keys", "snapshots-generations", "snapshots-generation-preview", "snapshots-save-latest", "snapshots-save-reopened", "action-needed", "hosted-edit", "tmux-edit", "herdr-edit", "hosted-setup-return", "tmux-setup-return", "tmux-setup-z", "tmux-setup-copy", "herdr-setup-return", "herdr-setup-z", "herdr-setup-copy", "account-known", "account-waiting", "account-expired", "account-short", "account-multi", "account-details", "bindings-list", "bindings-punctuation", "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-j-preset", "bindings-inventory-scrolled", "quota-details", "quota-details-week", "idle-editor-list-on", "idle-editor-list-off", "idle-editor-hover", "idle-editor-form", "idle-editor-off", "idle-editor-impact", "idle-editor-invalid", "idle-editor-saving", "idle-editor-saved", "idle-editor-refused", "idle-editor-partial", "idle-editor-loading", "idle-editor-unavailable", "idle-editor-pool", "idle-editor-unknown", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external", "crud-member", "crud-squad", "crud-pool", "crud-rename-fields", "crud-rename-reopened", "crud-rename-review", "crud-rename-pending", "crud-rename-success", "crud-rename-conflict", "crud-leave-squad", "crud-moving", "crud-moving-pool", "close-member-confirm", "close-member-delete-focused", "close-member-refused", "close-member-signalled", "close-member-unavailable", "close-member-running", "close-member-pending", "close-member-pane-kept", "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial", "leads-publication-preview", "leads-publication-empty", "leads-publication-conflict", "leads-publication-denied", "leads-publication-pending", "new-member-loading", "new-member-form", "new-member-reopened", "new-member-temporary", "new-member-list", "new-member-list-filtered", "new-member-built-in", "new-member-copy-only", "new-member-copy-temporary", "new-member-template", "new-member-template-reset", "new-member-template-error", "new-member-settings", "new-member-pending", "new-member-success", "new-member-partial", "new-member-refused", "new-member-load-failed", "new-member-tool-list", "new-member-plain", "new-member-plain-command", "edit-member-changes", "edit-member-copy-only", "edit-member-form", "edit-member-kept", "edit-member-list", "edit-member-partial", "edit-member-pending", "edit-member-rename-review", "edit-member-rename", "edit-member-stale", "edit-squad-after-list", "edit-squad-changes", "edit-squad-form", "edit-squad-invalid", "edit-squad-rename", "switch-tool-loading", "switch-tool-form", "switch-tool-model", "switch-tool-review", "switch-tool-reopened", "switch-tool-copy-only", "switch-tool-pending", "switch-tool-success", "switch-tool-refused", "switch-tool-unknown", "switch-tool-stale", "switch-tool-load-failed", "switch-tool-hidden-pending", "switch-tool-hidden-result", "offline-resume-ask", "offline-resume-pending", "offline-resume-results", "frame-connecting", "frame-live", "frame-reconnecting", "frame-paused", "frame-ended", "frame-ended-dismissed", "frame-shell", "frame-session-menu", "frame-members-menu", "terminals-panel", "terminals-panel-focused", "terminals-panel-selected", "terminals-panel-switching", "terminals-close-confirm", "terminals-row-roles", "agents-nesting-expanded", "agents-nesting-folded", "theme-picker", "theme-picker-preview", "theme-picker-masked", "theme-picker-squad", "review", "result", "agents-work", "agents-multi-squad", "agents-move-leave-review", "agents-move-left", "conversation", "composer-empty", "composer-2", "composer-6", "composer-8", "mention-picker", "colab-page-picker", "colab-todo-picker", "skills-claude", "skills-codex", "skills-filtered", "skills-unsupported", "skills-loading", "skills-empty", "skills-dismissed", "skills-mid-message", "skills-project", "markdown-reported-quote", "conversation-loading", "conversation-refreshing", "conversation-refreshed", "answer-older-page", "answer-truncated", "answer-dropped", "answer-capture-disabled", "answer-capture-disabled-empty", "answer-page-failed", "timeline-incident-restored", "timeline-pruned", "timeline-uncertain", "timeline-failure", "timeline-input-unavailable", "timeline-mixed", "timeline-page-start", "timeline-incident-live", "jump-latest-new", "jump-latest-short", "sent-sending", "sent-working", "sent-earlier", "sent-replied", "sent-finished", "sent-unknown", "chat-pending", "chat-bound", "chat-answered", "chat-no-answer", "chat-truncated", "chat-fallback", "chat-unbound", "chat-reconciled", "chat-reconciled-restored", "chat-linked-different-text", "chat-unlinked-identical", "chat-distinct-identical", "chat-pruned-final", "chat-joined-answer", "chat-one-turn", "chat-one-turn-restored", "chat-block-working", "chat-block-paragraphs", "chat-block-failed", "paste-single", "paste-mixed", "paste-selected", "paste-retained", "paste-ascii", "paste-tiny", "paste-terminal-ten", "paste-terminal-eleven", "paste-removed", "paste-preview", "paste-scrolled", "paste-preview-insert", "paste-preview-refused", "paste-preview-insert-tiny", "paste-form-folded", "paste-form-expanded", "paste-form-tiny", "quote-empty", "quote-caret-middle", "quote-two", "quote-three", "quote-exact", "quote-preview", "quote-remove-middle", "quote-tiny", "quote-mixed", "file-pending", "file-single", "file-mixed", "file-ascii", "file-tiny", "file-message", "file-inert", "file-sent", "file-popover", "file-full", "link-popover", "link-no-browser", "link-full", "talk-fence-copy", "talk-fence-copy-focus", "talk-fence-copied", "command-popover", "command-forms", "unread-working", "unread-idle", "unread-waiting", "unread-squads", "unread-cleared", "unread-turn", "unread-core-final", "unread-core-conflict", "unread-core-capture", "unread-overlay-all", "unread-overlay-agent", "unread-overlay-loading", "unread-overlay-failed", "unread-overlay-unavailable", "unread-overlay-older", "unread-overlay-detail", "unread-overlay-read", "unread-overlay-confirm", "unread-overlay-empty", "unread-overlay-hover", "unread-overlay-local-marked", "unread-overlay-local-reopened", "unread-overlay-local-cap", "unread-chip-hover", "kept-reply-draft", "kept-reply-list", "kept-reply-expanded", "kept-reply-jumped", "kept-reply-unpin", "kept-reply-not-kept", "kept-reply-yield", "kept-reply-keep-hover", "kept-reply-keep-picker", "kept-reply-keep-done", "kept-reply-keep-refused", "terminal-send-pending", "terminal-send-folded", "terminal-send-answering", "terminal-send-refused", "terminal-send-settled", "talk-terminal-mention-menu", "talk-terminal-mention-sent", "run-command", "run-command-running", "run-command-result", "talk-run-marker", "talk-run-running", "talk-run-result", "talk-run-failed-stderr", "talk-run-long-scrolled", "talk-run-closed", "command-prefilled", "screen-live", "screen-clipped", "screen-reading", "screen-gone", "screen-stale", "selection-menu-middle", "selection-menu-right-edge", "selection-menu-bottom", "form-question", "form-plan", "form-permission", "form-truncated", "form-two", "run-command-kept", "run-command-moving", "notes-counts", "notes-empty", "notes-unavailable", "notes-list", "notes-list-empty", "notes-list-completed", "notes-list-retired", "notes-list-conflict", "notes-form-reopened", "notes-ask-waiting", "notes-ask-updated", "notes-add-link", "notes-add-todo", "notes-add-mixed", "notes-add-unavailable", "notes-add-conflict", "notes-reference-completion", "notes-reference-menu", "work-reference-menu", "notes-reference-draft", "todo-pending", "todo-known", "todo-zero", "todo-partial", "todo-unavailable", "todo-done", "room-todo-known", "room-todo-empty", "room-todo-pending", "room-todo-partial", "room-todo-unavailable", "room-todo-done", "room-todo-unread", "checklist-activity", "checklist-activity-lifecycle", "checklist-activity-legacy", "checklist-activity-pruned", "checklist-activity-failed", "checklist-activity-unresolved", "frame-checklist-menu", "room-checklist-list"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
-				sceneSize = size
-				app := sceneCase(t, scene, look.look)
+				app := sceneCaseAt(t, scene, look.look, size)
 				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
 				app.renderFrame(buffer)
 				assertFrame(t, scene, look.name, buffer)
@@ -540,9 +543,6 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 	}
 }
 
-// sceneSize is the frame a scene is built for; count scenes draw once first.
-var sceneSize [2]uint16
-
 // oracleSizes are the recorded sizes of a scene in a look.
 func oracleSizes(t *testing.T, state, look string) [][2]uint16 {
 	t.Helper()
@@ -550,14 +550,7 @@ func oracleSizes(t *testing.T, state, look string) [][2]uint16 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sizes [][2]uint16
-	for width := uint16(1); width <= 400; width++ {
-		for height := uint16(1); height <= 200; height++ {
-			if _, ok := oracle.frames[oracleKey(state, look, width, height)]; ok {
-				sizes = append(sizes, [2]uint16{width, height})
-			}
-		}
-	}
+	sizes := oracle.sizesByStateLook[sceneLook{state, look}]
 	if len(sizes) == 0 {
 		t.Fatalf("no recorded %s frames in %s", state, look)
 	}

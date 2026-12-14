@@ -50,7 +50,7 @@ func TestTOpensATerminalThroughTheLaneAndSelectsIt(t *testing.T) {
 }
 
 func TestClosingABusyTerminalAsksThenForcesTheClose(t *testing.T) {
-	app := terminalsCase(t, "terminals-close-confirm", boardLooks()[0].look)
+	app := sceneCase(t, "terminals-close-confirm", boardLooks()[0].look)
 	core, requests := recordingTMT(t, `{"terminalId":"x"}`)
 	if app.confirm == nil {
 		t.Fatal("a busy terminal asks first")
@@ -81,13 +81,13 @@ func TestATerminalLimitIsSaidPlainly(t *testing.T) {
 }
 
 func TestDraggingOverAPanelTerminalCopiesWhatItShows(t *testing.T) {
-	sceneSize = [2]uint16{160, 36}
-	app := terminalsCase(t, "terminals-panel", boardLooks()[0].look)
+	size := [2]uint16{160, 36}
+	app := terminalsCase(t, "terminals-panel", boardLooks()[0].look, size)
 	// The private clipboard program is set before the drag: the copy job
 	// holds the program it was queued with.
 	copied := filepath.Join(t.TempDir(), "copied")
 	app.clipboard = []string{"/bin/sh", "-c", "cat > '" + copied + "'"}
-	dragOverBranch(t, app)
+	dragOverBranch(t, app, size)
 	if progress := runJobs(t, app, nil); len(progress) != 1 || progress[0] != "Copying…" {
 		t.Fatalf("jobs = %q", progress)
 	}
