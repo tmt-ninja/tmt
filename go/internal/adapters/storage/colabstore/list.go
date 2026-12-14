@@ -1,0 +1,118 @@
+package colabstore
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+type progress struct{ fingerprint, content string }
+
+func pageProgress(ctx context.Context, tx *sql.Tx, head string) (map[string]progress, string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,
+(SELECT count(*) FROM receipts r WHERE r.page=p.page AND r.epoch=p.epoch),
+(SELECT count(*) FROM checkpoints c WHERE c.page=p.page AND c.epoch=p.epoch)
+FROM pages p ORDER BY p.page LIMIT 1001`)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	values := map[string]progress{}
+	var parts [][2]string
+	for rows.Next() {
+		var page, epoch string
+		var receipts, cuts int64
+		if err = rows.Scan(&page, &epoch, &receipts, &cuts); err != nil {
+			return nil, "", err
+		}
+		if len(parts) >= 1000 {
+			return nil, "", ErrCapacity
+		}
+		fingerprint := fmt.Sprintf("%s:%s:%d:%d", epoch, head, receipts, cuts)
+		values[page] = progress{fingerprint, fmt.Sprintf("%s:0:%d:%d", epoch, receipts, cuts)}
+		parts = append(parts, [2]string{page, fingerprint})
+	}
+	if err = rows.Err(); err != nil {
+		return nil, "", err
+	}
+	token, err := colabmodel.PageListToken(parts)
+	return values, token, err
+}
+
+func (s *Store) ListToken(ctx context.Context) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var revision string
+	if err = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT revision FROM owner_state),'0')").Scan(&revision); err != nil {
+		return "", err
+	}
+	n, err := strconv.ParseUint(revision, 10, 64)
+	if err != nil {
+		return "", err
+	}
+	_, token, err := pageProgress(ctx, tx, strconv.FormatUint(n, 10))
+	return token, err
+}
+
+// listedRevision takes the same stream cuts as a full page read without
+// copying encrypted bodies into the owner list.
+func listedRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
+	rows, err := tx.QueryContext(ctx, `WITH ns(name) AS (VALUES('content'),('own'))
+SELECT s.stream,s.frozen,ns.name,c.seq,c.hash,c.head,r.seq,r.hash
+FROM streams s CROSS JOIN ns
+LEFT JOIN checkpoints c ON c.page=s.page AND c.epoch=s.epoch AND c.stream=s.stream AND c.namespace=ns.name
+AND c.seq=(SELECT MAX(seq) FROM checkpoints WHERE page=s.page AND epoch=s.epoch AND stream=s.stream AND namespace=ns.name)
+LEFT JOIN receipts r ON r.page=s.page AND r.epoch=s.epoch AND r.stream=s.stream AND r.namespace=ns.name
+AND r.seq=(SELECT MAX(seq) FROM receipts WHERE page=s.page AND epoch=s.epoch AND stream=s.stream AND namespace=ns.name)
+WHERE s.page=? AND s.epoch=? LIMIT 513`, a.Page, strconv.FormatUint(a.Policy.Epoch, 10))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	p := PageSnapshot{Streams: map[string]*PageStream{}}
+	for rows.Next() {
+		var id string
+		var ns Namespace
+		var frozen bool
+		var cp, tail *string
+		var checkpoint, head, hash []byte
+		if err = rows.Scan(&id, &frozen, &ns, &cp, &checkpoint, &head, &tail, &hash); err != nil {
+			return "", err
+		}
+		if frozen {
+			return "", nil
+		}
+		st := p.Streams[id]
+		if st == nil {
+			if len(p.Streams) >= 256 {
+				return "", ErrCapacity
+			}
+			st = &PageStream{Checkpoints: map[Namespace]Envelope{}}
+			p.Streams[id] = st
+		}
+		if cp != nil {
+			n, e := strconv.ParseUint(*cp, 10, 64)
+			if e != nil || len(checkpoint) != 32 || len(head) != 32 {
+				return "", ErrInvalid
+			}
+			st.Checkpoints[ns] = Envelope{Sequence: n, Hash: [32]byte(checkpoint), Previous: [32]byte(head)}
+		}
+		if tail != nil {
+			n, e := strconv.ParseUint(*tail, 10, 64)
+			if e != nil || len(hash) != 32 {
+				return "", ErrInvalid
+			}
+			st.Updates = append(st.Updates, Envelope{Namespace: ns, Sequence: n, Hash: [32]byte(hash)})
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	return a.Revision(p.streamCuts())
+}

@@ -105,13 +105,7 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 		}
 		return failure
 	}
-	var app *serve.App
-	var err error
-	if o.dir != "" {
-		app, err = serve.LoadApp(o.dir)
-	} else if c.app != nil {
-		app, err = serve.ReadApp(c.app)
-	}
+	app, err := serve.SelectApp(o.dir, c.app)
 	if err != nil {
 		return fail(err, true)
 	}

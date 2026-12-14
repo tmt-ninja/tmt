@@ -22,7 +22,7 @@ func (l limitedListener) Accept() (net.Conn, error) {
 		}
 		select {
 		case l.slots <- struct{}{}:
-			return conn, nil
+			return &mountedConn{Conn: conn, until: time.Now().Add(2 * time.Second)}, nil
 		default:
 			conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 			io.WriteString(conn, "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 8\r\n\r\nCAPACITY")

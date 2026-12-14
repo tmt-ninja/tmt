@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -69,16 +70,70 @@ func readSource(stdin io.Reader, file string) (string, error) {
 	}
 	return string(data), nil
 }
+func replaceAnchors(source string, finds, replacements []string) (string, error) {
+	type change struct {
+		start, end int
+		text       string
+	}
+	if len(finds) == 0 || len(finds) != len(replacements) {
+		return "", errPatch
+	}
+	var edits []change
+	for i, find := range finds {
+		if find == "" {
+			return "", errPatch
+		}
+		start := strings.Index(source, find)
+		if start < 0 || start != strings.LastIndex(source, find) {
+			return "", colabstore.ErrConflict
+		}
+		edits = append(edits, change{start, start + len(find), replacements[i]})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var result strings.Builder
+	offset := 0
+	for _, edit := range edits {
+		if edit.start < offset {
+			return "", colabstore.ErrConflict
+		}
+		if result.Len()+edit.start-offset+len(edit.text) > 2<<20 {
+			return "", colabstore.ErrCapacity
+		}
+		result.WriteString(source[offset:edit.start])
+		result.WriteString(edit.text)
+		offset = edit.end
+	}
+	result.WriteString(source[offset:])
+	return result.String(), nil
+}
+
 func (c *command) patch(ctx context.Context, id string, args []string) error {
 	if !colabmodel.ValidGeneratedID(id) {
 		return errPatch
 	}
 	flags := map[string]string{}
+	var finds, replacements []string
 	for len(args) > 0 {
 		if len(args) < 2 {
 			return errPatch
 		}
 		switch args[0] {
+		case "--find", "--replace", "--find-file", "--replace-file":
+			value := args[1]
+			if strings.HasSuffix(args[0], "-file") {
+				var err error
+				value, err = readSource(c.stdin, value)
+				if err != nil {
+					return err
+				}
+			}
+			if strings.HasPrefix(args[0], "--find") {
+				finds = append(finds, value)
+			} else {
+				replacements = append(replacements, value)
+			}
+			args = args[2:]
+			continue
 		case "--file", "--range-sha256", "--lines", "--expected-revision":
 		default:
 			return errPatch
@@ -89,12 +144,26 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		flags[args[0]] = args[1]
 		args = args[2:]
 	}
-	if !colabmodel.ValidObjectID(flags["--range-sha256"]) || flags["--file"] == "" || flags["--lines"] == "" {
-		return errPatch
-	}
-	replacement, err := readSource(c.stdin, flags["--file"])
-	if err != nil {
-		return err
+	anchors := len(finds)+len(replacements) > 0
+	var replacement string
+	if anchors {
+		for key := range flags {
+			if key != "--expected-revision" {
+				return errPatch
+			}
+		}
+		if len(finds) != len(replacements) {
+			return errPatch
+		}
+	} else {
+		if !colabmodel.ValidObjectID(flags["--range-sha256"]) || flags["--file"] == "" || flags["--lines"] == "" {
+			return errPatch
+		}
+		var err error
+		replacement, err = readSource(c.stdin, flags["--file"])
+		if err != nil {
+			return err
+		}
 	}
 	operation := newID()
 	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
@@ -107,15 +176,23 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		if rev := flags["--expected-revision"]; rev != "" && rev != v.Revision {
 			return edit, colabstore.ErrConflict
 		}
-		start, end, e := rangeBytes(source, flags["--lines"])
-		if e != nil {
-			return edit, e
+		if anchors {
+			var e error
+			edit.Source, e = replaceAnchors(source, finds, replacements)
+			if e != nil {
+				return edit, e
+			}
+		} else {
+			start, end, e := rangeBytes(source, flags["--lines"])
+			if e != nil {
+				return edit, e
+			}
+			hash := sha256.Sum256([]byte(source[start:end]))
+			if hex.EncodeToString(hash[:]) != flags["--range-sha256"] {
+				return edit, colabstore.ErrConflict
+			}
+			edit.Source = source[:start] + replacement + source[end:]
 		}
-		hash := sha256.Sum256([]byte(source[start:end]))
-		if hex.EncodeToString(hash[:]) != flags["--range-sha256"] {
-			return edit, colabstore.ErrConflict
-		}
-		edit.Source = source[:start] + replacement + source[end:]
 		if len(edit.Source) > 2<<20 {
 			return edit, colabstore.ErrCapacity
 		}

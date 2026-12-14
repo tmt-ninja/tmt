@@ -43,6 +43,23 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 }
 
 func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now uint64) ([]byte, error) {
+	return o.rotate(ctx, v, now, func(statement *colabmodel.StatementEnvelope, change *colabstore.EpochChange) ([]byte, error) {
+		return o.Store.Transition(ctx, o.Key, v.snapshot, statement, change, operation)
+	})
+}
+
+func (o *Owner) RevokeRemote(ctx context.Context, id string, grant, now uint64) (bool, error) {
+	return o.Store.RevokeRemote(ctx, o.Key, id, grant, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
+func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabstore.CommitRotation) ([]byte, error) {
 	p := v.snapshot
 	a := p.Authority
 	if !a.Policy.Writable() || p.Frozen || now > colabmodel.MaxTimestamp {
@@ -116,7 +133,7 @@ func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now
 	if err != nil {
 		return nil, err
 	}
-	return o.Store.Transition(ctx, o.Key, p, statement, &change, operation)
+	return commit(statement, &change)
 }
 
 func purge(blocks Object, now uint64) Object {

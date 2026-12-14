@@ -1,7 +1,9 @@
 package colabmodel
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"math"
 )
 
@@ -74,4 +76,26 @@ func Fields(input []byte, count, max int) ([][]byte, bool) {
 func IDList(ids []string, core bool) ([]byte, bool) {
 	list, err := encodeIDList(ids, core)
 	return list, err == nil
+}
+
+// PageListToken binds each ordered page ID to its store fingerprint.
+func PageListToken(pages [][2]string) (string, error) {
+	parts := [][]byte{[]byte("tmt-colab-page-list-v1")}
+	for _, p := range pages {
+		parts = append(parts, []byte(p[0]), []byte(p[1]))
+	}
+	return catalogDigest(parts...)
+}
+
+// ContentRevision deliberately excludes the space-wide membership head.
+func ContentRevision(page, progress string) (string, error) {
+	return catalogDigest([]byte("tmt-colab-page-content-v1"), []byte(page), []byte(progress))
+}
+func catalogDigest(parts ...[]byte) (string, error) {
+	raw, err := frame(parts...)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }

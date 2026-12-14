@@ -67,9 +67,6 @@ func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 		s.gate.Unlock()
 		s.admitted.Done()
 	}()
-	if s.beforeSave != nil {
-		s.beforeSave()
-	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)

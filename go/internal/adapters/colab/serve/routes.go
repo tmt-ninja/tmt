@@ -81,6 +81,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if name == "/.tmt/remote/object-channel-v1" {
+		s.objectChannel(w)
+		return
+	}
+	if pair, ok := strings.CutPrefix(name, "/.tmt/objects/confirm/"); ok {
+		id, proof, split := strings.Cut(pair, "/")
+		client, _ := s.objects.Current()
+		if split && r.Method == "GET" && r.Header.Get("Upgrade") == "" && r.Header.Get("Tmt-Device-Context") == "" && mountPath.MatchString(r.Header.Get("Tmt-Mount")) && client != nil && client.Confirm(r.Context(), id, proof) {
+			w.WriteHeader(204)
+		} else {
+			deny(w, 404)
+		}
+		return
+	}
 	if name == "/.tmt/remote/describe" {
 		if r.Method != "GET" || r.Header.Get("Tmt-Describe") != "1" || !mountPath.MatchString(r.Header.Get("Tmt-Mount")) {
 			deny(w, 400)
@@ -89,9 +103,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, navigation(r.Header.Get("Tmt-Describe-Features")))
 		return
 	}
+	event := name == "/.tmt/remote/device-events"
+	if event && (r.Method != "POST" || r.Header.Get("Tmt-Device-Event") != "1") {
+		deny(w, 400)
+		return
+	}
 	private := strings.HasPrefix(name, "/.tmt/")
 	if private {
 		for k := range r.Header {
+			if event && k == "Tmt-Device-Event" {
+				continue
+			}
 			if strings.HasPrefix(k, "Tmt-") || k == "Origin" || k == "Upgrade" {
 				deny(w, 403)
 				return
@@ -101,6 +123,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 400)
 			return
 		}
+	}
+	// Only static files use the display-only owner hint. Every data
+	// endpoint below requires a complete Remote device context.
+	if r.Method == "GET" && !private && name != "/sync" && !strings.HasPrefix(name, "/api/") && r.Header.Get("Upgrade") == "" {
+		raw := r.Header.Get("Tmt-Device-Context")
+		var hint struct {
+			Owner bool    `json:"owner"`
+			ID    *string `json:"deviceId"`
+			Name  *string `json:"name"`
+		}
+		if raw != "" && (json.Unmarshal([]byte(raw), &hint) != nil || !hint.Owner || hint.ID == nil || hint.Name == nil) {
+			deny(w, 400)
+			return
+		}
+		s.app.serve(w, r, hint.Owner)
+		return
 	}
 	var device colabstore.DeviceContext
 	if raw := r.Header.Get("Tmt-Device-Context"); raw != "" {
@@ -123,10 +161,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Upgrade") != "" {
 		deny(w, 400)
-		return
-	}
-	if r.Method == "GET" && !strings.HasPrefix(name, "/api/") {
-		s.app.serve(w, r, device.Owner)
 		return
 	}
 	if !private && !device.Owner {
@@ -170,6 +204,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.admitted.Done()
 	}
+	if event {
+		s.deviceEvent(ctx, w, body)
+		return
+	}
 	if name == "/api/serve-release" && r.Method == "GET" {
 		respond(w, 200, s.releaseInfo.status())
 		return
@@ -186,6 +224,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, err := s.owner.Store.Register(ctx, s.owner.Key, device, req)
 		result(w, json.RawMessage(raw), err)
+		return
+	}
+	if after, ok := strings.CutPrefix(name, "/api/pages/after/"); ok && r.Method == "GET" {
+		s.hold(ctx, w, after)
 		return
 	}
 	if name == "/api/pages" && r.Method == "GET" {
@@ -280,4 +322,43 @@ func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte
 		return
 	}
 	respond(w, 200, object{"version": 1, "page": req.Page, "dryRun": true, "freeable": usage.Freeable, "freed": object{"history": 0, "files": nil}, "kept": []string{}, "skipped": usage.Skipped})
+}
+func (s *Server) hold(ctx context.Context, w http.ResponseWriter, after string) {
+	if !colabmodel.ValidObjectID(after) {
+		deny(w, 400)
+		return
+	}
+	select {
+	case s.holds <- struct{}{}:
+		defer func() { <-s.holds }()
+	default:
+		deny(w, 413)
+		return
+	}
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		token, err := s.owner.Store.ListToken(ctx)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		if token != after {
+			data, err := s.Catalog(ctx)
+			result(w, data, err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.closed:
+			return
+		case <-deadline.C:
+			respond(w, 200, object{"unchanged": true, "listToken": token})
+			return
+		case <-tick.C:
+		}
+	}
 }

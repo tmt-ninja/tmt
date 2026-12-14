@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
@@ -24,6 +25,9 @@ import (
 // Server owns the lock through the last admitted write and socket unlink.
 // Only the writer mutex can admit page operations on the decoder.
 type Server struct {
+	objects     objectchannel.Owner
+	core        string
+	objectSlots chan struct{}
 	releaseInfo release
 	replacing   bool
 	Path        string
@@ -44,11 +48,11 @@ type Server struct {
 	pending     map[string]scope
 	closed      chan struct{}
 	closing     sync.Once
-	beforeSave  func()
 	doorCleanup func() error
 	diagnostic  *extserve.ErrorRecord
 	record      *os.File
 	shutdown    bool
+	holds       chan struct{}
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -107,6 +111,8 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 		}
 	}()
 	s.app = app
+	s.holds = make(chan struct{}, 4)
+	s.objectSlots = make(chan struct{}, 2)
 	dir, err := os.Open(filepath.Join(root, "colab"))
 	if err != nil {
 		return nil, err
@@ -236,6 +242,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 		p.conn.CloseNow()
 	}
 	s.hub.Unlock()
+	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {
 		s.diagnostic.Failure("serve", "COLAB_SERVE_FAILED", "Colab serving failed. Run tmt colab serve --foreground to see why.")

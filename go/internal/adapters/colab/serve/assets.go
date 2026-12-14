@@ -41,6 +41,37 @@ var types = map[string]string{
 type App struct {
 	files   map[string][]byte
 	version string
+	brand   string
+}
+
+// SelectApp always uses the build's shared guidance chrome. The app can
+// come from that same binary or from an explicit, validated directory.
+func SelectApp(dir string, embedded fs.FS) (*App, error) {
+	var a *App
+	var err error
+	if dir != "" {
+		a, err = LoadApp(dir)
+	} else if embedded != nil {
+		tree, e := fs.Sub(embedded, "app")
+		if e != nil {
+			return nil, e
+		}
+		a, err = ReadApp(tree)
+	}
+	if err != nil || embedded == nil {
+		return a, err
+	}
+	css, err := fs.ReadFile(embedded, "chrome.css")
+	if err != nil {
+		return nil, err
+	}
+	brand, err := fs.ReadFile(embedded, "brand.svg")
+	if err != nil {
+		return nil, err
+	}
+	a.files["/assets/chrome.css"] = css
+	a.brand = strings.TrimSpace(string(brand))
+	return a, nil
 }
 
 func LoadApp(dir string) (*App, error) {
@@ -154,19 +185,20 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	if mountPath.MatchString(mount) {
 		meta = `<meta name="tmt-colab-mount" content="` + mount + `">`
 	}
+	if name == "/" && !owner {
+		if meta == "" {
+			mount = "./"
+		}
+		a.guidance(w, mount, meta)
+		return
+	}
 	if publicLink.MatchString(name) {
 		if meta == "" {
 			deny(w, 400)
 			return
 		}
 		if strings.HasPrefix(name, "/p/") {
-			html := `<!doctype html><html><head><meta charset="utf-8">` + meta + `<title>Work</title></head><body>`
-			if a != nil && a.files["/assets/recovery.js"] != nil {
-				html += `<script type="module" src="` + mount + `assets/recovery.js"></script>`
-			} else {
-				html += "Could not reconnect"
-			}
-			reply(w, 200, types[".html"], []byte(html+"</body></html>"))
+			a.guidance(w, mount, meta)
 			return
 		}
 		if a == nil {
@@ -204,13 +236,16 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	if name == "/read" {
 		name = "/reader.html"
 	} else if !owner && !publicAsset(name, a.files[name]) {
-		deny(w, 404)
+		deny(w, 403)
 		return
 	}
 	body := a.files[name]
 	if body == nil {
 		deny(w, 404)
 		return
+	}
+	if runtimeFile.MatchString(name) && publicAsset(name, body) && r.URL.Path == name {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	if name == "/renderer.html" {
 		w.Header().Set("Content-Security-Policy", rendererPolicy)
@@ -220,4 +255,24 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 		body = []byte(strings.ReplaceAll(text, "</head>", meta+"</head>"))
 	}
 	reply(w, 200, types[path.Ext(name)], body)
+}
+
+// guidance is the public, inventory-free recovery shell. Only a validated
+// mount (or "./") and the build's shared static mark enter the document.
+func (a *App) guidance(w http.ResponseWriter, mount, meta string) {
+	brand, heading, status, hidden, script := "", "Could not reconnect", "", "", ""
+	if a != nil {
+		brand = a.brand
+		if len(a.files["/assets/recovery.js"]) > 0 {
+			heading = "Opening Work"
+			status = `<p id="colab-recovery-status" class="guidance-status" role="status">Opening your paired browser…</p>`
+			hidden = " hidden"
+			script = `<script type="module" src="` + mount + `assets/recovery.js"></script>`
+		}
+	}
+	html := `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Work</title>` + meta +
+		`<link rel="stylesheet" href="` + mount + `assets/chrome.css"></head><body class="guidance"><div id="root"><header class="tmt-ui-header"><span class="tmt-ui-brand">` + brand +
+		`<span class="tmt-ui-wordmark">Work</span></span><h1 class="tmt-ui-title">Open Work</h1><div class="tmt-ui-actions"></div></header><main class="guidance-main"><section class="guidance-card tmt-ui-notice" data-tone="muted"><div class="tmt-ui-notice-eyebrow">Private space</div><div class="tmt-ui-notice-mark"><span aria-hidden="true"><svg class="guidance-mark lucide" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/></svg></span><span>not connected</span></div><h2 class="tmt-ui-notice-heading">` + heading +
+		`</h2><div class="tmt-ui-notice-body">` + status + `<div id="colab-guidance" class="guidance-detail"` + hidden + `><p>Reopen the page to try again.</p></div></div></section></main></div>` + script + `</body></html>`
+	reply(w, 200, types[".html"], []byte(html))
 }

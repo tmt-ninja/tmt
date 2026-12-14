@@ -42,6 +42,7 @@ func (r remote) query(dst any, args ...string) error {
 // Connect only starts an owned child on an explicit negative status. An
 // unavailable status may mean an older Remote already occupies the door.
 func (s *Server) Connect(core string, stop func() bool) (Door, error) {
+	s.core = core
 	d := Door{State: "unavailable"}
 	r := remote{core, stop, time.Now().Add(5 * time.Second)}
 	var status struct {
@@ -187,6 +188,15 @@ func (r remote) walk(member string, visit func(map[string]json.RawMessage) bool)
 // CreationDoor observes a link without starting a door or reading Remote state.
 func CreationDoor(core string, stop func() bool) Door {
 	r := remote{core, stop, time.Now().Add(5 * time.Second)}
+	origin, _, _ := r.machine()
+	if origin == "" {
+		return Door{}
+	}
+	r.deadline = time.Now().Add(5 * time.Second)
+	return Door{State: "attached", Origin: origin, Devices: r.pairing()}
+}
+
+func (r remote) machine() (string, string, string) {
 	var raw json.RawMessage
 	var status struct {
 		Running bool   `json:"running"`
@@ -195,12 +205,11 @@ func CreationDoor(core string, stop func() bool) Door {
 		Machine string `json:"machineId"`
 	}
 	if r.query(&raw, "status", "--machine", "--json") != nil || strict(raw, &status) != nil || !status.Running || !colabmodel.ValidGeneratedID(status.Machine) || !mountPath.MatchString(status.Path+"/x/colab/") {
-		return Door{}
+		return "", "", ""
 	}
 	port, err := strconv.ParseUint(strings.TrimPrefix(status.Origin, "http://127.0.0.1:"), 10, 16)
 	if err != nil || port == 0 || status.Origin != "http://127.0.0.1:"+strconv.FormatUint(port, 10) {
-		return Door{}
+		return "", "", ""
 	}
-	r.deadline = time.Now().Add(5 * time.Second)
-	return Door{State: "attached", Origin: status.Origin, Devices: r.pairing()}
+	return status.Origin, status.Path, status.Machine
 }

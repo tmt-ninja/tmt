@@ -234,8 +234,9 @@ door, Host/Origin checks, pairing and grants; Colab owns content admission and
 sealing. Colab reaches Core and Remote only through their public interfaces, with
 no private Core or Remote crate or state dependency. The Rust extension checks enforce its
 dependency and decoder boundaries. The pure Go model in `go/internal/colabmodel`
-reads the same frozen wire vectors. The sole native writer owns the capacity-triggered
-content cut, edit and bounded recovery receipt in one Colab store transaction.
+reads the same frozen wire vectors. The Go candidate in `go/cmd/tmt-colab` uses
+`internal/adapters/colab/serve` for the owner socket, registration, sync and Remote lifecycle.
+One writer owns the content cut, edit and bounded recovery receipt in one transaction.
 The Go `internal/adapters/storage/colabstore` uses the same extension-owned
 `space.db`, migration versions, private layout and pre-upgrade backup names.
 Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion

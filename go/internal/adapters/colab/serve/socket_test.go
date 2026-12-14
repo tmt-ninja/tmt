@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -47,7 +48,7 @@ type fixture struct {
 	done   chan error
 }
 
-func start(t *testing.T, before func()) *fixture {
+func start(t *testing.T) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
@@ -62,7 +63,6 @@ func start(t *testing.T, before func()) *fixture {
 	must(t, err)
 	s, err := Bind(t.Context(), root, exe, app)
 	must(t, err)
-	s.beforeSave = before
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", s.Path)
 	}}
@@ -139,7 +139,7 @@ func (f *fixture) create(t *testing.T) {
 }
 
 func TestPublicEntriesUseRemoteMountForMountedAndRootForwardedRequests(t *testing.T) {
-	f := start(t, nil)
+	f := start(t)
 	for _, mount := range []string{"/r/abcdefghijklmnop/x/colab/", "/r/234567abcdefghij/x/colab/"} {
 		for _, entry := range []string{mount + "p/00000000", "/p/00000000"} {
 			for _, owner := range []bool{true, false} {
@@ -159,11 +159,11 @@ func TestPublicEntriesUseRemoteMountForMountedAndRootForwardedRequests(t *testin
 		f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {mount}}, 400)
 	}
 	f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {"/r/abcdefghijklmnop/x/colab/", "/r/abcdefghijklmnop/x/colab/"}}, 400)
-	f.request(t, "GET", "/assets/owner.js", nil, nil, 404)
+	f.request(t, "GET", "/assets/owner.js", nil, nil, 403)
 	f.request(t, "GET", "/assets/owner.js", nil, device(t, 4), 200)
 }
 func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.T) {
-	f := start(t, nil)
+	f := start(t)
 	f.create(t)
 	body := wire(t, object{"version": 1, "page": id(1), "dryRun": true})
 	for _, name := range []string{local + "storage", local + "reclaim"} {
@@ -239,7 +239,7 @@ func (f *fixture) hello(t *testing.T, c *websocket.Conn, n int) []object {
 func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *testing.T) {
 	for i := range 2 {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			f := start(t, nil)
+			f := start(t)
 			f.create(t)
 			f.register(t, 4)
 			f.register(t, 5)
@@ -286,33 +286,63 @@ func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *tes
 			if len(tail) != 3 {
 				t.Fatalf("tail %d", len(tail))
 			}
-			f.send(t, a, "subscribe", object{"cursors": []any{}})
-			receive(t, a, "catchup")
+			found := false
+			for _, entry := range tail {
+				if entry["envelopeHash"] == first["envelopeHash"] && entry["envelope"] == first["envelope"] {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("reopened tab lost the first update")
+			}
+			// This response is also an ordering barrier: an extra broadcast
+			// after the retry would be read instead of the resumed catchup.
+			f.send(t, a, "subscribe", object{"cursors": []any{object{"namespace": "content", "streamId": id(4), "seq": "1", "envelopeHash": first["envelopeHash"]}}})
+			frame := receive(t, a, "catchup")
+			if frame["membershipHead"] == nil {
+				t.Fatal("missing membership proof on resume")
+			}
 		})
 	}
 }
 func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	f := start(t, func() { close(entered); <-release })
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
+	f := start(t)
 	f.create(t)
 	f.register(t, 4)
 	origin := f.dial(t, 4)
+	f.writer.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			f.writer.Unlock()
+		}
+	}()
+	observer := f.dial(t, 4)
 	source := []byte("<p>Saved before replacement</p>")
 	f.send(t, origin, "save", object{"operationId": id(25), "baseSha256": digest([]byte("first")), "sourceSha256": digest(source), "source": encode(source)})
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("save never admitted")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f.send(t, observer, "savestatus", object{"operationId": id(25)})
+		if receive(t, observer, "saveresult")["state"] == "pending" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("save never admitted")
+		}
 	}
 	go f.Stop()
-	observer := f.dial(t, 4)
+	for {
+		f.gate.Lock()
+		draining := f.draining
+		f.gate.Unlock()
+		if draining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("replacement did not start draining")
+		}
+		runtime.Gosched()
+	}
 	f.send(t, observer, "savestatus", object{"operationId": id(25)})
 	if receive(t, observer, "saveresult")["state"] != "pending" {
 		t.Fatal("missing pending state")
@@ -320,7 +350,8 @@ func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *test
 	if _, err := os.Stat(f.Path); err != nil {
 		t.Fatal(err)
 	}
-	close(release)
+	f.writer.Unlock()
+	locked = false
 	select {
 	case err := <-f.done:
 		must(t, err)
@@ -345,4 +376,41 @@ func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *test
 	if out == nil || out.Status != "committed" {
 		t.Fatal("missing durable receipt")
 	}
+}
+
+func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	const path = "/.tmt/remote/device-events"
+	h := http.Header{"Tmt-Device-Event": {"1"}}
+	event := func(n, revision int) []byte {
+		return wire(t, object{"type": "device.revoked", "deviceId": id(n), "grantRevision": revision})
+	}
+	f.request(t, "POST", path, event(2, 2), nil, 400)
+	f.request(t, "POST", path, event(2, 1), h, 200)
+	f.request(t, "POST", path, event(3, 2), h, 200)
+	f.request(t, "POST", path, wire(t, object{"type": "device.renamed", "deviceId": id(2), "grantRevision": 2, "name": "Office"}), h, 200)
+	now := uint64(time.Now().UnixMilli())
+	req := colabstore.Registration{ID: id(3), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{3}), now), Enc: proof("enc", [32]byte{7}, now)}
+	f.request(t, "POST", "/api/devices/register", wire(t, req), device(t, 3), 403)
+	f.register(t, 2)
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	if catalog.Pages[0].Epoch != "1" {
+		t.Fatal("stale or unknown event rotated epoch")
+	}
+	f.request(t, "POST", path, event(2, 2), h, 200)
+	f.request(t, "POST", path, event(2, 2), h, 200)
+	updated, err := f.Catalog(t.Context())
+	must(t, err)
+	if updated.Pages[0].Epoch != "2" || updated.Token == catalog.Token {
+		t.Fatal("rotation or list invalidation")
+	}
+	view, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if view.Revision != updated.Pages[0].Revision || view.Content["html"] != "first" {
+		t.Fatal("lost baseline or stale listed revision")
+	}
+	f.request(t, "POST", "/api/storage", []byte("{}"), device(t, 2), 403)
 }

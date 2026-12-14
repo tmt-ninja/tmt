@@ -235,6 +235,18 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
+	outcome, err := applyTransition(ctx, tx, key, current, statement, epoch)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+func applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange) ([]byte, error) {
+	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
 		return nil, err
@@ -350,10 +362,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
-		return nil, err
-	}
-	return outcome, tx.Commit()
+	return outcome, nil
 }
 
 func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode string, epoch uint64, current bool, head *colabmodel.StatementHead) (*colabmodel.StatementEnvelope, error) {

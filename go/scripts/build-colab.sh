@@ -13,23 +13,25 @@ stage=$(mktemp -d ./cmd/.colab-build.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 cp cmd/tmt-colab/main.go "$stage/"
 cp -R "$app" "$stage/app"
+ui=../design/browser-ui/generated
+src=../extensions/tmt-colab/typescript/app/src
+cp "$ui/brand-mark-static.svg" "$stage/brand.svg"
+{
+  cat "$ui/static.css"
+  for file in colab-header reader-style notice-card; do
+    printf '\n'
+    cat "$src/$file.css"
+  done
+} > "$stage/chrome.css"
 cat > "$stage/embedded.go" <<'GO'
 package main
 
-import (
-    "embed"
-    "io/fs"
-)
+import "embed"
 
-//go:embed all:app
+//go:embed all:app chrome.css brand.svg
 var files embed.FS
 
-func init() {
-    var err error
-    app, err = fs.Sub(files, "app")
-    if err != nil {
-        panic(err)
-    }
-}
+func init() { app = files }
+
 GO
 CGO_ENABLED=0 go build -trimpath -o "$out" "$stage"

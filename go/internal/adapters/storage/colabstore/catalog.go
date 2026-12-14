@@ -20,6 +20,10 @@ type ProjectPins struct {
 	Automatic bool     `json:"automatic"`
 }
 type CatalogPage struct {
+	Fingerprint     string `json:"-"`
+	Revision        string `json:"revision,omitempty"`
+	ContentRevision string `json:"contentRevision,omitempty"`
+
 	Expires    *int64   `json:"expiresAtMs"`
 	Warnings   []string `json:"warnings"`
 	Projects   []string `json:"projects"`
@@ -36,6 +40,7 @@ type CatalogPage struct {
 	Updated   *int64  `json:"lastUpdateAtMs"`
 }
 type Catalog struct {
+	Token    string        `json:"listToken"`
 	All      []PageID      `json:"pageIds"`
 	Space    string        `json:"spaceId"`
 	Owner    string        `json:"ownerKey"`
@@ -64,6 +69,11 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		}
 		c.Revision = a.PublicationHead().Revision
 	}
+	progress, token, err := pageProgress(ctx, tx, c.Revision)
+	if err != nil {
+		return nil, err
+	}
+	c.Token = token
 	if err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM project_pin_choice)").Scan(&c.Pins.Automatic); err != nil {
 		return nil, err
 	}
@@ -109,6 +119,17 @@ ORDER BY p.page LIMIT 1001`)
 		}
 		if strconv.FormatUint(a.Policy.Epoch, 10) != p.Epoch {
 			return nil, ErrInvalid
+		}
+		p.Fingerprint = progress[p.ID].fingerprint
+		p.Revision, err = listedRevision(ctx, tx, a)
+		if err != nil {
+			return nil, err
+		}
+		if p.Revision != "" {
+			p.ContentRevision, err = colabmodel.ContentRevision(p.ID, progress[p.ID].content)
+			if err != nil {
+				return nil, err
+			}
 		}
 		p.Archived = a.Policy.Archived
 		p.Sharing = "private"

@@ -152,6 +152,9 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.foldSnapshot(ctx, p)
+}
+func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	if p.Authority.Policy.Deleted {
 		return nil, ErrInvalid
 	}
