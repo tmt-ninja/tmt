@@ -51,6 +51,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("missing Colab command")
 	}
+	if args[0] == "block" {
+		return c.block(ctx, args[1:])
+	}
 	if args[0] == "page" {
 		args = args[1:]
 	}
@@ -106,7 +109,7 @@ func (c *command) create(ctx context.Context, args []string) error {
 			return invalid
 		}
 		switch name {
-		case "--html", "--blocks", "--no-open":
+		case "--html", "--structured", "--no-open":
 			fields[name] = "true"
 		case "--title", "--layout", "--reason", "--file":
 			if len(args) == 0 {
@@ -124,7 +127,7 @@ func (c *command) create(ctx context.Context, args []string) error {
 	}
 	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
 	if fields["--html"] != "" {
-		if fields["--blocks"] != "" || reason == "" || len(reason) > 1024 || strings.IndexFunc(reason, unicode.IsControl) >= 0 || kind != "canvas" && kind != "full" && kind != "column" {
+		if fields["--structured"] != "" || reason == "" || len(reason) > 1024 || strings.IndexFunc(reason, unicode.IsControl) >= 0 || kind != "canvas" && kind != "full" && kind != "column" {
 			return invalid
 		}
 		req.PageType = ""
