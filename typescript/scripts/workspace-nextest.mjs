@@ -97,9 +97,8 @@ export function admitRemoteInventory(cargo, nextest, manifestPath) {
   );
 }
 
-/** A green summary alone cannot hide a filtered, missing or repeated case. */
-export function verifyExecution(cases, log, partition = 'unspecified') {
-  const records = clean(log)
+function terminalRecords(log) {
+  return clean(log)
     .split('\n')
     .flatMap((line) => {
       // Numeric completion counters distinguish terminal records from SLOW notices.
@@ -107,6 +106,11 @@ export function verifyExecution(cases, log, partition = 'unspecified') {
       const match = /^\s*(.*?)\s+\[\s*[\d.]+s\]\s+\(\s*\d+\/\d+\)\s+(\S+)\s+(.+)$/.exec(line);
       return match ? [{ status: match[1], binary: match[2], name: match[3] }] : [];
     });
+}
+
+/** A green summary alone cannot hide a filtered, missing or repeated case. */
+export function verifyExecution(cases, log, partition = 'unspecified') {
+  const records = terminalRecords(log);
   const observed = new Map();
   const problems = [];
   for (const record of records) {
@@ -824,8 +828,20 @@ export async function runWorkspacePhase(
     leaks: world?.leaks,
   });
   writeJSON(file, phases);
-  const stdout = result.stdout ?? '';
-  const stderr = (result.stderr ?? '') + diagnostics.join('\n');
+  // A single JSON line can exceed a log reader's limit and hide every later failure.
+  // Keep the full inventory in the phase artifact and in the caller's return value.
+  const stdout = nextestList
+    ? `#3284 list bytes=${Buffer.byteLength(result.stdout ?? '')} log=${phase}.log\n`
+    : (result.stdout ?? '');
+  let stderr = (result.stderr ?? '') + diagnostics.join('\n');
+  if (result.status !== 0 || result.error) {
+    const failed =
+      phase === 'nextest-execution'
+        ? terminalRecords(stdout + '\n' + stderr).find((record) => record.status !== 'PASS')
+        : undefined;
+    const test = failed ? ` ${failed.status} ${failed.binary} ${failed.name}`.slice(0, 512) : '';
+    stderr += `\n#3284 failed phase=${phase} exit=${result.status} signal=${result.signal ?? 'none'} error=${result.error?.code ?? 'none'}${test} log=${phase}.log\n`;
+  }
   // The caller can fail verification after a successful child. Drain both pipes
   // before returning so an uncaught assertion cannot truncate the console tail.
   await Promise.all(
