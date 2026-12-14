@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -180,4 +181,68 @@ func ConfirmStop(ctx context.Context, root string) error {
 		}
 		return remoteprotocol.NewError("REMOTE_STOP_UNCONFIRMED", "Shutdown was requested, but the control socket remains; a new serve may have started.")
 	}
+}
+
+// ReplacementPort checks the live owner's persisted endpoint without acquiring
+// its lease, generating a key, migrating state or modifying the serving store.
+func ReplacementPort(ctx context.Context, root, origin, path string) (uint16, error) {
+	dir, directory, err := openRemoteDirectory(root, false)
+	if err != nil {
+		return 0, err
+	}
+	if dir == nil {
+		return 0, errMachine
+	}
+	defer dir.Close()
+	file, err := openPrivateFile(dir, storeLeaf, os.O_RDONLY)
+	if err != nil {
+		return 0, err
+	}
+	if err := file.Close(); err != nil {
+		return 0, err
+	}
+	key, err := openPrivateFile(dir, "machine.key", os.O_RDONLY)
+	if err != nil {
+		return 0, err
+	}
+	defer key.Close()
+	info, err := key.Stat()
+	if err != nil || info.Size() != ed25519.SeedSize {
+		return 0, errMachine
+	}
+	db, err := openRemoteSQLite(ctx, directory, storeLeaf, true)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	count, err := migrationCount(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	if count < 6 {
+		return 0, errLegacyMachine
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	machine, err := readMachine(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if !machineIDShape(machine.ID) || machine.RoutePrefix != path {
+		return 0, errMachine
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	port, ok, err := rememberedPort(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	if !ok || origin != "http://127.0.0.1:"+strconv.Itoa(int(port)) {
+		return 0, errPort
+	}
+	return port, nil
 }

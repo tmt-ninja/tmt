@@ -32,8 +32,8 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		"open /remote/overview", "Open this Remote overview",
 		clistyle.HelpOption{Long: "open", Description: "Open even when automatic opening is suppressed"},
 		clistyle.HelpOption{Long: "no-open", Description: "Print the short link without opening or pairing"}),
-	"members": remoteHelp("members", "[OPTIONS] [COMMAND]", "List people paired with this Remote", "",
-		"members --json", "Read the live paired roster"),
+	"members": remoteHelp("members", "[OPTIONS] [COMMAND]", "List people paired with this Remote", "Local owner only. Works while Remote is stopped. Person names and machine names are separate. Ambiguous names require a member ID.",
+		"members --json", "Read the people roster and current revisions"),
 	"serve": remoteHelp("serve", "[OPTIONS]", "Start the IPv4-loopback owner-device door",
 		"Human output starts in the background; use status and stop to inspect and end it.\n--foreground owns the door until Ctrl-C or SIGTERM. Bare --json remains foreground; use --background --json to detach.\nSigned direct sends reach core; held sends wait for local approval.\nMounts colab under <prefix>/x/colab/ while its owner-only socket exists.\nWithout --port, reuse the last bound port; if busy, refuse until freed or explicitly overridden. --port 0 selects a random unused port.",
 		"serve --json", "Print the bound descriptor for local testing",
@@ -75,4 +75,69 @@ var commandHelp = map[string]clistyle.HelpSpec{
 	"cancel": remoteHelp("cancel", "[OPTIONS] <operation-id>", "Cancel one held operation locally",
 		"Cancellation cannot undo a dispatch that already started.",
 		"cancel <operation-id>", "Cancel without creating a core request"),
+}
+
+var memberCommands = []struct{ action, operands, summary, details string }{
+	{"machines", "<member>", "List one member's machines", "Use a stable member ID or exact unique person name. Inactive machines grant no sending authority."},
+	{"rename", "<member> <name>", "Rename one person", "Keep machine names and authority unchanged."},
+	{"sending", "<member> <on|off>", "Enable or disable sending for one person", "Other grant policy and explicit hold stay unchanged."},
+	{"revoke", "<member>", "Revoke one person and their machines", "Re-read members after an interrupted command before running it again."},
+	{"rename-machine", "<client-id> <name>", "Rename one machine", "Use an exact client ID. The person keeps their name."},
+	{"remove-machine", "<client-id>", "Revoke one exact machine", "The person is revoked only when no machine remains active."},
+	{"designate", "<client-id>", "Designate the owner's browser", "Only a live browser for this door can be designated."},
+	{"undesignate", "", "Remove browser management authority", "Local recovery works while Remote is stopped. Browser pairing and agent policy stay unchanged."},
+}
+
+func memberHelp(action string) (clistyle.HelpSpec, bool) {
+	page := []clistyle.HelpOption{{Long: "cursor", Value: "<cursor>", Description: "Continue the same bounded view"}, {Long: "limit", Value: "<limit>", Description: "Maximum rows on this page [default: 50]"}}
+	if action == "" {
+		spec := commandHelp["members"]
+		spec.Options = append(spec.Options, page...)
+		for _, item := range memberCommands {
+			spec.Commands = append(spec.Commands, clistyle.HelpEntry{Name: item.action, Description: item.summary})
+		}
+		return spec, true
+	}
+	for _, item := range memberCommands {
+		if action != item.action {
+			continue
+		}
+		opts := page
+		if action != "machines" {
+			opts = []clistyle.HelpOption{{Long: "member-revision", Value: "<revision>", Description: "Require this observed member revision"}}
+			if machineAction(action) {
+				opts = append(opts, clistyle.HelpOption{Long: "grant-revision", Value: "<revision>", Description: "Require this observed machine grant revision"})
+			}
+		}
+		usage, example := "[OPTIONS]", "members "+action
+		if item.operands != "" {
+			usage += " " + item.operands
+			example += " " + item.operands
+		}
+		return remoteHelp("members "+action, usage, item.summary, item.details, example+" --json", item.summary, opts...), true
+	}
+	return clistyle.HelpSpec{}, false
+}
+
+func helpFor(name string) (clistyle.HelpSpec, bool) {
+	if name == "members" {
+		return memberHelp("")
+	}
+	spec, found := commandHelp[name]
+	if name == "settings" {
+		spec.Examples = append(spec.Examples, clistyle.Example{Command: program + " settings remote-name 'Studio Remote'", Note: "Name this local Remote"})
+	}
+	if name == "launch" {
+		spec = commandHelp["open"]
+		spec.Program = program + " launch"
+		spec.Usage = "[OPTIONS] <target>"
+		spec.Options = nil
+		for _, option := range commandHelp["open"].Options {
+			if option.Long != "json" {
+				spec.Options = append(spec.Options, option)
+			}
+		}
+		return spec, true
+	}
+	return spec, found
 }

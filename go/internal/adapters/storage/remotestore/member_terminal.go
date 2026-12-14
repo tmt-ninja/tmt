@@ -137,7 +137,7 @@ func (s *Store) TerminalMachine(ctx context.Context, target MachineTarget, actio
 			c.Result = map[string]any{"machine": map[string]any{"clientId": g.ClientID, "name": g.Name, "revision": g.Revision, "revoked": g.Disabled}}
 		case "designate":
 			if origin == "" {
-				return c, remoteprotocol.NewError("REMOTE_NOT_RUNNING", "No remembered door origin.")
+				return c, remoteprotocol.NewError("REMOTE_NOT_RUNNING", "No remembered door origin. Run tmt remote serve first.")
 			}
 			if err := designate(ctx, tx, g, origin, now); err != nil {
 				return c, err

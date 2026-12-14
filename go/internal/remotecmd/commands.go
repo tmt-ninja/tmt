@@ -1,0 +1,278 @@
+package remotecmd
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+type command struct {
+	name, action string
+	words        []string
+	flags        map[string]string
+	json         bool
+	policy       remoteprotocol.OwnerPolicy
+	since        uint64
+	root         string
+	client       control.Client
+	out, stderr  *os.File
+}
+
+func (c command) has(key string) bool         { _, ok := c.flags[key]; return ok }
+func (c command) terminal() clistyle.Terminal { return clistyle.OutputTerminal(c.out, c.json, nil) }
+func (c command) detail(title string, fields ...clistyle.DetailField) error {
+	return clistyle.WriteDetail(c.out, c.terminal(), title, fields)
+}
+func inputError(s string) error { return remoteprotocol.NewError("REMOTE_INPUT_INVALID", s) }
+
+func memberArity(action string) int {
+	if action == "" {
+		return 0
+	}
+	for _, item := range memberCommands {
+		if action == item.action {
+			return len(strings.Fields(item.operands))
+		}
+	}
+	return -1
+}
+
+func machineAction(action string) bool {
+	return slices.Contains([]string{"rename-machine", "remove-machine", "designate", "undesignate"}, action)
+}
+
+func (c command) option(k string) (allowed, value bool) {
+	switch k {
+	case "json":
+		return c.name != "launch", false
+	case "open", "no-open":
+		return c.name == "open" || c.name == "launch" || c.name == "pair" || k == "no-open" && c.name == "restart", false
+	case "since":
+		return c.name == "diagnostics", true
+	case "talk", "hold":
+		return c.name == "pair", false
+	case "name", "agents", "expires":
+		return c.name == "pair", true
+	case "cursor", "limit":
+		return c.name == "members" && (c.action == "" || c.action == "machines"), true
+	case "member-revision":
+		return c.name == "members" && c.action != "" && c.action != "machines", true
+	case "grant-revision":
+		return machineAction(c.action), true
+	}
+	return false, false
+}
+
+func parseCommand(args []string) (command, error) {
+	c := command{name: args[0], flags: map[string]string{}}
+	bad := fmt.Errorf("invalid %s options", c.name)
+	seen := map[string]bool{}
+	literal := false
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if !literal && a == "--" {
+			literal = true
+			continue
+		}
+		if literal || !strings.HasPrefix(a, "-") || a == "-" {
+			if c.name == "members" && c.action == "" {
+				if memberArity(a) < 0 || a == "" {
+					return c, bad
+				}
+				c.action = a
+				clear(seen)
+			} else {
+				c.words = append(c.words, a)
+			}
+			continue
+		}
+		key, attached, eq := strings.Cut(a, "=")
+		k, ok := strings.CutPrefix(key, "--")
+		allowed, value := c.option(k)
+		if !ok || !allowed || seen[k] || eq && !value {
+			return c, bad
+		}
+		seen[k] = true
+		if value && !eq {
+			i++
+			if i == len(args) || k != "cursor" && strings.HasPrefix(args[i], "-") {
+				return c, bad
+			}
+			attached = args[i]
+		}
+		c.flags[k] = attached
+		switch k {
+		case "agents":
+			c.policy.Agents = strings.Split(attached, ",")
+			for !eq && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				c.policy.Agents = append(c.policy.Agents, strings.Split(args[i], ",")...)
+			}
+			slices.Sort(c.policy.Agents)
+		case "limit", "member-revision", "grant-revision":
+			n, err := strconv.ParseUint(attached, 10, 64)
+			if err != nil || k == "limit" && (n < 1 || n > remotestore.ManagementPageLimit) {
+				return c, bad
+			}
+			c.flags[k] = strconv.FormatUint(n, 10)
+		}
+	}
+	c.json = c.has("json")
+	n := len(c.words)
+	switch c.name {
+	case "open":
+		if n > 1 {
+			return c, bad
+		}
+		if n == 0 {
+			c.words = []string{"/remote/"}
+		}
+	case "launch", "approve", "cancel":
+		if n != 1 {
+			return c, bad
+		}
+	case "settings":
+		if n != 0 && (n != 2 || !slices.Contains([]string{"open", "sessions-per-device", "remote-name"}, c.words[0])) {
+			return c, bad
+		}
+	case "members":
+		if n != memberArity(c.action) || c.action == "sending" && c.words[1] != "on" && c.words[1] != "off" {
+			return c, bad
+		}
+	default:
+		if n != 0 {
+			return c, bad
+		}
+	}
+	if c.name == "diagnostics" {
+		s := "30m"
+		if c.has("since") {
+			s = c.flags["since"]
+		}
+		ms, ok := durationMS(s, 86400000, false)
+		if !ok {
+			return c, fmt.Errorf("use a positive duration in s, m or h, up to 24h")
+		}
+		c.since = ms
+	}
+	if c.name == "pair" {
+		c.policy.Talk, c.policy.Hold = c.has("talk"), c.has("hold")
+		if !c.policy.Talk && (c.policy.Hold || c.has("agents")) || c.has("open") && c.has("no-open") {
+			return c, bad
+		}
+		if name, ok := c.flags["name"]; ok {
+			c.policy.Name = &name
+		}
+		if !c.has("expires") {
+			c.flags["expires"] = "never"
+		}
+	}
+	return c, nil
+}
+
+func durationMS(s string, max uint64, grant bool) (uint64, bool) {
+	if len(s) < 2 {
+		return 0, false
+	}
+	unit := s[len(s)-1]
+	factor := map[byte]uint64{'s': 1000, 'm': 60000, 'h': 3600000, 'd': 86400000}[unit]
+	digits := s[:len(s)-1]
+	if factor == 0 || unit == 'd' && !grant || grant && digits[0] == '0' {
+		return 0, false
+	}
+	if !grant {
+		digits = strings.TrimPrefix(digits, "+")
+	}
+	n, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil || n == 0 || n > max/factor {
+		return 0, false
+	}
+	return n * factor, true
+}
+
+func expiry(s string, now uint64) (*uint64, error) {
+	if s == "never" {
+		return nil, nil
+	}
+	const max = 1<<53 - 1
+	ms, ok := durationMS(s, max, true)
+	if !ok || now > max-ms {
+		return nil, inputError("--expires must be never or a positive integer followed by s, m, h or d (for example 1h or 7d).")
+	}
+	end := now + ms
+	return &end, nil
+}
+
+func (c command) execute() error {
+	interactive := clistyle.DetectInteraction(c.json, os.Stdin, c.out, c.stderr).Prompt() == clistyle.Interactive
+	switch c.name {
+	case "members":
+		if c.action != "" && c.action != "machines" && (c.has("cursor") || c.has("limit")) {
+			return invalidMember()
+		}
+	case "pair":
+		if err := c.policy.Validate(); err != nil {
+			return inputError(err.Error())
+		}
+		if _, err := expiry(c.flags["expires"], 0); err != nil {
+			return err
+		}
+		if !c.json && !interactive {
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Pairing needs a terminal for the owner's confirmation, or --json.")
+		}
+	case "approve", "cancel":
+		if c.name == "approve" && !c.json && !interactive {
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Approval needs a terminal, or --json confirmation.")
+		}
+		if !remoteprotocol.CoreID(c.words[0]) {
+			return inputError("Invalid operation ID.")
+		}
+	}
+	root, err := discoveryRoot()
+	if err != nil {
+		if c.name == "restart" {
+			return c.restartResult("unconfirmed", "unknown")
+		}
+		return err
+	}
+	c.root = root
+	c.client = control.Client{Directory: filepath.Join(root, "remote")}
+	ctx := context.Background()
+	switch c.name {
+	case "settings":
+		return c.settings()
+	case "open", "launch":
+		return c.openPage(ctx)
+	case "diagnostics":
+		report, err := c.client.Diagnostics(ctx, c.since)
+		if err != nil {
+			return err
+		}
+		if c.json {
+			return writeJSON(c.out, report)
+		}
+		b, err := json.Marshal(report, json.Deterministic(true), jsontext.WithIndent("  "))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(c.out, string(b))
+		return err
+	case "restart":
+		return c.restart(ctx)
+	case "members":
+		return c.members(ctx)
+	default:
+		return c.ownerStream(ctx)
+	}
+}

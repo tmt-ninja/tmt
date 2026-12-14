@@ -156,21 +156,9 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 	if !launcher {
 		return foreground(opts, out, stderr, &stop, nil)
 	}
-	program, err := os.Executable()
+	d, err := launchBackground(opts.port, &stop)
 	if err != nil {
-		return &handshake.Unconfirmed
-	}
-	args := []string{"serve", "--foreground", "--worker"}
-	if opts.port != nil {
-		args = append(args, "--port", strconv.Itoa(int(*opts.port)))
-	}
-	raw, startErr := extserve.Start(extserve.Launch{Program: program, Args: args, Handshake: &handshake}, &stop, validateReady)
-	if startErr != nil {
-		return startErr
-	}
-	var d descriptor
-	if json.Unmarshal(raw, &d) != nil {
-		return &handshake.Unconfirmed
+		return err
 	}
 	if err := publish(out, d, opts.json, true); err != nil {
 		return extserve.NewStartupError("REMOTE_READY_OUTPUT", "Remote readiness output was not completed; startup may have succeeded.").WithHint(startupHint)
@@ -222,4 +210,24 @@ func result(err error, asJSON bool, out, stderr *os.File) int {
 		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), e.Message, hint)
 	}
 	return 1
+}
+
+func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return descriptor{}, &handshake.Unconfirmed
+	}
+	args := []string{"serve", "--foreground", "--worker"}
+	if port != nil {
+		args = append(args, "--port", strconv.Itoa(int(*port)))
+	}
+	raw, startErr := extserve.Start(extserve.Launch{Program: program, Args: args, Handshake: &handshake}, stop, validateReady)
+	if startErr != nil {
+		return descriptor{}, startErr
+	}
+	var d descriptor
+	if json.Unmarshal(raw, &d) != nil {
+		return descriptor{}, &handshake.Unconfirmed
+	}
+	return d, nil
 }

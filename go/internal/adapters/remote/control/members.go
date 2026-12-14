@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strconv"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 )
 
@@ -44,7 +46,7 @@ func (s *Server) readMember(ctx context.Context, in document) (any, error) {
 			return nil, invalid()
 		}
 		var person remotestore.Member
-		err := s.cfg.Sessions.WithStoreOnly(func(store *remotestore.Store) error {
+		err := s.cfg.Devices.WithStoreOnly(func(store *remotestore.Store) error {
 			var err error
 			person, err = store.ResolveMember(ctx, in.text("reference"))
 			return err
@@ -60,7 +62,7 @@ func (s *Server) readMember(ctx context.Context, in document) (any, error) {
 		return s.page(ctx, "members.machines", in)
 	}
 	var result row
-	err := s.cfg.Sessions.WithStoreOnly(func(store *remotestore.Store) error {
+	err := s.cfg.Devices.WithStoreOnly(func(store *remotestore.Store) error {
 		switch {
 		case view == "resolve" && in.only("view", "reference") && in["reference"].Kind() == '"':
 			m, err := store.ResolveMember(ctx, in.text("reference"))
@@ -166,4 +168,43 @@ func (s *Server) member(ctx context.Context, op string, in document) (any, error
 	return s.cfg.Devices.Terminal(ctx, func(store *remotestore.Store) (remotestore.Change, error) {
 		return store.TerminalMachine(ctx, m, action, in.text("name"), s.cfg.Origin)
 	})
+}
+
+// OfflineMembers shares the owner's projections and mutations under the caller's
+// serving lease. Only designation uses the remembered loopback origin.
+func OfflineMembers(ctx context.Context, store *remotestore.Store, op string, input any) (map[string]jsontext.Value, error) {
+	if op != "members.read" && op != "members.mutate" && op != "members.machine.mutate" {
+		return nil, invalid()
+	}
+	s := Server{cfg: Config{Devices: operations.NewDevices(nil, store)}}
+	in, err := memberDocument(input)
+	if err != nil {
+		return nil, err
+	}
+	if op == "members.machine.mutate" && in.text("action") == "designate" {
+		port, known, err := store.RememberedPort(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if known {
+			s.cfg.Origin = "http://127.0.0.1:" + strconv.Itoa(int(port))
+		}
+	}
+	result, err := s.member(ctx, op, in)
+	if err != nil {
+		return nil, err
+	}
+	return memberDocument(result)
+}
+
+func memberDocument(value any) (document, error) {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var d document
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	return d, nil
 }

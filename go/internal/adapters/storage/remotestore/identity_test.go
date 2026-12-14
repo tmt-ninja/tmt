@@ -60,3 +60,74 @@ func TestMachineSeedRefusesUnsafeOrInvalidExistingFilesWithoutReplacement(t *tes
 		})
 	}
 }
+
+func TestReplacementRequiresExistingKeyAndExactServingEndpoint(t *testing.T) {
+	root := t.TempDir()
+	const origin = "http://127.0.0.1:38222"
+	if _, err := ReplacementPort(t.Context(), root, origin, "/"); err == nil {
+		t.Fatal("missing state accepted")
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatal("preflight initialized state")
+	}
+	store, err := OpenServing(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m, err := store.Machine(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RememberPort(t.Context(), 38222); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(root, "remote", "machine.key")
+	if _, err := ReplacementPort(t.Context(), root, origin, m.RoutePrefix); err == nil {
+		t.Fatal("missing key accepted")
+	}
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Fatal("preflight created a key")
+	}
+	for _, size := range []int{31, 33, 32} {
+		if err := os.WriteFile(key, make([]byte, size), 0600); err != nil {
+			t.Fatal(err)
+		}
+		port, err := ReplacementPort(t.Context(), root, origin, m.RoutePrefix)
+		if size != 32 && err == nil || size == 32 && (err != nil || port != 38222) {
+			t.Fatal(size, port, err)
+		}
+	}
+	if _, err := ReplacementPort(t.Context(), root, origin, m.RoutePrefix+"x"); err == nil {
+		t.Fatal("changed prefix accepted")
+	}
+	if _, err := ReplacementPort(t.Context(), root, "http://127.0.0.1:38223", m.RoutePrefix); err == nil {
+		t.Fatal("changed port accepted")
+	}
+	if _, err := OpenServing(t.Context(), root); !errors.Is(err, errAlreadyRun) {
+		t.Fatal("preflight disturbed serving lease", err)
+	}
+}
+
+func TestRemoteNameRefusalBeforeTouchPreservesSettings(t *testing.T) {
+	root := t.TempDir()
+	if _, err := SetOpen(root, false); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "remote", "settings.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = SetRemoteName(root, "Studio")
+	var e *remoteprotocol.Error
+	if !errors.As(err, &e) || e.Code != "REMOTE_SETTINGS_UNAVAILABLE" {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != string(before) {
+		t.Error("refusal changed settings")
+	}
+}

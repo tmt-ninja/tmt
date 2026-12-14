@@ -54,6 +54,16 @@ func (s Settings) Source() string {
 // RemoteName is the configured name, when it is a valid device name.
 func (s Settings) RemoteName() (string, bool) { return s.remoteName, s.remoteName != "" }
 
+// ConfiguredSessionLimit preserves the full unsigned value in CLI output.
+// The live session counter uses SessionsPerDevice to fit the host int range.
+func (s Settings) ConfiguredSessionLimit() *uint64 {
+	if s.sessionsPerDevice == nil {
+		return nil
+	}
+	value := *s.sessionsPerDevice
+	return &value
+}
+
 // SessionsPerDevice is the per-device session cap, or nil for unlimited.
 func (s Settings) SessionsPerDevice() *int {
 	if !s.sessionsSet {
@@ -233,13 +243,13 @@ func readSettingsFile(dir *os.File) ([]byte, bool, error) {
 }
 
 // SetSessionsPerDevice sets the cap, or nil for unlimited.
-func SetSessionsPerDevice(dataRoot string, limit *int) (Settings, error) {
+func SetSessionsPerDevice(dataRoot string, limit *uint64) (Settings, error) {
 	value := jsontext.Value("null")
 	if limit != nil {
-		if *limit <= 0 {
+		if *limit == 0 {
 			return Settings{}, remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Session limit must be a positive integer or off.")
 		}
-		value = jsontext.Value(strconv.Itoa(*limit))
+		value = jsontext.Value(strconv.FormatUint(*limit, 10))
 	}
 	return writeSetting(dataRoot, "sessionsPerDevice", value)
 }
@@ -283,6 +293,10 @@ func writeSettingObserved(dataRoot, key string, value jsontext.Value, observe fu
 	replaced := false
 	for index := range members {
 		if members[index].name == key {
+			var old, next string
+			if key == "remoteName" && json.Unmarshal(members[index].value, &old) == nil && json.Unmarshal(value, &next) == nil && old == next {
+				return parseSettings(data), nil
+			}
 			members[index].value, replaced = value, true
 		}
 	}
@@ -321,4 +335,28 @@ func writeSettingObserved(dataRoot, key string, value jsontext.Value, observe fu
 	}
 	stage("synced")
 	return parseSettings(encoded), nil
+}
+
+// SetRemoteName distinguishes failures before a possible write from ambiguous completion.
+func SetRemoteName(root, name string) (Settings, error) {
+	if !remoteprotocol.ValidDeviceName(name) {
+		return Settings{}, remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Remote name must be 1–64 bytes, nonblank, and contain no control characters.")
+	}
+	value, err := json.Marshal(name)
+	if err != nil {
+		return Settings{}, err
+	}
+	touched := false
+	s, err := writeSettingObserved(root, "remoteName", value, func(stage string) {
+		if stage == "beforeTouch" {
+			touched = true
+		}
+	})
+	if err == nil {
+		return s, nil
+	}
+	if touched {
+		return Settings{}, remoteprotocol.NewError("REMOTE_SETTINGS_UNCONFIRMED", "The Remote name change may have started; read settings before deciding what to do next.")
+	}
+	return Settings{}, remoteprotocol.NewError("REMOTE_SETTINGS_UNAVAILABLE", "The Remote name was not changed because settings could not be opened.")
 }

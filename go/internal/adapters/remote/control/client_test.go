@@ -167,3 +167,43 @@ func TestPrivateLineBoundaryAndPipelinedRefusal(t *testing.T) {
 		t.Fatal("lost buffered answer")
 	}
 }
+
+func TestInteractivePairRejectsOldOfferBeforeDisclosure(t *testing.T) {
+	for _, marker := range []string{"", `,"ownerPolicyVersion":1`, `,"ownerPolicyVersion":"2"`} {
+		peer, got := reply(t, `{"event":"offer","link":"private-old-owner-link"`+marker+`}`)
+		s, err := peer.Begin(t.Context(), "pair", "")
+		check(t, err)
+		d, err := s.Next()
+		s.Close()
+		code(t, err, "REMOTE_SERVE_OUTDATED")
+		if d != nil || strings.Contains(err.Error(), "private-old-owner-link") || (<-got)["op"] != "pair" {
+			t.Fatal("offer leaked before policy check")
+		}
+	}
+}
+
+func TestPairEndWinsOverAnIncompleteOwnerAnswer(t *testing.T) {
+	peer, _ := reply(t, "{\"event\":\"candidate\"}\n{\"event\":\"ended\",\"reason\":\"expired\"}")
+	s, err := peer.Begin(t.Context(), "pair", "")
+	check(t, err)
+	defer s.Close()
+	event, err := s.Next()
+	check(t, err)
+	if document(event).text("event") != "candidate" {
+		t.Fatal(event)
+	}
+	r, w, err := os.Pipe()
+	check(t, err)
+	defer r.Close()
+	defer w.Close()
+	_, err = w.WriteString("con")
+	check(t, err)
+	if _, answered, err := s.AnswerLine(r); err != nil || answered {
+		t.Fatal("waited for owner beyond expiry", err)
+	}
+	end, err := s.Next()
+	check(t, err)
+	if document(end).text("reason") != "expired" {
+		t.Fatal(end)
+	}
+}

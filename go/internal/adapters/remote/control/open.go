@@ -25,7 +25,9 @@ type OpenOptions struct {
 	Launch func(string) bool
 }
 
-func (o OpenOptions) allowed() bool {
+// Allowed applies the shared opener policy before resolving a program or
+// creating a browser offer. Manual pairing suppresses JSON opening separately.
+func (o OpenOptions) Allowed() bool {
 	return !o.NoOpen && (o.Open || !o.JSON && o.Setting && o.Terminal && !o.CI && !o.Agent && (o.Display || !o.SSH && (!o.Linux || o.WSL)))
 }
 
@@ -51,7 +53,7 @@ func OpenPage(ctx context.Context, c ownerControl, target string, o OpenOptions)
 		return result, outdated()
 	}
 	result = PageOpen{Version: 1, Link: origin + target, State: "skipped"}
-	if !o.allowed() {
+	if !o.Allowed() {
 		return result, nil
 	}
 	if o.Launch == nil {
