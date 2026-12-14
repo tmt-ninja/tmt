@@ -28,20 +28,8 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
-	if len(args) == 2 && args[0] == "template" && args[1] == "ls" {
-		listing, err := serve.ListTemplates(ctx, c.root, c.exe)
-		if err != nil {
-			return err
-		}
-		if c.json {
-			return c.print(listing)
-		}
-		for _, row := range listing.Templates {
-			if _, err := fmt.Fprintln(c.out, row.Name, row.Layout, row.Summary); err != nil {
-				return err
-			}
-		}
-		return nil
+	if len(args) > 0 && args[0] == "template" {
+		return c.template(ctx, args[1:])
 	}
 	if len(args) > 0 && args[0] == "open" {
 		return c.open(ctx, args[1:])

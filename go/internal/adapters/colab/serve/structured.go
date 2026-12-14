@@ -75,6 +75,11 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 				body["convertedAt"] = json.Number(number(uint64(time.Now().UnixMilli())))
 			}
 			kind = "conversion"
+		case "template.clear":
+			if len(body) != 0 {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "template"
 		case "creator.set":
 			if len(body) != 1 || body["agent"] == nil {
 				return invalid, colabstore.ErrInvalid

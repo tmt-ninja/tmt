@@ -743,3 +743,53 @@ func TestStructuredSelectionRejectsInjectedFields(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateClearResetsDefaultOnlyAfterCommit(t *testing.T) {
+	f := start(t)
+	f.writer.Lock()
+	err := f.owner.Create(t.Context(), id(1), f.local, object{"html": "keep this", "meta": object{"title": "Planning", "template": object{"name": "weekly", "description": "Brief"}}})
+	f.writer.Unlock()
+	must(t, err)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	original := read()
+	settings := f.root + "/colab/settings.json"
+	must(t, os.WriteFile(settings, wire(t, object{"open": false, "unrelated": "preserve"}), 0600))
+	row, err := FindTemplate(t.Context(), f.root, f.exe, "weekly")
+	must(t, err)
+	_, err = SetDefaultTemplate(t.Context(), f.root, row, false)
+	must(t, err)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	clear := func(op int, expected string) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(op), "expectedRevision": expected, "action": "template.clear", "body": object{}})
+		return receive(t, c, "metadataresult")
+	}
+	if result := clear(72, "stale"); result["code"] != "COLAB_STALE_BASE" || defaultTemplate(f.root) != id(1) {
+		t.Fatal(result)
+	}
+	if result := clear(73, original.Revision); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	after := read()
+	if after.Content["html"] != "keep this" || after.Content["meta"].(object)["template"] != nil || after.Revision == original.Revision {
+		t.Fatal(after.Content)
+	}
+	raw, err := os.ReadFile(settings)
+	must(t, err)
+	var stored object
+	must(t, json.Unmarshal(raw, &stored))
+	if stored["open"] != false || stored["unrelated"] != "preserve" || len(stored) != 2 {
+		t.Fatal(stored)
+	}
+	if result := clear(74, after.Revision); result["code"] != "COLAB_TEMPLATE_UNKNOWN" {
+		t.Fatal(result)
+	}
+}

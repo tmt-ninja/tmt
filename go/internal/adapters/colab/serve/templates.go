@@ -53,6 +53,28 @@ func defaultTemplate(root string) string {
 // ListTemplates opens an independent read-only fold so a long catalog scan
 // never holds the service writer lock. Only display metadata leaves the fold.
 func ListTemplates(ctx context.Context, root, exe string) (TemplateListing, error) {
+	return templateCatalog(ctx, root, exe, defaultTemplate(root), true)
+}
+
+// Explicit selections can repair a missing or ambiguous configured default.
+func FindTemplate(ctx context.Context, root, exe, selector string) (TemplateRow, error) {
+	list, err := templateCatalog(ctx, root, exe, selector, false)
+	if err != nil {
+		return TemplateRow{}, err
+	}
+	return list.Selected(), nil
+}
+
+func (l TemplateListing) Selected() TemplateRow {
+	for _, r := range l.Templates {
+		if r.Default {
+			return r
+		}
+	}
+	return TemplateRow{}
+}
+
+func templateCatalog(ctx context.Context, root, exe, selector string, fallback bool) (TemplateListing, error) {
 	var out TemplateListing
 	for _, b := range colabschema.BuiltInTemplates() {
 		out.Templates = append(out.Templates, TemplateRow{Name: b.Name, Layout: b.Layout, Summary: b.Summary, Source: "builtIn"})
@@ -102,11 +124,11 @@ func ListTemplates(ctx context.Context, root, exe string) (TemplateListing, erro
 	for i, row := range out.Templates {
 		out.Templates[i].UsedBy = used[row.Name]
 	}
-	err = out.selectDefault(defaultTemplate(root), pages)
+	err = out.selectDefault(selector, pages, fallback)
 	return out, err
 }
 
-func (l *TemplateListing) selectDefault(selector string, pages []string) error {
+func (l *TemplateListing) selectDefault(selector string, pages []string, fallback bool) error {
 	selected := -1
 	for i, row := range l.Templates {
 		if row.Name == selector {
@@ -117,24 +139,75 @@ func (l *TemplateListing) selectDefault(selector string, pages []string) error {
 		}
 	}
 	if selected < 0 && len(selector) >= 8 {
-		var match string
+		matches := 0
 		for _, id := range pages {
 			if strings.HasPrefix(id, selector) {
-				if match != "" {
-					return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
-				}
-				match = id
+				matches++
 			}
 		}
-		if match != "" {
-			selected = slices.IndexFunc(l.Templates, func(r TemplateRow) bool { return r.ID == match })
+		for i, row := range l.Templates {
+			if strings.HasPrefix(row.ID, selector) {
+				if selected >= 0 {
+					return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+				}
+				selected = i
+			}
+		}
+		if selected < 0 && matches > 1 {
+			return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
 		}
 	}
 	if selected < 0 {
+		if !fallback {
+			return errors.New("COLAB_TEMPLATE_UNKNOWN")
+		}
 		selected = 0
 		l.Gone = selector
 	}
 	l.Templates[selected].Default = true
 	l.Default = l.Templates[selected].Name
 	return nil
+}
+
+// A user default follows the page across renames. When clearing a removed
+// template compare under the settings lock so a newer selection survives.
+func SetDefaultTemplate(ctx context.Context, root string, row TemplateRow, remove bool) (bool, error) {
+	if remove {
+		if current := defaultTemplate(root); current == "" || current != row.ID && current != row.Name {
+			return false, nil
+		}
+	}
+	layout, err := extstate.OpenLayout(root, "colab", []string{"settings.json"})
+	if err != nil {
+		return false, err
+	}
+	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt colab template default")
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	err = doc.Update(ctx, func(raw []byte) ([]byte, error) {
+		fields := map[string]json.RawMessage{}
+		if len(raw) > 0 && (json.Unmarshal(raw, &fields) != nil || fields == nil) {
+			return nil, errors.New("invalid Colab settings")
+		}
+		if remove {
+			var current string
+			if json.Unmarshal(fields["defaultTemplate"], &current) != nil || current == "" || current != row.Name && current != row.ID {
+				return raw, nil
+			}
+		}
+		if remove || row.Name == "starter" {
+			delete(fields, "defaultTemplate")
+		} else {
+			value, err := json.Marshal(cmp.Or(row.ID, row.Name))
+			if err != nil {
+				return nil, err
+			}
+			fields["defaultTemplate"] = value
+		}
+		changed = true
+		return json.Marshal(fields)
+	})
+	return changed, err
 }

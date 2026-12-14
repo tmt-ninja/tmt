@@ -124,6 +124,14 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	if f.Type == "blocks" {
 		edit.Receipt = &colabschema.BlockReceipt{}
 	}
+	var removed TemplateRow
+	if f.Action == "template.clear" {
+		mark, err := view.Template()
+		if err != nil {
+			return reject("COLAB_TEMPLATE_UNKNOWN")
+		}
+		removed = TemplateRow{ID: f.Page, Name: mark.Name}
+	}
 	pub, err := s.owner.PrepareContent(ctx, view, s.local, f.Operation, edit)
 	if err != nil {
 		if errors.Is(err, page.ErrTeamTaken) {
@@ -140,6 +148,16 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 			result["receipt"] = edit.Receipt
 		}
 		return reply(result)
+	}
+	committed := false
+	if removed.ID != "" {
+		// Apply the settings change after releasing the broadcast lock. A
+		// failure leaves a gone default and cannot undo a durable commit.
+		defer func() {
+			if committed {
+				_, _ = SetDefaultTemplate(ctx, s.root, removed, true)
+			}
+		}()
 	}
 	s.hub.Lock()
 	defer s.hub.Unlock()
@@ -160,6 +178,7 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	}
 	err = reply(result)
 	if accepted == colabstore.New && out.Status == "committed" {
+		committed = true
 		s.announce(ctx, pub.Manifest())
 	}
 	return err
