@@ -9,6 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// CloseOnExec retains an inherited descriptor in this process only.
+func CloseOnExec(fd uintptr) error {
+	_, err := unix.FcntlInt(fd, unix.F_SETFD, unix.FD_CLOEXEC)
+	return err
+}
+
 // WithNonblockingFile mirrors the native handoff's temporary flag change.
 // The invocation must have sole use of the file until the callback returns.
 func WithNonblockingFile(file *os.File, action func() error) (returned error) {

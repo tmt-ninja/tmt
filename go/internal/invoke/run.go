@@ -229,12 +229,29 @@ func environment(policy Environment) []string {
 	return nil
 }
 
+// The first ExtraFiles slot is fd 3. Mark it explicitly so an ordinary
+// invocation never changes a descriptor supplied for some other purpose.
+const lifetimeEnv = "TMT_INVOKE_LIFETIME_FD"
+
+// RestrictLifetime keeps the borrowed fence through Core exit, including
+// after owner death. Consume the marker before launching any descendants.
+func RestrictLifetime() error {
+	value, ok := LookupEnv(lifetimeEnv)
+	if !ok {
+		return nil
+	}
+	if value != "3" {
+		return errors.New("invalid invocation lifetime descriptor")
+	}
+	if err := sys.CloseOnExec(3); err != nil {
+		return err
+	}
+	return os.Unsetenv(lifetimeEnv)
+}
+
 // startChild starts program with its three streams piped to the parent.
 func startChild(program string, args []string, launch LaunchOptions) (*child, *Error) {
 	cmd := exec.Command(program, args...)
-	if launch.Lifetime != nil {
-		cmd.ExtraFiles = []*os.File{launch.Lifetime}
-	}
 	if launch.Dir != "" {
 		if !filepath.IsAbs(launch.Dir) {
 			return nil, failure(FailureSpawn, errors.New("child working directory must be absolute"))
@@ -246,6 +263,10 @@ func startChild(program string, args []string, launch LaunchOptions) (*child, *E
 		if cmd.Env == nil {
 			cmd.Env = []string{}
 		}
+	}
+	if launch.Lifetime != nil {
+		cmd.ExtraFiles = []*os.File{launch.Lifetime}
+		cmd.Env = append(cmd.Environ(), lifetimeEnv+"=3")
 	}
 	if launch.Group == NewGroup {
 		sys.OwnProcessGroup(cmd)

@@ -215,8 +215,8 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 [tmt-remote architecture](.agents/skills/tmt-remote/references/architecture.md).
 
-- **Core.** Core distrusts Remote. Remote calls only public Core JSON through the absolute
-  `TMT_EXECUTABLE`/`tmt-invoke`.
+- **Core.** Core distrusts Remote. Remote uses only public Core JSON via absolute
+  `TMT_EXECUTABLE`/`tmt-invoke`. Go Core keeps the serve lease for one call, excluding descendants.
 - **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
   private Remote state. Its Go port is `go/internal/extobjects` and, for the carrier,
   `go/internal/extobjects/carrier`; neither imports a product package.

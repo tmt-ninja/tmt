@@ -38,6 +38,10 @@ var Version = flavor.DevVersion
 // once per process) and may start this executable as the built-in host.
 // Only cmd/tmt calls it.
 func ProcessMain(args []string, stdout, stderr io.Writer) int {
+	if err := invoke.RestrictLifetime(); err != nil {
+		fmt.Fprintf(stderr, "error: could not restrict invocation lifetime: %v\n", err)
+		return 1
+	}
 	return runMain(args, stdout, stderr, true)
 }
 

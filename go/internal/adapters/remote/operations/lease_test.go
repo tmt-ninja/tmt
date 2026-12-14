@@ -119,6 +119,9 @@ func TestInvocationLeaseAfterOwnerCrash(t *testing.T) {
 // The private Core peer explicitly closes the inherited lease. A
 // successful response after the probe establishes it survived owner death.
 func leasePeer() int {
+	if err := invoke.RestrictLifetime(); err != nil {
+		return 1
+	}
 	c, err := net.DialTimeout("unix", filepath.Join(filepath.Dir(os.Args[0]), "gate"), 5*time.Second)
 	if err != nil {
 		return 1
