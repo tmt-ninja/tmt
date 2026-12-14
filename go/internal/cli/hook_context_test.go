@@ -592,7 +592,7 @@ func TestManagedProviderPromptContextMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	buildContextCapFixture(t, ctx, launcher)
 	for _, tc := range []struct {
 		provider, pkg, ready, start, prompt, foreign, end, afterEnd, quit string
 	}{
@@ -862,7 +862,7 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	buildContextCapFixture(t, ctx, launcher)
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	got := checkExternalIndependentHooks(t, ctx, fake, launcher, "claude", true)
@@ -934,7 +934,7 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	buildContextCapFixture(t, ctx, launcher)
 	type engine struct{ name, binary string }
 	engines := []engine{{"Go", launcher}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
@@ -2684,4 +2684,19 @@ IFS= read -r keep
 	}
 	normalize := strings.NewReplacer(readerID, "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
 	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(current) + "\n" + normalize.Replace(legacy)
+}
+
+// buildContextCapFixture links a tmt built with the contextcapfixture tag.
+// It is only for parity tests whose fake extension answers at once: those
+// check what the context says, not native's 300 ms cap, and a stalled runner
+// must not cut the answer (#7675). The shipped cap has its own test.
+func buildContextCapFixture(t *testing.T, ctx context.Context, destination string) {
+	t.Helper()
+	tags := "-tags=contextcapfixture"
+	if flavor.NativeCompatible {
+		tags = "-tags=nativecompat,contextcapfixture"
+	}
+	if err := clitest.LinkBuild(ctx, destination, "../../cmd/tmt", tags); err != nil {
+		t.Fatalf("link context-cap fixture: %v", err)
+	}
 }

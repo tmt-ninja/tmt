@@ -15,10 +15,14 @@ import (
 )
 
 const (
-	contextDeadline = 300 * time.Millisecond
-	contextOutput   = 1024
-	summaryLimit    = 240
+	contextOutput = 1024
+	summaryLimit  = 240
 )
+
+// contextDeadline is native's shared cap on context calls. Only a fixture
+// build with the contextcapfixture tag changes it (context_cap_fixture.go);
+// the shipped build has no other way to.
+var contextDeadline = 300 * time.Millisecond
 
 // ContextContribution attributes untrusted summary text to the consented extension.
 type ContextContribution struct {
