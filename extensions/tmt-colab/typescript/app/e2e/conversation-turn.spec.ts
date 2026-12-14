@@ -175,17 +175,15 @@ for (const width of [1440, 390])
       await expect(turns.last()).toHaveAttribute('data-testid', 'chat-agent-placeholder');
       await expect(chat.getByTestId('ask-state')).toHaveCount(0);
       await expect(chat.locator('.tmt-chat-message-status')).toHaveCount(0);
+      // No activity observation means no visible agent turn yet.
+      await expect(agentPlaceholder(chat)).toHaveClass(/tmt-ui-visually-hidden/);
       const gap = await turns.evaluateAll((nodes) => {
         const boxes = nodes.map((node) =>
           node.querySelector('.tmt-chat-bubble')!.getBoundingClientRect(),
         );
-        return {
-          message: boxes[2].top - boxes[1].bottom,
-          placeholder: boxes[3].top - boxes[2].bottom,
-        };
+        return boxes[2].top - boxes[1].bottom;
       });
-      expect(gap.message).toBeCloseTo(16, 0);
-      expect(gap.placeholder).toBeCloseTo(16, 0);
+      expect(gap).toBeCloseTo(16, 0);
       mkdirSync(captureDir, { recursive: true });
       await capture(page, chat, `chat-agent-placeholder-${width}-${theme}`);
       const original = await agentPlaceholder(chat).elementHandle();
@@ -748,8 +746,8 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
     'abandon:00000000-0000-4000-8000-000000000043',
   ]);
   for (const [state, label, supporting] of [
-    // A dispatching ask is a wordless mark that shows after the busy-mark delay.
-    ['dispatching', '', ''],
+    // The pending state is announced without painting a mark on the person's message.
+    ['dispatching', 'Sending to your machine…', ''],
     ['accepted', 'Sent', ''],
     ['held', 'Waiting for approval', text.askHeld],
     ['timeout', 'Sent', ''],
@@ -767,6 +765,10 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
   ]) {
     await run(page, 'conversation', { surface: 'thread', state });
     await expect(window.getByTestId('ask-state')).toHaveText(label);
+    if (state === 'dispatching') {
+      await expect(window.getByTestId('ask-state')).toHaveCSS('clip-path', 'inset(50%)');
+      await expect(window.getByTestId('ask-state').locator('.tmt-ui-busy-mark')).toHaveCount(0);
+    }
     if (['dispatching', 'accepted', 'timeout'].includes(state))
       await expect(
         window.getByTestId('ask-state').locator('.ask-state-mark svg.lucide'),
@@ -836,7 +838,14 @@ test('a long agent label wraps in the Chat placeholder without clipping or hidin
   await run(page, 'conversationActivity', { kind: 'unknown' });
   await expect(agentStatus(chat)).toHaveText(`${name}'s activity is not reported`);
   await expect(chat.getByTestId('ask-state')).toHaveCount(0);
-  const geometry = await agentStatus(chat).evaluate((node) => {
+  await expect(agentPlaceholder(chat)).toHaveCSS('clip-path', 'inset(50%)');
+  await run(page, 'conversationActivity', { kind: 'working' });
+  const label = agentPlaceholder(chat).locator('.tmt-chat-bubble-meta');
+  await expect(label).toContainText(name);
+  await expect(label).toBeVisible();
+  const geometry = await label.evaluate((node) => {
+    const lines = document.createRange();
+    lines.selectNodeContents(node.firstChild!);
     const style = getComputedStyle(node);
     const body = node
       .closest('.conversation-messages')!
@@ -847,9 +856,11 @@ test('a long agent label wraps in the Chat placeholder without clipping or hidin
       scroll: node.scrollWidth,
       top: node.getBoundingClientRect().top,
       bodyBottom: body.bottom,
+      nameLines: lines.getClientRects().length,
       overflow: style.textOverflow,
     };
   });
+  expect(geometry.nameLines).toBeGreaterThan(1);
   expect(geometry.scroll).toBeLessThanOrEqual(geometry.width + 1);
   expect(geometry.top).toBeGreaterThanOrEqual(geometry.bodyBottom);
   expect(geometry.overflow).not.toBe('ellipsis');
@@ -1985,7 +1996,7 @@ for (const surface of ['chat', 'thread'] as const)
           surface === 'chat' ? 'Atlas is working on a reply' : 'Sent',
         );
         await expect(status.locator('.agent-activity-spinner')).toHaveCount(0);
-        expect(await turning(window)).toBe(surface === 'chat' ? 3 : 0);
+        expect(await turning(window)).toBe(0);
         const before = await run(page, 'proof');
         for (const [kind, label] of [
           ['working', /Atlas is working · 3:0[5-9]/],
@@ -2004,6 +2015,7 @@ for (const surface of ['chat', 'thread'] as const)
             await expect(status).toHaveText(labels[kind]);
             await expect(status.locator('.tmt-chat-typing-dots > span')).toHaveCount(3);
             await expect(window.getByTestId('ask-state')).toHaveCount(0);
+            expect(await turning(window)).toBe(kind === 'working' ? 3 : 0);
             if (kind === 'working') {
               await expect(agentPlaceholder(window).locator('.tmt-chat-bubble-meta')).toHaveText(
                 /^Atlas · working · 3:0[5-9]$/,
@@ -2295,11 +2307,33 @@ test('an arrival in a long Chat never unmounts a drawn turn, and New messages st
   await expect(entries).toHaveCount(batch);
   await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
   await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // Observe the native animation from its start event, even on a slow runner.
+  await history.evaluate((node) => {
+    node.addEventListener('animationstart', (event) => {
+      if (!(event instanceof AnimationEvent) || event.animationName !== 'chat-arrival') return;
+      const animation = (event.target as HTMLElement)
+        .getAnimations()
+        .find((item) => item instanceof CSSAnimation && item.animationName === event.animationName);
+      const effect = animation?.effect as KeyframeEffect;
+      const frames = effect.getKeyframes();
+      node.dataset.arrival = JSON.stringify([
+        effect.getTiming().duration,
+        frames[0].opacity,
+        frames[0].height,
+      ]);
+    });
+  });
   // At the end an arrival is drawn below and followed; the oldest drawn turn stays drawn.
   await run(page, 'scrollArrival');
   await expect(entries).toHaveCount(batch + 1);
   await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
   await expect(entries.last()).toContainText('A new turn from another browser.');
+  await expect(history).toHaveAttribute('data-arrival', JSON.stringify([180, '0', '0px']));
+  await expect(history.locator('[data-arriving]')).toHaveCount(0);
+  await history.evaluate((node) => {
+    delete node.dataset.arrival;
+  });
   await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
   await expect(jump).toHaveCount(0);
   // Reading further up, an arrival keeps the reader's place and offers New messages.
@@ -2313,5 +2347,93 @@ test('an arrival in a long Chat never unmounts a drawn turn, and New messages st
   await jump.click();
   await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
   await expect(jump).toHaveCount(0);
+  await expect(history).not.toHaveAttribute('data-arrival');
   await expect(entries).toHaveCount(batch + 2);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await run(page, 'scrollArrival');
+  await expect(entries).toHaveCount(batch + 3);
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await expect(history.locator('[data-arriving]')).toHaveCount(0);
+  await expect(history).not.toHaveAttribute('data-arrival');
 });
+
+for (const width of [1440, 390])
+  for (const surface of ['thread', 'chat'] as const)
+    for (const count of [1, 3, 6])
+      test(`${surface} keeps both turns fixed and rechecks ${count} recipients once at ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await mount(page, surface);
+        const panel = page.getByTestId(surface === 'chat' ? 'chat-panel' : 'comment-thread');
+        const entries = panel.getByTestId('comment-entry');
+        const check = entries.first().getByRole('button', { name: 'Check again', exact: true });
+        const expected = await run(page, 'deliveryGroup', { count, phase: 'sending' });
+        await expect(entries).toHaveCount(2);
+        await page.evaluate(() => document.fonts.ready.then(() => {}));
+        const boxes = () =>
+          entries.evaluateAll((nodes) =>
+            nodes.map((node) => node.getBoundingClientRect().toJSON()),
+          );
+        await expect(check).toHaveCount(1);
+        const start = await boxes();
+        for (const phase of ['sent', 'delivered']) {
+          await run(page, 'deliveryGroup', { count, phase });
+          await expect(
+            entries
+              .first()
+              .locator('[data-message-state="' + phase + '"]')
+              .first(),
+          ).toBeAttached();
+          await expect(check).toHaveCount(1);
+          expect(await boxes()).toEqual(start);
+        }
+        const painted = () =>
+          check.evaluate((node) => node.checkVisibility({ checkOpacity: true }));
+        expect(await painted()).toBe(false);
+        await check.focus();
+        expect(await painted()).toBe(true);
+        await check.blur();
+        await entries.first().hover();
+        expect(await painted()).toBe(true);
+        expect(await boxes()).toEqual(start);
+        if (process.env.COLAB_CAPTURE_DIR)
+          await capture(page, panel, `delivery-${surface}-${count}-${width}`);
+        await check.click();
+        await expect
+          .poll(async () =>
+            ((await run(page, 'proof')).actions as string[]).filter((action) =>
+              action.startsWith('recheck:'),
+            ),
+          )
+          .toEqual(expected);
+      });
+
+for (const width of [1440, 390])
+  test(`Chat working dots occupy the reply slot at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'chat');
+    const chat = page.getByTestId('chat-panel');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const entry = chat.getByTestId('comment-entry');
+    await expect(entry.locator('.tmt-chat-typing-dots, .tmt-ui-busy-mark')).toHaveCount(0);
+    await run(page, 'conversationActivity', { kind: 'working' });
+    const indicator = chat.locator('[data-typing] .tmt-chat-typing');
+    await expect(indicator).toBeVisible();
+    await expect(indicator.locator('.tmt-chat-typing-dots > span')).toHaveCount(3);
+    if (process.env.COLAB_CAPTURE_DIR) await capture(page, chat, `working-${width}`);
+    const bubble = await entry.locator('.tmt-chat-bubble').boundingBox();
+    const placeholder = await agentPlaceholder(chat).locator('.tmt-chat-bubble').boundingBox();
+    expect(placeholder!.y - (bubble!.y + bubble!.height)).toBeCloseTo(16, 0);
+    const typing = await indicator.boundingBox();
+    const own = await entry.boundingBox();
+    await run(page, 'advanceChatOperation', 'replied');
+    await expect(chat.getByTestId('ask-reply')).toHaveText('Reply to the first message.');
+    await expect(agentPlaceholder(chat)).toHaveCount(0);
+    await expect(chat.locator('[data-arriving]')).toHaveCount(0);
+    const reply = await chat
+      .locator('.tmt-chat-message[data-side="agent"] .tmt-chat-bubble-body')
+      .boundingBox();
+    expect([reply!.x, reply!.y]).toEqual([typing!.x, typing!.y]);
+    expect(await entry.boundingBox()).toEqual(own);
+  });

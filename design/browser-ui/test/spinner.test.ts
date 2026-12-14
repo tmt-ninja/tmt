@@ -2,7 +2,7 @@ import { staticCss } from './static-css.js';
 import { expect, it } from 'vite-plus/test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { browserUiClasses, busyDots } from '../src/static';
+import { browserUiClasses } from '../src/static';
 import { BusyMark, busyFrames } from '../src/spinner';
 
 const css = staticCss;
@@ -12,35 +12,22 @@ const rule = (source: string, selector: string) =>
     source,
   );
 
-it('ships the a2 dot snake busy mark: six SVG dots, 0.9 s, eased, offset round the ring', () => {
+it('ships one round-ended browser arc with a 0.9 s linear rotation', () => {
   expect(browserUiClasses.busyMark).toBe('tmt-ui-busy-mark');
   const markup = renderToStaticMarkup(createElement(BusyMark));
   expect(markup).toContain('aria-hidden="true"');
   expect(markup).toContain('<svg viewBox="0 0 16 16">');
-  expect(markup.match(/<circle class="tmt-ui-busy-dot"/g)).toHaveLength(6);
+  expect(markup.match(/<path /g)).toHaveLength(1);
+  expect(markup).toContain('class="tmt-ui-busy-dot" d="M8 2a6 6 0 1 1-6 6"');
   // No inline style: the mark works under a strict style policy, and the host's text is unchanged.
   expect(markup).not.toContain('style=');
   expect(markup.replace(/<[^>]+>/g, '')).toBe('');
-  expect(busyDots).toEqual([
-    [5, 3],
-    [11, 3],
-    [11, 8],
-    [11, 13],
-    [5, 13],
-    [5, 8],
-  ]);
-  const dot = rule(css, '.tmt-ui-busy-dot')!;
-  expect(dot[2]).toContain(
-    'animation: tmt-ui-busy var(--tmt-ui-spin-duration) ease-in-out infinite;',
+  expect(rule(css, '.tmt-ui-busy-dot')![2]).toContain(
+    'animation: tmt-ui-busy var(--tmt-ui-spin-duration) linear infinite;',
   );
+  expect(rule(css, '.tmt-ui-busy-mark > svg')![2]).toContain('stroke-linecap: round;');
   expect(css).toContain('--tmt-ui-spin-duration: 0.9s;');
-  // Each dot's lap starts a sixth of a lap after the one before it in the ring.
-  for (let n = 1; n <= 6; n++)
-    expect(css).toMatch(
-      new RegExp(
-        `\\.tmt-ui-busy-dot:nth-child\\(${n}\\) \\{\\s*animation-delay: calc\\(var\\(--tmt-ui-spin-duration\\) \\* -`,
-      ),
-    );
+  expect(css).toMatch(/@keyframes tmt-ui-busy\s*\{\s*to\s*\{\s*transform: rotate\(1turn\);/);
 });
 
 it('keeps the braille snake as the text and TUI parity of the mark', () => {
@@ -58,9 +45,5 @@ it('holds one still frame under reduced motion and keeps the mark visible', () =
     .map((match) => match[1]!)
     .find((body) => body.includes('.tmt-ui-busy-dot'))!;
   expect(media).toMatch(/animation:\s*none;/);
-  // The still frame lights the top-left three dots; nothing hides the mark.
-  expect(media).toMatch(
-    /nth-child\(1\),\s*\.tmt-ui-busy-dot:nth-child\(5\),\s*\.tmt-ui-busy-dot:nth-child\(6\)\s*\{\s*opacity:\s*1;/,
-  );
   expect(media).not.toMatch(/display:\s*none|visibility:\s*hidden/);
 });

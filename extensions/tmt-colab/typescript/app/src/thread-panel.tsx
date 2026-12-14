@@ -9,14 +9,7 @@ import { AttachmentDropPanel } from './attachment-drop.js';
 import type { CreatorTarget } from './creator-default.js';
 import { ArrowLeft, Check, MessagesSquare, RotateCcw } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import {
-  BrowserAction,
-  BrowserIconAction,
-  BusyMark,
-  busyMarkDelayMs,
-  busyMarkHoldMs,
-  useBusyMark,
-} from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserIconAction, BusyMark } from '@tmt/browser-ui/react';
 import { AgentList } from './components/agent-chip.js';
 import { MessageComposer } from './components/message-composer.js';
 import type { ComposerEdit } from './components/message-composer-edit.js';
@@ -30,7 +23,15 @@ import { useBlockReferenceText } from './components/reply-text.js';
 import { EchoAttachments, MessageAttachments } from './message-attachments.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { isOpenThread } from './thread-status-view.js';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { AskPanel, type AskRetryInput, type AskBinding, type PageAsk } from './ask-panel.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import type { ThreadBinding } from './thread-store.js';
@@ -58,15 +59,8 @@ import {
 
 const answerTooltipPlacement = { side: 'start' } as const;
 
-/**
- * Host-owned echoes, in send order. A landed echo stays, and its verified record stays hidden,
- * until a mark that has shown has had its hold (`busyMarkHoldMs`); then the record takes its place.
- */
-export function useMessageEcho(
-  comments: readonly CommentView[],
-  asks: readonly PageAsk[],
-  holdBusyMark = true,
-) {
+/** Keep the local turn until the signed record can replace it in the same render. */
+export function useMessageEcho(comments: readonly CommentView[], asks: readonly PageAsk[]) {
   const [echoes, setEchoes] = useState<readonly MessageEcho[]>([]);
   const [host] = useState<MessageEchoHost>(() => ({
     show: (echo) =>
@@ -77,42 +71,30 @@ export function useMessageEcho(
       ),
     remove: (local) => setEchoes((previous) => previous.filter((value) => value.local !== local)),
   }));
-  const landed = echoes.filter((echo) => echoLanded(echo, comments, asks));
-  const landedKey = landed.map((echo) => echo.local).join(' ');
+  const visible = useMemo(() => {
+    const remaining = echoes.filter((echo) => !echoLanded(echo, comments, asks));
+    return remaining.length === echoes.length ? echoes : remaining;
+  }, [echoes, comments, asks]);
   useEffect(() => {
-    const timers = landed.map((echo) => {
-      const now = Date.now();
-      // A mark shows from busyMarkDelayMs after the echo; once shown it keeps its hold.
-      const markShown = holdBusyMark && now - echo.at >= busyMarkDelayMs;
-      const wait = markShown ? Math.max(0, echo.at + busyMarkDelayMs + busyMarkHoldMs - now) : 0;
-      return setTimeout(() => {
-        setEchoes((previous) => previous.filter((value) => value.local !== echo.local));
-      }, wait);
-    });
-    return () => timers.forEach(clearTimeout);
-  }, [landedKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** A verified record whose echo still holds its place is hidden until the swap. */
+    if (visible !== echoes)
+      setEchoes((previous) =>
+        previous.filter((echo) => !echoes.includes(echo) || visible.includes(echo)),
+      );
+  }, [echoes, visible]);
   const held = useCallback(
     (comment: CommentView) =>
-      echoes.some(
+      visible.some(
         (echo) =>
           echo.message?.writer === comment.ref.writer && echo.message.id === comment.messageId,
       ),
-    [echoes],
+    [visible],
   );
-  return [echoes, host, held] as const;
+  return [visible, host, held] as const;
 }
 
 export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
-  const echoedCitations = useBlockReferenceText(echo.body);
   const chat = useContext(ConversationPresentation) === 'chat';
-  const marked = useBusyMark(!chat && !echo.failure);
-  const mark = !echo.failure && !echo.recipients.length && (
-    <span className="comment-echo-mark" aria-hidden="true" data-shown={marked || undefined}>
-      {' '}
-      <BusyMark />
-    </span>
-  );
+  const echoedCitations = useBlockReferenceText(echo.body);
   return (
     <ConversationTurn
       role="user"
@@ -122,16 +104,14 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       className="comment"
       references={echoedCitations.references}
       data-testid="comment-echo"
-      data-echo={echo.failure ? 'failed' : 'pending'}
-      // Reserve the single recipient's Check again slot until its admitted action arrives.
+      data-conversation-record={`echo:${echo.local}`}
+      // Reserve the verified comment's menu height and the failed Chat footer's trailing slot.
       actions={
-        chat && !echo.failure ? (
-          echo.recipients.length === 1 && <span className="chat-echo-recheck" aria-hidden="true" />
-        ) : (
+        !chat || echo.failure ? (
           <span className="comment-echo-actions" aria-hidden="true" />
-        )
+        ) : undefined
       }
-      meta={!chat && mark}
+      data-echo={echo.failure ? 'failed' : 'pending'}
       status={
         echo.failure ? (
           // The row is the draft and the one place this failure is reported, on its status line:
@@ -162,28 +142,8 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
               />
             </span>
           </span>
-        ) : !chat && echo.recipients.length > 0 ? (
-          <>
-            {echo.recipients.map(({ machine, agent, agentName }) => (
-              <span key={`${machine}:${agent}`}>
-                <span className="conversation-status" aria-label={`Ask ${agentName}`}>
-                  <span className="ask-state" data-tone="waiting">
-                    <span
-                      className="comment-echo-mark"
-                      aria-hidden="true"
-                      data-shown={marked || undefined}
-                    >
-                      <BusyMark />
-                    </span>
-                  </span>
-                  <span className="comment-echo-actions" aria-hidden="true" />
-                </span>
-              </span>
-            ))}
-          </>
         ) : undefined
       }
-      delivery={!chat && !echo.failure && echo.recipients.length ? <div /> : undefined}
     >
       <MarkdownText
         className="comment-body"

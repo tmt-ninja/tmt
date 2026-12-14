@@ -180,15 +180,10 @@ for (const surface of ['reply', 'chat']) {
     await expect(send(page)).not.toHaveAttribute('aria-busy', 'true');
     await expect(input).not.toHaveAttribute('aria-disabled', 'true');
     await expect(input).toHaveAttribute('contenteditable', 'true');
-    const mark = echo(page).locator('.comment-echo-mark');
-    if (surface === 'chat') {
-      await expect(mark).toHaveCount(0);
-      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
-    } else {
-      await expect(mark).toHaveCSS('visibility', 'hidden');
-      await expect(mark).toHaveCSS('visibility', 'visible');
-      await expect(mark).toHaveText('');
-    }
+    await expect(
+      echo(page).locator('.comment-echo-mark, .tmt-ui-busy-mark, .tmt-chat-typing-dots'),
+    ).toHaveCount(0);
+    await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
     await run(page, 'releaseWrite');
   });
 
@@ -304,7 +299,7 @@ for (const surface of ['reply', 'chat']) {
       expect(await run(page, 'proof')).toMatchObject({ writes: 0, sends: [] });
     });
 
-  test(`${surface}: a record landing at 450 ms replaces the echo only after its visible mark hold, if shown`, async ({
+  test(`${surface}: a record landing at 450 ms replaces its quiet echo in a single commit`, async ({
     page,
   }) => {
     const input = await mount(page, surface);
@@ -313,8 +308,7 @@ for (const surface of ['reply', 'chat']) {
     const sentAt = await page.evaluate(() => performance.now());
     await input.press('Enter');
     const mark = echo(page).locator('.comment-echo-mark');
-    if (surface === 'chat') await expect(mark).toHaveCount(0);
-    else await expect(mark).toHaveAttribute('data-shown');
+    await expect(mark).toHaveCount(0);
     await page.waitForFunction((at) => performance.now() - at >= 450, sentAt);
     await run(page, 'releaseWrite');
     await expect.poll(async () => (await run(page, 'editingProof')).captured).toHaveLength(1);
@@ -334,11 +328,8 @@ for (const surface of ['reply', 'chat']) {
     await expect(echo(page)).toHaveCount(0);
     await expect(page.getByTestId('comment-entry')).toContainText('Landing at 450 ms.');
     const gone = Number(await page.evaluate(() => document.body.dataset.echoGone));
-    // A shown thread mark holds 400 ms. A plain Chat echo shows no mark and gives way to the record.
-    if (surface === 'chat') {
-      expect(gone - sentAt).toBeGreaterThanOrEqual(450);
-      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
-    } else expect(gone - sentAt).toBeGreaterThanOrEqual(800);
+    expect(gone - sentAt).toBeGreaterThanOrEqual(450);
+    await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
     expect(await page.evaluate(() => document.body.dataset.echoBoth)).toBeUndefined();
   });
 

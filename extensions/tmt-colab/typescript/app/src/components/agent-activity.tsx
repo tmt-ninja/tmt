@@ -33,7 +33,7 @@ export function useActivityPresentation(): Presentation {
 
 /** How long the record's agent has been working on it, while it is: Core's state of the message
  * when Core has one, the agent's own activity otherwise. Undefined while it is not working. */
-function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
+export function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
   if (record.reply !== undefined || record.state !== 'accepted' || record.resultUnavailable)
     return undefined;
   const activity = activityAt(presentation.observation, record, presentation.now);
@@ -55,6 +55,9 @@ export function isChatPending(record: PageAsk, state?: ObservedMessageState) {
         state?.state !== 'unconfirmed'))
   );
 }
+
+/** The latest pending operation per agent occupies the same slot as its future reply. */
+export const ChatReplySlots = createContext<ReadonlySet<string>>(new Set());
 
 export function ChatAgentPlaceholder({
   recipient,
@@ -111,7 +114,8 @@ export function ChatAgentPlaceholder({
                 : text.agentWorking;
   return (
     <div
-      className="conversation-turn"
+      className={`conversation-turn${working === undefined && !held && remaining === null ? ' tmt-ui-visually-hidden' : ''}`}
+      data-typing={working !== undefined || undefined}
       data-turn-role="agent"
       data-testid="chat-agent-placeholder"
       data-recipient={recipient}

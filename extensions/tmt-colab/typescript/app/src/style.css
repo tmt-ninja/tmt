@@ -2378,12 +2378,12 @@ p.question-history,
 }
 
 /* Pending and admitted own turns share a grid. Failed sends keep their existing status footer.
-   Only a single Check again action reserves a leading slot, with zero block size. */
+   Keep the same action column before adoption and after delivery. */
 .chat-panel
   :where(.conversation-turn:not([data-echo='failed']))
   > .tmt-chat-message[data-side='own'] {
   --chat-recheck-size: 34px;
-  --chat-recheck-column: 0px;
+  --chat-recheck-column: var(--chat-recheck-size);
   grid-template-columns: minmax(0, 1fr) var(--chat-recheck-column) minmax(0, max-content);
 }
 @media (max-width: 640px) {
@@ -2392,14 +2392,6 @@ p.question-history,
     > .tmt-chat-message[data-side='own'] {
     --chat-recheck-size: 44px;
   }
-}
-.chat-panel
-  :where(.conversation-turn:not([data-echo='failed']))
-  > .tmt-chat-message[data-side='own']:has(
-    .chat-echo-recheck,
-    .chat-delivery-actions > span:only-child > [data-chat-recheck-only]
-  ) {
-  --chat-recheck-column: var(--chat-recheck-size);
 }
 .chat-panel
   :where(.conversation-turn:not([data-echo='failed']))
@@ -2423,10 +2415,7 @@ p.question-history,
 .chat-panel
   :where(.conversation-turn:not([data-echo='failed']))
   > .tmt-chat-message[data-side='own']
-  :is(
-    .chat-echo-recheck,
-    .chat-delivery-actions:has(> span:only-child > [data-chat-recheck-only])
-  ) {
+  .chat-delivery-actions:has(> span:only-child > [data-chat-recheck-only]) {
   position: relative;
   align-self: center;
   block-size: 0;
@@ -2457,6 +2446,10 @@ p.question-history,
   justify-self: end;
 }
 
+.conversation-turn:not(:hover, :focus-within) [data-quiet-delivery] .tmt-ui-icon-action,
+.conversation-turn:not(:hover, :focus-within) [data-chat-recheck-only] {
+  opacity: 0;
+}
 /* Every Chat identity row reserves the shared 34px message-action slot. */
 .chat-panel .comment-header-end {
   flex: 0 0 34px;
@@ -3061,4 +3054,69 @@ p.question-history,
 /* The block and page-icon phone sheets need the rail's space while open (#6749, #7026, #7106). */
 :root:has(.tmt-block-insert[data-sheet], .page-icon-sheet) .tmt-side-rail {
   visibility: hidden;
+}
+
+/* A pending message retains its accessible state without drawing delivery chrome. */
+.chat-panel [data-typing] .tmt-chat-typing {
+  font-size: 0;
+  block-size: calc(1.5 * var(--tmt-ui-command-size));
+}
+.chat-panel [data-recipient]:not([data-typing]) .tmt-chat-typing-dots {
+  display: none;
+}
+.conversation-turn-status:has([data-quiet-delivery]),
+.comment-thread .conversation-turn[data-turn-role='user'] .conversation-turn-status {
+  display: flex;
+  align-items: center;
+  min-block-size: 34px;
+}
+@media (max-width: 640px) {
+  .comment-thread .conversation-turn[data-turn-role='user'] .conversation-turn-status {
+    min-block-size: 44px;
+  }
+}
+
+.tmt-block[data-recent-update] {
+  background-color: color-mix(in srgb, var(--tmt-ui-color-accent) 8%, transparent);
+}
+.tmt-block[data-recent-update]::after {
+  content: attr(data-recent-update);
+  position: absolute;
+  pointer-events: none;
+  inset-inline-end: 0;
+  inset-block-start: 0;
+  transform: translateY(-75%);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-secondary);
+  padding-inline: var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-field);
+  font: var(--tmt-ui-caption-size) / 1.5 var(--tmt-ui-font-body);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-messages .conversation-turn[data-arriving] {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    animation: chat-arrival var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+  }
+  @keyframes chat-arrival {
+    from {
+      opacity: 0;
+      height: 0;
+      padding-block: 0;
+    }
+    to {
+      opacity: 1;
+      height: auto;
+    }
+  }
+  .tmt-block[data-recent-update]::after {
+    animation: block-update-fade var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-in) forwards;
+    animation-delay: calc(3s - var(--tmt-ui-motion-base));
+  }
+  @keyframes block-update-fade {
+    to {
+      opacity: 0;
+    }
+  }
 }

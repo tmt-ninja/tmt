@@ -5143,10 +5143,9 @@ target whose read has not finished stays literal. A live reference is an input t
 which must recheck the current block; reference parsing never authorizes navigation,
 a write, or sending data into the author-code iframe.
 
-A turn in Chat or in a thread leads with the shared avatar, then the name and the muted time.
-Chat uses the shared panel header with `Chat` and a `Close Chat` action, and no caption; a Chat
-turn's identity row places the time at the right, and its text is a filled bubble under the name,
-indented past the avatar, the same whoever wrote it.
+A thread turn leads with the shared avatar, name and muted time. Chat uses the shared
+panel header with `Chat` and a `Close Chat` action. Only the person's own turn has a filled
+bubble. Agent replies start at the left, unwrapped, below the agent's name.
 Spacing separates turns, while local-day headings derive only from admitted
 timestamps. An empty Chat shows `No messages yet` and teaches `@` only where
 that action is admitted. The pinned composer is one bordered box: the field, then the existing
@@ -5155,11 +5154,17 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 draft without the creator mention hides the creator-default toggle; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
 `✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
-Chat shows pending agent delivery once, at the end of the conversation: one three-dot
-placeholder keyed by the machine and agent, including during the initial send and an
-approval hold. It updates in place through delivery and keeps the ordinary turn spacing.
-Replies still appear under their original messages. The placeholder disappears when that
-agent has no remaining pending messages. Recovery actions stay bound to their original
+Chat and comments reserve one delivery row per message. Sending, sent and delivered
+keep the same space without dots on the person's message. One `Recheck` on hover or
+keyboard focus checks all eligible current records for that message. Failures keep
+their recovery action visible.
+While an agent is observed working, three unwrapped dots sit where the reply text will
+start, once per agent. The reply replaces them in place under the original message.
+Sending and approval holds alone never imply that an agent has started working.
+At the live end, Chat follows arrivals with a short height and opacity transition.
+Reading earlier turns preserves the reader's position as history loads or new messages
+arrive, with `New messages` to jump to the end. Reduced motion skips the transition.
+Recovery actions stay bound to their original
 operation, and the optimistic display does not admit a delivery or release a draft.
 An owned Chat bubble has its message menu on its leading side. The control is
 reachable by keyboard and takes no vertical space outside the bubble's normal turn.

@@ -911,33 +911,16 @@ var browserUiClasses = Object.freeze({
 	disclosure: "tmt-ui-disclosure",
 	visuallyHidden: "tmt-ui-visually-hidden"
 });
-/**
-* The browser busy mark's six dots on a 16x16 viewBox, in ring order (clockwise from the top
-* left of the 2x3 cell). Each dot's eased lap is offset by its place in the ring in CSS.
-*/
-var busyDots = [
-	[5, 3],
-	[11, 3],
-	[11, 8],
-	[11, 13],
-	[5, 13],
-	[5, 8]
-];
-/** The radius of each busy-mark dot on the 16x16 viewBox. */
-var busyDotRadius = 1.6;
+/** A three-quarter circle on a 16px canvas, shared by React and the static host. */
+var busyArc = "M8 2a6 6 0 1 1-6 6";
 var SVG$1 = "http://www.w3.org/2000/svg";
-/** The busy mark's SVG (its dots in currentColor), as `BusyMark` renders it. */
 function busySvg(doc) {
 	const svg = doc.createElementNS(SVG$1, "svg");
 	svg.setAttribute("viewBox", "0 0 16 16");
-	for (const [cx, cy] of busyDots) {
-		const dot = doc.createElementNS(SVG$1, "circle");
-		dot.setAttribute("class", browserUiClasses.busyDot);
-		dot.setAttribute("cx", String(cx));
-		dot.setAttribute("cy", String(cy));
-		dot.setAttribute("r", String(busyDotRadius));
-		svg.append(dot);
-	}
+	const arc = doc.createElementNS(SVG$1, "path");
+	arc.setAttribute("class", browserUiClasses.busyDot);
+	arc.setAttribute("d", busyArc);
+	svg.append(arc);
 	return svg;
 }
 /** The busy mark alone, for a framework-free wait such as a route that is still loading. */

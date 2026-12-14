@@ -40,6 +40,7 @@ export function ConversationWindow({
   messageIds,
   ownWriter,
   historyClassName = '',
+  typing,
   notice,
   composer,
   footer,
@@ -56,6 +57,8 @@ export function ConversationWindow({
   messageIds: readonly string[];
   ownWriter?: string;
   historyClassName?: string;
+  /** A reply replacing these indicators already has a place in the chat. */
+  typing?: ReadonlySet<string>;
   notice?: ReactNode;
   composer?: ReactNode;
   /** After the composer. */
@@ -73,6 +76,7 @@ export function ConversationWindow({
   const content = useRef<HTMLDivElement>(null);
   const arrivals = useRef<HTMLDivElement>(null);
   const previous = useRef<Set<string>>(undefined);
+  const previousTyping = useRef(typing);
   const following = useRef(true);
   const position = useRef<ReturnType<typeof scrollPosition> | undefined>(undefined);
   const [pending, setPending] = useState(false);
@@ -212,10 +216,36 @@ export function ConversationWindow({
       (!!ownWriter &&
         (id.startsWith(`comment:${ownWriter}:`) || id.startsWith(`ask:${ownWriter}:`)));
     const own = added.some((id) => mine(id) && (!landing || id.startsWith('echo:')));
+    // Animate only a new turn at the live edge. A history batch, an echo being
+    // adopted, and an open all preserve their measured height from the first paint.
+    const chat = typing !== undefined;
+    const occupied = previousTyping.current;
+    previousTyping.current = typing;
+    if (
+      chat &&
+      !opened &&
+      following.current &&
+      !landing &&
+      added.length &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      for (const id of added) {
+        if (occupied?.has(id)) continue;
+        const row = content.current?.querySelector<HTMLElement>(
+          `[data-conversation-record="${CSS.escape(id)}"]`,
+        );
+        if (!row) continue;
+        row.setAttribute('data-arriving', '');
+        const release = () => row.removeAttribute('data-arriving');
+        void Promise.allSettled(row.getAnimations().map((animation) => animation.finished)).then(
+          release,
+        );
+      }
+    }
     previous.current = ids;
-    if (opened || own || (added.length && following.current)) latest();
+    if (opened || (own && !chat) || (added.length && following.current)) latest();
     else if (added.some((id) => !landing || !mine(id))) setPending(true);
-  }, [messageIds, ownWriter, latest]);
+  }, [messageIds, ownWriter, latest, typing]);
   useLayoutEffect(() => {
     requestReveal();
     return () => {
