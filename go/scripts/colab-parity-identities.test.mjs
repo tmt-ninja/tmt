@@ -13,7 +13,7 @@ function spec(title, expectedStatus = 'passed', annotations = expectedStatus ===
     file: 'ask.spec.ts',
     title,
     tests: [{
-      projectName: '',
+      projectName: 'acceptance',
       expectedStatus,
       annotations,
       status: expectedStatus === 'skipped' ? 'skipped' : 'expected',
@@ -112,7 +112,7 @@ test('keeps the shared four-shard assignment and partitions every file once with
   assert.deepEqual(six.flat().sort(), listAcceptanceFiles().map((file) => 'acceptance/' + file));
   assert.throws(() => acceptancePartitions(5), /four or six/);
   for (const count of [4, 6]) {
-    assert.equal(acceptanceCasesPerShard(count).reduce((sum, cases) => sum + cases, 0), 267);
+    assert.equal(acceptanceCasesPerShard(count).reduce((sum, cases) => sum + cases, 0), 258);
     assert.throws(() => plan(reports().discovery, 1, count), /differs from the source spec inventory/);
   }
 });

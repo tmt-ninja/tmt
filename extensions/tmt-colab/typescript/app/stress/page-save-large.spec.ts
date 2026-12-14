@@ -1,9 +1,9 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
-import { distinct, openSource, save } from './harness/page-source.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
+import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { distinct, openSource, save } from '../acceptance/harness/page-source.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // This case moves megabytes through traced actions. The browser close writes the whole trace
 // inside the world's closer bound, even when the case passes. Its trace keeps every action, log
