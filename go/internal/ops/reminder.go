@@ -170,6 +170,33 @@ func observeReminder(core *Core, configPath string, squad *Squad, settings Remin
 	return members, reminder, nil
 }
 
+// ReminderContext handles one context_v1 request in the hook's owned group.
+func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Time) int {
+	trace := reminderTraceFromEnv(diagnostics)
+	trace.gate("context-start", nil, "not-attempted")
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(in, limit+1))
+	if err != nil || len(data) > limit {
+		return 2
+	}
+	value, err := Decode(data)
+	input, _ := value.(*Object)
+	lead, _ := Str(input.Get("identityId"))
+	if err != nil || input.Len() != 2 || input.Get("version") != Num(1) || !uuidLike(lead) {
+		trace.gate("context-input", nil, "not-attempted")
+		return 2
+	}
+	var summary any
+	if line := reminderSummary(lead, deadline, trace); line != "" {
+		summary = line
+	}
+	if _, err := io.WriteString(out, Encode(Obj("summary", summary))); err != nil {
+		trace.gate("context-output", nil, "unknown")
+		return 1
+	}
+	return 0
+}
+
 // reminderSummary is the one context line for lead, or "" when none is due
 // or the budget runs out. Every claimed item is named in the line.
 func reminderSummary(lead string, deadline time.Time, trace reminderTrace) string {

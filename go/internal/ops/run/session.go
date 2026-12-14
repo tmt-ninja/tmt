@@ -156,5 +156,8 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 
 // Main is tmt-ops with its concurrent owners.
 func Main(argv []string, streams ops.Streams) int {
+	if len(argv) > 1 && argv[1] == "__tmt-hooks" {
+		return hook(argv[2:], streams)
+	}
 	return ops.Main(argv, streams, Clock, UI)
 }
