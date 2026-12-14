@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/parity"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -787,8 +788,9 @@ var (
 	uuidValue    = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 )
 
-// Every capability gets the same admission inputs on main Rust and Go, and
-// the answers must match byte for byte (stdout, stderr and status). The
+// Both runtimes get the same admission inputs for every advertised operation.
+// The new Digest operations require fields absent from every probe. All shared
+// answers must match byte for byte (stdout, stderr and status). The
 // normalizer masks only what differs by construction: observedAtMs values,
 // the path-derived skills rootsStamp, the sandbox root, the identity this
 // test creates, and the user identity's generated id in user.* answers.
@@ -817,20 +819,34 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 		}
 		answers[w.rt.name] = got
 	})
+	var prefix []any
+	for _, op := range parity.DigestOperations() {
+		prefix = append(prefix, op)
+		for _, input := range admissionInputs {
+			const refusal = `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}` + "\n||1"
+			if got := answers["go"][op+" "+input]; got != refusal {
+				t.Errorf("%s %s: got %q, want %q", op, input, got, refusal)
+			}
+		}
+	}
 	if answers["native"] == nil {
 		return
 	}
-	if !reflect.DeepEqual(operations["go"], operations["native"]) {
+	if !reflect.DeepEqual(operations["go"], append(prefix, operations["native"]...)) {
 		t.Fatalf("capabilities differ:\n go %v\nnative %v", operations["go"], operations["native"])
 	}
-	keys := make([]string, 0, len(answers["go"]))
-	for key := range answers["go"] {
+	keys := make([]string, 0, len(answers["native"]))
+	for key := range answers["native"] {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
-		if answers["go"][key] != answers["native"][key] {
-			t.Errorf("%s\n    go: %s\nnative: %s", key, answers["go"][key], answers["native"][key])
+		want := answers["native"][key]
+		if key == "capabilities {}" {
+			want = parity.WantCapabilities(t, want)
+		}
+		if answers["go"][key] != want {
+			t.Errorf("%s\n  go: %s\nwant: %s", key, answers["go"][key], want)
 		}
 	}
 }

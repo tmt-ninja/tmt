@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,20 +22,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-34: /clear in a `tmt run` Claude sends the current conversation's
-// SessionEnd(clear), then the next one's SessionStart(clear). The end
-// commits; the start finds the binding no longer running, so native
-// Learning::defer (session_learning.rs 637-755) only stages it on the launch
-// row, which is already admitted, and the hook fails. Go and native must
-// report the same callback outcomes and leave the same binding.
+// Clear ends the old conversation before the next SessionStart. Only Go
+// learns the new session from the verified caller after that end.
 func TestClaudeClearInRunMatchesNative(t *testing.T) {
 	pairClaudeSwitchInRun(t, "clear")
 }
 
-// CLI-34: a resume of another conversation that reaches the running exact
-// process before any end. Native ClaudeObservation::propose holds it through
-// hold_switch (the key stays, input waits for the next session) and
-// remembers the next conversation.
+// On resume the pinned CLI remembers the next session but holds the old
+// binding. Go also binds the new session to the verified running process.
 func TestClaudeResumeToAnotherConversationInRunMatchesNative(t *testing.T) {
 	pairClaudeSwitchInRun(t, "resume-other")
 }
@@ -61,13 +56,31 @@ func pairClaudeSwitchInRun(t *testing.T, step string) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	results := map[string]string{}
-	for _, rt := range runtimes {
-		results[rt.name] = claudeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, step)
-		t.Logf("%s: %s", rt.name, results[rt.name])
+	const first = "55555555-5555-4555-8555-555555555555"
+	const next = "66666666-6666-4666-8666-666666666666"
+	state := func(runtime, last, bound, remembered string) string {
+		return "state=" + runtime + " last=" + last + " bound=" + bound + " refusal=none remembered=" + remembered
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Claude %s in a tmt run\nGo:     %s\nnative: %s", step, results["go"], native)
+	started := state("running", "started", first, first)
+	startContext := claudeIdentityID.ReplaceAllString(wantWorkerStartContext(t, first, false), "<identity>")
+	for _, rt := range runtimes {
+		before, output, after := "", startContext, state("running", "started", next, next)
+		if step == "clear" {
+			before = `SessionEnd status=0 output=""; `
+			after = state("running", "cleared", next, next)
+			if rt.name == "native" {
+				output = "<tmt>: lifecycle context unavailable; continuing without context.\n"
+				after = state("unknown", "cleared", first, first)
+			}
+		} else if rt.name == "native" {
+			after = state("unknown", "resumed", first, next)
+		}
+		want := fmt.Sprintf("started: %s | callbacks: %sSessionStart status=0 output=%q | cleared: %s", started, before, output, after)
+		got := claudeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, step)
+		t.Logf("%s: %s", rt.name, got)
+		if got != want {
+			t.Errorf("%s Claude %s\n got: %s\nwant: %s", rt.name, step, got, want)
+		}
 	}
 }
 

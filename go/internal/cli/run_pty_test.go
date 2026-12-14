@@ -1655,8 +1655,13 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			!strings.Contains(string(listed), `"location":{"host":"pty"}}`) || !strings.Contains(string(listed), `"address":"pty:`+id+`","driver":"pty"`) {
 			t.Fatalf("Go ls of the bare member: %v %s", err, listed)
 		}
+		const learning = `"learning":{"step":"input","reason":"in_progress","nextStep":"Waiting for the first verified provider event."}`
+		if strings.Count(string(listed), learning) != 1 {
+			t.Fatalf("missing bare provider learning state: %s", listed)
+		}
 		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-			// Native reads the automatic member Go launched the same way.
+			// The pinned CLI reads the same Go-launched member but does
+			// not project the pending first provider event.
 			list := func(executable string) string {
 				t.Helper()
 				reader := exec.CommandContext(ctx, executable, "ls", string(entry.identity.Name), "--json")
@@ -1667,7 +1672,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 				}
 				return string(out)
 			}
-			if goList, nativeList := list(bin), list(native); goList != nativeList {
+			goList, nativeList := list(bin), list(native)
+			const old = `"learning":null`
+			if strings.Count(nativeList, old) != 1 || goList != strings.Replace(nativeList, old, learning, 1) {
 				t.Fatalf("bare member listing\nGo:     %s\nnative: %s", goList, nativeList)
 			}
 		}

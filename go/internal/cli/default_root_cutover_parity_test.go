@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/parity"
 )
 
 // TestDefaultRootCutoverMatchesNative pairs how an ordinary command resolves
@@ -104,7 +105,7 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 	for _, args := range families {
 		rows = append(rows, row{"family " + strings.Join(args, " "), rows[1].setup})
 	}
-	run := func(t *testing.T, executable string) []string {
+	run := func(t *testing.T, executable string, pinned bool) []string {
 		t.Helper()
 		var answers []string
 		for i, r := range rows {
@@ -154,14 +155,18 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 					exists = append(exists, dir)
 				}
 			}
+			stdout := string(res.Stdout)
+			if pinned && r.name == "family api capabilities" {
+				stdout = parity.WantCapabilities(t, stdout)
+			}
 			answers = append(answers, fmt.Sprintf("%s -> %d stdout=%q stderr=%q exists=%v", r.name, res.ExitCode,
-				mask(string(res.Stdout)), mask(string(res.Stderr)), exists))
+				mask(stdout), mask(string(res.Stderr)), exists))
 		}
 		return answers
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
 	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
-	goAnswers := run(t, goExecutable)
+	goAnswers := run(t, goExecutable, false)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
@@ -172,13 +177,13 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		}
 		return
 	}
-	nativeAnswers := run(t, native)
+	nativeAnswers := run(t, native, true)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
 	for i, answer := range goAnswers {
-		if answer != nativeAnswers[i] {
-			t.Errorf("default-root row differs\n    go: %s\nnative: %s", answer, nativeAnswers[i])
+		if want := nativeAnswers[i]; answer != want {
+			t.Errorf("default-root row differs\n    go: %s\n  want: %s", answer, want)
 		}
 	}
 }

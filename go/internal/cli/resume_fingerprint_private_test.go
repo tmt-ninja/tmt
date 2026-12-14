@@ -169,9 +169,8 @@ IFS= read -r keep
 	return "during: " + during + " | status=" + strings.TrimSpace(string(status)) + " stderr=" + text + " | after: " + read()
 }
 
-// GO2-23 (5): a Claude resume of session S whose startup hook names another
-// session. Go and native must end with the same remembered session and the
-// same binding session.
+// The verified startup names a different session from the resume request.
+// Go learns it immediately. The pinned CLI keeps the requested session.
 func TestClaudeResumeStartupForAnotherSessionMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -192,13 +191,18 @@ func TestClaudeResumeStartupForAnotherSessionMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	results := map[string]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeForeignResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)
-		t.Logf("%s: %s", rt.name, results[rt.name])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Claude resume startup for another session\nGo:     %s\nnative: %s", results["go"], native)
+		session, pending := "77777777-7777-4777-8777-777777777777", "clear"
+		if rt.name == "native" {
+			session, pending = "55555555-5555-4555-8555-555555555555", "set"
+		}
+		row := "remembered=" + session + " bound=" + session + " pending="
+		want := "during: " + row + pending + " stale=clear | status=0 | after: " + row + "clear stale=clear"
+		got := claudeForeignResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)
+		t.Logf("%s: %s", rt.name, got)
+		if got != want {
+			t.Errorf("%s Claude resume startup\n got: %s\nwant: %s", rt.name, got, want)
+		}
 	}
 }
 

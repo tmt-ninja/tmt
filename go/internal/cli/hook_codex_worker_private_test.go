@@ -22,11 +22,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-34: native provider_hook_command.rs execute(worker=true) writes
-// workspace_hook::Observation, whose workspace names the bound server only
-// for a committed observation. A `tmt run` Codex's SessionStart, run as the
-// worker, names its own tmux server; a prompt for a thread the binding does
-// not run names none. Go and native must agree on both rows.
+// Both workers name the server on start. Only Go learns the new thread
+// from a verified prompt, committing a second workspace observation.
 func TestCodexHookWorkerNamesItsServerLikeNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -47,21 +44,18 @@ func TestCodexHookWorkerNamesItsServerLikeNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	results := map[string]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = codexWorkerOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake)
-		t.Logf("%s: %s", rt.name, results[rt.name])
-	}
-	if !strings.Contains(results["go"], "start: status=0 workspace=own-server") {
-		t.Fatalf("Go worker did not name its server for the admitted start: %s", results["go"])
-	}
-	// The mapping itself is pinned by TestDriverTokenFollowsTheDeclaredHueLikeNative;
-	// here the address must be painted at all, and as native paints it.
-	if strings.Contains(results["go"], "ls address: none") {
-		t.Fatalf("Go ls did not paint the codex address: %s", results["go"])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Codex hook worker\nGo:     %s\nnative: %s", results["go"], native)
+		workspace := "own-server"
+		if rt.name == "native" {
+			workspace = "null"
+		}
+		want := "start: status=0 workspace=own-server version=1 context=true | foreign prompt: status=0 workspace=" +
+			workspace + ` version=1 context=false | ls address: "\x1b[32m"`
+		got := codexWorkerOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake)
+		t.Logf("%s: %s", rt.name, got)
+		if got != want {
+			t.Errorf("%s Codex worker\n got: %s\nwant: %s", rt.name, got, want)
+		}
 	}
 }
 
