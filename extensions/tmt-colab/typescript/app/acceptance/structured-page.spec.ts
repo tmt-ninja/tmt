@@ -12,6 +12,7 @@ import {
   revokeMachine,
   run,
 } from './harness/ask.js';
+import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
@@ -5394,6 +5395,125 @@ for (const task of ['heading actions', 'annotation'] as const)
       }
     });
   });
+
+async function remoteEditPage(world: AcceptanceWorld, width: number) {
+  const door = await startDoor(world);
+  const { page } = await pairBrowser(world, 'typing-owner');
+  await page.setViewportSize({ width, height: 844 });
+  const { pageId, path } = JSON.parse(
+    run(world, world.binaries.colab, [
+      'page',
+      'create',
+      '--title',
+      'Concurrent review',
+      '--structured',
+      '--no-open',
+      '--json',
+    ]),
+  );
+  const batch = (ops: object[]) =>
+    run(
+      world,
+      world.binaries.colab,
+      ['block', 'batch', pageId, '--file', '-', '--json'],
+      JSON.stringify(ops),
+    );
+  return { page, batch, url: new URL(path, door.origin).href };
+}
+
+for (const width of [1440, 390]) {
+  for (const surface of ['Chat', 'Comments', 'another block']) {
+    test(`remote text and marks leave typing in ${surface} at ${width}`, async () => {
+      await withWorld(async (world) => {
+        const { page, batch, url } = await remoteEditPage(world, width);
+        const id = crypto.randomUUID();
+        const other = crypto.randomUUID();
+        const base = 'Review this release.';
+        batch([
+          { op: 'insert', type: 'paragraph', id, text: base },
+          { op: 'insert', type: 'paragraph', id: other, text: 'Notes: ' },
+        ]);
+        await page.goto(url);
+        const paragraph = page.locator(`[data-block-id="${id}"]`);
+        const editor = paragraph.locator('[contenteditable=true]');
+        await paragraph.click();
+        await expect(editor).toBeFocused();
+        let field: Locator;
+        if (surface === 'Chat') {
+          await openChat(page);
+          field = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+        } else if (surface === 'Comments') {
+          await page.keyboard.press(textEnd);
+          for (const _ of 'release.') await page.keyboard.press('Shift+ArrowLeft');
+          await page.getByRole('button', { name: 'Annotate', exact: true }).click();
+          field = page
+            .getByRole('dialog', { name: 'Annotate selection' })
+            .getByRole('combobox', { name: 'Message' });
+        } else {
+          const sibling = page.locator(`[data-block-id="${other}"]`);
+          await sibling.click();
+          field = sibling.locator('[contenteditable=true]');
+        }
+        await field.click();
+        await page.keyboard.press(textEnd);
+        await page.keyboard.type('ac');
+        await page.keyboard.press('ArrowLeft');
+        const readCaret = async () => {
+          await expect(field).toBeFocused();
+          return field.evaluate((node) => {
+            const selection = node.ownerDocument.getSelection()!;
+            return [
+              node.contains(selection.anchorNode),
+              selection.anchorOffset,
+              selection.focusOffset,
+            ];
+          });
+        };
+        const before = await readCaret();
+        expect(before[0]).toBe(true);
+        const set = 'Check this release.';
+        batch([{ op: 'text', id, base, set }]);
+        await expect(paragraph).toContainText(set);
+        expect(await readCaret()).toEqual(before);
+        await page.keyboard.type('b');
+        const middle = await readCaret();
+        batch([{ op: 'text', id, format: { from: 0, to: 5, mark: 'bold', value: true } }]);
+        await expect(paragraph.locator('strong')).toHaveText('Check');
+        expect(await readCaret()).toEqual(middle);
+        await page.keyboard.type('!');
+        await expect(field).toHaveText(surface === 'another block' ? 'Notes: ab!c' : 'ab!c');
+        await expect(paragraph).toContainText(set);
+      });
+    });
+  }
+
+  test(`remote insertion above the viewport preserves the reading position at ${width}`, async () => {
+    await withWorld(async (world) => {
+      const { page, batch, url } = await remoteEditPage(world, width);
+      const items = Array.from({ length: 40 }, (_, i) => ({
+        op: 'insert',
+        id: crypto.randomUUID(),
+        type: 'paragraph',
+        text: `Line ${i}`,
+      }));
+      batch(items);
+      await page.goto(url);
+      const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+      const target = block(items[20]!.id);
+      await target.evaluate((node) =>
+        node.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      );
+      await expect(target).toBeInViewport({ ratio: 1 });
+      await expect(block(items[0]!.id)).not.toBeInViewport();
+      const top = () => target.evaluate((node) => node.getBoundingClientRect().top);
+      const before = await top();
+      const id = crypto.randomUUID();
+      batch([{ op: 'insert', id, type: 'paragraph', text: 'Earlier note', after: items[0]!.id }]);
+      await expect(block(id)).toHaveText('Earlier note');
+      expect(await top()).toBe(before);
+    });
+  });
+}
 
 test('remote deletion preserves typing until the person keeps or discards the draft', async () => {
   await withWorld(async (world) => {
