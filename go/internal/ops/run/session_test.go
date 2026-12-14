@@ -14,6 +14,8 @@ import (
 )
 
 func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
+	// The PTY needs a full-screen terminal even when the test runner inherited TERM=dumb.
+	t.Setenv("TERM", "xterm-256color")
 	root := t.TempDir()
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
