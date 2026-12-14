@@ -1,14 +1,32 @@
 package colabstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
+type PageID struct {
+	ID      string `json:"pageId"`
+	Deleted bool   `json:"deleted"`
+}
+type ProjectPins struct {
+	Names     []string `json:"names"`
+	Automatic bool     `json:"automatic"`
+}
 type CatalogPage struct {
+	Expires    *int64   `json:"expiresAtMs"`
+	Warnings   []string `json:"warnings"`
+	Projects   []string `json:"projects"`
+	Title      string   `json:"title,omitempty"`
+	Pinned     bool     `json:"pinned,omitempty"`
+	WorkNumber string   `json:"workNumber,omitempty"`
+
 	ID        string  `json:"pageId"`
 	Epoch     string  `json:"epoch"`
 	Sharing   string  `json:"sharing"`
@@ -18,13 +36,14 @@ type CatalogPage struct {
 	Updated   *int64  `json:"lastUpdateAtMs"`
 }
 type Catalog struct {
+	All      []PageID      `json:"pageIds"`
 	Space    string        `json:"spaceId"`
 	Owner    string        `json:"ownerKey"`
 	Revision string        `json:"revision"`
-	IDs      []string      `json:"pageIds"`
+	IDs      []string      `json:"-"`
 	Pages    []CatalogPage `json:"pages"`
 	Projects []string      `json:"projects"`
-	Pins     []string      `json:"projectPins"`
+	Pins     ProjectPins   `json:"projectPins"`
 }
 
 func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
@@ -33,7 +52,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, Pins: []string{}}
+	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
@@ -45,23 +64,46 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		}
 		c.Revision = a.PublicationHead().Revision
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT page,epoch,last_update_at_ms FROM pages ORDER BY page LIMIT 1001")
+	if err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM project_pin_choice)").Scan(&c.Pins.Automatic); err != nil {
+		return nil, err
+	}
+	if c.Projects, err = catalogNames(ctx, tx, "SELECT name FROM projects ORDER BY name"); err != nil {
+		return nil, err
+	}
+	if !c.Pins.Automatic {
+		if c.Pins.Names, err = catalogNames(ctx, tx, "SELECT name FROM project_pins ORDER BY seq"); err != nil {
+			return nil, err
+		}
+	}
+	var cloud bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cloud_page_rows)").Scan(&cloud); err != nil {
+		return nil, err
+	}
+	now := s.now().UnixMilli()
+	pins := map[string]int64{}
+	recent := map[string]int64{}
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,'')
+FROM pages p LEFT JOIN cloud_page_rows cloud ON p.page=cloud.page AND p.epoch=cloud.epoch
+LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
+ORDER BY p.page LIMIT 1001`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var p CatalogPage
-		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated); err != nil {
+		p := CatalogPage{Warnings: []string{}}
+		var pin *int64
+		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber); err != nil {
 			return nil, err
 		}
-		if !colabmodel.ValidGeneratedID(p.ID) || len(c.Pages) >= 1000 {
+		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
 			return nil, ErrInvalid
 		}
 		a, err := readLog(ctx, tx, key, p.ID)
 		if err != nil {
 			return nil, err
 		}
+		c.All = append(c.All, PageID{p.ID, a.Policy.Deleted})
 		if a.Policy.Deleted {
 			continue
 		}
@@ -80,12 +122,49 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 			p.History = "current"
 		}
 		p.Retention = a.Policy.RetentionDays
+		if p.Projects, err = catalogNames(ctx, tx, "SELECT project FROM page_projects WHERE page=? ORDER BY project", p.ID); err != nil {
+			return nil, err
+		}
+		switch {
+		case p.Expires == nil && p.Retention != nil && cloud || p.Expires != nil && *p.Expires <= now:
+			p.Warnings = append(p.Warnings, "not-in-cloud")
+		case p.Expires != nil && *p.Expires-now <= 7*86400000:
+			p.Warnings = append(p.Warnings, "expires-soon")
+		}
 		if !p.Archived {
+			if pin != nil {
+				p.Pinned = true
+				pins[p.ID] = *pin
+			}
+			if p.Updated != nil {
+				for _, project := range p.Projects {
+					recent[project] = max(recent[project], *p.Updated)
+				}
+			}
 			c.IDs = append(c.IDs, p.ID)
 		}
 		c.Pages = append(c.Pages, p)
 	}
-	return c, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if c.Pins.Automatic {
+		for name := range recent {
+			c.Pins.Names = append(c.Pins.Names, name)
+		}
+		slices.SortFunc(c.Pins.Names, func(a, b string) int { return cmp.Or(cmp.Compare(recent[b], recent[a]), cmp.Compare(a, b)) })
+		c.Pins.Names = c.Pins.Names[:min(5, len(c.Pins.Names))]
+	}
+	slices.SortStableFunc(c.Pages, func(a, b CatalogPage) int {
+		if a.Pinned != b.Pinned {
+			if a.Pinned {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(pins[a.ID], pins[b.ID])
+	})
+	return c, nil
 }
 
 func (s *Store) Pages(ctx context.Context, key *Keyring) ([]string, error) {
@@ -171,4 +250,44 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 		u.Skipped = &reason
 	}
 	return u, nil
+}
+
+// ShortID considers the complete history, including archived and deleted pages.
+func (c *Catalog) ShortID(id string) string {
+	if c == nil {
+		return id
+	}
+	known := false
+	length := 8
+	for _, entry := range c.All {
+		other := entry.ID
+		if other == id {
+			known = true
+			continue
+		}
+		for length < len(id) && strings.HasPrefix(other, id[:length]) {
+			length++
+		}
+	}
+	if !known || len(id) < length {
+		return id
+	}
+	return id[:length]
+}
+
+func catalogNames(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }

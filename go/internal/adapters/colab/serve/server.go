@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -23,38 +24,48 @@ import (
 // Server owns the lock through the last admitted write and socket unlink.
 // Only the writer mutex can admit page operations on the decoder.
 type Server struct {
-	Path       string
-	app        *App
-	owner      *page.Owner
-	local      page.Writer
-	lock       *os.File
-	listener   *net.UnixListener
-	identity   os.FileInfo
-	door       string
-	writer     sync.Mutex
-	hub        sync.Mutex
-	peers      map[*peer]bool
-	tunnels    sync.WaitGroup
-	gate       sync.Mutex
-	draining   bool
-	admitted   sync.WaitGroup
-	pending    map[string]scope
-	closed     chan struct{}
-	closing    sync.Once
-	beforeSave func()
+	releaseInfo release
+	replacing   bool
+	Path        string
+	app         *App
+	owner       *page.Owner
+	local       page.Writer
+	lock        *os.File
+	listener    *net.UnixListener
+	identity    os.FileInfo
+	door        string
+	writer      sync.Mutex
+	hub         sync.Mutex
+	peers       map[*peer]bool
+	tunnels     sync.WaitGroup
+	gate        sync.Mutex
+	draining    bool
+	admitted    sync.WaitGroup
+	pending     map[string]scope
+	closed      chan struct{}
+	closing     sync.Once
+	beforeSave  func()
+	doorCleanup func() error
+	diagnostic  *extserve.ErrorRecord
+	record      *os.File
+	shutdown    bool
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
-func (s *Server) Pages(ctx context.Context) ([]string, error) {
-	return s.owner.Store.Pages(ctx, s.owner.Key)
+func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
+	return s.owner.Store.Catalog(ctx, s.owner.Key)
 }
 
-func Bind(ctx context.Context, root, exe string, app *App) (*Server, error) {
-	lock, err := colabstore.AcquireServeLock(root)
+func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, error) {
+	acquire := colabstore.AcquireServeLock
+	if inherit {
+		acquire = colabstore.AdoptServeLock
+	}
+	lock, err := acquire(root)
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{lock: lock, app: app, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]scope{}, closed: make(chan struct{}), door: "unavailable"}
+	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]scope{}, closed: make(chan struct{}), door: "unavailable"}
 	ok := false
 	defer func() {
 		if !ok {
@@ -74,6 +85,42 @@ func Bind(ctx context.Context, root, exe string, app *App) (*Server, error) {
 		return nil, err
 	}
 	s.local.ID, s.local.Seed, err = s.owner.Store.LocalWriter(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	ok = true
+	return s, nil
+}
+
+func Bind(ctx context.Context, root, exe string, app *App) (*Server, error) {
+	return BindWithLock(ctx, root, exe, app, false)
+}
+func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool) (*Server, error) {
+	s, err := openOwner(ctx, root, exe, inherit)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			s.release()
+		}
+	}()
+	s.app = app
+	dir, err := os.Open(filepath.Join(root, "colab"))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	s.record, err = sys.OpenEntryNoFollow(dir, "serve-error.json", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.record.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+		return nil, os.ErrPermission
+	}
+	s.diagnostic, err = extserve.ClearErrorRecord(s.record, 16384)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +160,8 @@ func Bind(ctx context.Context, root, exe string, app *App) (*Server, error) {
 	return s, nil
 }
 
-func (s *Server) release() error {
+func (s *Server) release() error { return errors.Join(s.cleanup(), s.lock.Close()) }
+func (s *Server) cleanup() error {
 	var err error
 	if s.listener != nil {
 		s.listener.Close()
@@ -130,15 +178,26 @@ func (s *Server) release() error {
 	if s.owner.Key != nil {
 		s.owner.Key.Close()
 	}
-	return errors.Join(err, s.lock.Close())
+	if s.doorCleanup != nil {
+		err = errors.Join(err, s.doorCleanup())
+	}
+	if s.record != nil {
+		if err != nil && s.diagnostic != nil {
+			s.diagnostic.Failure("cleanup", "COLAB_OUTCOME_UNKNOWN", "Colab cleanup could not be confirmed.")
+		}
+		err = errors.Join(err, s.record.Close())
+	}
+	return err
 }
 
 // Stop rejects new writes immediately. Observers can still query pending
 // saves while a replacement waits for already admitted work.
-func (s *Server) Stop() {
+func (s *Server) Stop() { s.stop(false) }
+func (s *Server) stop(replacing bool) {
 	s.closing.Do(func() {
 		s.gate.Lock()
 		s.draining = true
+		s.replacing = replacing
 		s.gate.Unlock()
 		s.admitted.Wait()
 		s.listener.Close()
@@ -151,10 +210,13 @@ func (s *Server) Discard() error { s.Stop(); return s.release() }
 
 func (s *Server) Run(ctx context.Context, door string) error {
 	s.door = door
-	server := &http.Server{Handler: s, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 65 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	listener := limitedListener{s.listener, make(chan struct{}, 16)}
+	server := &http.Server{ConnState: listener.state, Handler: s, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 65 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
 	server.SetKeepAlivesEnabled(false)
 	cancel := context.AfterFunc(ctx, s.Stop)
-	err := server.Serve(s.listener)
+	join := s.watchRelease(ctx)
+	err := server.Serve(listener)
+	join()
 	cancel()
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
 		err = nil
@@ -169,10 +231,30 @@ func (s *Server) Run(ctx context.Context, door string) error {
 		err = errors.Join(err, e, server.Close())
 	}
 	s.hub.Lock()
+	s.shutdown = true
 	for p := range s.peers {
 		p.conn.CloseNow()
 	}
 	s.hub.Unlock()
 	s.tunnels.Wait()
-	return errors.Join(err, s.release())
+	if err != nil {
+		s.diagnostic.Failure("serve", "COLAB_SERVE_FAILED", "Colab serving failed. Run tmt colab serve --foreground to see why.")
+	}
+	err = errors.Join(err, s.cleanup())
+	if err == nil {
+		err = s.replace(ctx)
+	}
+	return errors.Join(err, s.lock.Close())
+}
+
+// admit pairs the drain decision with the wait group increment so that no
+// new mutation can enter after Stop begins waiting.
+func (s *Server) admit() bool {
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if s.draining {
+		return false
+	}
+	s.admitted.Add(1)
+	return true
 }

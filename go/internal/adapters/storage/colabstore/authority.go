@@ -138,6 +138,19 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, seed fun
 	if _, err = tx.ExecContext(ctx, "INSERT INTO epoch_secrets VALUES (?,?,?)", page, sequence(1), secret[:]); err != nil {
 		return err
 	}
+	// The browser proves the page epoch against a signed share, even for
+	// a new private page. Bind the initial updates to that exact head.
+	share, err := shareStatement(ctx, tx, key, page, "private", 1, false, &a.Head)
+	if err != nil {
+		return err
+	}
+	if _, err = appendStatement(ctx, tx, key, &a.Head, share); err != nil {
+		return err
+	}
+	a, err = readLog(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
 	entries, err := seed(a, secret)
 	if err != nil {
 		return err

@@ -229,6 +229,7 @@ func (f *fixture) hello(t *testing.T, c *websocket.Conn, n int) []object {
 		}
 		f.send(t, c, "ack", object{"cursors": []any{}})
 		if out["more"] == false {
+			f.send(t, c, "subscribe", object{"cursors": []any{}})
 			return entries
 		}
 	}
@@ -250,7 +251,10 @@ func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *tes
 			must(t, err)
 			var first object
 			for n, c := range map[int]*websocket.Conn{4: a, 5: b} {
-				obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "1", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
+				if snap.Authority.Head.Revision != 2 {
+					t.Fatal("missing signed initial page share")
+				}
+				obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "2", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
 				must(t, err)
 				hash, err := obj.Hash()
 				must(t, err)

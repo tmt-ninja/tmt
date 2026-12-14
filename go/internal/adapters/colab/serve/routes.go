@@ -138,7 +138,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case ManagementPath:
 		max = 4 << 20
 	case local + "page-publish":
-		max = 6 << 20
+		max = 9 << 20
 	}
 	if r.ContentLength > max {
 		deny(w, 413)
@@ -163,6 +163,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Stop()
 		return
 	}
+	if r.Method == "POST" {
+		if !s.admit() {
+			deny(w, 503)
+			return
+		}
+		defer s.admitted.Done()
+	}
+	if name == "/api/serve-release" && r.Method == "GET" {
+		respond(w, 200, s.releaseInfo.status())
+		return
+	}
 	if name == "/api/session" && r.Method == "GET" {
 		respond(w, 200, object{"deviceId": device.ID, "publicKey": device.PublicKey, "grantRevision": number(device.Revision), "name": device.Name})
 		return
@@ -177,12 +188,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, json.RawMessage(raw), err)
 		return
 	}
+	if name == "/api/pages" && r.Method == "GET" {
+		data, err := s.Catalog(ctx)
+		result(w, data, err)
+		return
+	}
 	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
 		deny(w, 403)
 		return
 	}
 	switch r.Method + " " + name {
-	case "POST " + ListPath, "GET /api/pages":
+	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)
 	case "POST " + local + "storage", "POST /api/storage", "POST " + local + "reclaim", "POST /api/storage/reclaim":

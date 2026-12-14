@@ -1,6 +1,7 @@
 package extserve
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/signal"
@@ -61,7 +62,12 @@ func (r *ErrorRecord) Failure(phase, code, message string) {
 type Signals struct {
 	channel chan os.Signal
 	done    chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
+
+// Context ends on the same signal that cancels a launch or worker.
+func (s *Signals) Context() context.Context { return s.ctx }
 
 // RegisterSignals starts delivering SIGINT and SIGTERM (and SIGHUP for a
 // launcher) to stop.
@@ -71,12 +77,14 @@ func RegisterSignals(stop *atomic.Bool, launcher bool) *Signals {
 		signals = append(signals, sys.HangupSignal)
 	}
 	s := &Signals{channel: make(chan os.Signal, 1), done: make(chan struct{})}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	signal.Notify(s.channel, signals...)
 	go func() {
 		for {
 			select {
 			case <-s.channel:
 				stop.Store(true)
+				s.cancel()
 			case <-s.done:
 				return
 			}
@@ -88,5 +96,6 @@ func RegisterSignals(stop *atomic.Bool, launcher bool) *Signals {
 // Close unregisters the signals.
 func (s *Signals) Close() {
 	signal.Stop(s.channel)
+	s.cancel()
 	close(s.done)
 }

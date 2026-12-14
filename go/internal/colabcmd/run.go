@@ -1,0 +1,129 @@
+// Package colabcmd implements the Colab extension's public command surface.
+package colabcmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+var Version = "0.1.0-dev"
+
+type object = map[string]any
+type command struct {
+	root, core, exe string
+	stdin           io.Reader
+	out             io.Writer
+	app             fs.FS
+	json            bool
+	stop            atomic.Bool
+}
+
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) int {
+	if len(args) > 0 && args[0] == "__decoder" {
+		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
+	}
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
+		fmt.Fprintln(stdout, "colab", Version)
+		return 0
+	}
+	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: serve, stop, settings, spaces, page, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		return 0
+	}
+	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
+	if err := c.execute(args); err != nil {
+		code := "COLAB_ERROR"
+		msg := err.Error()
+		var start *extserve.StartupError
+		if errors.As(err, &start) {
+			code, msg = start.Code, start.Message
+		}
+		if c.json {
+			json.NewEncoder(stderr).Encode(object{"code": code, "message": msg})
+		} else {
+			fmt.Fprintln(stderr, code+":", msg)
+		}
+		return 1
+	}
+	return 0
+}
+func (c *command) execute(args []string) error {
+	var options serveOptions
+	var h *extserve.Handoff
+	if args[0] == "serve" {
+		var err error
+		options, err = parseServe(args[1:])
+		if err != nil {
+			return err
+		}
+	}
+	signals := extserve.RegisterSignals(&c.stop, options.launch)
+	defer signals.Close()
+	if options.worker {
+		var failure *extserve.StartupError
+		h, failure = extserve.Adopt(&handshake, &c.stop)
+		if failure != nil {
+			return failure
+		}
+		defer h.Close()
+	}
+	if err := c.resolve(); err != nil {
+		if h != nil {
+			h.Fail(extserve.NewStartupError("COLAB_START_FAILED", err.Error()), true)
+		}
+		return err
+	}
+	ctx := signals.Context()
+	switch args[0] {
+	case "serve":
+		return c.serve(ctx, options, h)
+	case "stop":
+		if len(args) == 1 || len(args) == 2 && c.json {
+			return c.stopServe(ctx)
+		}
+	case "settings":
+		return c.settings(ctx, args[1:])
+	default:
+		return c.local(ctx, args)
+	}
+	return errors.New("invalid Colab arguments")
+}
+func (c *command) resolve() error {
+	var err error
+	c.exe, err = os.Executable()
+	if err != nil {
+		return err
+	}
+	c.core, err = invoke.InvokingTMT()
+	if err != nil {
+		return err
+	}
+	out, failure := invoke.Run(invoke.Request{Program: c.core, Args: []string{"api"}, Input: []byte(`{"version":1,"operation":"storage.root","input":{}}`), Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 64 << 10}, c.stop.Load)
+	if failure != nil {
+		return failure
+	}
+	var response struct {
+		Root string `json:"dataRoot"`
+	}
+	if !out.Status.Success() || json.Unmarshal(out.Stdout, &response) != nil || !filepath.IsAbs(response.Root) {
+		return errors.New("Core storage.root did not report an absolute dataRoot")
+	}
+	c.root = response.Root
+	return nil
+}
+func (c *command) print(value any) error { return json.NewEncoder(c.out).Encode(value) }
+func withoutJSON(args []string) []string {
+	return slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
+}

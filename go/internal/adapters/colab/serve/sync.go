@@ -109,7 +109,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		return
 	}
 	s.hub.Lock()
-	if len(s.peers) >= 16 {
+	if s.shutdown || len(s.peers) >= 16 {
 		s.hub.Unlock()
 		deny(w, 503)
 		return
@@ -308,6 +308,10 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	e := colabstore.Envelope{Stream: colabstore.Stream{Page: f.Page, ID: f.Stream, Epoch: epoch}, Namespace: colabstore.Namespace(h.Context.Namespace), Sequence: seq, Hash: hash, Previous: h.Context.PrevHash, Bytes: raw}
 	s := p.server
+	if !s.admit() {
+		return colabstore.ErrDenied
+	}
+	defer s.admitted.Done()
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	checkpoint := h.Context.Kind == "checkpoint"

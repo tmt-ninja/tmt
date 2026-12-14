@@ -20,6 +20,15 @@ type part struct {
 
 func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	s := p.server
+	// After hello the browser confirms live delivery with no cursors.
+	// Only a nonempty subscribe asks us to replay another snapshot.
+	if f.Type == "subscribe" && len(f.Cursors) == 0 {
+		if p.scope != f.scope {
+			return colabstore.ErrDenied
+		}
+		p.subscribed = true
+		return nil
+	}
 	if len(f.Cursors) > 256 {
 		return colabstore.ErrCapacity
 	}

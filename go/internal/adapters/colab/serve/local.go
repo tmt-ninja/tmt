@@ -1,0 +1,161 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+)
+
+// ReadLocal opens an existing store without creating or upgrading any state.
+func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) error) error {
+	key, err := colabstore.ReadKeyring(root)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	dec, err := colabdecoder.NewOwner(exe)
+	if err != nil {
+		return err
+	}
+	db, err := colabstore.Read(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err = db.RequireCurrentSchema(ctx); err != nil {
+		return err
+	}
+	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
+}
+
+// Manage selects the writer once. In particular an uncertain IPC outcome
+// never triggers a second submission under the local lock.
+func Manage(ctx context.Context, root, exe string, m Management) (string, []byte, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return "", nil, err
+	}
+	prepare := func(o *page.Owner) error {
+		catalog, e := o.Store.Catalog(ctx, o.Key)
+		if e != nil {
+			return e
+		}
+		m.Space, m.Revision = catalog.Space, catalog.Revision
+		return nil
+	}
+	if s != nil {
+		defer s.release()
+		err = prepare(s.owner)
+	} else {
+		err = ReadLocal(ctx, root, exe, prepare)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", nil, err
+	}
+	if s != nil {
+		value, e := s.manage(ctx, raw)
+		if e != nil {
+			return "", nil, e
+		}
+		data, e := json.Marshal(value)
+		return m.Space, data, e
+	}
+	code, data, err := Post(ctx, root, ManagementPath, raw)
+	if err != nil {
+		return "", nil, err
+	}
+	if code != 200 {
+		return "", nil, colabstore.ErrDenied
+	}
+	return m.Space, data, nil
+}
+
+// Edit signs an admitted snapshot in the caller. A live owner rechecks the
+// snapshot and signature before publication, then broadcasts the commit.
+func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return nil, err
+	}
+	var publication *page.Publication
+	var out colabstore.Outcome
+	prepare := func(o *page.Owner) error {
+		v, e := o.Read(ctx, id)
+		if e != nil {
+			return e
+		}
+		edit, e := change(v)
+		if e != nil {
+			return e
+		}
+		var w page.Writer
+		w.ID, w.Seed, e = o.Store.LocalWriter(ctx, o.Key)
+		if e != nil {
+			return e
+		}
+		defer clear(w.Seed[:])
+		publication, e = o.PrepareContent(ctx, v, w, operation, edit)
+		if e == nil && publication == nil {
+			out.Status = "unchanged"
+			out.Revision = v.Revision
+		}
+		return e
+	}
+	if s != nil {
+		defer s.release()
+		err = prepare(s.owner)
+	} else {
+		err = ReadLocal(ctx, root, exe, prepare)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if publication == nil {
+		return &out, nil
+	}
+	var data []byte
+	if s != nil {
+		data, _, err = s.owner.Commit(ctx, publication)
+	} else {
+		raw, e := publication.LocalWrite()
+		if e != nil {
+			return nil, e
+		}
+		code, reply, e := Post(ctx, root, local+"page-publish", raw)
+		if e != nil {
+			return nil, e
+		}
+		var response struct {
+			Outcome  json.RawMessage `json:"outcome"`
+			Revision string          `json:"revision"`
+		}
+		if code != 200 || strict(reply, &response) != nil {
+			return nil, ErrUnavailable
+		}
+		data = response.Outcome
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := publication.Manifest()
+	digest, err := m.Digest()
+	if err != nil {
+		return nil, err
+	}
+	expected := colabstore.JobKey{OperationID: m.OperationID, JobDigest: digest, SpaceID: m.SpaceID, PageID: m.PageID, OriginalEpoch: m.Epoch, StreamID: m.StreamID}
+	if strict(data, &out) != nil || out.Key != expected {
+		return nil, ErrUnavailable
+	}
+	if out.Status != "committed" {
+		return nil, colabstore.ErrConflict
+	}
+	return &out, nil
+}

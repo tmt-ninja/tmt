@@ -146,7 +146,12 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 		if err = s.owner.Create(ctx, m.Page, s.local, content); err != nil {
 			return nil, err
 		}
-		return object{"operationId": m.ID, "pageId": m.Page, "epoch": "1"}, nil
+		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.Page)
+		if err != nil {
+			return nil, err
+		}
+		head := snap.Authority.Head
+		return object{"operationId": m.ID, "membershipHead": object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}}, nil
 	}
 	var fields object
 	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {

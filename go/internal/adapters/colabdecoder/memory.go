@@ -40,3 +40,11 @@ func limitChildMemory() (bool, error) {
 func memoryEnforcedHere() bool {
 	return !raceBuild && sys.DataLimitSupported
 }
+
+// MemoryLimit reports the decoder budget available to this binary.
+func MemoryLimit() string {
+	if memoryEnforcedHere() {
+		return memoryEnforced
+	}
+	return memoryUnavailable
+}

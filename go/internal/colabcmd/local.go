@@ -1,0 +1,199 @@
+package colabcmd
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+func newID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+func (c *command) local(ctx context.Context, args []string) error {
+	args = withoutJSON(args)
+	if len(args) == 1 && args[0] == "spaces" {
+		spaces := []object{}
+		key, err := colabstore.ReadKeyring(c.root)
+		if err == nil {
+			defer key.Close()
+			lock, e := colabstore.AcquireServeLock(c.root)
+			if e == nil {
+				lock.Close()
+			} else if !errors.Is(e, colabstore.ErrAlreadyServing) {
+				return e
+			}
+			spaces = append(spaces, object{"spaceId": key.SpaceID(), "backend": "local", "running": e != nil})
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return c.print(object{"spaces": spaces})
+	}
+	if len(args) >= 2 && args[0] == "page" && args[1] == "create" {
+		return c.create(ctx, args[2:])
+	}
+	if len(args) == 0 {
+		return errors.New("missing Colab command")
+	}
+	if args[0] == "page" {
+		args = args[1:]
+	}
+	if len(args) >= 2 && args[0] == "patch" {
+		return c.patch(ctx, args[1], args[2:])
+	}
+	if len(args) == 0 {
+		return errors.New("missing page command")
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
+			return c.print(catalog)
+		}
+		if len(args) != 2 || args[0] != "read" && args[0] != "show" {
+			return errors.New("invalid Colab command")
+		}
+		var id string
+		for _, p := range catalog.Pages {
+			if len(args[1]) >= 8 && strings.HasPrefix(p.ID, args[1]) {
+				if id != "" {
+					return errors.New("ambiguous page")
+				}
+				id = p.ID
+			}
+		}
+		if id == "" {
+			return errors.New("page not found")
+		}
+		v, err := o.Read(ctx, id)
+		if err != nil {
+			return err
+		}
+		source, _ := v.Content["html"].(string)
+		if !c.json && args[0] == "read" {
+			_, err = io.WriteString(c.out, source)
+			return err
+		}
+		return c.print(object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": v.Content["meta"], "blocks": v.Content["blocks"]})
+	})
+}
+
+func (c *command) create(ctx context.Context, args []string) error {
+	fields := map[string]string{}
+	invalid := errors.New("invalid page creation options")
+	for len(args) > 0 {
+		name := args[0]
+		args = args[1:]
+		if _, duplicate := fields[name]; duplicate {
+			return invalid
+		}
+		switch name {
+		case "--html", "--blocks", "--no-open":
+			fields[name] = "true"
+		case "--title", "--layout", "--reason", "--file":
+			if len(args) == 0 {
+				return invalid
+			}
+			fields[name] = args[0]
+			args = args[1:]
+		default:
+			return invalid
+		}
+	}
+	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: "blocks"}
+	if req.Title == "" || len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
+		return invalid
+	}
+	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
+	if fields["--html"] != "" {
+		if fields["--blocks"] != "" || reason == "" || len(reason) > 1024 || strings.IndexFunc(reason, unicode.IsControl) >= 0 || kind != "canvas" && kind != "full" && kind != "column" {
+			return invalid
+		}
+		req.PageType = ""
+		req.Layout = object{"kind": kind}
+		if kind == "canvas" {
+			req.Layout["reason"] = reason
+		}
+		if file == "" {
+			return invalid
+		}
+		raw, err := readSource(c.stdin, file)
+		if err != nil {
+			return err
+		}
+		req.Source = raw
+	} else if reason != "" || kind != "" || file != "" {
+		return invalid
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	m := serve.Management{ID: newID(), Page: req.Page, Operation: "page.create", Payload: base64.RawURLEncoding.EncodeToString(payload)}
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	space, reply, err := serve.Manage(ctx, c.root, c.exe, m)
+	if err != nil {
+		return err
+	}
+	var ack struct {
+		OperationID    string
+		MembershipHead struct {
+			Revision      string `json:"revision"`
+			StatementHash string `json:"statementHash"`
+		}
+	}
+	if json.Unmarshal(reply, &ack) != nil || ack.OperationID != m.ID {
+		return errors.New("invalid creation acknowledgment")
+	}
+	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
+	if _, valid := colabmodel.Decimal(ack.MembershipHead.Revision, false); !valid || !ok || len(hash) != 32 {
+		return errors.New("invalid creation head")
+	}
+
+	id := req.Page
+	// The page is durable. A catalog read failure leaves its full ID usable.
+	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, e := o.Store.Catalog(ctx, o.Key)
+		if e == nil {
+			id = catalog.ShortID(req.Page)
+		}
+		return e
+	})
+	path := "/colab/p/" + id
+	out := object{"spaceId": space, "pageId": req.Page, "title": req.Title, "path": path, "operationId": m.ID, "membershipHead": ack.MembershipHead, "opened": false, "link": nil, "shortLink": nil, "paired": nil, "next": []string{}}
+	if door.Origin != "" {
+		out["link"] = door.Origin + path
+		out["shortLink"] = out["link"]
+		if door.Devices != nil {
+			out["paired"] = *door.Devices > 0
+		}
+		if door.Devices == nil || *door.Devices == 0 {
+			out["next"] = []string{"tmt remote pair"}
+		}
+	}
+	if req.Layout != nil {
+		out["layout"] = kind
+		if kind == "canvas" {
+			out["layoutReason"] = reason
+		}
+	}
+	return c.print(out)
+}

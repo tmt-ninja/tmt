@@ -30,6 +30,8 @@ type LineChannelOptions struct {
 	// MaxFrameBytes bounds each response frame and the cumulative stderr.
 	MaxFrameBytes int
 	Launch        LaunchOptions
+	// CloseInput sends EOF immediately to a receive-only streaming child.
+	CloseInput bool
 }
 
 const readChunk = 8192
@@ -62,7 +64,7 @@ func (l *LineChannel) beforeRequest() *Error {
 	return l.rejectUnexpectedOutput()
 }
 
-// StartLineChannel starts the child with its stdin kept open.
+// StartLineChannel keeps stdin open unless CloseInput is set.
 func StartLineChannel(options LineChannelOptions, stop func() bool) (*LineChannel, *Error) {
 	stopped := func() bool { return stop != nil && stop() }
 	if _, err := budget(options.Deadline, stopped()); err != nil {
@@ -71,6 +73,14 @@ func StartLineChannel(options LineChannelOptions, stop func() bool) (*LineChanne
 	c, err := startChild(options.Program, options.Args, options.Launch)
 	if err != nil {
 		return nil, err
+	}
+	if options.CloseInput {
+		if err := c.stdin.Close(); err != nil {
+			failure := ioFailure(err)
+			failure.Cleanup, failure.CleanupErr = c.cleanup()
+			return nil, failure
+		}
+		c.stdin = nil
 	}
 	return &LineChannel{child: c, limit: options.MaxFrameBytes}, nil
 }
@@ -99,7 +109,7 @@ func (l *LineChannel) Exchange(payload []byte, deadline time.Time, stop func() b
 	if len(payload) > l.limit || bytes.IndexByte(payload, '\n') >= 0 {
 		return nil, ioFailure(errors.New("one bounded newline-free frame is required"))
 	}
-	if l.child == nil {
+	if l.child == nil || l.child.stdin == nil {
 		return nil, ioFailure(errors.New("channel is closed"))
 	}
 	frame, err := l.communicate(payload, true, deadline, stopped)

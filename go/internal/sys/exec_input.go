@@ -68,3 +68,23 @@ func ErrorNumber(err error) (number int, name string, ok bool) {
 	}
 	return int(errno), unix.ErrnoName(errno), true
 }
+
+// TakeStdin duplicates an inherited handle close-on-exec and replaces stdin
+// with the null device, so later children cannot prolong the handle's life.
+func TakeStdin() (*os.File, error) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return nil, err
+	}
+	defer null.Close()
+	fd, err := unix.FcntlInt(0, unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), "inherited stdin")
+	if err = replaceStdin(null); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}

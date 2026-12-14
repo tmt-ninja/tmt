@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -76,11 +78,11 @@ func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string
 			return nil, ErrInvalid
 		}
 	}
-	updates, _, err := o.Decoder.PrepareContent(v.batch, v.Content, edit, stopped(ctx))
+	updates, projected, err := o.Decoder.PrepareContent(v.batch, v.Content, edit, stopped(ctx))
 	if err != nil || len(updates) == 0 {
 		return nil, err
 	}
-	return prepare(v, w, op, "content", updates)
+	return prepare(v, w, op, "content", updates, str(projected["html"]))
 }
 
 type Record struct {
@@ -120,7 +122,7 @@ func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, re
 	if reflect.DeepEqual(own, v.Own[w.ID]) {
 		return nil, nil
 	}
-	return prepare(v, w, op, "own", [][]byte{decoded.Merged})
+	return prepare(v, w, op, "own", [][]byte{decoded.Merged}, str(v.Content["html"]))
 }
 func (v *View) ownerDevice(id string) bool {
 	chain := v.snapshot.Devices[id]
@@ -130,7 +132,7 @@ func (v *View) ownerDevice(id string) bool {
 	cert, err := chain.Certificate()
 	return err == nil && cert.IssuerKind == "member" && cert.IssuerID == v.snapshot.Authority.Head.OwnerMember.ID
 }
-func prepare(v *View, w Writer, op, ns string, updates [][]byte) (*Publication, error) {
+func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) (*Publication, error) {
 	p := v.snapshot
 	a := p.Authority
 	cert, err := a.Writer(p.Devices[w.ID], w.ID, ns, a.Head.Revision, nil)
@@ -161,6 +163,13 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte) (*Publication, 
 		objects = append(objects, obj)
 	}
 	m := colabmodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.PublicationHead(), BaseRevision: p.Revision}
+	chain, err := p.Devices[w.ID].JSON()
+	if err != nil {
+		return nil, err
+	}
+	sourceHash := sha256.Sum256([]byte(source))
+	chainHash := sha256.Sum256(chain)
+	m.Evidence = &colabmodel.NativeEvidence{SourceSHA256: hex.EncodeToString(sourceHash[:]), ChainHash: binary(chainHash[:]), MemoryLimit: colabdecoder.MemoryLimit()}
 	job, packet, err := colabmodel.SignPublication(m, objects, w.Seed)
 	if err != nil {
 		return nil, err
@@ -199,4 +208,13 @@ func (v *View) admit(updates [][]byte) error {
 		return colabstore.ErrCapacity
 	}
 	return nil
+}
+
+// LocalWrite freezes the signed job and original packet for one IPC submission.
+func (p *Publication) LocalWrite() ([]byte, error) {
+	chain, err := p.base.Devices[p.job.Manifest.StreamID].JSON()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(Object{"version": 2, "action": "write", "signedJob": p.job, "chain": binary(chain), "packet": binary(p.packet)})
 }
