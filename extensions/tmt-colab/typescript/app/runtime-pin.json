@@ -60,10 +60,10 @@
     },
     {
       "name": "docs",
-      "path": "assets/colab-runtime-docs-458f5dfe4620b306.js",
-      "sha256": "458f5dfe4620b306e0325709408cb9615ebfbdfcb4763f727f1937c460bebc54",
-      "length": 278771,
-      "gzip": 77118
+      "path": "assets/colab-runtime-docs-72c678cc6e02ae2d.js",
+      "sha256": "72c678cc6e02ae2d664e31a15f0cf86128f851db45ae3ab5d78b4eaba591389b",
+      "length": 278786,
+      "gzip": 77124
     },
     {
       "name": "terminal-frame",
@@ -86,7 +86,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "9b8322ef2075bf5ac83dc2ede07c50f3688332fc84e51ce179005b9419fda445",
+    "sha256": "4faf4711ee633c5f12c79d304f8e3c2f5eb0fd2feb8df5e993467d2dfabe9021",
     "length": 111861
   }
 }

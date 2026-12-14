@@ -113,11 +113,11 @@ const OPEN_TABS: BrowserDocumentTab[] = [
   { id: 'mkt', title: 'tmt-mkt tracking', kind: 'team', attention: true },
   { id: 'settings', title: 'Settings notes' },
 ];
-function DocumentTabsDemo({ width }: { width: number }) {
+export function DocumentTabsFrame({ maxWidth = 1100 }: { maxWidth?: number }) {
   const [tabs, setTabs] = useState(OPEN_TABS);
   const [current, setCurrent] = useState('gui');
   return (
-    <div style={{ width }}>
+    <div style={{ maxWidth }}>
       <BrowserDocumentTabs
         tabs={tabs}
         current={current}
@@ -133,16 +133,17 @@ export function DocumentTabsSection() {
   return (
     <Section id="document-tabs">
       <Pair
+        stacked
         title="BrowserDocumentTabs"
         note="Tabs that do not fit wait behind +N; the current one stays."
       >
-        {() => <DocumentTabsDemo width={1100} />}
+        {() => <DocumentTabsFrame />}
       </Pair>
       <Pair
         title="BrowserDocumentTabs, phone"
         note="Too narrow for two tabs: one count button and a sheet."
       >
-        {() => <DocumentTabsDemo width={240} />}
+        {() => <DocumentTabsFrame maxWidth={240} />}
       </Pair>
     </Section>
   );

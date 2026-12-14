@@ -8,6 +8,7 @@ import { DataTableFrame } from './data-table-frame.js';
 import { PageListFrame } from './page-list-frame.js';
 import { RichInputFrame } from './rich-input-frame.js';
 import { TabsBarFrame } from './tabs-bar-frame.js';
+import { DocumentTabsFrame } from './layout.js';
 import { ChartsSection } from './charts.js';
 import { MenuHostFrame } from './menu-host-frame.js';
 import { RailFrame } from './rail-frame.js';
@@ -717,6 +718,8 @@ export function frameFor(name: string, params: URLSearchParams): ReactNode {
       return <ThemeBFrame params={params} />;
     case 'tabs-bar':
       return <TabsBarFrame params={params} />;
+    case 'document-tabs':
+      return <DocumentTabsFrame />;
     case 'rich-input':
       return <RichInputFrame params={params} />;
     case 'blocks':
