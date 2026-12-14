@@ -22,10 +22,9 @@ import {
   type LexicalEditor,
   type TextNode,
 } from 'lexical';
-import { textMerge } from '@tmt/colab-client';
 import { linkHref } from '@tmt/browser-ui/blocks';
 import { BlockLinkPopover, type LinkTarget } from './block-link-popover.js';
-import { caretThrough } from './block-text-sync.js';
+import { caretThrough, textRedraw } from './block-text-sync.js';
 import { BLOCK_TEXT_BYTES, type Mark } from './blocks.js';
 import { byteLength } from './closed.js';
 
@@ -416,15 +415,11 @@ function Editor({
   );
   useEffect(() => {
     const [now, at] = editor.getEditorState().read(() => [$text(), $caret()]);
-    // Keys the editor took after `text` was made (a batch settles between two keys, and this redraw
-    // runs after the second) are not the page's to replace: they merge onto `text` from the text
-    // they were typed into, as typing merges onto the page's text, and go out as typing (#6221).
     // Initial text and the explicit focus on mount share the same Lexical update.
     const initial = shownTexts.current.editor !== editor;
     const seen = initial ? new Set<string>() : shownTexts.current.texts;
-    const late = from !== undefined && now !== from && seen.has(from);
-    const shown = late ? textMerge.merge(from, text, now, 'both').text : text;
-    shownTexts.current = { editor, texts: new Set([shown, now]) };
+    const { late, shown, texts } = textRedraw(seen, now, from, text);
+    shownTexts.current = { editor, texts };
     if (now === shown) return;
     pageText.current = text;
     editor.update(
