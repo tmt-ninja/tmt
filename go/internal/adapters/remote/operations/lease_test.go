@@ -116,9 +116,89 @@ func TestInvocationLeaseAfterOwnerCrash(t *testing.T) {
 	}
 }
 
-// The private Core peer explicitly closes the inherited lease. A
-// successful response after the probe establishes it survived owner death.
+// TestInvocationLeaseEndsWithTheCall: a process the Core child leaves
+// running, as a first tmux server would be, must not keep the door's lease
+// after the call returns.
+func TestInvocationLeaseEndsWithTheCall(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "r7lease-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, filepath.Join(root, "lease-core")); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(root, "gate"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	// The Core peer and its grandchild inherit this private world.
+	for key, value := range map[string]string{"PATH": "/usr/bin:/bin", "HOME": root,
+		"TMT_HOME": filepath.Join(root, "home"), "TMT_TEST_LEASE_OWNER": "outlived"} {
+		t.Setenv(key, value)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	err = remotestore.WithDoor(ctx, root, nil, func(_ *remotestore.Store, _ remotestore.MachineKey, lease *os.File) error {
+		client, err := CoreAt(filepath.Join(root, "lease-core"))
+		if err != nil {
+			return err
+		}
+		_, err = client.Serving(invoke.LaunchOptions{Lifetime: lease}).Capabilities(never)
+		if errorCode(err) != "REMOTE_CORE_UNAVAILABLE" {
+			t.Errorf("the outliving peer answered unexpectedly: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	grandchild, err := gate.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grandchild.Close()
+	if err := grandchild.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// The grandchild is connected and waits for this test, so it is alive.
+	store, err := remotestore.OpenServing(ctx, root)
+	if err != nil {
+		t.Fatalf("a process outliving the call kept the lease: %v", err)
+	}
+	store.Close()
+	if _, err := grandchild.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	var ack [1]byte
+	if _, err := grandchild.Read(ack[:]); err != nil || ack[0] != 2 {
+		t.Fatalf("grandchild did not finish: %v", err)
+	}
+}
+
+// leasePeer is the private Core peer. Like the tmt entry it first runs
+// RetainForCallOnly. The retained peer then closes the inherited lease
+// explicitly, so a successful response after the probe establishes it
+// survived owner death. The outlived peer starts a grandchild and returns.
 func leasePeer() int {
+	invoke.RetainForCallOnly()
+	mode := os.Getenv("TMT_TEST_LEASE_OWNER")
+	if mode == "outlived" {
+		grandchild := exec.Command(os.Args[0])
+		grandchild.Env = append(os.Environ(), "TMT_TEST_LEASE_OWNER=grandchild")
+		if clitest.Start(grandchild) != nil {
+			return 1
+		}
+		return 0
+	}
 	c, err := net.DialTimeout("unix", filepath.Join(filepath.Dir(os.Args[0]), "gate"), 5*time.Second)
 	if err != nil {
 		return 1
@@ -131,7 +211,7 @@ func leasePeer() int {
 	if _, err := c.Read(b[:]); err != nil || b[0] != 1 {
 		return 1
 	}
-	if os.Getenv("TMT_TEST_LEASE_OWNER") == "retained" {
+	if mode == "retained" {
 		f := os.NewFile(3, "inherited lease")
 		if f == nil || f.Close() != nil {
 			return 1
