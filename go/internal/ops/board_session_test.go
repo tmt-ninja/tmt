@@ -98,3 +98,66 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	}
 	return launch.Configure(core)
 }
+
+func TestScopedSearchOwnsKeysAndCommitsTheMatchingMember(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _ := board.Reload()
+	board.Apply(job.Run(core))
+	press := func(code tui.KeyCode) { board.Input(tui.KeyInputEvent(code, 0)); board.Draw(200, 50) }
+	if selected := board.app.workspace.Selected; selected == nil || selected.Room != sceneRoom {
+		t.Fatalf("initial scoped selection %+v", selected)
+	}
+	press(tui.KeyCode{Kind: tui.KeyHome})
+	press(tui.KeyCode{Kind: tui.KeyRight})
+	for _, c := range "/Worker" {
+		press(tui.CharKey(c))
+	}
+	if frame := board.Draw(200, 50); !bufferContains(frame, "Worker▏") || !bufferContains(frame, "⏎ done · Esc clear") {
+		t.Fatal("search editor did not own the displayed query")
+	}
+	press(tui.KeyCode{Kind: tui.KeyEnter})
+	a := board.app
+	if a.searching || a.workspace.Query != "Worker" || !bufferContains(board.Draw(200, 50), "1 of 1") {
+		t.Fatalf("searching=%v query=%q selected=%+v", a.searching, a.workspace.Query, a.workspace.Selected)
+	}
+	press(tui.KeyCode{Kind: tui.KeyEnd})
+	if selected := a.workspace.Selected; selected == nil || selected.Identity != sceneMember || a.traceOwner() != "List" {
+		t.Fatalf("End selected %+v owner %s", selected, a.traceOwner())
+	}
+	press(tui.KeyCode{Kind: tui.KeyEsc})
+	if a.workspace.Query != "" || !a.selectionVisible() {
+		t.Fatal("clearing hid the selected member")
+	}
+	press(tui.CharKey('/'))
+	board.Input(tui.Event{Kind: tui.EventPaste, Paste: "q\nM"})
+	board.Input(tui.Event{Kind: tui.EventPaste, Paste: strings.Repeat("x", 4096)})
+	if a.workspace.Query != "q M" || a.quit {
+		t.Fatalf("paste changed search or ran a command: %q", a.workspace.Query)
+	}
+}
+
+func TestScopedWorkspaceOpensSettingsAndCreateThroughBindings(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _ := board.Reload()
+	board.Apply(job.Run(core))
+	board.Draw(170, 50)
+	board.Input(tui.KeyInputEvent(tui.CharKey(','), 0))
+	if !board.OverlayOpen() || !bufferContains(board.Draw(170, 50), "Squad settings: product") {
+		t.Fatal("comma must open the settings rows for the selected squad")
+	}
+	board.Input(tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0))
+	board.Input(tui.KeyInputEvent(tui.CharKey('N'), 0))
+	if !bufferContains(board.Draw(170, 50), "Squad name") {
+		t.Fatal("create-squad binding did not open the reviewed form")
+	}
+}

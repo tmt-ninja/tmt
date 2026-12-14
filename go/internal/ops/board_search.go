@@ -3,16 +3,83 @@ package ops
 import (
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The in-place search field (board/search_field.rs) and the list's
-// controls rule (board/workspace/render.rs controls_rule). The editor is
-// the query with its caret at the end until the board editor is wired.
+// Search owns the keyboard until Enter commits or Escape clears it. The
+// workspace query is the projection used for row filtering and view hints.
+func (a *boardApp) searchKey(key tui.KeyEvent) bool {
+	if !a.searching && (a.workspace.Query == "" || key.Code.Kind != tui.KeyEsc) {
+		return false
+	}
+	switch key.Code.Kind {
+	case tui.KeyEsc:
+		a.searchEditor.Clear()
+		a.searching = false
+	case tui.KeyEnter:
+		a.searching = false
+	case tui.KeyUp:
+		a.workspaceSelect(a.selectedIndex() - 1)
+		return true
+	case tui.KeyDown:
+		a.workspaceSelect(a.selectedIndex() + 1)
+		return true
+	default:
+		if key.Code.Kind == tui.KeyBackspace && key.Modifiers == 0 && a.searchEditor.IsEmpty() {
+			a.searching = false
+		} else {
+			a.searchEditor.Key(key, 0xffff, searchMaxBytes)
+		}
+	}
+	a.applySearch()
+	return true
+}
 
-func paintSearchField(buffer *tui.Buffer, area tui.Rect, query string, editing bool, key string, look Look, count *string) *tui.Rect {
+func (a *boardApp) searchPaste(text string) {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, sanitize(text))
+	if !a.searchEditor.Insert(text, searchMaxBytes) {
+		a.say("Search exceeds 4,096 bytes; query unchanged.")
+		return
+	}
+	a.applySearch()
+}
+
+func (a *boardApp) applySearch() {
+	query := a.searchEditor.String()
+	if a.workspace.Query == query {
+		return
+	}
+	a.workspace.Query = query
+	if a.tab != TabAgents {
+		return
+	}
+	if query == "" {
+		a.searchPreviewTab = nil
+		if selected := a.workspace.Selected; selected != nil {
+			a.revealWorkspaceTarget(*selected)
+		}
+		return
+	}
+	if a.searchPreviewTab == nil && a.workspace.Selected != nil {
+		a.searchPreviewTab = ptr(a.tab)
+	}
+	for i, row := range a.rows() {
+		if matchesQuery(row.Title, query) {
+			a.workspaceSelect(i)
+			break
+		}
+	}
+}
+
+func paintSearchField(buffer *tui.Buffer, area tui.Rect, query string, editor *tui.Editor, key string, look Look, count *string) *tui.Rect {
 	style := look.role(clistyle.RoleText).Patch(look.role(clistyle.RoleTrack))
 	var cap *tui.Span
 	if key != "" {
@@ -25,6 +92,7 @@ func paintSearchField(buffer *tui.Buffer, area tui.Rect, query string, editing b
 	if cap != nil {
 		prefix += cap.Width() + 1
 	}
+	editing := editor != nil
 	committed := query != "" && !editing
 	var clear *tui.Rect
 	suffix := ""
@@ -51,26 +119,43 @@ func paintSearchField(buffer *tui.Buffer, area tui.Rect, query string, editing b
 		spans = append(spans, *cap, tui.StyledSpan(" ", style))
 	}
 	if editing && available > 0 {
-		room := available - 1 // Caret.
-		runes := []rune(value)
-		clipped := clistyle.DisplayWidth(value) > room
-		limit := room
-		if clipped {
-			limit--
+		layout := editor.Layout(0xffff)
+		cells := (*layout.Lines)[0].Cells
+		selected := editor.Selection()
+		appendCell := func(cell tui.EditorCell) {
+			ink := style
+			if cell.Source.Start < selected.End && cell.Source.End > selected.Start {
+				ink = style.WithModifier(tui.ModifierReversed)
+			}
+			spans = append(spans, tui.StyledSpan(cell.Text, ink))
 		}
-		start, width := len(runes), 0
-		for start > 0 {
-			cell := clistyle.DisplayWidth(string(runes[start-1]))
-			if width+cell > limit {
+		room := available - 1
+		cursor := layout.Cursor[1]
+		end := 0
+		for end < len(cells) && cells[end].Source.End <= editor.Cursor() {
+			end++
+		}
+		if cursor > room && room > 0 {
+			spans = append(spans, tui.StyledSpan("…", style))
+			room--
+		}
+		start := end
+		for start > 0 && cells[start-1].Width <= room {
+			start--
+			room -= cells[start].Width
+		}
+		for _, cell := range cells[start:end] {
+			appendCell(cell)
+		}
+		spans = append(spans, tui.StyledSpan("▏", style))
+		for _, cell := range cells[end:] {
+			if cell.Width > room {
 				break
 			}
-			start--
-			width += cell
+			appendCell(cell)
+			room -= cell.Width
 		}
-		if clipped {
-			spans = append(spans, tui.StyledSpan("…", style))
-		}
-		spans = append(spans, tui.StyledSpan(string(runes[start:]), style), tui.StyledSpan("▏", style))
+
 	} else {
 		spans = append(spans, tui.StyledSpan(fit(value, available), style))
 	}
@@ -124,6 +209,10 @@ func (a *boardApp) paintControlsRule(buffer *tui.Buffer, area tui.Rect) {
 	tui.PaintLeft(buffer, tui.NewRect(inside.X, inside.Y, titleWidth, inside.Height), tui.StyledLine(" Squads ", a.role(clistyle.RoleText)))
 	if searchWidth := min(satSub16(inside.Width, titleWidth+2), 34); searchWidth > 0 {
 		search := tui.NewRect(inside.Right()-1-searchWidth, inside.Y, searchWidth, min(inside.Height, 1))
-		paintSearchField(buffer, search, a.workspace.Query, a.searching, a.uiKey("Search", "/"), a.look, count)
+		var editor *tui.Editor
+		if a.searching {
+			editor = &a.searchEditor
+		}
+		paintSearchField(buffer, search, a.workspace.Query, editor, a.uiKey("Search", "/"), a.look, count)
 	}
 }

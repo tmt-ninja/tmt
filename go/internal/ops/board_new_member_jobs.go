@@ -95,6 +95,15 @@ func (a *boardApp) finishedCreateMember(owner *newMemberForm, review *memberRevi
 	}
 	target := memberTarget(room, id)
 	a.workspace.Selected = &target
+	if room != nil {
+		if a.workspace.Expanded == nil {
+			a.workspace.Expanded = map[string]bool{}
+		}
+		a.workspace.Expanded[*room] = true
+	} else {
+		a.workspace.PoolExpanded = true
+	}
+	a.refreshWanted = true
 	// A clean start on the built-in host closes the form onto the member's terminal.
 	if review.host == builtInHost && !strings.Contains(message, "\n") {
 		a.newMember = nil

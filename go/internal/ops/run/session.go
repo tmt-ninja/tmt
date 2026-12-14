@@ -20,8 +20,9 @@ import (
 // draws only changed cells.
 
 const (
-	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[2J"
-	leaveScreen = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
+	mouseReports = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+	enterScreen  = "\x1b[?1049h\x1b[?25l" + mouseReports + "\x1b[?2004h\x1b[2J"
+	leaveScreen  = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 )
 
 // readInput decodes the terminal's bytes into events until the read
@@ -140,6 +141,8 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	reload()
 	refreshed, lastInput := time.Now(), time.Now()
 	var previous *tui.Buffer
+	overlay := board.OverlayOpen()
+	renewMouse := false
 	for {
 		actions.Submit(board.TakeJobs()...)
 		runs.Submit(board.RunJobs()...)
@@ -158,6 +161,14 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		if board.ReloadDue(time.Now(), lastInput) {
 			return 0
 		}
+		// Multiplexers can drop the request without notifying the board.
+		if renewMouse || overlay && !board.OverlayOpen() {
+			if _, err := out.WriteString(mouseReports); err != nil {
+				return 1
+			}
+			renewMouse = false
+		}
+		overlay = board.OverlayOpen()
 		width, height, err := term.GetSize(int(out.Fd()))
 		if err == nil && width > 0 && height > 0 {
 			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
@@ -185,6 +196,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 				return 0
 			}
 			lastInput = time.Now()
+			renewMouse = event.Kind == tui.EventFocusGained
 			trace.Input(board, event)
 		case event := <-actions.Events():
 			board.Apply(event)
@@ -197,9 +209,11 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 				return 0
 			}
 			previous = nil
+			renewMouse = true
 		case <-ticker.C:
 			if every := board.Refresh(); every != nil && time.Since(refreshed) >= *every {
 				refreshed = time.Now()
+				renewMouse = true
 				reload()
 			}
 		}
