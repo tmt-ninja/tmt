@@ -204,7 +204,9 @@ test('choosing a project writes the page set and updates the labels; unchecking 
   expect((await requests(page)).map((request) => request.projects)).toEqual([
     ['alpha', 'beta', 'gamma'],
   ]);
-  await expect(page.locator('.template-toast')).toHaveText(text.pageMeta.savedLabels);
+  await expect(page.locator('.template-toast[role="status"]:not(:empty)')).toHaveText(
+    text.pageMeta.savedLabels,
+  );
   await openPicker(page);
   await editor(page).getByRole('button', { name: '#alpha' }).click();
   await done(page).click();
