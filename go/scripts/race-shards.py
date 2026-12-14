@@ -50,11 +50,18 @@ TARGETS = {
         "TestAgentNamingFinishReturnsTheOutcomeOfAnEndedWorkerOnly",
     },
     STORAGE: {
+        "TestHookWriterReserveScopesBusyTimeout",
+        "TestBoundedReadRestoresWriterBusyTimeout",
         "TestConcurrentFreshOpen",
         "TestConcurrentRoomJoinsPreserveExistingRoster",
         "TestProviderFormsOrderScopeAndMarkSentOnce",
         "TestRoomDispatchReceiptFailureRollsBackAndRetryPublishesOnce",
     },
+    "internal/adapters/remote/session": {
+        "TestConcurrentDuplicateHasOneAdmissionWinner",
+        "TestConcurrentSessionsShareOneDeviceJournalAndIdempotentAck",
+    },
+    "internal/adapters/remote/objects": {"TestConcurrentReservation"},
 }
 
 
@@ -396,7 +403,7 @@ def record_ordinary_shard(shard, output):
         packages = [package for package in packages if package != f"{module}/{CLI}"]
         inventory = list_tests(packages, command) - moved
         expected = {key for key in inventory if not budget.fullmatch(key[1])}
-        args = ["-skip", ordinary_skip(budget.pattern, [STORAGE] if split else []), *packages]
+        args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
     status, started, finished = record_tests(command, "14m", args)

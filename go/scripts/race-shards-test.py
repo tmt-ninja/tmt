@@ -26,7 +26,10 @@ class PartitionTest(unittest.TestCase):
         concurrent = set(re.findall(r'^\s*"(internal/[^"]+)",', owners, re.M))
         self.assertIn("internal/cli", concurrent)
         self.assertEqual(concurrent - {suite["CLI"]}, suite["RACE_PACKAGES"])
-        self.assertEqual(set(suite["TARGETS"]), {suite["CLI"], suite["STORAGE"]})
+        self.assertEqual({pkg: len(names) for pkg, names in suite["TARGETS"].items()}, {
+            suite["CLI"]: 4, suite["STORAGE"]: 6,
+            "internal/adapters/remote/session": 2, "internal/adapters/remote/objects": 1,
+        })
         with patch.dict(os.environ):
             os.environ.pop("WORKSPACE_BUDGET_TESTS", None)
             budget = suite["budget_pattern"]()
@@ -48,7 +51,7 @@ class PartitionTest(unittest.TestCase):
         race = sorted("m/" + pkg for pkg in suite["RACE_PACKAGES"])
         self.ordinary = "m/test/e2e"
         self.normal = sorted(["m/internal/ops", "m/internal/adapters/api", self.ordinary,
-                              "m/" + suite["CLI"], "m/" + suite["STORAGE"]])
+                              *("m/" + pkg for pkg in suite["TARGETS"])])
         packages = [*race, *self.normal]
         concurrent = suite["targets"]("m") | {(owner, "TestOwner") for owner in race}
         self.skipped = (race[0], "TestOwner")
