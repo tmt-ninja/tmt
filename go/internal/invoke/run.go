@@ -58,12 +58,19 @@ type Environment struct {
 type LaunchOptions struct {
 	// Lifetime is a borrowed lease retained by the child across exec. This
 	// fences a successor even if the supervising process dies during a call.
+	// The fence covers that call only: a Core child runs RetainForCallOnly
+	// before it starts anything, so a process it leaves running never holds it.
 	Lifetime *os.File
 	// Dir is an absolute working directory, or "" to inherit.
 	Dir         string
 	Environment Environment
 	Group       ProcessGroup
 }
+
+// RetainForCallOnly keeps every descriptor this process inherited above
+// stderr, including a Lifetime lease, open for its own run while no process
+// it starts inherits one. The CLI entry calls it before anything else.
+func RetainForCallOnly() { sys.CloseInheritedOnExec() }
 
 // Request is one bounded invocation.
 type Request struct {

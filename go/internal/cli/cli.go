@@ -36,8 +36,11 @@ var Version = flavor.DevVersion
 // ProcessMain is the executable's one invocation: it also registers the
 // approved host grammars for the process (core.RegisterExternalHosts, written
 // once per process) and may start this executable as the built-in host.
+// Before anything else it marks inherited descriptors close-on-exec
+// (invoke.RetainForCallOnly), so a caller's lease covers this call only.
 // Only cmd/tmt calls it.
 func ProcessMain(args []string, stdout, stderr io.Writer) int {
+	invoke.RetainForCallOnly()
 	return runMain(args, stdout, stderr, true)
 }
 
