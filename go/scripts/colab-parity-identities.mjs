@@ -12,8 +12,8 @@ const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', 
 export function acceptanceCasesPerShard(count) {
   // go.yml's four-shard split uses colab-browser.yml's weights, refitted for its eight shards
   // (#7481). Counts come from Playwright discovery including agent pages and Related navigation.
-  if (count === 4) return [81, 46, 58, 82];
-  if (count === 6) return [61, 32, 54, 41, 43, 36];
+  if (count === 4) return [110, 38, 58, 52];
+  if (count === 6) return [63, 14, 43, 36, 68, 34];
   throw new Error('Expected four or six Colab acceptance shards');
 }
 
@@ -31,12 +31,12 @@ export function acceptancePartitions(count) {
 // names its output, which no CI job sets, so both arms skip it alike.
 const mockupLoad = 'Set COLAB_PERF_DIR to measure';
 const declaredSkips = new Map([
-  [['acceptance/ask.spec.ts', '', 'Ask agent real-binary acceptance (#1110)',
+  [['acceptance/ask.spec.ts', 'acceptance', 'Ask agent real-binary acceptance (#1110)',
     'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)'],
   { type: 'fixme' }],
-  [['acceptance/mockup-load.spec.ts', '', 'a page of 1 mockup: open, open again and full screen'],
+  [['acceptance/mockup-load.spec.ts', 'acceptance', 'a page of 1 mockup: open, open again and full screen'],
     { type: 'skip', description: mockupLoad }],
-  [['acceptance/mockup-load.spec.ts', '', 'a page of 5 mockups: open, open again and full screen'],
+  [['acceptance/mockup-load.spec.ts', 'acceptance', 'a page of 5 mockups: open, open again and full screen'],
     { type: 'skip', description: mockupLoad }],
 ].map(([identity, reason]) => [JSON.stringify(identity), reason]));
 
