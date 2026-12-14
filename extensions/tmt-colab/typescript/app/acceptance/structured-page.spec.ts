@@ -328,7 +328,8 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     const meta = page.locator('.page-mobile-title:visible .page-meta-line');
     const stage = page.locator('.structured-page-stage');
     const shellBar = page.locator('.tmt-ui-shell-bar');
-    await expect(meta.locator('.page-meta-author')).toContainText(author.name);
+    await expect(meta.locator('.page-meta-owner')).toHaveText('Owner Unassigned');
+    expect(cli(['page', 'read', created.pageId]).creator.agent.name).toBe(author.name);
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
     await expect(meta.locator('.page-meta-state')).toBeVisible();
     await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');

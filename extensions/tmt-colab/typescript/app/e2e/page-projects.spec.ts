@@ -6,8 +6,7 @@ import { moreAction, pageAction } from '../test/page-actions.js';
 
 /**
  * The page's own projects (#4116): since #6652 the top bar's labels are the one button that opens
- * the list row's picker; More → Projects… is the other entry to the same owner, and the only one
- * with no project or on a phone (where the status sheet lists them too). Pin is in More.
+ * the list row's picker. More → Projects… still works alongside the title's Add label editor.
  */
 const fixture = '/test/ask-page-browser.tsx';
 const run = (page: Page, method: string, argument?: unknown) =>
@@ -86,6 +85,44 @@ const capture = async (page: Page, name: string) => {
 const noOverflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Add label assigns the first project, creates another and clears both at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await open(page, width, theme, { current: [] });
+      const add = page.getByRole('button', { name: 'Add label', exact: true });
+      const panel = page.getByRole('dialog', { name: 'Edit labels' });
+      const search = panel.getByRole('searchbox');
+      const done = panel.getByRole('button', { name: 'Done', exact: true });
+      await expect(add).toHaveText('Add label');
+      await capture(page, `meta-empty-${width}-${theme}.png`);
+      await add.click();
+      await panel.getByRole('button', { name: '#alpha', exact: true }).click();
+      await search.fill('two  spaces');
+      await expect(panel.getByRole('button', { name: /^Create/ })).toHaveCount(0);
+      await search.fill('Launch');
+      await panel.getByRole('button', { name: 'Create “Launch”' }).click();
+      await expect(panel.getByRole('button', { pressed: true })).toHaveCount(2);
+      expect(await requests(page)).toEqual([]);
+      expect(await noOverflow(page)).toBe(true);
+      await capture(page, `meta-labels-${width}-${theme}.png`);
+      await done.click();
+      await expect(labelNames(page)).toHaveText(['#Launch', '#alpha']);
+      await expect(add).toHaveText('');
+      await expect(add).toBeFocused();
+      await add.click();
+      for (const name of ['#Launch', '#alpha'])
+        await panel.getByRole('button', { name, exact: true }).click();
+      await done.click();
+      await expect(add).toHaveText('Add label');
+      await expect(labelNames(page)).toHaveCount(0);
+      expect((await requests(page)).map((request) => request.projects)).toEqual([
+        ['Launch', 'alpha'],
+        [],
+      ]);
+    });
+
 for (const theme of ['light', 'dark'] as const) {
   test(`the project labels open the picker under them at 1440 ${theme}`, async ({ page }) => {
     const header = await open(page, 1440, theme);
@@ -146,7 +183,8 @@ test('choosing a project writes the page set and updates the labels; unchecking 
   const header = await open(page);
   await openPicker(page);
   await page.getByRole('menuitemcheckbox', { name: 'gamma' }).click();
-  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', 'gamma']));
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', '+1']));
+  await expect(labels(page)).toHaveAccessibleName('Projects: alpha, beta, gamma. Edit projects');
   expect((await requests(page)).map((request) => request.projects)).toEqual([
     ['alpha', 'beta', 'gamma'],
   ]);
@@ -177,7 +215,7 @@ for (const current of [['alpha'], ['alpha', 'beta', 'gamma', 'delta']])
       `Projects: ${current.join(', ')}. Edit projects`,
     );
     await expect(labelNames(page)).toHaveText(
-      tags(current.length === 1 ? current : [...current.slice(0, 3), '+1']),
+      tags(current.length === 1 ? current : [...current.slice(0, 2), '+2']),
     );
     for (const key of ['Enter', 'Space']) {
       await labels(page).focus();
@@ -223,9 +261,15 @@ for (const width of [1440, 390])
 test('a page in eight projects cannot take a ninth or a new one', async ({ page }) => {
   const eight = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
   await open(page, 1440, 'light', { current: eight, all: [...eight, 'p9'] });
-  // The meta line names three labels after the page's status, the rest as a count (#6611).
-  await expect(labelNames(page)).toHaveText(tags(['p1', 'p2', 'p3', '+5']));
-  await expect(labelNames(page).last()).toHaveAccessibleName('5 more projects');
+  // The approved title row reserves space for Add label after two names (#7678).
+  await expect(labelNames(page)).toHaveText(tags(['p1', 'p2', '+6']));
+  await expect(labelNames(page).last()).toHaveAccessibleName('6 more projects');
+  await page.getByRole('button', { name: 'Add label', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit labels' });
+  await expect(editor.getByRole('button', { name: '#p9', exact: true })).toBeDisabled();
+  await editor.getByRole('searchbox').fill('new project');
+  await expect(editor.getByRole('button', { name: 'Create “new project”' })).toBeDisabled();
+  await editor.getByRole('button', { name: 'Cancel' }).click();
   await openPicker(page);
   await expect(page.getByRole('menuitemcheckbox', { name: 'p9' })).toBeDisabled();
   await expect(page.getByRole('menuitem', { name: text.pageList.newProjectItem })).toBeDisabled();
@@ -240,7 +284,8 @@ test('New project… names a project and puts this page in it', async ({ page })
   await expect(dialog.getByRole('checkbox')).toBeChecked();
   await dialog.getByRole('button', { name: text.pageList.create, exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', 'delta']));
+  await expect(labelNames(page)).toHaveText(tags(['alpha', 'beta', '+1']));
+  await expect(labels(page)).toHaveAccessibleName('Projects: alpha, beta, delta. Edit projects');
   expect((await requests(page)).at(-1)!.projects).toEqual(['alpha', 'beta', 'delta']);
 });
 
@@ -288,6 +333,8 @@ test('a viewer who cannot write projects sees no labels, Projects… or Pin', as
   await run(page, 'mount', {});
   await expect(page.frameLocator('#ask-page-fixture iframe').locator('#selected')).toBeVisible();
   await expect(labels(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add label', exact: true })).toHaveCount(0);
+  await expect(page.locator('.page-meta-owner')).toHaveCount(0);
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Projects…' })).toHaveCount(0);
   await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toHaveCount(0);

@@ -28,6 +28,62 @@ async function mount(
   return bar;
 }
 
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Work owner assignment and clear under the title at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await mount(page, 'work-fields');
+      const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
+      const panel = page.getByRole('dialog', { name: 'Change owner' });
+      const done = panel.getByRole('button', { name: 'Done', exact: true });
+      const calls = () => page.evaluate(() => window.__workPage!.calls);
+      await expect(owner).toHaveText('Owner gui-3');
+      await owner.click();
+      const search = panel.getByRole('searchbox');
+      await search.fill('agy');
+      await panel.getByRole('button', { name: 'gui-agy', exact: true }).click();
+      await search.clear();
+      await expect(panel.getByRole('button', { name: 'gui-agy', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(await calls()).toEqual([]);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`meta-owner-${width}-${theme}.png`) });
+      await done.click();
+      await expect(owner).toHaveText('Owner gui-agy');
+      await expect(owner).toBeFocused();
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`meta-done-${width}-${theme}.png`) });
+      await owner.click();
+      await panel.getByRole('button', { name: 'Unassigned' }).click();
+      await done.click();
+      await expect(owner).toHaveText('Owner Unassigned');
+      expect(await calls()).toEqual([
+        { page: 'notes', action: 'page.set', body: { owner: id(89) } },
+        { page: 'notes', action: 'page.set', body: { owner: null } },
+      ]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    });
+
+test('an owner change on another device refuses the stale choice', async ({ page }) => {
+  await mount(page, 'work-fields');
+  const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
+  await owner.click();
+  const panel = page.getByRole('dialog', { name: 'Change owner' });
+  await panel.getByRole('button', { name: 'gui-agy', exact: true }).click();
+  await page.evaluate(() => window.__workPage!.changeWorkOwner!());
+  await expect(owner).toHaveText('Owner Unassigned');
+  await panel.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Page metadata changed.');
+  expect(await page.evaluate(() => window.__workPage!.calls)).toEqual([]);
+});
+
 /** The bar's status chip opens the page's details: a popover, or a sheet up to 900px (#6652). */
 async function openDetails(page: Page) {
   await page
@@ -449,7 +505,7 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
       .locator('.page-mobile-title')
       .filter({ hasText: 'Release plan' })
       .locator('.page-meta-line'),
-  ).toHaveText(/Ben Hsieh\s*·\s*Updated /);
+  ).toHaveText(/Owner\s*gui-3\s*·\s*Updated /);
   const tile = row.getByRole('button', { name: 'Add page icon', exact: true });
   await tile.press('Enter');
   const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });

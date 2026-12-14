@@ -204,9 +204,10 @@ function TitleRow({
   );
 }
 
-/** Who made the page and when it last changed, under its title (#6997). */
+/** Work ownership and activity under the title. Attribution is separate. */
 export interface PageMeta {
   author?: string;
+  owner?: ReactNode;
   updatedAtMs?: number | null;
   nowMs: number;
   summary?(attribution: ReactNode): ReactNode;
@@ -218,7 +219,7 @@ const separator = (
   </span>
 );
 
-function PageMetaLine({ author, updatedAtMs, nowMs, summary }: PageMeta) {
+function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -230,14 +231,21 @@ function PageMetaLine({ author, updatedAtMs, nowMs, summary }: PageMeta) {
   // Every item carries its preceding dot; the line clips the dot that starts a row (#7305).
   const attribution = (
     <>
-      {author && (
+      {owner ? (
         <span className="page-meta-item">
           {separator}
-          <span className="page-meta-author">
-            <BrowserAvatar name={author} size="s" decorative />
-            {author}
-          </span>
+          {owner}
         </span>
+      ) : (
+        author && (
+          <span className="page-meta-item">
+            {separator}
+            <span className="page-meta-author">
+              <BrowserAvatar name={author} size="s" decorative />
+              {author}
+            </span>
+          </span>
+        )
       )}
       {updated && (
         <span className="page-meta-item">

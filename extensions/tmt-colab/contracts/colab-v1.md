@@ -3864,6 +3864,13 @@ The owner-device `page.set` action changes only the named fields in one expected
 null clears a field. The CLI resolves owner names through the existing identity lookup. Invalid
 values or a stale revision refuse the write. Native and browser decoders validate these fields,
 and epoch baselines retain them. A shell cannot carry them.
+
+On a mounted page the Owner control under the title (#7678) shows this Work assignment
+or Unassigned. Assigning or clearing it leaves the creator, attribution, default message
+recipient and access unchanged. The adjacent Add label action is available with no labels
+and edits the page's existing owner-local project memberships. Neither control gives a
+link reader or editor management rights.
+
 `meta.team` (#7314) names the squad whose Work page this is: 1 to 64 lowercase letters, digits
 and hyphens, starting and ending with a letter or digit (`vectors/team-name-v1.json`). The owner
 admits one page per team: naming a team that another readable, unarchived page holds refuses the

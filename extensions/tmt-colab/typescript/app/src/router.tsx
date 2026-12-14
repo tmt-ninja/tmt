@@ -54,7 +54,8 @@ import {
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
-import { PagePinNotice, PageProjects } from './page-projects.js';
+import { PagePinNotice, PageProjects, type PageProjectState } from './page-projects.js';
+import { PageMetaPicker } from './page-meta-picker.js';
 import type { PagePinRequest, PagePinState } from './pins.js';
 import { OwnPublicationTimeout } from './own-publication.js';
 import { designBase, entryMount, entryOpenTarget, inShell, publicEntry } from './entry.js';
@@ -1581,7 +1582,8 @@ function OpenPage({
   const toolbar = useRef<HTMLElement>(null);
   const linkCanvas = useRef<HTMLDivElement>(null);
   const [workBandSize, setWorkBandSize] = useState(0);
-  const [barLabels, setBarLabels] = useState<readonly string[]>([]);
+  const [pageProjects, setPageProjects] = useState<PageProjectState>();
+  const barLabels = pageProjects?.labels ?? [];
   const [addingSubpage, setAddingSubpage] = useState(false);
   // A phone viewer's sub-pages, opened from the page menu (#6652).
   const [viewerSheet, setViewerSheet] = useState(false);
@@ -3650,7 +3652,7 @@ function OpenPage({
       from={projects.from}
       pinRequest={pinRequest}
       onPinState={setPin}
-      onProjects={setBarLabels}
+      onProjects={setPageProjects}
     />
   );
   // What the row under the title showed, now opened from the bar's status chip (#6652).
@@ -4151,11 +4153,21 @@ function OpenPage({
               icon={view.icon}
               onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
+                owner:
+                  pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
+                    <PageMetaPicker
+                      kind="owner"
+                      view={view}
+                      binding={snapshot.binding}
+                      port={transport.management}
+                      notify={showTemplateToast}
+                    />
+                  ) : undefined,
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
                 summary:
-                  pageHead && (barStatus || barLabels.length > 0)
+                  pageHead && (barStatus || pageProjects)
                     ? (attribution) => (
                         <PageBarSummary
                           placement="meta"
@@ -4165,7 +4177,22 @@ function OpenPage({
                           status={barStatus}
                           labels={barLabels}
                           details={barDetails}
-                          onLabels={openProjects}
+                          onLabels={
+                            !archived && !liveError && transport.management
+                              ? openProjects
+                              : undefined
+                          }
+                          addLabel={
+                            !archived && !liveError && transport.management && pageProjects ? (
+                              <PageMetaPicker
+                                kind="labels"
+                                projects={pageProjects}
+                                pageId={snapshot.id}
+                                port={transport.management}
+                                notify={showTemplateToast}
+                              />
+                            ) : undefined
+                          }
                         />
                       )
                     : undefined,

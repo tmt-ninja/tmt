@@ -225,6 +225,11 @@ export function PageRowProjects({
  * (after showing what is known) and again after each write. A viewer who cannot write projects shows
  * nothing.
  */
+export interface PageProjectState {
+  labels: readonly string[];
+  refresh(): Promise<SpaceHome | undefined>;
+}
+
 export function PageProjects({
   transport,
   space,
@@ -249,7 +254,7 @@ export function PageProjects({
   pinRequest?: PagePinRequest;
   onPinState?(state: PagePinState | undefined): void;
   /** The page's projects as the list knows them, for the top bar's labels (#6611). */
-  onProjects?(names: readonly string[]): void;
+  onProjects?(state: PageProjectState | undefined): void;
 }) {
   const port = transport.management;
   const [home, setHome] = useState<SpaceHome>();
@@ -268,7 +273,7 @@ export function PageProjects({
   latest.current = transport;
   // Leaving the page cancels whatever list read is still running.
   const leaving = useRef<AbortController | undefined>(undefined);
-  const reading = useRef<Promise<void> | undefined>(undefined);
+  const reading = useRef<Promise<SpaceHome | undefined> | undefined>(undefined);
   useEffect(() => {
     const controller = (leaving.current = new AbortController());
     return () => {
@@ -286,12 +291,13 @@ export function PageProjects({
         if (signal?.aborted) return;
         rememberPages(latest.current, spaceRef.current, next.pages);
         setHome(next);
+        return next;
       } catch {
         // The picker keeps what it showed: the page itself is unaffected.
       }
     };
     if (!reading.current) {
-      const run: Promise<void> = read().finally(() => {
+      const run = read().finally(() => {
         if (reading.current === run) reading.current = undefined;
       });
       reading.current = run;
@@ -323,11 +329,13 @@ export function PageProjects({
   const listedPage = known?.find((candidate) => candidate.id === pageId);
   const pinned =
     port && listedPage && !listedPage.archived ? listedPage.pinned === true : undefined;
-  const projectKey = JSON.stringify(listedPage?.projects ?? []);
+  const projectKey = listedPage ? JSON.stringify(listedPage.projects ?? []) : undefined;
   useEffect(() => {
     // The bar names the projects only where the page shows them.
-    onProjects?.(port ? (JSON.parse(projectKey) as string[]) : []);
-  }, [projectKey, onProjects, port]);
+    onProjects?.(
+      port && projectKey ? { labels: JSON.parse(projectKey), refresh: load } : undefined,
+    );
+  }, [projectKey, onProjects, port, load]);
   useEffect(() => {
     onPinState?.(
       pinned === undefined

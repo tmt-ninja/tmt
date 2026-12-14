@@ -57,6 +57,7 @@ export function PageBarSummary({
   manual,
   placement = 'bar',
   attribution,
+  addLabel,
   status,
   labels,
   details,
@@ -80,6 +81,7 @@ export function PageBarSummary({
   placement?: 'bar' | 'meta';
   /** Title metadata after status and progress, before project labels. */
   attribution?: ReactNode;
+  addLabel?: ReactNode;
   /** What the status chip opens (#6652): a popover, or on a phone a sheet that also lists the
    * page's projects (`sheet` true). `close` shuts it, for a control inside that opens a window. */
   details?(sheet: boolean, close: () => void): ReactNode;
@@ -116,7 +118,8 @@ export function PageBarSummary({
   useLayoutEffect(() => {
     setTopbar(bar?.querySelector<HTMLElement>('.tmt-ui-topbar') ?? bar);
   }, [bar]);
-  const shown = labels.slice(0, LABELS);
+  // Leave space for the always-present Add label control in the title row.
+  const shown = labels.slice(0, addLabel ? 2 : LABELS);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   // The bar keeps only its status dot up to 900px (its labels leave first): the details open as a
   // sheet there, with the projects the bar no longer shows.
@@ -148,7 +151,7 @@ export function PageBarSummary({
       node
     );
   const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
-  if (!status && !viewerSubpages && shown.length === 0) return attribution ?? null;
+  if (!status && !viewerSubpages && shown.length === 0 && !addLabel) return attribution ?? null;
   const shownState = inMeta ? (
     label
   ) : (
@@ -260,37 +263,40 @@ export function PageBarSummary({
           </span>,
         )}
       {inMeta && attribution}
-      {inMeta &&
-        shown.length > 0 &&
-        metaItem(
-          /* The labels open the project picker under them, as the bar's did (#6652, #7305). */
-          <Labels
-            className="page-meta-labels"
-            title={labels.join(', ')}
-            {...(onLabels
-              ? {
-                  type: 'button' as const,
-                  'aria-label': text.pageBar.editLabels(labels.join(', ')),
-                  onClick: (event: MouseEvent<HTMLElement>) =>
-                    onLabels(event.currentTarget.getBoundingClientRect()),
-                }
-              : {})}
-          >
-            {shown.map((name) => (
-              <span className={`page-meta-label ${ui.chip}`} key={name}>
-                <span className={ui.chipLabel}>#{name}</span>
-              </span>
-            ))}
-            {labels.length > shown.length && (
-              <span
-                className={`page-meta-label ${ui.chip}`}
-                aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
-              >
-                <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
-              </span>
-            )}
-          </Labels>,
-        )}
+      {inMeta && (shown.length > 0 || addLabel) && (
+        <span className="page-meta-tags">
+          {shown.length > 0 && (
+            /* The labels open the project picker under them, as the bar's did (#6652, #7305). */
+            <Labels
+              className="page-meta-labels"
+              title={labels.join(', ')}
+              {...(onLabels
+                ? {
+                    type: 'button' as const,
+                    'aria-label': text.pageBar.editLabels(labels.join(', ')),
+                    onClick: (event: MouseEvent<HTMLElement>) =>
+                      onLabels(event.currentTarget.getBoundingClientRect()),
+                  }
+                : {})}
+            >
+              {shown.map((name) => (
+                <span className={`page-meta-label ${ui.chip}`} key={name}>
+                  <span className={ui.chipLabel}>#{name}</span>
+                </span>
+              ))}
+              {labels.length > shown.length && (
+                <span
+                  className={`page-meta-label ${ui.chip}`}
+                  aria-label={text.pageBar.moreLabels(labels.length - shown.length)}
+                >
+                  <span className={ui.chipLabel}>+{labels.length - shown.length}</span>
+                </span>
+              )}
+            </Labels>
+          )}
+          {addLabel}
+        </span>
+      )}
       {!inMeta && shown.length > 0 && (
         <Labels
           className="page-bar-labels"
