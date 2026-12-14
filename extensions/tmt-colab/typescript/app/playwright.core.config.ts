@@ -7,8 +7,23 @@ import { pageJourneys, isolatedJourneys } from './acceptance/harness/core-gate.j
 export default defineConfig({
   ...acceptance,
   projects: [
-    { name: 'core-pages', testDir: './acceptance', grep: pageJourneys },
-    { name: 'core-isolated', testDir: './acceptance', grep: isolatedJourneys },
+    {
+      name: 'core-pages',
+      testDir: './acceptance',
+      testMatch: ['**/page-conversion.spec.ts', '**/structured-page.spec.ts'],
+      grep: pageJourneys,
+    },
+    {
+      name: 'core-isolated',
+      testDir: './acceptance',
+      testMatch: [
+        '**/ask.spec.ts',
+        '**/attachments.spec.ts',
+        '**/export.spec.ts',
+        '**/reader.spec.ts',
+      ],
+      grep: isolatedJourneys,
+    },
   ],
   forbidOnly: true,
   reporter: process.argv.includes('--list')
