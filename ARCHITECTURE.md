@@ -148,8 +148,14 @@ rooms and orchestration authority; Digest owns its delivery, locks and deadlines
 Ops owns its extension data and disposable caches, not Core storage or the user's
 configuration. New public APIs need Core review.
 
+`go/cmd/tmt-ops` runs the independent Ops binary. `go/internal/ops` owns
+commands, state and the board. Its `run` package owns process and terminal I/O.
+`go/internal/tui` and `go/internal/tuicomponents` supply presentation.
+The Ops archive stamps `go/internal/ops/VERSION` and carries the authored skills
+and generated extension declaration.
+
 Board paint and input perform no I/O; workers own acquisition and effects.
-`tmt-tui-components` is a portable presentation leaf with no terminal dependencies;
+The Rust `tmt-tui-components` is a portable presentation leaf with no terminal dependencies;
 `tmt-tui` adds the native adapter, and `tmt-tui-wasm` exposes its bounded role-only wire format.
 `tmt-tui` is an application-neutral presentation leaf: it acquires no terminal,
 clock, persistence or provider data and has no reverse product dependency.

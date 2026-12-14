@@ -204,13 +204,13 @@ mod tests {
     fn a_handle_test_outside_the_style_layer_is_found_and_the_list_stays_exact() {
         let sources = [
             source(
-                "tmt-ops",
+                "tmt-remote",
                 "board.rs",
                 "fn f() -> bool { std::io::stdout().is_terminal() }",
             ),
-            source("tmt-ops", "consent.rs", "use std::io::IsTerminal;"),
+            source("tmt-remote", "consent.rs", "use std::io::IsTerminal;"),
             source(
-                "tmt-ops",
+                "tmt-remote",
                 "tests_only.rs",
                 "#[cfg(test)] fn f() -> bool { std::io::stdin().is_terminal() }",
             ),
@@ -220,7 +220,7 @@ mod tests {
                 "fn f() -> bool { std::io::stdin().is_terminal() }",
             ),
             source(
-                "tmt-ops",
+                "tmt-remote",
                 "main.rs",
                 "fn f(i: Interaction) -> Mode { i.view() }",
             ),
@@ -228,10 +228,10 @@ mod tests {
         assert_eq!(
             violations(
                 &sources,
-                &[("tmt-ops", "consent.rs"), ("tmt-cli", "gone.rs")]
+                &[("tmt-remote", "consent.rs"), ("tmt-cli", "gone.rs")]
             ),
             [
-                "tmt-ops/board.rs: tests a terminal itself; use tmt_cli_style::Interaction",
+                "tmt-remote/board.rs: tests a terminal itself; use tmt_cli_style::Interaction",
                 "tmt-cli/gone.rs: no longer tests a terminal; remove it from the interaction migration list",
             ]
         );

@@ -7,8 +7,7 @@ commands, the admitted spellings and the parity gate.
 (cd rust && cargo test --locked -p tmt-tui)
 (cd rust && cargo +1.95.0 test --locked -p tmt-tui)
 (cd rust && cargo test --locked -p tmt-cli --test architecture)   # component and dependency changes
-(cd rust && cargo test --locked -p tmt-ops)                     # source adapter, board/list parity fixture
-(cd rust && cargo test --locked -p tmt-ops board::composition)  # composition changes
+(cd go && env -u TMUX -u TMUX_PANE go test ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...)
 ```
 
 ## Utility spellings
@@ -111,18 +110,8 @@ A board PR that intentionally changes captured output
 sends the decoded cell/style/hit diff to the owning UX lead and gets approval **before**
 regenerating the baseline. The regeneration is its own commit in that PR.
 
-The read-only inspector decodes cell runs and styles, reports hit/tab/row-start changes,
-and requires list text/JSON to stay byte-identical:
-
-```bash
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-ops inspect_markup_parity_diff -- --ignored --nocapture
-```
-
-After approval, regenerate with:
-
-```bash
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-ops regenerate_markup_parity_fixture -- --ignored
-```
-
-Attribute every change to the PR's approved behavior and review hit identities and list
-bytes; unexplained changes block handoff. Normal tests never write the fixture.
+Run the Go checks above. `go/internal/ops/board_oracle_test.go` decodes
+`testdata/board/home/tests/oracle.json`. Scene tests paint into real Go buffers.
+Compare decoded lines, style runs, hits, tabs, row starts, inputs and actions.
+Preserve list text and JSON. Normal tests never rewrite the baseline.
+Unexplained changes block handoff.

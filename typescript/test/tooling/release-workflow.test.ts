@@ -2317,7 +2317,7 @@ describe('README GitHub-only install and upgrade origin (#6314)', () => {
 });
 
 describe('cli release version source (#6938, phase 2)', () => {
-  it('reads the cli version from go/VERSION and the other products from Cargo', () => {
+  it('reads independent CLI and Ops versions from Go and the remaining products from Cargo', () => {
     const prepare = read('.github/workflows/native-release-prepare.yml');
     const start = prepare.indexOf(
       '      - name: Merge with cargo-dist and verify bootstrap inputs\n'
@@ -2326,7 +2326,9 @@ describe('cli release version source (#6938, phase 2)', () => {
     const step = prepare.slice(start, prepare.indexOf('\n      - ', start + 1));
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
-    expect(step).toContain('            version=$(cat go/VERSION)\n          else\n');
+    expect(step).toContain(
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          else\n'
+    );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(
       step.indexOf('version=$(cat go/VERSION)')

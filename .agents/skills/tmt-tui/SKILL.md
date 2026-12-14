@@ -7,20 +7,12 @@ description: Verify the internal TUI markup crate (`rust/crates/tmt-tui`) - XML 
 
 ## Drawing boundary
 
-Squad consumes drawing primitives through `tmt-tui`. The native architecture
-test's `architecture/board_widgets.rs` checks Squad's production module tree
-with the existing syn collector, including qualified, imported, aliased and
-macro-token widget paths. Widget traits and state are infrastructure; unrelated
-CLI/TOML tables and test-only code remain outside the primitive prohibition.
-
-The guard's exception list is empty: any raw widget in Squad's production tree
-fails, and an exception needs a documented boundary decision. The surface map
-belongs to [tmt-ops-dev](../tmt-ops-dev/SKILL.md).
-
-Run `CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-cli --test architecture`
-from `rust/`. It includes a clean source-tree control and a seeded raw-widget
-failure through real module discovery. Keep the frozen parity gate in the
-development reference below; unexplained differences block handoff.
+Ops paints with `go/internal/tui` and `go/internal/tuicomponents`. Board
+surfaces own application data and effects. Keep the drawing leaves independent
+of Ops and of terminal acquisition. `go/internal/archtest` checks package
+boundaries, and the [Ops surface map](../tmt-ops-dev/SKILL.md) identifies
+the board owners. The Rust crates still own the portable markup and WASM
+contracts. Run the frozen parity gate in the development reference below.
 
 ## Terminal screen
 

@@ -22,7 +22,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { workspaceVersion } from '../support/workspace-version.js';
 import {
   loginName,
   parseWholeStdout,
@@ -36,8 +35,7 @@ import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private
 
 // Scenario-local selector: the built squad extension, never an installed copy.
 const squadExecutable =
-  process.env.TMT_TEST_OPS ??
-  fileURLToPath(new URL('../../../rust/target/debug/tmt-ops', import.meta.url));
+  process.env.TMT_TEST_OPS ?? fileURLToPath(new URL('../../../go/bin/tmt-ops', import.meta.url));
 
 /** The sandbox's own tmux server: a private socket under its root, the real tmux on PATH. */
 function startPrivateTmux(
@@ -55,7 +53,9 @@ function startPrivateTmux(
 /** Puts the sole shipped `tmt-ops` command on the sandbox PATH. */
 function installSquad(sandbox: Sandbox, boardHost?: 'hosted'): string {
   if (!path.isAbsolute(squadExecutable) || !statSync(squadExecutable).isFile()) {
-    throw new Error(`Build tmt-ops first (cargo build -p tmt-ops): ${squadExecutable}`);
+    throw new Error(
+      `Build tmt-ops first (cd go && go build -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops): ${squadExecutable}`
+    );
   }
   const bin = path.join(sandbox.root, 'bin');
   mkdirSync(bin);
@@ -250,7 +250,10 @@ async function readyContextFixture(sandbox: Sandbox, file: string, payload: stri
 }
 
 /** The version tmt-ops reports: its package version. */
-const squadVersion = workspaceVersion('tmt-ops');
+const squadVersion = readFileSync(
+  new URL('../../../go/internal/ops/VERSION', import.meta.url),
+  'utf8'
+).trim();
 
 describe('squad extension', () => {
   const crewFields = ['member', 'state', 'task', 'pr_link', 'model', 'tok_1', 'tok_2', 'tok_3'];
@@ -2505,7 +2508,7 @@ o = "run touch ${marker}"
       ]);
       const example = readFileSync(
         new URL(
-          '../../../extensions/tmt-ops/rust/tmt-ops/src/rows/fixtures/uncovered-tracks.toml',
+          '../../../go/internal/ops/testdata/rows/fixtures/uncovered-tracks.toml',
           import.meta.url
         ),
         'utf8'

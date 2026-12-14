@@ -1,4 +1,4 @@
-// Code ported from extensions/tmt-ops/rust/tmt-ops/src/action/workspace.rs SPECS.
+// Workspace action grammar.
 
 package ops
 

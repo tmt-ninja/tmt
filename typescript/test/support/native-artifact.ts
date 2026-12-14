@@ -78,7 +78,9 @@ export async function createArtifact(
   const source =
     product === 'cli'
       ? sources.cli?.executable
-      : path.resolve(`../rust/target/debug/tmt-${product}`);
+      : product === 'ops'
+        ? path.resolve('../go/bin/tmt-ops')
+        : path.resolve(`../rust/target/debug/tmt-${product}`);
   if (source === undefined) throw new Error(`Missing ${product} executable for artifact fixture.`);
   const executable = path.join(root, executableName);
   writeExecutable(executable, Buffer.concat([readFileSync(source), executableSuffix]));

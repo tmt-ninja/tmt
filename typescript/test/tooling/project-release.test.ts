@@ -42,7 +42,10 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 // synthetic so this suite needs no host Go toolchain (ci-scope.test.ts pins the real read).
 const workspace = {
   ...readCargoWorkspace(repositoryRoot),
-  goTmt: { packages: ['go/cmd/tmt'], embedded: [] },
+  goSources: {
+    cli: { packages: ['go/cmd/tmt'], embedded: [] },
+    ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
+  },
 };
 // Synthetic files live only in temporary repositories; derive the product root from the map.
 const opsRoot = map.components.find((component) => component.name === 'ops')!.owns[0];
@@ -482,8 +485,8 @@ describe('full repository-state release sweep', () => {
         products:
           // rust/crates counts for the Go CLI only through its Go commands (#6938, #7485).
           leaf === 'tmt-invoke'
-            ? ['colab', 'digest', 'driver-herdr', 'ops', 'remote']
-            : ['colab', 'digest', 'ops', 'remote'],
+            ? ['colab', 'digest', 'driver-herdr', 'remote']
+            : ['colab', 'digest', 'remote'],
         unpublished: [],
       });
       expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
@@ -493,12 +496,16 @@ describe('full repository-state release sweep', () => {
     }
   );
 
-  it('requires activated Ops publication for shared leaves and attributes TUI only to Ops', () => {
+  it('keeps Rust leaves out of the Go Ops release and attributes its executable to Ops', () => {
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['colab', 'digest', 'driver-herdr', 'ops', 'remote'],
+      products: ['colab', 'digest', 'driver-herdr', 'remote'],
       unpublished: [],
     });
     expect(affectedProducts(['rust/crates/tmt-tui/src/lib.rs'], actualMap, workspace)).toEqual({
+      products: [],
+      unpublished: ['tmt-tui'],
+    });
+    expect(affectedProducts(['go/cmd/tmt-ops/main.go'], actualMap, workspace)).toEqual({
       products: ['ops'],
       unpublished: [],
     });
@@ -523,7 +530,7 @@ describe('full repository-state release sweep', () => {
         };
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
-          text: 'tmt-ops 0.1.0-alpha.1',
+          text: '',
           waiting:
             leaf === 'tmt-invoke'
               ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr', 'Awaiting remote']
@@ -555,7 +562,7 @@ describe('full repository-state release sweep', () => {
         expect(row.status).toBe('Released');
         if (leaf === 'tmt-invoke') expect(row.text).toContain('tmt-driver-herdr 0.1.0-alpha.1');
         expect(row.text).not.toContain('tmt-cli');
-        expect(row.text).toContain('tmt-ops 0.1.0-alpha.1');
+        expect(row.text).not.toContain('tmt-ops');
         expect(row.text).toContain('tmt-digest 0.1.0-alpha.1');
         expect(row.waiting).toEqual([]);
         expect(writes(api)).toHaveLength(0);
@@ -612,7 +619,7 @@ describe('full repository-state release sweep', () => {
         map,
         workspace
       )
-    ).toEqual({ products: ['cli', 'ops'], unpublished: [] });
+    ).toEqual({ products: ['cli', 'ops'], unpublished: ['tmt-tui'] });
     expect(affectedProducts(['extensions/tmt-remote/rust/a.rs'], map).products).toEqual(['remote']);
     expect(affectedProducts(['extensions/tmt-colab/rust/a.rs'], map)).toEqual({
       products: ['colab'],

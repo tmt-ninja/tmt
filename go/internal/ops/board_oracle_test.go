@@ -19,7 +19,7 @@ import (
 // every frame's text lines and style runs, recorded from the native board.
 // The Go board paints into a tui.Buffer and must reproduce both exactly.
 
-var boardOraclePath = filepath.Join("..", "..", "..", "extensions", "tmt-ops", "rust", "tmt-ops", "src", "board", "home", "tests", "oracle.json")
+var boardOraclePath = filepath.Join("testdata", "board", "home", "tests", "oracle.json")
 
 type oracleFrame struct {
 	State, Look          string

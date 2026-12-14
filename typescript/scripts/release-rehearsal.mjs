@@ -11,6 +11,9 @@ import { productOfComponent, DIGEST_PRICING } from './native-release-policy.mjs'
 // actions that run the prepare pipeline. Bundled frontend sources are deliberately absent: their
 // own PR checks build them, and a frontend edit alone must not select a rehearsal.
 const SHARED_INPUTS = new Set([
+  'go/scripts/go-native-artifact.sh',
+  'go/scripts/go-dist-plan.py',
+  'go/scripts/go-dist-manifest.py',
   'rust/Cargo.lock',
   'rust/Cargo.toml',
   'rust/rust-toolchain.toml',
@@ -73,6 +76,7 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
     return all;
   const selected = new Set();
   for (const path of paths) {
+    if (path === 'go/internal/ops/VERSION' && all.includes('ops')) selected.add('ops');
     if (path === DIGEST_PRICING.source && all.includes('digest')) selected.add('digest');
     if (
       all.includes('cli') &&

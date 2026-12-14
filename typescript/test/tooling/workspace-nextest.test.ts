@@ -627,7 +627,7 @@ it('keeps recovery and bounded failure evidence token-free and gives only the co
   const producer = workflow.split('\n  producer:\n')[1].split('\n  consumers:')[0];
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];
   const aggregate = workflow.split('\n  aggregate:\n')[1];
-  expect(producer.match(/\n      - /g)).toHaveLength(15);
+  expect(producer.match(/\n      - /g)).toHaveLength(16);
   expect(consumers.match(/\n      - /g)).toHaveLength(8);
   expect(aggregate.match(/\n      - /g)).toHaveLength(7);
   expect(workflow.match(/actions: read/g)).toHaveLength(1);
@@ -722,7 +722,7 @@ it('renders a producer receipt from the proof and original upload outputs only o
   });
 });
 
-it('keeps Ops on common setup plus Cargo/architecture while full scope owns the partition path', () => {
+it('keeps Ops on common setup plus Go and architecture while full scope owns the partition path', () => {
   const workflow = readFileSync(
     new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
     'utf8'
@@ -756,6 +756,7 @@ it('keeps Ops on common setup plus Cargo/architecture while full scope owns the 
       'name: Preserve independent inventory and phase evidence',
       "always() && inputs.scope == 'full'",
     ],
+    ['name: Set up Go for Ops', "inputs.scope == 'ops'"],
     ['name: Test Ops and architecture', "inputs.scope == 'ops'"],
   ]);
   expect(steps).toHaveLength(guards.size);
@@ -764,7 +765,9 @@ it('keeps Ops on common setup plus Cargo/architecture while full scope owns the 
     expect(guards.has(name), name).toBe(true);
     expect(step.match(/^        if: (.+)$/m)?.[1], name).toBe(guards.get(name));
     if (name === 'name: Test Ops and architecture') {
-      expect(step).toContain('cargo test --locked -p tmt-ops');
+      expect(step).toContain(
+        'go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...'
+      );
       expect(step).toContain('cargo test --locked -p tmt-cli --test architecture');
     }
   }

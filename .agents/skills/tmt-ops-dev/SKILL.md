@@ -34,60 +34,27 @@ root architecture map.
 
 ## Board surface ownership
 
-`board/view.rs` owns frame orchestration and one frame-level hit/scroll-map reset.
-The interactive board acquires the global workspace once and selects its
-terminal destination through `shell::OpsShell`. The [`OpsTab` inventory](../../../extensions/tmt-ops/rust/tmt-ops/src/board/shell/mod.rs)
-owns the destination list.
+The board lives in `go/internal/ops`. [board_view.go](../../../go/internal/ops/board_view.go)
+owns frame orchestration, the frame hit and scroll reset and the `OpsTab` inventory.
+`board_app.go` holds interactive state. `board_header.go` and `board_footer.go`
+paint the shell, `board_body.go` lays out the body and `board_workspace.go`
+owns workspace selection. Keep hits tied to the target the user saw.
+`board_row_detail.go` owns shared in-place detail. Conversation, cron,
+checklists, unread overlays and orchestration keep their own `board_*.go`
+files. `board_menu.go` owns the action menu. `board_reload.go` and
+`board_resume.go` handle [reload](references/board.md#reload-in-place).
+`run` owns the terminal and worker lifecycle. Paint and input do no I/O.
 
-| Module                | Responsibility                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| `shell`               | Scoped destination selection, outside editors and overlays                                |
-| `workspace::observe`  | Roster, room and document projection from one acquisition                                 |
-| `workspace::render`   | Dense tree, clipped hits, squad detail and management dialog                              |
-| `workspace::manage`   | Frozen management operations and guarded effects                                          |
-| `new_member`          | New/Edit forms, changed-only saves and frozen host launch                                 |
-| `app::workspace`      | UUID selection, effective bindings and workspace routing                                  |
-| `conversation`        | Shared selected-agent response, source and follow state                                   |
-| `view::waiting`       | WP1 composer and completion geometry                                                      |
-| `view::header/footer` | Summary, meters and effective action hints                                                |
-| `home::limits/paint`  | Existing Usage-band quota presentation over held data                                     |
-| `view::overlays`      | Shared overlay dispatch                                                                   |
-| `unread_overlay`      | Scoped read evidence, list/detail selection and confirmation; child surface/input modules |
-| `orchestration`       | Terminal route matrix, inspector, public reads and decode, preview/apply writes on lane   |
-
-`board/row_detail.rs` owns the shared in-place detail projection and renderer,
-expansion reconciliation, worker-acquired reply cache and read-only full-reply
-reader. The workspace conversation and cron surfaces reuse its source and reply
-projection. Notebook/source utilities retain their independent CLI/data owners;
-they are not a separate interactive Notes destination.
-
-Every strip, border and scroll line is painted through `tmt-tui` (`Strip`,
-`Outline`, `Modal`): no board module names a ratatui widget. The action menu is a
-`tmt-modal` list surface built per menu in `board/menu_surface.rs` (its title is
-the row or request name); `Action::order` orders its entries, the selected row's
-actions before the board's.
-
-`board/reload.rs` and `board/resume.rs` own the in-place reload trigger, `exec`
-and snapshot file; `board/app/carry.rs` owns what `App` captures and restores
-([Reload in place](references/board.md#reload-in-place)).
-
-`App`, terminal/worker lifecycle, acquisition, `Scrolls` (position math; it paints
-its lines and overflow indicator through `Strip`), home and shared TUI
-components keep their separate owners. Workspace dispatch owns interactive row
-starts and hits. `home` retains shared counts, rates, limits and admitted scene
-utilities. Integrated renderer tests live in `view/tests.rs` and workspace tests;
-the frozen baseline gate remains in the TUI development reference.
-
-Raw ratatui widget enforcement and its verification belong to the
-[tmt-tui skill](../tmt-tui/SKILL.md). A surface split preserves captured cells,
-styles, hits and list bytes; it grants no parity-regeneration permission.
+The [TUI skill](../tmt-tui/SKILL.md) owns drawing and parity. Surface changes
+preserve captured cells, styles, hits and list bytes unless the lead approves
+a decoded delta before recording.
 
 ## Digest ownership
 
-`management.rs` shares active-actor and user-or-current-lead admission with cron;
-cron retains its original errors and tests. `digest_command.rs` owns bounded compound
+`digest_owner.go` shares active-actor and user-or-current-lead admission with cron;
+cron retains its original errors and tests. `digest_command.go` owns bounded compound
 s/m/h duration parsing (1s–24h), command output and Core revision-conflict guidance.
-`digest.rs` owns the typed optional policy projection, UUID deduplication and one
+`digest.go` owns the typed optional policy projection, UUID deduplication and one
 bounded `digest.policy.show` (up to 256 identities) per list/board acquisition.
 Eligible UUIDs come from the acquired `rooms.roster` snapshots, whose contract
 excludes retired/nonmembers; document-shaped objects cannot add eligible identities.
@@ -105,17 +72,17 @@ and injected-clock renderer checks alongside unchanged cron tests.
 
 ## Row labels
 
-`labels.rs` owns what extensions supply for member rows: the status-document reader
+`board_labels.go` owns what extensions supply for member rows: the status-document reader
 (contract: the supplier's own, `extensions/<name>/contracts`), its validation, and the
-background `Reader`. It names no extension; `[labels] sources` is data. `board/row_chips.rs`
+background `Reader`. It names no extension; `[labels] sources` is data. `board_row_chips.go`
 is the only place that decides what a row's chips are (supplied labels, else the digest
 policy chip) and how many fit; every surface asks it for the room left after the member's
 name and whole state, and paints roles, never sources.
-A label's one possible action is a `choose` (`labels/action.rs`): the source lists the
+A label's one possible action is a `choose` (`board_member_labels.go`): the source lists the
 options and the argv that applies one, with the namespace of the supplying source as
 `argv[0]` and exactly one whole `{value}` element. `Choose::argv` is the only place a
 value enters an argv; `Core::succeeds` spawns it with no shell. `run` actions have no
-consumer, so such a label stays display-only. `board/digest.rs` owns the change: `grant`
+consumer, so such a label stays display-only. `board_digest_actions.go` owns the change: `grant`
 (on the lane, never the board thread) resolves the person with `management::actor` and
 admits them for `management::DIGEST`; `apply` admits again, runs the argv and words the
 result, so a refused or failed change is never reported as saved. The menu and the
@@ -153,10 +120,9 @@ grammar or key tables into the references below.
   `TMT_EXECUTABLE` (or `tmt` on PATH). `resume --show` emits JSON itself and
   rejects `--json`. `runner` maps read results and errors onto `tmt-invoke` for
   bounded capture. An explicitly confirmed member-session handoff restores the
-  terminal and stops workers before execing public `tmt resume` in this pane. No TMT crate depends on Squad; the
-  architecture guard enforces both directions for Cargo dependencies and source
-  references. Runtime TMT dependencies are the neutral leaves `tmt-cli-style`,
-  `tmt-extension-state`, `tmt-invoke`, `tmt-job-calendar` and `tmt-tui`.
+  terminal and stops workers before execing public `tmt resume` in this pane. Go architecture tests
+  protect the public Core boundary. The command imports only `internal/ops`
+  and `internal/ops/run` from the module.
 - A squad is the core room `squad-<name>`. Member fields are identity metadata
   `squad.<name>.<field>`; Squad has no membership store of its own.
 - Squad-owned data lives under `<dataRoot>/ops` (`storage.root` from `tmt api`),
