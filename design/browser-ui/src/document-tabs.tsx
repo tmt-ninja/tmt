@@ -91,7 +91,7 @@ export interface BrowserDocumentTabsProps {
   label: string;
   onSelect(id: string): void;
   onClose(id: string): void;
-  /** Close every tab but this one; the phone's sheet offers it. */
+  /** Close every tab but this one; available in both lists. */
   onCloseOthers?(id: string): void;
   words?: BrowserDocumentTabsWords;
 }
@@ -150,6 +150,38 @@ export function BrowserDocumentTabs({
     focus(next);
   };
   const attention = hidden.some((tab) => tab.attention);
+  const closeOthers = onCloseOthers && current !== undefined && tabs.length > 1 && (
+    <button type="button" onClick={() => onCloseOthers(current)}>
+      {words.closeOthers}
+    </button>
+  );
+  const row = (tab: BrowserDocumentTab) => (
+    <li key={tab.id} aria-current={tab.id === current ? 'page' : undefined}>
+      <button
+        type="button"
+        onClick={() => {
+          setListOpen(false);
+          onSelect(tab.id);
+        }}
+      >
+        <TabIcon tab={tab} />
+        <span className={c.tabTitle}>{tab.title}</span>
+        {tab.attention && <span className="tmt-ui-attention-dot" aria-hidden="true" />}
+      </button>
+      {tab.id === current ? (
+        <Check className={c.tabIcon} aria-hidden="true" />
+      ) : (
+        <button
+          type="button"
+          className={c.tabClose}
+          aria-label={words.close(tab.title)}
+          onClick={() => onClose(tab.id)}
+        >
+          <X aria-hidden="true" />
+        </button>
+      )}
+    </li>
+  );
   if (documentTabsCompact(width))
     return (
       <div className={c.tabs} ref={strip} data-compact="">
@@ -171,40 +203,9 @@ export function BrowserDocumentTabs({
           <div className={c.sheet} role="dialog" aria-label={words.count(tabs.length)}>
             <div className={c.sheetHead}>
               <strong>{words.count(tabs.length)}</strong>
-              {onCloseOthers && current !== undefined && tabs.length > 1 && (
-                <button type="button" onClick={() => onCloseOthers(current)}>
-                  {words.closeOthers}
-                </button>
-              )}
+              {closeOthers}
             </div>
-            <ul className={c.list}>
-              {tabs.map((tab) => (
-                <li key={tab.id} aria-current={tab.id === current ? 'page' : undefined}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setListOpen(false);
-                      onSelect(tab.id);
-                    }}
-                  >
-                    <TabIcon tab={tab} />
-                    <span className={c.tabTitle}>{tab.title}</span>
-                    {tab.attention && <span className="tmt-ui-attention-dot" aria-hidden="true" />}
-                    {tab.id === current && <Check className={c.tabIcon} aria-hidden="true" />}
-                  </button>
-                  {tab.id !== current && (
-                    <button
-                      type="button"
-                      className={c.tabClose}
-                      aria-label={words.close(tab.title)}
-                      onClick={() => onClose(tab.id)}
-                    >
-                      <X aria-hidden="true" />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <ul className={c.list}>{tabs.map(row)}</ul>
           </div>
         )}
       </div>
@@ -264,21 +265,8 @@ export function BrowserDocumentTabs({
           </button>
           {listOpen && (
             <ul className={c.list} aria-label={words.more(hidden.length)}>
-              {hidden.map((tab) => (
-                <li key={tab.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setListOpen(false);
-                      onSelect(tab.id);
-                    }}
-                  >
-                    <TabIcon tab={tab} />
-                    <span className={c.tabTitle}>{tab.title}</span>
-                    {tab.attention && <span className="tmt-ui-attention-dot" aria-hidden="true" />}
-                  </button>
-                </li>
-              ))}
+              {hidden.map(row)}
+              {closeOthers && <li>{closeOthers}</li>}
             </ul>
           )}
         </div>

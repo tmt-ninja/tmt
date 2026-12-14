@@ -30,14 +30,34 @@ for (const theme of ['light', 'dark'])
         await expect(more).toHaveText('+3');
         // A page behind "+3" needs the reader, so the button carries the dot.
         await expect(more.locator('.tmt-ui-attention-dot')).toHaveCount(1);
+        const activeClose = tabs.first().getByRole('button');
+        const inactiveClose = tabs.nth(1).locator('.tmt-ui-document-tab-close');
+        await expect(activeClose).toBeVisible();
+        await expect(inactiveClose).toHaveCSS('visibility', 'hidden');
         await capture('row');
+        await tabs.nth(1).hover();
+        await expect(inactiveClose).toBeVisible();
+        await expect(activeClose).toBeVisible();
+        await capture('hover');
+        await more.hover();
+        await expect(inactiveClose).toHaveCSS('visibility', 'hidden');
+        await tabs.nth(1).focus();
+        await expect(inactiveClose).toBeVisible();
         await more.click();
-        await expect(
-          strip.getByRole('list', { name: '3 more tabs' }).getByRole('button'),
-        ).toHaveText(['TUI: polish and fixes', 'tmt-mkt tracking', 'Settings notes']);
+        const list = strip.getByRole('list', { name: '3 more tabs' });
+        await expect(list.getByRole('button')).toHaveText([
+          'TUI: polish and fixes',
+          '',
+          'tmt-mkt tracking',
+          '',
+          'Settings notes',
+          '',
+          'Close others',
+        ]);
+        await expect(list.locator('.tmt-ui-document-tab-close')).toHaveCount(3);
         await capture('more');
         // Opening one puts it in the row's last place.
-        await strip.getByRole('button', { name: 'tmt-mkt tracking' }).click();
+        await list.getByRole('button', { name: 'tmt-mkt tracking', exact: true }).click();
         await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
         // The selected tab keeps its attention label alongside the visible title.
         await expect(tabs.last().locator('.tmt-ui-document-tab-title')).toHaveText(
@@ -51,23 +71,53 @@ for (const theme of ['light', 'dark'])
         await expect(tabs.first()).toBeFocused();
         await page.keyboard.press('Delete');
         await expect(strip.getByRole('tab', { name: /GUI discussion board/ })).toHaveCount(0);
+        await strip.getByRole('button', { name: '2 more tabs' }).click();
+        await strip.getByRole('button', { name: 'Close Settings notes' }).click();
+        await expect(strip.getByRole('button', { name: '1 more tab' })).toBeVisible();
+        await expect(strip.getByText('Settings notes')).toHaveCount(0);
+        await strip.getByRole('button', { name: 'Close others' }).click();
+        await expect(tabs).toHaveCount(1);
+        await expect(tabs.first()).toHaveAttribute('title', 'tmt-mkt tracking');
+        await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
       } else {
         await expect(strip.getByRole('tab')).toHaveCount(0);
         const count = strip.getByRole('button', { name: '9 tabs' });
         await expect(count).toBeInViewport({ ratio: 1 });
         await expect(count).toHaveText('9');
         await expect(count.locator('.tmt-ui-attention-dot')).toHaveCount(1);
+        await expect(count).toHaveCSS('border-top-style', 'solid');
+        await expect(count).toHaveCSS('border-top-width', '1px');
+        await expect(count).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
         await capture('count');
         await count.click();
         const sheet = strip.getByRole('dialog');
         await expect(sheet).toHaveAccessibleName('9 tabs');
         await expect(sheet.locator('li')).toHaveCount(9);
         await expect(sheet.locator('li[aria-current="page"]')).toHaveText('GUI discussion board');
+        const centers = await sheet.locator('li > :last-child').evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const rect = node.getBoundingClientRect();
+            return rect.x + rect.width / 2;
+          }),
+        );
+        expect(centers).toHaveLength(9);
+        expect(new Set(centers).size).toBe(1);
+        expect(centers[0]).toBeGreaterThan(width - 32);
+        const dots = await sheet
+          .locator('.tmt-ui-attention-dot')
+          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));
+        expect(dots).toHaveLength(2);
+        expect(dots[0]).toBe(dots[1]);
+        expect(dots[0]).toBeGreaterThan(width - 56);
         // The sheet stays inside the window.
         const box = (await sheet.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(width);
         await capture('sheet');
+        await sheet.getByRole('button', { name: 'Close Settings notes' }).click();
+        await expect(sheet.locator('li')).toHaveCount(8);
+        await expect(sheet.getByText('Settings notes')).toHaveCount(0);
+        await expect(sheet.locator('li[aria-current="page"]')).toHaveText('GUI discussion board');
         await sheet.getByRole('button', { name: 'Close others' }).click();
         await expect(sheet.locator('li')).toHaveCount(1);
       }

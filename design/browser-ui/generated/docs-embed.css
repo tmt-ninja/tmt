@@ -3047,6 +3047,14 @@ svg.tmt-ui-tree-chevron {
   width: 12px;
   height: 12px;
 }
+.tmt-ui-document-tab .tmt-ui-document-tab-close {
+  visibility: hidden;
+}
+.tmt-ui-document-tab[aria-selected='true'] .tmt-ui-document-tab-close,
+.tmt-ui-document-tab:hover .tmt-ui-document-tab-close,
+.tmt-ui-document-tab:focus-within .tmt-ui-document-tab-close {
+  visibility: visible;
+}
 .tmt-ui-document-tab-close:hover {
   background: var(--tmt-ui-surface-hover);
   color: var(--tmt-ui-color-text);
@@ -3069,6 +3077,15 @@ svg.tmt-ui-tree-chevron {
   font: inherit;
   cursor: pointer;
 }
+:where(.tmt-ui-document-tabs[data-compact]) .tmt-ui-document-tabs-more > button {
+  box-sizing: border-box;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  background: var(--tmt-ui-surface-sheet);
+}
+.tmt-ui-document-tabs[data-compact] .tmt-ui-document-tabs-more > button:focus-visible {
+  border-color: var(--tmt-ui-color-focus);
+  outline: 0;
+}
 .tmt-ui-document-tabs-more > button:hover,
 .tmt-ui-document-tabs-more > button[aria-expanded='true'] {
   background: var(--tmt-ui-surface-hover);
@@ -3088,11 +3105,22 @@ svg.tmt-ui-tree-chevron {
   background: var(--tmt-ui-surface-command);
   list-style: none;
 }
-.tmt-ui-document-tabs-list button {
+.tmt-ui-document-tabs-list li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: var(--tmt-ui-space-s);
+  border-radius: var(--tmt-ui-radius-field);
+}
+.tmt-ui-document-tabs-list li > .tmt-ui-document-tab-icon {
+  width: 20px;
+}
+.tmt-ui-document-tabs-list li > button:first-child {
   display: flex;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
@@ -3102,7 +3130,7 @@ svg.tmt-ui-tree-chevron {
   text-align: start;
   cursor: pointer;
 }
-.tmt-ui-document-tabs-list button:hover {
+.tmt-ui-document-tabs-list li > button:first-child:hover {
   background: var(--tmt-ui-surface-hover);
 }
 .tmt-ui-document-tab-icon {
@@ -3150,11 +3178,7 @@ svg.tmt-ui-tree-chevron {
   border: 0;
   padding: 0;
 }
-.tmt-ui-document-tabs-sheet li {
-  display: flex;
-  align-items: center;
-}
-.tmt-ui-document-tabs-sheet li[aria-current='page'] > button:first-child {
+.tmt-ui-document-tabs-sheet li[aria-current='page'] {
   background: var(--tmt-ui-surface-hover);
 }
 

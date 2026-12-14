@@ -1226,8 +1226,9 @@ state, a React component.
   the part. The capsule menu's own tree is the shell rail's nested rows (`ShellMenuItem.children`).
 - **Document tabs** (`document-tabs.css`, #7522): `BrowserDocumentTabs` draws the pages open in a
   window as one row that never wraps; tabs that do not fit wait behind "+N" and the current one stays
-  on the row. A strip narrower than two tabs draws one count button whose sheet lists, switches and
-  closes them. Drawing only: the host owns which pages are open and their attention.
+  on the row. Inactive tabs reveal their close button on hover or focus. A narrow strip draws one
+  count button. Both its sheet and the overflow list offer individual close buttons and, when the
+  host supplies `onCloseOthers`, Close others. The host owns the open pages and their attention.
 - **Work home parts** (`work.css`, #6474): their stylesheet is `@tmt/browser-ui/work.css`. Work home and design-system frames
   declaring a Work display part load the same rules. The React display parts are exported by
   `@tmt/browser-ui/work-display`. Every work
