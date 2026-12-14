@@ -69,10 +69,10 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   inputs retain full verification; prose without build/runtime consumers selects
   only Code quality. Selection covers every path, recording owner, rule, selection
   and map digest; summaries detail the first 100 paths and group the rest by rule/count.
-- Scope is `ops` only when every native-selecting path is Ops-owned: retain its
-  Cargo checks, architecture guard, native tests and E2E under existing names;
-  keep unchanged Core CLI builds and their proofs out of that scope. Shared,
-  CLI-owned or unknown native inputs require full scope.
+- Scope is `ops` only when every native-selecting path is Ops-owned. It runs
+  Go board and architecture checks, Rust architecture, Unit tests, the runtime
+  build, native process tests and scoped E2E. Shared, CLI-owned or unknown
+  native inputs require full scope.
 - Colab browser source/test/spec trees select Code quality, browser lanes and the gating
   `colab-chrome` job without the full native gate.
   Native chrome CSS, release-build inputs, entry/build/config, public assets,
@@ -356,8 +356,7 @@ closure IDs/digests. Schema 2 separates producer from actual execution attempt;
 result names contain both. Cargo-built runtime examples are archive inputs and
 consumers verify restored executable paths before testing.
 
-`ci.yml` uses four consumers for full scope (#7096). Ops retains its existing
-Cargo/architecture route without consumers. The trusted-main workspace result
+`ci.yml` uses four consumers for full scope (#7096). Ops runs its Go and Rust architecture checks without partition consumers. The trusted-main workspace result
 requires collection bound to the requested count. Recovery admits 2–4 partitions
 and selects each partition's latest actual success
 within three attempts of one producer generation. Newer failed/cancelled/incomplete executions refuse,

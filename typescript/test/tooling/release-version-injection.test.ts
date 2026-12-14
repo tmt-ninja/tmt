@@ -27,7 +27,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(product = 'cli', releaseHerdr = false) {
+function fixture(product = 'cli', releaseHerdr = false, goOps = false) {
   const root = mkdtempSync(join(tmpdir(), 'tmt-injection-test-'));
   roots.push(root);
   const files: Record<string, string> = {
@@ -44,6 +44,7 @@ function fixture(product = 'cli', releaseHerdr = false) {
     'rust/crates/tmt-cli/src/main.rs': 'fn main() {}\n',
     'go/VERSION': '5.0.0-dev\n',
   };
+  if (goOps) files['go/internal/ops/VERSION'] = '0.1.0-dev\n';
   for (const extension of ['remote', 'colab']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
       `[package]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
@@ -76,7 +77,18 @@ function fixture(product = 'cli', releaseHerdr = false) {
     JSON.stringify({
       components: {
         cli: { package: 'tmt-cli', owns: ['.'] },
-        ops: { package: 'tmt-ops', owns: ['extensions/ops'] },
+        ops: {
+          package: 'tmt-ops',
+          owns: ['extensions/ops'],
+          go: goOps
+            ? {
+                platforms: ['linux/amd64'],
+                files: ['go/internal/ops/VERSION'],
+                commands: ['./cmd/tmt-ops'],
+                closureOnly: ['go'],
+              }
+            : undefined,
+        },
         'tmt-remote': { package: 'tmt-remote', owns: ['extensions/tmt-remote'] },
         'tmt-colab': { package: 'tmt-colab', owns: ['extensions/tmt-colab'] },
         'driver-herdr': {
@@ -118,6 +130,19 @@ function fixture(product = 'cli', releaseHerdr = false) {
 }
 
 describe('mechanical version injection', () => {
+  it('injects the Go Ops version independently and refuses a changed CLI version', () => {
+    const f = fixture('ops', false, true);
+    expect(f.snapshot.manifest).toBe('go/internal/ops/VERSION');
+    expect(f.snapshot.lock).toBeUndefined();
+    injectVersion(f.root, f.snapshot);
+    expect(verifyVersionState(f.root, f.snapshot, f.metadata).changed).toEqual([
+      'go/internal/ops/VERSION',
+    ]);
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-alpha.999\n');
+    expect(() => verifyVersionState(f.root, f.snapshot, f.metadata)).toThrow(
+      'Source differs beyond'
+    );
+  });
   it('keeps the source/lock allowlist unchanged while a generated declaration is verified', () => {
     const f = fixture('ops');
     f.snapshot.declaration = {

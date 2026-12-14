@@ -1,5 +1,3 @@
-#[path = "architecture/board_widgets.rs"]
-mod board_widgets;
 #[path = "architecture/cases.rs"]
 mod cases;
 #[path = "architecture/colors.rs"]
@@ -101,7 +99,6 @@ const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
         "tmt-pty-protocol",
         "rust/crates/tmt-pty-protocol/Cargo.toml",
     ),
-    ("tmt-ops", "extensions/tmt-ops/rust/tmt-ops/Cargo.toml"),
     (
         "tmt-digest",
         "extensions/tmt-digest/rust/tmt-digest/Cargo.toml",
@@ -280,7 +277,6 @@ fn workspace_obeys_native_architecture() {
     // The extensions outside the workspace draw too; they obey the same rule.
     let mut drawn = sources;
     for (package, root) in [
-        ("tmt-ops", "tmt-ops/rust/tmt-ops/src/main.rs"),
         ("tmt-remote", "tmt-remote/rust/tmt-remote/src/lib.rs"),
         ("tmt-remote", "tmt-remote/rust/tmt-remote/src/main.rs"),
     ] {
@@ -289,14 +285,7 @@ fn workspace_obeys_native_architecture() {
             .join(root);
         drawn.extend(source::collect(package, &root).expect("collect extension source"));
     }
-    assert!(
-        drawn
-            .iter()
-            .any(|s| s.package == "tmt-ops" && s.file.ends_with("view.rs")),
-        "the color guard reads the Squad board"
-    );
     violations.extend(colors::violations(&drawn));
-    violations.extend(board_widgets::violations(&drawn, board_widgets::EXCEPTIONS));
     assert!(
         violations.is_empty(),
         "Native architecture violations:\n{}",

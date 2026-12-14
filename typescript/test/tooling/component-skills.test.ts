@@ -194,6 +194,14 @@ describe('components that ship agent skills', () => {
       expect(names.length).toBeGreaterThan(0);
       for (const name of names)
         expect(fs.existsSync(path.join(skills, name, 'SKILL.md')), `${name}/SKILL.md`).toBe(true);
+      if (component.name === 'ops') {
+        const producer = fs.readFileSync(
+          path.join(repositoryRoot, 'go/scripts/go-native-artifact.sh'),
+          'utf8'
+        );
+        expect(producer).toContain('cp -R "$repo/extensions/tmt-ops/skills" "$stage/skills"');
+        return;
+      }
       // cargo-dist lists the directory in the package's dist include (relative to it).
       const manifest = fs.readFileSync(
         path.join(repositoryRoot, root, 'rust', component.package as string, 'Cargo.toml'),
