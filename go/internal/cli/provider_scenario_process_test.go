@@ -94,11 +94,21 @@ func (p *providerScenario) run(provider, home string, steps []map[string]any, ch
 	return p.launch(home, report, checkpoints, p.runtime[provider], p.w.executable, scenario, report)
 }
 
-// launch runs argv in a new pane with HOME=home and waits for report.
+// launch runs argv in a new shell pane with HOME=home and waits for report.
 func (p *providerScenario) launch(home, report string, checkpoints map[string]func(), argv ...string) []scenarioResult {
-	w := p.w
-	w.t.Helper()
-	env := maps.Clone(w.env)
+	p.w.t.Helper()
+	return p.launchIn(p.shell(), home, report, checkpoints, argv...)
+}
+
+// shell opens a retained interactive shell pane, as the e2e createShellPane
+// does: a runtime it starts is reaped by that shell, which stays after it.
+func (p *providerScenario) shell() string {
+	return strings.TrimSpace(p.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", p.w.sandbox, "/bin/sh"))
+}
+
+// paneEnv is the environment a scenario command runs with.
+func (p *providerScenario) paneEnv(home string) map[string]string {
+	env := maps.Clone(p.w.env)
 	env["PATH"] = clitest.ToolPath
 	env["HOME"] = home
 	// Like the e2e fixture, the provider pane carries no tmt run agent marker.
@@ -108,6 +118,15 @@ func (p *providerScenario) launch(home, report string, checkpoints map[string]fu
 	// The fixture reads the pane badge only on the Docker E2E socket; the
 	// test reads it through badge instead.
 	env["TMT_TEST_BADGE"] = "off"
+	return env
+}
+
+// typeCommand runs argv with env from pane's shell and returns the log path,
+// which ends with "exit <status>" once the shell has reaped the command.
+// The command is sourced from a file: the shell itself is the parent, as
+// with the e2e send-keys line, and no tty line limit applies.
+func (p *providerScenario) typeCommand(pane string, env map[string]string, log string, argv ...string) {
+	p.w.t.Helper()
 	words := []string{"env"}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		words = append(words, shellWord(key+"="+env[key]))
@@ -115,11 +134,42 @@ func (p *providerScenario) launch(home, report string, checkpoints map[string]fu
 	for _, word := range argv {
 		words = append(words, shellWord(word))
 	}
+	script := strings.TrimSuffix(log, ".log") + ".sh"
+	line := strings.Join(words, " ") + " >" + shellWord(log) + " 2>&1; echo \"exit $?\" >>" + shellWord(log) + "\n"
+	if err := os.WriteFile(script, []byte(line), 0600); err != nil {
+		p.w.t.Fatal(err)
+	}
+	p.pane = pane
+	p.server.Run("send-keys", "-t", pane, "-l", ". "+shellWord(script))
+	p.server.Run("send-keys", "-t", pane, "Enter")
+}
+
+// exitStatus waits until log records the reaped command's status.
+func (p *providerScenario) exitStatus(log string) string {
+	p.w.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		data, _ := os.ReadFile(log)
+		text := string(data)
+		if strings.HasSuffix(text, "\n") {
+			lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+			if status, ok := strings.CutPrefix(lines[len(lines)-1], "exit "); ok {
+				return status
+			}
+		}
+		if time.Now().After(deadline) {
+			p.w.t.Fatalf("%s: no exit status; output:\n%s", log, data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// launchIn runs argv in pane's shell and waits for report.
+func (p *providerScenario) launchIn(pane, home, report string, checkpoints map[string]func(), argv ...string) []scenarioResult {
+	w := p.w
+	w.t.Helper()
 	output := strings.TrimSuffix(report, ".json") + ".log"
-	// The pane outlives the runtime, as the e2e shell pane does, so a later
-	// observation sees the provider exited rather than the pane gone.
-	command := strings.Join(words, " ") + " >" + shellWord(output) + " 2>&1; echo \"exit $?\" >>" + shellWord(output) + "; exec cat"
-	p.pane = strings.TrimSpace(p.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.sandbox, command))
+	p.typeCommand(pane, p.paneEnv(home), output, argv...)
 	handled := map[string]bool{}
 	deadline := time.Now().Add(45 * time.Second)
 	for {
@@ -169,7 +219,11 @@ func requireCleanResults(t *testing.T, results []scenarioResult, count int) {
 // badge reads the last run's pane badge, as the fixture's report does on the
 // Docker E2E socket.
 func (p *providerScenario) badge() string {
-	return strings.TrimSpace(p.server.Run("show-options", "-p", "-qv", "-t", p.pane, tmux.BadgeOption))
+	return p.badgeOf(p.pane)
+}
+
+func (p *providerScenario) badgeOf(pane string) string {
+	return strings.TrimSpace(p.server.Run("show-options", "-p", "-qv", "-t", pane, tmux.BadgeOption))
 }
 
 // readScenarioReport reads a report a nested runtime staged.
