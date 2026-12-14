@@ -12,13 +12,16 @@ const bundle = JSON.parse(
 const captureDir = process.env.BLOCK_CAPTURE_DIR;
 if (captureDir) mkdirSync(captureDir, { recursive: true });
 
+// Load the app styles without starting a router on the root these renderer fixtures replace.
+const rendererHost = '/test/ask-page-browser.html';
+
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
     test(`part B filled blocks at ${width} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await servePageRuntime(page);
-      await page.goto('/');
+      await page.goto(rendererHost);
       await page.evaluate(async (release) => {
         const path = '/src/renderer.ts';
         const { mountRenderer } = await import(path);
@@ -91,6 +94,10 @@ for (const width of [1440, 390])
         if (frame) frame.style.width = '100%';
       }, bundle);
       const frame = page.frameLocator('iframe[title="Page content"]');
+      // Both the parent rows and the nested mockup render after their host tags appear.
+      const pageView = page.locator('[data-parent-page-view]');
+      await expect(pageView.getByText('Night execution plan')).toBeVisible();
+      await expect(frame.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
       for (const [name, selector] of [
         ['question', 'tmt-ui-question-block'],
         ['image', 'tmt-ui-image-block'],
@@ -145,7 +152,6 @@ for (const width of [1440, 390])
           }
         }
       }
-      const pageView = page.locator('[data-parent-page-view]');
       await expect(pageView.getByText('Structured pages')).toBeVisible();
       // The card shows its number and tickets, and the list drawn over its slot starts below the
       // card's last pixel row, never over its border.
@@ -205,7 +211,7 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 700 });
       await page.emulateMedia({ colorScheme: theme });
       await servePageRuntime(page);
-      await page.goto('/');
+      await page.goto(rendererHost);
       await page.evaluate(
         async ({ release, images }) => {
           const path = '/src/renderer.ts';
@@ -270,7 +276,7 @@ test('a grid has no carousel controls and an answered question keeps its title',
 }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(rendererHost);
   await page.evaluate(
     async ({ release, images }) => {
       const path = '/src/renderer.ts';
@@ -316,7 +322,7 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await servePageRuntime(page);
-      await page.goto('/');
+      await page.goto(rendererHost);
       await page.evaluate(async (release) => {
         const path = '/src/renderer.ts';
         const { mountRenderer } = await import(path);

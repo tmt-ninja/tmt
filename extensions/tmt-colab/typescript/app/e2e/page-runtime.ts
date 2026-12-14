@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import vector from '../../../contracts/vectors/page-runtime-chunks-v1.json' with { type: 'json' };
 
-// The dev server has no built page runtime. Build it once per worker, the way the app builds it,
+// The component preview has no page runtime. Build it once per worker, the way the app builds it,
 // so a spec that renders a runtime page never depends on a leftover `dist/`. The app takes the
 // chunks' names and hashes from runtime-pin.json, so a stale pin fails here as it would in the app.
 let built: Map<string, string> | undefined;

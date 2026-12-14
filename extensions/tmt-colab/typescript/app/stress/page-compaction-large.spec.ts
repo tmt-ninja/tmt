@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { createPage, patchArgs, run } from './harness/ask.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { createPage, patchArgs, run } from '../acceptance/harness/ask.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 const MIB = 1024 * 1024;
 const text = (n: number) => {

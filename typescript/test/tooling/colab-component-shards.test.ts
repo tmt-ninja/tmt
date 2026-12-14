@@ -92,7 +92,7 @@ it('runs the measured whole-file split without changing coverage or execution li
     new URL('../../../extensions/tmt-colab/typescript/app/playwright.config.ts', import.meta.url),
     'utf8'
   );
-  expect(config).toContain('workers: 1');
+  expect(config).toContain('workers: 2');
   expect(config).toContain('retries: 0');
   expect(config).toContain('timeout: 30000');
 });

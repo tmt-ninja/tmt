@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort } from './harness/ask.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
+import { createPage, freePort } from '../acceptance/harness/ask.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // The remote door tears down a mounted tunnel that moves no bytes for 120 s, and a browser cannot
 // send WebSocket pings. Colab pings its peer, so an idle tab keeps one sync connection. Without
