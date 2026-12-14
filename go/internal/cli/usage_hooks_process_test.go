@@ -408,13 +408,8 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 				}, w.executable, "run", "--no-channel", "--save", "Sample Reader", scenario.runtime[provider.name], w.executable, scenarioPath, report)
 				scenario.waitRuntimeExit(provider.name)
 				// The original child exited and the launcher reaped it with status 0.
-				log := strings.TrimSuffix(report, ".json") + ".log"
-				poll("launcher exit", 5*time.Second, func() bool {
-					data, _ := os.ReadFile(log)
-					return strings.Contains(string(data), "exit ")
-				})
-				if data, _ := os.ReadFile(log); !strings.HasSuffix(string(data), "exit 0\n") {
-					t.Fatalf("launcher: %s", data)
+				if status := scenario.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
+					t.Fatalf("launcher exit %s", status)
 				}
 				requireCleanResults(t, results, 7)
 				if results[3].Stdout != "" || results[5].Stdout != "" {

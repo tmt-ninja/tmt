@@ -7,7 +7,6 @@
   "adapterTestsSeconds": 0,
   "defaultSeconds": 5,
   "files": {
-    "activity-hooks.e2e.test.ts": 4,
     "binding-reconciliation.e2e.test.ts": 15,
     "caller-context.e2e.test.ts": 9,
     "capture-limits.e2e.test.ts": 3,
@@ -16,7 +15,6 @@
     "claude-channel.e2e.test.ts": 121,
     "cli-errors.e2e.test.ts": 10,
     "codex-channel.e2e.test.ts": 111,
-    "codex-hooks.e2e.test.ts": 15,
     "command-options.e2e.test.ts": 2,
     "completion.e2e.test.ts": 18,
     "direct-session.e2e.test.ts": 19,
@@ -42,7 +40,6 @@
     "large-session.e2e.test.ts": 17,
     "marked-binding.e2e.test.ts": 5,
     "multi-server.e2e.test.ts": 15,
-    "notes-path.e2e.test.ts": 7,
     "ops-reminder.e2e.test.ts": 4,
     "ops.e2e.test.ts": 87,
     "pane-badge.e2e.test.ts": 19,
