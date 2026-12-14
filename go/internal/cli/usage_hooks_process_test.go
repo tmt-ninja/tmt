@@ -101,6 +101,105 @@ func sortedKeys(value map[string]any) []string {
 	return keys
 }
 
+// runUsageScenario is the TypeScript runScenario: a Usage Reader bound in the
+// provider runtime replays its turn ends against a transcript in HOME. With
+// historyBaseline it holds one more valid Stop after the missing-evidence
+// gap and requires the gap to have cleared the history seed.
+func runUsageScenario(t *testing.T, w *cliProcessWorld, provider usageProvider, historyBaseline bool) []scenarioResult {
+	t.Helper()
+	scenario := w.providerScenario()
+	// The fixture owner's own bound identity, as runJsonCli gives it.
+	scenario.owner().jsonCommand("name", "Owner", "-s")
+	// The driver trusts transcripts by resolved path (macOS /var is a link).
+	sandbox, err := filepath.EvalSymlinks(w.sandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(sandbox, provider.name+" home")
+	tree := filepath.Join(home, provider.tree)
+	transcript := filepath.Join(tree, usageSession+".jsonl")
+	outside := filepath.Join(sandbox, "outside.jsonl")
+	writeFixture(t, transcript, "{\"type\":\"user\"}\n"+provider.line)
+	writeFixture(t, outside, provider.line)
+	installTurnEndHook(t, w, provider.name, home)
+	hook := func(input map[string]any) map[string]any {
+		if _, ok := input["session_id"]; !ok {
+			input["session_id"] = usageSession
+		}
+		return map[string]any{"args": []string{"__hook", provider.name}, "input": input}
+	}
+	stop := func(path any, id string) map[string]any {
+		return scenario.flushStep(hook(map[string]any{"hook_event_name": "Stop", "session_id": id, "transcript_path": path}))
+	}
+	list := func() map[string]any { return map[string]any{"args": []string{"ls", "--json"}} }
+	seed := func() any {
+		rows := w.rows("SELECT latest FROM consumption_sources WHERE driver = " + sqlText(provider.name) + " AND session = " + sqlText(usageSession))
+		if len(rows) != 1 {
+			t.Fatalf("history seed rows %v", rows)
+		}
+		return rows[0]["latest"]
+	}
+	checkpoints := map[string]func(){}
+	steps := []map[string]any{
+		{"args": []string{"name", "Usage Reader", "-s", "--json"}},
+		hook(map[string]any{"hook_event_name": "SessionStart", "source": "startup", "model": "model-a"}),
+		stop(transcript, usageSession),
+		list(),
+		// A late turn end from another conversation, a path outside the
+		// driver's tree and a missing file change nothing, silently.
+		stop(transcript, usageOther),
+		stop(outside, usageSession),
+		stop(filepath.Join(tree, "missing.jsonl"), usageSession),
+		stop(nil, usageSession),
+		list(),
+	}
+	if historyBaseline {
+		// Missing transcript evidence clears history continuity; a new valid
+		// seed precedes the measured increment.
+		held := stop(transcript, usageSession)
+		held["checkpoint"] = filepath.Join(w.sandbox, provider.name+"-history-baseline")
+		checkpoints[held["checkpoint"].(string)] = func() {
+			if latest := seed(); latest != nil {
+				t.Fatalf("missing evidence kept the history seed %v", latest)
+			}
+		}
+		steps = append(steps, held)
+	}
+	appendStep := stop(transcript, usageSession)
+	appendStep["checkpoint"] = filepath.Join(w.sandbox, provider.name+"-append-ready")
+	checkpoints[appendStep["checkpoint"].(string)] = func() {
+		if historyBaseline {
+			// The seed read is caught up after the gap: a complete zero
+			// observation of the same counter (#5122).
+			latest, _ := seed().(string)
+			var doc struct {
+				Consumption map[string]any `json:"consumption"`
+			}
+			if err := json.Unmarshal([]byte(latest), &doc); err != nil {
+				t.Fatalf("history seed %q: %v", latest, err)
+			}
+			requireSubset(t, doc.Consumption, provider.consumption)
+			requireSubset(t, doc.Consumption, map[string]any{"sequence": 2.0, "complete": true, "gap": false})
+		}
+		file, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = file.WriteString(provider.appended)
+			err = errorsJoin(err, file.Close())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps = append(steps,
+		// Append after the admitted baseline, then replay the unchanged Stop.
+		appendStep, list(), stop(transcript, usageSession), list(),
+		// A compacted context drops usage; the model and consumption stay (#5122).
+		hook(map[string]any{"hook_event_name": "SessionStart", "source": "compact", "model": "model-a"}),
+		list(),
+	)
+	return scenario.run(provider.name, home, steps, checkpoints)
+}
+
 // Ported: records claude and codex usage only for the remembered conversation.
 func TestUsageHooksProcessRememberedConversation(t *testing.T) {
 	t.Parallel()
@@ -108,65 +207,8 @@ func TestUsageHooksProcessRememberedConversation(t *testing.T) {
 		t.Run(provider.name, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-				scenario := w.providerScenario()
-				// The fixture owner's own bound identity, as runJsonCli gives it.
-				scenario.owner().jsonCommand("name", "Owner", "-s")
 				sent := time.Now().UnixMilli()
-				// The driver trusts transcripts by resolved path (macOS /var is a link).
-				sandbox, err := filepath.EvalSymlinks(w.sandbox)
-				if err != nil {
-					t.Fatal(err)
-				}
-				home := filepath.Join(sandbox, provider.name+" home")
-				tree := filepath.Join(home, provider.tree)
-				transcript := filepath.Join(tree, usageSession+".jsonl")
-				outside := filepath.Join(sandbox, "outside.jsonl")
-				writeFixture(t, transcript, "{\"type\":\"user\"}\n"+provider.line)
-				writeFixture(t, outside, provider.line)
-				installTurnEndHook(t, w, provider.name, home)
-				hook := func(input map[string]any) map[string]any {
-					if _, ok := input["session_id"]; !ok {
-						input["session_id"] = usageSession
-					}
-					return map[string]any{"args": []string{"__hook", provider.name}, "input": input}
-				}
-				stop := func(path any, id string) map[string]any {
-					return scenario.flushStep(hook(map[string]any{"hook_event_name": "Stop", "session_id": id, "transcript_path": path}))
-				}
-				list := map[string]any{"args": []string{"ls", "--json"}}
-				checkpoint := filepath.Join(w.sandbox, provider.name+"-append-ready")
-				appendStep := stop(transcript, usageSession)
-				appendStep["checkpoint"] = checkpoint
-				results := scenario.run(provider.name, home, []map[string]any{
-					{"args": []string{"name", "Usage Reader", "-s", "--json"}},
-					hook(map[string]any{"hook_event_name": "SessionStart", "source": "startup", "model": "model-a"}),
-					stop(transcript, usageSession),
-					list,
-					// A late turn end from another conversation, a path outside the
-					// driver's tree and a missing file change nothing, silently.
-					stop(transcript, usageOther),
-					stop(outside, usageSession),
-					stop(filepath.Join(tree, "missing.jsonl"), usageSession),
-					stop(nil, usageSession),
-					list,
-					// Append after the admitted baseline, then replay the unchanged Stop.
-					appendStep,
-					list,
-					stop(transcript, usageSession),
-					list,
-					// A compacted context drops usage; the model and consumption stay (#5122).
-					hook(map[string]any{"hook_event_name": "SessionStart", "source": "compact", "model": "model-a"}),
-					list,
-				}, map[string]func(){checkpoint: func() {
-					file, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
-					if err == nil {
-						_, err = file.WriteString(provider.appended)
-						err = errorsJoin(err, file.Close())
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
-				}})
+				results := runUsageScenario(t, w, provider, false)
 				requireCleanResults(t, results, 15)
 				// Turn ends print nothing: Stop output could carry a decision.
 				for _, index := range []int{2, 4, 5, 6, 7, 9, 11} {
@@ -423,4 +465,96 @@ func subsetOf(want, got map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// Ported: persists <provider> model changes and cache-write separately
+// through the CLI (C1). Launch selection and completed-turn billing models
+// are distinct; each provider changes model twice inside one accepted Stop
+// read, without replay.
+func TestUsageHooksProcessModelChangesAndCacheWrite(t *testing.T) {
+	t.Parallel()
+	for _, base := range usageProviders(t) {
+		t.Run(base.name, func(t *testing.T) {
+			t.Parallel()
+			entry := func(line string) map[string]any {
+				var doc map[string]any
+				if err := json.Unmarshal([]byte(line), &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			encodeLine := func(doc any) string {
+				data, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data) + "\n"
+			}
+			context := func(model string) string {
+				return encodeLine(map[string]any{"type": "turn_context", "payload": map[string]any{"model": model, "turn_id": model}}) +
+					encodeLine(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": model}})
+			}
+			claude := func(id, model string, write float64) string {
+				doc := entry(base.line)
+				message := doc["message"].(map[string]any)
+				message["id"], message["model"] = id, model
+				message["usage"] = map[string]any{"input_tokens": 2, "cache_read_input_tokens": 5, "cache_creation_input_tokens": write, "output_tokens": 7}
+				return encodeLine(doc)
+			}
+			codex := func(input, output, cached, write float64) string {
+				doc := entry(base.line)
+				total := doc["payload"].(map[string]any)["info"].(map[string]any)["total_token_usage"].(map[string]any)
+				total["input_tokens"], total["output_tokens"], total["cached_input_tokens"] = input, output, cached
+				total["cache_write_input_tokens"], total["total_tokens"] = write, input+output
+				return encodeLine(doc)
+			}
+			row := func(model string, input, output, cached, write float64) map[string]any {
+				return map[string]any{"modelId": model, "inputTokens": input, "outputTokens": output, "cachedInputTokens": cached, "cacheWriteTokens": write}
+			}
+			provider := base
+			var rows []any
+			var cacheWrite float64
+			if base.name == "claude" {
+				rows = []any{row("billing-b", 10, 7, 5, 3), row("billing-c", 13, 7, 5, 6)}
+				cacheWrite = 9
+				provider.appended = claude("c1-b", "billing-b", 3) + claude("c1-c", "billing-c", 6)
+				provider.updated = map[string]any{"inputTokens": 23.0, "outputTokens": 14.0, "cachedInputTokens": 10.0}
+			} else {
+				rows = []any{row("billing-b", 100, 10, 50, 20), row("billing-c", 100, 10, 30, 10)}
+				cacheWrite = 30
+				provider.line = context("billing-a") + base.line
+				provider.appended = context("billing-b") + codex(2674657971, 6910978, 2624251058, 20) +
+					context("billing-c") + codex(2674658071, 6910988, 2624251088, 30)
+				provider.updated = map[string]any{"inputTokens": 2674658071.0, "outputTokens": 6910988.0, "cachedInputTokens": 2624251088.0}
+			}
+			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				results := runUsageScenario(t, w, provider, true)
+				requireCleanResults(t, results, 16)
+				updated := resumeOf(t, results[11].Stdout)
+				consumption, _ := updated["consumption"].(map[string]any)
+				requireSubset(t, updated, map[string]any{"model": "model-a"})
+				requireSubset(t, consumption, provider.updated)
+				requireSubset(t, consumption, map[string]any{"cacheWriteTokens": cacheWrite, "modelId": "billing-c", "deltaByModel": rows, "sequence": 3.0})
+				if replay := resumeOf(t, results[13].Stdout)["consumption"]; !reflect.DeepEqual(replay, consumption) {
+					t.Fatalf("replay changed consumption %v", replay)
+				}
+				persisted := w.rows("SELECT details FROM consumption_buckets WHERE input_tokens > 0")
+				if len(persisted) != 1 {
+					t.Fatalf("buckets %v", persisted)
+				}
+				total := func(key string) float64 {
+					var sum float64
+					for _, item := range rows {
+						sum += item.(map[string]any)[key].(float64)
+					}
+					return sum
+				}
+				want := map[string]any{"cacheWriteTokens": cacheWrite, "byModel": rows, "byDriver": []any{map[string]any{"driver": base.name,
+					"inputTokens": total("inputTokens"), "outputTokens": total("outputTokens"), "cachedInputTokens": total("cachedInputTokens")}}}
+				if got := jsonValue(t, []byte(persisted[0]["details"].(string))); !reflect.DeepEqual(got, want) {
+					t.Fatalf("bucket details %v, want %v", got, want)
+				}
+			})
+		})
+	}
 }

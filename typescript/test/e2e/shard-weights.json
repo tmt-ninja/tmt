@@ -72,7 +72,6 @@
     "tmux-trace.e2e.test.ts": 2,
     "transport-adapter.e2e.test.ts": 2,
     "transport-safety.e2e.test.ts": 7,
-    "usage-hooks.e2e.test.ts": 24,
     "workspace-snapshot.e2e.test.ts": 45
   }
 }

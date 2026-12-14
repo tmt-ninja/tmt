@@ -1856,7 +1856,7 @@ describe('Claude channel delivery', { concurrent: false }, () => {
         const tree = path.join(home, '.claude', 'projects', '-workspace');
         fs.mkdirSync(tree, { recursive: true });
         const transcript = path.join(tree, `${sessionId}.jsonl`);
-        // Use the same minimized provider records as usage-hooks. A completed
+        // Use the minimized provider records the Go usage hook tests use. A completed
         // request is appended only after the real Prompt established a baseline.
         const records = fs
           .readFileSync(
