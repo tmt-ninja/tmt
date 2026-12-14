@@ -160,7 +160,6 @@ export function readGoTmtSources(
 ): GoTmtSources;
 export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
-export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectRendererProof(paths: readonly string[]): boolean;
 export function selectWireContracts(paths: readonly string[]): boolean;
 export function selectNativeNotices(paths: readonly string[]): boolean;

@@ -97,17 +97,15 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-On full native scope the same context also requires the Go suites: `Go checks`
-(gofmt, vet for the standalone, nativecompat and trial flavours, build and
-`internal/archtest`) and `Go tests`. PRs and merge groups run the three ordinary
-`race-shards.py` shards on nativecompat with workspace budget tests alone at
-`-p 1`. A standalone smoke checks version and root isolation. Main verification
-keeps both full flavours. `Go checks` races the concurrent packages on nativecompat.
-Merge groups and main pushes add the full race set, ported from
-`go.yml` with `race-shards.py` unchanged: `Go race (<shard>)` for nine shards,
-the nativecompat complement, the ordinary standalone receipts and the `Go race`
-verifier, the only race proof a merge gets because local runs never use
-`-race`. All are skipped on narrower scope. The Rust-oracle pair legs stay in
+On full native scope PRs, merge groups and main use the same Go partition.
+`Go checks` runs formatting, vet, builds and script tests. In
+[`race-shards.py`](../../../../go/scripts/race-shards.py), `RACE_PACKAGES` selects
+concurrent owners and their concurrent test drivers for nine race shards.
+`Go tests` runs the remaining packages, including `internal/archtest`, without
+instrumentation. Each mode isolates its workspace budget tests at `-p 1`.
+`Go race` checks disjoint coverage of `go list ./...`, exact test receipts and
+the nativecompat complement (standalone skips and tag-only tests in their
+assigned mode). Narrow scopes skip both. The Rust-oracle pairs stay in
 `go.yml` on dispatch only.
 
 ## Worker gates
@@ -196,21 +194,12 @@ list, or uses bounded apt on a miss.
 Browser downloads stay separate.
 The Colab three-engine safety net retains Playwright's own dependency installation.
 
-`browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
-in Chromium, with seeded negative controls. It is one matrix job under one gate: three gallery
-shards (`test:browser --shard N/3`) and a parallel TUI docs entry (`test:tui-docs`), each within
-the 15-minute limit, with fail-fast off.
-`browser_ui` selects `design/browser-ui/**`,
-`design/tokens/**`, the Ops oracle and CLI theme the TUI docs read at build time, and the
-closed CI/tooling/workspace inputs in `ci-scope.mjs`; a tooling
-guard follows the gallery's local import graph and refuses inputs outside that selector.
-PR and merge-group diffs select it independently of native scope; main-full and weekly/manual
-full runs also select it. Unrelated product-only changes and cache seeds do not. It uses the
-same pinned Chromium cache and `install-chromium-deps` action as `colab-chrome`.
-The existing `Native package matrix` requires selected success (unselected means skipped),
-and complete-main includes it; no required-check name changes. Only synthetic gallery
-failure traces are retained, one artifact per matrix entry, for seven days. The leaf remains developer tooling, with no
-product or tmux fixture.
+[Design gallery audits](../../../../.github/workflows/design-gallery.yml) run hourly
+on main, outside PR, merge-group and main-push CI. Three Chromium gallery shards
+and the TUI docs matrix entry keep their 15-minute limits, negative controls and
+seven-day failure traces. Only the serialized failure reporter can write issues.
+It creates or updates one tracking issue with the main SHA and run link.
+The browser leaf checks and Colab chrome gate remain in CI.
 
 ## Trusted main verification
 

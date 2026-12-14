@@ -2,9 +2,8 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. The full race detector runs only on a dispatch with race=true (nightly
-# and before the merge into main); every other dispatch runs race-concurrent
-# over the small concurrent packages. Parity jobs run only on workflow_dispatch. The
+# head. Linux dispatches split ordinary and concurrent packages as in ci.yml.
+# Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
 # heads; member branches dispatch without it.
@@ -32,12 +31,6 @@ on:
         type: choice
         options: [auto, 'yes', 'no']
         default: auto
-      race:
-        description: >-
-          Run the race detector jobs (Ben 12-10: not on every run; nightly on
-          poc/go and before the merge into main)
-        type: boolean
-        default: false
       keep_running:
         description: Keep this run when a newer dispatch starts on the same branch
         type: boolean
@@ -192,37 +185,8 @@ jobs:
           printf '%s\n' "$out" | grep -q '^learn' || { echo "fish did not complete learn"; exit 1; }
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
-  # Every dispatch: the race detector over the concurrent packages except
-  # internal/cli (archtest goroutine_test.go keeps this list closed; cli's race
-  # run is nightly with race=true). Ben 12-10, #6938.
-  race-concurrent:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && !inputs.race }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      CGO_ENABLED: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: tmux
-        run: sudo apt-get install -y tmux >/dev/null
-      - name: warm fixture build cache
-        run: go build ./... && go build -tags nativecompat ./...
-      - name: Race detector over the concurrent packages
-        run: |
-          start=$(date +%s)
-          trap 'echo "race-concurrent: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
-            ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
-            ./internal/adapters/tick/... ./internal/adapters/release/... ./internal/extobjects/carrier/... ./internal/adapters/remote/objecthub/... ./internal/adapters/remote/door/... ./internal/ops/run/... ./internal/adapters/extserve/...
-
   race-shard:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -267,8 +231,8 @@ jobs:
           overwrite: true
 
   race-nativecompat:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
-    needs: race-shard
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    needs: [test, race-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -287,7 +251,9 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      - name: Run and record the derived nativecompat race complement
+      - name: Pin the nativecompat CLI version
+        run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
+      - name: Run nativecompat skips and tag-only tests
         run: |
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
             "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
@@ -300,7 +266,7 @@ jobs:
           overwrite: true
 
   race:
-    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -318,7 +284,7 @@ jobs:
           path: ${{ runner.temp }}/go-race
       # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
       # python3 go/scripts/race-shards.py verify <receipt-dir>
-      - name: Verify the standalone union, ordinary Ubuntu skips and nativecompat complement
+      - name: Verify disjoint Go coverage and nativecompat complement
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 

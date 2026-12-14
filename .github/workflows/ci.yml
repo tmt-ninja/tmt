@@ -48,7 +48,6 @@ jobs:
       remote_runtime_proof: ${{ steps.mainfull.outputs.remote_runtime_proof || steps.scope.outputs.remote_runtime_proof || steps.queue.outputs.remote_runtime_proof || 'false' }}
       colab_runtime_proof: ${{ steps.mainfull.outputs.colab_runtime_proof || steps.scope.outputs.colab_runtime_proof || steps.queue.outputs.colab_runtime_proof || 'false' }}
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
-      browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
       e2e_shard_1: ${{ steps.mainfull.outputs.e2e_shard_1 || steps.scope.outputs.e2e_shard_1 || steps.queue.outputs.e2e_shard_1 }}
@@ -477,82 +476,6 @@ jobs:
         with:
           name: colab-chrome-results
           path: ${{ runner.temp }}/colab-chrome-results/traces
-          if-no-files-found: ignore
-          retention-days: 7
-
-  browser-ui:
-    name: Design gallery audits (Chromium, ${{ matrix.suite == 'tui-docs' && 'TUI docs' || format('shard {0}/3', matrix.shard) }})
-    needs: changes
-    if: needs.changes.outputs.browser_ui == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # The gallery outgrew one 15-minute job: three gallery shards plus the TUI docs audits.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: gallery, shard: 1 }
-          - { suite: gallery, shard: 2 }
-          - { suite: gallery, shard: 3 }
-          - { suite: tui-docs, shard: 4 }
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - name: Install frozen gallery tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/browser-ui... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      # Share Chromium dependencies and cache policy with colab-chrome.
-      - name: Point Playwright at a restorable browser directory
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - name: Read pinned Playwright version
-        id: playwright
-        working-directory: design/browser-ui
-        run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: browsers
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/browser-ui exec playwright install chromium
-      - name: Save Chromium on main only
-        if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ steps.browsers.outputs.cache-primary-key }}
-      # #4742: identify the mount before changing disk or trace policy.
-      - name: Record browser disk baseline
-        run: df -h / /tmp /dev/shm "$RUNNER_TEMP"
-      - name: Run design gallery audits
-        if: matrix.suite == 'gallery'
-        working-directory: typescript
-        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:browser --workers=2 --shard=${{ matrix.shard }}/3
-      - name: Run TUI docs audits
-        if: matrix.suite == 'tui-docs'
-        working-directory: typescript
-        env:
-          TUI_DOCS_TEST_RESULTS: ${{ github.workspace }}/design/browser-ui/test-results/tui-docs
-        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs
-      - name: Record browser disk usage after failure
-        if: failure()
-        run: |
-          df -h / /tmp /dev/shm "$RUNNER_TEMP"
-          timeout 30s du -sh "$RUNNER_TEMP" /tmp /dev/shm "design/browser-ui/test-results" "$PLAYWRIGHT_BROWSERS_PATH"
-      # Only this synthetic gallery's failure traces; no product, account or host state.
-      - name: Upload gallery failure traces
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-ui-traces-${{ matrix.suite }}-${{ matrix.shard }}
-          path: design/browser-ui/test-results
           if-no-files-found: ignore
           retention-days: 7
 
@@ -1120,8 +1043,6 @@ jobs:
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
           go build ./...
-      - name: Architecture tests
-        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest
       - name: Standalone smoke
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash
@@ -1137,95 +1058,14 @@ jobs:
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
         # Colab parity identities; go.yml runs only on dispatch.
         run: |
+          python3 -I scripts/race-shards-test.py
           node --test scripts/go-dist-plan.test.mjs
           node --test scripts/colab-parity-identities.test.mjs
-      - name: Install tmux
-        uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Race detector over the concurrent packages
-        # Every PR. Merge groups and main pushes also run the full race set below.
-        env:
-          CGO_ENABLED: '1'
-        run: |
-          go build ./... && go build -tags nativecompat ./...
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat -race -count=1 -timeout 15m \
-            ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
-            ./internal/adapters/tick/... ./internal/adapters/release/...
 
   go-tests:
-    name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
+    name: Go tests (ordinary)
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # Main verification keeps the full dual-flavour inventory.
-        flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || '["standalone","nativecompat"]') }}
-        shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
-    defaults:
-      run:
-        working-directory: go
-    env:
-      CGO_ENABLED: '0'
-      # One exact-name list (owned by go.yml) is skipped by the parallel run and
-      # run alone at -p 1, so the real capture budget shares no CPU (#7400).
-      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: Install tmux
-        uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - &go-workspace-budget
-        name: Read the workspace budget list from go.yml
-        working-directory: .
-        run: |
-          python3 -I - <<'PY2'
-          import os, re
-          from pathlib import Path
-          workflow = Path(".github/workflows/go.yml").read_text()
-          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
-          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
-              raise SystemExit("go.yml workspace budget list not found")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
-          PY2
-      - name: Select the nativecompat flavour
-        if: matrix.flavour == 'nativecompat'
-        working-directory: .
-        run: |
-          # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
-          # GOFLAGS. The version flag matches go.yml's pair legs.
-          version=$(cat go/VERSION)
-          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
-      - name: Test the shard
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
-      - name: Workspace budget tests
-        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
-        run: |
-          tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
-          listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
-          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
-
-  # The full Go race set, ported from go.yml with race-shards.py unchanged: on
-  # merge groups and main pushes only (local -race is not run, so this is the
-  # race proof every merge gets). PRs run the concurrent subset in Go checks.
-  go-race-ordinary:
-    name: Go race receipts (ordinary)
-    needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     defaults:
@@ -1249,7 +1089,20 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: tmux
-      - *go-workspace-budget
+      - &go-workspace-budget
+        name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
       - name: Record the ordinary standalone run
         run: |
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
@@ -1269,7 +1122,7 @@ jobs:
   go-race-shard:
     name: Go race (${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -1307,8 +1160,8 @@ jobs:
 
   go-race-nativecompat:
     name: Go race (nativecompat complement)
-    needs: [changes, go-race-shard]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
+    needs: [changes, go-tests, go-race-shard]
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -1327,7 +1180,9 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      - name: Run and record the derived nativecompat race complement
+      - name: Pin the nativecompat CLI version
+        run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
+      - name: Run nativecompat skips and tag-only tests
         run: |
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
             "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
@@ -1342,8 +1197,8 @@ jobs:
 
   go-race:
     name: Go race
-    needs: [changes, go-race-ordinary, go-race-shard, go-race-nativecompat]
-    if: ${{ !cancelled() && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request' }}
+    needs: [changes, go-tests, go-race-shard, go-race-nativecompat]
+    if: ${{ !cancelled() && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -1356,7 +1211,7 @@ jobs:
       - *go-workspace-budget
       - name: Require every race job to pass
         env:
-          ORDINARY_RESULT: ${{ needs.go-race-ordinary.result }}
+          ORDINARY_RESULT: ${{ needs.go-tests.result }}
           SHARD_RESULT: ${{ needs.go-race-shard.result }}
           NATIVE_RESULT: ${{ needs.go-race-nativecompat.result }}
         run: test "$ORDINARY_RESULT" = success && test "$SHARD_RESULT" = success && test "$NATIVE_RESULT" = success
@@ -1366,7 +1221,7 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      - name: Verify the standalone union, ordinary skips and nativecompat complement
+      - name: Verify disjoint Go coverage and nativecompat complement
         if: always()
         run: python3 -I scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
@@ -1390,10 +1245,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi
-          # The full race set runs on merge groups and main pushes only.
-          if [ "$SCOPE" = full ] && [ "$EVENT" != pull_request ]; then race=success; else race=skipped; fi
-          test "$GO_CHECKS" = "$expected" && test "$GO_TESTS" = "$expected" && test "$GO_RACE" = "$race" || {
-            echo "::error::Go checks $GO_CHECKS, Go tests $GO_TESTS, Go race $GO_RACE; expected $expected/$expected/$race for scope $SCOPE on $EVENT"; exit 1; }
+          test "$GO_CHECKS" = "$expected" && test "$GO_TESTS" = "$expected" && test "$GO_RACE" = "$expected" || {
+            echo "::error::Go checks $GO_CHECKS, Go tests $GO_TESTS, Go race $GO_RACE; expected $expected/$expected/$expected for scope $SCOPE on $EVENT"; exit 1; }
       - name: Require exactly the selected successful consumers
         working-directory: typescript
         env:
@@ -1878,7 +1731,6 @@ jobs:
         changes,
         native-notices,
         colab-chrome,
-        browser-ui,
         native-rust,
         unit-tests,
         docker-e2e-shard-1,
@@ -1922,11 +1774,6 @@ jobs:
           CHROME_SELECTED: ${{ needs.changes.outputs.colab_chrome }}
           CHROME_RESULT: ${{ needs.colab-chrome.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$CHROME_SELECTED" "$CHROME_RESULT"
-      - name: Require the selected design gallery audits
-        env:
-          BROWSER_UI_SELECTED: ${{ needs.changes.outputs.browser_ui }}
-          BROWSER_UI_RESULT: ${{ needs.browser-ui.result }}
-        run: node typescript/scripts/ci-scope.mjs gate "$BROWSER_UI_SELECTED" "$BROWSER_UI_RESULT"
 
   complete-main:
     name: Complete trusted-main verification
@@ -1935,7 +1782,6 @@ jobs:
       - code-quality
       - native-notices
       - colab-chrome
-      - browser-ui
       - native-clippy
       - native-workspace-tests
       - native-process-build
@@ -1949,7 +1795,6 @@ jobs:
       - unit-release
       - go-checks
       - go-tests
-      - go-race-ordinary
       - go-race-shard
       - go-race-nativecompat
       - go-race

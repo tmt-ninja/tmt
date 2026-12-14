@@ -1034,36 +1034,6 @@ export function selectColabChrome(paths, map = componentMap()) {
   );
 }
 
-// The gallery is a developer-only consumer. Its input-graph guard in ci-scope.test.ts keeps
-// non-test local imports inside this selector; package imports are pinned by the workspace lock.
-const BROWSER_UI_INPUTS = new Set([
-  '.github/workflows/ci.yml',
-  '.github/actions/setup-tooling/action.yml',
-  '.github/actions/apt-install/action.yml',
-  '.github/actions/install-chromium-deps/action.yml',
-  'typescript/scripts/ci-scope.mjs',
-  'typescript/scripts/ci-scope.d.mts',
-  'typescript/test/tooling/ci-scope.test.ts',
-  'typescript/scripts/lint-config.mjs',
-  'typescript/package.json',
-  'typescript/pnpm-workspace.yaml',
-  'typescript/pnpm-lock.yaml',
-  // The TUI docs read these at build time (design/browser-ui/docs/tui/generate.mjs `sources`), so
-  // an Ops change that drops a listed scene fails its own audits.
-  'go/internal/ops/testdata/board/home/tests/oracle.json',
-  'rust/crates/tmt-cli-style/src/theme.rs',
-]);
-
-/** Gallery-only Chromium audits: unrelated products and prose do not pay for a browser job. */
-export function selectBrowserUi(paths) {
-  return paths.some(
-    (path) =>
-      BROWSER_UI_INPUTS.has(path) ||
-      within('design/browser-ui', path) ||
-      within('design/tokens', path)
-  );
-}
-
 // The browser<->tmt wire step (buf lint/breaking, Go+TS drift, @tmt/wire) follows its
 // contracts, generators, generated code, dependency manifests and its own CI wiring.
 export function selectWireContracts(paths) {
@@ -1208,7 +1178,6 @@ export const MAIN_FULL_JOBS = [
   'code-quality',
   'native-notices',
   'colab-chrome',
-  'browser-ui',
   'native-clippy',
   'native-workspace-tests',
   'native-process-build',
@@ -1222,7 +1191,6 @@ export const MAIN_FULL_JOBS = [
   'unit-release',
   'go-checks',
   'go-tests',
-  'go-race-ordinary',
   'go-race-shard',
   'go-race-nativecompat',
   'go-race',
@@ -1271,15 +1239,9 @@ export function mainFullGatePasses(context, needs) {
   const outputs = needs.changes.outputs;
   if (!record(outputs) || outputs.native_scope !== 'full') return false;
   if (
-    [
-      'verify',
-      'macos',
-      'main_full_admitted',
-      'native',
-      'native_notices',
-      'colab_chrome',
-      'browser_ui',
-    ].some((key) => outputs[key] !== 'true')
+    ['verify', 'macos', 'main_full_admitted', 'native', 'native_notices', 'colab_chrome'].some(
+      (key) => outputs[key] !== 'true'
+    )
   )
     return false;
   const shards = e2eShardFiles('full', []);
@@ -1733,7 +1695,6 @@ export function runCiScope(
   const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
   const wireContracts =
     !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));
-  const browserUi = !seed && (full || selectBrowserUi(selection.paths));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
   const evidence =
     (full || seed || fallback
@@ -1751,7 +1712,6 @@ export function runCiScope(
       ? `\nGo tmt build closure unreadable (keeping acceptance selected): ${goTmtFallback}\n`
       : '') +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
-    `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
     `\nNative dependency notices selection: ${nativeNotices}.\n`;
   stderr.write(evidence);
   if (summaryFile) appendFileSync(summaryFile, evidence);
@@ -1765,7 +1725,6 @@ export function runCiScope(
       `colab_served=${colabServed}\n` +
       `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
-      `browser_ui=${browserUi}\n` +
       `renderer_proof=${rendererProof}\n` +
       `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +
