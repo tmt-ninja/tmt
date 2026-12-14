@@ -444,6 +444,18 @@ func (a *boardApp) workspaceAction(name string) {
 		a.workspaceSelect(0)
 	case "Last":
 		a.workspaceSelect(len(a.rows()) - 1)
+	case "ScrollUp":
+		a.scrollPane(PaneReplies, scrollStep{lines: -1})
+	case "ScrollDown":
+		a.scrollPane(PaneReplies, scrollStep{lines: 1})
+	case "ScrollPageUp":
+		a.scrollPane(PaneReplies, scrollStep{pages: -1})
+	case "ScrollPageDown":
+		a.scrollPane(PaneReplies, scrollStep{pages: 1})
+	case "ScrollTop":
+		a.scrollPane(PaneReplies, scrollStep{top: true})
+	case "ScrollBottom":
+		a.scrollPane(PaneReplies, scrollStep{bottom: true})
 	case "Search":
 		a.focus, a.searching = 0, true
 		a.searchEditor = tui.NewEditor(a.workspace.Query)

@@ -118,8 +118,23 @@ func conversationFixture(t *testing.T, look Look) *boardApp {
 
 func drawScene(app *boardApp) { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))) }
 
-// answerPagingCase is conversation/tests/answer_paging.rs capture_case.
-func answerPagingCase(t *testing.T, scene string, look Look) *boardApp {
+func TestReaderHomeRequestsTheRetainedAnswerCursor(t *testing.T) {
+	app := answerPagingPage(t, "answer-truncated", boardLooks()[0].look)
+	session := app.conversation.sessions[*app.conversation.active]
+	if app.paneOutputPlan() != nil {
+		t.Fatal("no older page requested before Home")
+	}
+	pressKey(app, tui.KeyHome, 0)
+	if plan := app.paneOutputPlan(); plan == nil || plan.before == nil || plan.before.recent == nil || *plan.before.recent != 50 || session.follow {
+		t.Fatalf("Home must leave follow and request cursor 50: %+v", plan)
+	}
+	pressKey(app, tui.KeyEnd, 0)
+	if !session.follow {
+		t.Fatal("End must resume follow")
+	}
+}
+
+func answerPagingPage(t *testing.T, scene string, look Look) *boardApp {
 	app := conversationFixture(t, look)
 	app.focus = 1
 	app.view.home.workspace.SquadLooks = nil
@@ -152,6 +167,12 @@ func answerPagingCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	app.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: page})
 	drawScene(app)
+	return app
+}
+
+// answerPagingCase is conversation/tests/answer_paging.rs capture_case.
+func answerPagingCase(t *testing.T, scene string, look Look) *boardApp {
+	app := answerPagingPage(t, scene, look)
 	app.scrollPane(PaneReplies, scrollStep{top: true})
 	if scene == "answer-page-failed" {
 		older := app.paneOutputPlan()
