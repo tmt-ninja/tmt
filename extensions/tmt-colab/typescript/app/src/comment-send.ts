@@ -9,6 +9,7 @@ export type MessageSendFailure = {
   agent: string;
   message: string;
   uncertain: boolean;
+  stage?: 'prepare' | 'admission';
   recipient: { machine: string; agent: string };
   input: AskAgainInput;
 };
@@ -56,7 +57,7 @@ export async function sendCommentAsks(
     try {
       attempt = await binding.prepare({ ...askInput, destination });
     } catch {
-      failures.push({ ...failure, uncertain: false });
+      failures.push({ ...failure, uncertain: false, stage: 'prepare' });
       continue;
     }
     try {
@@ -66,7 +67,11 @@ export async function sendCommentAsks(
         result.adopted === false ||
         (result.adopted === undefined && result.state === 'uncertain')
       )
-        failures.push({ ...failure, uncertain: result.adopted !== false });
+        failures.push({
+          ...failure,
+          uncertain: result.adopted !== false,
+          stage: result.adopted === false ? 'admission' : undefined,
+        });
     } catch {
       failures.push({ ...failure, uncertain: true });
     }

@@ -8,8 +8,8 @@ async function run(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
-async function mount(page: Page, surface: string, mode: string, reverse = false) {
-  await page.goto('/');
+async function mount(page: Page, surface: string, mode: string, reverse = false, hint = '') {
+  await page.goto('/' + hint);
   await run(page, 'mount', { surface, mode, reverse });
   const input = page.getByRole('combobox', { name: 'Message', exact: true });
   await expect(input).toBeVisible();
@@ -184,7 +184,7 @@ test('a replaced binding cannot dispatch a late prepared retry', async ({ page }
     page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true }),
   ).toBeEnabled();
   // #3956: the abandoned click is not silent; the reader sees it failed and can retry.
-  await expect(page.getByRole('alert')).toHaveText(text.askActionFailed);
+  await expect(page.getByRole('alert')).toHaveText(text.askRetryCancelled);
   expect((await run(page, 'proof')).sends).toHaveLength(2);
   await run(page, 'setPark', false);
   await page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true }).click();
@@ -201,7 +201,7 @@ test('a conversation blocked mid-send shows the failure instead of dropping the 
   await expect.poll(() => run(page, 'isParked')).toBe(true);
   await run(page, 'setBlocked', true);
   await run(page, 'releasePreparation');
-  await expect(page.getByRole('alert')).toHaveText(text.askActionFailed);
+  await expect(page.getByRole('alert')).toHaveText(text.askRetryCancelled);
   expect((await run(page, 'proof')).sends).toHaveLength(2);
   await run(page, 'setBlocked', false);
   await run(page, 'setPark', false);
@@ -355,3 +355,83 @@ for (const width of [1440, 390])
         await page.screenshot({ path: `${captures}/actions-${width}-${theme}.png` });
       }
     });
+
+for (const width of [390, 1440])
+  test(`Chat at ${width}: display hints do not strand delivery or Retry above the composer`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const hint =
+      width === 390 ? '?anchor=decisions' : '#block-10000000-0000-4000-8000-000000000001';
+    const input = await mount(page, 'chat', 'prepare', false, hint);
+    const failure = page.getByTestId('comment-entry').getByTestId('recipient-failure');
+    await expect(failure).toContainText('alpha · Not delivered · Preparation');
+    const retry = failure.getByRole('button', { name: 'Retry', exact: true });
+    const verifyTrailingRetry = async (stage: string) => {
+      const result = await failure.evaluate((row, selector) => {
+        const action = row.querySelector('button')!;
+        const detail = row.querySelector(selector)!;
+        const reference = document.createElement('span');
+        reference.style.color = 'var(--tmt-ui-color-blocked)';
+        row.append(reference);
+        const blocked = getComputedStyle(reference).color;
+        reference.remove();
+        return {
+          trailing: action.getBoundingClientRect().right === row.getBoundingClientRect().right,
+          stageBefore: detail.getBoundingClientRect().right <= action.getBoundingClientRect().left,
+          separator: getComputedStyle(row.querySelector('.ask-again-action')!, '::before').content,
+          blocked: [row.querySelector('.notice-line')!, detail, action].every(
+            (el) => getComputedStyle(el).color === blocked,
+          ),
+        };
+      }, stage);
+      expect(result).toEqual({
+        trailing: true,
+        stageBefore: true,
+        separator: 'none',
+        blocked: true,
+      });
+    };
+    await verifyTrailingRetry('.failure-stage');
+    const captures = process.env.COLAB_AGAIN_CAPTURE_DIR;
+    if (captures) {
+      mkdirSync(captures, { recursive: true });
+      await page.screenshot({ path: `${captures}/prepare-${width}.png` });
+    }
+    const initial = await failure.boundingBox();
+    await run(page, 'setDirectory', 'fail');
+    await retry.click();
+    await expect(failure.getByRole('alert')).toHaveText(text.askDirectoryFailed);
+    await verifyTrailingRetry('[role="alert"]');
+    const before = await run(page, 'proof');
+    expect(before.writes).toBe(1);
+    expect(before.sends).toHaveLength(1);
+    if (captures) {
+      await page.screenshot({ path: `${captures}/failure-${width}.png` });
+    }
+    const row = await failure.boundingBox(),
+      composer = await input.boundingBox();
+    expect(row!.y + row!.height).toBeLessThanOrEqual(composer!.y);
+    expect(row!.height).toBeLessThanOrEqual(44);
+    expect(row).toEqual(initial);
+    expect(
+      await failure
+        .locator('.notice-line')
+        .evaluate(
+          (el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight),
+        ),
+    ).toBe(true);
+    expect(await failure.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await run(page, 'setDirectory', 'ready');
+    await retry.click();
+    await expect(failure).toHaveCount(0);
+    const after = await run(page, 'proof');
+    expect(after.writes).toBe(1);
+    expect(after.sends.map((s: { agentId: string }) => s.agentId)).toEqual([
+      before.inputs[1].destination.agent,
+      before.inputs[0].destination.agent,
+    ]);
+    expect(after.inputs.map((i: { url: string }) => i.url)).toEqual(
+      Array(3).fill(new URL('/', page.url()).href),
+    );
+  });

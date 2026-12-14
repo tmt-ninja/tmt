@@ -1,3 +1,5 @@
+import { ChatSendFailures } from './comment-send-failures.js';
+import { askMountUrl } from './short-links.js';
 import { AskTodoLine } from './ask-todo-line.js';
 import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
 import { threadCard, threadNeedsYou } from './comments-listing.js';
@@ -427,7 +429,7 @@ export function CommentExchange({
           quote: anchorContext(thread.anchor),
           comment: comment.body,
           title,
-          url: location.href,
+          url: askMountUrl(),
           context: {
             thread: thread.ref,
             message: comment.ref,
@@ -458,7 +460,14 @@ export function CommentExchange({
       mentionedNames={records.map((record) => record.agentName)}
       answerText={answerText}
       status={status}
-      delivery={delivery}
+      delivery={
+        <>
+          {delivery}
+          {!readOnly && !comment.deleted && (
+            <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
+          )}
+        </>
+      }
       deliveryActions={deliveryActions}
     />
   );

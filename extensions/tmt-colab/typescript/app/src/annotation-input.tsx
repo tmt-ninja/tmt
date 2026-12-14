@@ -1,3 +1,4 @@
+import { askMountUrl } from './short-links.js';
 import type { FromPage } from './thread-records.js';
 import './annotation-composer.css';
 import type { ComposerConnectionPresentation } from './router.js';
@@ -202,13 +203,18 @@ export function AnnotationInput({
   const initialized = useRef(initialEdit !== undefined || !!initialValue || !!creator);
   const [failures, setFailures] = useState<MessageSendFailure[]>([]);
   const threadFailures = useContext(ThreadSendFailureContext);
-  const failureOwner = chat || onFailure ? null : threadFailures;
-  const visibleFailures = failureOwner
-    ? failureOwner.entries.filter(({ input }) => {
-        const ref = input.context.thread;
-        return thread !== undefined && ref.writer === thread.ref.writer && ref.id === thread.ref.id;
-      })
-    : failures;
+  const failureOwner = onFailure ? null : threadFailures;
+  const visibleFailures =
+    failureOwner && chat
+      ? []
+      : failureOwner
+        ? failureOwner.entries.filter(({ input }) => {
+            const ref = input.context.thread;
+            return (
+              thread !== undefined && ref.writer === thread.ref.writer && ref.id === thread.ref.id
+            );
+          })
+        : failures;
   function recordFailure(failure: MessageSendFailure) {
     if (onFailure) onFailure(failure);
     else if (failureOwner) failureOwner.record(failure);
@@ -480,7 +486,7 @@ export function AnnotationInput({
         conversation: captureConversation(thread, asks),
         // A Work page's Chat on a page under it (#7314): this address names the page it was said
         // on, so the Ask links the Work page from the origin alone.
-        url: fromPage ? `${location.origin}${location.pathname}` : location.href,
+        url: askMountUrl(),
       };
       sending.current = true;
       ownsSend = true;

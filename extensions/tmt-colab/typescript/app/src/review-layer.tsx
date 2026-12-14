@@ -1,3 +1,4 @@
+import { askMountUrl } from './short-links.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAgentDirectory } from './agent-directory.js';
 import { AskAgainAction } from './ask-again.js';
@@ -126,7 +127,7 @@ export function useReviewLayer({
         context.current.binding.current?.ask === ask,
       admitted: admitted.current,
       title: () => context.current.view.title || context.current.snapshot.title,
-      url: () => location.href,
+      url: () => askMountUrl(),
       changed: (id, outcome) => setOutcomes((previous) => new Map(previous).set(id, outcome)),
     });
   }, [snapshot.id, questionThreads]);

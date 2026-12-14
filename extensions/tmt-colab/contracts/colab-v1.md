@@ -2410,9 +2410,11 @@ The frozen `Link:` for a new mounted Ask or Chat turn is the page's short owner 
 `<origin>/p/<shortId>`, derived from its admitted full page ID and current discovery catalog.
 Its signed scope retains the full space/page/thread/message IDs; the prefix grants no authority.
 An older captured Ask without a short prefix retains its canonical full owner fragment URL.
-The source URL is still admitted against the exact full page fragment before shortening. A source URL whose
-fragment is anything else (a reader seed, any other key), or that has a query or a `/read` path, is refused
-rather than stripped, so a reader link can never reach agent text. After an accepted, held or uncertain
+For a new comment or retry, trusted parent chrome supplies the mount origin and pathname.
+Navigation hints such as `?anchor=…` or `#block-…` stay in the tab. They never enter the
+Ask input or the signed link. The freezer still refuses an input URL with a query, an
+unrecognized fragment (including a reader seed), a mismatched full page fragment or a
+`/read` path. After an accepted, held or uncertain
 Send the admitted turn and inline outcome remain in their conversation; the input can compose another explicit turn.
 
 ### Member machines
@@ -4831,8 +4833,11 @@ IDs. A trusted "Ask again" action can prepare one new operation for one unsent
 recipient on the original comment, without another comment, upload or sibling Send.
 It refreshes the directory and matches the original machine/agent UUID pair; names
 never reroute it. Local preparation rejection or explicit `adopted: false` retains
-the original capture only in that composer's memory, cleared by a new Send or close;
-it does not survive reload. Missing adoption evidence or a thrown Send is uncertain.
+the original capture in memory only. Chat keeps it with its message until successful
+replacement or close, including across a later Send. It does not survive reload.
+A rejected directory lookup or
+preparation is a definite pre-send failure. Show the failed stage without exception
+text or credentials, with the original recipient's explicit retry on the Chat message. Missing adoption evidence or a thrown Send is uncertain.
 A signed refusal is eligible only in the asking device's own stream, with state
 `refused`, no reply, null request ID and a reviewed `REMOTE_REFUSAL_CODES` reason.
 Every own Ask on the same thread/message/recipient must remain provably unsent;
