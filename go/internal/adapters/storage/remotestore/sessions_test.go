@@ -258,7 +258,7 @@ func TestSessionLimitSetterPreservesOtherSettings(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"future":[1,2],"open":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	two := 2
+	two := uint64(2)
 	if _, err := SetSessionsPerDevice(root, &two); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestSessionLimitSetterPreservesOtherSettings(t *testing.T) {
 	if data, _ := os.ReadFile(path); string(data) != `{"future":[1,2],"open":false,"sessionsPerDevice":null}` {
 		t.Fatalf("settings after off = %s", data)
 	}
-	zero := 0
+	zero := uint64(0)
 	if _, err := SetSessionsPerDevice(root, &zero); remoteCode(err) != "REMOTE_INPUT_INVALID" {
 		t.Fatalf("zero limit = %v", err)
 	}

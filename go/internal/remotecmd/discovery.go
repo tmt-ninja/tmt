@@ -43,16 +43,8 @@ func discovery(command string, args []string, out, stderr *os.File) int {
 }
 
 func discover(command string, projection control.Projection, asJSON bool, out *os.File) error {
-	core, err := operations.DiscoverCore()
+	root, err := discoveryRoot()
 	if err != nil {
-		return err
-	}
-	root, err := core.StorageRoot(func() bool { return false }, time.Now().Add(operations.CoreCall))
-	if err != nil {
-		var e *remoteprotocol.Error
-		if errors.As(err, &e) && !strings.HasPrefix(e.Code, "REMOTE_") {
-			return remoteprotocol.NewError("REMOTE_CORE_UNAVAILABLE", fmt.Sprintf("Core storage.root failed: %v", e))
-		}
 		return err
 	}
 	client := control.Client{Directory: filepath.Join(root, "remote")}
@@ -111,4 +103,20 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 		return writeJSON(out, answer)
 	}
 	return clistyle.WriteWarning(out, term, detail, "")
+}
+
+func discoveryRoot() (string, error) {
+	core, err := operations.DiscoverCore()
+	if err != nil {
+		return "", err
+	}
+	root, err := core.StorageRoot(func() bool { return false }, time.Now().Add(operations.CoreCall))
+	if err != nil {
+		var e *remoteprotocol.Error
+		if errors.As(err, &e) && !strings.HasPrefix(e.Code, "REMOTE_") {
+			return "", remoteprotocol.NewError("REMOTE_CORE_UNAVAILABLE", fmt.Sprintf("Core storage.root failed: %v", e))
+		}
+		return "", err
+	}
+	return root, nil
 }

@@ -29,13 +29,27 @@ func Run(args []string, stdout, stderr *os.File) int {
 		return showHelp(stdout, rootHelp())
 	}
 	word := args[0]
+	if len(args) == 3 {
+		action := ""
+		if word == "members" && (args[2] == "-h" || args[2] == "--help") {
+			action = args[1]
+		}
+		if word == "help" && args[1] == "members" {
+			action = args[2]
+		}
+		if action != "" {
+			if spec, found := memberHelp(action); found {
+				return showHelp(stdout, spec)
+			}
+		}
+	}
 	if len(args) == 2 {
 		if word == "help" {
-			if spec, found := commandHelp[args[1]]; found {
+			if spec, found := helpFor(args[1]); found {
 				return showHelp(stdout, spec)
 			}
 			word = args[1]
-		} else if spec, found := commandHelp[word]; found && (args[1] == "--help" || args[1] == "-h") {
+		} else if spec, found := helpFor(word); found && (args[1] == "--help" || args[1] == "-h") {
 			return showHelp(stdout, spec)
 		}
 	}
@@ -50,9 +64,20 @@ func Run(args []string, stdout, stderr *os.File) int {
 		}
 		return result(serve(opts, stdout, stderr), opts.json, stdout, stderr)
 	}
-	if _, found := commandHelp[word]; found {
-		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), "Remote command is unavailable in this development build.", "")
-		return 1
+	if _, found := commandHelp[word]; args[0] == word && (found || word == "launch") {
+		c, err := parseCommand(args)
+		if err != nil {
+			_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), err.Error(), "")
+			return 1
+		}
+		c.out, c.stderr = stdout, stderr
+		err = c.execute()
+		if err != nil && c.name == "launch" {
+			e := failure(err)
+			_ = writeJSON(stdout, map[string]any{"version": 1, "error": map[string]string{"code": e.Code, "message": e.Message}})
+			return 1
+		}
+		return result(err, c.json, stdout, stderr)
 	}
 	_, _ = fmt.Fprintf(stderr, "error: unrecognized subcommand '%s'\n\nUsage: %s [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n", clistyle.Escape(word), program)
 	return 1

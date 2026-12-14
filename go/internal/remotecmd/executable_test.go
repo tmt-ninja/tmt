@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -23,10 +24,10 @@ import (
 const coreFixture = `#!/bin/sh
 set -eu
 test "$1" = api
-input=$(cat)
+input=$(/bin/cat)
 echo "$input" >> "$HOME/calls"
 case "$input" in
- *capabilities*) echo '{"version":1,"limits":{"inputBytes":1024,"outputBytes":4096}}' ;;
+ *capabilities*) test ! -e "$HOME/invalid-capabilities" || { echo '{}'; exit 0; }; echo '{"version":1,"limits":{"inputBytes":1024,"outputBytes":4096}}' ;;
  *storage.root*) printf '{"dataRoot":"%s/state"}' "$HOME" ;;
  *) exit 1 ;;
 esac
@@ -53,9 +54,10 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	if err := os.WriteFile(core, []byte(coreFixture), 0700); err != nil {
 		t.Fatal(err)
 	}
+	installFakeOpeners(t, root)
 	configure := func(c *exec.Cmd) {
 		c.Dir = root
-		c.Env = []string{"HOME=" + root, "TMT_EXECUTABLE=" + core, "TMT_HOME=" + filepath.Join(root, "home"), "PATH=/usr/bin:/bin", "NO_COLOR=1"}
+		c.Env = []string{"HOME=" + root, "TMT_EXECUTABLE=" + core, "TMT_HOME=" + filepath.Join(root, "home"), "PATH=" + root, "NO_COLOR=1", "TMT_AGENT=1"}
 	}
 	run := func(success bool, args ...string) string {
 		t.Helper()
@@ -100,8 +102,13 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	}
 	expect(run(true, "status", "--json"), `{"lastPort":null,"running":false}`)
 	expect(run(true, "stop", "--json"), `{"running":false}`)
+	expect(run(true, "restart", "--json", "--no-open"), `{"outcome":"not-running","reason":null}`)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("discovery created state")
+	}
+	verifySettings(t, dir, run)
+	if !strings.Contains(run(false, "pair", "--json"), "REMOTE_NOT_RUNNING") {
+		t.Fatal("pair without a serving owner")
 	}
 	if err := os.Remove(filepath.Join(root, "calls")); err != nil {
 		t.Fatal(err)
@@ -181,6 +188,10 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 		t.Fatal("duplicate admitted")
 	}
 	expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
+	verifyOwnerCommands(t, root, origin, run)
+	person, id := enrollDevice(t, ctx, client, configure, first, false, run)
+	otherPerson, otherID := enrollDevice(t, ctx, client, configure, first, true, run)
+	verifyLiveMutations(t, run, person, id)
 	if err := c.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +203,7 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	if _, err := os.Lstat(filepath.Join(dir, "control.sock")); !os.IsNotExist(err) {
 		t.Fatal("control not removed")
 	}
+	verifyOfflineMutations(t, run, person, id, otherPerson, otherID)
 	occupied, err := net.Listen("tcp4", host)
 	if err != nil {
 		t.Fatal(err)
@@ -209,11 +221,6 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	if err := occupied.Close(); err != nil {
 		t.Fatal(err)
 	}
-	const damaged = "not an object ledger"
-	if err := os.WriteFile(filepath.Join(dir, "objects.db"), []byte(damaged), 0600); err != nil {
-		t.Fatal(err)
-	}
-
 	stopped := false
 	defer func() {
 		if !stopped {
@@ -224,6 +231,40 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 			}
 		}
 	}()
+	if exe == client {
+		initial := checkDocument(t, run(true, "serve", "--background", "--json"))
+		if initial.text("address") != first.Address {
+			t.Fatal("wrong background address")
+		}
+		owner := control.Client{Directory: dir}
+		window := initial.text("windowId")
+		invalid := filepath.Join(root, "invalid-capabilities")
+		if err := os.WriteFile(invalid, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"candidate"}`)
+		if err := os.Remove(invalid); err != nil {
+			t.Fatal(err)
+		}
+		before, err := owner.RestartSnapshot(ctx)
+		if err != nil || before == nil || before.WindowID != window {
+			t.Fatal("candidate failure disturbed owner", err)
+		}
+		verifyBusyRestart(t, ctx, owner, run, window)
+		expect(run(true, "restart", "--json"), `{"outcome":"restarted","reason":null}`)
+		after, err := owner.RestartSnapshot(ctx)
+		if err != nil || after == nil || after.WindowID == window {
+			t.Fatal("restart did not replace window", err)
+		}
+		expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
+		expect(read("machine.key"), key)
+		expect(run(true, "stop", "--json"), `{"stopped":true}`)
+	}
+	const damaged = "not an object ledger"
+	if err := os.WriteFile(filepath.Join(dir, "objects.db"), []byte(damaged), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	answer := run(true, "serve", "--background", "--json")
 	var second descriptor
 	if json.Unmarshal([]byte(answer), &second) != nil || second.Address != first.Address || second.Machine != first.Machine || second.Window == first.Window || key != read("machine.key") {
@@ -238,6 +279,11 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 		t.Fatal("storage failure closed door")
 	}
 	expect(read("objects.db"), damaged)
+	if exe == client {
+		expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"unknown"}`)
+		expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
+		expect(read("machine.key"), key)
+	}
 	expect(run(true, "stop", "--json"), `{"stopped":true}`)
 	stopped = true
 	expect(run(true, "stop", "--json"), `{"running":false}`)
@@ -355,5 +401,32 @@ func TestPairedStatusComparesAllFieldsAcrossObjectOrders(t *testing.T) {
 		if got, err := orderedStatus([]byte(raw)); err == nil && got == want {
 			t.Fatalf("matched %s", raw)
 		}
+	}
+}
+
+func verifyBusyRestart(t *testing.T, ctx context.Context, owner control.Client, run runCommand, window string) {
+	t.Helper()
+	stream, err := owner.Begin(ctx, "pair", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	offer, err := stream.Next()
+	if err != nil || fields(offer).text("event") != "offer" {
+		t.Fatal("expected a manual offer", err)
+	}
+	if got := run(true, "restart", "--json"); got != `{"outcome":"deferred","reason":"busy"}` {
+		t.Fatal(got)
+	}
+	before, err := owner.RestartSnapshot(ctx)
+	if err != nil || before == nil || before.WindowID != window {
+		t.Fatal("busy restart disturbed owner", err)
+	}
+	if err := stream.Answer(false, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := stream.Next()
+	if err != nil || fields(ended).text("event") != "ended" {
+		t.Fatal("lost manual offer", err)
 	}
 }

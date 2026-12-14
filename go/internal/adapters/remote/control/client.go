@@ -100,6 +100,9 @@ func (c Client) Request(ctx context.Context, request any) (map[string]jsontext.V
 	if err != nil {
 		return nil, socketError("missing or invalid control reply; request may have been submitted")
 	}
+	return checkedReply(d)
+}
+func checkedReply(d document) (document, error) {
 	if body, ok := d["error"]; ok {
 		var e document
 		if !d.only("error") || json.Unmarshal(body, &e) != nil || !e.only("code", "message") || !strings.HasPrefix(e.text("code"), "REMOTE_") || e["message"].Kind() != '"' {

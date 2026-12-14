@@ -319,7 +319,15 @@ func remoteCode(err error) string {
 
 func setLimit(t *testing.T, root string, limit *int) {
 	t.Helper()
-	if _, err := remotestore.SetSessionsPerDevice(root, limit); err != nil {
+	var setting *uint64
+	if limit != nil {
+		if *limit < 0 {
+			t.Fatal("invalid fixture limit")
+		}
+		n := uint64(*limit)
+		setting = &n
+	}
+	if _, err := remotestore.SetSessionsPerDevice(root, setting); err != nil {
 		t.Fatal(err)
 	}
 }

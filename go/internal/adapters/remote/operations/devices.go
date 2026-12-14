@@ -54,7 +54,9 @@ func (d *Devices) Wake() {
 	}
 }
 
-func (d *Devices) store(action func(*remotestore.Store) error) error {
+// WithStoreOnly resolves a terminal target against either a serving session
+// store or an offline store already held under the same exclusive lease.
+func (d *Devices) WithStoreOnly(action func(*remotestore.Store) error) error {
 	if d.sessions != nil {
 		return d.sessions.WithStoreOnly(action)
 	}
@@ -63,7 +65,7 @@ func (d *Devices) store(action func(*remotestore.Store) error) error {
 
 func (d *Devices) LocalRead(ctx context.Context, in remotestore.ManagementInput) (map[string]any, error) {
 	var v remotestore.ManagementView
-	err := d.store(func(s *remotestore.Store) error {
+	err := d.WithStoreOnly(func(s *remotestore.Store) error {
 		var err error
 		v, err = s.ManagementRead(ctx, nil, in)
 		return err
@@ -74,7 +76,7 @@ func (d *Devices) LocalRead(ctx context.Context, in remotestore.ManagementInput)
 	if err := d.activity(&v); err != nil {
 		return nil, err
 	}
-	if err := d.store(func(s *remotestore.Store) error { return s.ValidateView(ctx, nil, v) }); err != nil {
+	if err := d.WithStoreOnly(func(s *remotestore.Store) error { return s.ValidateView(ctx, nil, v) }); err != nil {
 		return nil, err
 	}
 	return v.Result, nil
@@ -125,7 +127,7 @@ func (d *Devices) RunEvents(ctx context.Context, deliver func(context.Context, m
 	retry := time.Second
 	for ctx.Err() == nil {
 		var grants []remoteprotocol.Grant
-		err := d.store(func(s *remotestore.Store) error {
+		err := d.WithStoreOnly(func(s *remotestore.Store) error {
 			var err error
 			grants, err = s.Grants(ctx)
 			return err

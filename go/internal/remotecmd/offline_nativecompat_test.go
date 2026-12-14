@@ -70,7 +70,8 @@ func TestRemoteOfflineMatchesNative(t *testing.T) {
 }
 
 // Transitional cross-executable evidence for R7. Each arm uses a new
-// private root and the opposite implementation for status and stop.
+// private root and the opposite CLI for discovery, opening, pairing,
+// diagnostics, members, foreground restart admission and stop.
 func TestRemoteServeInterop(t *testing.T) {
 	native, candidate := os.Getenv("TMT_GO_PARITY_REMOTE_NATIVE"), os.Getenv("TMT_GO_PARITY_REMOTE_GO")
 	if !filepath.IsAbs(native) || !filepath.IsAbs(candidate) || native == candidate {
