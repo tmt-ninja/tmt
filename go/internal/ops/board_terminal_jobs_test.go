@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -25,6 +26,77 @@ func recordingTMT(t *testing.T, answer string) (*Core, string) {
 	t.Helper()
 	requests := filepath.Join(t.TempDir(), "requests")
 	return fakeTMT(t, "cat >> '"+requests+"'; echo >> '"+requests+"'; printf '%s\\n' '"+answer+"'"), requests
+}
+
+func TestMemberFrameRoutesInputResizeAndBack(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	builtIn(a)
+	id := a.workspace.Selected.Identity
+	b := &BoardSession{app: a}
+	core := fakeTMT(t, `case "$(cat)" in
+*capabilities*) echo '{"operations":["terminal.stream"]}' ;;
+*terminal.stream*) echo '{"identityId":"`+id+`","host":"pty","pane":"pty_test","socket":"/private/test.sock","paused":false}' ;;
+*) exit 9 ;;
+esac`)
+	b.Input(tui.KeyInputEvent(tui.CharKey('z'), tui.KeyModNone))
+	b.Draw(160, 40)
+	for _, job := range b.ReadJobs() {
+		b.Apply(job.Run(core))
+	}
+	b.Draw(160, 40)
+	link := b.SyncTerminal()
+	if link == nil || link.Socket != "/private/test.sock" {
+		t.Fatal("no member stream")
+	}
+	next := func() ptyprotocol.ClientMessage {
+		t.Helper()
+		select {
+		case m := <-link.Writes():
+			return m
+		default:
+			t.Fatal("missing terminal write")
+			return ptyprotocol.ClientMessage{}
+		}
+	}
+	checkSize := func(cols, rows uint16) {
+		t.Helper()
+		if m := next(); m.Tag != ptyprotocol.ClientResize || m.Size.Cols != cols || m.Size.Rows != rows {
+			t.Fatalf("resize = %+v", m)
+		}
+	}
+	checkSize(160, 39)
+	b.Input(tui.KeyInputEvent(tui.CharKey('x'), tui.KeyModNone))
+	frame := tui.TerminalScreenFromSnapshot(160, 39, []byte("pty-ready")).Frame()
+	event := link.Update(&frame, ptyprotocol.ServerMessage{})
+	b.Apply(event)
+	if !bufferContains(b.Draw(160, 40), "pty-ready") {
+		t.Fatal("snapshot not painted")
+	}
+	for _, code := range []tui.KeyCode{tui.CharKey('h'), tui.CharKey('i'), {Kind: tui.KeyEnter}} {
+		b.Input(tui.KeyInputEvent(code, tui.KeyModNone))
+	}
+	for _, ch := range []byte("hi\r") {
+		if m := next(); m.Tag != ptyprotocol.ClientInput || string(m.Data) != string(ch) {
+			t.Fatalf("unexpected input %+v", m)
+		}
+	}
+	b.Draw(100, 30)
+	if b.SyncTerminal() != link {
+		t.Fatal("resize replaced stream")
+	}
+	checkSize(100, 29)
+	b.Input(tui.KeyInputEvent(tui.CharKey('g'), tui.KeyModControl))
+	board := b.Draw(100, 30)
+	if bufferContains(board, "pty-ready") || !bufferContains(board, "OPS / UI") {
+		t.Fatal("Ctrl+G did not repaint the board")
+	}
+	if b.SyncTerminal() != nil || a.isFramed() {
+		t.Fatal("Ctrl+G did not detach")
+	}
+	b.Apply(event)
+	if a.terminal.open != nil || len(link.Writes()) != 0 {
+		t.Fatal("late frame reopened terminal or back key leaked")
+	}
 }
 
 func TestTOpensATerminalThroughTheLaneAndSelectsIt(t *testing.T) {

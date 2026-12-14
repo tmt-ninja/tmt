@@ -164,7 +164,12 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		}
 		return true
 	}
-	// Keys for the program go to the stream reader (ops/run).
+	if open := a.terminal.open; open != nil && open.view.condition.ended() && key.Code.Kind == tui.KeyEnter {
+		a.terminal.recheck(open.identity)
+		a.terminal.sync(nil, nil)
+		return true
+	}
+	a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
 	return true
 }
 
@@ -180,6 +185,8 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 	}
 	if a.backKey(key) {
 		a.terminals.typing, a.focus = nil, 0
+	} else {
+		a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
 	}
 	return true
 }
