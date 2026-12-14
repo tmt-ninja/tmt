@@ -19,6 +19,7 @@ export interface TeamMenuInput {
   /** Row ids drawn open. */
   open: ReadonlySet<string>;
   pageHref(pageId: string): string;
+  openInTab?(pageId: string): void;
   teamHref: string;
   toggle(id: string): void;
   newTeamPage(): void;
@@ -41,12 +42,22 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
   const { tree, currentPage, open } = input;
   const opened = (id: string, children: ShellMenuItem[]) =>
     children.length ? { children, expanded: open.has(id), toggle: () => input.toggle(id) } : {};
+  const tabAction = (id: string): Partial<ShellMenuItem> => {
+    const open = input.openInTab;
+    if (!open) return {};
+    const openInTab = () => open(id);
+    return {
+      openInTab,
+      actions: [{ label: text.teamWork.menu.openTab, icon: 'plus', onActivate: openInTab }],
+    };
+  };
   const agentRow = (page: PageSummary, prefix: string): ShellMenuItem => ({
     id: `agent:${page.id}`,
     label: `${prefix}${page.summary?.fields?.owner?.name ?? page.title}`,
     note: page.title,
     icon: 'user',
     href: input.pageHref(page.id),
+    ...tabAction(page.id),
     current: page.id === currentPage,
     ...needsYou(page.summary?.needsYou ?? 0),
   });
@@ -67,6 +78,7 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
       icon: 'users' as const,
       note: node.page.title,
       href: input.pageHref(node.page.id),
+      ...tabAction(node.page.id),
       current: node.page.id === currentPage,
       ...needsYou(node.needsYou + agentNeeds(node)),
     };

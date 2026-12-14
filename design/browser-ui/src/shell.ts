@@ -90,6 +90,8 @@ export interface ShellItem {
   note?: string;
 }
 export interface ShellMenuItem {
+  /** Opt into an in-app background tab for Cmd/Ctrl primary click. Other modifiers stay native. */
+  openInTab?(): void;
   id: string;
   label: string;
   href: string;
@@ -943,9 +945,26 @@ export function mountShell(
     className: string,
     item: ShellMenuItem,
     selected: ShellMenuItem | undefined,
+    live: () => ShellMenuItem | undefined,
     fallbackIcon?: ShellIcon,
   ) => {
     const anchor = link(className, item, item === selected);
+    anchor.addEventListener('click', (event) => {
+      if (
+        !event.isTrusted ||
+        event.defaultPrevented ||
+        event.button ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.metaKey || event.ctrlKey)
+      )
+        return;
+      const openInTab = live()?.openInTab;
+      if (!openInTab) return;
+      event.preventDefault();
+      setOpen(false);
+      openInTab();
+    });
     if (item.note) {
       anchor.title = item.note;
       anchor.setAttribute('aria-description', item.note);
@@ -1104,7 +1123,9 @@ export function mountShell(
       found?: ReturnType<typeof kept>,
     ) => {
       const entry = document.createElement('li');
-      const link = menuEntry('tmt-ui-module-menu-item tmt-ui-rail-sub-item', child, selected);
+      const link = menuEntry('tmt-ui-module-menu-item tmt-ui-rail-sub-item', child, selected, () =>
+        itemAt(latest.menu?.groups[index]?.items, [...branch, child.id]),
+      );
       entry.classList.add('tmt-ui-rail-menu-row');
       entry.dataset.menuItem = child.id;
       entry.dataset.menuGroup = String(index);
@@ -1281,6 +1302,7 @@ export function mountShell(
           'tmt-ui-module-menu-item tmt-ui-rail-sub-item',
           item,
           selected,
+          () => itemAt(latest.menu?.groups[index]?.items, [item.id]),
           group.fallbackIcon,
         );
         row.dataset.menuItem = item.id;
@@ -1308,6 +1330,7 @@ export function mountShell(
         'tmt-ui-module-menu-item tmt-ui-rail-sub-item',
         menuView.settings,
         selected,
+        () => latest.menu?.settings,
       );
       row.dataset.menuGroup = 'settings';
       row.append(anchor);
