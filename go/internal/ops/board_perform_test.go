@@ -121,6 +121,7 @@ func TestAuthoredJSwapsFromListReaderAndSquadLead(t *testing.T) {
 	app.driver = "tmux"
 	snapshot := app.snapshot()
 	snapshot.Roster.Squads[0].Lead = ptr(sceneMember)
+	sceneConfigFile(t, app)
 	if err := os.WriteFile(snapshot.ConfigPath, []byte("[bind]\nj = \"swap left\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
