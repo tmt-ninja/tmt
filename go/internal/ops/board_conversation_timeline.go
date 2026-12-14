@@ -745,8 +745,9 @@ func keepableExcerpt(text string) string {
 	return string(runes[:min(len(runes), 160)])
 }
 
-// fenceKeys numbers fence strips, as FenceKey::next does.
-var fenceKeys uint64
+// Run and Copy share a strip identity, even when another strip has identical
+// text. Keep the token nonzero-sized so distinct allocations compare unequal.
+type fenceKey struct{ _ byte }
 
 // buildFenceStrip is the code block's controls row: its language, Run when
 // it is a command and copy.
@@ -755,8 +756,7 @@ func buildFenceStrip(fence mdFence, bodyWidth, columnOffset int, look Look, talk
 		return nil, nil, false
 	}
 	bodyWidth = max(bodyWidth, 1)
-	fenceKeys++
-	key := fenceKeys
+	key := new(fenceKey)
 	code := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack))
 	keycap := code.Patch(look.role(clistyle.RoleKeycap))
 	copyLabel := "⎘"

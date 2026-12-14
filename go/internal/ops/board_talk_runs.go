@@ -79,7 +79,7 @@ type activeTalkRun struct {
 }
 
 func talkRunTarget(run uint64, action talkRunAction) linkTarget {
-	return linkTarget{kind: linkTalkRun, value: strconv.Itoa(int(action)), fence: run}
+	return linkTarget{kind: linkTalkRun, value: strconv.Itoa(int(action)), actionID: run}
 }
 
 func (t linkTarget) talkRunAction() talkRunAction {
@@ -371,7 +371,7 @@ func (a *boardApp) talkRunKey(key tui.KeyEvent) bool {
 	if focused == nil || !a.links.contains(*focused) || focused.target.kind != linkTalkRun || key.Modifiers != 0 && key.Modifiers != tui.KeyModShift {
 		return false
 	}
-	run := focused.target.fence
+	run := focused.target.actionID
 	var action *talkRunAction
 	pick := func(each talkRunAction) { action = &each }
 	switch {
@@ -401,7 +401,7 @@ func (a *boardApp) talkRunKey(key tui.KeyEvent) bool {
 	if step != 0 {
 		var hits []linkHit
 		for _, hit := range a.links.hits {
-			if hit.reader && hit.target.kind == linkTalkRun && hit.target.fence == run {
+			if hit.reader && hit.target.kind == linkTalkRun && hit.target.actionID == run {
 				hits = append(hits, hit)
 			}
 		}

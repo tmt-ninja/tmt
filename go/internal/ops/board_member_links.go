@@ -245,9 +245,9 @@ const (
 	linkFenceRun
 	linkFenceCopy
 	// linkTerminalSend is a terminal send card's action: value is the
-	// request, fence the action.
+	// request, actionID the action.
 	linkTerminalSend
-	// linkTalkRun is a run card's action: fence is the run, value the action.
+	// linkTalkRun is a run card's action: actionID is the run, value the action.
 	linkTalkRun
 )
 
@@ -258,12 +258,13 @@ type linkTarget struct {
 	// command is a Command target's shown and sent text.
 	command *shownCommand
 	// fence is a fence strip's key; talk runs the fence from Talk.
-	fence uint64
-	talk  bool
+	fence    *fenceKey
+	actionID uint64
+	talk     bool
 }
 
 func (t linkTarget) equal(other linkTarget) bool {
-	if t.kind != other.kind || t.value != other.value || t.fence != other.fence || t.talk != other.talk || (t.command == nil) != (other.command == nil) {
+	if t.kind != other.kind || t.value != other.value || t.fence != other.fence || t.actionID != other.actionID || t.talk != other.talk || (t.command == nil) != (other.command == nil) {
 		return false
 	}
 	return t.command == nil || *t.command == *other.command
