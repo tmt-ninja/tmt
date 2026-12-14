@@ -1,7 +1,3 @@
-/* Keep the reading column eligible for scroll anchoring by excluding its sticky sibling. */
-.structured-layout > .page-outline {
-  overflow-anchor: none;
-}
 /* The outline's resting top is its sticky top, so it never moves when the page starts to scroll,
    and its height ends at the window's bottom edge: a long list scrolls inside it (#6470). */
 .page-outline {
