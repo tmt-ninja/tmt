@@ -169,6 +169,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	max := int64(64 << 10)
 	switch name {
+	case "/api/work-numbers":
+		max = 192 << 10
 	case ManagementPath:
 		max = 4 << 20
 	case local + "page-publish":
@@ -208,12 +210,41 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.deviceEvent(ctx, w, body)
 		return
 	}
+	if name == "/api/templates" && r.Method == "GET" {
+		select {
+		case s.templateSlot <- struct{}{}:
+			defer func() { <-s.templateSlot }()
+		default:
+			deny(w, 503)
+			return
+		}
+		data, err := ListTemplates(ctx, s.root, s.exe)
+		if err != nil {
+			deny(w, 503)
+			return
+		}
+		respond(w, 200, data)
+		return
+	}
 	if name == "/api/serve-release" && r.Method == "GET" {
 		respond(w, 200, s.releaseInfo.status())
 		return
 	}
 	if name == "/api/session" && r.Method == "GET" {
 		respond(w, 200, object{"deviceId": device.ID, "publicKey": device.PublicKey, "grantRevision": number(device.Revision), "name": device.Name})
+		return
+	}
+	if name == "/api/work-numbers" && r.Method == "POST" {
+		var req struct {
+			Page   string   `json:"pageId"`
+			Blocks []string `json:"blocks"`
+		}
+		if strict(body, &req) != nil {
+			deny(w, 400)
+			return
+		}
+		numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, req.Page, req.Blocks)
+		result(w, object{"pageId": req.Page, "numbers": numbers}, err)
 		return
 	}
 	if name == "/api/devices/register" && r.Method == "POST" {

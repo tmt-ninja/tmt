@@ -41,7 +41,8 @@ func (o *Owner) Create(ctx context.Context, page string, w Writer, content Objec
 	if err != nil {
 		return err
 	}
-	return o.Store.NewPage(ctx, o.Key, page, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+	shell := object(content["meta"])["pageType"] == "shell"
+	return o.Store.NewPage(ctx, o.Key, page, shell, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
 		c := writerContext(a, w, "content")
 		var entries []colabstore.Envelope
 		for i, chunk := range chunks {

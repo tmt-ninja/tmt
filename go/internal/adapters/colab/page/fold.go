@@ -3,6 +3,7 @@
 package page
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -219,4 +220,21 @@ func scoped(own Object, a *colabmodel.Authority, id string) bool {
 		}
 	}
 	return true
+}
+
+// TodoIDs follows the native numbering order, including tombstones so
+// restoring a to-do never assigns its label to another item.
+func (v *View) TodoIDs() []string {
+	blocks := object(v.Content["blocks"])
+	var ids []string
+	for id, raw := range blocks {
+		if object(raw)["type"] == "todo" {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		x, y := object(blocks[a]), object(blocks[b])
+		return cmp.Or(cmp.Compare(str(x["parent"]), str(y["parent"])), cmp.Compare(str(x["pos"]), str(y["pos"])), cmp.Compare(a, b))
+	})
+	return ids
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -253,4 +254,75 @@ func historicalStatementPage(raw []byte) string {
 	default:
 		return ""
 	}
+}
+
+// TodoNumbers only discloses labels already issued for the requested
+// page and blocks. A caller cannot reserve numbers by guessing block IDs.
+func (s *Store) TodoNumbers(ctx context.Context, key *Keyring, page string, blocks []string) (map[string]string, error) {
+	if !colabmodel.ValidGeneratedID(page) || blocks == nil || len(blocks) > 2048 {
+		return nil, ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, id := range blocks {
+		if !colabmodel.ValidGeneratedID(id) || seen[id] {
+			return nil, ErrInvalid
+		}
+		seen[id] = true
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pages WHERE page=?)", page).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrInvalid
+	}
+	if _, err := readLog(ctx, tx, key, page); err != nil {
+		return nil, err
+	}
+	lookup, err := tx.PrepareContext(ctx, "SELECT prefix,n FROM work_numbers WHERE item=?")
+	if err != nil {
+		return nil, err
+	}
+	defer lookup.Close()
+	numbers := map[string]string{}
+	for _, block := range blocks {
+		var prefix string
+		var n int64
+		err := lookup.QueryRowContext(ctx, page+":"+block).Scan(&prefix, &n)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		numbers[block] = prefix + "-" + strconv.FormatInt(n, 10)
+	}
+	return numbers, nil
+}
+
+func allocateTodos(ctx context.Context, tx *sql.Tx, page string, blocks []string) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	if len(blocks) > 2048 {
+		return ErrInvalid
+	}
+	var project sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT (SELECT project FROM page_projects WHERE page=? ORDER BY project LIMIT 1)", page).Scan(&project); err != nil {
+		return err
+	}
+	for _, id := range blocks {
+		if !colabmodel.ValidGeneratedID(id) {
+			return ErrInvalid
+		}
+		if err := allocateWorkNumber(ctx, tx, page+":"+id, project); err != nil {
+			return err
+		}
+	}
+	return nil
 }

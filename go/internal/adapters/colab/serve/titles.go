@@ -52,7 +52,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 				}
 				meta, _ := v.Content["meta"].(object)
 				title, _ := meta["title"].(string)
-				if s.owner.Store.RecordTitle(limited, *p, title) == nil {
+				if s.owner.Store.RecordDisplay(limited, *p, title, v.TodoIDs()) == nil {
 					p.Title = colabstore.DisplayTitle(title)
 				}
 			}

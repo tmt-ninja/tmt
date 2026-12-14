@@ -12,9 +12,10 @@ func validTemplateMetadata(kind string, value any) bool {
 		if !ok || !validTemplateName(mark["name"]) {
 			return false
 		}
-		switch mark["name"] {
-		case "starter", "report", "review", "compare", "board", "gallery":
-			return false
+		for _, builtIn := range BuiltInTemplates() {
+			if mark["name"] == builtIn.Name {
+				return false
+			}
 		}
 		description, ok := plainProjectionText(mark["description"], 200)
 		return ok && strings.TrimFunc(description, func(point rune) bool {
@@ -57,3 +58,19 @@ func validTemplateName(value any) bool {
 	}
 	return true
 }
+
+// BuiltInTemplates is the ordered native catalog. Names are also reserved
+// by template mark validation.
+func BuiltInTemplates() []struct{ Name, Layout, Summary string } {
+	return []struct{ Name, Layout, Summary string }{
+		{"starter", "column", "Title, summary, sections and questions"},
+		{"report", "column", "Summary, findings table and next steps"},
+		{"review", "column", "Parts for the reader to confirm, and questions"},
+		{"compare", "column", "Now and after, side by side"},
+		{"board", "full", "A full-bleed status board"},
+		{"gallery", "column", "The design-system components, to copy from"},
+	}
+}
+
+// TemplateSelector admits a configured template name or page ID.
+func TemplateSelector(text string) bool { return validTemplateName(text) }

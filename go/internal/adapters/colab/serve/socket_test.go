@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -436,7 +437,7 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 	}
 	f.register(t, 2)
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
-	if err := f.owner.Store.RecordTitle(t.Context(), cached.Pages[0], "stale"); !errors.Is(err, colabstore.ErrConflict) {
+	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, colabstore.ErrConflict) {
 		t.Fatal("accepted stale title", err)
 	}
 	if next := read(); next.Token == first.Token {
@@ -473,5 +474,111 @@ func TestSocketUsageAndCLICompactionAgree(t *testing.T) {
 	must(t, err)
 	if v.Content["html"] != "first" {
 		t.Fatal("compact changed source")
+	}
+}
+
+func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	const path = "/api/work-numbers"
+	owner := device(t, 2)
+	request := func(blocks []string) []byte { return wire(t, object{"pageId": id(1), "blocks": blocks}) }
+	read := func(blocks ...string) map[string]string {
+		t.Helper()
+		var response struct {
+			Page    string            `json:"pageId"`
+			Numbers map[string]string `json:"numbers"`
+		}
+		must(t, json.Unmarshal(f.request(t, "POST", path, request(blocks), owner, 200), &response))
+		if response.Page != id(1) || response.Numbers == nil {
+			t.Fatalf("response = %+v", response)
+		}
+		return response.Numbers
+	}
+	f.request(t, "POST", path, request([]string{id(7)}), nil, 403)
+	f.request(t, "POST", path, request([]string{id(7)}), owner, 400)
+	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: "1", ID: id(33), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(1), Title: "Board", PageType: "blocks"}))})
+	f.request(t, "POST", ManagementPath, body, nil, 200)
+	for _, bad := range [][]string{nil, {"unknown"}, {id(7), id(7)}} {
+		f.request(t, "POST", path, request(bad), owner, 400)
+	}
+	if numbers := read(id(7), id(8)); len(numbers) != 0 {
+		t.Fatal("lookup allocated labels", numbers)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	_, err = Edit(ctx, f.root, exe, id(1), id(35), func(*page.View) (colabdecoder.ContentEdit, error) {
+		ops := []any{object{"op": "insert", "id": id(8), "type": "todo", "text": "first"}, object{"op": "insert", "id": id(7), "type": "todo", "text": "second", "after": id(8)}, object{"op": "insert", "id": id(9), "type": "paragraph", "text": "not numbered"}}
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
+	var catalog colabstore.Catalog
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &catalog))
+	if len(catalog.Pages) != 1 || catalog.Pages[0].WorkNumber != "W-1" {
+		t.Fatalf("catalog: %+v", catalog.Pages)
+	}
+	if got := read(id(7), id(9)); len(got) != 1 || got[id(7)] != "W-3" {
+		t.Fatal("wrong subset", got)
+	}
+	if got := read(id(8), id(7)); len(got) != 2 || got[id(8)] != "W-2" || got[id(7)] != "W-3" {
+		t.Fatal("unstable numbers", got)
+	}
+	many := make([]string, 2049)
+	for i := range many {
+		many[i] = id(i + 1)
+	}
+	if got := read(many[:2048]...); len(got) != 2 {
+		t.Fatal(got)
+	}
+	f.request(t, "POST", path, request(many), owner, 400)
+}
+
+func TestTemplateListingFoldsOwnerMetadataAndResolvesDefaults(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	const path = "/api/templates"
+	f.request(t, "GET", path, nil, nil, 403)
+	read := func() TemplateListing {
+		t.Helper()
+		data := f.request(t, "GET", path, nil, device(t, 2), 200)
+		var got TemplateListing
+		must(t, strict(data, &got))
+		if bytes.Contains(data, []byte("secret body")) {
+			t.Fatal("source disclosed")
+		}
+		return got
+	}
+	if got := read(); len(got.Templates) != 6 || got.Default != "starter" || !got.Templates[0].Default || got.Templates[4].Layout != "full" {
+		t.Fatalf("compiled templates: %+v", got)
+	}
+	f.writer.Lock()
+	err := f.owner.Create(ctx, id(1), f.local, object{"html": "secret body", "meta": object{"title": "Master", "template": object{"name": "weekly", "description": "Brief"}, "originalAuthor": "Beta"}})
+	if err == nil {
+		err = f.owner.Create(ctx, id(2), f.local, object{"html": "copy", "meta": object{"title": "Instance", "fromTemplate": object{"name": "weekly"}}})
+	}
+	f.writer.Unlock()
+	must(t, err)
+	setting := func(value string) {
+		must(t, os.WriteFile(f.root+"/colab/settings.json", wire(t, object{"defaultTemplate": value}), 0600))
+	}
+	setting(id(1))
+	got := read()
+	want := TemplateRow{Name: "weekly", ID: id(1), Source: "space", Layout: "freeform", Summary: "Brief", Author: "Beta", Default: true, UsedBy: 1}
+	if len(got.Templates) != 7 || got.Templates[6] != want || got.Default != "weekly" || got.Templates[0].Default {
+		t.Fatalf("user templates: %+v", got)
+	}
+	setting("gone")
+	if got := read(); got.Default != "starter" || got.Gone != "gone" {
+		t.Fatalf("missing default: %+v", got)
+	}
+	setting("weekly")
+	f.writer.Lock()
+	err = f.owner.Create(ctx, id(3), f.local, object{"html": "second", "meta": object{"title": "Other", "template": object{"name": "weekly", "description": "Second"}}})
+	f.writer.Unlock()
+	must(t, err)
+	f.request(t, "GET", path, nil, device(t, 2), 503)
+	setting("review")
+	if got := read(); len(got.Templates) != 8 || got.Default != "review" || got.Templates[6].ID != id(1) || got.Templates[7].ID != id(3) {
+		t.Fatalf("ambiguous rows: %+v", got)
 	}
 }

@@ -25,34 +25,36 @@ import (
 // Server owns the lock through the last admitted write and socket unlink.
 // Only the writer mutex can admit page operations on the decoder.
 type Server struct {
-	objects     objectchannel.Owner
-	core        string
-	objectSlots chan struct{}
-	releaseInfo release
-	replacing   bool
-	Path        string
-	app         *App
-	owner       *page.Owner
-	local       page.Writer
-	lock        *os.File
-	listener    *net.UnixListener
-	identity    os.FileInfo
-	door        string
-	writer      sync.Mutex
-	hub         sync.Mutex
-	peers       map[*peer]bool
-	tunnels     sync.WaitGroup
-	gate        sync.Mutex
-	draining    bool
-	admitted    sync.WaitGroup
-	pending     map[string]scope
-	closed      chan struct{}
-	closing     sync.Once
-	doorCleanup func() error
-	diagnostic  *extserve.ErrorRecord
-	record      *os.File
-	shutdown    bool
-	holds       chan struct{}
+	root, exe    string
+	templateSlot chan struct{}
+	objects      objectchannel.Owner
+	core         string
+	objectSlots  chan struct{}
+	releaseInfo  release
+	replacing    bool
+	Path         string
+	app          *App
+	owner        *page.Owner
+	local        page.Writer
+	lock         *os.File
+	listener     *net.UnixListener
+	identity     os.FileInfo
+	door         string
+	writer       sync.Mutex
+	hub          sync.Mutex
+	peers        map[*peer]bool
+	tunnels      sync.WaitGroup
+	gate         sync.Mutex
+	draining     bool
+	admitted     sync.WaitGroup
+	pending      map[string]scope
+	closed       chan struct{}
+	closing      sync.Once
+	doorCleanup  func() error
+	diagnostic   *extserve.ErrorRecord
+	record       *os.File
+	shutdown     bool
+	holds        chan struct{}
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -111,6 +113,8 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 		}
 	}()
 	s.app = app
+	s.root, s.exe = root, exe
+	s.templateSlot = make(chan struct{}, 1)
 	s.holds = make(chan struct{}, 4)
 	s.objectSlots = make(chan struct{}, 2)
 	dir, err := os.Open(filepath.Join(root, "colab"))

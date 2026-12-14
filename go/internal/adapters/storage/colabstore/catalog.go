@@ -206,7 +206,7 @@ func DisplayTitle(title string) string {
 	return clean
 }
 
-func (s *Store) RecordTitle(ctx context.Context, p CatalogPage, title string) error {
+func (s *Store) RecordDisplay(ctx context.Context, p CatalogPage, title string, todos []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -227,6 +227,9 @@ func (s *Store) RecordTitle(ctx context.Context, p CatalogPage, title string) er
 	at, ok := values[p.ID]
 	if !ok || p.Archived || at.fingerprint != p.Fingerprint {
 		return ErrConflict
+	}
+	if err := allocateTodos(ctx, tx, p.ID, todos); err != nil {
+		return err
 	}
 	if title = DisplayTitle(title); title == "" {
 		_, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", p.ID)
