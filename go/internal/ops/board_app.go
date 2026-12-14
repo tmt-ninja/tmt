@@ -62,6 +62,7 @@ type boardApp struct {
 	// composer keeps unsent messages; inputViewport is the painted editor.
 	composer      composerState
 	inputViewport *tui.Rect
+	inputCaret    *tui.Position
 	mentions      mentionState
 	skills        skillsState
 	look          Look

@@ -315,7 +315,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 			base := a.role(clistyle.RoleText)
 			layout := input.text.Layout(editor.Width)
 			skip := layout.Reveal(0, editor.Height)
-			layout.Paint(buffer, editor, skip, input.text.Selection(), base, base.WithModifier(tui.ModifierReversed))
+			a.inputCaret = layout.Paint(buffer, editor, skip, input.text.Selection(), base, base.WithModifier(tui.ModifierReversed))
 			a.inputViewport = &editor
 		}
 		return

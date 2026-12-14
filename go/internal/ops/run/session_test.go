@@ -45,7 +45,7 @@ func rawBoardEvents(t *testing.T, raw string) []tui.Event {
 	}
 	out.Close()
 	events := make(chan tui.Event, 8)
-	go readInput(in, events)
+	go readInput(in, events, nil)
 	var got []tui.Event
 	for event := range events {
 		got = append(got, event)
@@ -63,6 +63,35 @@ func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded board events: %+v", got)
+	}
+}
+
+func TestBoardRawKeyboardReportsAreNotDraftText(t *testing.T) {
+	got := rawBoardEvents(t, "\x1b[?0u\x1b[?1;2c\x1b[13;2u\x1b[27u\x1b[99;5u")
+	want := []tui.Event{
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModShift),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0),
+		tui.KeyInputEvent(tui.CharKey('c'), tui.KeyModControl),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("keyboard input %+v", got)
+	}
+}
+
+func TestBoardOutputLimitsHyperlinksToLabelCells(t *testing.T) {
+	buf := tui.EmptyBuffer(tui.NewRect(0, 0, 13, 1))
+	buf.SetString(0, 0, "Read docs now", tui.Style{})
+	const open = "\x1b]8;id=0;https://example.com\x1b\\"
+	links := map[tui.Position]string{}
+	for x := uint16(5); x < 9; x++ {
+		links[tui.Position{X: x}] = open
+	}
+	var out strings.Builder
+	writeLinkedUpdates(&out, tui.Diff(nil, buf), links)
+	prefix, rest, ok := strings.Cut(out.String(), open)
+	label, suffix, closed := strings.Cut(rest, "\x1b]8;;\x1b\\")
+	if !ok || !closed || !strings.Contains(prefix, "Read") || !strings.Contains(label, "docs") || !strings.Contains(suffix, "now") {
+		t.Fatalf("hyperlink bounds %q", out.String())
 	}
 }
 

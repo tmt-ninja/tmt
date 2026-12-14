@@ -14,6 +14,27 @@ func typeText(app *boardApp, text string) {
 	}
 }
 
+func TestTalkCursorAndRetainedMention(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.references.agents = map[string]inventoryAgent{sceneMember: {name: "worker", canonical: "worker"}}
+	app.skills.hold(sceneMember, nil, time.Now())
+	board := &BoardSession{app: app}
+	app.composeMessage()
+	const raw = "Keep #tmt:worker raw #tmt:unknown"
+	typeText(app, raw)
+	if !bufferContains(board.Draw(160, 36), raw) || board.Cursor() == nil {
+		t.Fatal("focused draft must show its raw source and caret")
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	if !bufferContains(board.Draw(160, 36), "Keep worker raw #tmt:unknown") || board.Cursor() != nil {
+		t.Fatal("unfocused draft must show resolved names and hide its caret")
+	}
+	app.composeMessage()
+	if app.input.text.String() != raw {
+		t.Fatal("draft source changed")
+	}
+}
+
 func TestTalkRunNewlineKeysNeverSubmit(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.tab = TabAgents
