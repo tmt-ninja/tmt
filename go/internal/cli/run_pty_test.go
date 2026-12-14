@@ -727,10 +727,6 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check", "bare"} {
 		t.Run(resume, func(t *testing.T) {
-			// The Pi seed changes process-wide TMPDIR.
-			if resume != "pi" {
-				t.Parallel()
-			}
 			verifyPTYReentry(t, resume)
 		})
 	}
@@ -1504,6 +1500,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if strings.HasPrefix(launch, "native-") && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
 		t.Skip("native-talk needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
 	}
+	// The in-process setup for existing identities and Pi needs a migrated
+	// database. Seed uses process-wide TMPDIR to validate the short socket root.
+	seed := launch == "pi" || launch == "run detached" || launch == "resume" || launch == "resume detached" || launch == "new"
+	if !seed {
+		t.Parallel()
+	}
 	world, err := os.MkdirTemp("/tmp", "g3-pty-")
 	if err != nil {
 		t.Fatal(err)
@@ -1539,8 +1541,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if launch == "pi" {
-		// Keep the fixture within Seed's temporary root and the socket path short.
+	if seed {
 		t.Setenv("TMPDIR", filepath.Dir(world))
 		storagetest.Seed(t, root.Dir)
 	} else if err := os.Mkdir(root.Dir, 0700); err != nil {
