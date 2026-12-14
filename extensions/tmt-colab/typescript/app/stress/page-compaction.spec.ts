@@ -2,9 +2,9 @@ import { pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
+import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // #1627 slice B: the CLI combines its own tail into a checkpoint, so a page takes far more than
 // 200 changes, the browser still opens and edits it, and the exact source survives everywhere.

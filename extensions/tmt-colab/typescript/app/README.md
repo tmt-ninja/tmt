@@ -35,9 +35,15 @@ and runs the Chromium isolation and real-socket static app scenarios, separately
 
 Component tests build their own fixture bundle under `node_modules/.colab-preview` and run
 against `vp preview` with two Chromium workers. The production `dist` stays separate.
+To share one build across shards, run `NODE_ENV=development vp build --mode e2e` in this
+directory. Transfer the complete contents of `node_modules/.colab-preview`, including
+`colab-e2e.sha256`, from a trusted job on the same revision. Set `COLAB_APP_E2E_DIST` to
+the extracted directory in each consumer. Preview verifies the file names, contents and
+`GITHUB_SHA` before serving. An invalid supplied build fails the run.
+
 The real-binary projects share the same setup and cleanup. `test:acceptance` runs the
-full file-shardable suite. `test:stress` selects the large compaction, idle-tab and
-connection soak scenarios.
+full file-shardable suite. `test:stress` selects both compaction specs, large saves,
+page size, idle tabs and connection soak. Page-size creation remains in acceptance.
 
 With binaries and Chromium provisioned, run `test:core` without filters or reporter
 overrides. Its reporter requires all ten journeys to pass once within 270 seconds

@@ -12,6 +12,12 @@ const serverExit = (process.env.TMT_PLAYWRIGHT_SERVER_EXIT ??= join(
   `colab-app-web-server-exit-${randomUUID()}.log`,
 ));
 const guard = '../../../../design/browser-ui/e2e';
+// The preview plugin validates and selects an external bundle. Never interpolate its path
+// into the shell command. Local builds retain the React Profiler used by first-commit tests.
+const build =
+  process.env.COLAB_APP_E2E_DIST === undefined
+    ? 'NODE_ENV=development ./node_modules/.bin/vp build --mode e2e && '
+    : '';
 export default defineConfig({
   testDir: './e2e',
   workers: 2,
@@ -22,8 +28,7 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', reducedMotion: 'reduce' },
   reporter: [[process.env.CI ? 'dot' : 'list'], [`${guard}/web-server-reporter.ts`]],
   webServer: {
-    // React's development build keeps the Profiler callbacks used by first-commit tests.
-    command: `NODE_ENV=development ./node_modules/.bin/vp build --mode e2e && node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `${build}node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
     env: { TMT_PLAYWRIGHT_SERVER_EXIT: serverExit, TMT_PLAYWRIGHT_RUNNER_PID: String(process.pid) },
     url: baseURL,
     reuseExistingServer: false,

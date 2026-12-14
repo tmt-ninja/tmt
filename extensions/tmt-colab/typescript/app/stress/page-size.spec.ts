@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
-import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
+import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // #1627: browser saves and native CLI compaction allow more than 200 subsequent
 // appends. Every reader retains the exact source and the neighbouring page.
