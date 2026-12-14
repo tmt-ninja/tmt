@@ -432,14 +432,142 @@ a.work-row-title:hover {
   align-items: center;
   gap: 6px;
 }
+.page-meta-tags,
 .page-meta-labels {
   display: inline-flex;
   min-inline-size: 0;
   flex-wrap: wrap;
   gap: var(--tmt-ui-space-xs);
 }
+.page-meta-tags {
+  align-items: center;
+}
+/* Constrain the picker's theme wrapper and trigger so long chips can ellipsize. */
+.page-meta-tags > [data-tmt-ui],
+.page-meta-labels {
+  max-inline-size: 100%;
+}
+.page-meta-owner,
+.page-meta-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  min-height: 24px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.page-meta-add {
+  padding: 3px 9px;
+  border: 1px dashed var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-pill);
+}
+.page-meta-owner strong {
+  color: var(--tmt-ui-color-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.page-meta-owner:hover,
+.page-meta-add:hover,
+.page-meta-options button:is(:hover, [aria-pressed='true']) {
+  background: var(--tmt-ui-surface-hover);
+}
+.page-meta-picker {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  width: min(310px, calc(100vw - 16px));
+  max-height: min(85dvh, var(--radix-popover-content-available-height, 85dvh));
+  overflow: auto;
+  padding: var(--tmt-ui-space-m);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.page-meta-picker p,
+.page-meta-actions small {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 13px;
+}
+.page-meta-picker p[role='alert'] {
+  color: var(--tmt-ui-color-blocked);
+}
+.page-meta-picker input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--tmt-ui-space-s);
+  border: 1px solid var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-field);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.page-meta-options {
+  min-height: 44px;
+  max-height: 155px;
+  overflow: auto;
+}
+.page-meta-options button {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 10px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  cursor: pointer;
+}
+.page-meta-options button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.page-meta-actions small {
+  margin-inline-end: auto;
+}
+.page-meta-options button[aria-pressed] svg {
+  flex: none;
+  margin-inline: auto 0;
+}
+.page-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  border-top: 1px solid var(--tmt-ui-color-edge);
+  padding-top: var(--tmt-ui-space-s);
+}
+@media (max-width: 500px) {
+  .page-meta-tags {
+    width: 100%;
+    padding-inline-start: var(--page-meta-lead);
+  }
+  .page-meta-owner,
+  .page-meta-add {
+    min-height: 36px;
+  }
+  .page-meta-picker {
+    inset-inline: 8px;
+    width: auto;
+    border-radius: var(--tmt-ui-radius-card);
+  }
+  .page-meta-options {
+    max-height: 178px;
+  }
+  .page-meta-options button {
+    min-height: 44px;
+  }
+}
 /* The labels open the project picker: a plain button around the same chips (#7305). */
 button.page-meta-labels {
+  align-items: center;
   padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);

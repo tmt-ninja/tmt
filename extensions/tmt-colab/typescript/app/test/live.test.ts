@@ -299,10 +299,10 @@ it('returns owner page progress only when the details state matches the admitted
       pages: [],
     } as Bootstrap,
     { deviceId: 'device' } as Registration,
-    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    { pageId, epoch: '1', sharing: 'private', lastUpdateAtMs: 123456789 } as PageInfo,
   );
   try {
-    await live.snapshot();
+    expect((await live.snapshot()).lastUpdateAtMs).toBe(123456789);
     connections.at(-1)!.publish({ source: 'verified', title: 'Page', state: 'done' });
     await vi.waitFor(async () => expect((await live.snapshot()).progress).toEqual(progress));
     pageState = 'todo';

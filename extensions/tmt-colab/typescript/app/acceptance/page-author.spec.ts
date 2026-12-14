@@ -6,6 +6,36 @@ import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+test('the Work owner changes without redirecting the page creator or default recipient', async () => {
+  await withWorld(async (world) => {
+    const creator = await world.startAgent('page-creator');
+    const assignee = await world.startAgent('page-assignee');
+    const created = createPage(world, 'Assignment', '<p>Assignment</p>', creator.pane);
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'owner-picker');
+    const page = await openPage(door, browser, created);
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, created.pageId, '--json']));
+    const before = cli('page', 'read');
+    expect(before.originalAuthor).toBe(creator.name);
+    const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
+    const panel = page.getByRole('dialog', { name: 'Change owner' });
+    for (const name of [assignee.name, 'Unassigned']) {
+      await owner.click();
+      await panel.getByRole('button', { name, exact: true }).click();
+      await panel.getByRole('button', { name: 'Done', exact: true }).click();
+      await expect(owner).toHaveText('Owner ' + name);
+      expect(cli('show').page.owner).toEqual(
+        name === assignee.name ? { id: assignee.id, name } : undefined,
+      );
+      const after = cli('page', 'read');
+      expect(after.creator).toEqual(before.creator);
+      expect(after.creationRecipient).toEqual(before.creationRecipient);
+      expect(after.originalAuthor).toBe(creator.name);
+    }
+  });
+});
+
 test('original author survives later publishing and owner reload and reads to a reader without becoming a recipient', async () => {
   await withWorld(async (world) => {
     const creator = await world.startAgent('author-creator');

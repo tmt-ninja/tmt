@@ -46,6 +46,7 @@ export interface WorkPageHook {
   metadataCaptures?: number;
   /** The next rename finds the page changed on another device (#6709). */
   renameStale?: boolean;
+  changeWorkOwner?(): void;
   /** Archives or unarchives a page as the owner list then reports it (#5867). */
   setArchived?(page: string, archived: boolean): void;
 }
@@ -252,6 +253,11 @@ export function mountWorkPage(
         )
       : {}),
   };
+  const directory = [
+    { id: id(88), name: 'gui-3' },
+    { id: id(89), name: 'gui-agy' },
+  ];
+  let assigned = directory.find((agent) => agent.id === id(88));
   const view = (): PageView => ({
     title: pageTitle,
     ...(pageIcon ? { icon: pageIcon } : {}),
@@ -344,7 +350,7 @@ export function mountWorkPage(
     ...(scenario === 'work-fields' && fill !== 'minimal'
       ? {
           priority: 'high' as const,
-          owner: { id: id(88), name: 'gui-3' },
+          owner: assigned,
           next: 'Review the mockup',
           ...(activityState
             ? {}
@@ -412,6 +418,10 @@ export function mountWorkPage(
     ...list.map(summary),
   ];
   let publish: ((value: PageView) => void) | undefined;
+  hook.changeWorkOwner = () => {
+    assigned = undefined;
+    publish?.(view());
+  };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
   /** The serve's effect of this page's list on the owner list: each listed page's parent link. */
   const reflect = () => {
@@ -425,8 +435,10 @@ export function mountWorkPage(
   const ownerControls: Partial<PageBinding> = {
     canWork: () => true,
     canMetadata: () => true,
-    metadataRevision: async () => {
+    metadataRevision: async (shown, scope) => {
       hook.metadataCaptures = (hook.metadataCaptures ?? 0) + 1;
+      if (scope === 'team' && shown.owner?.id !== assigned?.id)
+        throw new SaveRefused('COLAB_STALE_BASE', 'Page metadata changed.');
       return `v1:${'a'.repeat(64)}`;
     },
     metadata: async (action, body) => {
@@ -438,6 +450,8 @@ export function mountWorkPage(
         }
         pageTitle = String(body.title);
       } else if (action === 'page.icon') pageIcon = (body.icon as string | null) ?? undefined;
+      else if (action === 'page.set' && 'owner' in body)
+        assigned = directory.find((agent) => agent.id === body.owner);
       else manualState = body.state as PageState;
       publish?.(view());
     },
@@ -539,6 +553,7 @@ export function mountWorkPage(
     ...(owner && scenario === 'work-fields'
       ? {
           management: {
+            agents: async () => directory,
             read: async () => {
               throw new Error('Not used by this fixture');
             },

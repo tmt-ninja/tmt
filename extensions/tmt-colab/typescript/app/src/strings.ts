@@ -2027,8 +2027,28 @@ export const text = {
     changed: 'The page changed on another device. Choose the icon once more.',
     failed: 'The icon could not be saved.',
   },
-  /** The line under the title (#6997): who made the page and when it last changed. */
+  /** Work assignment and projects under the title (#7678). */
   pageMeta: {
+    owner: 'Owner',
+    noOwner: 'Unassigned',
+    changeOwner: 'Change owner',
+    ownerHint:
+      'Assign responsibility for this page. The default recipient and access stay the same.',
+    searchAgent: 'Search agents',
+    noAgents: 'No matching agents.',
+    addLabel: 'Add label',
+    editLabels: 'Edit labels',
+    labelsHint: 'Labels are Work projects. Choose one or more.',
+    searchLabels: 'Find or create a label',
+    create: (name: string) => `Create “${name}”`,
+    invalid: 'Use 1–32 characters with single spaces between words.',
+    stale: 'The labels changed. Reopen the picker to see the current labels.',
+    unavailable: 'Could not load choices. Close and try again.',
+    failed: 'Could not change the owner. Check the page and try again.',
+    savedOwner: 'Owner updated.',
+    savedLabels: 'Labels updated.',
+    done: 'Done',
+    cancel: 'Cancel',
     updated: (when: string) => `Updated ${when}`,
     /** Mid-sentence, unlike the standalone "Just now". */
     justNow: 'just now',
