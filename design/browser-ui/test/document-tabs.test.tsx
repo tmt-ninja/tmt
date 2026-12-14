@@ -173,3 +173,59 @@ it('a phone draws one count button whose sheet lists, switches and closes the pa
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   root.unmount();
 });
+
+it.each([1440, 240])(
+  'dismisses the tab list at %i px on Escape or outside press (#7522)',
+  (width) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const select = vi.fn();
+    const close = vi.fn();
+    act(() =>
+      root.render(
+        <BrowserDocumentTabs
+          tabs={tabs}
+          current="p1"
+          label="Open pages"
+          onSelect={select}
+          onClose={close}
+        />,
+      ),
+    );
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const press = (element: HTMLElement) =>
+      act(() => {
+        element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      });
+    act(() => trigger.click());
+    const row = host.querySelector<HTMLButtonElement>('li button')!;
+    act(() => row.focus());
+    press(row);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(row);
+    act(() => {
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('ul')).toBeNull();
+    act(() => trigger.click());
+    press(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    press(host.querySelector<HTMLElement>('[role="tab"]') ?? document.body);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('ul')).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  },
+);

@@ -124,6 +124,33 @@ export function BrowserDocumentTabs({
     return () => observer.disconnect();
   }, []);
   const { shown, hidden } = documentTabsLayout(tabs, current, width);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const canExpand = documentTabsCompact(width) || hidden.length > 0;
+  useLayoutEffect(() => {
+    if (!listOpen) return;
+    if (!canExpand) {
+      setListOpen(false);
+      return;
+    }
+    const owner = strip.current!.ownerDocument;
+    const outside = (event: PointerEvent) => {
+      const path = event.composedPath();
+      if (!path.includes(trigger.current!) && !path.includes(panel.current!)) setListOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setListOpen(false);
+      trigger.current?.focus();
+    };
+    owner.addEventListener('pointerdown', outside, true);
+    owner.addEventListener('keydown', escape);
+    return () => {
+      owner.removeEventListener('pointerdown', outside, true);
+      owner.removeEventListener('keydown', escape);
+    };
+  }, [listOpen, canExpand]);
   const [focused, setFocused] = useState(current);
   const tabbable = shown.some((tab) => tab.id === focused) ? focused : (current ?? shown[0]?.id);
   const focus = (id: string | undefined) => {
@@ -189,6 +216,7 @@ export function BrowserDocumentTabs({
           <button
             type="button"
             aria-expanded={listOpen}
+            ref={trigger}
             aria-label={words.count(tabs.length)}
             onClick={() => setListOpen((open) => !open)}
           >
@@ -200,7 +228,14 @@ export function BrowserDocumentTabs({
           </button>
         </div>
         {listOpen && (
-          <div className={c.sheet} role="dialog" aria-label={words.count(tabs.length)}>
+          <div
+            ref={(node) => {
+              panel.current = node;
+            }}
+            className={c.sheet}
+            role="dialog"
+            aria-label={words.count(tabs.length)}
+          >
             <div className={c.sheetHead}>
               <strong>{words.count(tabs.length)}</strong>
               {closeOthers}
@@ -257,6 +292,7 @@ export function BrowserDocumentTabs({
           <button
             type="button"
             aria-expanded={listOpen}
+            ref={trigger}
             aria-label={words.more(hidden.length)}
             onClick={() => setListOpen((open) => !open)}
           >
@@ -264,7 +300,13 @@ export function BrowserDocumentTabs({
             {attention && <span className="tmt-ui-attention-dot" aria-hidden="true" />}
           </button>
           {listOpen && (
-            <ul className={c.list} aria-label={words.more(hidden.length)}>
+            <ul
+              ref={(node) => {
+                panel.current = node;
+              }}
+              className={c.list}
+              aria-label={words.more(hidden.length)}
+            >
               {hidden.map(row)}
               {closeOthers && <li>{closeOthers}</li>}
             </ul>
