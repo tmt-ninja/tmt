@@ -168,7 +168,32 @@ IFS= read -r keep
 		}
 		event = hook.HookSpecificOutput.HookEventName
 	}
-	_, listed, _ := run(env, "ls", "--json")
+	calls, _ := os.ReadFile(filepath.Join(drivers, "calls"))
+	// Observe the session from the same nested provider as the hook. The
+	// fixture appends a diagnostic to stderr on any unsuccessful exit.
+	publishFixtureFile(t, filepath.Join(world, "event-2.cmd"), []byte("ls\n--json"))
+	publishFixtureFile(t, filepath.Join(world, "event-2"), nil)
+	read("event-2.done")
+	listed := read("event-2.out")
+	if diagnostic := read("event-2.err"); diagnostic != "" {
+		t.Fatalf("ls = %q %q", listed, diagnostic)
+	}
+	recorded := nestedSession(t, listed)
+	status, outside, diagnostic := run(env, "ls", "--json")
+	if status != 0 || nestedSession(t, outside) != recorded {
+		t.Fatalf("outside list disagrees with nested session %q: %d %q %q", recorded, status, outside, diagnostic)
+	}
+	stderr = strings.ReplaceAll(stderr, filepath.Base(launcher)+":", flavor.Binary+":")
+	if stdout == "" {
+		return fmt.Sprintf("event=%s stdout=%q stderr=%q session=%s asked-caller=%t", event, stdout, stderr, recorded,
+			strings.Contains(string(calls), "caller"))
+	}
+	return fmt.Sprintf("event=%s stdout=<json> stderr=%q session=%s asked-caller=%t", event, stderr, recorded,
+		strings.Contains(string(calls), "caller"))
+}
+
+func nestedSession(t *testing.T, listed string) string {
+	t.Helper()
 	var identities struct {
 		Identities []struct {
 			Name   string
@@ -178,18 +203,14 @@ IFS= read -r keep
 	if err := json.Unmarshal([]byte(listed), &identities); err != nil {
 		t.Fatalf("ls = %q (%v)", listed, err)
 	}
-	recorded := "none"
 	for _, identity := range identities.Identities {
-		if identity.Name == "Nested Reader" && identity.Resume != nil && identity.Resume.Session != "" {
-			recorded = identity.Resume.Session
+		if identity.Name == "Nested Reader" {
+			if identity.Resume == nil {
+				return "none"
+			}
+			return identity.Resume.Session
 		}
 	}
-	calls, _ := os.ReadFile(filepath.Join(drivers, "calls"))
-	stderr = strings.ReplaceAll(stderr, filepath.Base(launcher)+":", flavor.Binary+":")
-	if stdout == "" {
-		return fmt.Sprintf("event=%s stdout=%q stderr=%q session=%s asked-caller=%t", event, stdout, stderr, recorded,
-			strings.Contains(string(calls), "caller"))
-	}
-	return fmt.Sprintf("event=%s stdout=<json> stderr=%q session=%s asked-caller=%t", event, stderr, recorded,
-		strings.Contains(string(calls), "caller"))
+	t.Fatalf("nested identity absent: %s", listed)
+	return ""
 }
