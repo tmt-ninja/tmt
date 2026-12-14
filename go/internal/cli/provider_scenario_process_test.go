@@ -84,7 +84,10 @@ func (p *providerScenario) run(provider, home string, steps []map[string]any, ch
 	env := maps.Clone(w.env)
 	env["PATH"] = clitest.ToolPath
 	env["HOME"] = home
+	// Like the e2e fixture, the provider pane carries no tmt run agent marker.
+	delete(env, "TMT_AGENT")
 	env["CODEX_HOME"] = filepath.Join(home, ".codex")
+	env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
 	// The fixture reads the pane badge only on the Docker E2E socket.
 	env["TMT_TEST_BADGE"] = "off"
 	words := []string{"env"}
