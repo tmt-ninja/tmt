@@ -731,3 +731,41 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundedReadRestoresWriterBusyTimeout(t *testing.T) {
+	store, err := Open(t.Context(), testRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	refused := errors.New("read refused")
+	for _, result := range []error{nil, refused} {
+		err := store.transact(ctx, true, func(r records) error {
+			var ms int64
+			if err := r.one("PRAGMA busy_timeout").Scan(&ms); err != nil {
+				return err
+			}
+			if ms <= 0 || ms > 1000 {
+				t.Fatalf("read busy timeout = %d ms", ms)
+			}
+			return result
+		})
+		if err != result {
+			t.Fatalf("read = %v, want %v", err, result)
+		}
+		if err := store.transact(t.Context(), false, func(r records) error {
+			var ms int64
+			if err := r.one("PRAGMA busy_timeout").Scan(&ms); err != nil {
+				return err
+			}
+			if ms != busyTimeout.Milliseconds() {
+				t.Fatalf("writer inherited %d ms", ms)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

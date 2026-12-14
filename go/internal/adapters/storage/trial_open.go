@@ -20,7 +20,7 @@ func openTrialStorage(ctx context.Context, root home.Root) (*Storage, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openSQLitePool(name)
+	db, err := openCorePool(name)
 	if err != nil {
 		return nil, err
 	}

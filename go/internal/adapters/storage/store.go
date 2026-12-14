@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,6 +23,8 @@ import (
 )
 
 const (
+	// ReadTimeout bounds contention across one API read, including first open.
+	ReadTimeout = busyTimeout
 	busyTimeout = 5 * time.Second
 	walAttempt  = 50 * time.Millisecond
 	walRetry    = 10 * time.Millisecond
@@ -84,7 +87,6 @@ func coreSQLiteDSN(path string) url.URL {
 	params := url.Values{"_txlock": {"immediate"}}
 	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	params.Add("_pragma", "foreign_keys(ON)")
-	params.Add("_pragma", "synchronous(NORMAL)")
 	params.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", walLimit))
 	dsn.RawQuery = params.Encode()
 	return dsn
@@ -95,7 +97,36 @@ func openSQLite(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openSQLitePool(name)
+	return openCorePool(name)
+}
+
+// The driver executes DSN pragmas with a background context. Setting
+// synchronous reads the database header, so an exclusive lock can otherwise
+// spend the entire default timeout before the first contextual query.
+// Configure every physical connection, including pool replacements.
+type coreConnector struct{ driver.Connector }
+
+func (c coreConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	exec, ok := conn.(driver.ExecerContext)
+	if !ok {
+		return nil, errors.Join(errors.New("SQLite driver lacks contextual execution"), conn.Close())
+	}
+	if _, err := exec.ExecContext(ctx, "PRAGMA synchronous(NORMAL)", nil); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return conn, nil
+}
+
+func openCorePool(name string) (*sql.DB, error) {
+	base, err := sqlite.NewConnector(name)
+	if err != nil {
+		return nil, err
+	}
+	return singleConnectionPool(sql.OpenDB(coreConnector{base})), nil
 }
 
 func openSQLitePool(name string) (*sql.DB, error) {
@@ -103,9 +134,13 @@ func openSQLitePool(name string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	return singleConnectionPool(db), nil
+}
+
+func singleConnectionPool(db *sql.DB) *sql.DB {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	return db, nil
+	return db
 }
 
 func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
@@ -159,6 +194,19 @@ func configureWAL(ctx context.Context, conn *sql.Conn) (err error) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("configure WAL: %w", err)
 		}
+	}
+}
+
+func connectionBusyTimeout(ctx context.Context, conn *sql.Conn) (time.Duration, error) {
+	var ms int
+	err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&ms)
+	return time.Duration(ms) * time.Millisecond, err
+}
+
+func restoreBusyTimeout(ctx context.Context, conn *sql.Conn, previous time.Duration, err *error) {
+	if resetErr := setBusyTimeout(context.WithoutCancel(ctx), conn, previous); resetErr != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		*err = errors.Join(*err, resetErr)
 	}
 }
 

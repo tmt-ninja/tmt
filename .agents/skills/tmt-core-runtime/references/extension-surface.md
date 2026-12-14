@@ -141,6 +141,11 @@ protocols with their own contracts.
   validator admits the command. Its bounded process group, output, timeout and
   refusal semantics belong to the [extension API contract](../../../../contracts/extension-api.md#shell-command).
 
+- Ops aggregate API reads, including `rooms.roster` and `requests.list`, share one
+  SQLite contention budget per request across first open, schema checks and snapshots.
+  The Core default is five seconds, shortened by any earlier call deadline. A held
+  exclusive lock that outlasts this budget returns `API_UNAVAILABLE`. The connection
+  restores its prior busy timeout before reuse, including after a refused read.
 - `go/internal/adapters/api` owns envelope admission and composition; the dispatcher owns
   framing limits, per-request admission and the lazy storage session. Explicit `tmt api --session` reuses one
   resource connection and drains lifecycle observations per request, with no transaction across frames.
