@@ -33,9 +33,11 @@ type providerScenario struct {
 }
 
 type scenarioResult struct {
-	Code   *int   `json:"code"`
-	Stdout string `json:"stdout"`
-	Stderr string `json:"stderr"`
+	Code *int `json:"code"`
+	// ElapsedMs is set for a step with measure: true.
+	ElapsedMs *float64 `json:"elapsedMs"`
+	Stdout    string   `json:"stdout"`
+	Stderr    string   `json:"stderr"`
 }
 
 func (w *cliProcessWorld) providerScenario() *providerScenario {
@@ -114,7 +116,9 @@ func (p *providerScenario) launch(home, report string, checkpoints map[string]fu
 		words = append(words, shellWord(word))
 	}
 	output := strings.TrimSuffix(report, ".json") + ".log"
-	command := strings.Join(words, " ") + " >" + shellWord(output) + " 2>&1; echo \"exit $?\" >>" + shellWord(output)
+	// The pane outlives the runtime, as the e2e shell pane does, so a later
+	// observation sees the provider exited rather than the pane gone.
+	command := strings.Join(words, " ") + " >" + shellWord(output) + " 2>&1; echo \"exit $?\" >>" + shellWord(output) + "; exec cat"
 	p.pane = strings.TrimSpace(p.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.sandbox, command))
 	handled := map[string]bool{}
 	deadline := time.Now().Add(45 * time.Second)
@@ -191,4 +195,16 @@ func (p *providerScenario) owner() *cliProcessWorld {
 	caller.env["TMUX"] = p.server.Socket + "," + strings.TrimSpace(p.server.Run("display-message", "-p", "#{pid}")) + ",0"
 	caller.env["TMUX_PANE"] = strings.TrimSpace(p.server.Run("display-message", "-p", "#{pane_id}"))
 	return &caller
+}
+
+// waitRuntimeExit waits until the last run's pane no longer runs provider.
+func (p *providerScenario) waitRuntimeExit(provider string) {
+	p.w.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.TrimSpace(p.server.Run("display-message", "-p", "-t", p.pane, "#{pane_current_command}")) == provider {
+		if time.Now().After(deadline) {
+			p.w.t.Fatalf("%s runtime did not exit", provider)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
