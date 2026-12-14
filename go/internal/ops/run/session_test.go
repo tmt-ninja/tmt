@@ -23,7 +23,7 @@ func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer in.Close()
-	if _, err := out.WriteString("\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~"); err != nil {
+	if _, err := out.WriteString("\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~\x1b\x1bq"); err != nil {
 		t.Fatal(err)
 	}
 	out.Close()
@@ -38,6 +38,9 @@ func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
 		tui.KeyInputEvent(tui.CharKey('j'), tui.KeyModControl),
 		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModNone),
 		tui.PasteInputEvent("a\rb\nc"),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone),
+		tui.KeyInputEvent(tui.CharKey('q'), tui.KeyModNone),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded board events: %+v", got)
