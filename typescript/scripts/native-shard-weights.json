@@ -14,7 +14,6 @@
     "check.test.ts": 3,
     "cli.test.ts": 9,
     "config.test.ts": 6,
-    "context.test.ts": 1,
     "database-rename.test.ts": 2,
     "digest-delivery.test.ts": 13,
     "discovery.test.ts": 2,
@@ -23,7 +22,6 @@
     "extension-hooks.test.ts": 4,
     "extension-install.test.ts": 50,
     "extension-upgrade-proof.test.ts": 33,
-    "focus.test.ts": 1,
     "herdr.test.ts": 1,
     "host-templates.test.ts": 4,
     "identity-context.test.ts": 4,
@@ -45,7 +43,6 @@
     "storage-fixture.test.ts": 1,
     "storage.test.ts": 17,
     "talk-interruption.test.ts": 6,
-    "talk.test.ts": 1,
     "uninstall.test.ts": 24
   }
 }

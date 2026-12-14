@@ -75,7 +75,6 @@
   "test/native/check.test.ts": 1.83,
   "test/native/cli.test.ts": 9.999,
   "test/native/config.test.ts": 5.703,
-  "test/native/context.test.ts": 0.356,
   "test/native/database-rename.test.ts": 1.348,
   "test/native/digest-delivery.test.ts": 13.784,
   "test/native/discovery.test.ts": 1.603,
@@ -84,7 +83,6 @@
   "test/native/extension-hooks.test.ts": 4.29,
   "test/native/extension-install.test.ts": 70.052,
   "test/native/extension-upgrade-proof.test.ts": 43.16,
-  "test/native/focus.test.ts": 0.202,
   "test/native/herdr.test.ts": 0.908,
   "test/native/host-templates.test.ts": 3.301,
   "test/native/identity-context.test.ts": 3.596,
@@ -106,6 +104,5 @@
   "test/native/storage-fixture.test.ts": 0.51,
   "test/native/storage.test.ts": 16.025,
   "test/native/talk-interruption.test.ts": 5.44,
-  "test/native/talk.test.ts": 0.952,
   "test/native/uninstall.test.ts": 31.036
 }
