@@ -20,16 +20,24 @@ import (
 
 const effectTimeout = 3 * time.Second
 
-// spawnDetached starts argv in its own process group with null stdio and
-// does not wait; the command exits before it could matter.
-func spawnDetached(argv []string) error {
+// StartDetached starts argv with null stdio in its own process group.
+// The long-lived board reaps the process independently of its action lane.
+func StartDetached(argv []string) (*exec.Cmd, error) {
 	if len(argv) == 0 {
-		return errors.New("no program to run")
+		return nil, errors.New("no program to run")
 	}
 	child := exec.Command(argv[0], argv[1:]...)
 	sys.OwnProcessGroup(child)
 	if err := child.Start(); err != nil {
-		return errors.New("Could not start " + argv[0] + ": " + rustIOError(err))
+		return nil, errors.New("Could not start " + argv[0] + ": " + rustIOError(err))
+	}
+	return child, nil
+}
+
+func spawnDetached(argv []string) error {
+	child, err := StartDetached(argv)
+	if err != nil {
+		return err
 	}
 	return child.Process.Release()
 }

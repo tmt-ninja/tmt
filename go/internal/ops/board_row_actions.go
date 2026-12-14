@@ -85,7 +85,15 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 }
 
 func (a *boardApp) openRowActions() {
-	if a.tab != TabAgents || a.loading || a.modalOpen() || a.input != nil || a.searching {
+	if a.modalOpen() {
+		return
+	}
+	a.showRowActions()
+}
+
+// Settings can open the same menu above its own panel.
+func (a *boardApp) showRowActions() {
+	if a.tab != TabAgents || a.loading || a.input != nil || a.searching {
 		return
 	}
 	var target OpsTarget
