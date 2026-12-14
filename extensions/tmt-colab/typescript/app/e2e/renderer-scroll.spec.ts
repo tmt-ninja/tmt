@@ -25,7 +25,7 @@ async function mount(page: Page, source: string, reader: boolean, readerOnly = f
   if (readerOnly)
     await page.evaluate(() =>
       document
-        .querySelectorAll('style[data-vite-dev-id$="/src/style.css"]')
+        .querySelectorAll('style[data-component-style="src/style.css"]')
         .forEach((n) => n.remove()),
     );
   await page.evaluate(() => {

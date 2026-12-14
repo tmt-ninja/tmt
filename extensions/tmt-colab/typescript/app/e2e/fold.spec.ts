@@ -183,7 +183,7 @@ test('attachment object adapter verifies actual browser crypto without replaying
     },
     {
       corpus,
-      clientPath: `/@fs${new URL('../../colab-client/src/index.ts', import.meta.url).pathname}`,
+      clientPath: '/test/colab-client.js',
     },
   );
   expect(result.uncertain).toEqual({ error: { code: 'unknown' } });

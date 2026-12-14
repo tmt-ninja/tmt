@@ -14,7 +14,7 @@ const serverExit = (process.env.TMT_PLAYWRIGHT_SERVER_EXIT ??= join(
 const guard = '../../../../design/browser-ui/e2e';
 export default defineConfig({
   testDir: './e2e',
-  workers: 1,
+  workers: 2,
   retries: 0,
   timeout: 30000,
   // The app's View Transitions animate for about half a second; tests that are not about motion
@@ -22,7 +22,7 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', reducedMotion: 'reduce' },
   reporter: [[process.env.CI ? 'dot' : 'list'], [`${guard}/web-server-reporter.ts`]],
   webServer: {
-    command: `node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp dev --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `./node_modules/.bin/vp build --mode e2e && node ${guard}/web-server.mjs colab-app ./node_modules/.bin/vp preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
     env: { TMT_PLAYWRIGHT_SERVER_EXIT: serverExit, TMT_PLAYWRIGHT_RUNNER_PID: String(process.pid) },
     url: baseURL,
     reuseExistingServer: false,

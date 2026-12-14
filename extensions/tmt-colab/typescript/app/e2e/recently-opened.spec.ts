@@ -21,7 +21,7 @@ const open = (page: Page, id: string) =>
   );
 const recorded = (page: Page) =>
   page.evaluate(async (space) => {
-    const path = '/src/recently-opened.js';
+    const path = '/src/recently-opened.ts';
     const { readRecentlyOpened } = await import(path);
     return Object.fromEntries(await readRecentlyOpened(space));
   }, SPACE);

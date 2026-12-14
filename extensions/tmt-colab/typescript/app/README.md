@@ -33,6 +33,11 @@ The [Colab development reference](../../../../.agents/skills/tmt-colab/reference
 install, dev, build and test commands. `test:browser` requires a built native `tmt-colab`
 and runs the Chromium isolation and real-socket static app scenarios, separately from the client primitive conformance harness.
 
+Component tests build their own fixture bundle under `node_modules/.colab-preview` and run
+against `vp preview` with two Chromium workers. The production `dist` stays separate.
+The real-binary projects share the same setup and cleanup. `test:acceptance` selects the PR
+suite and `test:stress` selects the large compaction, idle-tab and connection soak scenarios.
+
 The trusted page chrome captures bounded selection text from the current opaque
 renderer. Frame messages carry text only; the parent binds them to the active
 frame and render ID. Ask agent opens a parent-drawn picker and freezes the quote,

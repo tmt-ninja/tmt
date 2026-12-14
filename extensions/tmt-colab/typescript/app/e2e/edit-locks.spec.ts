@@ -314,7 +314,7 @@ test('shared readers display verified lock hints without the owner stylesheet or
         editLocks: [{ ...record, target: { exact: 'Shared passage', prefix: '', suffix: '' } }],
       });
       document
-        .querySelectorAll('style[data-vite-dev-id$="/src/style.css"]')
+        .querySelectorAll('style[data-component-style="src/style.css"]')
         .forEach((node) => node.remove());
     },
     { source, record },
