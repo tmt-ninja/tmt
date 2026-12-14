@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -200,5 +202,81 @@ func TestIsolatedSkillAPIRefusesSharedWrites(t *testing.T) {
 	}
 	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("refused API mutation touched its root: %v", err)
+	}
+}
+
+// A normal WAL writer does not exclude readers. Hold an exclusive database
+// lock before the first API open, as in #7250, on the private fixture only.
+func TestAggregateReadsWaitWithinCallDeadline(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	const roster = `{"version":1,"operation":"rooms.roster","input":{"room":"Reviews"}}`
+	const history = `{"version":1,"operation":"requests.list","input":{"roomId":"` + id + `"}}`
+	for _, tc := range []struct{ name, frame, expected string }{
+		{"roster", roster, `"name":"Reviews"`},
+		{"history", history, `"items":[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			lock, err := db.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			if _, err = lock.ExecContext(t.Context(), `INSERT INTO office_meeting_rooms(room_id,name,revision) VALUES (?, 'Reviews', 1)`, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = lock.ExecContext(t.Context(), "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE"); err != nil {
+				t.Fatal(err)
+			}
+			s := Server{Discover: func() (Server, bool) { return Server{Root: root}, true }}.newRequestSession()
+			defer func() {
+				if err := s.close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			// A fresh session must not spend the connection default (5 s) inside
+			// the driver's initial pragmas. Allow scheduling latency on a busy runner.
+			const budget = 300 * time.Millisecond
+			started := time.Now()
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
+			defer cancel()
+			failed, err := s.respondContext(ctx, []byte(tc.frame))
+			elapsed := time.Since(started)
+			if err != nil || failed.Status != 1 || !bytes.Contains(failed.Body, []byte(`"code":"API_UNAVAILABLE"`)) || elapsed < budget-10*time.Millisecond || elapsed > budget+250*time.Millisecond {
+				t.Fatalf("persistent lock after %s: %s, %v", elapsed, failed.Body, err)
+			}
+			// Hold the same lock into the next frame. It receives its own budget.
+			const hold = 150 * time.Millisecond
+			released := make(chan error, 1)
+			started = time.Now()
+			time.AfterFunc(hold, func() {
+				if _, err := lock.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+					released <- err
+					return
+				}
+				if err := lock.Close(); err != nil {
+					released <- err
+					return
+				}
+				released <- db.Close()
+			})
+			got, err := s.respond([]byte(tc.frame))
+			elapsed = time.Since(started)
+			if releaseErr := <-released; releaseErr != nil {
+				t.Fatal(releaseErr)
+			}
+			if err != nil || got.Status != 0 || elapsed < hold || elapsed >= storage.ReadTimeout || !bytes.Contains(got.Body, []byte(tc.expected)) {
+				t.Fatalf("released lock after %s: %s, %v", elapsed, got.Body, err)
+			}
+			again, err := s.respond([]byte(tc.frame))
+			if err != nil || again.Status != 0 || !bytes.Equal(again.Body, got.Body) {
+				t.Fatalf("uncontended read differs: %s, %v", again.Body, err)
+			}
+		})
 	}
 }

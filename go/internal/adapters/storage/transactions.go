@@ -99,26 +99,63 @@ func hookWriteClass(code int, cause error) string {
 }
 
 func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, err error) {
-	conn, err := s.db.Conn(ctx)
+	err = s.withReadConnection(ctx, func(conn *sql.Conn) error {
+		// Match native api/changes.rs: two reads on the same connection, with
+		// usage first so a later change cursor cannot hide a newer usage stamp.
+		if err := conn.QueryRowContext(ctx, usageCursorSQL).Scan(&usage); err != nil {
+			return fmt.Errorf("read usage cursor: %w", err)
+		}
+		if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&cursor); err != nil {
+			return fmt.Errorf("read change cursor: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, 0, err
 	}
-	defer conn.Close()
-
-	// Match native api/changes.rs: two reads on the same connection, with
-	// usage first so a later change cursor cannot hide a newer usage stamp.
-	if err := conn.QueryRowContext(ctx, usageCursorSQL).Scan(&usage); err != nil {
-		return 0, 0, fmt.Errorf("read usage cursor: %w", err)
-	}
-	if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&cursor); err != nil {
-		return 0, 0, fmt.Errorf("read change cursor: %w", err)
-	}
 	return cursor, usage, nil
+}
+
+// Pin the connection through restoration. PRAGMA busy_timeout applies to the
+// whole connection, including later writes in the same API session. The driver
+// also interrupts each busy wait on ctx.Done, even after earlier statements
+// have consumed part of this budget.
+func (s *Storage) withReadConnection(ctx context.Context, read func(*sql.Conn) error) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return read(conn)
+	}
+	previous, err := connectionBusyTimeout(ctx, conn)
+	if err != nil {
+		return err
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return context.DeadlineExceeded
+	}
+	if previous <= remaining {
+		return read(conn)
+	}
+	defer restoreBusyTimeout(ctx, conn, previous, &err)
+	if err := setBusyTimeout(ctx, conn, remaining); err != nil {
+		return err
+	}
+	return read(conn)
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {
 	if !readOnly && s.lifecycleSink != nil {
 		return s.transactWithLifecycle(ctx, fn)
+	}
+	if _, bounded := ctx.Deadline(); readOnly && bounded {
+		return s.withReadConnection(ctx, func(conn *sql.Conn) error {
+			return transactOn(ctx, conn.BeginTx, true, fn)
+		})
 	}
 	if readOnly || s.trial == nil {
 		return transactOn(ctx, s.db.BeginTx, readOnly, fn)

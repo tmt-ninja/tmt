@@ -245,7 +245,22 @@ func (s Server) ServeSession(input, output *os.File) (int, error) {
 }
 
 func (s *requestSession) respond(body []byte) (SessionResponse, error) {
+	return s.respondContext(context.Background(), body)
+}
+
+func (s *requestSession) respondContext(ctx context.Context, body []byte) (SessionResponse, error) {
 	request, decodeFault := Decode(body)
+	// Ops bounds the child externally. Give each aggregate read one Core
+	// contention budget across discovery, schema checks and every snapshot.
+	// A session gets a fresh budget for each frame. Never time out a mutation
+	// on account of a preceding read.
+	switch request.Operation {
+	case opsRoomsRoster, opsRequestsList, opsRequestsShow, opsChangesCursor,
+		opsReferencesResolve, opsIdentitiesStatus, opsResponsesRecent, opsResponsesTimeline:
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, storage.ReadTimeout)
+		defer cancel()
+	}
 	var keep opsKeepCommand
 	var keepOK bool
 	if request.Operation == opsTerminalCommandKeep {
@@ -255,7 +270,6 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 	if keepOK && s.commandRun.input != nil {
 		keepTag = keep.ReplyTag
 	}
-	ctx := context.Background()
 	if s.lifecycle != nil {
 		ctx = s.lifecycle.Context(ctx)
 	}
@@ -275,7 +289,7 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 				return withOpsKeepReply(response, err, keepTag)
 			}
 			s.bind(server)
-			ctx = s.lifecycle.Context(context.Background())
+			ctx = s.lifecycle.Context(ctx)
 		}
 	}
 	if s.discover != nil {

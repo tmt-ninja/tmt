@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -217,16 +216,11 @@ func (s *Storage) CommitCaptureWithin(ctx context.Context, event core.HookCaptur
 		return core.HookCaptureReceipt{}, err
 	}
 	defer conn.Close()
-	var previous int
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&previous); err != nil {
+	previous, err := connectionBusyTimeout(ctx, conn)
+	if err != nil {
 		return core.HookCaptureReceipt{}, err
 	}
-	defer func() {
-		if resetErr := setBusyTimeout(context.WithoutCancel(ctx), conn, time.Duration(previous)*time.Millisecond); resetErr != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			err = errors.Join(err, resetErr)
-		}
-	}()
+	defer restoreBusyTimeout(ctx, conn, previous, &err)
 	return commitCapture(ctx, event, func(ctx context.Context, readOnly bool, fn func(records) error) error {
 		if err := ctx.Err(); err != nil {
 			return err
