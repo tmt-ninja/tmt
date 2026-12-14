@@ -16,6 +16,19 @@ export async function withWorld<T>(
     caseIdentity: { case: info.title, worker: info.workerIndex },
   });
   active.add(world);
+  try {
+    return await runWorld(world, scenario, beforeStart);
+  } finally {
+    active.delete(world);
+  }
+}
+
+/** Shared disposal path for both test-owned worlds and worker fixtures. */
+export async function runWorld<T>(
+  world: AcceptanceWorld,
+  scenario: (world: AcceptanceWorld) => Promise<T>,
+  beforeStart?: (world: AcceptanceWorld) => void,
+): Promise<T> {
   let result: T | undefined;
   let failure: unknown;
   let failed = false;
@@ -35,8 +48,6 @@ export async function withWorld<T>(
       failures.push(new Error(`Acceptance world ${world.root} leaked:\n${leaks.join('\n')}`));
   } catch (error) {
     failures.push(error);
-  } finally {
-    active.delete(world);
   }
   if (failures.length > 1)
     throw new AggregateError(failures, 'Scenario failed and acceptance cleanup leaked');

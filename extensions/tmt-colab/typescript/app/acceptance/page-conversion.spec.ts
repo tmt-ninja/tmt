@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run } from './harness/ask.js';
+import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { pageAction, selectDiscussion } from '../test/page-actions.js';
 
@@ -25,12 +26,12 @@ async function capture(page: Page, stage: string) {
   }
 }
 
-test('the mounted owner creates a structured sub-page', async () => {
-  await withWorld(async (world) => {
+pageTest('the mounted owner creates a structured sub-page', async ({ runPage }) => {
+  await runPage(async (world, sharedDoor) => {
     const parent = createPage(world, 'Parent', '<h1>Parent</h1>');
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const door = await startDoor(world, await freePort());
+    const door = sharedDoor ?? (await startDoor(world, await freePort()));
     const browser = await pairBrowser(world, 'structured-subpage-owner');
     const page = await openPage(door, browser, parent);
     await page.getByRole('button', { name: 'More', exact: true }).click();
@@ -55,10 +56,10 @@ test('the mounted owner creates a structured sub-page', async () => {
   });
 });
 
-test('an HTML source save survives creation of another page', async () => {
-  await withWorld(async (world) => {
+pageTest('an HTML source save survives creation of another page', async ({ runPage }) => {
+  await runPage(async (world, sharedDoor) => {
     const original = createPage(world, 'HTML original', '<h1>Original</h1>');
-    const door = await startDoor(world, await freePort());
+    const door = sharedDoor ?? (await startDoor(world, await freePort()));
     const browser = await pairBrowser(world, 'html-cross-page');
     const page = await openPage(door, browser, original);
     await expect(
@@ -79,30 +80,33 @@ test('an HTML source save survives creation of another page', async () => {
   });
 });
 
-test('a block added after the revert confirmation opens is not discarded', async () => {
-  await withWorld(async (world) => {
-    const original = createPage(world, 'Concurrent conversion', '<h1>Original</h1>');
-    const colab = (args: string[]) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'conversion-concurrent');
-    const page = await openPage(door, browser, original);
-    await expect(
-      page.frameLocator('iframe').getByRole('heading', { name: 'Original' }),
-    ).toBeVisible();
-    await (await pageAction(page, 'Convert to structured page…')).click();
-    await page.getByRole('button', { name: 'Convert page', exact: true }).click();
-    await expect(page.locator('[data-slot="block-doc"]')).toBeVisible();
-    await (await pageAction(page, 'Switch back to HTML…')).click();
-    const dialog = page.getByRole('dialog', { name: 'Switch back to HTML?' });
-    await expect(dialog).toBeVisible();
-    colab(['block', 'insert', original.pageId, '--type', 'paragraph', '--text', 'Concurrent']);
-    await dialog.getByRole('button', { name: 'Switch back', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('page changed');
-    await expect(page.getByRole('alert')).toContainText('check the block count');
-    expect(colab(['block', 'ls', original.pageId]).blocks).toHaveLength(1);
-  });
-});
+pageTest(
+  'a block added after the revert confirmation opens is not discarded',
+  async ({ runPage }) => {
+    await runPage(async (world, sharedDoor) => {
+      const original = createPage(world, 'Concurrent conversion', '<h1>Original</h1>');
+      const colab = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const door = sharedDoor ?? (await startDoor(world, await freePort()));
+      const browser = await pairBrowser(world, 'conversion-concurrent');
+      const page = await openPage(door, browser, original);
+      await expect(
+        page.frameLocator('iframe').getByRole('heading', { name: 'Original' }),
+      ).toBeVisible();
+      await (await pageAction(page, 'Convert to structured page…')).click();
+      await page.getByRole('button', { name: 'Convert page', exact: true }).click();
+      await expect(page.locator('[data-slot="block-doc"]')).toBeVisible();
+      await (await pageAction(page, 'Switch back to HTML…')).click();
+      const dialog = page.getByRole('dialog', { name: 'Switch back to HTML?' });
+      await expect(dialog).toBeVisible();
+      colab(['block', 'insert', original.pageId, '--type', 'paragraph', '--text', 'Concurrent']);
+      await dialog.getByRole('button', { name: 'Switch back', exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText('page changed');
+      await expect(page.getByRole('alert')).toContainText('check the block count');
+      expect(colab(['block', 'ls', original.pageId]).blocks).toHaveLength(1);
+    });
+  },
+);
 
 test('revert waits for the just-typed first block before showing its count', async () => {
   await withWorld(async (world) => {

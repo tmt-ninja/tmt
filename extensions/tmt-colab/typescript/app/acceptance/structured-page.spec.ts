@@ -13,6 +13,7 @@ import {
   run,
 } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
+import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
@@ -1567,32 +1568,35 @@ test('keyboard activation of a selected to-do preserves checkbox behavior', asyn
   });
 });
 
-test('keyboard entry and line breaks still work in a selected code block', async () => {
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'code-keyboard-owner');
-    const cli = (args: string[]) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Keyboard code', '--no-open']);
-    const {
-      blockIds: [id],
-    } = cli(['block', 'insert', created.pageId, '--type', 'code', '--text', 'one']);
-    const page = await browser.context.newPage();
-    await page.goto(new URL(created.path, door.origin).href);
-    const block = page.locator(`[data-block-id="${id}"]`);
-    await selectBlockByFocus(block);
-    await page.keyboard.press('Enter');
-    const editor = block.locator('[contenteditable="true"]');
-    await expect(editor).toBeFocused();
-    await editor.press(textEnd);
-    await editor.press('Enter');
-    await page.keyboard.type('two words');
-    await editor.press('Escape');
-    await expect
-      .poll(() => cli(['block', 'get', created.pageId, id]).block.text?.s)
-      .toBe('one\ntwo words');
-  });
-});
+pageTest(
+  'keyboard entry and line breaks still work in a selected code block',
+  async ({ runPage }) => {
+    await runPage(async (world, sharedDoor) => {
+      const door = sharedDoor ?? (await startDoor(world, await freePort()));
+      const browser = await pairBrowser(world, 'code-keyboard-owner');
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Keyboard code', '--no-open']);
+      const {
+        blockIds: [id],
+      } = cli(['block', 'insert', created.pageId, '--type', 'code', '--text', 'one']);
+      const page = await browser.context.newPage();
+      await page.goto(new URL(created.path, door.origin).href);
+      const block = page.locator(`[data-block-id="${id}"]`);
+      await selectBlockByFocus(block);
+      await page.keyboard.press('Enter');
+      const editor = block.locator('[contenteditable="true"]');
+      await expect(editor).toBeFocused();
+      await editor.press(textEnd);
+      await editor.press('Enter');
+      await page.keyboard.type('two words');
+      await editor.press('Escape');
+      await expect
+        .poll(() => cli(['block', 'get', created.pageId, id]).block.text?.s)
+        .toBe('one\ntwo words');
+    });
+  },
+);
 
 test('open --block scrolls the loopback door to the exact heading and to-do', async () => {
   await withWorld(async (world) => {
@@ -3019,9 +3023,9 @@ test('#6741 warns before leaving while a draft write is pending', async () => {
 
 // #6449: the comment remains anchored after a real page reload. #6611: text selected in a block
 // offers Annotate as on an HTML page. Comment on block can annotate a block without text.
-test('a comment on a structured block survives reopening', async () => {
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+pageTest('a comment on a structured block survives reopening', async ({ runPage }) => {
+  await runPage(async (world, sharedDoor) => {
+    const door = sharedDoor ?? (await startDoor(world, await freePort()));
     const browser = await pairBrowser(world, 'block-comment');
     world.linkExtensions();
     const colab = world.binaries.colab;

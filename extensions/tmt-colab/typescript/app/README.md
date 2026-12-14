@@ -35,8 +35,18 @@ and runs the Chromium isolation and real-socket static app scenarios, separately
 
 Component tests build their own fixture bundle under `node_modules/.colab-preview` and run
 against `vp preview` with two Chromium workers. The production `dist` stays separate.
-The real-binary projects share the same setup and cleanup. `test:acceptance` selects the PR
-suite and `test:stress` selects the large compaction, idle-tab and connection soak scenarios.
+The real-binary projects share the same setup and cleanup. `test:acceptance` runs the
+full file-shardable suite. `test:stress` selects the large compaction, idle-tab and
+connection soak scenarios.
+
+With binaries and Chromium provisioned, run `test:core` without filters or reporter
+overrides. Its reporter requires all ten journeys to pass once within 270 seconds
+including teardown. Set `PLAYWRIGHT_JSON_OUTPUT_FILE` for an additional JSON report.
+Five page-local journeys share one worker's private store and running door. Each
+creates fresh pages and pairs its own browser profile, closed before the next case.
+A failed worker is discarded. The other five journeys need isolated agent, restart,
+attachment, reader or export state and retain fresh worlds. The full suite always
+uses a fresh world for each of these journeys.
 
 The trusted page chrome captures bounded selection text from the current opaque
 renderer. Frame messages carry text only; the parent binds them to the active

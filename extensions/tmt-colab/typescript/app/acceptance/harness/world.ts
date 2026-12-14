@@ -627,6 +627,31 @@ export class AcceptanceWorld {
     );
   }
 
+  /** Close case-owned profiles before the worker admits another page journey. */
+  async finishPageJourney(): Promise<void> {
+    this.live('finish a page journey');
+    const failures = await this.closeResources();
+    if (failures.length) throw new Error(failures.join('\n'));
+    this.failureObservers.length = 0;
+  }
+
+  private async closeResources(): Promise<string[]> {
+    const failures: string[] = [];
+    for (const close of this.closers.splice(0).reverse()) {
+      let stage = '';
+      try {
+        await bounded(
+          close((name) => (stage = name)),
+          this.closerBoundMs,
+          () => (stage ? ` (in ${stage})` : ''),
+        );
+      } catch (error) {
+        failures.push(`closer: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return failures;
+  }
+
   private async teardown(): Promise<string[]> {
     this.lifecycle('begin');
     const leaks: string[] = [];
@@ -637,16 +662,7 @@ export class AcceptanceWorld {
         leaks.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
-    for (const close of this.closers.reverse()) {
-      let stage = '';
-      await attempt('closer', () =>
-        bounded(
-          close((name) => (stage = name)),
-          this.closerBoundMs,
-          () => (stage ? ` (in ${stage})` : ''),
-        ),
-      );
-    }
+    leaks.push(...(await this.closeResources()));
     // Keep tmux alive until its pane children finish: server exit is not proof that
     // tmt run has reaped the provider and recorded session completion.
     for (const pane of this.agentPanes) {
