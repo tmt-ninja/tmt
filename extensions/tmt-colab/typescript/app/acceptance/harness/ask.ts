@@ -233,8 +233,10 @@ export async function openPage(
   door: Pick<Door, 'address'>,
   browser: PairedBrowser,
   created: CreatedPage,
+  beforeNavigate?: (page: Page) => void | Promise<void>,
 ): Promise<Page> {
   const page = await browser.context.newPage();
+  await beforeNavigate?.(page);
   await page.goto(new URL(created.path, `${door.address}/`).href);
   return page;
 }
