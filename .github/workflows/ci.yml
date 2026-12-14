@@ -1408,19 +1408,17 @@ jobs:
         run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" "$RUNNER_TEMP/unit-release" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The full Docker E2E suite runs as three weighted jobs behind the required `Docker E2E` check.
-  docker-e2e-shard-1:
-    name: Docker E2E shard 1/3
+  docker-e2e-build:
+    name: Build Docker E2E environment
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      bundle: ${{ steps.bundle.outputs.name }}
     env:
-      # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
-      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
-      # the retired Rust CLI crates (#6938).
-      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
       TMT_E2E_ADAPTER_TESTS: '0'
-    steps: &docker-e2e-steps
+    steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -1471,15 +1469,65 @@ jobs:
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
         with:
           cache-binary: false
-      - name: Run Docker end-to-end tests
+      - name: Build the shared E2E image and Go CLI
         working-directory: typescript
         env:
           TMT_E2E_DEPENDENCY_CACHE: ${{ steps.e2e-admission.outputs.usable == 'true' && format('{0}/tmt-e2e-dependencies', runner.temp) || '' }}
-        run: node scripts/run-e2e.mjs
+        run: node scripts/run-e2e.mjs --produce
+      - name: Check both exports and identify this attempt
+        id: bundle
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/docker-e2e"
+          test -s tmt
+          test -s base.tar
+          du -h base.tar tmt
+          echo "name=docker-e2e-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Share the E2E image and Go CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: |
+            ${{ runner.temp }}/docker-e2e/base.tar
+            ${{ runner.temp }}/docker-e2e/tmt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  docker-e2e-shard-1:
+    name: Docker E2E shard 1/3
+    needs: [changes, docker-e2e-build]
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
+      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
+      # the retired Rust CLI crates (#6938).
+      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
+      TMT_E2E_ADAPTER_TESTS: '0'
+    steps: &docker-e2e-steps
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Download the E2E image and Go CLI
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: ${{ needs.docker-e2e-build.outputs.bundle }}
+          path: ${{ runner.temp }}/docker-e2e
+      - name: Run Docker end-to-end tests
+        working-directory: typescript
+        run: node scripts/run-e2e.mjs --consume
 
   docker-e2e-shard-2:
     name: Docker E2E shard 2/3
-    needs: changes
+    needs: [changes, docker-e2e-build]
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1490,7 +1538,7 @@ jobs:
 
   docker-e2e-shard-3:
     name: Docker E2E shard 3/3
-    needs: changes
+    needs: [changes, docker-e2e-build]
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1823,6 +1871,7 @@ jobs:
       - go-race-nativecompat
       - go-race
       - unit-tests
+      - docker-e2e-build
       - docker-e2e-shard-1
       - docker-e2e-shard-2
       - docker-e2e-shard-3

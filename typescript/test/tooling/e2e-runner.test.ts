@@ -250,6 +250,105 @@ require('node:fs').appendFileSync(process.env.TMT_RUNNER_LOG, JSON.stringify(pro
   );
 });
 
+it.each(['produce', 'consume', 'failed load', 'missing CLI', 'empty shard', 'failed suite'])(
+  'shares the CI image and CLI without rebuilding on a shard (%s)',
+  (mode) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tmt-e2e-producer-'));
+    try {
+      const log = path.join(root, 'docker.jsonl');
+      fs.writeFileSync(log, '');
+      const output = path.join(root, 'docker-e2e');
+      const producing = mode === 'produce';
+      if (!producing) {
+        fs.mkdirSync(output);
+        if (mode !== 'missing CLI') fs.writeFileSync(path.join(output, 'tmt'), 'fixture');
+      }
+      writeExecutable(
+        path.join(root, 'docker'),
+        `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require('node:fs').appendFileSync(process.env.TMT_RUNNER_LOG, JSON.stringify(args) + '\\n');
+if (args[0] === process.env.TMT_FAIL_COMMAND) process.exitCode = 23;
+`,
+        0o755
+      );
+      const sha = 'a'.repeat(40);
+      const image = `tmt-e2e:${sha}`;
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('../../scripts/run-e2e.mjs', import.meta.url)),
+          producing ? '--produce' : '--consume',
+        ],
+        {
+          encoding: 'utf8',
+          timeout: 10_000,
+          env: {
+            ...process.env,
+            PATH: `${root}${path.delimiter}${process.env.PATH}`,
+            TMT_RUNNER_LOG: log,
+            TMT_FAIL_COMMAND:
+              mode === 'failed load' ? 'load' : mode === 'failed suite' ? 'run' : '',
+            GITHUB_ACTIONS: 'true',
+            GITHUB_SHA: sha,
+            RUNNER_TEMP: root,
+            TMT_E2E_FILES: producing || mode === 'empty shard' ? '' : 'smoke.e2e.test.ts',
+            TMT_E2E_ADAPTER_TESTS: '0',
+            TMT_E2E_DEPENDENCY_CACHE: '',
+          },
+        }
+      );
+      expect(result.error).toBeUndefined();
+      const calls: string[][] = fs
+        .readFileSync(log, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      if (producing) {
+        expect(result.status).toBe(0);
+        expect(calls.map((call) => call.slice(0, 4))).toEqual([
+          ['buildx', 'build', '--target', 'e2e-base'],
+          ['buildx', 'build', '--target', 'e2e-cli'],
+        ]);
+        expect(calls[0]).toContain(image);
+        expect(calls[0]).toContain(`type=docker,dest=${output}/base.tar`);
+        expect(calls[1]).toContain(`type=local,dest=${output}`);
+      } else if (mode === 'empty shard') {
+        expect(result.status).toBe(2);
+        expect(calls).toEqual([]);
+      } else if (mode === 'missing CLI') {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Expected the shared Go CLI');
+        expect(calls.some((call) => call.includes('build') || call.includes('run'))).toBe(false);
+      } else {
+        expect(result.status).toBe(mode === 'consume' ? 0 : 23);
+        expect(calls.map((call) => call[0])).toEqual(
+          mode === 'failed load' ? ['load', 'image'] : ['load', 'run', 'image']
+        );
+        expect(calls[0]).toEqual(['load', '--input', path.join(output, 'base.tar')]);
+        expect(calls.at(-1)).toEqual(['image', 'rm', '--force', image]);
+        if (mode !== 'failed load') {
+          expect(calls[1].slice(0, 8)).toEqual([
+            'run',
+            '--rm',
+            '--init',
+            '--network',
+            'none',
+            '--pull=never',
+            '--mount',
+            `type=bind,src=${output}/tmt,dst=/workspace/go/bin/tmt,readonly`,
+          ]);
+          expect(calls[1]).toContain('TMT_E2E_FILES=smoke.e2e.test.ts');
+          expect(calls[1]).toContain('TMT_E2E_ADAPTER_TESTS=0');
+          expect(calls[1].at(-1)).toBe(image);
+        }
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
 it.each(['hit', 'compile failure', 'mismatch', 'absent', 'local'])(
   'keeps archive %s on the existing E2E lifecycle without cold retry',
   (mode) => {

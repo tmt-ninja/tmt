@@ -1227,6 +1227,7 @@ export const MAIN_FULL_JOBS = [
   'go-race-nativecompat',
   'go-race',
   'unit-tests',
+  'docker-e2e-build',
   'docker-e2e-shard-1',
   'docker-e2e-shard-2',
   'docker-e2e-shard-3',
