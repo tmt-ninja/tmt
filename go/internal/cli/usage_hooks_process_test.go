@@ -105,10 +105,9 @@ func TestUsageHooksProcessRememberedConversation(t *testing.T) {
 	for _, provider := range usageProviders(t) {
 		t.Run(provider.name, func(t *testing.T) {
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-				// The fixture owner's own bound identity, as runJsonCli gives it.
-				owner, _ := w.paneCaller()
-				owner.jsonCommand("name", "Owner", "-s")
 				scenario := w.providerScenario()
+				// The fixture owner's own bound identity, as runJsonCli gives it.
+				scenario.owner().jsonCommand("name", "Owner", "-s")
 				sent := time.Now().UnixMilli()
 				// The driver trusts transcripts by resolved path (macOS /var is a link).
 				sandbox, err := filepath.EvalSymlinks(w.sandbox)

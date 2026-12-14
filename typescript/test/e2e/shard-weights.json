@@ -14,7 +14,6 @@
     "change-cursor.e2e.test.ts": 2,
     "check-routing.e2e.test.ts": 14,
     "claude-channel.e2e.test.ts": 121,
-    "claude-hooks.e2e.test.ts": 3,
     "cli-errors.e2e.test.ts": 10,
     "codex-channel.e2e.test.ts": 111,
     "codex-hooks.e2e.test.ts": 15,

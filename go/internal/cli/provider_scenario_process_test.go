@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -27,6 +28,8 @@ type providerScenario struct {
 	w       *cliProcessWorld
 	server  *tmuxtest.Server
 	runtime map[string]string
+	// pane is the last run's provider pane.
+	pane string
 }
 
 type scenarioResult struct {
@@ -66,21 +69,33 @@ func (p *providerScenario) flushStep(step map[string]any) map[string]any {
 	return step
 }
 
-// run starts provider's runtime with HOME=home in a new pane, answers each
-// checkpoint through its callback, and returns the staged report.
-func (p *providerScenario) run(provider, home string, steps []map[string]any, checkpoints map[string]func()) []scenarioResult {
-	w := p.w
-	w.t.Helper()
-	name := provider + "-" + strings.ReplaceAll(newUUID()[:8], "-", "")
-	scenario := filepath.Join(w.sandbox, name+"-scenario.json")
-	report := filepath.Join(w.sandbox, name+"-report.json")
+// writeScenario stores steps for a runtime and returns the scenario and
+// report paths.
+func (p *providerScenario) writeScenario(name string, steps []map[string]any) (string, string) {
+	p.w.t.Helper()
+	scenario := filepath.Join(p.w.sandbox, name+"-scenario.json")
 	data, err := json.Marshal(steps)
 	if err == nil {
 		err = os.WriteFile(scenario, data, 0600)
 	}
 	if err != nil {
-		w.t.Fatal(err)
+		p.w.t.Fatal(err)
 	}
+	return scenario, filepath.Join(p.w.sandbox, name+"-report.json")
+}
+
+// run starts provider's runtime with HOME=home in a new pane, answers each
+// checkpoint through its callback, and returns the staged report.
+func (p *providerScenario) run(provider, home string, steps []map[string]any, checkpoints map[string]func()) []scenarioResult {
+	p.w.t.Helper()
+	scenario, report := p.writeScenario(provider+"-"+newUUID()[:8], steps)
+	return p.launch(home, report, checkpoints, p.runtime[provider], p.w.executable, scenario, report)
+}
+
+// launch runs argv in a new pane with HOME=home and waits for report.
+func (p *providerScenario) launch(home, report string, checkpoints map[string]func(), argv ...string) []scenarioResult {
+	w := p.w
+	w.t.Helper()
 	env := maps.Clone(w.env)
 	env["PATH"] = clitest.ToolPath
 	env["HOME"] = home
@@ -88,16 +103,19 @@ func (p *providerScenario) run(provider, home string, steps []map[string]any, ch
 	delete(env, "TMT_AGENT")
 	env["CODEX_HOME"] = filepath.Join(home, ".codex")
 	env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
-	// The fixture reads the pane badge only on the Docker E2E socket.
+	// The fixture reads the pane badge only on the Docker E2E socket; the
+	// test reads it through badge instead.
 	env["TMT_TEST_BADGE"] = "off"
 	words := []string{"env"}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		words = append(words, shellWord(key+"="+env[key]))
 	}
-	words = append(words, shellWord(p.runtime[provider]), shellWord(w.executable), shellWord(scenario), shellWord(report))
-	output := filepath.Join(w.sandbox, name+".log")
+	for _, word := range argv {
+		words = append(words, shellWord(word))
+	}
+	output := strings.TrimSuffix(report, ".json") + ".log"
 	command := strings.Join(words, " ") + " >" + shellWord(output) + " 2>&1; echo \"exit $?\" >>" + shellWord(output)
-	p.server.Run("new-window", "-d", "-c", w.sandbox, command)
+	p.pane = strings.TrimSpace(p.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.sandbox, command))
 	handled := map[string]bool{}
 	deadline := time.Now().Add(45 * time.Second)
 	for {
@@ -126,7 +144,7 @@ func (p *providerScenario) run(provider, home string, steps []map[string]any, ch
 		}
 		if time.Now().After(deadline) {
 			log, _ := os.ReadFile(output)
-			w.t.Fatalf("%s scenario did not finish; runtime output:\n%s", provider, log)
+			w.t.Fatalf("%s did not finish; runtime output:\n%s", filepath.Base(report), log)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -142,4 +160,35 @@ func requireCleanResults(t *testing.T, results []scenarioResult, count int) {
 			t.Fatalf("step %d: code %v stdout %q stderr %q", index, *result.Code, result.Stdout, result.Stderr)
 		}
 	}
+}
+
+// badge reads the last run's pane badge, as the fixture's report does on the
+// Docker E2E socket.
+func (p *providerScenario) badge() string {
+	return strings.TrimSpace(p.server.Run("show-options", "-p", "-qv", "-t", p.pane, tmux.BadgeOption))
+}
+
+// readScenarioReport reads a report a nested runtime staged.
+func readScenarioReport(t *testing.T, report string) []scenarioResult {
+	t.Helper()
+	body, err := os.ReadFile(report)
+	var results []scenarioResult
+	if err == nil {
+		err = json.Unmarshal(body, &results)
+	}
+	if err != nil {
+		t.Fatalf("report %s: %v", report, err)
+	}
+	return results
+}
+
+// owner is a caller in the scenario server's first pane, as the e2e
+// fixture's runJsonCli is: it initializes that server for the scenario.
+func (p *providerScenario) owner() *cliProcessWorld {
+	caller := *p.w
+	caller.env = maps.Clone(p.w.env)
+	caller.env["PATH"] = clitest.ToolPath
+	caller.env["TMUX"] = p.server.Socket + "," + strings.TrimSpace(p.server.Run("display-message", "-p", "#{pid}")) + ",0"
+	caller.env["TMUX_PANE"] = strings.TrimSpace(p.server.Run("display-message", "-p", "#{pane_id}"))
+	return &caller
 }
