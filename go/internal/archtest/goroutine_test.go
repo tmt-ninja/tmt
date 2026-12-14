@@ -28,6 +28,7 @@ var concurrentPackages = []string{
 	// The object channel bus: one reader goroutine per opened channel.
 	"internal/extobjects/carrier",
 	"internal/ops/run",
+	"internal/adapters/extserve",
 }
 
 func TestGoroutinesOnlyInConcurrentPackages(t *testing.T) {
