@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
+import { pageAction } from '../test/page-actions.js';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
 import {
@@ -329,7 +330,10 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     const stage = page.locator('.structured-page-stage');
     const shellBar = page.locator('.tmt-ui-shell-bar');
     await expect(meta.locator('.page-meta-owner')).toHaveText('Owner Unassigned');
-    expect(cli(['page', 'read', created.pageId]).creator.agent.name).toBe(author.name);
+    await (await pageAction(page, 'About this page')).click();
+    await expect(page.locator('.page-attribution dt').first()).toHaveText('Creator');
+    await expect(page.locator('.page-attribution dd').first()).toHaveText(author.name);
+    await page.getByRole('button', { name: 'Close About this page', exact: true }).click();
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
     await expect(meta.locator('.page-meta-state')).toBeVisible();
     await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');

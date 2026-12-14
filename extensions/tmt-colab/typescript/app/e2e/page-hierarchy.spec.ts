@@ -51,6 +51,8 @@ for (const width of [1440, 390])
         'true',
       );
       expect(await calls()).toEqual([]);
+      await expect(search).toBeInViewport({ ratio: 1 });
+      await expect(done).toBeInViewport({ ratio: 1 });
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`meta-owner-${width}-${theme}.png`) });
       await done.click();

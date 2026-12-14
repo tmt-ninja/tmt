@@ -106,6 +106,8 @@ for (const width of [1440, 390])
       await expect(panel.getByRole('button', { pressed: true })).toHaveCount(2);
       expect(await requests(page)).toEqual([]);
       expect(await noOverflow(page)).toBe(true);
+      await expect(search).toBeInViewport({ ratio: 1 });
+      await expect(done).toBeInViewport({ ratio: 1 });
       await capture(page, `meta-labels-${width}-${theme}.png`);
       await done.click();
       await expect(labelNames(page)).toHaveText(['#Launch', '#alpha']);

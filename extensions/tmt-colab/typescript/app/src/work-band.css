@@ -550,7 +550,6 @@ a.work-row-title:hover {
   }
   .page-meta-picker {
     inset-inline: 8px;
-    bottom: max(8px, env(safe-area-inset-bottom));
     width: auto;
     border-radius: var(--tmt-ui-radius-card);
   }
