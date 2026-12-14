@@ -40,7 +40,10 @@ const map = parseComponentMap(source);
 // The CLI is the Go tmt (#6938): release workspaces carry its Go closure. A synthetic one keeps
 // this suite independent of the host Go toolchain; ci-scope.test.ts pins the real read.
 const goTmt = { packages: ['go/cmd/tmt'], embedded: [] };
-const workspace = { ...readCargoWorkspace(root), goTmt };
+const workspace = {
+  ...readCargoWorkspace(root),
+  goSources: { cli: goTmt, ops: { packages: ['go/cmd/tmt-ops'], embedded: [] } },
+};
 
 describe('Project-only never-shipped declarations', () => {
   it('preserves ownership, CI scope and cuts for the current map', () => {
@@ -413,7 +416,7 @@ describe('extension objects leaf attribution', () => {
   type Edge = [consumer: string, kind: 'normal' | 'build' | 'dev'];
   // Synthetic `cargo metadata`: each edge is a consumer's dependency on the leaf.
   const worldOf = (edges: Edge[]) => ({
-    goTmt,
+    goSources: { cli: goTmt, ops: { packages: ['go/cmd/tmt-ops'], embedded: [] } },
     ...readCargoWorkspace('/world', {
       runner: () =>
         JSON.stringify({

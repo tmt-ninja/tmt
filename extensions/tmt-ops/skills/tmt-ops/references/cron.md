@@ -30,8 +30,8 @@ at least 4096 (preview capped). This is not tokens or dollars, and depends on th
 owner and clock. Apply rechecks the original actor, room and revision. Multiline messages use the shared editor; oversized stored messages
 remain intact when editing only owner or schedule.
 
-Changes use the same permission/revision checks as the CLI: only the user
-or squad lead can change jobs; changed jobs are refused, never overwritten.
+Changes use the same permissions as the CLI. If a job changed after you opened it,
+refresh before editing it again.
 Failures remain visible with no automatic retry. `x` sends once through the same
 manual service as `tmt ops sq cron send`. A missing owner is shown as
 `paused · owner missing`. Re-add/reassign never resumes a paused job; only explicit
@@ -54,10 +54,13 @@ tmt ops sq cron reassign product c1 reviewer
 tmt ops sq cron rm product c1
 ```
 
-Writes require the user or that squad's current lead. `--identity`
-selects an explicit actor; otherwise the verified caller wins, then the user
-only when no caller exists. An ordinary identified member cannot fall back
-to the user. Add accepts `--paused`; edit accepts the same schedule flags or
+Members can add, edit, pause, resume and remove their own jobs. Only the user or
+squad lead can manage other members’ jobs, reassign jobs or send now. Ops
+notifies the lead of member changes when possible. `--identity`
+selects an explicit actor. Otherwise Ops uses the verified caller. Only an
+unbound caller identified as human can use the recorded user by default.
+Unbound agents and unknown callers must supply `--identity`.
+Add accepts `--paused`; edit accepts the same schedule flags or
 `--message`. Reassignment clears no owner but retains its pause; resume separately.
 
 Messages must be nonempty and are retained exactly, without substitution. Jobs

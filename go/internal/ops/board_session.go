@@ -18,7 +18,8 @@ import (
 
 // BoardSession is one open `tmt ops ui`.
 type BoardSession struct {
-	app *boardApp
+	registration *boardRegistration
+	app          *boardApp
 	// refresh is how often the shown view is read again; nil never.
 	refresh *time.Duration
 	// reading: a reload is out; another is not asked for until it lands.
@@ -111,10 +112,16 @@ func launchSquads(core *Core, names []string) ([]Squad, *SquadError) {
 	return scope, nil
 }
 
-// OpenBoard reads what the board opens with: configuration, the view hint
-// of its layer, the member placements and the squad scope. The first view
-// arrives from Reload.
-func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
+// BoardLaunch holds the admitted scope. Configuration and worker reads
+// start only after the terminal has displayed the opening frame.
+type BoardLaunch struct {
+	options BoardOptions
+	scope   []string
+	resume  *boardResume
+	now     uint64
+}
+
+func AdmitBoard(core *Core, options BoardOptions) (*BoardLaunch, *SquadError) {
 	// The state a reload left for this pid, consumed whether or not it is used.
 	now := nowMS()
 	var resume *boardResume
@@ -132,6 +139,28 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 			return nil, err
 		}
 	}
+	return &BoardLaunch{options, scope, resume, now}, nil
+}
+
+func (l *BoardLaunch) Opening(width, height uint16) *tui.Buffer {
+	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+	var tab *OpsTab
+	if l.resume != nil {
+		tab = &l.resume.shell
+	} else {
+		switch l.options.Tab {
+		case "agents", "overview", "1":
+			tab = ptr(TabAgents)
+		case "activity", "2":
+			tab = ptr(TabActivity)
+		}
+	}
+	paintOpening(buffer, Look{Theme: clistyle.Theme{Base: clistyle.ThemeTerminal}, Depth: envDepth()}, tab)
+	return buffer
+}
+
+func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (*BoardSession, *SquadError) {
+	options, scope, resume, now := l.options, l.scope, l.resume, l.now
 	config, err := LoadConfig(core)
 	if err != nil {
 		return nil, err
@@ -156,17 +185,18 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 		return nil, err
 	}
 	app := &boardApp{
-		tab:       TabAgents,
-		workspace: OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
-		look:      Look{Theme: theme, Depth: envDepth()},
-		chart:     newUsageChart(),
-		scrolls:   scrollOffsets{},
-		follow:    true,
-		driver:    CurrentKeyDriver().Table(),
-		clipboard: clipboard,
-		opener:    opener,
-		popup:     options.Popup,
-		nowMS:     nowMS(),
+		tab:          TabAgents,
+		workspace:    OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
+		look:         Look{Theme: theme, Depth: envDepth()},
+		chart:        newUsageChart(),
+		scrolls:      scrollOffsets{},
+		follow:       true,
+		driver:       CurrentKeyDriver().Table(),
+		clipboard:    clipboard,
+		opener:       opener,
+		startProgram: startProgram,
+		popup:        options.Popup,
+		nowMS:        nowMS(),
 	}
 	// A real session lists built-in members' terminals and reads the
 	// selected conversation on its own.
@@ -200,6 +230,9 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher}
 	if board.layer == "" {
 		board.layer = "default"
+	}
+	if board.layer != "default" {
+		app.viewLayer = &board.layer
 	}
 	app.reload = startReloadWatch(options.Launcher, now)
 	app.notes.enable()
@@ -242,9 +275,18 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	return buffer
 }
 
+// Cursor returns the visible editor caret from the last paint.
+func (b *BoardSession) Cursor() *tui.Position { return b.app.inputCaret }
+
+// SetKeyboardEnhanced updates the composer's newline hint.
+func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = on }
+
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
+	if r := b.registration; r != nil && (event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventFocusGained || event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseDown) && time.Since(r.used) >= time.Second {
+		r.touch()
+	}
 	if b.view != nil && b.view.hint != nil {
 		a := b.app
 		selected, tab, pool, query := a.workspace.Selected, a.tab, a.workspace.PoolExpanded, a.workspace.Query
@@ -284,6 +326,9 @@ func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
 // answers read after a view arrived (refresh.rs HomeLeads).
 func (b *BoardSession) ReadJobs() []LaneJob {
 	var jobs []LaneJob
+	if job, ok := b.app.memberStreamJob(); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.activityReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
@@ -330,6 +375,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 		view, err := loadBoardView(core)
 		return func(a *boardApp) {
 			b.reading = false
+			defer func() {
+				if s := a.memberSession; s != nil {
+					a.sessionCurrent(s)
+				}
+			}()
 			if err != nil {
 				a.err = &err.Message
 				return
@@ -338,6 +388,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.cronViewed(view)
 			a.digestViewed(view)
 			a.err, a.view = nil, view
+			b.refresh = view.refresh
 			a.sampleMeters(nowMS())
 			a.observeCursor(view.cursor)
 			// The Activity read is asked again when Core's cursor moved.
@@ -362,6 +413,16 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				a.workspace.Selected = nil
 			}
 			a.pruneMemberPlacement()
+			if a.workspace.Selected == nil {
+				rows := a.rows()
+				// The editor can commit before the first roster arrives.
+				// A parent displayed for context isn't itself a match.
+				if a.tab == TabAgents && a.workspace.Query != "" {
+					a.selectSearchMatch(rows)
+				} else if len(rows) > 0 {
+					a.workspace.Selected = &rows[0].Target
+				}
+			}
 		}
 	}}, true
 }
@@ -377,6 +438,10 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	refresh, _, err := config.RefreshSetting("")
+	if err != nil {
+		return nil, err
+	}
 	listed, listedErr := core.JSON("ls")
 	me, _, err := ResolveYou(core)
 	if err != nil {
@@ -386,7 +451,7 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	view := &boardView{cursor: cursor, home: home, homeRate: rates}
+	view := &boardView{cursor: cursor, home: home, homeRate: rates, refresh: refresh}
 	if home != nil {
 		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
 	}
@@ -438,10 +503,15 @@ func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
 	return b.restart != nil
 }
 
-// Restart runs the command that started the board again in this process,
-// after the terminal is restored; it returns only why it could not, and
-// nil when the session did not end for a reload.
+// Restart replaces the restored board process with a reviewed member
+// command or the board launcher when reloading.
 func (b *BoardSession) Restart() *SquadError {
+	if command := b.app.handoff; command != nil {
+		if err := b.exec(command); err != nil {
+			return unavailable(err.Error())
+		}
+		return nil
+	}
 	if b.restart == nil {
 		return nil
 	}
@@ -450,6 +520,10 @@ func (b *BoardSession) Restart() *SquadError {
 
 // Close writes the latest view once, after the lanes joined.
 func (b *BoardSession) Close() {
+	if b.registration != nil {
+		_ = removeIfPresent(b.registration.path)
+		b.registration = nil
+	}
 	if b.view != nil {
 		b.view.flush(b.app)
 	}
@@ -474,3 +548,6 @@ func changeCursor(core *Core) *uint64 {
 	}
 	return nil
 }
+
+// OverlayOpen tells the terminal loop when a dialog has returned control.
+func (b *BoardSession) OverlayOpen() bool { return b.app.modalOpen() || b.app.standalone.shown }

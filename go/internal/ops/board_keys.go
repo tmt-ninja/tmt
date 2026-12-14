@@ -164,7 +164,12 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		}
 		return true
 	}
-	// Keys for the program go to the stream reader (ops/run).
+	if open := a.terminal.open; open != nil && open.view.condition.ended() && key.Code.Kind == tui.KeyEnter {
+		a.terminal.recheck(open.identity)
+		a.terminal.sync(nil, nil)
+		return true
+	}
+	a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
 	return true
 }
 
@@ -180,6 +185,8 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 	}
 	if a.backKey(key) {
 		a.terminals.typing, a.focus = nil, 0
+	} else {
+		a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
 	}
 	return true
 }
@@ -188,6 +195,9 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	esc := key.Code.Kind == tui.KeyEsc
 	switch {
+	case a.memberSession != nil:
+		a.memberSessionEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.menu != nil && a.menu.anchor != nil:
 		a.menuKey(key)
 		return true
@@ -227,6 +237,12 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.orch.jobText != nil:
 		if key.Code.Kind == tui.KeyEsc || key.Code == tui.CharKey('q') {
 			a.orch.jobText = nil
+		} else if key.Code == tui.CharKey('y') && a.orch.jobText.sources != nil {
+			if len(a.orch.jobText.sources) == 0 {
+				a.say("Digest reported no price sources to copy.")
+			} else {
+				a.copyJob(strings.Join(a.orch.jobText.sources, "\n"), copyDestination)
+			}
 		} else {
 			a.orch.jobText.scroll.Input(tui.Event{Kind: tui.EventKey, Key: key})
 		}
@@ -282,6 +298,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		// A menu opened from Help's rows takes the keys until it closes.
 		a.menuKey(key)
 		return true
+	case a.input != nil && a.labelDraft != nil && a.labelDraft.field != "":
+		a.labelFieldKey(key)
+		return true
 	case a.help != nil:
 		// The lowest overlay: dialogs opened from its rows take keys first.
 		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
@@ -321,6 +340,15 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
+	if a.searching && a.input == nil && !a.modalOpen() {
+		a.searchKey(key)
+		return
+	}
+	if key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('s') && a.conversation.sendNowHit != nil && !a.modalOpen() &&
+		(a.composerFocused() || a.input == nil && a.bindings()["ctrl-s"] == nil) {
+		a.pressSendNow()
+		return
+	}
 	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
 		a.leaderboard.toggle()
 		return
@@ -354,6 +382,11 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		}
 	}
 	if a.notesKey(key) {
+		return
+	}
+	// A focused checklist gets Escape before a committed search does.
+	if a.input == nil && !a.modalOpen() && key.Code.Kind == tui.KeyEsc && a.workspace.Query != "" {
+		a.searchKey(key)
 		return
 	}
 	if a.input != nil && a.input.compose == composeTalk {
@@ -444,8 +477,23 @@ func (a *boardApp) workspaceAction(name string) {
 		a.workspaceSelect(0)
 	case "Last":
 		a.workspaceSelect(len(a.rows()) - 1)
+	case "ScrollUp":
+		a.scrollPane(PaneReplies, scrollStep{lines: -1})
+	case "ScrollDown":
+		a.scrollPane(PaneReplies, scrollStep{lines: 1})
+	case "ScrollPageUp":
+		a.scrollPane(PaneReplies, scrollStep{pages: -1})
+	case "ScrollPageDown":
+		a.scrollPane(PaneReplies, scrollStep{pages: 1})
+	case "ScrollTop":
+		a.scrollPane(PaneReplies, scrollStep{top: true})
+	case "ScrollBottom":
+		a.scrollPane(PaneReplies, scrollStep{bottom: true})
 	case "Search":
 		a.focus, a.searching = 0, true
+		a.searchEditor = tui.NewEditor(a.workspace.Query)
+	case "ClearScope":
+		a.workspace.Visibility.Scope = nil
 	case "Fold", "Expand":
 		a.foldOrExpand(name == "Fold")
 	case "RunCommand":
@@ -476,6 +524,10 @@ func (a *boardApp) workspaceAction(name string) {
 		a.terminalClose()
 	case "MemberBack":
 		a.closeMemberFrame()
+	case "CreateSquad":
+		a.workspaceBegin(kindCreate)
+	case "RemoveMembership":
+		a.workspaceBegin(kindRemove)
 	case "NewMember":
 		a.openNewMember()
 	case "MemberLabel":
@@ -501,6 +553,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openKeepPicker()
 	case "MarkRead":
 		a.markReadSelected()
+	case "MemberSession":
+		a.openMemberSession()
 	case "MemberNotes":
 		a.openNotes()
 	case "Timers", "AllTimers":

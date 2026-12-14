@@ -2,11 +2,11 @@ package ops
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
 )
 
 // checklistFixture is checklist/test_support.rs Fixture: a Python fake
@@ -98,14 +98,16 @@ func (f *checklistFixture) conversation(member string) *ChecklistService {
 
 func (f *checklistFixture) bytes() []byte {
 	f.t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(f.root, "ops", "ops.db"))
-	if err != nil {
-		f.t.Fatal(err)
+	db, refusal := OpenExistingStateDatabase(filepath.Join(f.root, "ops"))
+	if refusal != nil || db == nil {
+		f.t.Fatalf("open checklist fixture: %v", refusal)
 	}
 	defer db.Close()
 	var body []byte
-	if err := db.QueryRowContext(context.Background(), "SELECT body FROM documents WHERE kind = 'checklist' AND key = ?1", clRoom).Scan(&body); err != nil {
-		f.t.Fatal(err)
+	if refusal := db.Snapshot(func(tx *extstate.Tx) error {
+		return tx.QueryRowContext(f.t.Context(), "SELECT body FROM documents WHERE kind = 'checklist' AND key = ?1", clRoom).Scan(&body)
+	}); refusal != nil {
+		f.t.Fatal(refusal)
 	}
 	return body
 }

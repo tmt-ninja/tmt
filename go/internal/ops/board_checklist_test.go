@@ -99,16 +99,73 @@ func TestRoomChecklistCompleteConfirmsTheExactItem(t *testing.T) {
 	if c.screen.kind != roomDetails || c.screen.item == nil || *c.screen.item != notesView(1, nil, false, false).Item.ID {
 		t.Fatalf("Enter opens the first item's details: %+v", c.screen)
 	}
-	app.roomChoose(c, "complete")
+	app.roomChoose(c, "complete", nil)
 	if c.screen.kind != roomConfirm || c.submit == nil || c.submit.Action.Mutation.Kind != MutationComplete || c.submit.Action.Revision != 1 {
 		t.Fatalf("complete asks to confirm the exact item: %+v %+v", c.screen, c.submit)
 	}
 	if screen := screenOf(app, 120, 40); !strings.Contains(screen, "Confirm update") || !strings.Contains(screen, "item revision 1") {
 		t.Fatalf("the confirm names the target:\n%s", screen)
 	}
-	app.roomChoose(c, "confirm")
+	pressKey(app, tui.KeyDown, 0)
+	pressKey(app, tui.KeyEnter, 0)
+	if c.pending != nil || c.notice == nil || !strings.Contains(*c.notice, "Confirm is not visible") {
+		t.Fatal("a consumed frame cannot authorize confirmation before repaint")
+	}
+	screenOf(app, 120, 40)
+	pressKey(app, tui.KeyEnter, 0)
 	if c.pending == nil {
 		t.Fatalf("a visible, reviewed confirm writes: %v", c.notice)
+	}
+}
+
+func TestRoomChecklistPreviewAndConfirmCreatesItem(t *testing.T) {
+	f := newChecklistFixture(t)
+	preview, err := f.manager().Preview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := sceneBoard(t, boardLooks()[0].look)
+	c := newRoomChecklist(1, ptr(ChecklistID(clRoom)))
+	app.roomChecklist = c
+	c.preview = &preview
+	app.roomTask(c, roomJobIDs)
+	runJob := func() {
+		t.Helper()
+		if len(app.jobs) != 1 {
+			t.Fatalf("expected one checklist job, got %d (notice %v)", len(app.jobs), c.notice)
+		}
+		job := app.jobs[0]
+		app.jobs = nil
+		app.Apply(job.Run(f.core))
+	}
+	runJob()
+	const title = "Launch checklist"
+	if c.draft == nil {
+		t.Fatal("create did not open the draft")
+	}
+	c.draft.title = title
+	c.reconcile()
+	c.panel.list.Select("apply")
+	if !strings.Contains(screenOf(app, 188, 53), "› Preview update") {
+		t.Fatal("Preview must be selected")
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	if !strings.Contains(screenOf(app, 188, 53), "› Cancel") || len(app.jobs) != 0 {
+		t.Fatal("review must default to Cancel without writing")
+	}
+	id := c.submit.Action.ItemID
+	pressKey(app, tui.KeyDown, 0)
+	if !strings.Contains(screenOf(app, 188, 53), "› Confirm update") {
+		t.Fatal("Down must select the visible confirmation")
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	runJob()
+	saved, err := f.service().Preview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := saved.Current.Items; len(items) != 1 || items[0].Item.ID != id || items[0].Item.Content.Title != title {
+		t.Fatalf("expected only the reviewed item, got %+v", items)
 	}
 }
 
@@ -218,5 +275,36 @@ func TestPaintedWorkspaceActions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSearchMemberChecklistCompletionClearsBothCounts(t *testing.T) {
+	app, key := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1)})
+	typeText(app, "/worker")
+	pressKey(app, tui.KeyEnter, 0)
+	pressKey(app, tui.KeyEnd, 0)
+	frame := screenOf(app, 180, 50)
+	if !strings.Contains(frame, "· 1 todo") || !strings.Contains(frame, "Checklist 1") {
+		t.Fatalf("initial counts missing\n%s", frame)
+	}
+	app.key(tui.NewKeyEvent(tui.CharKey('l'), tui.KeyModControl))
+	if !strings.Contains(screenOf(app, 180, 50), "Todo · 1") {
+		t.Fatal("Ctrl-L did not open the selected checklist")
+	}
+	done := notesView(1, nil, true, false)
+	done.Item.Revision = 2
+	app.notesFinished(notesCompleted{key: key, epoch: app.notes.entry(key).epoch, kind: notesRead, preview: notesPreviewOf([]ChecklistItemView{done})})
+	frame = screenOf(app, 180, 50)
+	if !strings.Contains(frame, "Done · 1") || !strings.Contains(frame, "✓ item 1") {
+		t.Fatalf("completion missing\n%s", frame)
+	}
+	pressKey(app, tui.KeyEsc, 0)
+	frame = screenOf(app, 180, 50)
+	if app.notesOverlay != nil || app.workspace.Query != "worker" || !strings.Contains(frame, "worker") || !strings.Contains(frame, "Checklist") || strings.Contains(frame, "Checklist 1") || strings.Contains(frame, "· 1 todo") {
+		t.Fatal("stale completion counts")
+	}
+	typeText(app, "q")
+	if !app.quit {
+		t.Fatal("q did not leave the board after Escape")
 	}
 }

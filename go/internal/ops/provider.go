@@ -9,7 +9,7 @@ import (
 )
 
 // Field providers (provider.rs): programs whose one-line output fills a
-// member field, cached per squad. Running them (refresh) is not ported yet.
+// member field, cached per squad. RefreshProviders updates the cache.
 
 const maxProviders = 8
 

@@ -635,11 +635,11 @@ jobs:
         run: |
           start=$(date +%s)
           trap 'echo "fixture (Ops companion): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          # Ops is a Rust extension that calls Core through the CLI and API. The E2E
+          # Ops is a Go extension that calls Core through the CLI and API. The E2E
           # Ops suites look for tmt-ops beside the selected CLI.
           image="$PARITY_IMAGE"
           container="$(docker create "$image")"
-          docker cp "$container:/workspace/rust/target/debug/tmt-ops" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
+          docker cp "$container:/workspace/go/bin/tmt-ops" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
           docker rm "$container" >/dev/null
           test -x "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
           # createArtifact copies the CLI release's Herdr companion from the
@@ -980,18 +980,22 @@ jobs:
           import sys
 
           image, source, output = sys.argv[1:]
-          container = ["docker", "run", "--rm", "--network", "none"]
-          # Ask the same locked dev-profile tmt-ops build for its compiled
-          # dependency paths. Fail on ambiguity instead of selecting a glob.
+          # Cargo and rustc run in separate disposable containers. Keep the
+          # exact dev artifacts in the same job-local mount for both commands.
+          container = [
+              "docker", "run", "--rm", "--network", "none",
+              "--mount", f"type=bind,source={output},target=/mixed",
+          ]
           cargo = subprocess.check_output([
               *container, image, "cargo", "build", "--locked", "--offline",
-              "--profile", "dev", "-p", "tmt-ops", "--message-format=json",
+              "--target-dir", "/mixed/target", "--profile", "dev",
+              "-p", "tmt-extension-state", "--message-format=json",
           ], text=True)
           messages = [json.loads(line) for line in cargo.splitlines() if line]
 
           def exactly_one(values, label):
               if len(values) != 1:
-                  raise SystemExit(f"Expected one {label} from tmt-ops, found {sorted(values)}")
+                  raise SystemExit(f"Expected one {label} from tmt-extension-state, found {sorted(values)}")
               return next(iter(values))
 
           artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
@@ -1008,10 +1012,9 @@ jobs:
           }, "bundled SQLite output directory")
           subprocess.run([
               *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
-              "--mount", f"type=bind,source={output},target=/mixed",
               image, "sh", "-eu", "-c",
-              'test -f "$1/libsqlite3.a"; exec rustc --edition 2024 '
-              '-L dependency=/native/rust/target/debug/deps -L "native=$1" '
+              'test -f "$1/libsqlite3.a"; test -f "$2"; exec rustc --edition 2024 '
+              '-L dependency=/mixed/target/debug/deps -L "native=$1" '
               '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
               "mixed-sqlite", sqlite_out, rusqlite,
           ], check=True)
@@ -1043,7 +1046,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
           CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
-      # ops.test.ts reads workspaceVersion at module load, before any test runs.
+      # Cargo-backed fixtures read workspace metadata during Vitest collection.
       - name: Prepare offline Cargo metadata for Vitest collection
         working-directory: .
         run: *prepare-parity-metadata

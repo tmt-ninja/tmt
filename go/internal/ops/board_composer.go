@@ -100,6 +100,28 @@ func (a *boardApp) composerProjection() *composerProjection {
 	return projection
 }
 
+// A retained draft shows resolved labels. Editing always uses the original
+// source. Attachment folds own their source ranges and removal targets.
+func (a *boardApp) draftPreview(text *tui.Editor) *tui.Editor {
+	if len(text.Folds()) != 0 {
+		return text
+	}
+	raw := text.String()
+	mentions := resolveMentions(raw, &a.references)
+	if len(mentions) == 0 {
+		return text
+	}
+	var preview strings.Builder
+	start := 0
+	for _, mention := range mentions {
+		preview.WriteString(raw[start:mention.start])
+		preview.WriteString(mention.name)
+		start = mention.end
+	}
+	preview.WriteString(raw[start:])
+	return ptr(tui.NewEditor(preview.String()))
+}
+
 // composerStart is the key that starts a message.
 func (a *boardApp) composerStart() string {
 	bindings := a.bindings()
@@ -233,6 +255,9 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	}
 	checklist := a.conversationChecklistKey() != nil
 	padded := composerPadded(a.screen.Height)
+	if !projection.focused && projection.text != nil {
+		projection.text = a.draftPreview(projection.text)
+	}
 	var draftRows *uint16
 	if projection.text != nil && !projection.text.IsEmpty() {
 		rows := composerBoxRows(projection.text, band.Width, padded)
@@ -252,7 +277,10 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		if projection.focused {
 			selected = projection.text.Selection()
 		}
-		layout.Paint(buffer, editor, skip, selected, base, base.WithModifier(tui.ModifierReversed))
+		pos := layout.Paint(buffer, editor, skip, selected, base, base.WithModifier(tui.ModifierReversed))
+		if projection.focused && !a.modalOpen() {
+			a.inputCaret = pos
+		}
 		a.inputViewport = &editor
 		a.paintPasteChips(buffer, projection, editor, skip)
 	} else {

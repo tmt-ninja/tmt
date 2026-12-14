@@ -1,6 +1,8 @@
 import type { CargoWorkspace } from './cargo-workspace.mjs';
 /** The Cargo workspace plus, when the map has a Go-built CLI, its Go tmt closure. */
-export type ReleaseWorkspace = CargoWorkspace & { readonly goTmt?: GoTmtSources };
+export type ReleaseWorkspace = CargoWorkspace & {
+  readonly goSources?: Readonly<Record<string, GoTmtSources>>;
+};
 export interface CiAreas {
   readonly native: boolean;
 }

@@ -15,6 +15,8 @@ on:
       - 'typescript/test/tooling/release-version-injection.test.ts'
       - 'rust/crates/tmt-release-tool/**'
       - 'scripts/retry-command.sh'
+      - 'go/internal/ops/VERSION'
+      - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
   push:
@@ -29,6 +31,8 @@ on:
       - 'typescript/test/tooling/release-version-injection.test.ts'
       - 'rust/crates/tmt-release-tool/**'
       - 'scripts/retry-command.sh'
+      - 'go/internal/ops/VERSION'
+      - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
   schedule:
@@ -95,8 +99,8 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
-      - name: Set up Go for the CLI
-        if: matrix.product == 'cli'
+      - name: Set up Go for the CLI and Ops
+        if: matrix.product == 'cli' || matrix.product == 'ops'
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -149,14 +153,16 @@ jobs:
           binary="tmt-$PRODUCT"
           if [ "$PRODUCT" = cli ]; then binary=tmt; fi
           snapshot="$RUNNER_TEMP/release-version-state.json"
-          if [ "$PRODUCT" = cli ]; then
-            # The CLI is the Go build (#6938), with the release pipeline's archive and manifest.
+          # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
+          go_args=()
+          if [ "$PRODUCT" = ops ]; then go_args=(--ops); fi
+          if [ "$PRODUCT" = cli ] || [ "$PRODUCT" = ops ]; then
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
-            go/scripts/go-native-artifact.sh "$TARGET" "${tag#v}" target/distrib
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
+            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "${tag#*v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
-            cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
+            cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
           else

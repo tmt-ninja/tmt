@@ -72,3 +72,70 @@ func TestSkillReferencesMatchTheAuthoredSkill(t *testing.T) {
 		t.Errorf("authored %v, indexed %v", authored, indexed)
 	}
 }
+
+func TestEmbeddedGuidance(t *testing.T) {
+	check := func(file string, args ...string) {
+		t.Helper()
+		want, err := os.ReadFile("../../../extensions/tmt-ops/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, out, diagnostic := run(t, args...)
+		if status != 0 || diagnostic != "" || out != string(want) {
+			t.Errorf("%v: status=%d stderr=%q exact=%v", args, status, diagnostic, out == string(want))
+		}
+	}
+	for _, ref := range append([]string{""}, skillReferences...) {
+		file := "SKILL.md"
+		args := []string{"skill", "show"}
+		if ref != "" {
+			file = "references/" + ref + ".md"
+			args = append(args, ref)
+		}
+		check("skills/tmt-ops/"+file, args...)
+		check("skills/tmt-ops/"+file, append(args, "--json")...)
+	}
+	check("playbooks/tmux-squad/SKILL.md", "playbook", "show", "tmux-squad")
+}
+
+// Walk the real command tree so a new command cannot silently escape the
+// frozen pages. Completion is the only hidden shell entry.
+func TestOpsCommandExamplesAndHiddenEntries(t *testing.T) {
+	root := Grammar(Version)
+	var hidden []string
+	var walk func(*Command)
+	walk = func(c *Command) {
+		if c.Hidden {
+			hidden = append(hidden, c.BinName)
+		} else {
+			if c.Spec.Summary == "" || len(c.Spec.Examples) < 1 || len(c.Spec.Examples) > 3 {
+				t.Errorf("%s needs a summary and one to three examples", c.BinName)
+			}
+			for _, example := range c.Spec.Examples {
+				words, ok := shellWords(example.Command)
+				if !ok || len(words) < 2 || words[0] != "tmt" || words[1] != "ops" {
+					t.Errorf("invalid example %q", example.Command)
+					continue
+				}
+				m, err := root.Parse(words[2:])
+				if err != nil {
+					t.Errorf("%s: %q: %v", c.BinName, example.Command, err)
+					continue
+				}
+				for m != nil && m.Command != c {
+					m = m.Sub
+				}
+				if m == nil {
+					t.Errorf("%s example invokes a different command: %q", c.BinName, example.Command)
+				}
+			}
+		}
+		for _, child := range c.Subs {
+			walk(child)
+		}
+	}
+	walk(root)
+	if !slices.Equal(hidden, []string{"tmt ops __complete"}) {
+		t.Errorf("unexpected hidden commands %q", hidden)
+	}
+}

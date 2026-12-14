@@ -12,9 +12,6 @@ import (
 // Version is the tmt-ops version the release stamps.
 var Version = "0.1.0-dev"
 
-// hookPrefix is Core's hook protocol argument (hook_protocol.rs PREFIX).
-const hookPrefix = "__tmt-hooks"
-
 // usageExit is the status of invalid command syntax, as in Core.
 const usageExit = 1
 
@@ -71,24 +68,20 @@ type Streams struct {
 type app struct {
 	streams Streams
 	json    bool
-	// clock is internal/ops/run's clock owner; nil leaves run and tick unported.
+	// run.Main supplies both handlers. Parser-only tests may omit them.
 	clock Clock
-	// ui is internal/ops/run's board session; nil leaves ui unported.
-	ui UI
+	ui    UI
 	// argv is the command line, program first, which a board reload runs again.
 	argv []string
 }
 
 // UI runs the interactive board on the process terminal and returns the
 // exit status.
-type UI func(core *Core, board *BoardSession, streams Streams) int
+type UI func(core *Core, options BoardOptions, streams Streams) (int, *SquadError)
 
 // Main runs tmt ops with argv (program name first) and returns the exit
 // status; clock and ui own the concurrent clock commands and the board.
 func Main(argv []string, streams Streams, clock Clock, ui UI) int {
-	if len(argv) > 1 && argv[1] == hookPrefix {
-		return notPorted(streams, "hook protocol")
-	}
 	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock, ui: ui, argv: argv}
 	routed := bareIsList(argv)
 	bare := len(routed) != len(argv)
@@ -125,7 +118,10 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 		return a.printLines(complete(root, sub.Values("words")))
 	}
 	if command == "skill" {
-		return notPorted(streams, "skill show")
+		return a.showSkill(sub.Sub)
+	}
+	if command == "playbook" {
+		return a.runPlaybook(sub.Sub)
 	}
 	switch command {
 	case "init", "me", "add", "set", "lead", "rm", "delete", "rename", "jump", "back", "open", "copy":
@@ -170,7 +166,7 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 		_, err := io.WriteString(streams.Stdout, limitsText(document, clistyle.OutputTerminal(streams.Stdout, false, nil)))
 		return exitOf(err, 0)
 	}
-	return notPorted(streams, command)
+	return missingHandler(streams, command)
 }
 
 func exitOf(err error, status int) int {
@@ -180,10 +176,9 @@ func exitOf(err error, status int) int {
 	return status
 }
 
-// notPorted refuses a command this unshipped build does not carry yet.
-func notPorted(streams Streams, what string) int {
+func missingHandler(streams Streams, what string) int {
 	_ = clistyle.WriteError(streams.Stderr, clistyle.DiagnosticTerminal(streams.Stderr, nil),
-		"tmt ops "+what+" is not ported to Go yet", "")
+		"tmt ops "+what+" has no command handler", "")
 	return 1
 }
 

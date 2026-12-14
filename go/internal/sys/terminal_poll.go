@@ -5,6 +5,7 @@ package sys
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -59,6 +60,25 @@ func PollTerminal(input, socket, wake syscall.Conn, immediate bool) (TerminalRea
 
 func TerminalSignals() []os.Signal {
 	return []os.Signal{unix.SIGWINCH, unix.SIGHUP, unix.SIGINT, unix.SIGQUIT, unix.SIGTERM}
+}
+
+// TerminalSuspendSignal is opt-in for sessions that can restore terminal
+// modes before stopping and re-enter them on continuation.
+func TerminalSuspendSignal() os.Signal { return unix.SIGTSTP }
+
+// SuspendSelf stops only this process after its terminal has been released.
+func SuspendSelf() error {
+	// A process-directed stop can reach another thread. Returning from
+	// kill does not prove the process has stopped and resumed. Subscribe
+	// first so an immediate continuation cannot be lost.
+	resumed := make(chan os.Signal, 1)
+	signal.Notify(resumed, unix.SIGCONT)
+	defer signal.Stop(resumed)
+	if err := unix.Kill(os.Getpid(), unix.SIGSTOP); err != nil {
+		return err
+	}
+	<-resumed
+	return nil
 }
 
 func IsTerminalResize(signal os.Signal) bool { return signal == unix.SIGWINCH }

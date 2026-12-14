@@ -1511,7 +1511,7 @@ describe('component map', () => {
         'uninstall.test.ts',
       ],
       e2eFiles: ['ops.e2e.test.ts', 'ops-reminder.e2e.test.ts', 'claude-channel.e2e.test.ts'],
-      unitTests: false,
+      unitTests: true,
     });
     const none = { nativeTests: [], e2eFiles: [], unitTests: false };
     expect(scopedChecks('full', map)).toEqual(none);
@@ -1549,8 +1549,8 @@ describe('component map', () => {
 
   it('keeps the runtime builds and Unit tests for a scoped component that declares unitTests', () => {
     const value = JSON.parse(mapText);
-    value.components.ops.scopedChecks.unitTests = true;
-    const withUnit = parseComponentMap(JSON.stringify(value));
+    value.components.ops.scopedChecks.unitTests = false;
+    const withoutUnit = parseComponentMap(JSON.stringify(value));
     const run = {
       nativeRust: 'success',
       unitTests: 'success',
@@ -1562,13 +1562,11 @@ describe('component map', () => {
       macosRuntimeBuild: 'skipped',
       macosPackedInstall: 'skipped',
     };
-    expect(nativeGatePasses('ops', run, 'true', withUnit)).toBe(true);
+    expect(nativeGatePasses('ops', run, 'true', map)).toBe(true);
     for (const job of ['unitTests', 'runtimeBuild'])
-      expect(nativeGatePasses('ops', { ...run, [job]: 'skipped' }, 'true', withUnit), job).toBe(
-        false
-      );
-    // Ops declares false, so the same results fail its gate.
-    expect(nativeGatePasses('ops', run, 'true', map)).toBe(false);
+      expect(nativeGatePasses('ops', { ...run, [job]: 'skipped' }, 'true', map), job).toBe(false);
+    // A scope without Unit tests must skip both jobs.
+    expect(nativeGatePasses('ops', run, 'true', withoutUnit)).toBe(false);
   });
 
   it('keeps full scope for a path no rule maps, even inside a scoped component', () => {
@@ -2474,7 +2472,7 @@ describe('CI diff and command integration', () => {
         colab_runtime_proof: 'false',
         scoped_native_tests:
           'ops.test.ts extension-install.test.ts extension-upgrade-proof.test.ts native-installation.test.ts uninstall.test.ts',
-        scoped_unit_tests: 'false',
+        scoped_unit_tests: 'true',
         e2e_shard_1: 'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
         e2e_shard_2: '',
         e2e_shard_3: '',
@@ -3266,10 +3264,10 @@ describe('required CI gate', () => {
     macosPackedInstall: 'skipped',
   };
   const opsRun = native({
-    unitTests: 'skipped',
+    unitTests: 'success',
     e2eShard2: 'skipped',
     e2eShard3: 'skipped',
-    runtimeBuild: 'skipped',
+    runtimeBuild: 'success',
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
     macosPackedInstall: 'skipped',
@@ -3289,11 +3287,11 @@ describe('required CI gate', () => {
     ['full', native({ packedInstall: 'cancelled' }), 'a cancelled job'],
     ['full', native({ e2eShard2: 'skipped' }), 'a skipped second E2E shard'],
     ['full', native({ e2eShard1: 'failure' }), 'a failed first E2E shard'],
-    ['ops', { ...opsRun, unitTests: 'success' }, 'unit tests that must be skipped'],
+    ['ops', { ...opsRun, unitTests: 'skipped' }, 'required Unit tests'],
     ['ops', { ...opsRun, e2eShard1: 'skipped' }, 'a skipped E2E shard'],
     ['ops', { ...opsRun, e2eShard2: 'success' }, 'a second E2E shard that must be skipped'],
     ['ops', { ...opsRun, nativeRust: 'skipped' }, 'a skipped native contract'],
-    ['ops', { ...opsRun, runtimeBuild: 'success' }, 'a runtime build that must be skipped'],
+    ['ops', { ...opsRun, runtimeBuild: 'skipped' }, 'a required runtime build'],
     ['ops', { ...opsRun, e2eShard1: 'failure' }, 'a failed E2E shard'],
     ['none', { ...allSkipped, nativeRust: 'success' }, 'work when nothing was selected'],
     ['unknown', native(), 'an unknown scope'],
@@ -3506,23 +3504,7 @@ describe('required CI gate', () => {
       expect(() =>
         runCiScope(['gate-native', 'false', 'full', ...queueResults.slice(1)], io())
       ).toThrow('native CI work');
-      runCiScope(
-        [
-          'gate-native',
-          'true',
-          'ops',
-          'success',
-          'skipped',
-          'success',
-          'skipped',
-          'skipped',
-          'skipped',
-          'skipped',
-          'skipped',
-          'skipped',
-        ],
-        io()
-      );
+      runCiScope(['gate-native', 'true', 'ops', ...Object.values(opsRun)], io());
       expect(() =>
         runCiScope(
           [
@@ -4380,7 +4362,7 @@ describe('required CI gate', () => {
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
         .map((step) => step.name);
     expect(scoped('native-clippy', 'full')).toEqual(['Lint workspace']);
-    expect(scoped('native-clippy', 'ops')).toEqual(['Lint Ops']);
+    expect(scoped('native-clippy', 'ops')).toEqual([]);
     expect(job('native-workspace-tests')).toContain(
       'uses: ./.github/workflows/workspace-partitions.yml'
     );
@@ -4411,7 +4393,10 @@ describe('required CI gate', () => {
         .map((match) => match[1])
         .filter((args) => !args.includes('--release'));
       // Both scopes prepare all official extension archives, including Digest (#5182).
-      const products = ['tmt-ops', 'tmt-remote', 'tmt-colab', 'tmt-digest'];
+      expect(goFixtures?.body).toContain(
+        'go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops'
+      );
+      const products = ['tmt-remote', 'tmt-colab', 'tmt-digest'];
       for (const product of products) {
         expect(
           debugBuilds.some((args) => new RegExp(`(?:^|\\s)-p\\s+${product}(?=\\s|$)`).test(args)),
@@ -5046,7 +5031,7 @@ describe('browser UI gallery gate', () => {
       '.github/actions/setup-tooling/action.yml',
       '.github/actions/apt-install/action.yml',
       '.github/actions/install-chromium-deps/action.yml',
-      'extensions/tmt-ops/rust/tmt-ops/src/board/home/tests/oracle.json',
+      'go/internal/ops/testdata/board/home/tests/oracle.json',
       'rust/crates/tmt-cli-style/src/theme.rs',
     ])
       expect(selectBrowserUi([input]), input).toBe(true);
@@ -5218,7 +5203,16 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     releasedComponentsForPath(path, map, workspace).map(({ name }) => name);
 
   it('counts go/ and rust/crates for the CLI only through its Go commands closure or build inputs', () => {
-    const workspace = { ...cargo, goTmt };
+    const workspace = {
+      ...cargo,
+      goSources: {
+        cli: { ...goTmt, packages: [...goTmt.packages, 'go/internal/sys'] },
+        ops: {
+          packages: ['go/cmd/tmt-ops', 'go/internal/ops', 'go/internal/sys'],
+          embedded: ['go/internal/ops/guides'],
+        },
+      },
+    };
     // The path rule: a commit touching only these roots cuts a CLI alpha only when the shipped
     // archive reads the path (lead and Infra approval, 2026-12-12).
     expect(map.components.find(({ name }) => name === 'cli')?.go?.closureOnly).toEqual([
@@ -5230,10 +5224,13 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/internal/cli/root.go', workspace)).toEqual(['cli']);
     expect(released('go/internal/cli/guides/tmt/SKILL.md', workspace)).toEqual(['cli']);
     expect(released('go/VERSION', workspace)).toEqual(['cli']);
-    expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual(['cli']);
+    expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual(['cli', 'ops']);
     expect(released('go/internal/cli/root_test.go', workspace)).toEqual([]);
     expect(released('go/internal/cli/sub/x.go', workspace)).toEqual([]);
-    expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual([]);
+    expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual(['ops']);
+    expect(released('go/internal/ops/guides/tmt-ops/SKILL.md', workspace)).toEqual(['ops']);
+    expect(released('go/internal/ops/session_test.go', workspace)).toEqual([]);
+    expect(released('go/internal/sys/main.go', workspace)).toEqual(['cli', 'ops']);
     expect(released('go/PORTING.md', workspace)).toEqual([]);
     expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
     // The archive's Herdr companion is Go (#7485): the Rust driver's closure cuts only the
@@ -5268,7 +5265,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       expect(artifact).toContain(`cargo build --locked -p ${companion} `);
   });
 
-  it('refuses a go block outside the CLI or with unknown fields or platforms', () => {
+  it('refuses a go block outside the CLI and Ops or with unknown fields or platforms', () => {
     const parse = (name: string, go: unknown) =>
       parseComponentMap(
         JSON.stringify({ components: { [name]: { package: `tmt-${name}`, owns: ['x'], go } } })
@@ -5297,8 +5294,14 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         { historical: true }
       ).components[0].go?.cargoCompanions
     ).toEqual(['tmt-driver-herdr']);
-    expect(() => parse('ops', valid)).toThrow('only the CLI');
-    expect(() => parse('cli', { ...valid, command: './cmd/tmt' })).toThrow('only the CLI');
+    expect(() => parse('digest', valid)).toThrow('only the CLI and Ops');
+    expect(() => parse('ops', valid)).toThrow('./cmd/tmt-ops');
+    expect(
+      parse('ops', { ...valid, commands: ['./cmd/tmt-ops'] }).components[0].go?.commands
+    ).toEqual(['./cmd/tmt-ops']);
+    expect(() => parse('cli', { ...valid, command: './cmd/tmt' })).toThrow(
+      'accepts only platforms'
+    );
     expect(() => parse('cli', { ...valid, platforms: ['windows/amd64'] })).toThrow(
       'unknown platform'
     );

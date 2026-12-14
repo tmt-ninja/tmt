@@ -390,18 +390,18 @@ function component(
   return { ...example, ...doc };
 }
 const widget = (name: string) => `rust/crates/tmt-tui/src/components/${name}.rs`;
-const board = (name: string) => `extensions/tmt-ops/rust/tmt-ops/src/board/${name}.rs`;
+const board = (name: string) => `go/internal/ops/board_${name}.go`;
 const recordedParts: RecordedComponent[] = [
   component('header', {
     slug: 'header',
     title: 'Title bar and context',
-    source: [board('view/header')],
+    source: [board('header')],
     evidenceNote: 'OPS / UI is a context label, not a separately navigable breadcrumb widget.',
   }),
   component('tabs', {
     slug: 'tabs',
     title: 'Tab bar',
-    source: [board('view/tabs'), board('workspace/render')],
+    source: [board('view'), board('header')],
   }),
   component('dialog', {
     slug: 'button',
@@ -425,13 +425,13 @@ const recordedParts: RecordedComponent[] = [
   component('list', {
     slug: 'list',
     title: 'List row',
-    source: [widget('list'), board('workspace/render')],
+    source: [widget('list'), board('tree_paint')],
   }),
   component('list', {
     slug: 'selection',
     title: 'Selection cursor',
     lead: 'Identifies the input-owning pane and selected row while retaining context when focus moves.',
-    source: [widget('list'), board('workspace/render')],
+    source: [widget('list'), board('tree_paint')],
     anatomy: sample('agents', [9, 14]),
     parts: [
       { name: 'Focused pane rule', row: 10, text: '━━ Squads' },
@@ -449,19 +449,19 @@ const recordedParts: RecordedComponent[] = [
   component('table', {
     slug: 'table-header',
     title: 'Table header',
-    source: [widget('collection'), board('header_sort')],
+    source: [widget('collection'), board('header')],
     anatomy: sample('agents', [10, 12]),
   }),
   component('table', {
     slug: 'table-columns',
     title: 'Table columns',
-    source: [widget('collection'), board('workspace/render')],
+    source: [widget('collection'), board('tree_paint')],
   }),
   component('overlay', {
     slug: 'scroll-indicator',
     title: 'Scroll position indicator',
     lead: 'Reports the recorded visible row range and remaining content.',
-    source: [widget('scroll'), board('workspace/render')],
+    source: [widget('scroll'), board('tree_paint')],
     anatomy: sample('dense', [15, 16]),
     parts: [
       { name: 'Visible range', row: 16, text: '150–153 / 153 rows' },
@@ -477,7 +477,7 @@ const recordedParts: RecordedComponent[] = [
     slug: 'pane-border',
     title: 'Pane border',
     lead: 'Frames the pane title and shows which pane owns input.',
-    source: [widget('outline'), board('pane_chrome')],
+    source: [widget('outline'), board('body')],
     anatomy: sample('agents', [9, 11]),
     parts: [
       { name: 'Focused rule', row: 10, text: '━━ Squads' },
@@ -523,7 +523,7 @@ const recordedParts: RecordedComponent[] = [
   component('meter', {
     slug: 'meter',
     title: 'Progress and usage meter',
-    source: [board('view/header'), board('meter')],
+    source: [board('header'), board('meter')],
     evidenceNote:
       'This records usage and quota paint. It does not claim a generic task-progress widget.',
   }),
@@ -532,7 +532,7 @@ const recordedParts: RecordedComponent[] = [
     title: 'Spinner and status slot',
     lead: 'Reserves a caller-owned status line with an optional busy marker.',
     section: 'motion',
-    source: [widget('status'), board('view/header')],
+    source: [widget('status'), board('header')],
     evidenceNote:
       'Missing frame: no dedicated busy-marker recording is included. The frame below is loading context only; it is not spinner evidence.',
     states: [
@@ -547,13 +547,13 @@ const recordedParts: RecordedComponent[] = [
   component('key-hints', {
     slug: 'key-hints',
     title: 'Key hint',
-    source: [widget('key_help'), board('view/footer')],
+    source: [widget('key_help'), board('footer')],
   }),
   component('key-hints', {
     slug: 'footer',
     title: 'Footer',
     lead: 'Fits the effective pane actions into the reserved final terminal row.',
-    source: [widget('key_help'), board('view/footer')],
+    source: [widget('key_help'), board('footer')],
     anatomy: sample('agents', [35, 36]),
     parts: [
       { name: 'Pane navigation keys', row: 36, text: '↑↓←→ move' },
@@ -563,29 +563,29 @@ const recordedParts: RecordedComponent[] = [
   component('dialog', {
     slug: 'dialog',
     title: 'Dialog',
-    source: [widget('dialog'), widget('modal'), board('workspace/render')],
+    source: [widget('dialog'), widget('modal'), board('workspace_form_render')],
   }),
   component('dialog', {
     slug: 'confirm-dialog',
     title: 'Confirm dialog',
     lead: 'Shows the operation and its consequences before a membership change is confirmed.',
-    source: [widget('dialog'), board('workspace/render')],
+    source: [widget('dialog'), board('confirm')],
   }),
   component('overlay', {
     slug: 'overlay',
     title: 'Menu and overlay',
-    source: [widget('modal'), widget('picker'), board('view/overlays')],
+    source: [widget('modal'), widget('picker'), board('menu')],
   }),
   component('text-input', {
     slug: 'text-input',
     title: 'Text input and composer',
-    source: [widget('editor'), board('input_field')],
+    source: [widget('editor'), board('workspace_form')],
   }),
   component('text-input', {
     slug: 'search',
     title: 'Search and filter field',
     lead: 'Edits a query and reports the matching rows without replacing the underlying list.',
-    source: [widget('editor'), widget('picker'), board('search_field')],
+    source: [widget('editor'), widget('picker'), board('search')],
     anatomy: sample('search-tree-matches', [9, 12]),
     parts: [
       { name: 'Query', row: 10, text: 'agent-00007' },
@@ -622,7 +622,7 @@ const recordedParts: RecordedComponent[] = [
     slug: 'terminal',
     title: 'Member frame',
     lead: "Shows a built-in member's real terminal full screen under one TMT header row.",
-    source: [widget('terminal'), board('terminal_tab/paint')],
+    source: [widget('terminal'), board('terminal_tab')],
     anatomy: sample('frame-live', [0, 7]),
     parts: [
       { name: 'Header with the way back', row: 1, text: '^G' },
@@ -642,7 +642,7 @@ const recordedParts: RecordedComponent[] = [
   component('messages', {
     slug: 'messages',
     title: 'Message and notice',
-    source: [board('notice')],
+    source: [board('footer')],
     evidenceNote: 'This is the recorded persistent notice area, not an invented transient toast.',
   }),
   component('help', {
@@ -654,7 +654,7 @@ const recordedParts: RecordedComponent[] = [
     slug: 'error',
     title: 'Error and stale state',
     lead: 'Explains failed observations while retaining the last known content.',
-    source: [board('notice'), board('workspace/render')],
+    source: [board('footer'), board('tree_paint')],
   }),
 ];
 
@@ -703,14 +703,14 @@ function modulePage(
   };
 }
 export const componentDocs: ComponentDoc[] = [
-  modulePage('header', 'Title bar and context', board('view/header'), [
+  modulePage('header', 'Title bar and context', board('header'), [
     {
       part: 'header',
       name: 'Workspace title',
       description: 'The Ops workspace context and reserved header regions.',
     },
   ]),
-  modulePage('tabs', 'Tab bar', board('view/tabs'), [
+  modulePage('tabs', 'Tab bar', board('view'), [
     {
       part: 'tabs',
       name: 'Workspace tabs',
@@ -860,7 +860,7 @@ export const componentDocs: ComponentDoc[] = [
         'An Ops measure preserves its range and unit; it is not a generic loading state.',
     },
   ]),
-  modulePage('notice', 'Notice', board('notice'), [
+  modulePage('notice', 'Notice', board('footer'), [
     {
       part: 'messages',
       name: 'Persistent message',

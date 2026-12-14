@@ -1,6 +1,4 @@
-// Command tmt-ops is the Go port of the tmt-ops extension (`tmt ops`).
-// It ships with the release only once the port is complete; until then the
-// Rust tmt-ops is the product.
+// Command tmt-ops runs the independent Ops extension and terminal board.
 package main
 
 import (

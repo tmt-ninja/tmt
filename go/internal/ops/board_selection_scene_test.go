@@ -24,6 +24,50 @@ func selectionMouse(app *boardApp, kind tui.MouseEventKind, column, row uint16) 
 	app.mouse(tui.MouseEvent{Kind: kind, Button: tui.MouseLeft, Column: column, Row: row})
 }
 
+func TestSelectionSurvivesPaneRefreshAndGrowth(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "r1", "response", "first question", "submittedAtMs", Num(nowMS()-60_000))}
+	drawScene(a)
+	pane := *a.conversation.responseArea
+	for i, line := range a.conversation.surface.rows {
+		if x := strings.Index(line, "first question"); x >= 0 {
+			start, row := pane.X+uint16(len([]rune(line[:x]))), pane.Y+uint16(i)
+			selectionMouse(a, tui.MouseDown, start, row)
+			selectionMouse(a, tui.MouseDrag, start+14, row)
+			selectionMouse(a, tui.MouseUp, start+14, row)
+			break
+		}
+	}
+	if a.conversation.selection == nil {
+		t.Fatal("question not selected")
+	}
+	original, ok := a.selectionPassage(a.conversation.selection)
+	if !ok || original != "first question" {
+		t.Fatal("missing initial selection")
+	}
+	ended := nowMS()
+	for i, text := range []string{"step 1 is done", "step 1 is done and the agent keeps writing · growth 1"} {
+		read := a.paneOutputPlan()
+		if read == nil {
+			t.Fatal("missing pane refresh")
+		}
+		page := &recentPage{capture: ptr(true), items: []recentItem{{text: text, provider: "claude", endedMS: ended, originalBytes: uint64(len(text))}}}
+		a.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: page})
+		buf := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+		a.renderFrame(buf)
+		if !bufferContains(buf, "step 1 is done") || !bufferContains(buf, "q› Quote") || !bufferContains(buf, "y  Copy") || i == 1 && !bufferContains(buf, "growth 1") {
+			t.Fatalf("missing answer or controls after %q: %q", text, selectionSnapshot(buf, tui.NewRect(pane.X, pane.Y, pane.Width, 10), OpsTarget{}).rows)
+		}
+		if got, ok := a.selectionPassage(a.conversation.selection); !ok || got != original {
+			t.Fatalf("selection changed to %q", got)
+		}
+		if a.paneOutputPlan() != nil {
+			t.Fatal("duplicate read before a new snapshot")
+		}
+		a.snapshotApplied()
+	}
+}
+
 func selectionCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.home.workspace.SquadLooks = nil

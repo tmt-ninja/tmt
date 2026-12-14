@@ -16,7 +16,6 @@ const DEV_DEPENDENCIES: &[(&str, &str, Option<&str>)] = &[
     ("tmt-command-output", "tmt-adapters", None), // dependency-compiled test isolation
     ("tmt-adapters", "tmt-test-support", None), // Codex executable stand-ins
     ("tmt-cli", "tmt-test-support", None), // target-resolution executable stand-in
-    ("tmt-ops", "tmt-test-support", None), // executable stand-ins with local readiness
     ("tmt-colab", "tmt-test-support", None), // decoder executable stand-ins
     ("tmt-adapters", "nix", Some("cfg(unix)")), // subprocess and pipe fixtures
     ("tmt-adapters", "rcgen", Some("cfg(unix)")), // release HTTP TLS certificates
@@ -144,37 +143,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
         // one stream without depending on each other.
         "tmt-pty-protocol" => &[],
         "tmt-sys" => &["libc"],
-        // Squad is a public-interface consumer: it reaches TMT only through
-        // commands and `tmt api`. Reviewed neutral leaves carry no core behavior.
-        "tmt-ops" => &[
-            "tmt-job-calendar", // local previews only; Core jobs read owns authoritative next run
-            "tmt-cli-style",
-            // Same neutral bounded process owner used by Remote and Colab.
-            "tmt-invoke",
-            // Production row geometry and grapheme fitting; no core behavior.
-            "tmt-tui",
-            // The frames of a built-in host's terminal stream (dependency-free leaf, #4606).
-            "tmt-pty-protocol",
-            "clap",
-            "jiff",
-            "serde_json",
-            "toml_edit",
-            "subprocess",
-            "ratatui",
-            "unicode-width",
-            "signal-hook",
-            "pulldown-cmark",
-            // Orders the Ops versions that contend for the board clock lease (#4107).
-            "semver",
-            // Disposable observed-age cache: content fingerprints and
-            // nonblocking Unix advisory locking, no TMT behavior.
-            "sha2",
-            "nix",
-            // Cron jobs, checklists and config edits use the shared private-state entries
-            // (#3347); Ops reaches SQLite only through the Store callback they hand it.
-            "tmt-extension-state",
-            "rusqlite",
-        ],
         "tmt-invoke" => &["subprocess", "nix"],
         "tmt-extension-state" => &["nix", "rusqlite"],
         // The shared background-startup handoff: process and signal plumbing and JSON records only.
@@ -344,7 +312,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
                 && !((d["kind"].is_null() || d["kind"] == "normal") && d["target"].is_null());
             let calendar_edge = (dependency == "tmt-job-calendar" || name == "tmt-job-calendar")
                 && (!((d["kind"].is_null() || d["kind"] == "normal") && d["target"].is_null())
-                    || (dependency == "tmt-job-calendar" && !["tmt-adapters", "tmt-ops"].contains(&name)));
+                    || (dependency == "tmt-job-calendar" && name != "tmt-adapters"));
             let component_style_defaults = name == "tmt-tui-components"
                 && dependency == "tmt-cli-style" && d["uses_default_features"] == true;
             let unreviewed = component_style_defaults || !allowed.contains(&dependency)
@@ -787,30 +755,17 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                     "{location}: HTML parsing belongs only in the page check tree"
                 ));
             }
-            // Ops holds `rusqlite` for the Store callback's transaction type only; it opens no
-            // connection of its own, so it can never connect to Core's database.
-            if source.package == "tmt-ops"
-                && root == "rusqlite"
-                && path.get(1).map(String::as_str) == Some("Connection")
-            {
-                violations.push(format!(
-                    "{location}: Ops opens SQLite only through the shared Store, never a connection of its own"
-                ));
-            }
             // Public-interface extensions name their own library and approved leaves only.
-            if ["tmt-ops", "tmt-remote", "tmt-colab"].contains(&source.package.as_str())
+            if ["tmt-remote", "tmt-colab"].contains(&source.package.as_str())
                 && root.starts_with("tmt_")
                 && root != "tmt_cli_style"
                 && root != "tmt_invoke"
                 && !(root == "tmt_extension_state"
-                    && ["tmt-remote", "tmt-colab", "tmt-ops"].contains(&source.package.as_str()))
+                    && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
                 && !(root == "tmt_extension_serve"
                     && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
                 && !(root == "tmt_extension_objects"
                     && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
-                && !(source.package == "tmt-ops" && root == "tmt_tui")
-                && !(source.package == "tmt-ops" && root == "tmt_pty_protocol")
-                && !(source.package == "tmt-ops" && root == "tmt_job_calendar")
                 && !(root == "tmt_colab_model" && colab_model_consumer)
                 && root != source.package.replace('-', "_")
             {
@@ -836,7 +791,7 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                 ));
             }
             if root == "tmt_extension_state"
-                && !(["tmt-extension-state", "tmt-remote", "tmt-colab", "tmt-ops"]
+                && !(["tmt-extension-state", "tmt-remote", "tmt-colab"]
                     .contains(&source.package.as_str())
                     || (source.package == "tmt-adapters"
                         && (source.file.starts_with("config/")
@@ -943,7 +898,7 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                     source.package
                 ));
             }
-            if root == "tmt_tui" && !["tmt-tui", "tmt-ops"].contains(&source.package.as_str()) {
+            if root == "tmt_tui" && source.package != "tmt-tui" {
                 violations.push(format!(
                     "{location}: unreviewed TUI consumer {}",
                     source.package

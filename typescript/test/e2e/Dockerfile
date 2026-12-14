@@ -5,8 +5,6 @@ COPY drivers/herdr/rust/ ../drivers/herdr/rust/
 COPY skills/ ../skills/
 # The Claude allowance mod setup embeds (include_bytes).
 COPY drivers/claude/plugins/tmt-allowance/ ../drivers/claude/plugins/tmt-allowance/
-# The squad extension: built for its E2E scenarios.
-COPY extensions/tmt-ops/ ../extensions/tmt-ops/
 COPY extensions/tmt-remote/rust/ ../extensions/tmt-remote/rust/
 COPY extensions/tmt-digest/rust/ ../extensions/tmt-digest/rust/
 COPY extensions/tmt-digest/contracts/ ../extensions/tmt-digest/contracts/
@@ -36,11 +34,9 @@ ARG CARGO_BUILD_JOBS=default
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 RUN case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
   && cargo build --locked --example tmux-probe -p tmt-adapters \
-  && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
   && mkdir -p /native-artifacts \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
-  && cp "target/$native_output/tmt-ops" /native-artifacts/tmt-ops \
   && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
 # Keep the shared build layer independent of this shard-only selection.
 ARG TMT_E2E_ADAPTER_TESTS=1
@@ -62,7 +58,7 @@ COPY go/cmd/ ./cmd/
 COPY go/internal/ ./internal/
 COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
 COPY go/VERSION ./VERSION
-RUN sh scripts/build-cli.sh /go-cli/tmt
+RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/tmt-ops ./cmd/tmt-ops
 
 FROM go-cli AS go-fixtures
 COPY go/test/fixtures/ ./test/fixtures/
@@ -96,11 +92,10 @@ COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/claude
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/hook-runtime/codex
 COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
 # Exercise the same unset-selector path as a developer checkout: the default
-# CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
+# CLI is the Go tmt at go/bin/tmt; Ops is built independently from the same Go sources.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
+COPY --from=go-cli /go-cli/tmt-ops /workspace/go/bin/tmt-ops
 # Ops suites find the Ops companion beside the selected CLI, as in a release.
-COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
-COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture

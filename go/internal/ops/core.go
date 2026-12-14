@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // Core reaches TMT only through the tmt executable: its argv commands with
@@ -16,8 +17,9 @@ type Core struct {
 	executable string
 	// stop, when set, cancels a call (a superseded board load).
 	stop func() bool
-	// deadline, when set, bounds every call instead of the per-call timeout.
+	// The reminder hook owns a single deadline and process group for all calls.
 	deadline time.Time
+	reader   *boardAPIReader
 }
 
 const (
@@ -129,14 +131,21 @@ func invocationError(err *invoke.Error) *SquadError {
 
 func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env invoke.Environment) (*finished, *SquadError) {
 	deadline := time.Now().Add(timeout)
+	launch := invoke.LaunchOptions{Environment: env}
 	if !c.deadline.IsZero() {
 		deadline = c.deadline
+		launch.Group = invoke.InheritCallerGroup
 	}
 	output, err := invoke.Run(invoke.Request{
 		Program: c.executable, Args: argv, Input: input, Deadline: deadline,
-		MaxStreamBytes: coreOutputLimit, Launch: invoke.LaunchOptions{Environment: env},
+		MaxStreamBytes: coreOutputLimit, Launch: launch,
 	}, c.stop)
 	if err != nil {
+		// An inherited child can still be running after a pipe or output
+		// failure. Do not disarm the watchdog and leave it behind.
+		if err.Cleanup == invoke.CleanupCallerOwned && sys.OwnsProcessGroup() {
+			_ = sys.KillChildGroup(os.Getpid())
+		}
 		return nil, invocationError(err)
 	}
 	return &finished{success: output.Status.Success(), code: output.Status.Code, stdout: output.Stdout, stderr: output.Stderr}, nil
@@ -269,6 +278,59 @@ func (c *Core) API(operation string, input any) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
 }
 
+// The reader belongs to one board read lane. Its cancellable Core copy
+// shares ownership with the caller that joins the lane.
+type boardAPIReader struct {
+	channel *invoke.LineChannel
+	failure *SquadError
+}
+
+// BoardReader scopes a persistent public API session to the serial read lane.
+func (c *Core) BoardReader() *Core { return &Core{executable: c.executable, reader: &boardAPIReader{}} }
+
+// CloseReader joins the session after the lane stops and before any exec.
+func (c *Core) CloseReader() *SquadError {
+	r := c.reader
+	if r.channel != nil {
+		_, err := r.channel.Close(time.Now().Add(coreTimeout), nil)
+		r.channel = nil
+		r.checkCleanup(err)
+	}
+	return r.failure
+}
+
+func (r *boardAPIReader) checkCleanup(err *invoke.Error) {
+	if err != nil && err.Cleanup == invoke.CleanupUnconfirmed {
+		r.failure = unavailable("Could not confirm that the board API session stopped.")
+	}
+}
+
+func (c *Core) readFrame(request *Object, timeout time.Duration) (any, *SquadError) {
+	deadline := time.Now().Add(timeout)
+	r := c.reader
+	if r.failure != nil {
+		return nil, r.failure
+	}
+	if r.channel == nil {
+		channel, err := c.openAPIChannel(deadline, c.stop)
+		if err != nil {
+			return nil, invocationError(err)
+		}
+		r.channel = channel
+	}
+	frame, err := r.channel.Exchange([]byte(Encode(request)), deadline, c.stop)
+	if err != nil {
+		r.checkCleanup(err)
+		c.CloseReader()
+		return nil, invocationError(err)
+	}
+	doc, failure := coreDocument(&finished{stdout: frame, success: true})
+	if failure == nil && Path(doc, "error") != nil {
+		return nil, resourceError(doc)
+	}
+	return doc, failure
+}
+
 // APIWithin is one versioned `tmt api` request bounded by within.
 func (c *Core) APIWithin(operation string, input any, within time.Duration) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
@@ -291,6 +353,9 @@ func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadEr
 	}
 	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) || c.deadline.IsZero() && timeout <= 0 {
 		return nil, unavailable("tmt did not finish in time; the outcome is unknown.")
+	}
+	if c.reader != nil {
+		return c.readFrame(request, timeout)
 	}
 	f, err := c.finish([]string{"api"}, []byte(Encode(request)), timeout, invoke.Environment{})
 	if err != nil {

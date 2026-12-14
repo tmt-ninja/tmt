@@ -1,13 +1,11 @@
 package ops
 
 import (
-	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -65,35 +63,38 @@ func TestOnlyANewerHistoryIsReportedAsNewer(t *testing.T) {
 	if refusal != nil {
 		t.Fatal(refusal)
 	}
-	db.Close()
-	raw, _ := sql.Open("sqlite", filepath.Join(root, "ops.db"))
-	raw.ExecContext(context.Background(), "INSERT INTO _tmt_state_migrations(version,name,sql) VALUES(3,'future','SELECT 1')")
-	raw.Close()
+	defer db.Close()
+	changeHistory := func(query string) {
+		t.Helper()
+		if err := db.store.Write(t.Context(), func(tx *extstate.Tx) error {
+			_, err := tx.ExecContext(t.Context(), query)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changeHistory("INSERT INTO _tmt_state_migrations(version,name,sql) VALUES(3,'future','SELECT 1')")
 	if _, refusal := OpenExistingStateDatabase(root); refusal == nil || refusal.Cause != StateNewer || !strings.Contains(refusal.Message, "was written by a newer Ops and was not changed") {
 		t.Fatal(refusal)
 	}
-	raw, _ = sql.Open("sqlite", filepath.Join(root, "ops.db"))
-	raw.ExecContext(context.Background(), "DELETE FROM _tmt_state_migrations WHERE version = 3; UPDATE _tmt_state_migrations SET name = 'renamed' WHERE version = 2")
-	raw.Close()
+	changeHistory("DELETE FROM _tmt_state_migrations WHERE version = 3; UPDATE _tmt_state_migrations SET name = 'renamed' WHERE version = 2")
 	if _, refusal := OpenExistingStateDatabase(root); refusal == nil || refusal.Cause != StateFailed {
 		t.Fatal(refusal)
 	}
 }
 
-// The Ops database is shared with native tmt-ops during rollout and
-// rollback, so each migration is the native one byte for byte.
+// Frozen from tmt-ops src/state.rs at 6104f22618. An installed Rust
+// predecessor must recognize the same migration names and SQL on rollback.
 func TestStateMigrationSQLMatchesNative(t *testing.T) {
-	source, err := os.ReadFile("../../../extensions/tmt-ops/rust/tmt-ops/src/state.rs")
+	raw, err := os.ReadFile("testdata/migrations_native.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pattern := regexp.MustCompile(`(?s)Migration \{\s*name: "([^"]+)",\s*sql: "((?:[^"\\]|\\.)*)",\s*\}`)
 	var native []extstate.Migration
-	for _, match := range pattern.FindAllStringSubmatch(string(source), -1) {
-		sql := strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\n`, "\n").Replace(match[2])
-		native = append(native, extstate.Migration{Name: match[1], SQL: sql})
+	if err := json.Unmarshal(raw, &native); err != nil {
+		t.Fatal(err)
 	}
 	if len(native) == 0 || !reflect.DeepEqual(native, stateMigrations) {
-		t.Fatalf("Go migrations differ from native state.rs:\n%#v\n%#v", stateMigrations, native)
+		t.Fatalf("Go migrations differ from the Rust ledger: %#v", stateMigrations)
 	}
 }

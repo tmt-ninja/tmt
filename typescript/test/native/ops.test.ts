@@ -22,7 +22,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { workspaceVersion } from '../support/workspace-version.js';
 import {
   loginName,
   parseWholeStdout,
@@ -36,8 +35,7 @@ import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private
 
 // Scenario-local selector: the built squad extension, never an installed copy.
 const squadExecutable =
-  process.env.TMT_TEST_OPS ??
-  fileURLToPath(new URL('../../../rust/target/debug/tmt-ops', import.meta.url));
+  process.env.TMT_TEST_OPS ?? fileURLToPath(new URL('../../../go/bin/tmt-ops', import.meta.url));
 
 /** The sandbox's own tmux server: a private socket under its root, the real tmux on PATH. */
 function startPrivateTmux(
@@ -55,7 +53,9 @@ function startPrivateTmux(
 /** Puts the sole shipped `tmt-ops` command on the sandbox PATH. */
 function installSquad(sandbox: Sandbox, boardHost?: 'hosted'): string {
   if (!path.isAbsolute(squadExecutable) || !statSync(squadExecutable).isFile()) {
-    throw new Error(`Build tmt-ops first (cargo build -p tmt-ops): ${squadExecutable}`);
+    throw new Error(
+      `Build tmt-ops first (cd go && go build -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops): ${squadExecutable}`
+    );
   }
   const bin = path.join(sandbox.root, 'bin');
   mkdirSync(bin);
@@ -125,6 +125,12 @@ async function canonicalJob(sandbox: Sandbox, jobId: string): Promise<CanonicalJ
 async function squad(sandbox: Sandbox, args: string[]) {
   const result = await runCli(sandbox, ['ops', 'squad', ...args, '--json']);
   return { status: result.status, body: JSON.parse(result.stdout), stderr: result.stderr };
+}
+
+// The native sandbox is an unbound agent. Name the fixture's recorded
+// user explicitly for the mutations performed on that user's behalf.
+function cronAsBen(sandbox: Sandbox, [command, ...args]: string[]) {
+  return squad(sandbox, ['cron', command, '--identity', 'Ben', ...args]);
 }
 
 async function ops(sandbox: Sandbox, args: string[]) {
@@ -250,7 +256,10 @@ async function readyContextFixture(sandbox: Sandbox, file: string, payload: stri
 }
 
 /** The version tmt-ops reports: its package version. */
-const squadVersion = workspaceVersion('tmt-ops');
+const squadVersion = readFileSync(
+  new URL('../../../go/internal/ops/VERSION', import.meta.url),
+  'utf8'
+).trim();
 
 describe('squad extension', () => {
   const crewFields = ['member', 'state', 'task', 'pr_link', 'model', 'tok_1', 'tok_2', 'tok_3'];
@@ -2505,7 +2514,7 @@ o = "run touch ${marker}"
       ]);
       const example = readFileSync(
         new URL(
-          '../../../extensions/tmt-ops/rust/tmt-ops/src/rows/fixtures/uncovered-tracks.toml',
+          '../../../go/internal/ops/testdata/rows/fixtures/uncovered-tracks.toml',
           import.meta.url
         ),
         'utf8'
@@ -3433,7 +3442,7 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
       await squadWithWorker(sandbox);
       const adds = await Promise.all(
         Array.from({ length: 8 }, (_, n) =>
-          squad(sandbox, ['cron', 'add', 'product', 'worker', '--every', '1h', `reminder ${n}`])
+          cronAsBen(sandbox, ['add', 'product', 'worker', '--every', '1h', `reminder ${n}`])
         )
       );
       const accepted = adds.filter((added) => added.status === 0);
@@ -3567,9 +3576,25 @@ describe('Squad cron clock', () => {
       for (const command of ['send', 'run', 'tick', 'clock']) {
         expect(help.stdout).toMatch(new RegExp(`^  ${command}\\s`, 'm'));
       }
+      // The sandbox marks this process as an agent. It cannot borrow the
+      // recorded user's authority merely because there is no bound pane.
       const message = 'literal {time}\nmanual reminder';
-      const added = await squad(sandbox, [
+      const unbound = await squad(sandbox, [
         'cron',
+        'add',
+        'product',
+        'worker',
+        '--every',
+        '1h',
+        '--paused',
+        message,
+      ]);
+      expect(unbound).toMatchObject({
+        status: 1,
+        body: { error: { code: 'SQUAD_SENDER_UNKNOWN' } },
+      });
+      expect(await canonicalJobs(sandbox)).toHaveLength(0);
+      const added = await cronAsBen(sandbox, [
         'add',
         'product',
         'worker',
@@ -3652,8 +3677,7 @@ describe('WP2 squad workspace services', () => {
       ).room as { id: string };
       expect(
         (
-          await squad(sandbox, [
-            'cron',
+          await cronAsBen(sandbox, [
             'add',
             'product',
             'worker',
@@ -3663,7 +3687,7 @@ describe('WP2 squad workspace services', () => {
           ])
         ).body.job.id
       ).toBe('c1');
-      expect((await squad(sandbox, ['cron', 'pause', 'product', 'c1'])).status).toBe(0);
+      expect((await cronAsBen(sandbox, ['pause', 'product', 'c1'])).status).toBe(0);
       const before = (await squad(sandbox, ['cron', 'show', 'product', 'c1'])).body.job;
       const renamed = await squad(sandbox, [
         'rename',
@@ -3696,10 +3720,10 @@ describe('WP2 squad workspace services', () => {
       expect(listed.body.jobs).toMatchObject([
         { id: 'c1', roomId: originalRoom.id, squad: 'next', pause: before.pause, state: 'paused' },
       ]);
-      expect((await squad(sandbox, ['cron', 'rm', 'next', 'c1'])).status).toBe(0);
+      expect((await cronAsBen(sandbox, ['rm', 'next', 'c1'])).status).toBe(0);
       expect(
-        (await squad(sandbox, ['cron', 'add', 'next', 'worker', '--every', '1h', 'next reminder']))
-          .body.job.id
+        (await cronAsBen(sandbox, ['add', 'next', 'worker', '--every', '1h', 'next reminder'])).body
+          .job.id
       ).toBe('c2');
     });
   }, 60_000);
@@ -3713,8 +3737,7 @@ describe('WP2 squad workspace services', () => {
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       expect(
         (
-          await squad(sandbox, [
-            'cron',
+          await cronAsBen(sandbox, [
             'add',
             'product',
             'worker',
@@ -3744,24 +3767,15 @@ describe('WP2 squad workspace services', () => {
         ownerMissing: false,
         pause: missing.pause,
       });
-      expect((await squad(sandbox, ['cron', 'resume', 'product', 'c1'])).body.job.state).toBe('on');
-      expect((await squad(sandbox, ['cron', 'rm', 'product', 'c1'])).status).toBe(0);
+      expect((await cronAsBen(sandbox, ['resume', 'product', 'c1'])).body.job.state).toBe('on');
+      expect((await cronAsBen(sandbox, ['rm', 'product', 'c1'])).status).toBe(0);
       expect(
         (await squad(sandbox, ['rename', 'product', 'next', '--room-id', room.id])).status
       ).toBe(0);
       expect((await squad(sandbox, ['cron', 'ls', '--squad', 'next'])).body.jobs).toEqual([]);
       expect(
-        (
-          await squad(sandbox, [
-            'cron',
-            'add',
-            'next',
-            'worker',
-            '--every',
-            '1h',
-            'no duplicate c1',
-          ])
-        ).body.job.id
+        (await cronAsBen(sandbox, ['add', 'next', 'worker', '--every', '1h', 'no duplicate c1']))
+          .body.job.id
       ).toBe('c2');
     });
   }, 60_000);
@@ -3790,8 +3804,7 @@ describe('Squad cron management', () => {
         }
       };
       const message = 'literal {time}\n! reminder';
-      const added = await squad(sandbox, [
-        'cron',
+      const added = await cronAsBen(sandbox, [
         'add',
         'product',
         'worker',
@@ -3830,7 +3843,7 @@ describe('Squad cron management', () => {
         'product',
         'c1',
         '--identity',
-        'worker',
+        'reviewer',
       ]);
       expect(denied.status).toBe(1);
       expect(denied.body.error.code).toBe('SQUAD_CRON_PERMISSION_DENIED');
@@ -3841,10 +3854,8 @@ describe('Squad cron management', () => {
       expect(pausedText.status).toBe(0);
       expect(pausedText.stdout).toMatch(/^\s+pause\s/m);
       expect(pausedText.stdout).toContain(lead);
-      expect((await squad(sandbox, ['cron', 'resume', 'product', 'c1'])).body.job.state).toBe('on');
-      expect((await squad(sandbox, ['cron', 'reassign', 'product', 'c1', 'reviewer'])).status).toBe(
-        0
-      );
+      expect((await cronAsBen(sandbox, ['resume', 'product', 'c1'])).body.job.state).toBe('on');
+      expect((await cronAsBen(sandbox, ['reassign', 'product', 'c1', 'reviewer'])).status).toBe(0);
       expect(announcements().slice(-2)).toMatchObject([
         { recipient: worker },
         { recipient: reviewer },
@@ -3854,10 +3865,9 @@ describe('Squad cron management', () => {
         (await squad(sandbox, ['cron', 'show', 'product', 'c1'])).body.job.nextMs
       ).toHaveLength(3);
       expect(
-        (await squad(sandbox, ['cron', 'edit', 'product', 'c1', '--message', ' \n'])).body.error
-          .code
+        (await cronAsBen(sandbox, ['edit', 'product', 'c1', '--message', ' \n'])).body.error.code
       ).toBe('SQUAD_CRON_MESSAGE_INVALID');
-      expect((await squad(sandbox, ['cron', 'reassign', 'product', 'c1', 'Sol'])).status).toBe(0);
+      expect((await cronAsBen(sandbox, ['reassign', 'product', 'c1', 'Sol'])).status).toBe(0);
       const count = announcements().length;
       expect(
         (await squad(sandbox, ['cron', 'pause', 'product', 'c1', '--identity', 'Sol'])).status
@@ -3869,8 +3879,7 @@ describe('Squad cron management', () => {
       expect(readOpsConfig(config)).toBe(originalConfig);
       expect(
         (
-          await squad(sandbox, [
-            'cron',
+          await cronAsBen(sandbox, [
             'add',
             'product',
             'worker',
@@ -3882,6 +3891,22 @@ describe('Squad cron management', () => {
           ])
         ).body.job.id
       ).toBe('c2');
+      const ownPause = await squad(sandbox, [
+        'cron',
+        'pause',
+        'product',
+        'c2',
+        '--identity',
+        'worker',
+      ]);
+      expect(ownPause.status).toBe(0);
+      expect(ownPause.body.job).toMatchObject({
+        ownerId: worker,
+        state: 'paused',
+        pause: { by: worker },
+        revision: 2,
+      });
+      expect(announcements().at(-1)).toMatchObject({ recipient: lead, actor: worker });
       writeFileSync(config, originalConfig + '\n[tabs]\nhide=["product"]\n');
       expect((await squad(sandbox, ['cron', 'ls'])).body.jobs).toHaveLength(1);
       for (const notice of announcements()) {
@@ -3901,8 +3926,7 @@ describe('Squad cron management', () => {
       expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
-      const added = await squad(sandbox, [
-        'cron',
+      const added = await cronAsBen(sandbox, [
         'add',
         'product',
         'worker',
@@ -3943,7 +3967,7 @@ describe('Squad cron management', () => {
       } finally {
         db.close();
       }
-      expect((await squad(sandbox, ['cron', 'resume', 'product', 'c1'])).body.error.code).toBe(
+      expect((await cronAsBen(sandbox, ['resume', 'product', 'c1'])).body.error.code).toBe(
         'SQUAD_CRON_NO_OWNER'
       );
       expect((await runCli(sandbox, ['room', 'rm', oldRoom, '--json'])).status).toBe(0);
@@ -3953,8 +3977,7 @@ describe('Squad cron management', () => {
         'SQUAD_CRON_NOT_FOUND'
       );
       expect((await squad(sandbox, ['add', 'Sol'])).status).toBe(0);
-      const replacement = await squad(sandbox, [
-        'cron',
+      const replacement = await cronAsBen(sandbox, [
         'add',
         'product',
         'Sol',

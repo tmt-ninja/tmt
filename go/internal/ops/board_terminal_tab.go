@@ -167,12 +167,13 @@ type caretAt struct {
 }
 
 type terminalTab struct {
-	seen    map[string]*seenLocated
-	framed  *string
-	connect func(epoch uint64, address streamAddress) terminalStream
-	open    *openStream
-	epoch   uint64
-	notice  *struct {
+	locating bool
+	seen     map[string]*seenLocated
+	framed   *string
+	connect  func(epoch uint64, address streamAddress) terminalStream
+	open     *openStream
+	epoch    uint64
+	notice   *struct {
 		identity string
 		notice   inputNotice
 	}
@@ -197,6 +198,11 @@ func (t *terminalTab) memberTerm(identity string) (memberTerm, bool) {
 
 func (t *terminalTab) address(identity string) (streamAddress, bool) {
 	if seen := t.seen[identity]; seen != nil && seen.located.kind == locatedStream {
+		// Keep the final screen during a recheck, but never connect a
+		// fresh stream to an address that Core has yet to confirm.
+		if seen.stale && (t.open == nil || t.open.identity != identity || t.open.address != seen.located.address) {
+			return streamAddress{}, false
+		}
 		return seen.located.address, true
 	}
 	return streamAddress{}, false

@@ -19,7 +19,7 @@ import (
 // every frame's text lines and style runs, recorded from the native board.
 // The Go board paints into a tui.Buffer and must reproduce both exactly.
 
-var boardOraclePath = filepath.Join("..", "..", "..", "extensions", "tmt-ops", "rust", "tmt-ops", "src", "board", "home", "tests", "oracle.json")
+var boardOraclePath = filepath.Join("testdata", "board", "home", "tests", "oracle.json")
 
 type oracleFrame struct {
 	State, Look          string
@@ -81,7 +81,11 @@ var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
 		for _, index := range frame.Styles {
 			decoded.Styles = append(decoded.Styles, encoded.StyleLines[index])
 		}
-		oracle.frames[oracleKey(frame.State, frame.Look, frame.Width, frame.Height)] = decoded
+		key := oracleKey(frame.State, frame.Look, frame.Width, frame.Height)
+		if _, exists := oracle.frames[key]; exists {
+			return nil, fmt.Errorf("duplicate board frame %s", key)
+		}
+		oracle.frames[key] = decoded
 	}
 	// Preserve the width-major traversal independently of recording order.
 	for _, frame := range oracle.frames {
@@ -205,6 +209,21 @@ func TestBoardOracleDecodes(t *testing.T) {
 	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
 	if len(oracle.frames) != 9664 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
+	}
+	indexed := 0
+	for scene, sizes := range oracle.sizesByStateLook {
+		var previous [2]uint16
+		for _, size := range sizes {
+			key := oracleKey(scene.state, scene.look, size[0], size[1])
+			if _, ok := oracle.frames[key]; !ok || size[0] < previous[0] || size[0] == previous[0] && size[1] <= previous[1] {
+				t.Fatalf("missing or out-of-order frame %s after %v", key, previous)
+			}
+			previous = size
+			indexed++
+		}
+	}
+	if indexed != len(oracle.frames) {
+		t.Fatalf("indexed %d of %d frames", indexed, len(oracle.frames))
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
 	if _, runs := encodeFrame(blank); runs[0] != "0:3="+cellDebug(blank.Content[0]) || !strings.Contains(runs[0], "fg: Reset, bg: Reset") {

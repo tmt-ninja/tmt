@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,42 @@ import (
 )
 
 // Ports of staleness/tests.rs reminder and preflight tests, and reminder.rs.
+
+func TestReminderContextChecksInputBeforeReadingTheCache(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	valid := `{"version":1,"identityId":"` + staleLead + `"}`
+	for _, tc := range []struct {
+		name, input string
+		status      int
+		want        string
+	}{
+		{"cold", valid, 0, `{"summary":null}`},
+		{"extra field", strings.TrimSuffix(valid, "}") + `,"room":"other"}`, 2, ""},
+		{"wrong version", strings.Replace(valid, ":1,", ":2,", 1), 2, ""},
+		{"invalid identity", strings.Replace(valid, staleLead, "lead", 1), 2, ""},
+		{"oversize", valid + strings.Repeat(" ", 64<<10), 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			status := ReminderContext(strings.NewReader(tc.input), &out, io.Discard, time.Now().Add(time.Second))
+			if status != tc.status || out.String() != tc.want {
+				t.Fatalf("status %d output %q", status, out.String())
+			}
+		})
+	}
+}
+
+func TestReminderContextWithoutAGroupOrAfterDeadlineWritesNothing(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	in := strings.NewReader(`{"version":1,"identityId":"` + staleLead + `"}`)
+	var out strings.Builder
+	if status := ReminderContext(in, &out, io.Discard, time.Time{}); status != 0 || out.Len() != 0 || int64(in.Len()) != in.Size() {
+		t.Fatalf("inherited group: status %d, unread %d, output %q", status, in.Len(), out.String())
+	}
+	if status := ReminderContext(in, &out, io.Discard, time.Now().Add(-time.Second)); status != 1 || out.Len() != 0 {
+		t.Fatalf("expired context: status %d, output %q", status, out.String())
+	}
+}
 
 func (f *staleFixture) claim(members []*Member, notes any, now uint64) *StaleReminder {
 	_, reminder := f.observer().RecordForReminder(members, nil, &ProviderCache{document: Obj()}, notes, nil, now, staleLead)

@@ -1,10 +1,27 @@
 package ops
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
+
+func TestBoardOutputRestrictsTerminalLinksToWebAddresses(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "links", "response", "Read [docs](https://example.com/x?a=1) or [mail](mailto:a@example.com) or [bad](javascript:alert(1)) now")}
+	b := &BoardSession{app: a}
+	frame := b.Draw(160, 36)
+	links := b.TerminalLinks()
+	if len(links) != 4 {
+		t.Fatalf("linked cells = %v", links)
+	}
+	for pos, open := range links {
+		if !strings.Contains("docs", frame.At(pos.X, pos.Y).Symbol) || !strings.HasSuffix(open, ";https://example.com/x?a=1\x1b\\") {
+			t.Fatalf("invalid link %q at %v", open, pos)
+		}
+	}
+}
 
 // In the reader, → focuses the first link and Enter opens its popover; a
 // press on a mention opens the member's menu, whose Show in Agents selects

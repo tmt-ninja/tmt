@@ -301,6 +301,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore Rust dependencies
@@ -569,12 +573,6 @@ jobs:
         working-directory: rust
         run: |
           cargo clippy --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets -- -D warnings
-      - name: Lint Ops
-        if: needs.changes.outputs.native_scope == 'ops'
-        working-directory: rust
-        run: |
-          cargo clippy --locked -p tmt-ops --all-targets -- -D warnings
-
   native-workspace-tests:
     name: Native Rust workspace tests
     needs: changes
@@ -627,7 +625,6 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full'
         working-directory: rust
         run: |
-          cargo build --locked -p tmt-ops --bins --examples
           extension_started=$SECONDS
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -636,7 +633,6 @@ jobs:
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
         run: |
-          cargo build --locked -p tmt-ops --bins --examples
           extension_started=$SECONDS
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -667,6 +663,7 @@ jobs:
           # go/bin is the CLI's Go-owned test location; the Herdr companion sits beside it,
           # as in a release archive (#6938).
           sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)

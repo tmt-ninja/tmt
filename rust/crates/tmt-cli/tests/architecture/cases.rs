@@ -802,7 +802,6 @@ fn every_workspace_crate_reviews_new_dev_dependencies() {
         "tmt-invoke",
         "tmt-test-support",
         "tmt-remote",
-        "tmt-ops",
         "tmt-office",
         "tmt-office-command",
         "tmt-office-model",
@@ -868,7 +867,6 @@ fn release_toml_tool_dependencies_are_private_production_edges() {
         "tmt-cli",
         "tmt-core",
         "tmt-adapters",
-        "tmt-ops",
         "tmt-office",
         "tmt-remote",
         "tmt-colab",
@@ -926,7 +924,7 @@ fn release_tool_cannot_be_published_or_distributed() {
 
 #[test]
 fn fixture_publication_has_exactly_four_dev_consumers_and_no_product_edges() {
-    for owner in ["tmt-adapters", "tmt-cli", "tmt-ops", "tmt-colab"] {
+    for owner in ["tmt-adapters", "tmt-cli", "tmt-colab"] {
         assert!(
             policy::dependency_violations(&package(
                 owner,
@@ -1009,7 +1007,6 @@ fn fixture_publication_has_exactly_four_dev_consumers_and_no_product_edges() {
         "tmt-adapters",
         "tmt-cli",
         "tmt-office",
-        "tmt-ops",
         "tmt-colab",
         "tmt-remote",
     ] {
@@ -1435,108 +1432,6 @@ fn the_herdr_driver_reaches_tmt_only_through_the_protocol() {
 }
 
 #[test]
-fn squad_and_core_are_independent_in_both_directions() {
-    // Squad may use its reviewed third-party crates and the leaf style crate,
-    // never a workspace crate with TMT behavior.
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-ops",
-            [
-                "tmt-cli-style",
-                "clap",
-                "serde_json",
-                "toml_edit",
-                "subprocess",
-                "sha2",
-                "nix"
-            ]
-            .into_iter()
-            .map(|name| dependency(name, "normal", Some("cfg(unix)"), None))
-            .collect(),
-        ))
-        .is_empty()
-    );
-    // Ops holds `rusqlite` for the shared Store's transaction type, never a connection of
-    // its own, so it cannot open Core's database.
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-ops",
-            vec![dependency("rusqlite", "normal", None, None)]
-        ))
-        .is_empty()
-    );
-    assert_exact(
-        &[syntax(
-            "tmt-ops",
-            "state.rs",
-            "use rusqlite::Transaction; fn open(path: &str) { let _ = rusqlite::Connection::open(path); }",
-        )],
-        &[
-            "tmt-ops/state.rs: Ops opens SQLite only through the shared Store, never a connection of its own",
-        ],
-    );
-    assert_exact(
-        &[syntax(
-            "tmt-ops",
-            "state.rs",
-            "use rusqlite::{Transaction, params};",
-        )],
-        &[],
-    );
-    for core in [
-        "tmt-core",
-        "tmt-adapters",
-        "tmt-cli",
-        "tmt-command-output",
-        "tmt-office-model",
-    ] {
-        assert_eq!(
-            policy::dependency_violations(&package(
-                "tmt-ops",
-                vec![dependency(core, "normal", None, None)]
-            ))
-            .len(),
-            1,
-            "squad -> {core}"
-        );
-    }
-    for owner in ["tmt-core", "tmt-adapters", "tmt-cli", "tmt-office"] {
-        assert_eq!(
-            policy::dependency_violations(&package(
-                owner,
-                vec![dependency("tmt-ops", "normal", None, None)]
-            ))
-            .len(),
-            1,
-            "{owner} -> squad"
-        );
-    }
-    // Source references are checked too, independently of Cargo metadata.
-    assert_exact(
-        &[syntax(
-            "tmt-ops",
-            "main.rs",
-            "use crate::core::Core; use serde_json::Value; use toml_edit::DocumentMut; use tmt_cli_style::Terminal;",
-        )],
-        &[],
-    );
-    assert_exact(
-        &[syntax(
-            "tmt-ops",
-            "status.rs",
-            "fn f() { let _ = tmt_core::room::resolve_room; }",
-        )],
-        &[
-            "tmt-ops/status.rs: ops reaches TMT only through public commands, not tmt_core::room::resolve_room",
-        ],
-    );
-    assert_exact(
-        &[syntax("tmt-cli", "extra.rs", "use tmt_ops::status;")],
-        &["tmt-cli/extra.rs: no package may depend on the ops extension: tmt_ops::status"],
-    );
-}
-
-#[test]
 fn terminal_hosts_are_reached_only_through_the_host_port() {
     assert_exact(
         &[
@@ -1691,36 +1586,6 @@ fn remote_keeps_public_command_isolation() {
 }
 
 #[test]
-fn squad_may_use_the_neutral_invoke_leaf_but_not_core_process_adapters() {
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-ops",
-            vec![dependency("tmt-invoke", "normal", None, None)]
-        ))
-        .is_empty()
-    );
-    assert_exact(
-        &[syntax("tmt-ops", "runner.rs", "use tmt_invoke::invoke;")],
-        &[],
-    );
-    assert!(
-        !policy::source_violations(&[syntax(
-            "tmt-ops",
-            "runner.rs",
-            "use tmt_adapters::process::UnixCommandRunner;"
-        )])
-        .is_empty()
-    );
-    assert!(
-        !policy::dependency_violations(&package(
-            "tmt-ops",
-            vec![dependency("tmt-invoke", "normal", None, Some("runner"))]
-        ))
-        .is_empty()
-    );
-}
-
-#[test]
 fn extension_serve_is_a_leaf_with_only_reviewed_executable_consumers() {
     for consumer in ["tmt-remote", "tmt-colab"] {
         assert!(
@@ -1768,13 +1633,7 @@ fn extension_serve_is_a_leaf_with_only_reviewed_executable_consumers() {
             "{forbidden}"
         );
     }
-    for consumer in [
-        "tmt-core",
-        "tmt-adapters",
-        "tmt-cli",
-        "tmt-colab-model",
-        "tmt-ops",
-    ] {
+    for consumer in ["tmt-core", "tmt-adapters", "tmt-cli", "tmt-colab-model"] {
         assert!(
             !policy::dependency_violations(&package(
                 consumer,
@@ -1805,7 +1664,7 @@ fn extension_serve_is_a_leaf_with_only_reviewed_executable_consumers() {
 
 #[test]
 fn extension_state_is_a_leaf_with_reviewed_consumers() {
-    for consumer in ["tmt-remote", "tmt-colab", "tmt-ops"] {
+    for consumer in ["tmt-remote", "tmt-colab"] {
         assert!(
             policy::dependency_violations(&package(
                 consumer,
@@ -1914,7 +1773,7 @@ fn extension_state_is_a_leaf_with_reviewed_consumers() {
 
 /// Every workspace package, so a consumer cannot be forgotten or misspelled: a
 /// misspelled name would be refused as an unreviewed package, not for the leaf.
-const WORKSPACE_PACKAGES: [&str; 20] = [
+const WORKSPACE_PACKAGES: [&str; 19] = [
     "tmt-job-calendar",
     "tmt-core",
     "tmt-adapters",
@@ -1932,7 +1791,6 @@ const WORKSPACE_PACKAGES: [&str; 20] = [
     "tmt-release-tool",
     "tmt-sys",
     "tmt-colab-model",
-    "tmt-ops",
     "tmt-remote",
     "tmt-colab",
 ];
@@ -2297,7 +2155,6 @@ fn tui_admission_is_an_internal_presentation_leaf() {
         "tmt-adapters",
         "tmt-cli",
         "tmt-cli-style",
-        "tmt-ops",
         "tmt-remote",
     ] {
         assert!(
@@ -2328,7 +2185,7 @@ fn tui_admission_is_an_internal_presentation_leaf() {
         );
     }
     for kind in ["normal", "dev", "build"] {
-        for name in ["tmt-core", "tmt-adapters", "tmt-cli", "tmt-ops"] {
+        for name in ["tmt-core", "tmt-adapters", "tmt-cli"] {
             assert_eq!(
                 policy::dependency_violations(&package(
                     "tmt-tui",
@@ -2362,27 +2219,7 @@ fn tui_admission_is_an_internal_presentation_leaf() {
                 .is_empty()
         );
     }
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-ops",
-            vec![dependency("tmt-tui", "normal", None, None)]
-        ))
-        .is_empty()
-    );
-    assert_eq!(
-        policy::dependency_violations(&package(
-            "tmt-ops",
-            vec![dependency("tmt-tui", "dev", None, None)]
-        ))
-        .len(),
-        1,
-        "the production row owner must not regress to a dev-only edge"
-    );
-    assert_exact(
-        &[syntax("tmt-ops", "markup.rs", "use tmt_tui::binding;")],
-        &[],
-    );
-    for owner in ["tmt-core", "tmt-adapters", "tmt-cli", "tmt-ops"] {
+    for owner in ["tmt-core", "tmt-adapters", "tmt-cli"] {
         assert!(
             !policy::source_violations(&[syntax(
                 "tmt-tui",
@@ -2651,7 +2488,6 @@ fn colab_model_consumers_are_confined_to_colab_package() {
         "tmt-adapters",
         "tmt-cli",
         "tmt-remote",
-        "tmt-ops",
         "tmt-office",
     ] {
         assert!(
@@ -2843,10 +2679,10 @@ fn core_browser_embedding_guard_proves_local_literal_wrapper_inputs() {
 }
 
 #[test]
-fn job_calendar_is_stateless_and_has_only_two_reviewed_consumers() {
+fn job_calendar_is_stateless_and_has_only_the_adapter_consumer() {
     assert_exact(
         &[syntax(
-            "tmt-ops",
+            "tmt-adapters",
             "cron/schedule.rs",
             "use tmt_job_calendar::Schedule;",
         )],
@@ -2881,7 +2717,7 @@ fn job_calendar_is_stateless_and_has_only_two_reviewed_consumers() {
     ]) {
         assert_eq!(
             refuses(owner, "tmt-job-calendar", "normal", None, None),
-            !["tmt-adapters", "tmt-ops"].contains(&owner),
+            owner != "tmt-adapters",
             "{owner}"
         );
         assert!(
@@ -2889,7 +2725,8 @@ fn job_calendar_is_stateless_and_has_only_two_reviewed_consumers() {
             "leaf -> {owner}"
         );
     }
-    for owner in ["tmt-adapters", "tmt-ops"] {
+    {
+        let owner = "tmt-adapters";
         for kind in ["dev", "build"] {
             assert!(refuses(owner, "tmt-job-calendar", kind, None, None));
         }

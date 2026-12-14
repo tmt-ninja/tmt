@@ -142,18 +142,17 @@ Test evidence boundaries are in the [E2E reference](.agents/skills/tmt-e2e/refer
 
 ## Ops extension
 
-Ops reaches Core through public JSON, the extension API, `tmt tick` and public
-host templates, never private Core, host or provider state. Core and Ops exchange no private source dependencies. Core owns identity handoff, verified stop/remove,
-rooms and orchestration authority; Digest owns its delivery, locks and deadlines.
-Ops owns its extension data and disposable caches, not Core storage or the user's
-configuration. New public APIs need Core review.
+Ops uses public JSON, the extension API, `tmt tick` and public host templates. It never
+reads private Core, host or provider state. Core and Ops share no private source dependencies.
+Core owns identity handoff, verified stop/remove, rooms and orchestration. Digest owns its
+delivery, locks and deadlines. Ops owns extension data and disposable caches, excluding
+Core storage and user configuration. New public APIs need Core review.
 
-Board paint and input perform no I/O; workers own acquisition and effects.
-`tmt-tui-components` is a portable presentation leaf with no terminal dependencies;
-`tmt-tui` adds the native adapter, and `tmt-tui-wasm` exposes its bounded role-only wire format.
-`tmt-tui` is an application-neutral presentation leaf: it acquires no terminal,
-clock, persistence or provider data and has no reverse product dependency.
-Applications own their data, effects and terminal lifecycle.
+`go/cmd/tmt-ops` runs the board and commands in `go/internal/ops`. Its `run` package owns
+terminal and process I/O. Workers handle acquisition and effects. Board paint and input do no I/O.
+Rust's portable `tmt-tui-components` has no terminal dependencies. `tmt-tui-wasm` exposes its
+bounded role-only wire format. The native adapter `tmt-tui` has no product dependencies and
+acquires no terminal, clock, persistence or provider data. Applications own their data, effects and terminal lifecycle.
 
 The [Ops skill](.agents/skills/tmt-ops-dev/SKILL.md) owns workspace, discovery,
 checklist and worker mechanics; [tmt-tui](.agents/skills/tmt-tui/SKILL.md) owns the

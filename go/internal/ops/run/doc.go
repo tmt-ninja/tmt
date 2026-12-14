@@ -1,5 +1,3 @@
-// Package run owns every goroutine of the Go tmt-ops port: the Core clock
-// child's reader, the clock worker and the signals that stop it
-// (cron_clock.rs). The loops themselves stay goroutine-free in
-// internal/ops; this package starts and joins them.
+// Package run owns the Go Ops board, clock and context hook goroutines.
+// It starts and joins them so internal/ops stays goroutine-free.
 package run

@@ -190,6 +190,27 @@ func coreAllowedModule(imp string) bool { return strings.HasPrefix(imp, "golang.
 // coreForbidden are effects the pure domain may not reach.
 var coreForbidden = []string{"os", "os/exec", "os/signal", "database/sql", "net", "syscall", "unsafe", "io/fs", "path/filepath"}
 
+func directOpsSQLite(pkg, imp string) bool {
+	return under(pkg, "internal/ops") && (under(imp, "database/sql") ||
+		under(imp, "modernc.org/sqlite") || under(imp, module+"/"+sqliteOpenPackage))
+}
+
+func TestOpsSQLiteBoundary(t *testing.T) {
+	for _, pkg := range []string{"internal/ops", "internal/ops/run"} {
+		for _, imp := range []string{"database/sql", "modernc.org/sqlite", "modernc.org/sqlite/lib", module + "/internal/sqliteopen"} {
+			if !directOpsSQLite(pkg, imp) {
+				t.Errorf("%s accepted direct import %s", pkg, imp)
+			}
+		}
+		if directOpsSQLite(pkg, module+"/internal/extstate") {
+			t.Errorf("%s rejected the shared store", pkg)
+		}
+	}
+	if directOpsSQLite("internal/extstate", "database/sql") {
+		t.Error("the shared store must be able to open SQLite")
+	}
+}
+
 func TestLayerRules(t *testing.T) {
 	for _, f := range load(t) {
 		for _, imp := range f.imports {
@@ -212,6 +233,9 @@ func TestLayerRules(t *testing.T) {
 			// ops uses its syscall wrappers for cache locks and no-follow reads.
 			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/invoke") && !under(f.pkg, "internal/ops") && !under(f.pkg, "internal/extstate") {
 				fail("only adapters, invoke, ops and extstate import internal/sys")
+			}
+			if directOpsSQLite(f.pkg, imp) {
+				fail("ops accesses SQLite only through internal/extstate")
 			}
 			// The shared SQLite opener serves exactly its named stores.
 			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") && !under(f.pkg, "internal/extstate") {

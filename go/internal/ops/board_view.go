@@ -125,6 +125,7 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	a.inputCaret = nil
 	a.leaderboard.area = tui.Rect{}
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
@@ -134,6 +135,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
+	a.conversation.sendNowHit = nil
 	a.unread.painted = nil
 	a.providerAnswer.actionHit = nil
 	a.kept.invalidateHits()

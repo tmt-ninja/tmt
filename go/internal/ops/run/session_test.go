@@ -2,26 +2,111 @@ package run
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestBoardRawConsecutiveEscapes(t *testing.T) {
+	esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
+	up := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyUp}, tui.KeyModNone)
+	for raw, want := range map[string][]tui.Event{
+		"\x1b\x1bq":               {esc, esc, tui.KeyInputEvent(tui.CharKey('q'), tui.KeyModNone)},
+		"\x1b\x1b[A":              {esc, up},
+		"\x1b\x1bOA":              {esc, up},
+		"\x1b\x1b[200~x\x1b[201~": {esc, tui.PasteInputEvent("x")},
+		"\x1b\x1b":                {esc, esc},
+	} {
+		if got := rawBoardEvents(t, raw); !reflect.DeepEqual(got, want) {
+			t.Errorf("input %q decoded as %+v, want %+v", raw, got, want)
+		}
+	}
+}
+
+func rawBoardEvents(t *testing.T, raw string) []tui.Event {
+	t.Helper()
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if _, err := out.WriteString(raw); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	events := make(chan tui.Event, 8)
+	go readInput(in, events, nil)
+	var got []tui.Event
+	for event := range events {
+		got = append(got, event)
+	}
+	return got
+}
+
+func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
+	got := rawBoardEvents(t, "\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~")
+	want := []tui.Event{
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModAlt),
+		tui.KeyInputEvent(tui.CharKey('j'), tui.KeyModControl),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModNone),
+		tui.PasteInputEvent("a\rb\nc"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded board events: %+v", got)
+	}
+}
+
+func TestBoardRawKeyboardReportsAreNotDraftText(t *testing.T) {
+	got := rawBoardEvents(t, "\x1b[?0u\x1b[?1;2c\x1b[13;2u\x1b[27u\x1b[99;5u")
+	want := []tui.Event{
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModShift),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0),
+		tui.KeyInputEvent(tui.CharKey('c'), tui.KeyModControl),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("keyboard input %+v", got)
+	}
+}
+
+func TestBoardOutputLimitsHyperlinksToLabelCells(t *testing.T) {
+	buf := tui.EmptyBuffer(tui.NewRect(0, 0, 13, 1))
+	buf.SetString(0, 0, "Read docs now", tui.Style{})
+	const open = "\x1b]8;id=0;https://example.com\x1b\\"
+	links := map[tui.Position]string{}
+	for x := uint16(5); x < 9; x++ {
+		links[tui.Position{X: x}] = open
+	}
+	var out strings.Builder
+	writeLinkedUpdates(&out, tui.Diff(nil, buf), links)
+	prefix, rest, ok := strings.Cut(out.String(), open)
+	label, suffix, closed := strings.Cut(rest, "\x1b]8;;\x1b\\")
+	if !ok || !closed || !strings.Contains(prefix, "Read") || !strings.Contains(label, "docs") || !strings.Contains(suffix, "now") {
+		t.Fatalf("hyperlink bounds %q", out.String())
+	}
+}
+
 func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	// The PTY needs a full-screen terminal even when the test runner inherited TERM=dumb.
 	t.Setenv("TERM", "xterm-256color")
 	root := t.TempDir()
+	timing, keys := filepath.Join(root, "timing"), filepath.Join(root, "keys")
+	t.Setenv("TMT_OPS_TIMING_TRACE", timing)
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", keys)
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
-		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"config) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
-		"api) cat >/dev/null; printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}'; done ;;\n" +
 		"*) exit 9 ;;\nesac\n"
 	// Hosted keys already configured: no first-run guide over the board.
 	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
@@ -94,7 +179,12 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 		return false
 	})
-	if _, err := master.Write([]byte("q")); err != nil {
+	requests := bytes.Count(seen, []byte(mouseReports))
+	if _, err := master.Write([]byte("??")); err != nil {
+		t.Fatal(err)
+	}
+	until("mouse reports after closing Help", func() bool { return bytes.Count(seen, []byte(mouseReports)) > requests })
+	if _, err := master.Write([]byte("MM\x12q")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -106,7 +196,101 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		t.Fatal("q did not leave the board within 10s")
 	}
 	sequence("\x1b[?1049l") // the terminal was given back
+	if n := bytes.Count(seen, []byte(beginFrame)); n < 2 || n != bytes.Count(seen, []byte(endFrame)) {
+		t.Fatal("expected complete synchronized opening and board updates")
+	}
 	if _, err := os.Stat(filepath.Join(cache, "tmt-ops", "board", "view.json")); err != nil {
 		t.Fatalf("the last view was written on exit: %v", err)
 	}
+
+	var milestones []string
+	for _, row := range traceRecords(t, timing) {
+		if row.Event == "stage" {
+			if strings.HasPrefix(row.Stage, "startup.") {
+				milestones = append(milestones, row.Stage)
+			}
+		} else {
+			milestones = append(milestones, row.Event)
+		}
+	}
+	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.Config::load,first_frame,fresh_board" {
+		t.Fatalf("startup order %s", got)
+	}
+	var effects []string
+	for _, row := range traceRecords(t, keys) {
+		if row.Event == "key_after" {
+			if row.Key == "Char('r')" && !strings.Contains(row.Modifiers, "CONTROL") {
+				t.Fatalf("lost Ctrl-R: %+v", row)
+			}
+			effects = append(effects, row.Key+" "+row.Effect)
+		}
+	}
+	if got := strings.Join(effects, ","); got != "Char('?') none,<text> none,Char('M') none,Char('M') none,Char('r') refresh,Char('q') other" {
+		t.Fatalf("key handling %s", got)
+	}
+}
+
+func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, "tmt")
+	if err := os.WriteFile(core, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TMT_EXECUTABLE", core)
+	t.Setenv("XDG_CACHE_HOME", root)
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", "0")
+	trace := filepath.Join(root, "timing")
+	t.Setenv("TMT_OPS_TIMING_TRACE", trace)
+	master, slave, err := sys.OpenPTY(40, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	fd := int(slave.Fd())
+	// Darwin sets PENDIN on returning to canonical mode. Compare with
+	// a known cooked terminal after the same kernel transition.
+	cooked, err := term.MakeRaw(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Restore(fd, cooked); err != nil {
+		t.Fatal(err)
+	}
+	before, err := term.GetState(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := Main([]string{"tmt-ops", "ui"}, ops.Streams{Stdin: slave, Stdout: slave, Stderr: slave}); status != 1 {
+		t.Fatalf("status %d", status)
+	}
+	after, err := term.GetState(fd)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("terminal state after config error: %v %#v %#v", err, before, after)
+	}
+	rows := traceRecords(t, trace)
+	if len(rows) != 3 || rows[1].Stage != "startup.placeholder" || rows[1].Status != "ok" || rows[2].Stage != "startup.Config::load" || rows[2].Status != "error" {
+		t.Fatalf("unexpected milestones %+v", rows)
+	}
+}
+
+type traceRow struct{ Event, Stage, Key, Modifiers, Effect, Status string }
+
+func traceRecords(t *testing.T, path string) []traceRow {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []traceRow
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	for decoder.More() {
+		var row traceRow
+		if err := decoder.Decode(&row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }

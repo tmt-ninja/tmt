@@ -170,6 +170,36 @@ func observeReminder(core *Core, configPath string, squad *Squad, settings Remin
 	return members, reminder, nil
 }
 
+// ReminderContext reads input only when the caller has armed its group deadline.
+func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Time) int {
+	trace := reminderTraceFromEnv(diagnostics)
+	trace.gate("context-start", nil, "not-attempted")
+	if deadline.IsZero() {
+		trace.gate("process-group", nil, "not-attempted")
+		return 0
+	}
+	input := readHookInput(in)
+	lead, _ := Str(input.Get("identityId"))
+	if input.Len() != 2 || !uuidLike(lead) {
+		trace.gate("context-input", nil, "not-attempted")
+		return 2
+	}
+	var summary any
+	if line := reminderSummary(lead, deadline, trace); line != "" {
+		summary = line
+	}
+	// A timed-out Core read can return before the group signal arrives.
+	// An expired hook must not publish a successful empty answer.
+	if !time.Now().Before(deadline) {
+		return 1
+	}
+	if _, err := io.WriteString(out, Encode(Obj("summary", summary))); err != nil {
+		trace.gate("context-output", nil, "unknown")
+		return 1
+	}
+	return 0
+}
+
 // reminderSummary is the one context line for lead, or "" when none is due
 // or the budget runs out. Every claimed item is named in the line.
 func reminderSummary(lead string, deadline time.Time, trace reminderTrace) string {

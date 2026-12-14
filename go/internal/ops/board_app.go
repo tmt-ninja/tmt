@@ -24,6 +24,7 @@ type boardHome struct {
 type boardView struct {
 	// cursor is Core's change cursor read just before this load; nil when
 	// it could not be read.
+	refresh  *time.Duration
 	cursor   *uint64
 	home     *boardHome
 	me, meID *string
@@ -51,6 +52,7 @@ type boardApp struct {
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
 	modal, searching bool
+	searchEditor     tui.Editor
 	// input is the open editor and its prompt (App.input).
 	input       *boardInput
 	err         *string
@@ -60,6 +62,7 @@ type boardApp struct {
 	// composer keeps unsent messages; inputViewport is the painted editor.
 	composer      composerState
 	inputViewport *tui.Rect
+	inputCaret    *tui.Position
 	mentions      mentionState
 	skills        skillsState
 	look          Look
@@ -75,7 +78,9 @@ type boardApp struct {
 	// popup closes the board after a successful jump (ui --popup); opener is
 	// the view's opener program; refreshWanted asks the loop for a read.
 	popup         bool
+	viewLayer     *string
 	opener        []string
+	startProgram  func([]string) error
 	refreshWanted bool
 	// reload watches for a replaced launcher or a reload request;
 	// pendingResume is a reload's carried state until the home view lands;
@@ -179,6 +184,7 @@ type boardApp struct {
 	references boardInventory
 	// memberSession is the open Session modal.
 	memberSession *memberSession
+	handoff       *reloadLauncher
 	// usageReport is the last delivered usage report.
 	usageReport *heldUsageReport
 	// localZone reads chart times; nil is UTC.
