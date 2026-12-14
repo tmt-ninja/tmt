@@ -118,7 +118,6 @@
     "page-stages.spec.ts": 59,
     "page-surface-contrast.spec.ts": 136,
     "page-view-frame.spec.ts": 67,
-    "page-workflow.spec.ts": 9,
     "panel-mode.spec.ts": 37,
     "pending-attachments.spec.ts": 57,
     "perf-baseline.spec.ts": 1,
@@ -191,7 +190,6 @@
     "topbar-adoption.spec.ts": 44,
     "ux-details.spec.ts": 1,
     "work-band.spec.ts": 165,
-    "work-chat.spec.ts": 4,
     "work-home.spec.ts": 68
   }
 }
