@@ -71,6 +71,7 @@ type orchControlKind uint8
 
 const (
 	controlSelectSection orchControlKind = iota
+	controlDigestWindow
 	controlMatrixCell
 	controlPlan
 	controlEndedRow

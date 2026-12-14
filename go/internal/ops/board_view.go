@@ -135,6 +135,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
+	a.conversation.sendNowHit = nil
 	a.unread.painted = nil
 	a.providerAnswer.actionHit = nil
 	a.kept.invalidateHits()

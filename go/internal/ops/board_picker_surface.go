@@ -175,3 +175,33 @@ func (s *pickerState) input(event tui.Event) *tui.PickerInput {
 	s.frame = nil
 	return input
 }
+
+// reviewReadable: every note and both review choices were painted whole
+// (surface.rs readable), so a restore never activates on a clipped target.
+func (state *pickerState) reviewReadable(notes []string, noteID func(int, string) string, confirm string) bool {
+	frame := state.frame
+	if frame == nil || frame.Areas.Content.Width < 38 || frame.List == nil {
+		return false
+	}
+	for i, text := range notes {
+		id := noteID(i, text)
+		height := tui.MeasureText(text, tui.WrapFlow(), tui.CellsSpace(frame.Areas.Content.Width))[1]
+		found := false
+		for _, hit := range frame.Hits {
+			found = found || len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == id && hit.Rect.Height == height
+		}
+		if !found {
+			return false
+		}
+	}
+	for _, id := range []string{"cancel", confirm} {
+		found := false
+		for _, row := range frame.List.Geometry {
+			found = found || row.ID == id && int(row.Visible.Height) == row.Lines.End-row.Lines.Start
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

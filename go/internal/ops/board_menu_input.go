@@ -163,6 +163,17 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.deleteLabelDefinition()
 	case strings.HasPrefix(id, "label-definition:"):
 		a.openLabelDefinition(strings.TrimPrefix(id, "label-definition:"))
+	case id == "digest-window":
+		a.openDigestWindow()
+	case strings.HasPrefix(id, "digest-window:"):
+		if w, ok := parseDigestWindow(strings.TrimPrefix(id, "digest-window:")); ok {
+			a.digestWindow = w
+			a.activityData.selected = -1
+		}
+	case id == "estimate-basis":
+		a.openEstimateBasis()
+	case id == "activity-checklist":
+		a.openChecklist()
 	case strings.HasPrefix(id, "digest-owner:"):
 		a.ownerChosen(strings.TrimPrefix(id, "digest-owner:"))
 	case strings.HasPrefix(id, "matrix-allow:"):

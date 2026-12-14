@@ -61,7 +61,7 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 			widths = append(widths, uint16(clistyle.DisplayWidth(control.label)+2))
 		}
 	}
-	caption := topBarCaption{}
+	caption := topBarCaption{layer: a.viewLayer}
 	if a.versions != nil {
 		version, ops := a.versions.named()
 		compact := a.versions.compact()

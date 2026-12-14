@@ -91,6 +91,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.overlayMouse(event) {
 		return
 	}
+	if hit := a.conversation.sendNowHit; hit != nil && !a.modalOpen() && left(event, tui.MouseDown) && hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		a.pressSendNow()
+		return
+	}
 	if !a.modalOpen() && a.leaderboard.mouse(event) {
 		return
 	}
@@ -241,6 +245,10 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 
 // overlayMouse: a shown dialog takes every press.
 func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
+	if a.memberSession != nil {
+		a.memberSessionEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if menu := a.menu; menu != nil {
 		var outer *tui.Rect
 		if menu.surface != nil && menu.surface.state != nil {

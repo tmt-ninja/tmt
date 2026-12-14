@@ -234,6 +234,8 @@ func (a *boardApp) orchControl(control orchControl) {
 	}
 	state := &a.orch
 	switch control.kind {
+	case controlDigestWindow:
+		a.openDigestWindow()
 	case controlMatrixCell:
 		a.matrixSelect(control.row, control.col, control.header)
 	case controlSelectSection:

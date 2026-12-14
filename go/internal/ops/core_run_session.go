@@ -27,12 +27,16 @@ func unconfirmedRun() *SquadError {
 
 // runSession opens the session; stop cancels its start.
 func (c *Core) runSession(stop func() bool) (*runSession, *SquadError) {
-	channel, err := invoke.StartLineChannel(invoke.LineChannelOptions{Program: c.executable, Args: []string{"api", "--session"},
-		Deadline: time.Now().Add(coreTimeout), MaxFrameBytes: coreOutputLimit}, stop)
+	channel, err := c.openAPIChannel(time.Now().Add(coreTimeout), stop)
 	if err != nil {
 		return nil, invocationError(err)
 	}
 	return &runSession{channel: channel}, nil
+}
+
+func (c *Core) openAPIChannel(deadline time.Time, stop func() bool) (*invoke.LineChannel, *invoke.Error) {
+	return invoke.StartLineChannel(invoke.LineChannelOptions{Program: c.executable, Args: []string{"api", "--session"},
+		Deadline: deadline, MaxFrameBytes: coreOutputLimit}, stop)
 }
 
 func (s *runSession) close() {
