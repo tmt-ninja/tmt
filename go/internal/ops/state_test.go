@@ -1,8 +1,6 @@
 package ops
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -65,16 +63,21 @@ func TestOnlyANewerHistoryIsReportedAsNewer(t *testing.T) {
 	if refusal != nil {
 		t.Fatal(refusal)
 	}
-	db.Close()
-	raw, _ := sql.Open("sqlite", filepath.Join(root, "ops.db"))
-	raw.ExecContext(context.Background(), "INSERT INTO _tmt_state_migrations(version,name,sql) VALUES(3,'future','SELECT 1')")
-	raw.Close()
+	defer db.Close()
+	changeHistory := func(query string) {
+		t.Helper()
+		if err := db.store.Write(t.Context(), func(tx *extstate.Tx) error {
+			_, err := tx.ExecContext(t.Context(), query)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changeHistory("INSERT INTO _tmt_state_migrations(version,name,sql) VALUES(3,'future','SELECT 1')")
 	if _, refusal := OpenExistingStateDatabase(root); refusal == nil || refusal.Cause != StateNewer || !strings.Contains(refusal.Message, "was written by a newer Ops and was not changed") {
 		t.Fatal(refusal)
 	}
-	raw, _ = sql.Open("sqlite", filepath.Join(root, "ops.db"))
-	raw.ExecContext(context.Background(), "DELETE FROM _tmt_state_migrations WHERE version = 3; UPDATE _tmt_state_migrations SET name = 'renamed' WHERE version = 2")
-	raw.Close()
+	changeHistory("DELETE FROM _tmt_state_migrations WHERE version = 3; UPDATE _tmt_state_migrations SET name = 'renamed' WHERE version = 2")
 	if _, refusal := OpenExistingStateDatabase(root); refusal == nil || refusal.Cause != StateFailed {
 		t.Fatal(refusal)
 	}

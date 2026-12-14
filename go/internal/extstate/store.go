@@ -288,6 +288,9 @@ type Tx struct {
 	ctx  context.Context
 }
 
+// IsNoRows reports whether scanning a single-row query found no match.
+func IsNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+
 func (t *Tx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	return t.conn.ExecContext(ctx, query, args...)
 }

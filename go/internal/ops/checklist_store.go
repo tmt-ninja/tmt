@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 
@@ -151,20 +150,13 @@ func readChecklistEvents(tx *extstate.Tx, key string, after, limit uint64) (Chec
 	for rows.Next() {
 		var event ChecklistEvent
 		var id, at, revision int64
-		var member, item sql.NullString
-		if err := rows.Scan(&id, &event.RoomID, &member, &event.ChecklistID, &item, &event.ActorID, &at, &event.Action, &revision); err != nil {
+		if err := rows.Scan(&id, &event.RoomID, &event.MemberID, &event.ChecklistID, &event.ItemID, &event.ActorID, &at, &event.Action, &revision); err != nil {
 			return ChecklistPage{}, err
 		}
 		if id < 0 || at < 0 || revision < 0 {
 			return ChecklistPage{}, errors.New("Conversion error from type Integer at index: 0, out of range integral type conversion attempted")
 		}
 		event.ID, event.AtMS, event.Revision = uint64(id), uint64(at), uint64(revision)
-		if member.Valid {
-			event.MemberID = &member.String
-		}
-		if item.Valid {
-			event.ItemID = &item.String
-		}
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
@@ -181,7 +173,7 @@ func readChecklistEvents(tx *extstate.Tx, key string, after, limit uint64) (Chec
 	var legacy, pruned int64
 	err = tx.QueryRowContext(ctx, "SELECT legacy, pruned_through FROM checklist_event_floor WHERE checklist_key = ?1", key).Scan(&legacy, &pruned)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case extstate.IsNoRows(err):
 	case err != nil:
 		return ChecklistPage{}, err
 	case pruned > 0 && uint64(pruned) > after:

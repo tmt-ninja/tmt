@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -146,7 +145,7 @@ func (d *StateDatabase) Close() { d.store.Close() }
 func selectSlot(tx *extstate.Tx, slot Slot) ([]byte, error) {
 	var body []byte
 	err := tx.QueryRowContext(context.Background(), "SELECT body FROM documents WHERE kind = ?1 AND key = ?2", slot.Kind, slot.Key).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) {
+	if extstate.IsNoRows(err) {
 		return nil, nil
 	}
 	if body == nil && err == nil {
