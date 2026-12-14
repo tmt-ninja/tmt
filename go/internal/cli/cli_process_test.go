@@ -52,7 +52,16 @@ func forEachCLIRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
+	// A hard link to the cached build: no writable descriptor is ever open
+	// on the executed inode, so a concurrent fork cannot make exec fail
+	// with ETXTBSY (#7724).
+	var flags []string
+	if flavor.NativeCompatible {
+		flags = append(flags, "-tags=nativecompat")
+	}
+	if err := clitest.LinkBuild(ctx, binary, "../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ name, executable, homeKey, database, binary string }{
 		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db", "tmt"},
