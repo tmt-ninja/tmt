@@ -316,6 +316,16 @@ describe('release gate parity inventory', () => {
     expect(JSON.stringify(value)).not.toContain('followUp');
   });
 
+  it('keeps Colab in Decide after upgrade and only publishes a successful unheld decision', () => {
+    const jobs = manifest().workflows['native-release-bundle.yml'];
+    expect(jobs.gates.steps).not.toContain('id:colab');
+    expect(jobs.publish.steps.slice(-3)).toEqual(['id:colab', 'id:finish', 'id:publish']);
+    const workflow = read(bundle);
+    expect(workflow.slice(workflow.indexOf('        id: publish\n'))).toContain(
+      "steps.finish.outcome == 'success' && steps.finish.outputs.held == ''"
+    );
+  });
+
   it('maps #5744 post-publication latest convergence to bounded pre-merge policy tests', () => {
     expect(manifest().incidents['5744']).toEqual({
       release: {

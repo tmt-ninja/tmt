@@ -87,27 +87,27 @@
           "name:Install the pinned metadata toolchain",
           "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
-          "id:gates",
-          "id:colab"
+          "id:gates"
         ],
-        "sha256": "4e73ce5344adf53640c669a437d496f5a2ad769f498d68c81ecad40290c6af97",
+        "sha256": "37beb8acb737644503c81276d417204ba528bc6b1e8186785430a59e524ba5f4",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
         "steps": ["uses:./.github/workflows/native-release-upgrade.yml"],
         "sha256": "b6ca7271302c4756fc0be8568041b3d9b5a1d95c671c334108d2d5cc8219e96f",
-        "releaseOnly": "Calls the upgrade workflow for the real draft after the publication gates, whose write-token fetch needs live draft state. Its proof stages run in the main-push and nightly rehearsals (native-release-upgrade-prove.yml), including the CLI adapter acceptance."
+        "releaseOnly": "Calls the upgrade workflow for the real draft after the early publication gates, whose write-token fetch needs live draft state. Its proof stages run in the main-push and nightly rehearsals (native-release-upgrade-prove.yml), including the CLI adapter acceptance."
       },
       "publish": {
         "steps": [
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
+          "id:colab",
           "id:finish",
           "id:publish"
         ],
-        "sha256": "77f6c0462d06e3a86074d4c74b362467861dcf0970ac5a0ee4cf221b43e9f836",
-        "releaseOnly": "Deciding the live draft hold marker after upgrade and publishing only a cleared draft require authorized mutations unavailable before merge."
+        "sha256": "4f1f5694e3b80026db204421ec845dea9bf9a3e9271ebe1e74bba9e2db8424e5",
+        "releaseOnly": "Decide reads the main-push Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold and publishing only a cleared draft require authorized mutations unavailable before merge."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],

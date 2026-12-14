@@ -19,10 +19,10 @@
 //        with --on-main (a pull request's merge commit is not on main yet).
 //        A rehearsal also looks up and reports the candidate's Colab browser run, never holding on it.
 //   node publication-gates.mjs early --product P --tag TAG [--release-hold]
-//   node publication-gates.mjs colab --product P --tag TAG
+//   node publication-gates.mjs colab --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
 //        waits, to a bounded deadline, for the draft commit's main-push Colab browser run to finish
 //        and writes its verdict as `colab_result` and `colab_reason` for `finish`.
-//   node publication-gates.mjs finish --product P --tag TAG --colab-result R --colab-reason TEXT \
+//   node publication-gates.mjs finish --product P --tag TAG --sha SHA --colab-result R --colab-reason TEXT \
 //        --upgrade-result R --upgrade-outcome O [--upgrade-reason TEXT] [--skip GATE]
 // Both run with a token that can see drafts, so they run this repository's main and only read the
 // release commit's data through git and the API, never its code.
@@ -255,7 +255,7 @@ export function checkUpgrade({ result, outcome, reason = '', url = '' }) {
 export const COLAB_WORKFLOW = '.github/workflows/colab-browser.yml';
 /** A tracked flake gets one rerun (attempt 2); a run that needed more does not publish. */
 export const COLAB_MAX_ATTEMPT = 2;
-/** How long the gate waits for a Colab run still going; the gates job's timeout is sized to it. */
+/** How long the gate waits for a Colab run still going; the window starts when early gates finish. */
 export const COLAB_WAIT_MS = 30 * 60_000;
 
 /**
@@ -284,7 +284,7 @@ export function checkColabRun({ runs, sha }) {
   return pass(`${named} passed`);
 }
 
-/** Polls until the run finishes or the deadline; it never starts or reruns a run. */
+/** Always read the verdict. The deadline limits waiting for pending evidence only. */
 export function waitForColabRun({
   read,
   sha,
@@ -307,7 +307,7 @@ export function waitForColabRun({
   }
 }
 
-/** The verdict `finish` receives from the gates job's Colab step. */
+/** The verdict `finish` receives from the preceding Colab step. */
 export function checkColab({ result, reason = '' }) {
   if (result === 'success') return pass(reason);
   if (result === 'failure') return fail(reason || 'the Colab browser run did not pass');
@@ -357,7 +357,9 @@ export function renderGateSummary({ tag, results, held, dry = false }) {
         : 'Every gate passed; nothing was recorded or published.'
       : held
         ? `**Held** at \`${held.gate}\`: ${held.reason}. It carries \`${HOLD_ASSET}\` until it is published by hand or the hold is released by dispatch.`
-        : 'Every gate passed. The next job publishes the release.'
+        : results.some(({ gate }) => gate === 'colab')
+          ? 'Every gate passed. The next step publishes the release.'
+          : 'Early gates passed. Publication still requires the final decision.'
   );
   return `${lines.join('\n')}\n`;
 }
@@ -535,6 +537,7 @@ function main(argv, environment) {
       rerun: { type: 'boolean', default: false },
       'rerun-gate': { type: 'string', default: '' },
       'release-hold': { type: 'boolean', default: false },
+      started: { type: 'string' },
       'colab-result': { type: 'string', default: '' },
       'colab-reason': { type: 'string', default: '' },
       'upgrade-result': { type: 'string', default: '' },
@@ -578,6 +581,33 @@ function main(argv, environment) {
     );
     if (held)
       throw new Error(`The rehearsal would hold ${values.tag} at ${held.gate}: ${held.reason}`);
+    return;
+  }
+  if (command === 'colab') {
+    // Use the early gate's draft identity instead of enumerating releases a second time.
+    // Finish independently re-reads the draft before accepting a pass.
+    const sha = values.sha;
+    const started = Number(values.started);
+    const outcome =
+      !/^[0-9a-f]{40}$/.test(sha) ||
+      !Number.isSafeInteger(started) ||
+      started <= 0 ||
+      started > Date.now()
+        ? fail('missing or invalid early Colab gate evidence')
+        : waitForColabRun({
+            read: readColabRuns(repository),
+            sha,
+            deadline: started + COLAB_WAIT_MS,
+            sleep: sleepSync,
+          });
+    report(
+      environment,
+      `Colab browser gate for \`${values.tag}\` (${short(sha)}): ${outcome.ok ? 'passed' : 'FAILED'}: ${outcome.reason}\n`
+    );
+    output(environment, {
+      colab_result: outcome.ok ? 'success' : 'failure',
+      colab_reason: oneLine(outcome.reason),
+    });
     return;
   }
   const runUrl = `${environment.GITHUB_SERVER_URL ?? 'https://github.com'}/${repository}/actions/runs/${environment.GITHUB_RUN_ID ?? ''}`;
@@ -642,21 +672,7 @@ function main(argv, environment) {
       held: held?.gate ?? '',
       skip,
       ...(values.rerun ? { rerun_gate: rerunGate } : {}),
-    });
-  } else if (command === 'colab') {
-    const outcome = waitForColabRun({
-      read: readColabRuns(repository),
-      sha,
-      deadline: Date.now() + COLAB_WAIT_MS,
-      sleep: sleepSync,
-    });
-    report(
-      environment,
-      `Colab browser gate for \`${values.tag}\` (${short(sha)}): ${outcome.ok ? 'passed' : 'FAILED'}: ${outcome.reason}\n`
-    );
-    output(environment, {
-      colab_result: outcome.ok ? 'success' : 'failure',
-      colab_reason: oneLine(outcome.reason),
+      ...(!held && skip !== 'colab' ? { colab_sha: sha, colab_started: Date.now() } : {}),
     });
   } else if (command === 'finish') {
     const rerunGate = values['rerun-gate'];
@@ -667,7 +683,10 @@ function main(argv, environment) {
     const { held, results } = runGates({
       order: FINISH_GATES,
       checks: {
-        colab: () => checkColab({ result: values['colab-result'], reason: values['colab-reason'] }),
+        colab: () =>
+          values.sha !== sha || !/^[0-9a-f]{40}$/.test(sha)
+            ? fail('Colab evidence does not match the draft commit')
+            : checkColab({ result: values['colab-result'], reason: values['colab-reason'] }),
         upgrade: () =>
           checkUpgrade({
             result: values['upgrade-result'],

@@ -74,7 +74,13 @@ const out = (value) => process.stdout.write(typeof value === 'string' ? value : 
 const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
 if (method === 'POST') {
   const url = new URL(args.find((arg) => arg.startsWith('https://uploads')));
-  fs.copyFileSync(args[args.indexOf('--input') + 1], path.join(state.uploads, url.searchParams.get('name')));
+  const name = url.searchParams.get('name');
+  const input = args[args.indexOf('--input') + 1];
+  fs.copyFileSync(input, path.join(state.uploads, name));
+  const release = state.releases.find((row) => row.id === Number(url.pathname.split('/releases/')[1].split('/')[0]));
+  release.assets.push({ id: 151, name });
+  state.assetTexts[151] = fs.readFileSync(input, 'utf8');
+  fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state));
   out('{}');
 } else if (method === 'DELETE') {
   const id = Number(args.find((arg) => arg.includes('/assets/')).split('/assets/')[1]);
@@ -366,7 +372,8 @@ function scenario(options: Scenario = {}) {
   writeFileSync(summary, '');
   const run = (args: string[], environment: NodeJS.ProcessEnv = process.env) => {
     const entry = digestScript ?? (options.predecessor ? predecessorScript : script);
-    const result = spawnSync(process.execPath, [entry, ...args], {
+    const evidence = args[0] === 'finish' && !args.includes('--sha') ? ['--sha', candidate] : [];
+    const result = spawnSync(process.execPath, [entry, ...args, ...evidence], {
       cwd: repo,
       encoding: 'utf8',
       env: {
@@ -492,11 +499,13 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ hold: null });
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toBe('held=\nskip=\n');
+    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     for (const gate of ['channel', 'commit', 'immutability', 'monotonic', 'migration']) {
       expect(result.summary).toContain(`- passed \`${gate}\``);
     }
-    expect(result.summary).toContain('Every gate passed. The next job publishes the release.');
+    expect(result.summary).toContain(
+      'Early gates passed. Publication still requires the final decision.'
+    );
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
   });
@@ -508,7 +517,7 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ checkRuns, hold: null });
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toBe('held=\nskip=\n');
+    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     expect(result.summary).toContain('- passed `commit`');
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls()).toContainEqual([
@@ -525,7 +534,7 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ hold: null });
     const result = run(early, { ...process.env, CARGO_HOME: callerCargo });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toBe('held=\nskip=\n');
+    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     expect(result.summary).toContain('- passed `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
@@ -613,7 +622,7 @@ describe('publication-gates.mjs early', () => {
   it('publishes an alpha draft that adds migrations and reports the count in the summary', () => {
     const migration = scenario({ migrations: 3, hold: null });
     const result = migration.run(early);
-    expect(result.output).toBe('held=\nskip=\n');
+    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     expect(result.summary).toContain(`${MIGRATIONS} has 3 migrations, 2 in v5.0.0-alpha.8`);
     expect(migration.uploaded('publication-held.json')).toBeNull();
   });
@@ -635,7 +644,7 @@ describe('publication-gates.mjs early', () => {
     const fixture = scenario({ failedCut: 'migration', draftTag: 'v5.0.0-alpha.10', hold: null });
     const result = fixture.run(['early', '--product', 'cli', '--tag', 'v5.0.0-alpha.10']);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toBe('held=\nskip=\n');
+    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     expect(result.summary).toContain(`${MIGRATIONS} has 3 migrations, 2 in v5.0.0-alpha.8`);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
@@ -894,7 +903,9 @@ describe('publication-gates.mjs early --release-hold', () => {
     });
     const result = run([...early, '--release-hold']);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toBe('held=\nskip=migration\n');
+    expect(result.output).toMatch(
+      /^held=\nskip=migration\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/
+    );
     expect(result.summary).toContain('- skipped `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
   });
@@ -912,7 +923,9 @@ describe('publication-gates.mjs early --release-hold', () => {
 
   it('reports the upgrade gate as the one to skip, without running a gate of its own', () => {
     const { run } = scenario({ hold: { gate: 'upgrade', reason: 'predates' } });
-    expect(run([...early, '--release-hold']).output).toBe('held=\nskip=upgrade\n');
+    expect(run([...early, '--release-hold']).output).toMatch(
+      /^held=\nskip=upgrade\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/
+    );
   });
 
   it('refuses a draft that carries no hold marker', () => {
@@ -926,6 +939,16 @@ describe('publication-gates.mjs early --release-hold', () => {
 describe('publication-gates.mjs colab', () => {
   const colab = ['colab', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
 
+  it.each(['', 'invalid', '0', '9999999999999'])(
+    'rejects a missing, malformed or future early timestamp %s without reading GitHub',
+    (started) => {
+      const { run, calls, candidate } = scenario({ hold: null });
+      const outcome = run([...colab, '--sha', candidate, '--started', started]);
+      expect(outcome.output).toContain('colab_result=failure');
+      expect(calls()).toEqual([]);
+    }
+  );
+
   it.each([
     [[{}], 'success', '/runs/9000 (attempt 1) passed'],
     // The one rerun a tracked flake gets still publishes.
@@ -937,8 +960,16 @@ describe('publication-gates.mjs colab', () => {
     // The newest run decides.
     [[{}, { conclusion: 'failure' }], 'failure', '/runs/9001 (attempt 1) concluded failure'],
   ] as const)('reads the draft commit runs %j as %s', (runs, result, reason) => {
-    const { run, calls } = scenario({ hold: null, colab: [...runs] });
-    const outcome = run(colab);
+    const { run, calls, candidate } = scenario({ hold: null, colab: [...runs] });
+    // Even if upgrade proof outlasts the wait window, a completed verdict still decides.
+    const outcome = run([
+      ...colab,
+      '--sha',
+      candidate,
+      '--started',
+      String(Date.now() - 40 * 60_000),
+    ]);
+    expect(calls()).toHaveLength(1);
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.output).toMatch(new RegExp(`^colab_result=${result}\ncolab_reason=.*\n$`));
     expect(outcome.output).toContain(reason);
@@ -951,6 +982,19 @@ describe('publication-gates.mjs colab', () => {
 });
 
 describe('publication-gates.mjs finish', () => {
+  it.each(['', 'b'.repeat(40)])(
+    'holds even a passing verdict for missing or changed draft SHA %s',
+    (sha) => {
+      const { run, uploaded, publication } = scenario({ hold: null });
+      expect(run(finish('success', 'proved', ['--sha', sha])).output).toBe('held=colab\n');
+      expect(uploaded('publication-held.json')).toMatchObject({
+        gate: 'colab',
+        reason: expect.stringContaining('draft commit'),
+      });
+      expect(publication).toThrow('is held');
+    }
+  );
+
   it('holds at the Colab gate before the upgrade gate, naming the run', () => {
     const { run, uploaded } = scenario({ hold: null });
     const reason = 'https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) concluded failure';
@@ -1024,6 +1068,20 @@ describe('publication-gates.mjs finish', () => {
 // Planner selection and gate effects are separate evidence: a planned rerun cannot publish
 // until early and upgrade proof pass, and failure must not rewrite the original marker.
 describe('held-draft rerun publication decisions', () => {
+  it('retains the original hold on a rerun without Colab evidence', () => {
+    const { run, calls, publication } = scenario({
+      hold: { gate: 'colab', reason: 'original failure' },
+    });
+    const planned = run([...early, '--rerun']);
+    expect(planned.output).toContain('rerun_gate=colab\ncolab_sha=');
+    const decision = run(
+      finish('success', 'proved', ['--rerun-gate', 'colab', '--colab-result', ''])
+    );
+    expect(decision.output).toContain('held=colab\n');
+    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(publication).toThrow('is held');
+  });
+
   it('reruns every early gate, then clears the marker only after upgrade passes', () => {
     const { run, calls, readState, publication } = scenario({
       hold: { gate: 'upgrade', reason: 'old tooling failed' },
@@ -1042,7 +1100,7 @@ describe('held-draft rerun publication decisions', () => {
     expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
     const result = run(finish('success', 'proved', ['--rerun-gate', 'upgrade']));
     expect(result.status, result.stderr).toBe(0);
-    expect(result.summary).toContain('Every gate passed. The next job publishes the release.');
+    expect(result.summary).toContain('Every gate passed. The next step publishes the release.');
     expect(calls().filter((call) => call.includes('DELETE'))).toHaveLength(1);
     expect(publication().flags).toContain('--latest=false');
     expect(

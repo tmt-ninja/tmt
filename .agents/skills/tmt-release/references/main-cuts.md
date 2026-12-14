@@ -340,9 +340,15 @@ workflow token cannot read the setting itself), `monotonic` (an alpha has a uniq
 publication remains newer than every published release of its product), `migration` (no commit of the release carries `!` or a
 `BREAKING CHANGE:` footer; outside the alpha channel the component's migration list, named in
 `.github/components.json`, also has no more entries than at the product's last published
-release, while an alpha publishes new entries and the gate's summary only reports them) and
+release, while an alpha publishes new entries and the gate's summary only reports them),
+`colab` (the newest main-push Colab browser run for the draft SHA passed on attempt one
+or two) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
-state migration under #575; the first release of a product has nothing to upgrade from). A failed gate does
+state migration under #575; the first release of a product has nothing to upgrade from).
+Upgrade proof overlaps the browser run. Decide always reads the Colab verdict, even
+after a long upgrade. Only pending waits are bounded to 30 minutes from early-gate
+completion. Missing, mismatched, failed or still-pending evidence at that decision
+holds the draft. Rehearsals only report that lookup. A failed gate does
 not make the draft a failed build. The draft gets `publication-held.json` (`tag`, `sha`,
 `gate`, `reason`, `runUrl`, `recordedAt`), and later runs list it as held and leave it alone.
 The jobs that evaluate the gates hold the write token, so they run `main`'s code and only read
