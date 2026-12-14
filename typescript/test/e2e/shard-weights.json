@@ -7,14 +7,13 @@
   "adapterTestsSeconds": 0,
   "defaultSeconds": 5,
   "files": {
-    "activity-hooks.e2e.test.ts": 7,
+    "activity-hooks.e2e.test.ts": 4,
     "binding-reconciliation.e2e.test.ts": 15,
     "caller-context.e2e.test.ts": 9,
     "capture-limits.e2e.test.ts": 3,
     "change-cursor.e2e.test.ts": 2,
     "check-routing.e2e.test.ts": 14,
     "claude-channel.e2e.test.ts": 121,
-    "claude-hooks.e2e.test.ts": 3,
     "cli-errors.e2e.test.ts": 10,
     "codex-channel.e2e.test.ts": 111,
     "codex-hooks.e2e.test.ts": 15,
@@ -73,7 +72,6 @@
     "tmux-trace.e2e.test.ts": 2,
     "transport-adapter.e2e.test.ts": 2,
     "transport-safety.e2e.test.ts": 7,
-    "usage-hooks.e2e.test.ts": 24,
     "workspace-snapshot.e2e.test.ts": 45
   }
 }

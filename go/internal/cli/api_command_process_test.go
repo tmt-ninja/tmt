@@ -366,3 +366,272 @@ func withoutKey(value map[string]any, key string) map[string]any {
 	}
 	return copied
 }
+
+func TestAPICommandProcessAttention(t *testing.T) {
+	// Ported: acknowledges an answered request at its revision through
+	// requests.ack and the answers view.
+	t.Run("answered acknowledgement", func(t *testing.T) {
+		forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			sender := w.createdIdentity("Ack Sender")["id"].(string)
+			recipient := w.createdIdentity("Ack Recipient")["id"].(string)
+			sent := w.api("dispatch.create", map[string]any{"operationId": newUUID(), "recipientIds": []string{recipient}, "message": "Question"}, sender)
+			if sent.status != 0 {
+				t.Fatalf("dispatch %v", sent)
+			}
+			requestID := sent.body["items"].([]any)[0].(map[string]any)["requestId"].(string)
+			shown := w.jsonCommand("x", "show", requestID, "--incoming", "--identity", recipient)
+			w.jsonCommand("reply", requestID, "--receipt", field(shown, "exchange.reply.receipt").(string), "--message", "Answer")
+			answer := func() map[string]any {
+				return w.api("requests.list", map[string]any{"originatorId": sender, "view": "answers"}, "").body["items"].([]any)[0].(map[string]any)
+			}
+			unread := answer()
+			requireSubset(t, unread, map[string]any{"requestId": requestID, "answer": "final", "acknowledged": false})
+			revision := unread["revision"].(float64)
+			ack := func(revision float64, caller string) map[string]any {
+				return w.api("requests.ack", map[string]any{"items": []any{map[string]any{"requestId": requestID, "revision": revision}}}, caller).body["items"].([]any)[0].(map[string]any)
+			}
+			// A stale revision leaves it unread and names the current one.
+			requireSubset(t, ack(revision-1, sender), map[string]any{"status": "conflict", "current": revision})
+			if answer()["acknowledged"] != false {
+				t.Fatal("a stale ack read the answer")
+			}
+			// Only the originator's own request is found.
+			if got := ack(revision, recipient)["status"]; got != "notFound" {
+				t.Fatalf("recipient ack %v", got)
+			}
+			// The exact revision reads it once, and x agrees nothing is left.
+			for _, want := range []string{"acknowledged", "already"} {
+				if got := ack(revision, sender)["status"]; got != want {
+					t.Fatalf("ack %v, want %s", got, want)
+				}
+			}
+			if answer()["acknowledged"] != true {
+				t.Fatal("the answer stayed unread")
+			}
+			if items := w.jsonCommand("x", "--identity", sender)["items"].([]any); len(items) != 0 {
+				t.Fatalf("x items %v", items)
+			}
+		})
+	})
+	// Ported: scopes identity-retirement hooks to their consumer through the
+	// public API.
+	t.Run("retirement hooks", func(t *testing.T) {
+		forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			ada := w.createdIdentity("Ada")["id"].(string)
+			hook := func(consumer string) map[string]any {
+				return map[string]any{"consumer": consumer, "identityId": ada, "reference": "scope-a"}
+			}
+			requireBody := func(reply apiReply, want map[string]any) {
+				t.Helper()
+				if !reflect.DeepEqual(reply.body, want) {
+					t.Fatalf("got %v, want %v", reply.body, want)
+				}
+			}
+			requireBody(w.api("identityHooks.register", hook("tmt-office"), ""), map[string]any{"state": "registered"})
+			requireBody(w.api("identityHooks.pending", map[string]any{"consumer": "tmt-office", "limit": 16}, ""), map[string]any{"hooks": []any{}, "pending": 0.0})
+			if early := w.api("identityHooks.attempt", hook("tmt-office"), ""); early.status != 1 || field(early.body, "error.code") != "HOOK_NOT_PENDING" {
+				t.Fatalf("early %v", early)
+			}
+			w.jsonCommand("rm", "Ada", "--force")
+			// Registration after retirement is pending at once.
+			requireBody(w.api("identityHooks.register", hook("other"), ""), map[string]any{"state": "pending"})
+			requireBody(w.api("identityHooks.pending", map[string]any{"consumer": "tmt-office", "limit": 16}, ""),
+				map[string]any{"hooks": []any{map[string]any{"identityId": ada, "reference": "scope-a", "attemptCount": 0.0}}, "pending": 1.0})
+			if foreign := w.api("identityHooks.ack", hook("third"), ""); field(foreign.body, "error.code") != "HOOK_NOT_FOUND" {
+				t.Fatalf("foreign %v", foreign)
+			}
+			requireBody(w.api("identityHooks.attempt", hook("tmt-office"), ""), map[string]any{"recorded": true})
+			requireBody(w.api("identityHooks.ack", hook("tmt-office"), ""), map[string]any{"acknowledged": true})
+			requireBody(w.api("identityHooks.ack", hook("tmt-office"), ""), map[string]any{"acknowledged": false})
+			if pending := w.api("identityHooks.pending", map[string]any{"consumer": "other", "limit": 16}, "").body["pending"]; pending != 1.0 {
+				t.Fatalf("other pending %v", pending)
+			}
+		})
+	})
+}
+
+func requestIDs(reply apiReply) []any {
+	var ids []any
+	for _, row := range reply.body["items"].([]any) {
+		ids = append(ids, row.(map[string]any)["requestId"])
+	}
+	return ids
+}
+
+// Ported: reads bounded originator results across recipients without
+// mutating durable state.
+func TestAPICommandProcessOriginatorResults(t *testing.T) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		sender := w.createdIdentity("Results Sender")["id"].(string)
+		outsider := w.createdIdentity("Other Sender")["id"].(string)
+		recipients := []string{w.createdIdentity("One")["id"].(string), w.createdIdentity("Two")["id"].(string)}
+		// Direction controls are neutralized without altering RTL, script or emoji data.
+		const controls = "؜‎‏‪‫‬‭‮⁦⁧⁨⁩"
+		const language = "עברית العربية می‌روم 👩‍💻 ✈️"
+		hostile := "Reply 0" + controls + language + "\r\nSecond line"
+		send := func(from, to, message string) string {
+			t.Helper()
+			sent := w.api("dispatch.create", map[string]any{"operationId": newUUID(), "recipientIds": []string{to}, "message": message}, from)
+			if sent.status != 0 {
+				t.Fatalf("dispatch %v", sent)
+			}
+			return sent.body["items"].([]any)[0].(map[string]any)["requestId"].(string)
+		}
+		answer := func(requestID, recipient, body string) {
+			t.Helper()
+			shown := w.jsonCommand("x", "show", requestID, "--incoming", "--identity", recipient)
+			w.jsonCommand("reply", requestID, "--receipt", field(shown, "exchange.reply.receipt").(string), "--message", body)
+		}
+		var ids []string
+		for i := range 10 {
+			recipient := recipients[i%2]
+			id := send(sender, recipient, fmt.Sprintf("Prompt %d", i))
+			ids = append(ids, id)
+			body := fmt.Sprintf("Reply %d\tdata\r\nSecond line", i)
+			if i == 0 {
+				body = hostile
+			}
+			answer(id, recipient, body)
+		}
+		send(sender, recipients[0], "Not a result")
+		answer(send(outsider, recipients[0], "Other originator"), recipients[0], "Foreign final")
+		// Make submission order deterministic, including a late final on the oldest request.
+		now := time.Now().UnixMilli()
+		for i, id := range ids {
+			at := now - 1000 + int64(i)
+			if i == 0 {
+				at = now - 1000 + 11
+			}
+			w.mutate("UPDATE request_attempts SET response_submitted_at_ms = "+sqlInt(at)+" WHERE request_id = "+sqlText(id),
+				"UPDATE request_responses SET submitted_at_ms = "+sqlInt(at)+" WHERE request_id = "+sqlText(id))
+		}
+		w.jsonCommand("x", "ackall", "--identity", sender)
+		before := w.everyTable()
+		list := func(input map[string]any) apiReply {
+			t.Helper()
+			return w.api("requests.list", input, "")
+		}
+		with := func(base map[string]any, extra map[string]any) map[string]any {
+			out := map[string]any{}
+			for k, v := range base {
+				out[k] = v
+			}
+			for k, v := range extra {
+				out[k] = v
+			}
+			return out
+		}
+		input := map[string]any{"originatorId": sender, "view": "results"}
+		first := list(input)
+		want := []any{ids[0]}
+		for i := 9; i >= 3; i-- {
+			want = append(want, ids[i])
+		}
+		if first.status != 0 || !reflect.DeepEqual(requestIDs(first), want) {
+			t.Fatalf("first page %v", requestIDs(first))
+		}
+		top := first.body["items"].([]any)[0].(map[string]any)
+		requireSubset(t, top, map[string]any{"recipientId": recipients[0], "kind": "request", "preview": "Prompt 0",
+			"responsePreview": "Reply 0            " + language, "previewTruncated": true,
+			"final.status": "retained", "final.submittedAtMs": float64(now - 989)})
+		if _, leaked := top["final"].(map[string]any)["response"]; leaked {
+			t.Fatalf("list carried the body %v", top)
+		}
+		if !reflect.DeepEqual(first.body["nextBefore"], map[string]any{"submittedAtMs": float64(now - 997), "requestId": ids[3]}) {
+			t.Fatalf("nextBefore %v", first.body["nextBefore"])
+		}
+		next := list(with(input, map[string]any{"before": first.body["nextBefore"]}))
+		if !reflect.DeepEqual(requestIDs(next), []any{ids[2], ids[1]}) || next.body["nextBefore"] != nil {
+			t.Fatalf("next page %v", next.body)
+		}
+		all := list(with(input, map[string]any{"limit": 50}))
+		if len(all.body["items"].([]any)) != 10 {
+			t.Fatalf("all %v", requestIDs(all))
+		}
+		// The answers view lists the same finals as metadata under its own cursor.
+		answers := map[string]any{"originatorId": sender, "view": "answers"}
+		answered := list(with(answers, map[string]any{"limit": 50}))
+		if answered.status != 0 || !reflect.DeepEqual(requestIDs(answered), requestIDs(all)) || answered.body["nextBefore"] != nil {
+			t.Fatalf("answers %v", answered.body)
+		}
+		head := answered.body["items"].([]any)[0].(map[string]any)
+		if _, ok := head["revision"].(float64); !ok || !reflect.DeepEqual(withoutKey(head, "revision"), map[string]any{"requestId": ids[0], "kind": "request",
+			"sender": map[string]any{"kind": "explicit", "identityId": sender}, "recipientId": recipients[0],
+			"answeredAtMs": float64(now - 989), "answer": "final", "acknowledged": true}) {
+			t.Fatalf("answer row %v", head)
+		}
+		answerFirst := list(with(answers, map[string]any{"limit": 3}))
+		if !reflect.DeepEqual(answerFirst.body["nextBefore"], map[string]any{"answeredAtMs": float64(now - 992), "requestId": ids[8]}) {
+			t.Fatalf("answers cursor %v", answerFirst.body["nextBefore"])
+		}
+		answerNext := list(with(answers, map[string]any{"limit": 50, "before": answerFirst.body["nextBefore"]}))
+		if !reflect.DeepEqual(append(requestIDs(answerFirst), requestIDs(answerNext)...), requestIDs(answered)) {
+			t.Fatal("answer pages differ from the whole list")
+		}
+		refuse := func(inputs ...map[string]any) {
+			t.Helper()
+			for _, invalid := range inputs {
+				if rejected := list(invalid); rejected.status != 1 || field(rejected.body, "error.code") != "API_INPUT_INVALID" {
+					t.Fatalf("%v: %v", invalid, rejected)
+				}
+			}
+		}
+		refuse(with(answers, map[string]any{"recipientId": recipients[0]}), with(answers, map[string]any{"roomId": newUUID()}),
+			with(answers, map[string]any{"limit": 51}), with(answers, map[string]any{"before": map[string]any{"submittedAtMs": now, "requestId": ids[0]}}))
+		// One recipient's finals, paged by the same submission cursor.
+		one := with(input, map[string]any{"recipientId": recipients[1]})
+		forOne := list(with(one, map[string]any{"limit": 50}))
+		ordered := requestIDs(forOne)
+		if forOne.status != 0 || len(ordered) != 5 {
+			t.Fatalf("one recipient %v", ordered)
+		}
+		for _, row := range forOne.body["items"].([]any) {
+			if row.(map[string]any)["recipientId"] != recipients[1] {
+				t.Fatalf("row %v", row)
+			}
+		}
+		var paged []any
+		var cursor any
+		for {
+			request := with(one, map[string]any{"limit": 2})
+			if cursor != nil {
+				request["before"] = cursor
+			}
+			page := list(request)
+			if page.status != 0 {
+				t.Fatalf("page %v", page)
+			}
+			paged = append(paged, requestIDs(page)...)
+			if cursor = page.body["nextBefore"]; cursor == nil {
+				break
+			}
+		}
+		if !reflect.DeepEqual(paged, ordered) {
+			t.Fatalf("paged %v, want %v", paged, ordered)
+		}
+		refuse(with(input, map[string]any{"roomId": newUUID()}), with(input, map[string]any{"recipientId": "not-a-uuid"}),
+			with(input, map[string]any{"recipientId": recipients[0], "roomId": newUUID()}),
+			with(input, map[string]any{"recipientId": recipients[0], "before": map[string]any{"preparedAtMs": now, "requestId": ids[0]}}),
+			with(input, map[string]any{"limit": 51}), with(input, map[string]any{"before": map[string]any{"preparedAtMs": now, "requestId": ids[0]}}))
+		detail := w.api("requests.show", map[string]any{"requestId": ids[0]}, "")
+		requireSubset(t, detail.body, map[string]any{"final.status": "retained", "final.response": hostile})
+		if detail.status != 0 || !reflect.DeepEqual(w.everyTable(), before) {
+			t.Fatal("result reads changed stored rows")
+		}
+		// Expired or missing bodies keep truthful headers and are not cleaned by this read.
+		w.mutate("UPDATE request_responses SET submitted_at_ms = "+sqlInt(now-dayMs)+", response_expires_at_ms = "+sqlInt(now-1)+" WHERE request_id = "+sqlText(ids[1]),
+			"UPDATE request_attempts SET response_submitted_at_ms = "+sqlInt(now-dayMs)+" WHERE request_id = "+sqlText(ids[1]),
+			"DELETE FROM request_responses WHERE request_id = "+sqlText(ids[2]))
+		expiredBefore := w.everyTable()
+		expired := list(with(input, map[string]any{"limit": 50}))
+		rows := map[any]map[string]any{}
+		for _, row := range expired.body["items"].([]any) {
+			rows[row.(map[string]any)["requestId"]] = row.(map[string]any)
+		}
+		requireSubset(t, rows[ids[1]], map[string]any{"final.status": "expired", "responsePreview": nil, "previewTruncated": false})
+		requireSubset(t, rows[ids[2]], map[string]any{"final.status": "unavailable", "responsePreview": nil, "previewTruncated": false})
+		if expired.status != 0 || !reflect.DeepEqual(w.everyTable(), expiredBefore) {
+			t.Fatal("listing expired results changed stored rows")
+		}
+	})
+}
