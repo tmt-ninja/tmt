@@ -358,6 +358,11 @@ func (a *boardApp) selectedJob() (LaneJob, bool) {
 // snapshotApplied keeps an in-flight conversation read; any other demand
 // is planned again after the next paint.
 func (a *boardApp) snapshotApplied() {
+	// Pane answers can land or grow without moving the request cursor.
+	// Keep the displayed page and its selection until the next read lands.
+	for _, session := range a.conversation.sessions {
+		session.paneFresh = false
+	}
 	if a.selected.requested == nil {
 		a.selected.revision++
 	}
