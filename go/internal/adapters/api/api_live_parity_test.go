@@ -51,12 +51,12 @@ func forEachLiveAPIRuntimeBinaries(t *testing.T, test func(t *testing.T, rt apiR
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	t.Cleanup(cancel)
 	core := filepath.Join(t.TempDir(), flavor.Binary)
-	args := []string{"-o", core}
+	var flags []string
 	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
+		flags = append(flags, "-tags=nativecompat")
 	}
-	if body, err := clitest.FixtureBuild(ctx, append(args, "../../../cmd/tmt")...).CombinedOutput(); err != nil {
-		t.Fatalf("build private Core: %v\n%s", err, body)
+	if err := clitest.LinkBuild(ctx, core, "../../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
 	}
 	for _, rt := range []apiRuntime{
 		{"go", core, flavor.EnvHome, home.DatabaseName},
@@ -160,6 +160,7 @@ var liveTerminalID = regexp.MustCompile(`term_[0-9a-f]{32}`)
 // Only ids, the state root, process ids and start tokens, and times are
 // normalized.
 func TestAPIMemberTerminalsMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	unknown := randomUUID(t)
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	pid := regexp.MustCompile(`"pid":\d+`)
@@ -227,6 +228,7 @@ func TestAPIMemberTerminalsMatchNativeBytes(t *testing.T) {
 // and terminal.resume and terminal.relaunch on a tmux member. Only ids, the
 // state root, process tokens and times are normalized.
 func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	unknown := randomUUID(t)
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	incarnation := regexp.MustCompile(`"paneIncarnation":"[^"]*"`)
@@ -317,6 +319,7 @@ func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
 // misses, its kept-pane stop and its closing stop, with whether the member's
 // pane survives each. Only ids, the root and times are normalized.
 func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	unknown := randomUUID(t)
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	answers := map[string][]string{}
@@ -471,6 +474,7 @@ func (s *liveAPISession) end() int {
 // progress frames. Only ids, the state root, times and run ids are
 // normalized.
 func TestAPISavedTerminalCommandsMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	answers := map[string][]string{}
@@ -631,6 +635,7 @@ func uuidRevision(answer, id string) int {
 // input shapes, an unknown terminal and the read after close. Only ids, the
 // state root and times are normalized.
 func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
+	t.Parallel()
 	answers := map[string][]string{}
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		t.Cleanup(w.closeAll)
@@ -718,6 +723,7 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 // answers that find nothing open. Only ids, the state root and times are
 // normalized.
 func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	unknown := "req_" + randomUUID(t)
 	answers := map[string][]string{}
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
@@ -796,6 +802,7 @@ var liveUUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // follow each answer. Ids, the root, the person's name and times are
 // normalized.
 func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
+	t.Parallel()
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	answers := map[string][]string{}
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {

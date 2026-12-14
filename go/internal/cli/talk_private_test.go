@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -359,12 +358,6 @@ type fixtureBuildResult struct {
 	err  error
 }
 
-var fixtureBuildCache = struct {
-	sync.Mutex
-	dir     string
-	results map[string]fixtureBuildResult
-}{results: make(map[string]fixtureBuildResult)}
-
 func TestMain(m *testing.M) {
 	if os.Getenv(bareVersionChildEnv) == "1" {
 		// TestBareVersionBuildsNoGrammar's child: only --version runs in it.
@@ -403,12 +396,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		status = 1
 	}
-	if fixtureBuildCache.dir != "" {
-		if err := os.RemoveAll(fixtureBuildCache.dir); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			status = 1
-		}
-	}
 	os.Exit(status)
 }
 
@@ -428,25 +415,12 @@ func buildPrivateFixture(t *testing.T, ctx context.Context, destination, pkg str
 }
 
 func cachedFixtureBuild(ctx context.Context, pkg string) fixtureBuildResult {
-	fixtureBuildCache.Lock()
-	defer fixtureBuildCache.Unlock()
-	if cached, ok := fixtureBuildCache.results[pkg]; ok {
-		return cached
+	var flags []string
+	if flavor.NativeCompatible {
+		flags = append(flags, "-tags=nativecompat")
 	}
-	if fixtureBuildCache.dir == "" {
-		dir, err := os.MkdirTemp("", "tmt-cli-fixtures-")
-		if err != nil {
-			return fixtureBuildResult{err: err}
-		}
-		fixtureBuildCache.dir = dir
-	}
-	path := filepath.Join(fixtureBuildCache.dir, fmt.Sprint(len(fixtureBuildCache.results)))
-	result := fixtureBuildResult{path: path}
-	if log, err := privateFixtureBuild(ctx, path, pkg).CombinedOutput(); err != nil {
-		result.err = fmt.Errorf("build %s: %w\n%s", pkg, err, log)
-	}
-	fixtureBuildCache.results[pkg] = result
-	return result
+	path, err := clitest.CachedBuild(ctx, pkg, flags...)
+	return fixtureBuildResult{path: path, err: err}
 }
 
 func TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing(t *testing.T) {

@@ -15,7 +15,7 @@ func keysTMT(t *testing.T, app *boardApp) *Core {
 	t.Helper()
 	t.Setenv("TMUX", "")
 	t.Setenv("HOME", t.TempDir())
-	config := app.snapshot().ConfigPath
+	config := sceneConfigFile(t, app)
 	return fakeTMT(t, `case "$1" in
 config) printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(config, "ops.toml")+`config.toml"}}' ;;
 *) exit 9 ;;

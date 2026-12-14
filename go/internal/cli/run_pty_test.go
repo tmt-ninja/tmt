@@ -1500,6 +1500,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if strings.HasPrefix(launch, "native-") && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
 		t.Skip("native-talk needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
 	}
+	// The in-process setup for existing identities and Pi needs a migrated
+	// database. Seed uses process-wide TMPDIR to validate the short socket root.
+	seed := launch == "pi" || launch == "run detached" || launch == "resume" || launch == "resume detached" || launch == "new"
+	if !seed {
+		t.Parallel()
+	}
 	world, err := os.MkdirTemp("/tmp", "g3-pty-")
 	if err != nil {
 		t.Fatal(err)
@@ -1512,11 +1518,19 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "pi" {
 		provider, providerFixture = filepath.Join(world, "pi"), "../../test/fixtures/fakepi"
 	}
-	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt")
+	var flags []string
+	if flavor.NativeCompatible {
+		flags = append(flags, "-tags=nativecompat")
+	}
+	if err := clitest.LinkBuild(ctx, bin, "../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
+	}
 	if launch == "pi-channel" {
 		provider = installPrivatePiChannelFake(t, ctx, world)
 	} else {
-		buildPrivateFixture(t, ctx, provider, providerFixture)
+		if err := clitest.LinkBuild(ctx, provider, providerFixture, flags...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	root, err := home.Resolve(func(key string) (string, bool) {
 		if key == flavor.EnvHome {
@@ -1527,8 +1541,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if launch == "pi" {
-		// Keep the fixture within Seed's temporary root and the socket path short.
+	if seed {
 		t.Setenv("TMPDIR", filepath.Dir(world))
 		storagetest.Seed(t, root.Dir)
 	} else if err := os.Mkdir(root.Dir, 0700); err != nil {

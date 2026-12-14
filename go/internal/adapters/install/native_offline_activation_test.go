@@ -20,6 +20,7 @@ import (
 )
 
 func TestOfflineCLIActivationMatchesNative(t *testing.T) {
+	t.Parallel()
 	// This row runs in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees it. This is the same
 	// refusal, stated here.
@@ -35,9 +36,8 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	binary := filepath.Join(world, "fixture-tmt")
-	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", binary, "../../../cmd/tmt")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build archive executable without running it: %v\n%s", err, output)
+	if err := clitest.LinkBuild(t.Context(), binary, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
 	}
 	executable, err := os.ReadFile(binary)
 	if err != nil {

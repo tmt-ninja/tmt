@@ -92,6 +92,7 @@ func TestChecklistOperationInputsAreTypedErrorsAndGrammarErrorsStayUsageErrors(t
 
 func TestChecklistAdmittedResultHasLiteralNullsCurrentLabelsAndDistinctEmptyStates(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	absent := invokeChecklist(t, f, "ls", "--room", clRoom)
 	room := `{"id":"` + clRoom + `","name":"product","available":true,"manager":false}`
 	if !absent.Complete || Encode(absent.Document) != `{"action":"list","current":{"room":`+room+`,"checklistId":null,"inventoryRevision":null,"items":[],"deletion":null},"totalCount":0,"matchedCount":0}` || f.opsExists() {
@@ -131,6 +132,7 @@ func TestChecklistAdmittedResultHasLiteralNullsCurrentLabelsAndDistinctEmptyStat
 
 func TestChecklistAnAgentAddsListsAndCompletesOnItsOwnListWithoutAnyUUID(t *testing.T) {
 	f := newChecklistFixture(t)
+	t.Parallel()
 	first := invokeChecklist(t, f, "add", "Rerun P02 on the final head").Document
 	if Path(first, "action") != "add" || Path(first, "changed") != true || Path(first, "current", "member", "id") != clWorker ||
 		Path(firstOf(Path(first, "current", "items")), "addedBy") != clWorker {
@@ -174,6 +176,7 @@ func TestChecklistAnAgentAddsListsAndCompletesOnItsOwnListWithoutAnyUUID(t *test
 func TestChecklistShowResolvesAUniqueItemPrefixAndNamesAmbiguousMissingAndShortOnes(t *testing.T) {
 	const sibling = "66667777-7777-4777-8777-777777777777"
 	f := newChecklistFixture(t)
+	t.Parallel()
 	for _, c := range [][3]string{{clItem, "absent", "First"}, {sibling, "1", "Second"}} {
 		created := invokeChecklist(t, f, "create", "--room", clRoom, "--member", "Worker", "--item", c[0], "--expect-inventory", c[1], c[2]).Document
 		if Path(created, "action") != "create" {

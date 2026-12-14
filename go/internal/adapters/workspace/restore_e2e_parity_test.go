@@ -48,13 +48,12 @@ type restoreRuntime struct {
 func restoreRuntimes(t *testing.T) []restoreRuntime {
 	t.Helper()
 	core := filepath.Join(t.TempDir(), flavor.Binary)
-	args := []string{"-o", core}
+	var flags []string
 	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
+		flags = append(flags, "-tags=nativecompat")
 	}
-	build := clitest.FixtureBuild(t.Context(), append(args, "../../../cmd/tmt")...)
-	if body, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build private Core: %v\n%s", err, body)
+	if err := clitest.CopyBuild(t.Context(), core, "../../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
 	}
 	runtimes := []restoreRuntime{{"go", core, flavor.EnvHome, home.DatabaseName, flavor.OptionNamespace, flavor.Binary}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {

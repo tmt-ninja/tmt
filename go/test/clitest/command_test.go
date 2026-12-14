@@ -262,3 +262,43 @@ func TestHostedOnlyRowIsRefusedAtBothDoorsOutsideActions(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedBuildSeparatesFlagsAndPrivateCopies(t *testing.T) {
+	const pkg = "../fixtures/fakehookcaller"
+	ctx := t.Context()
+	first, err := CachedBuild(ctx, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := CachedBuild(ctx, pkg)
+	if err != nil || first != again {
+		t.Fatalf("same build = %q, %v, want %q", again, err, first)
+	}
+	tagged, err := CachedBuild(ctx, pkg, "-tags=nativecompat")
+	if err != nil || first == tagged {
+		t.Fatalf("tagged build = %q, %v", tagged, err)
+	}
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := CopyBuild(ctx, dst, pkg); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "read-only")
+	if err := LinkBuild(ctx, linked, pkg); err != nil {
+		t.Fatal(err)
+	}
+	linkInfo, err := os.Stat(linked)
+	if err != nil || !os.SameFile(original, linkInfo) {
+		t.Fatalf("read-only fixture must use the completed build: %v", err)
+	}
+	if err := LinkBuild(ctx, dst, pkg); !os.IsExist(err) {
+		t.Fatalf("link over private copy: %v", err)
+	}
+	copyInfo, err := os.Stat(dst)
+	if err != nil || os.SameFile(original, copyInfo) || copyInfo.Size() != original.Size() || copyInfo.Mode()&0100 == 0 {
+		t.Fatalf("private executable = %v, %v", copyInfo, err)
+	}
+}

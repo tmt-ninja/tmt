@@ -10,6 +10,7 @@ import (
 func TestBoardRowActionsWalk(t *testing.T) {
 	for _, width := range []uint16{160, 100, 80, 60} {
 		t.Run(strconv.Itoa(int(width)), func(t *testing.T) {
+			t.Parallel()
 			a := sceneBoard(t, boardLooks()[0].look)
 			a.workspace.Selected = ptr(squadTarget(sceneRoom))
 			draw := func() string {

@@ -24,6 +24,7 @@ func percent(n uint16) SplitSize { return SplitSize{Value: n} }
 func leaf(p Pane) Split          { return Split{Pane: &p} }
 
 func TestUnsizedChildrenShareTheSplitAndGrowTakesWhatPercentagesLeave(t *testing.T) {
+	t.Parallel()
 	even, err := parseSplit(t, `{ direction = "top-bottom", panes = ["rows", "notes"] }`)
 	want := Split{Direction: TopBottom, Children: []SplitChild{{grow(1), leaf(PaneRows)}, {grow(1), leaf(PaneNotes)}}}
 	if err != nil || !reflect.DeepEqual(even, want) {
@@ -43,6 +44,7 @@ func TestUnsizedChildrenShareTheSplitAndGrowTakesWhatPercentagesLeave(t *testing
 }
 
 func TestSplitNestingReadsInOrderUpToThreeLevels(t *testing.T) {
+	t.Parallel()
 	three, err := parseSplit(t, `{ direction = "left-right", panes = ["rows", { direction = "top-bottom", panes = ["detail", { direction = "left-right", panes = ["notes", "replies"] }] }] }`)
 	if err != nil || !reflect.DeepEqual(three.Panes(), []Pane{PaneRows, PaneDetail, PaneNotes, PaneReplies}) {
 		t.Fatal(three, err)
@@ -54,6 +56,7 @@ func TestSplitNestingReadsInOrderUpToThreeLevels(t *testing.T) {
 }
 
 func TestSplitMistakesAreRefusedWithTheirPlace(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{
 		{`{ direction = "left-right", panes = ["notes"] }`, "must include rows"},
 		{`{ direction = "left-right", panes = ["rows", "rows"] }`, "rows twice"},
@@ -116,6 +119,7 @@ func (f *boardFixture) refused(body string) *SquadError {
 }
 
 func TestMembersIsTheDefaultBoardAndWorkflowPresetsKeepTheirOverrides(t *testing.T) {
+	t.Parallel()
 	f := newBoardFixture(t)
 	members := factoryBoard(ViewMembers)
 	for _, layout := range []string{"crew", "pr-queue", "minimal"} {
@@ -148,6 +152,7 @@ func TestMembersIsTheDefaultBoardAndWorkflowPresetsKeepTheirOverrides(t *testing
 }
 
 func TestBoardPresetsOverridesAndValidation(t *testing.T) {
+	t.Parallel()
 	f := newBoardFixture(t)
 	if got := f.board("[squad.x]\nlayout = \"crew\"\n[squad.x.board]\npanes=[\"rows\",\"notes\"]\nsizes=[60,40]\n"); !reflect.DeepEqual(got.Split, simpleSplit(LeftRight, []Pane{PaneRows, PaneNotes}, []uint16{60, 40})) {
 		t.Fatal(got.Split)
@@ -190,6 +195,7 @@ func TestBoardPresetsOverridesAndValidation(t *testing.T) {
 }
 
 func TestImplicitTeamPreservesSimpleBoardConfigsAndExplicitTeamIsStrict(t *testing.T) {
+	t.Parallel()
 	f := newBoardFixture(t)
 	if layout, _ := f.read("").Layout("x"); layout != LayoutTeam || !reflect.DeepEqual(f.board(""), factoryBoard(ViewMembers)) {
 		t.Fatal(layout)
@@ -212,6 +218,7 @@ func TestImplicitTeamPreservesSimpleBoardConfigsAndExplicitTeamIsStrict(t *testi
 }
 
 func TestFoldBelowValidatesWidthPanesAndModeWithPlacedErrors(t *testing.T) {
+	t.Parallel()
 	f := newBoardFixture(t)
 	for _, c := range [][2]string{
 		{"{ width = 0, panes = [] }", "width"},
@@ -239,6 +246,7 @@ func TestFoldBelowValidatesWidthPanesAndModeWithPlacedErrors(t *testing.T) {
 }
 
 func TestCollapsedIsStrictAndValidatesTheResolvedBoardBeforeUse(t *testing.T) {
+	t.Parallel()
 	f := newBoardFixture(t)
 	for _, layout := range []string{
 		"panes = [\"rows\", \"detail\"]\n",

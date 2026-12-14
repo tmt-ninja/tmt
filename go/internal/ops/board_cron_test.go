@@ -116,6 +116,7 @@ func TestBoardCronScopeAndKeys(t *testing.T) {
 
 func TestBoardCronReadAndRevalidate(t *testing.T) {
 	f := newCronFixture(t)
+	t.Parallel()
 	f.change(func(m *Object) { m.Set("caller", cronWorker) })
 	worker := f.actor(cronWorker)
 	job := f.must(f.add(worker, cronWorker))

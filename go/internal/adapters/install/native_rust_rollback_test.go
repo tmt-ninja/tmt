@@ -24,6 +24,7 @@ import (
 // (#6938, rollback is tmt-lead's condition 3). A Rust executable for another
 // CPU is refused before the prefix is opened.
 func TestNativeInstallTakesTheRustCLIReleaseAndUpgradesFromIt(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted-only rows (install, upgrade): they write provider or installation state, so they run only in GitHub Actions")
 	}
@@ -36,8 +37,8 @@ func TestNativeInstallTakesTheRustCLIReleaseAndUpgradesFromIt(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	installer := filepath.Join(world, "fixture-tmt")
-	if output, err := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", installer, "../../../cmd/tmt").CombinedOutput(); err != nil {
-		t.Fatalf("build the Go installer: %v\n%s", err, output)
+	if err := clitest.LinkBuild(t.Context(), installer, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
 	}
 	goExecutable, err := os.ReadFile(installer)
 	if err != nil {
