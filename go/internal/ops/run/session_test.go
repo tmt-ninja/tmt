@@ -17,13 +17,30 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
+func TestBoardRawConsecutiveEscapes(t *testing.T) {
+	esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
+	up := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyUp}, tui.KeyModNone)
+	for raw, want := range map[string][]tui.Event{
+		"\x1b\x1bq":               {esc, esc, tui.KeyInputEvent(tui.CharKey('q'), tui.KeyModNone)},
+		"\x1b\x1b[A":              {esc, up},
+		"\x1b\x1bOA":              {esc, up},
+		"\x1b\x1b[200~x\x1b[201~": {esc, tui.PasteInputEvent("x")},
+		"\x1b\x1b":                {esc, esc},
+	} {
+		if got := rawBoardEvents(t, raw); !reflect.DeepEqual(got, want) {
+			t.Errorf("input %q decoded as %+v, want %+v", raw, got, want)
+		}
+	}
+}
+
+func rawBoardEvents(t *testing.T, raw string) []tui.Event {
+	t.Helper()
 	in, out, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer in.Close()
-	if _, err := out.WriteString("\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~\x1b\x1bq"); err != nil {
+	if _, err := out.WriteString(raw); err != nil {
 		t.Fatal(err)
 	}
 	out.Close()
@@ -33,14 +50,16 @@ func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
 	for event := range events {
 		got = append(got, event)
 	}
+	return got
+}
+
+func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
+	got := rawBoardEvents(t, "\x1b\r\n\r\x1b[200~a\rb\nc\x1b[201~")
 	want := []tui.Event{
 		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModAlt),
 		tui.KeyInputEvent(tui.CharKey('j'), tui.KeyModControl),
 		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModNone),
 		tui.PasteInputEvent("a\rb\nc"),
-		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone),
-		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone),
-		tui.KeyInputEvent(tui.CharKey('q'), tui.KeyModNone),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded board events: %+v", got)

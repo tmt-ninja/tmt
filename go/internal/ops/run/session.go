@@ -39,13 +39,16 @@ func readInput(in *os.File, events chan<- tui.Event) {
 		}
 		buffer = append(buffer, chunk[:n]...)
 		for len(buffer) > 0 {
-			// tmux can deliver two dismissals and the next command in
-			// one read. Neither Escape is the other's Alt prefix.
+			// One dismissal can precede either another dismissal or a
+			// CSI/SS3 sequence. Leave the latter intact for the decoder.
 			if len(buffer) >= 2 && buffer[0] == '\x1b' && buffer[1] == '\x1b' {
 				esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
 				events <- esc
-				events <- esc
-				buffer = buffer[2:]
+				buffer = buffer[1:]
+				if len(buffer) > 1 && buffer[1] != '[' && buffer[1] != 'O' && buffer[1] != '\x1b' {
+					events <- esc
+					buffer = buffer[1:]
+				}
 				continue
 			}
 			event, used, ok := tui.DecodeInputEvent(buffer)
