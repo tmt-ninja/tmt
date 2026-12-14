@@ -19,7 +19,6 @@
     "direct-session.e2e.test.ts": 17,
     "discovery.e2e.test.ts": 4,
     "driver-consent.e2e.test.ts": 2,
-    "durable-identity.e2e.test.ts": 2,
     "durable-talk.e2e.test.ts": 27,
     "exchange-attention.e2e.test.ts": 7,
     "exchange-retention.e2e.test.ts": 2,
