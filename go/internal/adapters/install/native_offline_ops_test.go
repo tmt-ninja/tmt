@@ -29,7 +29,7 @@ func TestOfflineOpsActivationMatchesNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	command := filepath.Join(world, "fixture-tmt")
-	if err := clitest.CopyBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+	if err := clitest.LinkBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
 		t.Fatal(err)
 	}
 	const binary = "tmt-ops"
@@ -164,7 +164,7 @@ func TestOfflineExtensionProductsMatchNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	command := filepath.Join(world, "fixture-tmt")
-	if err := clitest.CopyBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+	if err := clitest.LinkBuild(t.Context(), command, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

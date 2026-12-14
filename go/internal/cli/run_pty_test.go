@@ -1516,11 +1516,19 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "pi" {
 		provider, providerFixture = filepath.Join(world, "pi"), "../../test/fixtures/fakepi"
 	}
-	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt")
+	var flags []string
+	if flavor.NativeCompatible {
+		flags = append(flags, "-tags=nativecompat")
+	}
+	if err := clitest.LinkBuild(ctx, bin, "../../cmd/tmt", flags...); err != nil {
+		t.Fatal(err)
+	}
 	if launch == "pi-channel" {
 		provider = installPrivatePiChannelFake(t, ctx, world)
 	} else {
-		buildPrivateFixture(t, ctx, provider, providerFixture)
+		if err := clitest.LinkBuild(ctx, provider, providerFixture, flags...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	root, err := home.Resolve(func(key string) (string, bool) {
 		if key == flavor.EnvHome {

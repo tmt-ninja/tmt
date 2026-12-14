@@ -55,7 +55,7 @@ func forEachLiveAPIRuntimeBinaries(t *testing.T, test func(t *testing.T, rt apiR
 	if flavor.NativeCompatible {
 		flags = append(flags, "-tags=nativecompat")
 	}
-	if err := clitest.CopyBuild(ctx, core, "../../../cmd/tmt", flags...); err != nil {
+	if err := clitest.LinkBuild(ctx, core, "../../../cmd/tmt", flags...); err != nil {
 		t.Fatal(err)
 	}
 	for _, rt := range []apiRuntime{

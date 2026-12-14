@@ -37,7 +37,7 @@ func TestNativeInstallTakesTheRustCLIReleaseAndUpgradesFromIt(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	installer := filepath.Join(world, "fixture-tmt")
-	if err := clitest.CopyBuild(t.Context(), installer, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+	if err := clitest.LinkBuild(t.Context(), installer, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
 		t.Fatal(err)
 	}
 	goExecutable, err := os.ReadFile(installer)

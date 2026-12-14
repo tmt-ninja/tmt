@@ -37,7 +37,7 @@ func FixtureBuild(ctx context.Context, args ...string) *exec.Cmd {
 
 // CachedBuild links a repository fixture once per package test process and
 // exact flag set. The result belongs to BeginProcessRoots. Callers that need
-// a particular basename, or may change the binary, must use CopyBuild.
+// a particular basename can use LinkBuild. Writers must use CopyBuild.
 func CachedBuild(ctx context.Context, pkg string, flags ...string) (string, error) {
 	if buildRoot == "" {
 		return "", errors.New("fixture build outside guarded process roots")
@@ -64,6 +64,17 @@ func CachedBuild(ctx context.Context, pkg string, flags ...string) (string, erro
 
 var buildRoot string
 var builds sync.Map
+
+// LinkBuild gives a read-only fixture its own executable name without
+// opening the inode for writing. On Linux a concurrent fork can otherwise
+// retain a writable descriptor until exec and cause ETXTBSY on first use.
+func LinkBuild(ctx context.Context, dst, pkg string, flags ...string) error {
+	path, err := CachedBuild(ctx, pkg, flags...)
+	if err != nil {
+		return err
+	}
+	return os.Link(path, dst)
+}
 
 // CopyBuild gives each world its own executable inode.
 func CopyBuild(ctx context.Context, dst, pkg string, flags ...string) error {

@@ -286,6 +286,17 @@ func TestCachedBuildSeparatesFlagsAndPrivateCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	linked := filepath.Join(t.TempDir(), "read-only")
+	if err := LinkBuild(ctx, linked, pkg); err != nil {
+		t.Fatal(err)
+	}
+	linkInfo, err := os.Stat(linked)
+	if err != nil || !os.SameFile(original, linkInfo) {
+		t.Fatalf("read-only fixture must use the completed build: %v", err)
+	}
+	if err := LinkBuild(ctx, dst, pkg); !os.IsExist(err) {
+		t.Fatalf("link over private copy: %v", err)
+	}
 	copyInfo, err := os.Stat(dst)
 	if err != nil || os.SameFile(original, copyInfo) || copyInfo.Size() != original.Size() || copyInfo.Mode()&0100 == 0 {
 		t.Fatalf("private executable = %v, %v", copyInfo, err)
