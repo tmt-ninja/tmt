@@ -2990,7 +2990,9 @@ svg.tmt-ui-tree-chevron {
   gap: var(--tmt-ui-space-xs);
   width: 168px;
   height: 32px;
-  padding: 0 var(--tmt-ui-space-xs) 0 var(--tmt-ui-space-s);
+  padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width)) 0
+    calc(var(--tmt-ui-space-s) - var(--tmt-ui-rule-width));
+  border: var(--tmt-ui-rule-width) solid transparent;
   border-radius: var(--tmt-ui-radius-pill);
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
@@ -3000,13 +3002,13 @@ svg.tmt-ui-tree-chevron {
 }
 .tmt-ui-document-tab[aria-selected='true'] {
   background: var(--tmt-ui-surface-command);
-  box-shadow: inset 0 0 0 var(--tmt-ui-rule-width) var(--tmt-ui-surface-rule);
+  border-color: var(--tmt-ui-surface-rule);
   color: var(--tmt-ui-color-text);
   font-weight: 500;
 }
 .tmt-ui-document-tab:focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: -2px;
+  border-color: var(--tmt-ui-color-focus);
+  outline: 0;
 }
 .tmt-ui-document-tab-title {
   flex: 1;
