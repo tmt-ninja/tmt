@@ -3679,6 +3679,13 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       "if: github.event_name != 'pull_request' && github.event_name != 'merge_group'"
     );
     expect(race).toContain('race-standalone.json');
+    const warm = race
+      .split('      - name: Warm the archive fixture build cache')[1]!
+      .split('\n      - ')[0]!;
+    expect(warm).not.toContain('if:');
+    expect(warm).toContain('go build -o /dev/null ./cmd/tmt');
+    expect(warm).toContain('go build -tags nativecompat -o /dev/null ./cmd/tmt');
+    expect(race.indexOf(warm)).toBeLessThan(race.indexOf('scripts/race-shards.py concurrent'));
     const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
     expect(smoke).toContain(`if: ${beforeMerge}`);
     expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');

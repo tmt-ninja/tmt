@@ -1169,6 +1169,11 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: tmux
+      # The archive test builds both CLI flavours without -race under a per-build deadline.
+      - name: Warm the archive fixture build cache
+        run: |
+          go build -o /dev/null ./cmd/tmt
+          go build -tags nativecompat -o /dev/null ./cmd/tmt
       - name: Check standalone concurrency on main
         if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-standalone.json"
