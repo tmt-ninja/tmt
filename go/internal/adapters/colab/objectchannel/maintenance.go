@@ -337,41 +337,60 @@ func (s *Slots) Rekey(ctx context.Context, c *Client, page RekeyPage, pageID str
 		if left == 0 {
 			return true, nil
 		}
-		if c == nil {
-			return true, ErrUnavailable
+		if err := s.swap(ctx, c, page, old, now); err != nil {
+			return true, err
 		}
-		if !cut.proven(old) {
-			return true, ErrDenied
+		left--
+	}
+	return false, nil
+}
+
+// Only a terminal stale base can start another attempt. Reopen the page
+// so a concurrent detach never resurrects the old attachment.
+func (s *Slots) swap(ctx context.Context, c *Client, page RekeyPage, old model.AttachmentDescriptor, now uint64) error {
+	for range 3 {
+		cut, err := page.Capture(ctx, old.Page)
+		if err != nil {
+			return err
+		}
+		current, listed := cut.find(old.AttachmentID)
+		if !listed {
+			return nil
+		}
+		if current != old || !cut.proven(old) {
+			return ErrDenied
+		}
+		if c == nil {
+			return ErrUnavailable
 		}
 		id, err := s.replacement(ctx, c, page, cut, old, now)
 		if err != nil {
-			return true, err
+			return err
 		}
 		x, err := s.load(id)
 		if err != nil {
-			return true, err
+			return err
 		}
 		var expected *[32]byte
 		if x.Sealed == nil {
 			raw, err := x.read("source", model.AttachmentPlaintextBytes)
 			if err != nil {
-				return true, err
+				return err
 			}
 			digest := sha256.Sum256(raw)
 			clear(raw)
 			expected = &digest
 		}
 		if _, err = s.Attach(ctx, id, expected, page, c); err != nil {
-			return true, err
+			if errors.Is(err, ErrStale) {
+				if _, statErr := s.load(id); errors.Is(statErr, os.ErrNotExist) {
+					continue
+				}
+			}
+			return err
 		}
-		if _, err = s.repair(ctx, page, id, now); err != nil {
-			return true, err
-		}
-		left--
-		cut, err = page.Capture(ctx, pageID)
-		if err != nil {
-			return true, err
-		}
+		_, err = s.repair(ctx, page, id, now)
+		return err
 	}
-	return false, nil
+	return ErrStale
 }

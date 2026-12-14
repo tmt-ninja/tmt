@@ -107,17 +107,20 @@ func (s *Slots) Attach(ctx context.Context, id string, expected *[32]byte, page 
 	if err != nil {
 		return Attached{}, err
 	}
+	if x.Sealed == nil && expected == nil {
+		return Attached{}, ErrInvalid
+	}
 	cut, err := page.Capture(ctx, x.Page)
 	if err != nil {
+		if x.Sealed == nil {
+			return Attached{}, errors.Join(err, x.dispose())
+		}
 		return Attached{}, err
 	}
 	if x.Done != nil {
 		return Attached{x.Sealed.Descriptor, cut.Writer.Revision}, nil
 	}
 	if x.Sealed == nil {
-		if expected == nil {
-			return Attached{}, ErrInvalid
-		}
 		if err = x.freeze(cut.Writer, *expected); err != nil {
 			return Attached{}, errors.Join(err, x.dispose())
 		}

@@ -25,9 +25,10 @@ type scenario struct {
 }
 type page struct {
 	client.Cut
-	events                   []string
-	edit, interrupt, crashed bool
-	old, newID               string
+	events             []string
+	edits              int
+	interrupt, crashed bool
+	old, newID         string
 }
 
 func (p *page) ReadKey(ctx context.Context, id string, ref model.AttachmentSelector) (client.Asset, client.Check, error) {
@@ -72,8 +73,9 @@ func (p *page) advance(event string) {
 	p.Writer.Revision = fmt.Sprintf("v1:%064x", len(p.events)+1)
 }
 func (p *page) PublishProof(ctx context.Context, proof model.AttachmentPublication) error {
-	if p.edit {
-		p.Writer.Revision = fmt.Sprintf("v1:%064x", 100)
+	if p.edits > 0 {
+		p.edits--
+		p.Writer.Revision = fmt.Sprintf("v1:%064x", 100+p.edits)
 	}
 	if p.Writer.Revision != proof.BaseRevision {
 		return client.ErrStale
@@ -106,6 +108,71 @@ func (p *page) PublishList(ctx context.Context, id, revision string, digest [32]
 	return nil
 }
 
+func testWriter() client.Writer {
+	return client.Writer{Revision: fmt.Sprintf("v1:%064x", 1), SourceDigest: sha256.Sum256([]byte("page")), SigningSeed: [32]byte{7}, Secret: [32]byte{8},
+		Context: model.ObjectContext{Space: "4kph3kmtxo7dinlvoixpw642ozfibd2w", Page: "00000000-0000-4000-8000-000000000002", AuthorDevice: "00000000-0000-4000-8000-000000000012", Kind: "asset", Namespace: "content", StreamSeq: "0", Epoch: "1", MembershipRevision: "2"}}
+}
+
+func TestUnsealedCaptureFailureDropsSource(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	slots, err := client.OpenSlots(layout)
+	check(t, err)
+	p := &page{Cut: client.Cut{Writer: testWriter()}, crashed: true}
+	src := []byte("private")
+	id, err := slots.Stage(p.Writer.Context.Page, "example.txt", "", src, 123)
+	check(t, err)
+	if _, err := slots.Attach(t.Context(), id, nil, p, nil); !errors.Is(err, client.ErrInvalid) {
+		t.Fatal("retry without a digest must leave unsealed staging alone")
+	}
+	digest := sha256.Sum256(src)
+	if _, err := slots.Attach(t.Context(), id, &digest, p, nil); !errors.Is(err, client.ErrUnavailable) {
+		t.Fatal("unexpected page capture outcome", err)
+	}
+	if _, err := os.Lstat(filepath.Join(layout.Directory, "attach-slots", id)); !os.IsNotExist(err) {
+		t.Fatal("unsealed plaintext survived capture failure")
+	}
+}
+
+func TestRekeyStaleSwap(t *testing.T) {
+	for _, edits := range []int{1, 4} {
+		t.Run(fmt.Sprintf("edits-%d", edits), func(t *testing.T) {
+			c, _ := paired(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+			check(t, err)
+			slots, err := client.OpenSlots(layout)
+			check(t, err)
+			p := &page{Cut: client.Cut{Writer: testWriter()}}
+			src := []byte("example")
+			digest := sha256.Sum256(src)
+			id, err := slots.Stage(p.Writer.Context.Page, "example.txt", "", src, 123)
+			check(t, err)
+			answer, err := slots.Attach(ctx, id, &digest, p, c)
+			check(t, err)
+			p.old = answer.Descriptor.AttachmentID
+			p.Writer.Context.Epoch = "2"
+			p.Writer.Secret[0]++
+			p.edits = edits
+			more, err := slots.Rekey(ctx, c, p, p.Writer.Context.Page, 124)
+			if edits == 1 {
+				check(t, err)
+				if more || p.edits != 0 || len(p.Listed) != 1 || p.newID != p.Listed[0].AttachmentID || p.newID == p.old || !slices.Equal(p.events, []string{"proof", "list", "proof", "swap"}) {
+					t.Fatal("stale swap did not settle exactly once")
+				}
+			} else if !more || !errors.Is(err, client.ErrStale) || p.edits != 1 || len(p.Listed) != 1 || p.Listed[0] != answer.Descriptor || len(p.events) != 2 {
+				t.Fatal("stale retry budget or original list changed")
+			}
+			pending, err := slots.Pending()
+			check(t, err)
+			if len(pending) != 0 {
+				t.Fatal("stale transfer survived")
+			}
+		})
+	}
+}
+
 func TestAttach(t *testing.T) {
 	body, err := os.ReadFile("testdata/attach.json")
 	check(t, err)
@@ -123,9 +190,11 @@ func TestAttach(t *testing.T) {
 			check(t, err)
 			slots, err := client.OpenSlots(layout)
 			check(t, err)
-			p := &page{edit: row.EditBeforeProof}
-			p.Writer = client.Writer{Revision: fmt.Sprintf("v1:%064x", 1), SourceDigest: sha256.Sum256([]byte("page")), SigningSeed: [32]byte{7}, Secret: [32]byte{8},
-				Context: model.ObjectContext{Space: "4kph3kmtxo7dinlvoixpw642ozfibd2w", Page: "00000000-0000-4000-8000-000000000002", AuthorDevice: "00000000-0000-4000-8000-000000000012", Kind: "asset", Namespace: "content", StreamSeq: "0", Epoch: "1", MembershipRevision: "2"}}
+			p := &page{}
+			if row.EditBeforeProof {
+				p.edits = 1
+			}
+			p.Writer = testWriter()
 			src := bytes.Repeat([]byte("example"), 10000)
 			expected := sha256.Sum256(src)
 			stage := func(old string) string {
