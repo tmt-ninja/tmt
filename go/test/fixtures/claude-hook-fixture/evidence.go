@@ -16,7 +16,16 @@ import (
 )
 
 func waitForFlush(wait flushWait) error {
-	stderr, err := hookfixture.Flush(wait.Node, wait.Script, wait.Directory)
+	var stderr string
+	var err error
+	if wait.Node == "" {
+		// Go process tests have no Node: the same barrier in Go.
+		if err = hookfixture.WaitQueue(wait.Directory); err != nil {
+			stderr = err.Error()
+		}
+	} else {
+		stderr, err = hookfixture.Flush(wait.Node, wait.Script, wait.Directory)
+	}
 	if err == nil {
 		return nil
 	}
@@ -92,7 +101,8 @@ func logTail(path string) (string, error) {
 
 func paneBadge() (string, error) {
 	pane, present := os.LookupEnv("TMUX_PANE")
-	if !present {
+	// Go process tests that assert no badge opt out, so no tmux read runs.
+	if !present || os.Getenv("TMT_TEST_BADGE") == "off" {
 		return "", nil
 	}
 	// The E2E harness supplies its own explicit socket, and its PATH wrapper
