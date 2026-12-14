@@ -31,7 +31,7 @@ import (
 // Worker only ran Codex, so Claude has no record and native select_command
 // (resume.rs:261-271) relaunches bare Claude with the handoff.
 func TestResumeDriverSwitchMatchesNative(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), privateFixtureTimeoutScale*120*time.Second)
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)

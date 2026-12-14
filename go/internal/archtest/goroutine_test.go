@@ -10,12 +10,9 @@ import (
 )
 
 // concurrentPackages are the only production packages that start goroutines.
-// Ben (12-10, #6938): race detection is scoped to them, so the race job that
-// runs on every dispatch tests these packages (all but internal/cli, whose
-// race run is nightly with the full race shards). A new go statement
-// elsewhere fails here: move the concurrency into one of these packages, or
-// add the package here and to the race-concurrent job in .github/workflows/go.yml
-// in the same change, with the lead.
+// For a new go statement elsewhere, move the concurrency into an existing
+// owner or agree the new owner with the lead and update this list and
+// the corresponding CI race selection together.
 var concurrentPackages = []string{
 	"internal/cli",
 	"internal/adapters/pty",
