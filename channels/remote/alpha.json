@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "product": "remote",
   "channel": "alpha",
-  "version": "0.1.0-alpha.397",
-  "tag": "tmt-remote-v0.1.0-alpha.397",
+  "version": "0.1.0-alpha.398",
+  "tag": "tmt-remote-v0.1.0-alpha.398",
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-remote-v0.1.0-alpha.397/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-remote-v0.1.0-alpha.398/tmt-release-record.json",
     "size": 1331,
-    "sha256": "0a8c8897f249c45c8cff6df98712dbc71316dbdf23e970bd23d0509fc6c0f69f"
+    "sha256": "75ad38991309e1d4ea9012f8f2284893188cc3aa3ae8c849d9908a091d260e6a"
   }
 }
