@@ -90,3 +90,11 @@ func bufferContains(buffer *tui.Buffer, text string) bool {
 	}
 	return false
 }
+
+func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
+	launch, err := AdmitBoard(core, options)
+	if err != nil {
+		return nil, err
+	}
+	return launch.Configure(core)
+}
