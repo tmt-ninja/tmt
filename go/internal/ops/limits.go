@@ -146,6 +146,10 @@ type limitEntry struct {
 type limitStore struct {
 	entries []limitEntry
 	labels  map[string]string
+	// directory is where the board saves the store; "" keeps it in memory.
+	directory string
+	changed   bool
+	savedAtMs uint64
 }
 
 func (s *limitStore) find(p limitProvider) int {
@@ -229,7 +233,7 @@ func limitSample(row any) (limitReading, bool) {
 
 // loadLimits reads the cache; a missing, oversized or malformed file is empty.
 func loadLimits(directory string) *limitStore {
-	store := &limitStore{labels: map[string]string{}}
+	store := &limitStore{labels: map[string]string{}, directory: directory}
 	if directory == "" {
 		return store
 	}

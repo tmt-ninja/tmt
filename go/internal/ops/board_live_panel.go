@@ -109,15 +109,32 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 			}
 			b.SetString(quota-short, row, label, a.role(clistyle.RoleText))
 		}
+		// The forecast's outcome colours the balance it projects; its label
+		// ("Out Mo 14:05") and the reset clock fit their 12 and 9 cells.
+		outlook, projected, resets := muted, "—", ""
+		if week != nil && g.limit != nil {
+			if weekly := g.limit.weeklyForecast(a.nowMS); weekly != nil {
+				resets = a.providerClock(weekly.resetsAtMs)
+				switch weekly.worst.kind {
+				case outcomeRunsOut:
+					outlook, projected = a.role(clistyle.RoleBlocked), "Out "+a.providerClock(weekly.worst.runsOutAt)
+				case outcomeLasts:
+					outlook, projected = a.role(clistyle.RoleWorking), "Past reset"
+				}
+			}
+		}
 		if week != nil {
-			used := uint16(math.Round(week.left * float64(gauge) / 100))
-			b.SetString(quota, row, strings.Repeat("▰", int(used)), muted)
+			used := uint16(math.Round(min(max(week.left, 0), 100) * float64(gauge) / 100))
+			b.SetString(quota, row, strings.Repeat("▰", int(used)), outlook)
 			b.SetString(quota+used, row, strings.Repeat("▱", int(gauge-used)), dim)
-			b.SetString(balance, row, fmt.Sprintf("%4.0f%%", week.left), muted)
+			b.SetString(balance, row, fmt.Sprintf("%4.0f%%", week.left), outlook)
 		} else {
 			b.SetString(balance, row, "   —", muted)
 		}
-		b.SetString(forecast, row, "—", muted)
+		b.SetString(forecast, row, projected, outlook)
+		if reset > 0 && resets != "" {
+			b.SetString(forecast+15, row, resets, muted)
+		}
 	}
 }
 

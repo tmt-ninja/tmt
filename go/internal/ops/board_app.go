@@ -35,6 +35,9 @@ type boardView struct {
 	replies []*Object
 	// homeRate is each squad's held rate observation, by squad name.
 	homeRate map[string]rateView
+	// limits are the provider standings sampled with this read; nil when
+	// the sample read nothing.
+	limits []limitStanding
 }
 
 // rateView is a squad's roster input and its token-rate settings.

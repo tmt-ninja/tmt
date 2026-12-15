@@ -32,6 +32,9 @@ type BoardSession struct {
 	restart *boardResume
 	// exec replaces the process (execLauncher; a fake in tests).
 	exec func(*reloadLauncher) error
+	// limits samples provider limits with each read; only the read lane
+	// touches it, one read at a time.
+	limits *limitSampler
 }
 
 // envDepth is Depth::from_env for the board's own terminal.
@@ -227,7 +230,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 			break
 		}
 	}
-	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher}
+	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher, limits: newLimitSampler(cacheDirectory("limits"))}
 	if board.layer == "" {
 		board.layer = "default"
 	}
@@ -387,7 +390,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 		prior = ptr(s.Preferences.LiveWindow)
 	}
 	return LaneJob{work: func(core *Core) func(a *boardApp) {
-		view, err := loadBoardView(core)
+		view, err := loadBoardView(core, b.limits)
 		return func(a *boardApp) {
 			b.reading = false
 			defer func() {
@@ -406,6 +409,10 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				view.home.workspace.Preferences.LiveWindow = s.Preferences.LiveWindow
 			}
 			a.err, a.view = nil, view
+			// A sample that read nothing keeps the held standings.
+			if view.limits != nil {
+				a.limits = view.limits
+			}
 			b.refresh = view.refresh
 			a.sampleMeters(nowMS())
 			a.observeCursor(view.cursor)
@@ -445,8 +452,9 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 	}}, true
 }
 
-// loadBoardView is refresh.rs load for the home view.
-func loadBoardView(core *Core) (*boardView, *SquadError) {
+// loadBoardView is refresh.rs load for the home view, with the limits
+// sample from the same listing.
+func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	cursor := changeCursor(core)
 	squads, err := ListSquads(core)
 	if err != nil {
@@ -470,6 +478,9 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 		return nil, err
 	}
 	view := &boardView{cursor: cursor, home: home, homeRate: rates, refresh: refresh}
+	if limits != nil {
+		view.limits = limits.sample(core, listed, nowMS(), time.Now())
+	}
 	if home != nil {
 		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
 	}
