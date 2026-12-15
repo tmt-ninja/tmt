@@ -32,97 +32,140 @@ func Diff(previous, next *Buffer) []CellUpdate {
 		if !current.Skip && (previous == nil || current != before || invalidated > 0) && skip == 0 {
 			updates = append(updates, CellUpdate{X: next.Area.X + uint16(i%width), Y: next.Area.Y + uint16(i/width), Cell: current})
 		}
-		currentWidth := clistyle.DisplayWidth(current.Symbol)
+		currentWidth := symbolWidth(current.Symbol)
 		skip = max(currentWidth-1, 0)
-		invalidated = max(max(currentWidth, clistyle.DisplayWidth(before.Symbol)), invalidated) - 1
+		invalidated = max(max(currentWidth, symbolWidth(before.Symbol)), invalidated) - 1
 		invalidated = max(invalidated, 0)
 	}
 	return updates
 }
 
-func colorSGR(c Color, background bool) string {
-	base := 30
-	if background {
-		base = 40
+// symbolWidth is a cell symbol's display width; a printable ASCII byte, the
+// common cell, skips the grapheme width tables.
+func symbolWidth(symbol string) int {
+	if len(symbol) == 1 && symbol[0] >= 0x20 && symbol[0] < 0x7f {
+		return 1
 	}
-	switch c.Kind {
-	case ColorReset:
-		return strconv.Itoa(base + 9)
-	case ColorIndexed:
-		return strconv.Itoa(base+8) + ";5;" + strconv.Itoa(int(c.Index))
-	case ColorRGB:
-		return strconv.Itoa(base+8) + ";2;" + strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
-	case ColorDarkGray, ColorLightRed, ColorLightGreen, ColorLightYellow, ColorLightBlue, ColorLightMagenta, ColorLightCyan, ColorWhite:
-		return strconv.Itoa(base + 60 + int(c.Kind-ColorDarkGray))
-	}
-	// Black, Red … Gray are the eight normal colors.
-	return strconv.Itoa(base + int(c.Kind-ColorBlack))
+	return clistyle.DisplayWidth(symbol)
 }
 
-// modifierSGR is ratatui's ModifierDiff: what turns from into to.
-func modifierSGR(from, to Modifier) []string {
-	var codes []string
-	removed, added := from&^to, to&^from
-	off := []struct {
-		m    Modifier
-		code string
-	}{{ModifierReversed, "27"}, {ModifierBold, "22"}, {ModifierItalic, "23"}, {ModifierUnderlined, "24"},
-		{ModifierDim, "22"}, {ModifierCrossedOut, "29"}, {ModifierSlowBlink, "25"}, {ModifierRapidBlink, "25"}, {ModifierHidden, "28"}}
-	for _, each := range off {
-		if removed&each.m == 0 {
-			continue
-		}
-		codes = append(codes, each.code)
-		// 22 clears both bold and dim: put back the one that stays.
-		if each.m == ModifierBold && to&ModifierDim != 0 {
-			codes = append(codes, "2")
-		}
-		if each.m == ModifierDim && to&ModifierBold != 0 {
-			codes = append(codes, "1")
-		}
-	}
-	on := []struct {
-		m    Modifier
-		code string
-	}{{ModifierReversed, "7"}, {ModifierBold, "1"}, {ModifierItalic, "3"}, {ModifierUnderlined, "4"},
-		{ModifierDim, "2"}, {ModifierCrossedOut, "9"}, {ModifierSlowBlink, "5"}, {ModifierRapidBlink, "6"}, {ModifierHidden, "8"}}
-	for _, each := range on {
-		if added&each.m != 0 {
-			codes = append(codes, each.code)
-		}
-	}
-	return codes
-}
+// modifierOff and modifierOn are ratatui's ModifierDiff codes, in its order.
+var modifierOff = []struct {
+	m    Modifier
+	code string
+}{{ModifierReversed, "27"}, {ModifierBold, "22"}, {ModifierItalic, "23"}, {ModifierUnderlined, "24"},
+	{ModifierDim, "22"}, {ModifierCrossedOut, "29"}, {ModifierSlowBlink, "25"}, {ModifierRapidBlink, "25"}, {ModifierHidden, "28"}}
+
+var modifierOn = []struct {
+	m    Modifier
+	code string
+}{{ModifierReversed, "7"}, {ModifierBold, "1"}, {ModifierItalic, "3"}, {ModifierUnderlined, "4"},
+	{ModifierDim, "2"}, {ModifierCrossedOut, "9"}, {ModifierSlowBlink, "5"}, {ModifierRapidBlink, "6"}, {ModifierHidden, "8"}}
 
 // WriteUpdates encodes updates as terminal output, ending with the colors
-// and attributes reset.
+// and attributes reset. Sequences are appended to one scratch buffer, so a
+// repaint allocates per frame, not per cell.
 func WriteUpdates(out *strings.Builder, updates []CellUpdate) {
 	fg, bg, modifier := ResetColor, ResetColor, ModifierEmpty
 	last := struct {
 		x, y uint16
 		ok   bool
 	}{}
+	scratch := make([]byte, 0, 64)
+	out.Grow(len(updates) * 2)
 	for _, update := range updates {
+		scratch = scratch[:0]
 		if !last.ok || update.Y != last.y || update.X != last.x+1 {
-			out.WriteString("\x1b[" + strconv.Itoa(int(update.Y)+1) + ";" + strconv.Itoa(int(update.X)+1) + "H")
+			scratch = append(scratch, "\x1b["...)
+			scratch = strconv.AppendInt(scratch, int64(update.Y)+1, 10)
+			scratch = append(scratch, ';')
+			scratch = strconv.AppendInt(scratch, int64(update.X)+1, 10)
+			scratch = append(scratch, 'H')
 		}
 		last.x, last.y, last.ok = update.X, update.Y, true
 		cell := update.Cell
 		if cell.Modifier != modifier {
-			if codes := modifierSGR(modifier, cell.Modifier); len(codes) > 0 {
-				out.WriteString("\x1b[" + strings.Join(codes, ";") + "m")
-			}
+			scratch = appendModifierSGR(scratch, modifier, cell.Modifier)
 			modifier = cell.Modifier
 		}
 		if cell.Fg != fg {
-			out.WriteString("\x1b[" + colorSGR(cell.Fg, false) + "m")
+			scratch = appendColorSGR(scratch, cell.Fg, false)
 			fg = cell.Fg
 		}
 		if cell.Bg != bg {
-			out.WriteString("\x1b[" + colorSGR(cell.Bg, true) + "m")
+			scratch = appendColorSGR(scratch, cell.Bg, true)
 			bg = cell.Bg
 		}
+		out.Write(scratch)
 		out.WriteString(cell.Symbol)
 	}
 	out.WriteString("\x1b[39m\x1b[49m\x1b[0m")
+}
+
+// appendColorSGR appends colorSGR's sequence without building strings.
+func appendColorSGR(dst []byte, c Color, background bool) []byte {
+	base := int64(30)
+	if background {
+		base = 40
+	}
+	dst = append(dst, "\x1b["...)
+	switch c.Kind {
+	case ColorReset:
+		dst = strconv.AppendInt(dst, base+9, 10)
+	case ColorIndexed:
+		dst = strconv.AppendInt(dst, base+8, 10)
+		dst = append(dst, ";5;"...)
+		dst = strconv.AppendInt(dst, int64(c.Index), 10)
+	case ColorRGB:
+		dst = strconv.AppendInt(dst, base+8, 10)
+		dst = append(dst, ";2;"...)
+		dst = strconv.AppendInt(dst, int64(c.R), 10)
+		dst = append(dst, ';')
+		dst = strconv.AppendInt(dst, int64(c.G), 10)
+		dst = append(dst, ';')
+		dst = strconv.AppendInt(dst, int64(c.B), 10)
+	case ColorDarkGray, ColorLightRed, ColorLightGreen, ColorLightYellow, ColorLightBlue, ColorLightMagenta, ColorLightCyan, ColorWhite:
+		dst = strconv.AppendInt(dst, base+60+int64(c.Kind-ColorDarkGray), 10)
+	default:
+		// Black, Red … Gray are the eight normal colors.
+		dst = strconv.AppendInt(dst, base+int64(c.Kind-ColorBlack), 10)
+	}
+	return append(dst, 'm')
+}
+
+// appendModifierSGR appends ratatui's ModifierDiff from from to to as one
+// sequence, nothing when nothing changes.
+func appendModifierSGR(dst []byte, from, to Modifier) []byte {
+	start, count := len(dst), 0
+	dst = append(dst, "\x1b["...)
+	code := func(c string) {
+		if count > 0 {
+			dst = append(dst, ';')
+		}
+		dst = append(dst, c...)
+		count++
+	}
+	removed, added := from&^to, to&^from
+	for _, each := range modifierOff {
+		if removed&each.m == 0 {
+			continue
+		}
+		code(each.code)
+		// 22 clears both bold and dim: put back the one that stays.
+		if each.m == ModifierBold && to&ModifierDim != 0 {
+			code("2")
+		}
+		if each.m == ModifierDim && to&ModifierBold != 0 {
+			code("1")
+		}
+	}
+	for _, each := range modifierOn {
+		if added&each.m != 0 {
+			code(each.code)
+		}
+	}
+	if count == 0 {
+		return dst[:start]
+	}
+	return append(dst, 'm')
 }

@@ -121,8 +121,23 @@ func FitLines(text string, width uint16, flow TextFlow, align clistyle.Align) []
 	if width == 0 {
 		return nil
 	}
-	escaped := clistyle.Escape(text)
 	w := int(width)
+	var result []string
+	wrapEscaped(clistyle.Escape(text), w, flow, func(segment string, last bool) {
+		if last {
+			result = append(result, fitEscaped(segment, w, flow.Kind == TextFlowMiddle, flow.Kind != TextFlowClip, align))
+		} else {
+			result = append(result, fitEscaped(segment, w, false, false, align))
+		}
+	})
+	return result
+}
+
+// wrapEscaped walks the visual lines of escaped text within width w: each
+// call gets a line's text before fitting, and last marks the line that
+// keeps the flow's overflow marker. Measuring counts lines without
+// building them.
+func wrapEscaped(escaped string, w int, flow TextFlow, line func(segment string, last bool)) {
 	limit := 1
 	wrapping := false
 	switch flow.Kind {
@@ -133,23 +148,15 @@ func FitLines(text string, width uint16, flow TextFlow, align clistyle.Align) []
 		limit = int(flow.Lines)
 		wrapping = true
 	}
-
 	remaining := escaped
-	var result []string
 	for index := 0; index < limit; index++ {
 		head := graphemePrefix(remaining, w)
 		if !wrapping || len(head) == len(remaining) || index+1 == limit {
-			result = append(result, fitEscaped(
-				remaining,
-				w,
-				flow.Kind == TextFlowMiddle,
-				flow.Kind != TextFlowClip,
-				align,
-			))
+			line(remaining, true)
 			break
 		}
 		if head == "" {
-			result = append(result, fitEscaped(remaining, w, false, true, align))
+			line(remaining, true)
 			break
 		}
 		split := len(head)
@@ -161,16 +168,9 @@ func FitLines(text string, width uint16, flow TextFlow, align clistyle.Align) []
 				split = at
 			}
 		}
-		result = append(result, fitEscaped(
-			strings.TrimRightFunc(remaining[:split], unicode.IsSpace),
-			w,
-			false,
-			false,
-			align,
-		))
+		line(strings.TrimRightFunc(remaining[:split], unicode.IsSpace), false)
 		remaining = strings.TrimLeftFunc(remaining[split:], unicode.IsSpace)
 	}
-	return result
 }
 
 func isAllWhitespace(s string) bool {
@@ -212,6 +212,10 @@ func MeasureText(text string, flow TextFlow, space Space) [2]uint16 {
 		width = uint16(maxWord)
 	}
 	outW := min(natural, width)
-	outH := uint16(min(len(TextLines(text, width, flow)), math.MaxUint16))
+	lines := 0
+	if width > 0 {
+		wrapEscaped(escaped, int(width), flow, func(string, bool) { lines++ })
+	}
+	outH := uint16(min(lines, math.MaxUint16))
 	return [2]uint16{outW, outH}
 }
