@@ -1,0 +1,297 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// codexChannelWorld is the codex-channel e2e fixture: the Go
+// codex-channel-fixture as "codex", channels opted in through config, and
+// a launch pane per session.
+type codexChannelWorld struct {
+	w      *cliProcessWorld
+	base   *cliProcessWorld
+	server *tmuxtest.Server
+	codex  string
+}
+
+type codexSession struct {
+	pane, log string
+	channel   bool
+	step      runStep
+}
+
+func (w *cliProcessWorld) newCodexChannelWorld() *codexChannelWorld {
+	w.t.Helper()
+	writeFixture(w.t, w.config, `{"experimental":{"channel":true}}`)
+	base, server := w.paneCaller()
+	codex := filepath.Join(w.t.TempDir(), "codex")
+	if err := clitest.LinkBuild(w.t.Context(), codex, "../../test/fixtures/codex-channel-fixture"); err != nil {
+		w.t.Fatalf("link codex-channel-fixture: %v", err)
+	}
+	return &codexChannelWorld{w, base, server, codex}
+}
+
+// start launches "run [--channel|--no-channel] -s name codex" in a new pane;
+// channel is "on", "off" or "default".
+func (c *codexChannelWorld) start(name, channel string, extra map[string]string) codexSession {
+	c.w.t.Helper()
+	dir := c.w.t.TempDir()
+	log := filepath.Join(dir, name+".log")
+	peer, err := json.Marshal(map[string]any{"executable": c.w.executable, "args": []string{}})
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	env := map[string]string{"HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
+	for key, value := range extra {
+		env[key] = value
+	}
+	args := []string{"run"}
+	switch channel {
+	case "on":
+		args = append(args, "--channel")
+	case "off":
+		args = append(args, "--no-channel")
+	}
+	args = append(args, "-s", name, c.codex)
+	pane, loop := c.w.runLoopPane(c.base, c.server, env)
+	return codexSession{pane: pane, log: log, channel: channel == "on", step: loop.start(args...)}
+}
+
+// events are the fixture's complete JSON lines named name.
+func (s codexSession) events(t *testing.T, name string) []map[string]any {
+	t.Helper()
+	file, err := os.Open(s.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var out []map[string]any
+	reader := bufio.NewReader(file)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			break // an incomplete last line is still being written
+		}
+		var event map[string]any
+		if json.Unmarshal([]byte(line), &event) == nil && event["event"] == name {
+			out = append(out, event)
+		}
+	}
+	return out
+}
+
+// records are the Codex channel records under the state root.
+func (c *codexChannelWorld) records() []map[string]any {
+	c.w.t.Helper()
+	dir := filepath.Join(c.w.root, "channels", "codex")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			record := jsonValue(c.w.t, mustRead(c.w.t, filepath.Join(dir, entry.Name()))).(map[string]any)
+			record["_file"] = filepath.Join(dir, entry.Name())
+			out = append(out, record)
+		}
+	}
+	return out
+}
+
+// ready waits for the fixture foreground, its admission and, opted in, its
+// channel Ready (the e2e bounds: 30 s start, 15 s admission).
+func (c *codexChannelWorld) ready(s codexSession) {
+	t := c.w.t
+	t.Helper()
+	waitWithin(t, 30*time.Second, "mock foreground started", func() bool { return len(s.events(t, "started")) == 1 })
+	deadline := time.Now().Add(15 * time.Second)
+	waitWithin(t, 15*time.Second, "foreground admitted", func() bool {
+		return c.base.withPane(s.pane).jsonCommand("whoami")["sessionState"] == "running"
+	})
+	if s.channel {
+		foreground := s.events(t, "started")[0]["pid"]
+		waitWithin(t, time.Until(deadline), "channel Ready for the admitted foreground", func() bool {
+			for _, record := range c.records() {
+				if field(record, "foreground.state") == "known" && field(record, "foreground.process.pid") == foreground && field(record, "ready.thread") != nil {
+					return true
+				}
+			}
+			return false
+		})
+	}
+}
+
+func (c *codexChannelWorld) quit(s codexSession) {
+	c.w.t.Helper()
+	writeFixture(c.w.t, s.log+".quit", "")
+	if code := s.step.wait(); code != "0" {
+		c.w.t.Fatalf("launcher exit %s", code)
+	}
+}
+
+func (c *codexChannelWorld) capture(pane string) string {
+	return c.server.Run("capture-pane", "-p", "-J", "-S", "-200", "-t", pane)
+}
+
+// writes are the traced input calls that target pane.
+func writes(trace *tmuxTrace, pane string) []string {
+	target := regexp.MustCompile(regexp.QuoteMeta(pane) + `([^0-9]|$)`)
+	var out []string
+	for _, line := range trace.invocations() {
+		name, _, _ := strings.Cut(line, "\t")
+		if (name == "send-keys" || name == "paste-buffer" || name == "load-buffer" || name == "set-buffer") && target.MatchString(line) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func (c *codexChannelWorld) requirePlainPaste(s codexSession, name, message string) {
+	t := c.w.t
+	t.Helper()
+	traced, trace := traceTmux(t, c.base)
+	if result := traced.run("talk", name, message, "--detach", "--json"); result.ExitCode != 0 {
+		t.Fatalf("talk %+v", result)
+	}
+	waitWithin(t, 10*time.Second, "foreground processed paste", func() bool {
+		for _, event := range s.events(t, "paste") {
+			if line, _ := event["line"].(string); strings.Contains(line, message) {
+				return true
+			}
+		}
+		return false
+	})
+	if len(s.events(t, "queue")) != 0 || len(writes(trace, s.pane)) == 0 {
+		t.Fatalf("queue %v writes %q", s.events(t, "queue"), writes(trace, s.pane))
+	}
+}
+
+// codexChannelRuntime runs the go arm only: the frozen native oracle
+// predates the current Codex launch arguments (its Default run adds
+// --add-dir and launch hooks) and the strict missing-app-server refusal.
+func codexChannelRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)) {
+	t.Helper()
+	runCLIWorlds(t, false, test)
+}
+
+// Ported: Codex channel launch cases that need no provider hooks
+// (codex-channel.e2e). The fixture is the Go codex-channel-fixture.
+func TestCodexChannelProcess(t *testing.T) {
+	t.Parallel()
+	if flavor.Trial {
+		t.Skip("channels are not in the trial build")
+	}
+	// Ported: Default launches plain Codex without enrollment and processes
+	// paste.
+	t.Run("default plain", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Default", "default", nil)
+			c.ready(worker)
+			if len(c.records()) != 0 || len(worker.events(t, "thread-start")) != 0 || len(worker.events(t, "attached")) != 0 {
+				t.Fatal("Default enrolled a channel")
+			}
+			args, _ := worker.events(t, "started")[0]["args"].([]any)
+			if len(args) != 3 || args[0] != "--no-daemon" || args[1] != "-c" || !strings.Contains(args[2].(string), " __digest-hook codex --discover-launch") {
+				t.Fatalf("started args %v", args)
+			}
+			if strings.Contains(c.capture(worker.pane), "uses paste delivery:") {
+				t.Fatal("Default printed a paste-delivery notice")
+			}
+			c.requirePlainPaste(worker, "Default", "default plain control")
+			c.quit(worker)
+			if len(c.records()) != 0 {
+				t.Fatal("records left")
+			}
+		})
+	})
+
+	// Ported: explicit opt-in enrolls on a qualified build and cleans the
+	// owned endpoint on Ctrl-C.
+	t.Run("opt-in Ctrl-C cleanup", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("OptIn", "on", nil)
+			c.ready(worker)
+			records := c.records()
+			if len(records) != 1 {
+				t.Fatalf("records %v", records)
+			}
+			record := records[0]
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.run("talk", "OptIn", "opt-in native", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			if len(worker.events(t, "queue")) != 1 || len(worker.events(t, "paste")) != 0 || len(writes(trace, worker.pane)) != 0 {
+				t.Fatalf("queue %v paste %v writes %q", worker.events(t, "queue"), worker.events(t, "paste"), writes(trace, worker.pane))
+			}
+			c.server.Run("send-keys", "-t", worker.pane, "C-c")
+			if code := worker.step.wait(); code != "130" {
+				t.Fatalf("Ctrl-C exit %s", code)
+			}
+			serverPID := int64(field(record, "ready.server.pid").(float64))
+			file := record["_file"].(string)
+			generation := filepath.Join(filepath.Dir(file), record["generation"].(string))
+			waitWithin(t, 10*time.Second, "endpoint, capability and record cleanup", func() bool {
+				_, fileErr := os.Stat(file)
+				_, generationErr := os.Stat(generation)
+				return !w.processAlive(serverPID) && os.IsNotExist(fileErr) && os.IsNotExist(generationErr)
+			})
+		})
+	})
+
+	// Ported: an unqualified build, a qualification advisory and a missing
+	// app-server do not affect plain Default launch; strict mode fails.
+	for _, failure := range []struct {
+		reason string
+		extra  map[string]string
+	}{
+		{"unqualified build", map[string]string{"MOCK_VERSION": "0.160.1"}},
+		{"qualification advisory", map[string]string{"MOCK_VERSION": "0.159.4"}},
+		{"missing app-server", map[string]string{"MOCK_SERVER_FAILURE": "1"}},
+	} {
+		t.Run(failure.reason, func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				worker := c.start("Fallback", "default", failure.extra)
+				c.ready(worker)
+				if strings.Contains(c.capture(worker.pane), "uses paste delivery:") || len(c.records()) != 0 || len(worker.events(t, "thread-start")) != 0 {
+					t.Fatal("Default launch changed by the channel failure")
+				}
+				c.requirePlainPaste(worker, "Fallback", "plain control")
+				c.quit(worker)
+				strict := c.start("Strict", "on", failure.extra)
+				waitWithin(t, 30*time.Second, "strict launch refused", func() bool { _, ended := strict.step.ended(); return ended })
+				if code, _ := strict.step.ended(); code != "1" {
+					t.Fatalf("strict exit %s", code)
+				}
+				if len(strict.events(t, "started")) != 0 || strings.Contains(c.capture(strict.pane), "uses paste delivery:") || len(c.records()) != 0 {
+					t.Fatal("strict launch started or enrolled")
+				}
+			})
+		})
+	}
+}
