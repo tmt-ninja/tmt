@@ -3,6 +3,7 @@ package serve
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,12 +16,16 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	f.create(t)
 	seed := [32]byte{2}
 	sign := ed25519.NewKeyFromSeed(seed[:])
-	envelope := func(op string, payload object, key ed25519.PrivateKey, issued uint64) []byte {
+	envelope := func(op string, payload object, key ed25519.PrivateKey, issued uint64, operation ...string) []byte {
 		t.Helper()
 		c, err := f.Catalog(t.Context())
 		must(t, err)
 		raw := wire(t, payload)
 		r := colabmodel.ManagementRequest{Space: f.Space(), Page: id(1), ExpectedRevision: c.Revision, OperationID: op, Operation: "page.share", Payload: raw, SenderDevice: id(2), IssuedAt: issued, ExpiresAt: issued + 60_000}
+		// Display-only operations name no revision.
+		if len(operation) == 1 {
+			r.Operation, r.ExpectedRevision = operation[0], ""
+		}
 		input, err := r.Encode()
 		must(t, err)
 		return wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(key, input))})
@@ -51,6 +56,31 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	must(t, err)
 	if c.Pages[0].Sharing != "link" {
 		t.Fatal("share did not apply", c.Pages[0])
+	}
+	// Display-only: projects and a pin change the owner's list and answer the head.
+	projects := object{"pages": []any{object{"pageId": id(1), "projects": []any{"Design"}}}}
+	for _, req := range []struct {
+		op      string
+		payload object
+	}{{"page.projects", projects}, {"page.pin", object{"pageId": id(1), "pinned": true}}} {
+		var got map[string]any
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, envelope(id(63), req.payload, sign, now, req.op), device(t, 2), 200), &got))
+		if got["operationId"] != id(63) || got["membershipHead"] == nil {
+			t.Fatal(req.op, got)
+		}
+	}
+	c, err = f.Catalog(t.Context())
+	must(t, err)
+	if len(c.Pages[0].Projects) != 1 || c.Pages[0].Projects[0] != "Design" || len(c.Projects) != 1 {
+		t.Fatal("projects did not apply", c.Pages[0], c.Projects)
+	}
+	raw, _ := json.Marshal(c.Pages[0])
+	if !strings.Contains(string(raw), `"pinned":true`) && !strings.Contains(string(raw), `"pin"`) {
+		t.Fatalf("pin did not apply: %s", raw)
+	}
+	bad := object{"pages": []any{object{"pageId": id(1), "projects": []any{" bad"}}}}
+	if got := code(f.request(t, "POST", BrowserManagementPath, envelope(id(64), bad, sign, now, "page.projects"), device(t, 2), 400)); got != "INVALID" {
+		t.Fatal(got)
 	}
 	// Another device's context cannot carry this device's request.
 	f.register(t, 3)

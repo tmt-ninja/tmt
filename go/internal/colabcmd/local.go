@@ -35,6 +35,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) >= 3 && (args[0] == "subpage" && args[1] != "ls" && args[1] != "list" || args[0] == "summary") {
 		return c.work(ctx, args[0], args[1], args[2], args[3:])
 	}
+	if len(args) >= 3 && args[0] == "dashboard" && dashboardActions[args[1]] != "" {
+		return c.dashboardAction(ctx, args[1], args[2], args[3:])
+	}
 	if len(args) >= 2 && args[0] == "export" {
 		return c.export(ctx, args[1], args[2:])
 	}
@@ -127,6 +130,11 @@ func (c *command) local(ctx context.Context, args []string) error {
 		}
 		args = args[:1]
 	}
+	// --legacy reads the frozen HTML a converted page of blocks retains.
+	legacy := len(args) == 3 && args[0] == "read" && args[2] == "--legacy"
+	if legacy {
+		args = args[:2]
+	}
 	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
 	subpages := len(args) == 3 && args[0] == "subpage" && (args[1] == "ls" || args[1] == "list")
 	if subpages || dashboard {
@@ -205,6 +213,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
+		if meta, _ := v.Content["meta"].(object); legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
+			return colabstore.ErrInvalid
+		}
 		if args[0] == "threads" {
 			conversations := v.Conversations()
 			if c.json {

@@ -79,3 +79,64 @@ func setPageProjects(ctx context.Context, tx *sql.Tx, page string, names []strin
 	}
 	return nil
 }
+
+const spacePins = 20
+
+// ProjectChange replaces one page's whole project set.
+type ProjectChange struct {
+	Page     string   `json:"pageId"`
+	Projects []string `json:"projects"`
+}
+
+// SetProjects replaces the project sets of the named open pages, all or
+// nothing. Pages come once each, in ID order.
+func (s *Store) SetProjects(ctx context.Context, changes []ProjectChange) error {
+	if len(changes) == 0 || len(changes) > 64 || !slices.IsSortedFunc(changes, func(a, b ProjectChange) int { return strings.Compare(a.Page, b.Page) }) {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, c := range changes {
+		if i > 0 && changes[i-1].Page == c.Page {
+			return ErrInvalid
+		}
+		if err := setPageProjects(ctx, tx, c.Page, c.Projects); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetPinned pins an open page last in the pin order, or unpins it. A pin
+// past the space's limit is refused, never an older pin dropped.
+func (s *Store) SetPinned(ctx context.Context, page string, pinned bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var open, held bool
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM epoch_secrets WHERE page=?), EXISTS(SELECT 1 FROM page_pins WHERE page=?), (SELECT COUNT(*) FROM page_pins)", page, page).Scan(&open, &held, &total); err != nil {
+		return err
+	}
+	switch {
+	case !open:
+		return ErrInvalid
+	case !pinned:
+		_, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page)
+	case held:
+		return nil
+	case total >= spacePins:
+		return ErrCapacity
+	default:
+		_, err = tx.ExecContext(ctx, "INSERT INTO page_pins(page,seq) SELECT ?, COALESCE(MAX(seq),0)+1 FROM page_pins", page)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}

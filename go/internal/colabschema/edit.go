@@ -142,6 +142,11 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 				return nil, ErrInvalid
 			}
 			meta["questions"], err = applyQuestion(meta["questions"], action, body, attr)
+		case "shell":
+			if !shell {
+				return nil, ErrInvalid
+			}
+			meta["shell"], err = applyShell(meta["shell"], action, body, attr)
 		case "work":
 			if shell {
 				return nil, ErrInvalid

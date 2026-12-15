@@ -53,7 +53,20 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 		if now := uint64(time.Now().UnixMilli()); now < r.IssuedAt || now >= r.ExpiresAt {
 			return nil, errExpired
 		}
+		// Display-only requests name no revision and change only the owner's list.
 		switch r.Operation {
+		case "page.projects", "page.pin":
+			if r.ExpectedRevision != "" {
+				return nil, colabstore.ErrInvalid
+			}
+			if err := s.displayOnly(ctx, r.Operation, r.Page, payload); err != nil {
+				return nil, err
+			}
+			head, err := s.membershipHead(ctx, r.Page)
+			if err != nil {
+				return nil, err
+			}
+			return object{"operationId": r.OperationID, "membershipHead": head}, nil
 		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove":
 		default:
 			return nil, colabstore.ErrInvalid
@@ -108,4 +121,40 @@ func managementAck(operation string, value any) (object, error) {
 	}
 	last := receipt.Statements[len(receipt.Statements)-1]
 	return transitionAck(operation, []byte(`{"statements":[`+string(last)+`]}`))
+}
+
+func (s *Server) displayOnly(ctx context.Context, operation, page string, payload []byte) error {
+	if operation == "page.pin" {
+		var pin struct {
+			Page   string `json:"pageId"`
+			Pinned bool   `json:"pinned"`
+		}
+		if strict(payload, &pin) != nil || pin.Page != page || !colabmodel.ValidGeneratedID(page) {
+			return colabstore.ErrInvalid
+		}
+		return s.owner.Store.SetPinned(ctx, page, pin.Pinned)
+	}
+	var change struct {
+		Pages []colabstore.ProjectChange `json:"pages"`
+	}
+	if strict(payload, &change) != nil || len(change.Pages) == 0 || change.Pages[0].Page != page {
+		return colabstore.ErrInvalid
+	}
+	for _, c := range change.Pages {
+		if !colabmodel.ValidGeneratedID(c.Page) || c.Projects == nil {
+			return colabstore.ErrInvalid
+		}
+	}
+	return s.owner.Store.SetProjects(ctx, change.Pages)
+}
+
+// membershipHead is the owner's current membership head, read through the
+// page a display-only request names, as its acknowledgment names it.
+func (s *Server) membershipHead(ctx context.Context, page string) (object, error) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, page)
+	if err != nil {
+		return nil, err
+	}
+	head := snap.Authority.Head
+	return object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}, nil
 }

@@ -139,3 +139,42 @@ func TestPageCreateJoinsOneProjectAndListFilters(t *testing.T) {
 		t.Fatal("unknown project", err)
 	}
 }
+
+func TestPageReadLegacyNeedsAConvertedPage(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Blocks", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"page", "read", id, "--legacy"}); err == nil {
+		t.Fatal("read legacy source of a page never converted")
+	}
+	if got := run("page", "read", id)["pageId"]; got != id {
+		t.Fatal(got)
+	}
+	c.stdin = strings.NewReader("<p>Old page</p>")
+	html := run("page", "create", "--html", "--reason", "Legacy", "--layout", "column", "--title", "Old", "--file", "-", "--no-open")["pageId"].(string)
+	run("page", "convert", html, "--yes")
+	if got := run("page", "read", html, "--legacy")["source"]; got != "<p>Old page</p>" {
+		t.Fatalf("legacy source %q", got)
+	}
+}
+
+func TestDashboardSuggestsAReadingAtTheReadRevision(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
+	revision := run("dashboard", "read", id)["revision"].(string)
+	body := `{"itemId":"20000000-0000-4000-8000-000000000501","pageId":"30000000-0000-4000-8000-000000000001","readingId":"10000000-0000-4000-8000-000000000501","note":"Before Friday"}`
+	c.stdin = strings.NewReader(body)
+	if out := run("dashboard", "reading-suggest", id, "--expected-revision", revision, "--file", "-"); out["changed"] != true {
+		t.Fatal(out)
+	}
+	shell := run("dashboard", "read", id)["shell"].(object)
+	item := shell["items"].(object)["20000000-0000-4000-8000-000000000501"].(object)
+	if item["kind"] != "reading" || item["note"] != "Before Friday" || len(shell["order"].([]any)) != 1 {
+		t.Fatal(shell)
+	}
+	c.stdin = strings.NewReader(body)
+	if err := c.local(t.Context(), []string{"dashboard", "reading-suggest", id, "--expected-revision", revision, "--file", "-"}); err == nil {
+		t.Fatal("applied at a stale revision")
+	}
+	fresh := run("dashboard", "read", id)["revision"].(string)
+	run("dashboard", "summary-clear", id, "--expected-revision", fresh)
+}
