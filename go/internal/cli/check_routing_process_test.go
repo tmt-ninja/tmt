@@ -31,9 +31,14 @@ func (w *cliProcessWorld) diagnosticPane(marker string) (*cliProcessWorld, *tmux
 }
 
 // windowProgram is the caller moved to a new window of server that runs
-// argv directly and has reached cat.
+// argv directly and has reached cat. argv must be more than one word: tmux
+// runs a single word through its default shell, and on Linux CI such a pane
+// never reported cat (run 49532893218), while argv panes did.
 func (w *cliProcessWorld) windowProgram(server *tmuxtest.Server, argv ...string) *cliProcessWorld {
 	w.t.Helper()
+	if len(argv) < 2 {
+		w.t.Fatalf("windowProgram needs an argv, got %q", argv)
+	}
 	caller := *w
 	caller.env = maps.Clone(w.env)
 	pane := strings.TrimSpace(server.Run(append([]string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}, argv...)...))

@@ -73,7 +73,7 @@ func (r *runningCLI) wait() (int, map[string]any) {
 func (w *cliProcessWorld) catCaller() (*cliProcessWorld, *tmuxtest.Server) {
 	w.t.Helper()
 	base, server := w.paneCaller()
-	return base.windowProgram(server, "cat"), server
+	return base.windowProgram(server, "/bin/sh", "-c", "exec cat"), server
 }
 
 func (w *cliProcessWorld) liveAttempts() []map[string]any {
