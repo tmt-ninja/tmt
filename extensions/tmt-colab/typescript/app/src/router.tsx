@@ -3635,6 +3635,7 @@ function OpenPage({
     // This tab can still dismiss the notice when device storage is unavailable.
   }
   const workControls = !design;
+  const labelPort = pageHead && !archived && !liveError ? transport.management : undefined;
   const barStatus =
     !design && showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
   // Without a status chip to open, the bar offers the sub-pages alone (#6652): a chip up to the
@@ -4167,7 +4168,7 @@ function OpenPage({
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
                 summary:
-                  pageHead && (barStatus || pageProjects)
+                  pageHead && (barStatus || pageProjects || labelPort)
                     ? (attribution) => (
                         <PageBarSummary
                           placement="meta"
@@ -4178,15 +4179,17 @@ function OpenPage({
                           labels={barLabels}
                           details={barDetails}
                           labelPicker={
-                            !archived && !liveError && transport.management && pageProjects
-                              ? {
-                                  kind: 'labels',
-                                  projects: pageProjects,
-                                  pageId: snapshot.id,
-                                  port: transport.management,
-                                  notify: showTemplateToast,
-                                }
-                              : undefined
+                            !labelPort
+                              ? undefined
+                              : pageProjects
+                                ? {
+                                    kind: 'labels',
+                                    projects: pageProjects,
+                                    pageId: snapshot.id,
+                                    port: labelPort,
+                                    notify: showTemplateToast,
+                                  }
+                                : { kind: 'pending' }
                           }
                         />
                       )

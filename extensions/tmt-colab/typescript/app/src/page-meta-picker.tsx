@@ -29,12 +29,17 @@ export type Picker = { port: ManagementPort; notify(message: string): void } & (
   | { kind: 'labels'; projects: PageProjectState; pageId: string; children?: ReactNode }
 );
 
-export function PageMetaPicker(props: Picker) {
+export type LabelPicker =
+  | Extract<Picker, { kind: 'labels' }>
+  | { kind: 'pending'; children?: ReactNode };
+
+export function PageMetaPicker(props: Picker | LabelPicker) {
   const phone = useMedia('(max-width: 500px)');
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [open, setOpen] = useState(false);
   const busy = useRef(false);
   const title = props.kind === 'owner' ? t.changeOwner : t.editLabels;
+  const labels = props.kind === 'labels' ? props.projects.labels : [];
   const trigger =
     props.kind === 'owner' ? (
       <button type="button" className="page-meta-owner" title={title}>
@@ -43,16 +48,14 @@ export function PageMetaPicker(props: Picker) {
     ) : (
       <button
         type="button"
-        className={props.projects.labels.length ? 'page-meta-labels' : 'page-meta-add'}
-        aria-label={
-          props.projects.labels.length
-            ? text.pageBar.editLabels(props.projects.labels.join(', '))
-            : t.addLabel
-        }
-        title={props.projects.labels.join(', ') || t.addLabel}
+        className={labels.length ? 'page-meta-labels' : 'page-meta-add'}
+        aria-label={labels.length ? text.pageBar.editLabels(labels.join(', ')) : t.addLabel}
+        title={labels.join(', ') || t.addLabel}
+        disabled={props.kind === 'pending'}
+        style={props.kind === 'pending' ? { visibility: 'hidden' } : undefined}
       >
         {props.children}
-        {props.projects.labels.length ? (
+        {labels.length ? (
           <span className="page-meta-add" title={t.addLabel}>
             <Plus size={14} />
           </span>
@@ -64,6 +67,9 @@ export function PageMetaPicker(props: Picker) {
         )}
       </button>
     );
+  // Reserve the actual trigger's footprint before the first catalog read. No picker
+  // can open until we have the page's project membership to use as the edit base.
+  if (props.kind === 'pending') return <UiTheme theme={theme}>{trigger}</UiTheme>;
   const change = (next: boolean) => {
     if (!busy.current) setOpen(next);
   };
