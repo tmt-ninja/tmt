@@ -76,9 +76,11 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 					p.Title = colabstore.DisplayTitle(title)
 				}
 				if meta["pageType"] == "blocks" {
-					if _, err := s.owner.QuestionStates(limited, v, true); err != nil {
+					states, err := s.owner.QuestionStates(limited, v, true)
+					if err != nil {
 						continue
 					}
+					open := openQuestions(states)
 					numbers := map[string]string{}
 					if len(todos) > 0 {
 						var err error
@@ -87,7 +89,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 							continue
 						}
 					}
-					p.Summary = blockSummary(v, todos, numbers)
+					p.Summary = blockSummary(v, todos, numbers, &open)
 				}
 				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
 			}

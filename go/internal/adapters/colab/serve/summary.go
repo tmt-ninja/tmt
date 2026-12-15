@@ -9,20 +9,16 @@ import (
 )
 
 // Emit a display row only for a verified block page. Pages requiring an
-// answer-form binding must not appear to have no pending questions.
-func blockSummary(v *page.View, ids []string, numbers map[string]string) json.RawMessage {
-	meta, _ := v.Content["meta"].(object)
-	blocks, _ := v.Content["blocks"].(object)
-	if questions, _ := meta["questions"].([]any); len(questions) > 0 {
+// answer-form binding must not appear to have no pending questions: with
+// no verified count (open is nil) a page with questions has no row.
+func blockSummary(v *page.View, ids []string, numbers map[string]string, open *int) json.RawMessage {
+	needsYou := 0
+	if open != nil {
+		needsYou = *open
+	} else if hasQuestions(v) {
 		return nil
 	}
-	for _, raw := range blocks {
-		block, _ := raw.(object)
-		if block["type"] == "question" && block["deleted"] == nil {
-			return nil
-		}
-	}
-	raw, err := json.Marshal(blockActivity(v, ids, numbers, 0))
+	raw, err := json.Marshal(blockActivity(v, ids, numbers, needsYou))
 	if err != nil {
 		return nil
 	}
@@ -115,5 +111,31 @@ func ListSummary(v *page.View) json.RawMessage {
 	if meta, _ := v.Content["meta"].(object); meta["pageType"] != "blocks" {
 		return nil
 	}
-	return blockSummary(v, v.TodoIDs(), nil)
+	return blockSummary(v, v.TodoIDs(), nil, nil)
+}
+
+func hasQuestions(v *page.View) bool {
+	meta, _ := v.Content["meta"].(object)
+	if questions, _ := meta["questions"].([]any); len(questions) > 0 {
+		return true
+	}
+	blocks, _ := v.Content["blocks"].(object)
+	for _, raw := range blocks {
+		if block, _ := raw.(object); block["type"] == "question" && block["deleted"] == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// openQuestions counts the verified question states still open for the
+// reader, as the page's summary details count them.
+func openQuestions(states []any) int {
+	open := 0
+	for _, item := range states {
+		if q, _ := item.(object); q["state"] == "open" {
+			open++
+		}
+	}
+	return open
 }
