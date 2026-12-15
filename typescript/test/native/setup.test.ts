@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { fileSnapshot, runCli, withSandbox } from '../support/cli-process.js';
-import { tree } from '../support/native-uninstall.js';
+import { expectSameTree, tree } from '../support/native-uninstall.js';
 import { installSetupExtensions } from '../support/native-installation.js';
 import { resolveCliExecutables } from '../support/cli-executable.mjs';
 
@@ -525,7 +525,7 @@ describe('consented provider setup and bounded hook boundary', () => {
           expect(message).toContain(link);
           expect(message).toContain('Edit the target manually');
           expect(fs.readlinkSync(settings)).toBe(link);
-          expect(tree(sandbox.root)).toEqual(before);
+          expectSameTree(tree(sandbox.root), before);
         }
       });
     }

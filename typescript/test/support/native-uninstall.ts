@@ -17,9 +17,16 @@ export const INSTALL_BUDGET_MS = 30_000;
 const USER_HOOK = '{ "hooks" : [{ "type": "command", "command": "user-command" }] }';
 export const CLAUDE_ORIGINAL = `{\n "permissions": {"allow": ["Bash(git *)"]},\n "hooks": {"SessionStart": [${USER_HOOK}]}\n}\n`;
 
-/** Files and symlinks (by target) under `root`, without following links. */
-export function tree(root: string): Record<string, string> {
-  const snapshot: Record<string, string> = {};
+/** A file's raw bytes, or a symlink's target as `-> target`. */
+export type TreeEntry = Buffer | string;
+
+/**
+ * Files (as raw bytes) and symlinks (by target) under `root`, without
+ * following links. Bytes stay undecoded: the sandbox holds the installed
+ * binaries, and decoding them as UTF-8 cost seconds per snapshot (#7664).
+ */
+export function tree(root: string): Record<string, TreeEntry> {
+  const snapshot: Record<string, TreeEntry> = {};
   const visit = (current: string): void => {
     for (const entry of readdirSync(current)) {
       const entryPath = path.join(current, entry);
@@ -27,11 +34,24 @@ export function tree(root: string): Record<string, string> {
       const key = path.relative(root, entryPath);
       if (stat.isSymbolicLink()) snapshot[key] = `-> ${readlinkSync(entryPath)}`;
       else if (stat.isDirectory()) visit(entryPath);
-      else snapshot[key] = readFileSync(entryPath, 'utf8');
+      else snapshot[key] = readFileSync(entryPath);
     }
   };
   if (existsSync(root)) visit(root);
   return snapshot;
+}
+
+/** The same paths, link targets and file bytes, compared with Buffer.equals. */
+export function expectSameTree(
+  actual: Record<string, TreeEntry>,
+  expected: Record<string, TreeEntry>
+): void {
+  expect(Object.keys(actual).sort()).toEqual(Object.keys(expected).sort());
+  for (const [key, want] of Object.entries(expected)) {
+    const got = actual[key]!;
+    if (typeof want === 'string') expect(got, key).toBe(want);
+    else expect(Buffer.isBuffer(got) && got.equals(want), `${key} bytes changed`).toBe(true);
+  }
 }
 
 export function paths(sandbox: Sandbox) {

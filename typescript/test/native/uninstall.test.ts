@@ -19,6 +19,7 @@ import {
   INSTALL_BUDGET_MS,
   paths,
   setUpMachine,
+  expectSameTree,
   tree,
 } from '../support/native-uninstall.js';
 
@@ -142,13 +143,13 @@ describe('tmt uninstall on a disposable HOME and prefix', () => {
       for (const args of [['uninstall'], ['uninstall', '--purge'], ['uninstall', '--json']]) {
         const refused = await runCli(tmt, args);
         expect(refused.status).toBe(1);
-        expect(tree(sandbox.root)).toEqual(before);
+        expectSameTree(tree(sandbox.root), before);
       }
       expectError(
         await runCli(tmt, ['uninstall', '--purge', '--json']),
         'UNINSTALL_CONSENT_REQUIRED'
       );
-      expect(tree(sandbox.root)).toEqual(before);
+      expectSameTree(tree(sandbox.root), before);
     });
   });
 
@@ -190,7 +191,7 @@ describe('tmt uninstall on a disposable HOME and prefix', () => {
       writeFileSync(record, '{"version":9}');
       const before = tree(sandbox.root);
       expectError(await runCli(tmt, ['uninstall', '--yes', '--json']), 'UNINSTALL_ERROR');
-      expect(tree(sandbox.root)).toEqual(before);
+      expectSameTree(tree(sandbox.root), before);
       // Hooks installed before the record existed are recognized exactly.
       rmSync(record);
       const edited = readFileSync(claudeSettings, 'utf8').replace(
