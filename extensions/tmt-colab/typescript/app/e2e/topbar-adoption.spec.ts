@@ -16,7 +16,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function mount(page: Page, mode: 'home' | 'page' = 'home') {
-  await page.goto('/');
+  // A later mount in the same test replaces the fixture's root in place, with a new tab's storage.
+  if (page.url() === 'about:blank') await page.goto('/');
+  else
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
   await page.evaluate(async (mode) => {
     const fixture = '/test/quick-switcher-browser.tsx';
     await (await import(/* @vite-ignore */ fixture)).mount(mode);
@@ -167,15 +173,19 @@ test('hosted Colab adopts the host bar and does not add another shortcut or cont
   await expect(dialog(page)).toHaveCount(0);
 });
 
-for (const width of [320, 390, 900, 901, 1440])
-  for (const theme of ['light', 'dark'] as const)
-    test(`Colab navigation capture ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'page');
-      await expect(shellPill(page)).toBeVisible();
-      // More is the side rail's last control (Ben, 12-02), not the bar's.
-      await expect(bar(page).getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
-      await expect(moreAction(page)).toBeVisible();
-      await page.screenshot({ path: capturePath(`nav-colab-${width}-${theme}.png`) });
-    });
+for (const theme of ['light', 'dark'] as const)
+  test(`Colab navigation capture ${theme}`, async ({ page }) => {
+    // Five former cases, each with the default 30 s budget.
+    test.setTimeout(5 * 30_000);
+    await page.emulateMedia({ colorScheme: theme });
+    for (const width of [320, 390, 900, 901, 1440])
+      await test.step(`${width}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await mount(page, 'page');
+        await expect(shellPill(page)).toBeVisible();
+        // More is the side rail's last control (Ben, 12-02), not the bar's.
+        await expect(bar(page).getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+        await expect(moreAction(page)).toBeVisible();
+        await page.screenshot({ path: capturePath(`nav-colab-${width}-${theme}.png`) });
+      });
+  });
