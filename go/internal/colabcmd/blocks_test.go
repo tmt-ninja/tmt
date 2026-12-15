@@ -528,3 +528,31 @@ func TestBlockWritesReadMarkdownMarkersAndBareURLs(t *testing.T) {
 		t.Fatal("quote", quote)
 	}
 }
+
+func TestBlockTextMarksTakeCheckedValues(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	block := run("block", "insert", id, "--type", "paragraph", "--text", "Ship it now", "--no-markdown")["blockIds"].([]any)[0].(string)
+	run("block", "text", id, block, "--mark", "bold", "--from", "0", "--to", "4")
+	run("block", "text", id, block, "--mark", "color", "--value", "red", "--from", "5", "--to", "7")
+	marks := run("block", "get", id, block)["block"].(object)["text"].(object)["marks"].([]any)
+	if len(marks) != 2 {
+		t.Fatal(marks)
+	}
+	for _, bad := range [][]string{{"--mark", "color", "--value", "#ff0000", "--from", "0", "--to", "4"}, {"--mark", "color", "--from", "0", "--to", "4"}, {"--mark", "shout", "--from", "0", "--to", "4"}} {
+		err := c.local(t.Context(), append([]string{"block", "text", id, block}, bad...))
+		if !errors.Is(err, errInputInvalid) {
+			t.Fatal(bad, err)
+		}
+	}
+	run("block", "text", id, block, "--mark", "bold", "--from", "0", "--to", "4", "--clear")
+	if marks := run("block", "get", id, block)["block"].(object)["text"].(object)["marks"].([]any); len(marks) != 1 {
+		t.Fatal("clear", marks)
+	}
+	if err := c.local(t.Context(), []string{"block", "detach", id, "not-an-id"}); !errors.Is(err, errInputInvalid) {
+		t.Fatal("detach", err)
+	}
+	if err := c.local(t.Context(), []string{"block", "detach", id, newID()}); err == nil {
+		t.Fatal("detached an attachment the page does not list")
+	}
+}

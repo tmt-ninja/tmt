@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -112,6 +113,13 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		if name, value, joined := strings.Cut(args[0], "="); joined && strings.HasPrefix(name, "--") {
 			args = append([]string{name, value}, args[1:]...)
 		}
+		if args[0] == "--clear" && verb == "text" {
+			if _, dup := op["clear"]; dup {
+				return nil, colabstore.ErrInvalid
+			}
+			op["clear"], args = true, args[1:]
+			continue
+		}
 		if args[0] == "--no-markdown" && *markdown && (verb == "insert" || verb == "text") {
 			*markdown, args = false, args[1:]
 			continue
@@ -157,6 +165,11 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		switch key {
 		case "id", "type", "text", "parent", "after", "cell", "find", "replace":
 			op[key] = value
+		case "mark", "value", "from", "to":
+			if verb != "text" {
+				return nil, colabstore.ErrInvalid
+			}
+			op[key] = value
 		case "props", "set", "unset":
 			v, err := decodeInput(value)
 			if err != nil {
@@ -178,6 +191,11 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			op[k] = v
 		default:
 			return nil, colabstore.ErrInvalid
+		}
+	}
+	if verb == "text" && (op["mark"] != nil || op["clear"] != nil) {
+		if err := markFormat(op); err != nil {
+			return nil, err
 		}
 	}
 	if verb == "text" && op["find"] != nil {
@@ -285,6 +303,13 @@ func (c *command) block(ctx context.Context, args []string) error {
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
 		})
 	}
+	// A detach is a batch of no ops that removes one descriptor.
+	if verb == "detach" {
+		if len(args) != 3 || !colabmodel.ValidGeneratedID(args[2]) {
+			return errInputInvalid
+		}
+		return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": []any{}, "attachments": object{"remove": []any{args[2]}}}, object{})
+	}
 	ops, err := c.blockOps(verb, args[2:])
 	if err != nil {
 		return err
@@ -352,5 +377,41 @@ func resolveBlockOps(pageID string, blocks object, ops []any) error {
 			}
 		}
 	}
+	return nil
+}
+
+// errInputInvalid is the native CLI's refusal of an argument it can check.
+var errInputInvalid = errors.New("COLAB_INPUT_INVALID")
+
+// markFormat turns --mark, --from, --to and --value or --clear into one
+// format step: a flag mark is set or cleared, a valued mark takes a checked
+// value or is cleared.
+func markFormat(op object) error {
+	mark, _ := op["mark"].(string)
+	from, errFrom := strconv.ParseUint(fmt.Sprint(op["from"]), 10, 32)
+	to, errTo := strconv.ParseUint(fmt.Sprint(op["to"]), 10, 32)
+	_, clear := op["clear"]
+	value, hasValue := op["value"].(string)
+	if !colabschema.ValidMark(mark) || errFrom != nil || errTo != nil || hasValue && clear || op["find"] != nil || op["set"] != nil {
+		return errInputInvalid
+	}
+	format := object{"from": json.Number(strconv.FormatUint(from, 10)), "to": json.Number(strconv.FormatUint(to, 10)), "mark": mark}
+	switch {
+	case colabschema.IsFlagMark(mark):
+		if hasValue {
+			return errInputInvalid
+		}
+		format["value"] = !clear
+	case clear:
+		format["value"] = nil
+	case !hasValue || !colabschema.ValidMarkValue(mark, value):
+		return fmt.Errorf("%w: this mark needs a valid --value (or --clear)", errInputInvalid)
+	default:
+		format["value"] = value
+	}
+	for _, key := range []string{"mark", "value", "from", "to", "clear"} {
+		delete(op, key)
+	}
+	op["format"] = format
 	return nil
 }
