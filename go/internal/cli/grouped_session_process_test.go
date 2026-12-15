@@ -82,6 +82,25 @@ func attachClient(t *testing.T, server *tmuxtest.Server, session string) {
 	focusWorld{t: t, server: server, tmux: tmux, script: script}.attach(session)
 }
 
+// defaultCatCaller is catCaller on the default socket of a private
+// TMUX_TMPDIR namespace: a cold stripped descendant finds its server only
+// there, as in Docker.
+func (w *cliProcessWorld) defaultCatCaller() (*cliProcessWorld, *tmuxtest.Server) {
+	w.t.Helper()
+	base, server := w.defaultPaneCaller()
+	return base.windowProgram(server, "/bin/sh", "-c", "exec cat"), server
+}
+
+// defaultPaneCaller is paneCaller on the default socket of a private
+// TMUX_TMPDIR namespace, which outside callers also reach.
+func (w *cliProcessWorld) defaultPaneCaller() (*cliProcessWorld, *tmuxtest.Server) {
+	w.t.Helper()
+	server := tmuxtest.StartDefault(w.t)
+	base, _ := w.paneCallerOn(server)
+	base.env["TMUX_TMPDIR"] = filepath.Dir(filepath.Dir(server.Socket))
+	return base, server
+}
+
 // realCLI is a CLI process started inside a pane, as the pane's descendant.
 type realCLI struct {
 	t         *testing.T
@@ -89,8 +108,9 @@ type realCLI struct {
 }
 
 // realCLIPane opens a window in session whose shell waits for release, then
-// runs the CLI and keeps the pane open. With REAL_CLI_STRIP set in extra the
-// CLI runs without TMUX and TMUX_PANE; REAL_CLI_PANE replaces TMUX_PANE.
+// runs the CLI with args (callers pass --json themselves) and keeps the pane
+// open. REAL_CLI_STRIP in extra removes TMUX_PANE ("pane") or both TMUX and
+// TMUX_PANE ("both"); REAL_CLI_PANE replaces TMUX_PANE.
 func (w *cliProcessWorld) realCLIPane(base *cliProcessWorld, server *tmuxtest.Server, session string, extra map[string]string, args ...string) *realCLI {
 	w.t.Helper()
 	dir := w.t.TempDir()
@@ -109,8 +129,11 @@ while [ ! -e release ]; do
 done
 # env -i: the CLI sees only the private environment, never the host
 # variables the tmux server inherited.
-if [ -n "${REAL_CLI_STRIP-}" ]; then set -- /usr/bin/env -i "$@"
-else set -- /usr/bin/env -i "TMUX=$TMUX" "TMUX_PANE=${REAL_CLI_PANE:-$TMUX_PANE}" "$@"; fi
+case "${REAL_CLI_STRIP-}" in
+both) set -- /usr/bin/env -i "$@" ;;
+pane) set -- /usr/bin/env -i "TMUX=$TMUX" "$@" ;;
+*) set -- /usr/bin/env -i "TMUX=$TMUX" "TMUX_PANE=${REAL_CLI_PANE:-$TMUX_PANE}" "$@" ;;
+esac
 "$@" > stdout 2> stderr
 printf '%s' "$?" > exit.tmp && mv exit.tmp exit
 exec cat`
@@ -119,13 +142,24 @@ exec cat`
 		command = append(command, "-e", key+"="+env[key])
 	}
 	command = append(command, "/bin/sh", "-c", script, "real-cli")
-	command = append(append(command, private...), w.executable, "--json")
+	command = append(append(command, private...), w.executable)
 	pane := strings.TrimSpace(server.Run(append(command, args...)...))
 	return &realCLI{t: w.t, dir: dir, pane: pane}
 }
 
 // run releases the CLI and returns its exit code, document and stderr.
 func (r *realCLI) run() (int, map[string]any, string) {
+	r.t.Helper()
+	code, stdout, stderr := r.runText()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		r.t.Fatalf("stdout %q: %v", stdout, err)
+	}
+	return code, doc, stderr
+}
+
+// runText releases the CLI and returns its exit code, stdout and stderr.
+func (r *realCLI) runText() (int, string, string) {
 	r.t.Helper()
 	writeFixture(r.t, filepath.Join(r.dir, "release"), "")
 	waitForPrivateFake(r.t, r.t.Context(), func() (bool, error) {
@@ -143,11 +177,7 @@ func (r *realCLI) run() (int, map[string]any, string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(read("stdout")), &doc); err != nil {
-		r.t.Fatalf("stdout %q: %v", read("stdout"), err)
-	}
-	return code, doc, read("stderr")
+	return code, read("stdout"), read("stderr")
 }
 
 func (w *cliProcessWorld) identityIDNamed(name string) string {
@@ -165,9 +195,9 @@ func (w *cliProcessWorld) realName(base *cliProcessWorld, server *tmuxtest.Serve
 	w.t.Helper()
 	extra := map[string]string{}
 	if strip {
-		extra["REAL_CLI_STRIP"] = "1"
+		extra["REAL_CLI_STRIP"] = "both"
 	}
-	real := w.realCLIPane(base, server, "t", extra, "name", name)
+	real := w.realCLIPane(base, server, "t", extra, "--json", "name", name)
 	if linkTo != "" {
 		window := paneTarget(server, real.pane)
 		server.Run("link-window", "-s", window[:strings.LastIndex(window, ".")], "-t", linkTo+":")
@@ -213,7 +243,7 @@ func (w *cliProcessWorld) exerciseBoundPane(base *cliProcessWorld, agent *mockAg
 	// The process world marks every CLI as an agent (TMT_AGENT); the e2e
 	// caller had no such mark.
 	delete(traced.env, "TMT_AGENT")
-	code, whoami, stderr := w.realCLIPane(traced, server, "t", map[string]string{"REAL_CLI_PANE": pane}, "whoami").run()
+	code, whoami, stderr := w.realCLIPane(traced, server, "t", map[string]string{"REAL_CLI_PANE": pane}, "--json", "whoami").run()
 	// The native oracle predates callerKind (#7421); the Go CLI must say human.
 	kind, hasKind := whoami["callerKind"]
 	if code != 0 || stderr != "" || (hasKind && kind != "human") || (!hasKind && !strings.HasSuffix(t.Name(), "/native")) {
@@ -310,12 +340,7 @@ func TestGroupedSessionProcess(t *testing.T) {
 	t.Run("grouped session", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-			// A cold stripped descendant finds its server only at the default
-			// socket of TMUX_TMPDIR, a private namespace here.
-			server := tmuxtest.StartDefault(t)
-			base, _ := w.paneCallerOn(server)
-			base.env["TMUX_TMPDIR"] = filepath.Dir(filepath.Dir(server.Socket))
-			base = base.windowProgram(server, "/bin/sh", "-c", "exec cat")
+			base, server := w.defaultCatCaller()
 			server.Run("new-session", "-d", "-t", "t", "-s", "grouped")
 			attachClient(t, server, "t")
 			repeatedTargets(t, server, base.env["TMUX_PANE"])

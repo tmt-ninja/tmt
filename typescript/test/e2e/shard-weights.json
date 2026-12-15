@@ -8,7 +8,6 @@
   "defaultSeconds": 5,
   "files": {
     "binding-reconciliation.e2e.test.ts": 18,
-    "caller-context.e2e.test.ts": 10,
     "claude-channel.e2e.test.ts": 134,
     "codex-channel.e2e.test.ts": 98,
     "completion.e2e.test.ts": 17,
