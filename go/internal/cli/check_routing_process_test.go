@@ -61,7 +61,8 @@ func waitPaneText(t *testing.T, server *tmuxtest.Server, pane, text string) {
 // makes is recorded as "<command>\t<argv>" before the real tmux runs. With
 // TMT_TEST_CAPTURE_FAULT or TMT_TEST_TRANSPORT_FAULT it injects the e2e
 // harness's capture-pane and transport faults; TMT_TEST_METADATA_BARRIER
-// holds agent-marker writes.
+// (with _PHASE and _OPERATION) holds agent-marker writes, and
+// TMT_TEST_DENY_WORD refuses calls naming one argument.
 type tmuxTrace struct {
 	t    *testing.T
 	path string
@@ -98,30 +99,48 @@ if [ "$command" = capture-pane ]; then
 		timeout) exec /bin/sleep 5 ;;
 	esac
 fi
-# TMT_TEST_METADATA_BARRIER (a directory) holds a pane agent-marker write
-# before it runs, like the e2e metadata barrier: the wrapper creates
-# entered, then waits for release.
+# TMT_TEST_DENY_WORD refuses (exit 1) a call with that exact argument when
+# TMT_TEST_DENY_COMMAND is empty or names its command, and appends "denied"
+# to TMT_TEST_DENY_LOG, like the e2e wrapper's denial edits.
+if [ -n "${TMT_TEST_DENY_WORD-}" ] && { [ -z "${TMT_TEST_DENY_COMMAND-}" ] || [ "$command" = "$TMT_TEST_DENY_COMMAND" ]; }; then
+	for word; do
+		if [ "$word" = "$TMT_TEST_DENY_WORD" ]; then printf 'denied\n' >> "$TMT_TEST_DENY_LOG"; exit 1; fi
+	done
+fi
+# TMT_TEST_METADATA_BARRIER (a directory) holds a pane agent-marker write,
+# like the e2e metadata barrier. TMT_TEST_METADATA_BARRIER_OPERATION picks
+# publish (default) or clear; TMT_TEST_METADATA_BARRIER_PHASE=before
+# (default) holds the write before it runs and creates entered, after runs
+# it first and creates applied. Both then wait for release.
+marker=
 if [ -n "${TMT_TEST_METADATA_BARRIER-}" ]; then
-	marker=
+	operation=publish
 	case "$command" in
 	set-option)
-		pane_option=; unset_option=
+		pane_option=; unset_option=; agent=
 		for word; do
-			case "$word" in -p) pane_option=1 ;; -u) unset_option=1 ;; @*.agent) marker=1 ;; esac
+			case "$word" in -p) pane_option=1 ;; -u) unset_option=1 ;; -pu|-up) pane_option=1; unset_option=1 ;; @*.agent) agent=1 ;; esac
 		done
-		[ -n "$pane_option" ] && [ -z "$unset_option" ] || marker= ;;
-	# A conditional publication runs the marker write inside if-shell.
-	if-shell) case "$*" in *"set-option -p "*".agent "*) marker=1 ;; esac ;;
+		[ -n "$unset_option" ] && operation=clear
+		[ -n "$pane_option" ] && [ -n "$agent" ] && marker=1 ;;
+	# A conditional publication or clear runs the marker write inside if-shell.
+	if-shell)
+		case "$*" in
+		*"set-option -p -t "*".agent "*) marker=1 ;;
+		*"set-option -pu -t "*".agent"*|*"set-option -p -u -t "*".agent"*) marker=1; operation=clear ;;
+		esac ;;
 	esac
-	if [ -n "$marker" ]; then
-		: > "$TMT_TEST_METADATA_BARRIER/entered"
-		n=0
-		while [ ! -e "$TMT_TEST_METADATA_BARRIER/release" ]; do
-			n=$((n + 1)); [ "$n" -le 1000 ] || exit 124
-			/bin/sleep 0.01
-		done
-	fi
+	[ "$operation" = "${TMT_TEST_METADATA_BARRIER_OPERATION:-publish}" ] || marker=
 fi
+hold() {
+	: > "$TMT_TEST_METADATA_BARRIER/$1"
+	n=0
+	while [ ! -e "$TMT_TEST_METADATA_BARRIER/release" ]; do
+		n=$((n + 1)); [ "$n" -le 1000 ] || exit 124
+		/bin/sleep 0.01
+	done
+}
+[ -n "$marker" ] && [ "${TMT_TEST_METADATA_BARRIER_PHASE:-before}" = before ] && hold entered
 # TMT_TEST_TRANSPORT_FAULT=set-buffer fails the buffer load before it runs,
 # like the e2e wrapper's fault-before stage.
 if [ "$command:${TMT_TEST_TRANSPORT_FAULT-}" = set-buffer:set-buffer ]; then trace fault-before "$*"; exit 98; fi
@@ -131,6 +150,7 @@ else
 	` + shellWord(real) + ` "$@"
 fi
 status=$?
+[ -n "$marker" ] && [ "${TMT_TEST_METADATA_BARRIER_PHASE:-before}" = after ] && hold applied
 # TMT_TEST_TRANSPORT_FAULT reports a failure after a paste or the submit
 # Enter took effect, like the e2e wrapper's fault-after stages.
 case "$status:$command:${TMT_TEST_TRANSPORT_FAULT-}" in

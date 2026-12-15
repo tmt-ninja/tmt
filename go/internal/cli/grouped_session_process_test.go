@@ -109,8 +109,8 @@ type realCLI struct {
 
 // realCLIPane opens a window in session whose shell waits for release, then
 // runs the CLI with args (callers pass --json themselves) and keeps the pane
-// open. REAL_CLI_STRIP in extra removes TMUX_PANE ("pane") or both TMUX and
-// TMUX_PANE ("both"); REAL_CLI_PANE replaces TMUX_PANE.
+// open. REAL_CLI_STRIP in extra removes TMUX_PANE ("pane"), TMUX ("tmux")
+// or both ("both"); REAL_CLI_PANE replaces TMUX_PANE.
 func (w *cliProcessWorld) realCLIPane(base *cliProcessWorld, server *tmuxtest.Server, session string, extra map[string]string, args ...string) *realCLI {
 	w.t.Helper()
 	dir := w.t.TempDir()
@@ -132,6 +132,7 @@ done
 case "${REAL_CLI_STRIP-}" in
 both) set -- /usr/bin/env -i "$@" ;;
 pane) set -- /usr/bin/env -i "TMUX=$TMUX" "$@" ;;
+tmux) set -- /usr/bin/env -i "TMUX_PANE=$TMUX_PANE" "$@" ;;
 *) set -- /usr/bin/env -i "TMUX=$TMUX" "TMUX_PANE=${REAL_CLI_PANE:-$TMUX_PANE}" "$@" ;;
 esac
 "$@" > stdout 2> stderr
