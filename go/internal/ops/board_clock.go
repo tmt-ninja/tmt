@@ -14,7 +14,9 @@ type frameClock struct{ deadline uint64 }
 // clockNever: nothing shown depends on the clock.
 const clockNever = math.MaxUint64
 
-func (c *frameClock) begin() { c.deadline = clockNever }
+// begin starts a frame painted at now. Until every clock-derived surface
+// reports its change (#7784), a frame holds for at most a second.
+func (c *frameClock) begin(now uint64) { c.deadline = now + 1000 }
 
 // changesAt: text on this frame changes at ms (a wall-clock millisecond).
 // A moment already past means the next tick repaints.

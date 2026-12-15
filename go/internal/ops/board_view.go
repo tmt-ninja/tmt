@@ -136,7 +136,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.pulse.numbers = [3]pulseNumber{}
 	}
 	a.counters.tick(a.nowMS)
-	a.clock.begin()
+	a.clock.begin(a.nowMS)
 	a.inputCaret = nil
 	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
