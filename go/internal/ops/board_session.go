@@ -465,7 +465,8 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	config, err := LoadConfig(core)
+	api := core.BoardAPI()
+	config, err := LoadBoardConfig(api)
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +474,7 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	listed, listedErr := core.JSON("ls")
+	listed, listedErr := api.Members()
 	me, _, err := ResolveYou(core)
 	if err != nil {
 		return nil, err
