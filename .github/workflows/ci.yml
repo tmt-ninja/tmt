@@ -618,7 +618,6 @@ jobs:
           extension_started=$SECONDS
           cargo build --locked -p tmt-colab --bins
           echo "Built Colab process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
       - name: Build Ops process fixtures
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -626,7 +625,6 @@ jobs:
           extension_started=$SECONDS
           cargo build --locked -p tmt-colab --bins
           echo "Built Colab process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -639,6 +637,7 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/recording-cli-fixture ./test/fixtures/recording-cli-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prove source runtime contracts before release
         if: needs.changes.outputs.remote_runtime_proof == 'true' || needs.changes.outputs.colab_runtime_proof == 'true'
@@ -739,10 +738,9 @@ jobs:
           set -euo pipefail
           cd rust/target
           list="$RUNNER_TEMP/native-process-fixtures.txt"
-          # Top-level executables and examples, without Cargo's hash-suffixed copies.
+          # Cargo supplies the extension binary. Go peers travel in go-cli-fixtures.
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           started=$SECONDS
@@ -875,17 +873,17 @@ jobs:
           path: go/bin
       - name: Make the Go TOML helper executable
         run: chmod +x go/bin/release-version
-      - name: Download the native caller launcher for tooling tests
+      - name: Download Go tooling fixtures for retained tests
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
         with:
-          name: native-caller-fixture-x86_64-unknown-linux-musl
+          name: go-tooling-fixtures-x86_64-unknown-linux-musl
           path: go/bin/fixtures
       - name: Prepare retained tooling evidence
         working-directory: typescript
         run: |
-          chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr ../rust/target/debug/examples/colab-runtime-fixture
-          chmod +x ../go/bin/fixtures/runtime-caller-fixture
+          chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr
+          chmod +x ../go/bin/fixtures/runtime-caller-fixture ../go/bin/fixtures/colab-runtime-fixture
           # The runtime's tmt is the Go CLI: it goes to its Go-owned default path, beside its companion.
           mkdir -p ../go/bin
           mv ../rust/target/debug/tmt ../go/bin/tmt
@@ -1331,19 +1329,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install native build dependencies
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/apt-install
-        with:
-          packages: musl-tools
-      - name: Install pinned Rust
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --target '${{ matrix.target }}'
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: runtime-${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
       - name: Set up Go for the shipped CLI
         uses: actions/setup-go@v5
         with:
@@ -1378,27 +1363,24 @@ jobs:
           path: go/bin/release-version
           if-no-files-found: error
           retention-days: 1
-      - name: Build the native caller launcher for tooling tests
+      - name: Build Go tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
         working-directory: go
-        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture
-      - name: Share the native caller launcher with tooling tests
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Share Go tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
         uses: actions/upload-artifact@v4
         with:
-          name: native-caller-fixture-${{ matrix.target }}
-          path: go/bin/fixtures/runtime-caller-fixture
+          name: go-tooling-fixtures-${{ matrix.target }}
+          path: |
+            go/bin/fixtures/runtime-caller-fixture
+            go/bin/fixtures/colab-runtime-fixture
           if-no-files-found: error
           retention-days: 1
       - name: Record the Go CLI version
         run: |
           mkdir -p "rust/target/${{ matrix.target }}/release"
           cp go/VERSION "rust/target/${{ matrix.target }}/release/version.txt"
-      - name: Build the native Colab verifier fixture
-        working-directory: rust
-        env:
-          MACOSX_DEPLOYMENT_TARGET: '11.0'
-        run: cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture
       - name: Stage the runtime with the Go CLI beside its companions
         env:
           TARGET: ${{ matrix.target }}
@@ -1406,9 +1388,8 @@ jobs:
           set -euo pipefail
           release="rust/target/$TARGET/release"
           stage="$RUNNER_TEMP/runtime"
-          mkdir -p "$stage/examples"
+          mkdir -p "$stage"
           cp "go/bin/$TARGET/tmt" "go/bin/$TARGET/tmt-driver-herdr" "$release/version.txt" "$stage/"
-          cp "$release/examples/colab-runtime-fixture" "$stage/examples/"
       - name: Share the same executable with matching runtime environments
         uses: actions/upload-artifact@v4
         with:

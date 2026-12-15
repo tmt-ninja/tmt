@@ -4191,16 +4191,26 @@ describe('required CI gate', () => {
       'cp "go/bin/$TARGET/tmt" "go/bin/$TARGET/tmt-driver-herdr" "$release/version.txt" "$stage/"'
     );
     expect(runtime).toContain(
-      "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture"
+      'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture'
     );
-    expect(runtime).toContain('cp "$release/examples/colab-runtime-fixture" "$stage/examples/"');
+    expect(runtime).toContain('name: go-tooling-fixtures-${{ matrix.target }}');
+    expect(runtime).toContain(
+      'go/bin/fixtures/runtime-caller-fixture\n            go/bin/fixtures/colab-runtime-fixture'
+    );
+    expect(runtime).not.toMatch(
+      /install-ci-rust|rust-cache|musl-tools|cargo build|stage\/examples/
+    );
     const tooling = workflow.split('\n  unit-tooling:\n')[1].split('\n  unit-release:\n')[0];
     expect(tooling).toContain('name: runtime-x86_64-unknown-linux-musl');
     expect(tooling).toContain('path: rust/target/debug');
     expect(tooling).toContain(
       'chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr'
     );
-    expect(tooling).toContain('../rust/target/debug/examples/colab-runtime-fixture');
+    expect(tooling).toContain('name: go-tooling-fixtures-x86_64-unknown-linux-musl');
+    expect(tooling).toContain('path: go/bin/fixtures');
+    expect(tooling).toContain(
+      'chmod +x ../go/bin/fixtures/runtime-caller-fixture ../go/bin/fixtures/colab-runtime-fixture'
+    );
     expect(tooling).toContain('mv ../rust/target/debug/tmt ../go/bin/tmt');
     const workspace = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -4297,8 +4307,8 @@ describe('required CI gate', () => {
     );
     const cachePolicies = workflow.match(/^\s+save-if:.*$/gm) ?? [];
     const writers = cachePolicies.filter((line) => line.trim() !== 'save-if: false');
-    expect(cachePolicies).toHaveLength(6);
-    expect(writers).toHaveLength(3);
+    expect(cachePolicies).toHaveLength(5);
+    expect(writers).toHaveLength(2);
     for (const writer of writers) {
       expect(writer.trim()).toBe(
         "save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}"
@@ -4320,7 +4330,6 @@ describe('required CI gate', () => {
       'native-clippy',
       'native-process-build',
       'msrv',
-      'native-runtime-build',
     ];
     const workspace = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -4351,9 +4360,6 @@ describe('required CI gate', () => {
     }
     expect(workflow).toContain('steps: &native-runtime-build-steps');
     expect(workflow).toContain('steps: *native-runtime-build-steps');
-    expect(workflow).toContain(
-      "install-ci-rust.sh 1.97.0 --profile minimal --target '${{ matrix.target }}'"
-    );
     expect(
       (workflow + workspace).match(
         /install-ci-rust\.sh 1\.97\.0 --profile minimal --component rustfmt,clippy/g
@@ -4927,13 +4933,26 @@ describe('required CI gate', () => {
           `${scope} native process fixtures must build ${product} in debug`
         ).toBe(true);
       }
-      expect(
-        debugBuilds.some((args) =>
-          /(?:^|\s)-p\s+tmt-test-support\s+--example\s+recording-cli-fixture(?=\s|$)/.test(args)
-        ),
-        `${scope} native process fixtures must build the native recording driver`
-      ).toBe(true);
+      expect(debugBuilds.join(' ')).not.toContain('recording-cli-fixture');
     }
+    expect(goFixtures?.body).toContain(
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/recording-cli-fixture ./test/fixtures/recording-cli-fixture'
+    );
+    const parity = readFileSync(
+      new URL('../../../.github/workflows/go.yml', import.meta.url),
+      'utf8'
+    );
+    expect(parity).toContain(
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/fixtures/recording-cli-fixture" ./test/fixtures/recording-cli-fixture'
+    );
+    expect(parity).toContain(
+      "source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/go/bin/fixtures/recording-cli-fixture,readonly"
+    );
+    expect(parity).toContain('            fixtures/recording-cli-fixture\n');
+    for (const consumer of [workflow, parity])
+      expect(consumer).not.toMatch(
+        /--example (recording-cli|colab-runtime)-fixture|debug\/examples\/(recording-cli|colab-runtime)-fixture/
+      );
     expect(job('native-clippy')).toContain('shared-key: native-rust');
     expect(job('native-clippy')).toContain('save-if: false');
     const workspaceWorkflow = readFileSync(

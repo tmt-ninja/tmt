@@ -14,7 +14,7 @@ const { shipsSkills } = (await import(
 )) as { shipsSkills: (product: string) => boolean };
 const PROOF_BUDGET_MS = 60_000;
 const recordingDriver = fileURLToPath(
-  new URL('../../../rust/target/debug/examples/recording-cli-fixture', import.meta.url)
+  new URL('../../../go/bin/fixtures/recording-cli-fixture', import.meta.url)
 );
 
 type Artifact = Awaited<ReturnType<typeof createArtifact>>;

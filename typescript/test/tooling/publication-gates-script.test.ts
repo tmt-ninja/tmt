@@ -36,6 +36,7 @@ beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'publication-gates-'));
   // The executable is immutable; each scenario still owns its state and call log.
   writeExecutable(path.join(root, 'gh'), FAKE_GH, 0o755);
+  writeExecutable(path.join(root, 'go'), FIXTURE_GO);
   // Real gate code; only private registry data is synthetic, as in release-predecessor.test.ts.
   const tooling = path.join(root, 'synthetic/typescript');
   cpSync(path.join(repositoryRoot, 'typescript/scripts'), path.join(tooling, 'scripts'), {
@@ -62,6 +63,22 @@ beforeAll(() => {
   predecessorScript = realpathSync(path.join(tooling, 'scripts/publication-gates.mjs'));
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+// The fixture commands are import-free on every target. Report only requested packages
+// from the exported cut, without priming a cold Go build cache on the first early gate.
+const FIXTURE_GO = `#!/bin/sh
+set -eu
+list='list -deps -tags nativecompat -json=Dir,Standard,Module,EmbedFiles'
+case "$*" in
+  "$list ./cmd/tmt ./cmd/tmt-driver-herdr") set -- tmt tmt-driver-herdr ;;
+  "$list ./cmd/tmt-digest") set -- tmt-digest ;;
+  *) echo "unexpected go invocation: $*" >&2; exit 1 ;;
+esac
+for command do
+  test -f "cmd/$command/main.go"
+  printf '{"Dir":"%s/cmd/%s","Module":{"Path":"github.com/tmt-ninja/tmt/go"}}\\n' "$(pwd -P)" "$command"
+done
+`;
 
 /** A fake `gh` that answers from a state file, records every call and keeps every upload. */
 const FAKE_GH = `#!/usr/bin/env node
@@ -385,6 +402,7 @@ function scenario(options: Scenario = {}) {
   const bin = path.join(directory, 'bin');
   mkdirSync(bin);
   symlinkSync(path.join(root, 'gh'), path.join(bin, 'gh'));
+  symlinkSync(path.join(root, 'go'), path.join(bin, 'go'));
   const output = path.join(directory, 'output');
   const summary = path.join(directory, 'summary');
   writeFileSync(output, '');

@@ -262,7 +262,7 @@ main seed exports Cargo target/debug and registry. The image's Cargo commands ke
 package scope the seed cooks, or archived dependencies rebuild. Misses build cold; real compiler
 failures never retry cold. Pinned `Swatinem/rust-cache` has one main-ref writer per
 key: workspace for shared dev dependencies, process for its dev/release builds
-(`native-process-rust`), MSRV for its toolchain, each runtime target for its cache.
+(`native-process-rust`), MSRV for its toolchain. The Go runtime builds need no Cargo cache.
 Only admitted main-full or `verify=false` seed events write; PRs, merge groups and
 other workers restore only. The process cache is cold until its first main save.
 `ci.yml` sets `SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'`, so a throttled or stalled restore
