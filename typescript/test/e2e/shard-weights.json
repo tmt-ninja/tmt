@@ -26,7 +26,6 @@
     "hand-resume.e2e.test.ts": 43,
     "identity-lifecycle.e2e.test.ts": 15,
     "large-session.e2e.test.ts": 17,
-    "marked-binding.e2e.test.ts": 4,
     "multi-server.e2e.test.ts": 16,
     "ops-reminder.e2e.test.ts": 4,
     "ops.e2e.test.ts": 106,
