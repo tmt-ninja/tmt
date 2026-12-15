@@ -410,10 +410,7 @@ it('names what the report cannot see, by cause, most seats first, for the top of
 });
 
 it('uses the display h2 tokens and an extra space step only for Digest analysis headings', () => {
-  const css = readFileSync(
-    new URL('../../../rust/tmt-remote/assets/pages.css', import.meta.url),
-    'utf8',
-  );
+  const css = readFileSync(new URL('../../../assets/pages.css', import.meta.url), 'utf8');
   const section = "html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section";
   expect(css).toContain(`${section} {
   padding-block-start: var(--tmt-ui-space-xs);

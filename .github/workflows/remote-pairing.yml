@@ -11,7 +11,8 @@ on:
       - 'go/internal/adapters/extserve/**'
       - 'go/internal/adapters/remote/**'
       - 'go/internal/adapters/storage/remotestore/**'
-      - 'extensions/tmt-remote/rust/**'
+      - 'extensions/tmt-remote/assets/**'
+      - 'extensions/tmt-remote/tests/**'
       - 'extensions/tmt-remote/typescript/remote-client/**'
       - 'extensions/tmt-digest/pricing/**'
       - 'extensions/tmt-digest/contracts/**'
@@ -40,12 +41,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out the locked Rust reference door
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.97.0 --profile minimal
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: rust
+          workspaces: remote-reference/rust
           shared-key: native-rust
           save-if: false
       - uses: ./.github/actions/setup-tooling
@@ -53,13 +60,13 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/remote-client install --frozen-lockfile --ignore-scripts
       - name: Build the Rust reference door
-        working-directory: rust
+        working-directory: remote-reference/rust
         run: cargo build --locked -p tmt-remote
       - uses: ./.github/actions/install-chromium-deps
       - name: Pair Chromium with the Rust reference door
         working-directory: typescript
         env:
-          TMT_REMOTE_BINARY: ${{ github.workspace }}/rust/target/debug/tmt-remote
+          TMT_REMOTE_BINARY: ${{ github.workspace }}/remote-reference/rust/target/debug/tmt-remote
         run: |
           pnpm --filter @tmt/remote-client exec playwright install chromium
           test -x "$TMT_REMOTE_BINARY"
@@ -72,10 +79,18 @@ jobs:
       - name: Build Go Remote
         working-directory: go
         run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
+      - name: Require the Go refusal queue shutdown proof
+        working-directory: go
+        run: |
+          set -euo pipefail
+          row=TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -json -run "^${row}$" ./internal/adapters/remote/door \
+            | tee "$RUNNER_TEMP/remote-refusal.json"
+          jq -es --arg row "$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$RUNNER_TEMP/remote-refusal.json" >/dev/null
       - name: Cross-check Go and Rust serve, status and stop
         working-directory: go
         env:
-          TMT_GO_PARITY_REMOTE_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-remote
+          TMT_GO_PARITY_REMOTE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/tmt-remote
           TMT_GO_PARITY_REMOTE_GO: ${{ runner.temp }}/tmt-remote
         run: |
           set -euo pipefail

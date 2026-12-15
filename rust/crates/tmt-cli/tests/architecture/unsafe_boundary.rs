@@ -148,8 +148,6 @@ mod tests {
                 for name in [
                     "tmt-core",
                     "tmt-cli",
-                    "tmt-remote",
-                    "tmt-remote",
                     "tmt-colab",
                     "tmt-office",
                     "future-extension",

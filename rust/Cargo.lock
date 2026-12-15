@@ -2605,30 +2605,6 @@ name = "tmt-pty-protocol"
 version = "5.0.0-dev"
 
 [[package]]
-name = "tmt-remote"
-version = "0.1.0-dev"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hmac",
- "httparse",
- "nix",
- "rand",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "signal-hook 0.4.4",
- "tmt-cli-style",
- "tmt-extension-objects",
- "tmt-extension-serve",
- "tmt-extension-state",
- "tmt-invoke",
-]
-
-[[package]]
 name = "tmt-sys"
 version = "5.0.0-dev"
 dependencies = [

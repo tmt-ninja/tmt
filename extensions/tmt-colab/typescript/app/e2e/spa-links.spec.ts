@@ -23,7 +23,7 @@ import {
  *
  * The router and module tests run over the local transports (test/spa-links-browser.tsx). The
  * door tests run against a private door: the real tmt-remote and tmt-colab binaries in a throwaway
- * HOME (e2e/isolated-door.ts; build them with `cargo build -p tmt-remote -p tmt-colab`, or set
+ * HOME (e2e/isolated-door.ts; use `go/bin/tmt-remote` and `rust/target/debug/tmt-colab`, or set
  * TMT_REMOTE_BINARY and TMT_COLAB_BINARY). TMT_SPA_DOOR_ORIGIN instead points the unpaired checks at
  * a door that is already running. The paired tests pair through the door's own pairing page.
  */
@@ -245,7 +245,7 @@ test.describe('the door serving the TMT app', () => {
   test.beforeEach(() => {
     test.skip(
       !externalDoor && !door,
-      'Needs the native binaries: cargo build -p tmt-remote -p tmt-colab (or TMT_REMOTE_BINARY and TMT_COLAB_BINARY)',
+      'Needs the native binaries: go/bin/tmt-remote and rust/target/debug/tmt-colab (or TMT_REMOTE_BINARY and TMT_COLAB_BINARY)',
     );
   });
 

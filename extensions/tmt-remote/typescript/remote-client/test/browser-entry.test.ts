@@ -775,10 +775,7 @@ for (const outcome of ['valid', 'refused', 'malformed', 'transport']) {
 }
 
 test('Command block Copy actions have command-specific names and no trailing action period', () => {
-  const html = readFileSync(
-    new URL('../../../rust/tmt-remote/assets/landing.html', import.meta.url),
-    'utf8',
-  );
+  const html = readFileSync(new URL('../../../assets/landing.html', import.meta.url), 'utf8');
   for (const command of ['pair', 'members', 'status']) {
     const action = html.match(
       new RegExp(`<button\\s+id="copy-guide-${command}"([\\s\\S]*?)>\\s*Copy\\s*</button\\s*>`),

@@ -56,7 +56,7 @@ export type {
   MessageState,
   SendNowState,
 } from './operations.js';
-import wordlist from '../../../rust/tmt-remote/assets/bip39-english.txt?raw';
+import wordlist from '../../../assets/bip39-english.txt?raw';
 import { fingerprintIndexes } from './canonical-bytes.js';
 import {
   DeviceKey,

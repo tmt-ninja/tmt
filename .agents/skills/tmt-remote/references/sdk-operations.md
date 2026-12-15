@@ -30,7 +30,7 @@ door test checks the copy. Run the Chromium pairing smoke against the Go command
 
 ```bash
 (cd typescript && pnpm --filter @tmt/remote-client --fail-if-no-match build)
-cp extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js go/internal/adapters/remote/door/assets/
+cp extensions/tmt-remote/assets/remote-v1.js go/internal/adapters/remote/door/assets/
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
 (cd typescript && pnpm --filter @tmt/remote-client exec playwright install chromium)
 (cd typescript && pnpm --filter @tmt/remote-client --fail-if-no-match test:browser)
@@ -49,8 +49,8 @@ Byte and crypto conformance runs with the Rust tests. The shared vectors come fr
 pinned BIP-39 list digest). Check the Rust-owned fixtures with:
 
 ```bash
-python3 extensions/tmt-remote/rust/tmt-remote/tests/fixtures/mac-reference.py --check
-node extensions/tmt-remote/rust/tmt-remote/tests/fixtures/webcrypto.mjs
+python3 extensions/tmt-remote/tests/fixtures/mac-reference.py --check
+node extensions/tmt-remote/tests/fixtures/webcrypto.mjs
 ```
 
 Use the repository Node 26.14.0 and repeat the WebCrypto command on Node 24; `--write`

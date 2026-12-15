@@ -149,10 +149,7 @@ function serverProof(key: Buffer, receipt: Buffer): Buffer {
 export function fingerprintWords(key: Buffer): string[] {
   assert.equal(key.length, 32);
   const bytes = fs.readFileSync(
-    new URL(
-      '../../../extensions/tmt-remote/rust/tmt-remote/assets/bip39-english.txt',
-      import.meta.url
-    )
+    new URL('../../../extensions/tmt-remote/assets/bip39-english.txt', import.meta.url)
   );
   assert.equal(
     sha256(bytes).toString('hex'),
@@ -307,9 +304,7 @@ export function assertRemoteDeviceVectors(): void {
   const read = (relative: string) =>
     JSON.parse(fs.readFileSync(new URL(relative, import.meta.url), 'utf8'));
   const vectors = read('../../../extensions/tmt-remote/typescript/remote-client/test/vectors.json');
-  const signatures = read(
-    '../../../extensions/tmt-remote/rust/tmt-remote/tests/fixtures/webcrypto-vectors.json'
-  );
+  const signatures = read('../../../extensions/tmt-remote/tests/fixtures/webcrypto-vectors.json');
   const seed = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
   const key = createPrivateKey({
     key: Buffer.from(`302e020100300506032b657004220420${seed}`, 'hex'),
@@ -350,9 +345,7 @@ export function assertRemoteDeviceVectors(): void {
     const changed = Buffer.concat([bytes, Buffer.from([0])]);
     assert.equal(verify(null, changed, createPublicKey(key), signature), false);
   }
-  const mac = read(
-    '../../../extensions/tmt-remote/rust/tmt-remote/tests/fixtures/mac-vectors.json'
-  );
+  const mac = read('../../../extensions/tmt-remote/tests/fixtures/mac-vectors.json');
   const code = Buffer.from(mac.code, 'hex'),
     enrollment = Buffer.from(mac.enrollment, 'hex');
   assert.equal(hmac(code, enrollment).toString('hex'), mac.enrollmentMac);

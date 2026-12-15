@@ -15,7 +15,7 @@ import {
   responseKeyInput,
   serverProofInput,
 } from '../src/canonical-bytes.js';
-import macVectors from '../../../rust/tmt-remote/tests/fixtures/mac-vectors.json' with { type: 'json' };
+import macVectors from '../../../tests/fixtures/mac-vectors.json' with { type: 'json' };
 import type { Envelope, Enrollment, ExtCert } from '../src/canonical-bytes.js';
 import vectors from './vectors.json' with { type: 'json' };
 
@@ -218,9 +218,7 @@ test('pairing code refuses other characters, lengths and unused bits', () => {
     assert.throws(() => pairingCode(invalid), /pairing code/);
 });
 test('pinned wordlist and independent fingerprint indexes and words', async () => {
-  const list = readFileSync(
-    new URL('../../../rust/tmt-remote/assets/bip39-english.txt', import.meta.url),
-  );
+  const list = readFileSync(new URL('../../../assets/bip39-english.txt', import.meta.url));
   assert.equal(createHash('sha256').update(list).digest('hex'), vectors.wordlist.sha256);
   const words = list.toString('ascii').split('\n').slice(0, 2048);
   for (const vector of vectors.fingerprints) {

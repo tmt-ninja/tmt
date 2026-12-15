@@ -82,7 +82,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   check shipped-skill error codes; native jobs do not read it. Contract vectors
   and unknown contract paths retain full scope.
 - Workspace Rust checks retain every member, without retired product exclusions
-  or producers. Reject empty Remote discovery before execution.
+  or producers. Remote pairing requires explicit passes for both interop directions.
 
 The required `Unit tests` context collects three parallel Vitest consumers. Retained
 tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
@@ -353,8 +353,8 @@ failure reporter can write the tracking issue.
 
 Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
 keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
-discovery with a nonempty active Remote inventory, separate doctests and a development build. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
-without workspace feature unification. Required `partitions`
+discovery, separate doctests and a development build. Remote runs the Go door and
+its pinned Rust comparison outside the workspace partitions. Required `partitions`
 (K) admits 2–4 for full scope and 2–3 for Ops. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
 separately from execution attempt, proves its slice and records actual PASS identities.
 The always-run collector rejects missing/skipped/failed/overlapping/foreign results

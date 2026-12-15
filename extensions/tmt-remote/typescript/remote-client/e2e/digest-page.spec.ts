@@ -204,7 +204,7 @@ test('provider usage renders native records independently of prices and allowanc
   expect(errors).toEqual([]);
 });
 
-const assets = new URL('../../../rust/tmt-remote/assets/', import.meta.url);
+const assets = new URL('../../../assets/', import.meta.url);
 // Intercepted pages need the same trustworthy WebCrypto context as the real loopback door.
 const origin = 'https://digest.test';
 let harness = '';

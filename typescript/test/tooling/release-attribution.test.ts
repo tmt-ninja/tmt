@@ -244,7 +244,7 @@ describe('explicit private delivery status', () => {
     value.components['tmt-remote'].release = false;
     value.components['tmt-remote'].releaseStatus = 'parked';
     const parkedMap = parseComponentMap(JSON.stringify(value));
-    const remote = 'extensions/tmt-remote/rust/tmt-remote/src/main.rs';
+    const remote = 'go/cmd/tmt-remote/main.go';
     expect(evidence([remote], parkedMap)).toMatchObject({
       status: 'Done',
       text: 'ships with the first Remote release',
@@ -286,12 +286,12 @@ describe('explicit private delivery status', () => {
       waiting: ['Awaiting cli', 'Awaiting colab'],
     });
   });
-  it.each([
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
-  ])('keeps activated products Merged until their containing release publishes: %s', (path) => {
-    expect(evidence([path], map)?.status).toBe('Merged');
-  });
+  it.each(['extensions/tmt-colab/rust/tmt-colab/src/main.rs', 'go/cmd/tmt-remote/main.go'])(
+    'keeps activated products Merged until their containing release publishes: %s',
+    (path) => {
+      expect(evidence([path], map)?.status).toBe('Merged');
+    }
+  );
   it('does not turn missing path evidence into Done', () => {
     expect(evidence([])?.status).toBe('Merged');
   });
@@ -413,6 +413,7 @@ it.each([false, true])(
 it('cuts Remote from its Go command while the Rust objects leaf still ships in Colab', () => {
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
+  expect(affectedProducts([leaf], map, workspace).products).toEqual(['colab', 'remote']);
   expect(releasedComponentsForPath(leaf, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
   const cuts = (path: string) =>
     attributeCutCommits(
@@ -508,8 +509,12 @@ describe('historical Cargo extension objects leaf attribution', () => {
       expect(cutsOf(sources, product, edges), product).toBe(count);
   });
 
-  it('keeps a prefix-sharing path with CLI and releases the real workspace leaf with Colab and Remote', () => {
+  it('keeps a prefix-sharing path with CLI and releases the historical leaf with both consumers', () => {
     expect(productsOf(`${leaf}-other/src/lib.rs`, [['tmt-colab', 'normal']])).toEqual(['cli']);
+    const workspace = worldOf([
+      ['tmt-colab', 'normal'],
+      ['tmt-remote', 'normal'],
+    ]);
     expect(affectedProducts([sources], map, workspace).products).toEqual(['colab', 'remote']);
     // Both normal consumers release when their shared object-channel leaf changes.
     expect(

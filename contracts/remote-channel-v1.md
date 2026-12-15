@@ -1771,7 +1771,7 @@ pure `local-v1` canonical envelope framing,
 `tmt-device-pair-v1` enrollment and possession builders, pairing-code text decoding, four-word
 fingerprints over the pinned list (bitcoin/bips `ce1862ac` `bip-0039/english.txt`, SHA-256
 `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`, committed as
-`extensions/tmt-remote/rust/tmt-remote/assets/bip39-english.txt`), strict Ed25519/HMAC
+`extensions/tmt-remote/assets/bip39-english.txt`), strict Ed25519/HMAC
 verification and `K_response`/`serverProof` derivation in Rust, and the matching TypeScript
 builders. Their fixtures
 are regenerated from the independent oracle (#1039); the superseded M1 enrollment vectors are

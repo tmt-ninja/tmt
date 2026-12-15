@@ -34,21 +34,31 @@ func fixture(t *testing.T) (*Door, *Site) {
 }
 func start(t *testing.T, d *Door, s Handler) context.CancelFunc {
 	t.Helper()
+	cancel, _ := startWithShutdown(t, d, s)
+	return cancel
+}
+
+func startWithShutdown(t *testing.T, d *Door, s Handler) (context.CancelFunc, <-chan struct{}) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- d.Run(ctx, s) }()
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = d.Run(ctx, s)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
+		case <-done:
+			if runErr != nil {
+				t.Error(runErr)
 			}
 		case <-time.After(5 * time.Second):
 			t.Error("shutdown stuck")
 		}
 	})
-	return cancel
+	return cancel, done
 }
 
 func connect(t *testing.T, d *Door) *net.TCPConn {

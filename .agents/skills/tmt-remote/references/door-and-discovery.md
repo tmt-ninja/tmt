@@ -7,7 +7,7 @@ This page covers the loopback door and its implementation checks.
 
 ## Run the door
 
-Build core and put `rust/target/debug` on `PATH`, then `tmt remote serve`. Human startup
+Build the Go CLI and Remote, put `go/bin` on `PATH`, then `tmt remote serve`. Human startup
 returns after background handoff and links to the browser entry at `/`, not the protocol base. Use `tmt remote status --json` and `tmt remote stop` to inspect
 and end that same owner. `serve --foreground` keeps terminal ownership; exact bare `serve --json`
 also remains foreground for existing supervisors. Explicit `--background --json` detaches with
@@ -99,12 +99,10 @@ check-to-stop race: newly arriving work may be interrupted as by ordinary stop. 
 exact-endpoint cutover, bounds and uncertainty. Foreground/legacy owners stay running. The
 replacement gets one start after lease/socket cleanup, with no port fallback or successor stop.
 
-Verify from `rust/` using disposable HOME/XDG and task-owned children:
+Verify on disposable roots with task-owned children:
 
 ```bash
-CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote --test cli
-CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote --test state
-CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-extension-state
+(cd go && go test -tags nativecompat ./internal/remotecmd ./internal/adapters/remote/control ./internal/adapters/storage/remotestore)
 ```
 
 CLI cases assert exact status shapes, unchanged stopped-state bytes/mtimes/files,
@@ -119,8 +117,7 @@ Readiness is the serve output event; no real account, model or core database is 
 
 ## Browser opening and settings
 
-Remote's `open` module supplies CLI flags and interaction to `tmt-invoke::open`,
-the platform opener shared with Colab; Remote retains its own presentation. The
+`go/internal/remotecmd` passes the local setting and CLI flags to `control.OpenPage`. The
 [contract](../../../../contracts/remote-channel-v1.md) owns which conditions suppress
 an open. `settings` owns the private `settings.json` / `settings.lock` under Remote's
 existing layout, independent of the database/serve lease. Missing settings use the default;

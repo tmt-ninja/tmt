@@ -32,7 +32,6 @@ COPY skills/ skills/
 COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/
 # Extension skills and Cargo workspace inputs.
 COPY extensions/tmt-ops/ extensions/tmt-ops/
-COPY extensions/tmt-remote/rust/ extensions/tmt-remote/rust/
 COPY extensions/tmt-digest/contracts/ extensions/tmt-digest/contracts/
 COPY extensions/tmt-digest/pricing/ extensions/tmt-digest/pricing/
 COPY extensions/tmt-colab/rust/ extensions/tmt-colab/rust/

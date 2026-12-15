@@ -24,9 +24,9 @@ Remote's internal structure.
 
 ## Module owners
 
-The Rust crate remains the compatibility oracle. The table and Rust paths below
-describe its correspondence with the Go implementation. The Go packages own
-production changes. Keep the oracle independent for the paired process tests.
+The Go packages own production changes. The module names and Rust paths below
+describe the reference implementation at [the cutover revision](https://github.com/tmt-ninja/tmt/tree/1e9574057bc952de5a39f7993209a4660060f6b6/extensions/tmt-remote/rust/tmt-remote).
+CI builds the store peer and comparison door there using its original lockfile.
 
 `canonical`, `crypto` and `wire` have no I/O, clock, storage or `CoreClient` access.
 
@@ -277,9 +277,9 @@ configuration. Its checks:
 
 ```bash
 (cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-extension-state -p tmt-extension-serve)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote --test state)
+(cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore)
 (cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-colab --test state)
-(cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-extension-state -p tmt-extension-serve -p tmt-remote -p tmt-colab --all-targets -- -D warnings)
+(cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-extension-state -p tmt-extension-serve -p tmt-colab --all-targets -- -D warnings)
 (cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-cli --test architecture)
 ```
 

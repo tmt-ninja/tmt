@@ -101,11 +101,11 @@ func TestInFlightReservationReleasedOnShutdown(t *testing.T) {
 	d.budget.release(InFlightBodyBytes - 1)
 	stop()
 }
-func TestCapacityRefusalsAndShutdownCloseRetainedSockets(t *testing.T) {
+func TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline(t *testing.T) {
 	for range 2 {
 		d, s := fixture(t)
 		h := permissive{s, make(chan struct{}, Sockets), make(chan struct{})}
-		stop := start(t, d, h)
+		stop, done := startWithShutdown(t, d, h)
 		var held []*net.TCPConn
 		for range Sockets {
 			c := connect(t, d)
@@ -128,11 +128,26 @@ func TestCapacityRefusalsAndShutdownCloseRetainedSockets(t *testing.T) {
 				t.Fatal(err, string(b))
 			}
 		}
+		overflowDeadline := time.Now().Add(Response / 2)
 		next := connect(t, d)
+		if err := next.SetReadDeadline(overflowDeadline); err != nil {
+			t.Fatal(err)
+		}
 		if b, err := io.ReadAll(next); err != nil || len(b) != 0 {
 			t.Fatal(err, string(b))
 		}
+		if !time.Now().Before(overflowDeadline) {
+			t.Fatal("overflow socket was not closed within half the response budget")
+		}
+		// Wait for Run to join the refusal workers while every client still
+		// holds its write half open. Cleanup must not release them for us.
+		deadline := time.After(Response)
 		stop()
+		select {
+		case <-done:
+		case <-deadline:
+			t.Fatal("stop did not join the full refusal queue within the response budget")
+		}
 		for _, c := range held {
 			if b, err := io.ReadAll(c); err != nil || len(b) > 0 {
 				t.Error(err, string(b))

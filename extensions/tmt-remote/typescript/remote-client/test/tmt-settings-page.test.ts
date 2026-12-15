@@ -212,10 +212,7 @@ it('lists modules as records and links an installed one to the page the shell de
     chip(record).all((node) => node.className === 'tmt-ui-state-mark')[0]!;
   expect([chip(colab!).dataset.tone, mark(colab!).dataset.shape]).toEqual(['working', 'dot']);
   expect([chip(office!).dataset.tone, mark(office!).dataset.shape]).toEqual(['muted', 'ring']);
-  const css = readFileSync(
-    new URL('../../../rust/tmt-remote/assets/tmt-settings.css', import.meta.url),
-    'utf8',
-  );
+  const css = readFileSync(new URL('../../../assets/tmt-settings.css', import.meta.url), 'utf8');
   // The neutral pill sets secondary ink. The installed dot overrides that inherited colour.
   expect(css).toMatch(
     /#tmt-settings-modules-title\)\s+\.tmt-settings-record-facts\s*>\s*\.tmt-ui-chip\[data-tone='working'\]\s*>\s*\.tmt-ui-state-mark\s*\{\s*color:\s*var\(--tmt-ui-color-working\);/,

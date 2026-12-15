@@ -15,7 +15,7 @@ export default defineConfig({
     target: 'es2022',
     minify: false,
     emptyOutDir: false,
-    outDir: '../../rust/tmt-remote/assets',
+    outDir: '../../assets',
     lib: { entry: 'src/browser.ts', formats: ['es'], fileName: () => 'remote-v1.js' },
   },
 });

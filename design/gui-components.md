@@ -22,7 +22,7 @@ or maintain a product-local palette or copy of the metric definitions.
 
 Colab and Remote both consume the leaf. Colab's React app uses its components and
 static CSS; [Colab native chrome](../extensions/tmt-colab/rust/tmt-colab/src/chrome.rs)
-and [Remote served pages](../extensions/tmt-remote/rust/tmt-remote/src/pages.rs)
+and [Remote served pages](../go/internal/adapters/remote/door/pages.go)
 embed the same checked static asset without requiring a React runtime.
 
 Both render inside the leaf's [Shell](gui-style.md#shell): Colab through `BrowserShell`, whose
