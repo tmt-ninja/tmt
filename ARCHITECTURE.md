@@ -211,9 +211,7 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 
 ## Remote extension
 
-`go/cmd/tmt-remote` runs the independent Remote extension. `go/internal/remotecmd`
-composes the door in `go/internal/adapters/remote` and the store in
-`go/internal/adapters/storage/remotestore` over `<dataRoot>/remote/`.
+`go/cmd/tmt-remote` serves the door and owns `<dataRoot>/remote/`.
 `extensions/tmt-remote` owns the browser SDK and the Rust compatibility oracle.
 Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 [tmt-remote architecture](.agents/skills/tmt-remote/references/architecture.md).

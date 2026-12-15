@@ -1462,6 +1462,9 @@ describe('main-push release rehearsal (release-rehearsal.yml)', () => {
     expect(select).toContain("|| '[]' }}");
     const rehearse = job(rehearsal, 'prepare');
     expect(rehearse).toContain("if: needs.changes.outputs.release_rehearsal == 'true'");
+    // Push and schedule have no dispatch inputs. A missing value cannot supply a typed boolean.
+    expect(rehearse).not.toMatch(/\binputs(?:\.|\[)/);
+    expect(rehearse).toContain('upgrade: true');
     expect(rehearse).not.toContain('verify');
     // A started push rehearsal finishes; only nightly and manual runs replace older ones.
     expect(rehearsal).toContain(
