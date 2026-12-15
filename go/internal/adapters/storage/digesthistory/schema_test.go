@@ -1,10 +1,9 @@
 package digesthistory
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -16,24 +15,11 @@ func TestCompiledHistorySchemaMatchesNative(t *testing.T) {
 	if schema != string(file) {
 		t.Fatal("compiled Digest history schema differs from schema.sql")
 	}
-	root := filepath.Join("..", "..", "..", "..", "..", "extensions", "tmt-digest", "rust", "tmt-digest", "src", "history")
-	ddl := regexp.MustCompile(`(?m)^[ \t]*(CREATE (?:TABLE|INDEX)[^;]+;)`)
-	var native strings.Builder
-	for _, name := range []string{"store.rs", "store/usage.rs", "store/decision.rs"} {
-		source, err := os.ReadFile(filepath.Join(root, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		statements := ddl.FindAllStringSubmatch(string(source), -1)
-		if len(statements) == 0 {
-			t.Fatalf("no native history DDL in %s", name)
-		}
-		for _, statement := range statements {
-			native.WriteString(statement[1])
-			native.WriteByte('\n')
-		}
-	}
-	if schema != native.String() {
-		t.Fatalf("compiled Digest history schema differs from native:\n%s", native.String())
+	// Freeze the v3 DDL from Rust Digest at 6df04312920c6eb6f71c8cbf243bbb3fc7a03b6d.
+	// Concatenate CREATE TABLE and CREATE INDEX statements through each semicolon
+	// in store.rs, store/usage.rs and store/decision.rs order, one newline each.
+	const nativeSHA256 = "4bc89eb8d725b1246e2c2d6e600dd6d8f371c2cb8174d1e77891616c0c3c919d"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(schema))); got != nativeSHA256 {
+		t.Fatalf("compiled Digest history schema SHA-256 = %s, want %s", got, nativeSHA256)
 	}
 }

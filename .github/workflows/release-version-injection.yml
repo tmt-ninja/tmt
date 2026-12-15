@@ -17,6 +17,7 @@ on:
       - 'scripts/retry-command.sh'
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
+      - 'go/internal/digestcmd/VERSION'
       - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
@@ -34,6 +35,7 @@ on:
       - 'scripts/retry-command.sh'
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
+      - 'go/internal/digestcmd/VERSION'
       - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
@@ -101,8 +103,8 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
-      - name: Set up Go for the CLI, Ops and Remote
-        if: matrix.product == 'cli' || matrix.product == 'ops' || matrix.product == 'remote'
+      - name: Set up Go for the CLI, Ops, Remote and Digest
+        if: matrix.product == 'cli' || matrix.product == 'ops' || matrix.product == 'remote' || matrix.product == 'digest'
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -156,10 +158,11 @@ jobs:
           snapshot="$RUNNER_TEMP/release-version-state.json"
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
-          if [ "$PRODUCT" = ops ]; then go_args=(--ops); fi
-          if [ "$PRODUCT" = remote ]; then go_args=(--remote); fi
+          case "$PRODUCT" in
+            ops|remote|digest) go_args=("--$PRODUCT") ;;
+          esac
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
-            # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
+            # Generate the selected Go product's archive plan without cargo-dist.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
             go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "${tag#*v}" target/distrib

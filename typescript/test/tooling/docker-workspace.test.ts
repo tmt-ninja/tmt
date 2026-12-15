@@ -363,20 +363,35 @@ it.each(dockerfiles)('preserves copied script import and file-read closure in %s
   expect(missingScriptInputs(file, readSource(file), trackedFiles, readSource)).toEqual([]);
 });
 
-it('packages Remote from Go and passes the same notices and declaration to the verifier', () => {
+it('packages Ops, Digest and Remote from Go with matching versions, notices and declarations', () => {
   const recipe = readSource('typescript/test/native/artifact.Dockerfile');
-  const branch = recipe.split('      remote)')[1]?.split(';;')[0];
-  expect(branch).toContain('version=$(cat go/internal/remotecmd/VERSION)');
-  expect(branch).toContain('go-dist-plan.py --remote "tmt-remote-v$version"');
+  const branch = recipe.split('      ops|digest|remote)')[1]?.split(';;')[0];
+  expect(branch).toContain('export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state');
   expect(branch).toContain(
-    'go-native-artifact.sh --remote "$TARGET_TRIPLE" "$version" target/distrib'
+    'release-declaration.mjs generate /workspace "$TMT_RELEASE_VERSION_STATE" "$PRODUCT"'
   );
+  expect(branch).toContain(
+    'JSON.parse(require("fs").readFileSync(process.env.TMT_RELEASE_VERSION_STATE, "utf8")).version'
+  );
+  expect(branch).toContain('go-dist-plan.py "--$PRODUCT" "tmt-$PRODUCT-v$version"');
+  expect(branch).toContain(
+    'go-native-artifact.sh "--$PRODUCT" "$TARGET_TRIPLE" "$version" target/distrib'
+  );
+  const builder = readSource('go/scripts/go-native-artifact.sh');
+  for (const [product, pkg] of [
+    ['remote', 'remotecmd'],
+    ['digest', 'digestcmd'],
+    ['ops', 'ops'],
+  ]) {
+    expect(builder).toContain(`--${product}) product=${product}; package=${pkg};`);
+  }
+  expect(builder).toContain('test "$(cat "$repo/go/internal/$package/VERSION")" = "$version"');
   expect(branch).toContain('go-dist-manifest.py plan.json target/distrib');
   expect(branch).toContain(
     'cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt'
   );
   expect(branch).toContain(
-    'cp /run/secrets/release-version-state target/distrib/release-version-state.json'
+    'cp "$TMT_RELEASE_VERSION_STATE" target/distrib/release-version-state.json'
   );
   expect(branch).not.toContain('scripts/build-native-artifact.sh');
 });

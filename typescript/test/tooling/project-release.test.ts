@@ -48,6 +48,7 @@ const workspace = {
       packages: ['go/cmd/tmt-remote', 'go/internal/extobjects', 'go/internal/adapters/extserve'],
       embedded: [],
     },
+    digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
     ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
   },
 };
@@ -488,7 +489,7 @@ describe('full repository-state release sweep', () => {
       expect(affectedProducts([file], map, workspace)).toEqual({
         products:
           // rust/crates counts for the Go CLI only through its Go commands (#6938, #7485).
-          leaf === 'tmt-invoke' ? ['colab', 'digest', 'driver-herdr'] : ['colab', 'digest'],
+          leaf === 'tmt-invoke' ? ['colab', 'driver-herdr'] : ['colab'],
         unpublished: [],
       });
       expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
@@ -509,9 +510,13 @@ describe('full repository-state release sweep', () => {
     });
   });
 
-  it('keeps Rust leaves out of the Go Ops release and attributes its executable to Ops', () => {
+  it('excludes Rust leaves from Go extensions and attributes each Go executable to its owner', () => {
+    expect(affectedProducts(['go/cmd/tmt-digest/main.go'], actualMap, workspace)).toEqual({
+      products: ['digest'],
+      unpublished: [],
+    });
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['colab', 'digest', 'driver-herdr'],
+      products: ['colab', 'driver-herdr'],
       unpublished: [],
     });
     expect(
@@ -548,18 +553,18 @@ describe('full repository-state release sweep', () => {
           text: '',
           waiting:
             leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr']
-              : ['Awaiting colab', 'Awaiting digest'],
+              ? ['Awaiting colab', 'Awaiting driver-herdr']
+              : ['Awaiting colab'],
         });
         releases.push(release('v5.0.0-alpha.2', 1));
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
           waiting:
             leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr']
-              : ['Awaiting colab', 'Awaiting digest'],
+              ? ['Awaiting colab', 'Awaiting driver-herdr']
+              : ['Awaiting colab'],
         });
-        for (const product of ['colab', 'digest']) {
+        for (const product of ['colab']) {
           const tag = `tmt-${product}-v0.1.0-alpha.1`;
           git(['tag', tag]);
           releases.push(release(tag, 2));
@@ -578,7 +583,7 @@ describe('full repository-state release sweep', () => {
         if (leaf === 'tmt-invoke') expect(row.text).toContain('tmt-driver-herdr 0.1.0-alpha.1');
         expect(row.text).not.toContain('tmt-cli');
         expect(row.text).not.toContain('tmt-ops');
-        expect(row.text).toContain('tmt-digest 0.1.0-alpha.1');
+        expect(row.text).not.toContain('tmt-digest');
         expect(row.waiting).toEqual([]);
         expect(writes(api)).toHaveLength(0);
       })

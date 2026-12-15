@@ -218,6 +218,15 @@ linked Go notices, version and command help in the installed archive. Remote
 ships no skills. A historical source cut without the Remote Go producer uses
 its original Cargo manifest and archive build.
 
+### Digest archives
+
+Go Digest uses the independent `tmt-digest-v` tag, `go/internal/digestcmd/VERSION` and
+the `./cmd/tmt-digest` nativecompat closure. Use `--digest` for both the plan and archive
+commands in [Ops archives](#ops-archives), with the Digest version and tag. Verify the digest product with
+`extensions/tmt-digest/skills` and compare `tmt-digest skill` to the archived `SKILL.md`.
+The generated `TMT-USES.json` is required for both products. In the Linux proof image,
+pass `--product digest --skills expected-digest-skills` to the verifier.
+
 ### Ops archives
 
 Go Ops uses the independent `tmt-ops-v` tag, `go/internal/ops/VERSION` and

@@ -28,6 +28,7 @@ describe('active products', () => {
     expect(activeProducts(blocked)).not.toContain('ops');
     expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], blocked)).toEqual([]);
     expect(selectReleaseRehearsal(['go/internal/remotecmd/VERSION'], map)).toEqual(['remote']);
+    expect(selectReleaseRehearsal(['go/internal/digestcmd/VERSION'], map)).toEqual(['digest']);
     expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], map)).toEqual(['ops']);
   });
   it('lists released native products from the component map, not parked or private ones', () => {
@@ -110,7 +111,7 @@ describe('release rehearsal selection', () => {
   it.each([
     ['extensions/tmt-colab/rust/tmt-colab/Cargo.toml', ['colab']],
     ['extensions/tmt-remote/rust/Cargo.toml', ['remote']],
-    ['extensions/tmt-digest/rust/tmt-digest/Cargo.toml', ['digest']],
+    ['go/internal/digestcmd/VERSION', ['digest']],
     ['extensions/tmt-ops/Cargo.toml', ['ops']],
     ['drivers/herdr/rust/tmt-driver-herdr/Cargo.toml', ['driver-herdr']],
   ])('attributes the product manifest %s to its product only', (changed, products) => {

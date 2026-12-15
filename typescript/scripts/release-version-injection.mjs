@@ -38,6 +38,7 @@ const goManifest = (product) =>
   ({
     cli: GO_VERSION,
     ops: 'go/internal/ops/VERSION',
+    digest: 'go/internal/digestcmd/VERSION',
     remote: 'go/internal/remotecmd/VERSION',
   })[product];
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

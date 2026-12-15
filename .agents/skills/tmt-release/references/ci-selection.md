@@ -514,10 +514,10 @@ existing cursor or `--since`. It omits earlier failure/review history; changed o
 runs remain eligible, observed active runs stay tracked, and recurrence begins at
 observed post-boundary evidence. Older active runs completed before first observation
 are outside coverage. The caller supplies a reviewed path-to-lead map with every
-applicable shared path/lead and its #606 source line, for example
-`{"rules":[{"prefix":".github/","leads":["tmt-lead","tmt-infra-lead"],"source":"#606 shared paths, lines 17-19"}]}`.
-This is an example, not a complete ownership map. Unmapped shared paths/missing
-exact-head statements are anomalies. JSON retains
+applicable shared path/lead and its #606 source line. For a lane's own `.github/`
+changes, the author runs and verifies the checks and the lane lead confirms its
+direction. Route by lane instead of requiring Infra review for every workflow.
+Unmapped shared paths or missing exact-head statements are anomalies. JSON retains
 exact comment/head/stated lead; statements (including NO-GO) never imply acceptance.
 Guide-index changes are conservatively flagged at file level for lead inspection.
 

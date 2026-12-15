@@ -48,8 +48,21 @@
     },
     "digest": {
       "package": "tmt-digest",
+      "go": {
+        "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+        "files": [
+          "go/go.mod",
+          "go/go.sum",
+          "go/internal/digestcmd/VERSION",
+          "go/scripts/go-native-artifact.sh",
+          "rust/archive/NATIVE-INSTALL.md",
+          "LICENSE"
+        ],
+        "commands": ["./cmd/tmt-digest"],
+        "closureOnly": ["go"]
+      },
       "skills": true,
-      "owns": ["extensions/tmt-digest"],
+      "owns": ["extensions/tmt-digest", "go/cmd/tmt-digest", "go/internal/digestcmd"],
       "release": true,
       "bootstrapSha": "e2aedb34b75ee551252a53174a0c377da27e12a9",
       "initialVersion": "0.1.0-alpha.1",

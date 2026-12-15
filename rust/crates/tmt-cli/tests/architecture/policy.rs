@@ -99,20 +99,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             "crossterm", // invocation-owned attach raw mode and terminal restoration
         ],
         "tmt-command-output" => &["tmt-core", "tmt-adapters", "tmt-cli-style", "serde_json"],
-        "tmt-digest" => &[
-            "clap",
-            "tmt-cli-style",
-            "tmt-invoke",
-            "serde", // content-free settlement DTOs, not Core domain ownership
-            "serde_json",
-            "rusqlite",            // private Digest history; never the Core database
-            "tmt-extension-state", // private history transactions only
-            "toml_edit",
-            "nix",
-            "signal-hook", // finite clock component cancels and reaps its owned API session
-            // One anonymous, bounded GET of the public price file; no token, cookie or API.
-            "ureq",
-        ],
         // The shared CLI style is a leaf: it may depend on no TMT crate, so any
         // CLI, core or extension, can render through it. ratatui is optional
         // (the `ratatui` feature) so full-screen views get the same theme
@@ -272,7 +258,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
                     && (d["kind"].is_null() || d["kind"] == "normal")
                     && d["target"].is_null());
             let state_consumer_only = dependency == "tmt-extension-state"
-                && ["tmt-adapters", "tmt-digest"].contains(&name)
+                && name == "tmt-adapters"
                 && !((d["kind"].is_null() || d["kind"] == "normal") && d["target"].is_null());
             let calendar_edge = (dependency == "tmt-job-calendar" || name == "tmt-job-calendar")
                 && (!((d["kind"].is_null() || d["kind"] == "normal") && d["target"].is_null())
@@ -743,8 +729,7 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                     || (source.package == "tmt-adapters"
                         && (source.file.starts_with("config/")
                             || source.file == "extension_hooks.rs"
-                            || source.file.starts_with("extension_hooks/")))
-                    || (source.package == "tmt-digest" && source.file.starts_with("history/")))
+                            || source.file.starts_with("extension_hooks/"))))
             {
                 violations.push(format!(
                     "{location}: unreviewed extension state consumer {}",

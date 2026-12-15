@@ -47,6 +47,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
   if (goExtension)
     files[product === 'remote' ? 'go/internal/remotecmd/VERSION' : 'go/internal/ops/VERSION'] =
       '0.1.0-dev\n';
+  if (product === 'digest') files['go/internal/digestcmd/VERSION'] = '0.1.0-dev\n';
   for (const extension of ['remote', 'colab']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
       `[package]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
@@ -79,6 +80,16 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
     JSON.stringify({
       components: {
         cli: { package: 'tmt-cli', owns: ['.'] },
+        digest: {
+          package: 'tmt-digest',
+          owns: ['extensions/tmt-digest'],
+          go: {
+            platforms: ['linux/amd64'],
+            files: ['go/internal/digestcmd/VERSION'],
+            commands: ['./cmd/tmt-digest'],
+            closureOnly: ['go'],
+          },
+        },
         ops: {
           package: 'tmt-ops',
           owns: ['extensions/ops'],
@@ -147,6 +158,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
 describe('mechanical version injection', () => {
   it.each([
     ['ops', 'go/internal/ops/VERSION'],
+    ['digest', 'go/internal/digestcmd/VERSION'],
     ['remote', 'go/internal/remotecmd/VERSION'],
   ])('injects Go %s independently and refuses a changed CLI version', (product, file) => {
     const f = fixture(product, false, true);

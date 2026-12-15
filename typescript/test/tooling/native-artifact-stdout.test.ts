@@ -163,59 +163,60 @@ fi`
   };
 }
 
-const cargoProducts = ['cli', 'driver-herdr', 'colab', 'digest'];
+const cargoProducts = ['cli', 'driver-herdr', 'colab'];
 describe('native artifact stdout', () => {
-  it.each(
-    ['ops', 'remote'].flatMap((product) =>
-      ['--notices-only', '--rust-notices-only'].map((mode) => ({ product, mode }))
-    )
-  )(
-    'uses the Go $product closure for $mode and refuses missing module licenses',
-    ({ product, mode }) => {
-      const { root, bin, script } = artifactFixture(product);
-      const dir = product === 'ops' ? 'ops' : 'remotecmd';
-      mkdirSync(path.join(root, 'go/internal', dir), { recursive: true });
-      mkdirSync(path.join(root, 'go/scripts'));
-      writeFileSync(path.join(root, 'go/internal', dir, 'VERSION'), '0.1.0-dev\n');
-      writeExecutable(
-        path.join(root, 'go/scripts/go-native-artifact.sh'),
-        readFileSync(path.resolve('../go/scripts/go-native-artifact.sh')),
-        0o700
-      );
-      writeFileSync(path.join(bin, 'LICENSE'), 'Runtime license');
-      mkdirSync(path.join(bin, 'module'));
-      tool(bin, 'cargo', 'exit 96');
-      tool(bin, 'dist', 'exit 97');
-      tool(
-        bin,
-        'go',
-        `case "$1" in
+  for (const [product, pkg] of [
+    ['ops', 'ops'],
+    ['digest', 'digestcmd'],
+    ['remote', 'remotecmd'],
+  ] as const) {
+    it.each(['--notices-only', '--rust-notices-only'])(
+      'uses the Go ' + product + ' closure for %s and refuses missing module licenses',
+      (mode) => {
+        const { root, bin, script } = artifactFixture(product);
+        mkdirSync(path.join(root, 'go/internal', pkg), { recursive: true });
+        mkdirSync(path.join(root, 'go/scripts'));
+        writeFileSync(path.join(root, 'go/internal', pkg, 'VERSION'), '0.1.0-dev\n');
+        writeExecutable(
+          path.join(root, 'go/scripts/go-native-artifact.sh'),
+          readFileSync(path.resolve('../go/scripts/go-native-artifact.sh')),
+          0o700
+        );
+        writeFileSync(path.join(bin, 'LICENSE'), 'Runtime license');
+        mkdirSync(path.join(bin, 'module'));
+        tool(bin, 'cargo', 'exit 96');
+        tool(bin, 'dist', 'exit 97');
+        tool(
+          bin,
+          'go',
+          `case "$1" in
       env) test "$2" = GOROOT; echo "$FAKE_ROOT" ;;
       list) test "$7" = ./cmd/tmt-${product}; echo example.org/module@v1.0.0 ;;
       mod) printf '  "Dir": "%s/module",\\n' "$FAKE_ROOT" ;;
       *) exit 98 ;;
     esac`
-      );
-      const run = () =>
-        spawnSync(script, [mode, 'aarch64-apple-darwin', product], {
-          encoding: 'utf8',
-          env: { ...process.env, FAKE_ROOT: bin, PATH: `${bin}:${process.env.PATH}` },
-        });
-      const missing = run();
-      expect(missing.status).not.toBe(0);
-      expect(missing.stderr).toContain('ships no license file');
-      writeFileSync(path.join(bin, 'module/LICENSE'), 'Module license');
-      const result = run();
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toBe('');
-      const notices = readFileSync(
-        path.join(root, 'rust/target/native-notices/THIRD-PARTY-NOTICES.txt'),
-        'utf8'
-      );
-      expect(notices).toContain('Runtime license');
-      expect(notices).toContain('Module license');
-    }
-  );
+        );
+        const run = () =>
+          spawnSync(script, [mode, 'aarch64-apple-darwin', product], {
+            encoding: 'utf8',
+            env: { ...process.env, FAKE_ROOT: bin, PATH: `${bin}:${process.env.PATH}` },
+          });
+        const missing = run();
+        expect(missing.status).not.toBe(0);
+        expect(missing.stderr).toContain('ships no license file');
+        writeFileSync(path.join(bin, 'module/LICENSE'), 'Module license');
+        const result = run();
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe('');
+        const notices = readFileSync(
+          path.join(root, 'rust/target/native-notices/THIRD-PARTY-NOTICES.txt'),
+          'utf8'
+        );
+        expect(notices).toContain('Runtime license');
+        expect(notices).toContain('Module license');
+      }
+    );
+  }
   it.each(cargoProducts)('reserves stdout and selects the %s notice manifest', (product) => {
     const { root, bin, script, releaseEnv } = artifactFixture(product);
     const result = spawnSync(script, ['aarch64-apple-darwin', product], {

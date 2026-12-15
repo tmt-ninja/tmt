@@ -16,7 +16,7 @@ import (
 var Version = "0.1.0-dev"
 
 // The extension skill in extensions/tmt-digest is the source for this embedded
-// copy. The hosted executable pair verifies that the exact bytes agree.
+// copy. The executable test verifies that the exact bytes agree.
 //
 //go:generate cp ../../../extensions/tmt-digest/skills/tmt-digest/SKILL.md skill.md
 //go:embed skill.md

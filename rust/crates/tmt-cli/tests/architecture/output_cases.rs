@@ -75,13 +75,7 @@ fn only_the_cli_crates_are_guarded() {
             [] as [String; 0]
         );
     }
-    for package in [
-        "tmt-cli",
-        "tmt-remote",
-        "tmt-colab",
-        "tmt-remote",
-        "tmt-digest",
-    ] {
+    for package in ["tmt-cli", "tmt-remote", "tmt-colab"] {
         assert_eq!(check(&[syntax(package, "lib.rs", text)], &[], &[]).len(), 2);
     }
 }

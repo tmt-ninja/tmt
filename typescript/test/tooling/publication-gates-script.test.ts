@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { componentMap } from '../../scripts/ci-scope.mjs';
 import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
@@ -196,7 +197,6 @@ function scenario(options: Scenario = {}) {
         })
       );
     writeReleaseWorkspace(repo, [
-      'digest',
       'remote',
       'colab',
       'driver-herdr',
@@ -207,14 +207,13 @@ function scenario(options: Scenario = {}) {
       path.join(repositoryRoot, 'rust/rust-toolchain.toml'),
       path.join(repo, 'rust/rust-toolchain.toml')
     );
-    // The CLI archive is Go (#6938): its release closure needs the main packages of the
-    // components map's commands at the cut.
-    for (const command of ['tmt', 'tmt-driver-herdr']) {
-      mkdirSync(path.join(repo, 'go/cmd', command), { recursive: true });
-      writeFileSync(
-        path.join(repo, 'go/cmd', command, 'main.go'),
-        'package main\n\nfunc main() {}\n'
-      );
+    // Exact-ref release attribution runs go list for the cut's Go commands.
+    for (const command of componentMap().components.flatMap(
+      (component) => component.go?.commands ?? []
+    )) {
+      const dir = path.join(repo, 'go', command);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'main.go'), 'package main\n\nfunc main() {}\n');
     }
     writeFileSync(path.join(repo, 'go/go.mod'), 'module github.com/tmt-ninja/tmt/go\n\ngo 1.22\n');
     writeFileSync(path.join(repo, MIGRATIONS), list(2));

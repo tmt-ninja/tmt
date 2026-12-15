@@ -2544,23 +2544,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tmt-digest"
-version = "0.1.0-dev"
-dependencies = [
- "clap",
- "nix",
- "rusqlite",
- "serde",
- "serde_json",
- "signal-hook 0.4.4",
- "tmt-cli-style",
- "tmt-extension-state",
- "tmt-invoke",
- "toml_edit",
- "ureq",
-]
-
-[[package]]
 name = "tmt-driver-herdr"
 version = "0.1.0-alpha.0"
 dependencies = [

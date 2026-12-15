@@ -90,10 +90,6 @@ const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
         "rust/crates/tmt-pty-protocol/Cargo.toml",
     ),
     (
-        "tmt-digest",
-        "extensions/tmt-digest/rust/tmt-digest/Cargo.toml",
-    ),
-    (
         "tmt-colab-model",
         "extensions/tmt-colab/rust/tmt-colab-model/Cargo.toml",
     ),
