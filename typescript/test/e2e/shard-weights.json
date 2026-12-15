@@ -13,7 +13,6 @@
     "completion.e2e.test.ts": 17,
     "direct-session.e2e.test.ts": 17,
     "driver-consent.e2e.test.ts": 2,
-    "exchange-attention.e2e.test.ts": 7,
     "executable-selection.e2e.test.ts": 11,
     "extension-api.e2e.test.ts": 3,
     "extension-upgrade-notice.e2e.test.ts": 13,
