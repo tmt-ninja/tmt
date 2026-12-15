@@ -196,7 +196,7 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 			form = append(form, surfaceValue("id", fmt.Sprintf("field:%d", field), "text", singleLine(label+" › "+text), "role", role))
 		}
 		if draft.seed != nil {
-			form = append(form, surfaceValue("id", "source", "text", singleLine("From   "+draft.seed.source.label()), "role", "muted"))
+			form = append(form, surfaceValue("id", "source", "text", singleLine("From   "+draft.seed.source.label(&a.clock)), "role", "muted"))
 		}
 		if draft.reopened {
 			text, role := "  Discard", "muted"
@@ -408,7 +408,7 @@ func visualRowEnd(visual []notesVisual, index int, id string) int {
 	return index
 }
 
-func appendNotesForm(visual []notesVisual, draft *notesDraft, notice *string) []notesVisual {
+func appendNotesForm(visual []notesVisual, draft *notesDraft, notice *string, clock *frameClock) []notesVisual {
 	if draft.seed != nil {
 		visual = append(visual, notesVisual{kind: visualKind})
 	}
@@ -424,7 +424,7 @@ func appendNotesForm(visual []notesVisual, draft *notesDraft, notice *string) []
 		visual = append(visual, notesVisual{kind: visualForm, text: singleLine(fmt.Sprintf("  %-5s › %s", label, value)), role: role})
 	}
 	if draft.seed != nil {
-		visual = append(visual, notesVisual{kind: visualForm, text: singleLine("  From    " + draft.seed.source.label()), role: clistyle.RoleMuted})
+		visual = append(visual, notesVisual{kind: visualForm, text: singleLine("  From    " + draft.seed.source.label(clock)), role: clistyle.RoleMuted})
 	}
 	if draft.reopened {
 		text, role := "  Discard", clistyle.RoleMuted
@@ -499,7 +499,7 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 			visual = append(visual, notesVisual{kind: visualEmpty})
 		}
 		if !section.completed && draft != nil && (!draft.aim.edit || !containsNotesRow(items, draft.aim.item)) {
-			visual = appendNotesForm(visual, draft, c.notice)
+			visual = appendNotesForm(visual, draft, c.notice, &a.clock)
 		}
 		for i := range items {
 			item := &items[i]
@@ -510,7 +510,7 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 				if draft.differsFromOriginal(item.title, item.reference) {
 					visual = append(visual, notesVisual{kind: visualForm, text: "  Current: " + singleLine(item.title), role: clistyle.RoleMuted})
 				}
-				visual = appendNotesForm(visual, draft, c.notice)
+				visual = appendNotesForm(visual, draft, c.notice, &a.clock)
 				continue
 			}
 			bylineWidth := 0

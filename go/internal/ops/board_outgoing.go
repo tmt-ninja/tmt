@@ -267,7 +267,7 @@ func (s *convSession) localFinals() []convReply {
 	return finals
 }
 
-func (s *convSession) observeProgress(name string, observation *ObservedActivity, now uint64, motion bool) {
+func (s *convSession) observeProgress(name string, observation *ObservedActivity, now uint64, motion bool, clock *frameClock) {
 	changed := false
 	answered := map[string]bool{}
 	for _, reply := range s.finals {
@@ -277,6 +277,13 @@ func (s *convSession) observeProgress(name string, observation *ObservedActivity
 	}
 	for _, entry := range s.outgoing {
 		changed = entry.observeSending(now) || changed
+		// R1's sending row shows after a quiet delay and holds once shown.
+		switch {
+		case entry.outcome == nil && entry.sendingShownMS == nil:
+			clock.changesAt(entry.startedMS + sendingDelayMS)
+		case entry.sendingHeld:
+			clock.changesAt(*entry.sendingShownMS + sendingDelayMS)
+		}
 		if entry.outcome != nil && entry.outcome.accepted != nil && (entry.outcome.accepted.passthrough || entry.outcome.accepted.messageState != nil) {
 			// Core's words are the status; a working mark alone moves.
 			entry.clock = nil
@@ -303,6 +310,13 @@ func (s *convSession) observeProgress(name string, observation *ObservedActivity
 		if !feedbackEqual(entry.feedback, feedback) {
 			entry.feedback = feedback
 			changed = true
+		}
+	}
+	// A status that counts or spins repaints when its words or mark move.
+	for _, entry := range s.outgoing {
+		if entry.clock != nil {
+			feedback := *entry.clock
+			clock.mark(now, feedback.mark)
 		}
 	}
 	if changed {

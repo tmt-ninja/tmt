@@ -13,12 +13,28 @@ type frameClock struct {
 	deadline uint64
 	// held: the deadline is an unreported surface's hold, not a report.
 	held bool
+	// marks are surfaces whose text follows the clock in ways no single
+	// step describes (projected percents); each tick computes them again
+	// and a changed one repaints, as Rust's time_marks did.
+	marks []clockMark
+}
+
+type clockMark struct {
+	text func(now uint64) string
+	was  string
 }
 
 // clockNever: nothing shown depends on the clock.
 const clockNever = math.MaxUint64
 
-func (c *frameClock) begin() { c.deadline, c.held = clockNever, false }
+func (c *frameClock) begin() { c.deadline, c.held, c.marks = clockNever, false, c.marks[:0] }
+
+// mark: text(now) is shown; a tick where it reads differently repaints.
+func (c *frameClock) mark(now uint64, text func(now uint64) string) {
+	if c != nil {
+		c.marks = append(c.marks, clockMark{text: text, was: text(now)})
+	}
+}
 
 // unreportedHoldMS is how long a surface whose formatters do not report yet
 // keeps its frame: the Agents tree, live instruments and Flow repaint each
@@ -54,7 +70,17 @@ func (c *frameClock) changesEvery(now, start, period uint64) {
 }
 
 // due: the frame painted before now may no longer match the clock.
-func (c *frameClock) due(now uint64) bool { return now >= c.deadline }
+func (c *frameClock) due(now uint64) bool {
+	if now >= c.deadline {
+		return true
+	}
+	for _, mark := range c.marks {
+		if mark.text(now) != mark.was {
+			return true
+		}
+	}
+	return false
+}
 
 // Tick reports whether anything shown depends on time and changed since the
 // last frame, so an idle second paints nothing.
@@ -96,6 +122,19 @@ func (c *frameClock) until(now, at, unit uint64) {
 		return
 	}
 	c.changesAt(now + (at-now)%unit + 1)
+}
+
+// untilCeil: text counting down to at in whole steps rounded up changes
+// when the remainder reaches the step below.
+func (c *frameClock) untilCeil(now, at, unit uint64) {
+	if c == nil || unit == 0 || now >= at {
+		return
+	}
+	if rest := (at - now) % unit; rest != 0 {
+		c.changesAt(now + rest)
+		return
+	}
+	c.changesAt(now + 1)
 }
 
 // age is requestAge(now, at), reporting when its text changes.
@@ -153,4 +192,9 @@ func (c *frameClock) limitReset(now, at uint64) string {
 	}
 	c.until(now, at, unit)
 	return limitReset(remaining)
+}
+
+// spins: a motion glyph (feedbackGlyph) is shown; it turns each spinner tick.
+func (c *frameClock) spins(now uint64) {
+	c.since(now, 0, uint64(spinnerTick.Milliseconds()))
 }

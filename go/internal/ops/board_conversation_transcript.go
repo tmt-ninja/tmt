@@ -193,5 +193,6 @@ func (s *convSession) exchanges(a *boardApp, agent *finalsKey) exchangesState {
 	if now >= *s.pendingSinceMS+loadingDelayMS {
 		return exchangesPendingLoading
 	}
+	a.clock.changesAt(*s.pendingSinceMS + loadingDelayMS)
 	return exchangesPendingQuiet
 }

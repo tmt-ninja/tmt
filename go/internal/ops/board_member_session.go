@@ -116,7 +116,7 @@ func (s *memberSession) notes(a *boardApp) []string {
 	if member, ok := a.snapshot().Roster.Members[s.identity]; ok {
 		last = member.Activity.LastMS
 	}
-	lines = append(lines, evidence.lines(a.nowMS, last)...)
+	lines = append(lines, evidence.lines(a.nowMS, last, &a.clock)...)
 	switch {
 	case s.loadFailed != nil:
 	case s.loaded == nil:

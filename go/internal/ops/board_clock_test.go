@@ -53,20 +53,29 @@ func TestEveryOracleFrameHoldsUntilItsClockDeadline(t *testing.T) {
 					held++
 					continue
 				}
-				probe := min(clock.deadline, oracleClockMS+clockHorizonMS+1) - 1
-				if probe <= oracleClockMS {
-					continue
+				// Probe just before the deadline and at a second, a minute,
+				// an hour and a day: wherever the deadline is not reached and
+				// every mark reads as painted, the frame must not change.
+				edge := clock.deadline - 1
+				if clock.deadline == clockNever {
+					edge = 0
 				}
-				later, _ := paint(probe)
-				if slices.Equal(first.Content, later.Content) {
-					continue
-				}
-				before, after := frameText(first), frameText(later)
-				for row := range before {
-					if before[row] != after[row] || row == len(before)-1 {
-						t.Errorf("%s %dx%d: frame changed before its deadline (+%d ms)\n  now:   %q\n  later: %q", scene, size[0], size[1], probe-oracleClockMS, before[row], after[row])
-						break
+				for _, probe := range []uint64{edge, oracleClockMS + 1000, oracleClockMS + 61_000, oracleClockMS + 3_601_000, oracleClockMS + clockHorizonMS} {
+					if probe <= oracleClockMS || probe >= clock.deadline || clock.due(probe) {
+						continue
 					}
+					later, _ := paint(probe)
+					if slices.Equal(first.Content, later.Content) {
+						continue
+					}
+					before, after := frameText(first), frameText(later)
+					for row := range before {
+						if before[row] != after[row] || row == len(before)-1 {
+							t.Errorf("%s %dx%d: frame changed before its deadline (+%d ms)\n  now:   %q\n  later: %q", scene, size[0], size[1], probe-oracleClockMS, before[row], after[row])
+							break
+						}
+					}
+					break
 				}
 			}
 		}

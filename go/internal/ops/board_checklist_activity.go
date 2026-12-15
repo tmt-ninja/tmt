@@ -182,7 +182,7 @@ type noteSource struct {
 	reference string
 }
 
-func (s noteSource) label() string {
+func (s noteSource) label(clock *frameClock) string {
 	switch s.kind {
 	case "":
 		return "source unavailable"
@@ -191,7 +191,7 @@ func (s noteSource) label() string {
 	}
 	at := "time unavailable"
 	if s.atMS != nil {
-		at = requestAge(nowMS(), *s.atMS) + " ago"
+		at = clock.age(nowMS(), *s.atMS) + " ago"
 	}
 	return s.author + " · " + s.kind + " · " + at
 }

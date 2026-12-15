@@ -366,7 +366,7 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 		activity := projected.Activity.Activity
 		observation = &activity
 	}
-	s.observeProgress(name, observation, nowMS(), a.motionAllowed(target))
+	s.observeProgress(name, observation, nowMS(), a.motionAllowed(target), &a.clock)
 	s.correlateLoaded(a, sanitize(name))
 	s.transcriptContext(a, row, detail.agent)
 }
@@ -529,7 +529,11 @@ func (a *boardApp) conversationSpinner(target OpsTarget) *string {
 		session.refreshingMS = &now
 	}
 	if now < *session.refreshingMS+uint64(spinnerDelay.Milliseconds()) {
+		a.clock.changesAt(*session.refreshingMS + uint64(spinnerDelay.Milliseconds()))
 		return nil
+	}
+	if a.motionAllowed(target) {
+		a.clock.spins(now)
 	}
 	glyph := feedbackGlyph(now, a.motionAllowed(target))
 	return &glyph

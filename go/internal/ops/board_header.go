@@ -44,6 +44,10 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	observations := &topBarObservations{now: a.nowMS}
 	if a.limitsEnabled() {
 		observations.limits = a.limits
+		limits, look := a.limits, a.look
+		a.clock.mark(a.nowMS, func(now uint64) string {
+			return lineText(tui.Line{Spans: limitsLine(limits, true, now, look)}) + "\n" + lineText(tui.Line{Spans: limitsLine(limits, false, now, look)})
+		})
 	}
 	type control struct{ action, key, label string }
 	var controls []control

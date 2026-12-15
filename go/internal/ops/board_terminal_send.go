@@ -269,6 +269,8 @@ func (a *boardApp) terminalSendsShown(agent string) terminalShown {
 	for _, send := range sends {
 		if send.waiting(now) {
 			waiting[send.request] = terminalMinutesLeft(send, now)
+			a.clock.untilCeil(now, send.expiresAtMS, 60_000)
+			a.clock.changesAt(send.expiresAtMS)
 		}
 	}
 	return terminalShown{sends: sends, answering: a.terminalSendState.answering, refusals: maps.Clone(a.terminalSendState.refusals),
