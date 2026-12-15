@@ -279,6 +279,11 @@ func (s *Store) appendOwner(ctx context.Context, tx *sql.Tx, key *Keyring, a *co
 
 // linkDevices lists the stored devices a link certifies.
 func linkDevices(ctx context.Context, tx *sql.Tx, link string) ([]string, error) {
+	return issuedDevices(ctx, tx, "link", link)
+}
+
+// issuedDevices lists the stored devices one principal certifies.
+func issuedDevices(ctx context.Context, tx *sql.Tx, kind, issuer string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT id,record FROM devices ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -303,7 +308,7 @@ func linkDevices(ctx context.Context, tx *sql.Tx, link string) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		if cert.IssuerKind == "link" && cert.IssuerID == link {
+		if cert.IssuerKind == kind && cert.IssuerID == issuer {
 			out = append(out, id)
 		}
 	}

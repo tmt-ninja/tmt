@@ -105,7 +105,7 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.newPage(ctx, r.OperationID, payload)
-		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove":
+		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove", "member.add", "member.remove", "member.role":
 		default:
 			return nil, colabstore.ErrInvalid
 		}

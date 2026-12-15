@@ -81,6 +81,19 @@ func (o *Owner) ChangeLink(ctx context.Context, operation string, expected uint6
 	})
 }
 
+// ChangeMember adds, removes or re-roles one member, advancing the epochs
+// the change needs.
+func (o *Owner) ChangeMember(ctx context.Context, operation string, expected uint64, c colabstore.MemberChange, now uint64) ([]byte, error) {
+	return o.Store.ChangeMember(ctx, o.Key, operation, expected, c, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
 func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabstore.CommitRotation) ([]byte, error) {
 	p := v.snapshot
 	a := p.Authority

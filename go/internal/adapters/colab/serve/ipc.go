@@ -223,6 +223,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 	if m.Operation == "link.add" || m.Operation == "link.remove" {
 		return s.changeLink(ctx, m, payload)
 	}
+	if m.Operation == "member.add" || m.Operation == "member.remove" || m.Operation == "member.role" {
+		return s.changeMember(ctx, m, payload)
+	}
 	var fields object
 	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {
 		return nil, colabstore.ErrInvalid
@@ -405,6 +408,44 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	}
 	ack["statements"] = len(receipt.Statements)
 	return ack, nil
+}
+
+// changeMember applies a browser member change on the pages it names,
+// which include the managed page.
+func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+	expected, ok := colabmodel.Decimal(m.Revision, false)
+	if !ok || len(payload) > 16<<10 {
+		return nil, colabstore.ErrInvalid
+	}
+	var req struct {
+		MemberID string   `json:"memberId"`
+		Role     string   `json:"role"`
+		SignKey  string   `json:"signKey"`
+		EncKey   string   `json:"encKey"`
+		Pages    []string `json:"pages"`
+	}
+	if strict(payload, &req) != nil || !slices.Contains(req.Pages, m.Page) {
+		return nil, colabstore.ErrInvalid
+	}
+	c := colabstore.MemberChange{Operation: m.Operation, ID: req.MemberID, Role: req.Role, Pages: req.Pages}
+	if m.Operation == "member.add" {
+		sign, okSign := colabmodel.Binary(req.SignKey, 32)
+		enc, okEnc := colabmodel.Binary(req.EncKey, 32)
+		if !okSign || !okEnc || len(sign) != 32 || len(enc) != 32 {
+			return nil, colabstore.ErrInvalid
+		}
+		c.Sign, c.Enc = [32]byte(sign), [32]byte(enc)
+	} else if req.SignKey != "" || req.EncKey != "" || m.Operation == "member.remove" && req.Role != "" {
+		return nil, colabstore.ErrInvalid
+	}
+	data, err := s.owner.ChangeMember(ctx, m.ID, expected, c, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, err
+	}
+	for _, page := range req.Pages {
+		s.disconnect(page)
+	}
+	return managementAck(m.ID, json.RawMessage(data))
 }
 
 // combineOwnTail is best effort: the write is already durable, and the next
