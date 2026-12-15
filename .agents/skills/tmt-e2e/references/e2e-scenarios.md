@@ -7,13 +7,12 @@ Run-count requirements and isolation are in
 
 `TMT_E2E_FILES="ops.e2e.test.ts"` (space-separated plain file names) limits the
 run; the image anchors each name as `test/e2e/<name>` because vitest filters by
-substring. `TMT_E2E_ADAPTER_TESTS=0` skips compiling and running the adapter library slice;
-the default builds the existing binary and `e2e-adapter-tests.mjs` runs only its two
-active real-ps cases against pinned procps (2:4.0.2-3). Exact-name inventory and
-one-test result checks reject silent shrinkage. Ignored real-tmux library cases stay
-ignored; Docker scenarios exercise tmux 3.3a-3. Workspace nextest retains the other
-library cases. Adapter compile plus slice execution is shard 1's starting load; a host
-`CARGO_BUILD_JOBS` (a positive count or `default`) limits the image's builds. CI
+substring. `TMT_E2E_ADAPTER_TESTS=0` skips compiling and running the Go adapter
+tests. By default Docker compiles `go/internal/adapters/runtime` with
+`-tags nativecompat,pinnedprocps`. On shard 1, `e2e-adapter-tests.mjs` compares
+native process observations and ancestry with pinned procps (2:4.0.2-3).
+It checks the exact names and requires one pass per case. Docker scenarios
+exercise tmux 3.3a-3 through the Go tmux probe. CI
 runs three shards behind the required `Docker E2E` gate, balanced by
 `typescript/test/e2e/shard-weights.json` through `typescript/scripts/e2e-shards.mjs`
 (refresh weights from a full run when shards drift; a guard fails if a scenario is

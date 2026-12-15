@@ -24,22 +24,9 @@ COPY extensions/tmt-colab/typescript/app/runtime-pin.json ../extensions/tmt-cola
 COPY contracts/ ../contracts/
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
-# The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
-# example build resolves features across the workspace and rebuilds archived dependencies.
+# The separate native-tests target supplies the locked SQLite peer for Go parity.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-RUN cargo build --locked --example tmux-probe -p tmt-adapters \
-  && mkdir -p /native-artifacts \
-  && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe
-# Keep the shared build layer independent of this shard-only selection.
-ARG TMT_E2E_ADAPTER_TESTS=1
-RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
-    echo "Skipping tmt-adapters test compile (TMT_E2E_ADAPTER_TESTS=0)"; \
-    touch /native-artifacts/adapter-tests; \
-  else \
-    cargo test --locked --no-run -p tmt-adapters \
-      && find target/debug/deps -maxdepth 1 -type f -name 'tmt_adapters-*' -executable \
-        -exec cp {} /native-artifacts/adapter-tests ';'; \
-  fi
+RUN cargo build --locked -p tmt-extension-state
 
 # The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
 FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
@@ -57,7 +44,18 @@ COPY go/test/fixtures/ ./test/fixtures/
 RUN mkdir -p /go-fixtures \
   && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-fixtures/ \
     ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
-    ./test/fixtures/codex-channel-fixture
+    ./test/fixtures/codex-channel-fixture ./test/fixtures/tmux-probe
+COPY go/test/clitest/ ./test/clitest/
+COPY go/test/tmuxtest/ ./test/tmuxtest/
+COPY go/test/providerblock/ ./test/providerblock/
+COPY go/test/nativegolden/ ./test/nativegolden/
+ARG TMT_E2E_ADAPTER_TESTS=1
+RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
+    echo "Skipping Go adapter test compile (TMT_E2E_ADAPTER_TESTS=0)"; \
+    touch /go-fixtures/adapter-tests; \
+  else \
+    CGO_ENABLED=0 go test -c -tags nativecompat,pinnedprocps -o /go-fixtures/adapter-tests ./internal/adapters/runtime; \
+  fi
 
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
@@ -76,13 +74,12 @@ COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace
 COPY design/browser-ui/package.json design/browser-ui/package.json
 RUN cd typescript && pnpm --filter tmt install --frozen-lockfile
 COPY . .
-# The Rust adapter suite still selects the Rust probe for its command-shape assertions (#7462).
-COPY --from=native-tests /native-artifacts/tmux-probe /opt/tmt-tests/tmux-probe
+COPY --from=go-fixtures /go-fixtures/tmux-probe /opt/tmt-tests/tmux-probe
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /opt/tmt-tests/codex
 COPY --from=go-fixtures /go-fixtures/codex-channel-fixture /opt/tmt-tests/codex-channel-fixture
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/claude
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/hook-runtime/codex
-COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
+COPY --from=go-fixtures /go-fixtures/adapter-tests /opt/tmt-tests/adapter-tests
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; Ops is built independently from the same Go sources.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
@@ -90,7 +87,7 @@ COPY --from=go-cli /go-cli/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=go-cli /go-cli/tmt-remote /workspace/go/bin/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture
-# Selection changes never invalidate the Cargo or frozen-pnpm build layers above.
+# Selection changes never invalidate the Go or frozen-pnpm build layers above.
 COPY typescript/scripts/e2e-adapter-tests.mjs /opt/tmt-tests/e2e-adapter-tests.mjs
 ENV TMT_TEST_TMUX_PROBE='{"executable":"/opt/tmt-tests/tmux-probe","args":[]}'
 # Run process lifecycle tests under the wrapper's --init, not a build-stage

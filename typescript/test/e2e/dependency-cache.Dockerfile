@@ -17,14 +17,10 @@ WORKDIR /native/rust
 COPY --from=ci-planner /recipe.json /recipe.json
 ARG CARGO_BUILD_JOBS=default
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-# Keep dependency variants separate, like the real commands below. Chef removes
-# compiled workspace libraries, but v0.1.77 leaves dummy test executables.
-# Remove only those adapter executables before copying current source.
+# No test executables enter the seed. Only the separate native parity
+# target still consumes this Cargo layer.
 RUN mkdir -p target/debug/deps /usr/local/cargo/registry \
-    && cargo chef cook --locked --recipe-path /recipe.json --examples -p tmt-adapters \
-    && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-cli \
-    && cargo chef cook --locked --recipe-path /recipe.json --profile test --tests -p tmt-adapters \
-    && find target/debug/deps -maxdepth 1 -type f -perm -111 -regex '.*/tmt_adapters-[0-9a-f][0-9a-f]*' -delete
+    && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-extension-state
 
 # Local output exports dev dependencies only; no rootfs/graph cache or target/tmp.
 FROM scratch AS dependencies
