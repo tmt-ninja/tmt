@@ -38,7 +38,7 @@ func (f *liveFlow) rangeFor(n, cap int) (int, int) {
 	return f.page * cap, min(n, (f.page+1)*cap)
 }
 
-func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
+func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	f := &a.flow
 	f.heat.hits = nil
 	f.heat.area = tui.Rect{}
@@ -53,9 +53,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 	if r.IsEmpty() {
 		return
 	}
-	u := a.liveUsageAt(a.nowMS)
-	var total, unknown uint64
-	var messages *uint64
+	total, unknown := f.total, uint64(0)
 	var edges []flowEdge
 	sent, received := map[string]uint64{}, map[string]uint64{}
 	if data := f.traffic; data != nil {
@@ -63,7 +61,6 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 			if e.count == 0 {
 				continue
 			}
-			total += e.count
 			if e.sender == nil || e.recipient == nil {
 				unknown += e.count
 				continue
@@ -73,28 +70,6 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 			sent[key.from] += e.count
 			received[key.to] += e.count
 		}
-		if !f.failed {
-			messages = &total
-		}
-	}
-	a.paintInstruments(b, r, u, messages)
-	if r.Height >= 22 && r.Width >= 88 {
-		takeTop(&r, 5)
-		if r.Width >= 106 {
-			var gains []flowGain
-			for _, v := range f.gains {
-				gains = append(gains, v...)
-			}
-			spark, observed := flowSpark(gains, a.nowMS)
-			label := "OBS  ·  24 × 5s"
-			if observed > 0 {
-				label = "OBS +" + liveCompact(observed) + "  /  24 × 5s"
-			}
-			b.SetString(r.Right()-48, r.Y+1, label, muted)
-			b.SetString(r.Right()-24, r.Y+1, spark, a.role(clistyle.RoleLink))
-		}
-	} else if r.Height >= 6 {
-		takeTop(&r, 1)
 	}
 	if f.traffic == nil {
 		label := " Reading exchange traffic…"
@@ -108,7 +83,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 	mode := "HISTORY 1h"
 	live := !f.history && elapsed >= 30000
 	if live {
-		mode = "LIVE 2m"
+		mode = "LIVE " + a.liveWindowLabel()
 	} else if !f.history {
 		mode = fmt.Sprintf("1h → LIVE in %ds", ceilDiv(30000-elapsed, 1000))
 	}
@@ -141,7 +116,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 		for _, e := range edges {
 			e.count = 0
 			for _, bin := range f.gains[e.flowRoute] {
-				if satSub64(a.nowMS, bin.at) < 120000 {
+				if satSub64(a.nowMS, bin.at) < uint64(a.liveWindow()) {
 					e.count += bin.n
 					e.latest = bin.at
 				}
@@ -171,6 +146,8 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect) {
 			if r.Height >= 8 && r.Width >= 45 {
 				a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
 			}
+		} else if f.view == flowGlobe && r.Height >= 10 {
+			a.paintFlowGlobe(b, r, eligible, sent, received, live)
 		} else {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
 		}
@@ -210,6 +187,20 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 	rows := int(r.Height) - 3
 	start, end := a.flow.rangeFor(len(edges), min(14, max(2, rows/2)))
 	shown := edges[start:end]
+	pick := a.flow.heat.selected()
+	traced := slices.IndexFunc(shown, func(e flowEdge) bool { return e.flowRoute == pick })
+	tracing := traced >= 0
+	if tracing {
+		span, pin := "1h", ""
+		if live {
+			span = a.liveWindowLabel()
+		}
+		if a.flow.heat.pinned == pick {
+			pin = "◆ "
+		}
+		label := fmt.Sprintf("%s%s ━━▸ %s   ·   %d msgs / %s", pin, a.flowName(pick.from), a.flowName(pick.to), shown[traced].count, span)
+		b.SetString(r.X, r.Y+1, clistyle.Fit(label, int(r.Width), clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))
+	}
 	wide := r.Width >= 108
 	side := min(r.Width/4, 23)
 	if wide {
@@ -237,7 +228,7 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			col, heading, volume, arrow, at = right+3, "RECEIVER", "  IN ", "▶", right+1
 		}
 		if live {
-			volume += "2m"
+			volume += a.liveWindowLabel()
 		} else {
 			volume += "1h"
 		}
@@ -253,6 +244,12 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			y := r.Y + 3 + uint16((2*j+1)*rows/(2*len(ids)))
 			positions[k][id] = y
 			hue := a.harnessStyle(id)
+			if tracing {
+				hue = a.role(clistyle.RoleDim)
+				if k == 0 && id == pick.from || k == 1 && id == pick.to {
+					hue = a.role(clistyle.RoleAccent)
+				}
+			}
 			strong := hue.WithModifier(tui.ModifierBold)
 			b.SetString(col, y, fit(a.flowName(id), int(width)), strong)
 			b.SetString(col+side-9, y, fmt.Sprintf("%7s", liveCompact(counts[id])), strong)
@@ -279,7 +276,8 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 					length = (side - 4) / 2
 					left += length + 1
 					if known {
-						paintBurnBar(b, col, y+1, length, reading.tokens, u.peak, hue, dim)
+						paintBurnBar(b, col, y+1, length, reading.tokens, u.peak, a.ageInk(a.harnessStyle(id), u.latest[id]), dim)
+						a.addSweep(b, tui.NewRect(col, y+1, length, 1), a.burnTime(id))
 					} else {
 						b.SetString(col, y+1, strings.Repeat("·", int(length)), dim)
 					}
@@ -290,18 +288,34 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			}
 		}
 	}
+	// A traced route stays on top even when a busier path crosses it.
+	if traced > 0 {
+		shown = slices.Clone(shown)
+		copy(shown[1:traced+1], shown[:traced])
+		shown[0] = edges[start+traced]
+	}
 	for _, e := range slices.Backward(shown) {
 		hue := a.harnessStyle(e.from)
-		if live && satSub64(a.nowMS, e.latest) >= 90000 {
-			hue = a.role(clistyle.RoleDim)
+		if live {
+			hue = a.ageInk(hue, e.latest)
 		}
-		drawFlowPath(b, x, right, r.Y, positions[0][e.from], positions[1][e.to], hue)
+		if tracing {
+			hue = a.role(clistyle.RoleDim)
+			if e.flowRoute == pick {
+				hue = a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+			}
+		}
+		path := drawFlowPath(b, x, right, r.Y, positions[0][e.from], positions[1][e.to], hue)
+		if len(path) > 0 {
+			a.addFlowRoute(path, e, live, tracing && e.flowRoute != pick)
+		}
 	}
 }
 
 // Each cell carries a 2×4 braille grid. Combine dots where routes cross.
-func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) {
+func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) []int {
 	span := int(end - x)
+	path := make([]int, 0, span+1)
 	steps := max(span*2, int(math.Abs(float64(from)-float64(to)))*6)
 	for i := 0; i <= steps; i++ {
 		t := float64(i) / float64(steps)
@@ -312,13 +326,24 @@ func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) {
 		}
 		py := int(math.Round((float64(from)+(float64(to)-float64(from))*bend-arch)*4 + 1.5))
 		px := i * (2*span + 1) / steps
-		cell := b.At(x+uint16(px/2), uint16(py/4))
-		prev, _ := utf8.DecodeRuneInString(cell.Symbol)
-		if prev < 0x2800 || prev >= 0x2900 {
-			prev = 0x2800
+		at, ok := b.IndexOf(x+uint16(px/2), uint16(py/4))
+		if !ok {
+			continue
 		}
-		bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
-		cell.SetSymbol(string(prev | bit))
-		cell.SetStyle(hue)
+		if len(path) == 0 || path[len(path)-1] != at {
+			path = append(path, at)
+		}
+		flowDot(&b.Content[at], px, py, hue)
 	}
+	return path
+}
+
+func flowDot(cell *tui.BufferCell, px, py int, hue tui.Style) {
+	prev, _ := utf8.DecodeRuneInString(cell.Symbol)
+	if prev < 0x2800 || prev >= 0x2900 {
+		prev = 0x2800
+	}
+	bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
+	cell.SetSymbol(string(prev | bit))
+	cell.SetStyle(hue)
 }

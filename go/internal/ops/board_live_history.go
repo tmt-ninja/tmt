@@ -48,9 +48,16 @@ func (a *boardApp) sampleMeters(now uint64) {
 	v := home.live
 	if h.meter == nil {
 		h.meter = newBoardMeter(v.settings, v.input, now)
-	} else {
-		h.meter.sample(&v.input, now)
+	} else if gained := h.meter.sample(&v.input, now); gained > 0 && a.motionEnabled() {
+		a.pulse.rail = newPulseRail(now, gained)
 	}
+	burn := make(map[string]*bool, len(ids))
+	for id, m := range h.meter.rate.members {
+		if !m.blocked {
+			burn[id] = ptr(m.lastBurn == now)
+		}
+	}
+	a.observeBurn(burn, now)
 }
 
 func (a *boardApp) liveHistoryJob() (LaneJob, bool) {

@@ -2,9 +2,174 @@ package ops
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
+
+// Run the same API session and Digest command as the read lane. The view
+// changes before the results return, without a new Core cursor.
+func TestActivityReadResultsSurviveTabSwitch(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	a.orch = newOrchState(orchWed23)
+	s := a.snapshot()
+	other := orchRosterID(2)
+	s.Roster.Members[other] = &OpsMember{ID: other, Name: "core-1", State: ptr("QA"), Activity: ObservedActivity{Phase: PhaseIdle}}
+	s.Roster.Squads[0].Members = append(s.Roster.Squads[0].Members, other)
+	a.digestViewed(a.view)
+	var buckets, saved []any
+	for start := orchWed23 - orchDay; start < orchWed23; start += orchHour {
+		buckets = append(buckets, Obj("fromMs", Num(start), "toMs", Num(start+orchHour), "coveredMs", Num(orchHour),
+			"inputTokens", Num(10), "cachedInputTokens", Num(0), "outputTokens", Num(2),
+			"complete", true, "gap", false, "discontinuous", false))
+		amount := 750
+		if start+orchHour == orchWed23 {
+			amount += 200
+		}
+		saved = append(saved, Obj("fromMs", Num(start), "toMs", Num(start+orchHour), "estimatedInputTokensAvoided", Num(amount), "complete", true, "gap", nil))
+	}
+	series := Obj("fromMs", Num(orchWed23-orchDay), "toMs", Num(orchWed23), "bucketMs", Num(orchHour), "windowMs", Num(orchDay), "buckets", buckets)
+	history := Obj("throughMs", Num(orchWed23), "asOfMs", Num(orchWed23), "identities", []any{
+		Obj("id", sceneMember, "found", true, "availableFromMs", Num(orchWed23-orchDay), "windows", []any{series}),
+		Obj("id", other, "found", true, "availableFromMs", Num(orchWed23-orchDay), "windows", []any{series}),
+	})
+	digest := digestRowsDocument(t, a, true)
+	members, _ := Arr(digest.Get("members"))
+	for _, row := range members {
+		row.(*Object).Set("heldCount", Num(3))
+		savings := Path(row, "savings").(*Object)
+		savings.Set("fromMs", Num(orchWed23-orchDay))
+		savings.Set("throughMs", Num(orchWed23))
+		savings.Set("series", saved)
+	}
+	api := orchRosterAPI(t)
+	reply := func(view string) string {
+		doc, _ := api("orchestration.read", Obj("view", view))
+		return strings.ReplaceAll(Encode(doc), orchRosterID(1), sceneMember)
+	}
+	core := fakeTMT(t, `case "$*" in
+"digest status --json") echo '`+Encode(digest)+`' ;;
+"api --session")
+while read -r request; do
+ case "$request" in
+ *consumption.history*'"windowsMs":[86400000]'*'"maxBuckets":24'*) echo '`+Encode(history)+`' ;;
+ *capabilities*) echo '{"operations":["orchestration.read"]}' ;;
+ *'"view":"overview"'*) echo '`+reply("overview")+`' ;;
+ *'"view":"routes"'*) echo '`+reply("routes")+`' ;;
+ *'"view":"talks"'*) echo '`+reply("talks")+`' ;;
+ *'"view":"jobs"'*) echo '`+reply("jobs")+`' ;;
+ *) echo '{"error":{"code":"UNAVAILABLE","message":"not in fixture"}}' ;;
+ esac
+done ;;
+*) exit 9 ;;
+esac`).BoardReader()
+	t.Cleanup(func() {
+		if err := core.CloseReader(); err != nil {
+			t.Error(err)
+		}
+	})
+	board := &BoardSession{app: a}
+	key := func(ch rune) { board.Input(tui.KeyInputEvent(tui.CharKey(ch), tui.KeyModNone)) }
+	key('2')
+	board.Draw(210, 53)
+	jobs := board.ReadJobs()
+	key('1')
+	if a.tab != TabAgents {
+		t.Fatal("did not switch to Agents")
+	}
+	for _, job := range jobs {
+		board.Apply(job.Run(core))
+	}
+	key('2')
+	lines, _ := encodeFrame(board.Draw(210, 53))
+	frame := strings.Join(lines, "\n")
+	for _, want := range []string{"2 reporting", "6 held", "◷ 20", "idle · QA", "working"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("missing %q after returning to Activity", want)
+		}
+	}
+	for _, width := range []uint16{210, 160} {
+		lines, _ := encodeFrame(board.Draw(width, 53))
+		for _, want := range [][4]string{
+			{"worker", "288", "18.2k", "3"}, {"core-1", "288", "18.2k", "3"}, {"all", "576", "36.4k", "6"},
+		} {
+			found := false
+			for _, line := range lines {
+				left, _, _ := strings.Cut(line, "│")
+				cols := strings.Fields(left)
+				n := len(cols)
+				if n >= 5 && cols[0] == want[0] && cols[n-4] == want[1] && strings.Contains(cols[n-3], "█") && cols[n-2] == want[2] && cols[n-1] == want[3] {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("width %d: missing member fields %v", width, want)
+			}
+		}
+		if len(a.digest.cells) != 2 {
+			t.Errorf("width %d: held counts not actionable", width)
+		}
+	}
+	if !strings.Contains(frame, "Saved ") || strings.Count(frame, "36.4k") < 3 {
+		t.Fatal("expected saved series, summary and aggregate")
+	}
+	if !bufferContains(board.Draw(120, 28), "◷ 20") {
+		t.Fatal("short split view hides all measured routes")
+	}
+}
+
+func TestActivityRetryRoutesAtSameCursor(t *testing.T) {
+	a := orchCase(t, boardLooks()[0].look)
+	board := &BoardSession{app: a}
+	a.orch.section = sectionMatrix
+	board.Draw(210, 53)
+	job, ok := a.orchReadJob(time.Now())
+	if !ok {
+		t.Fatal("missing first route read")
+	}
+	board.Apply(job.Run(fakeTMT(t, "exit 9")))
+	board.Draw(210, 53)
+	if a.orch.failure == nil {
+		t.Fatal("missing failure")
+	}
+	if _, ok := a.orchReadJob(time.Now()); ok {
+		t.Fatal("retried without input")
+	}
+	board.Input(tui.KeyInputEvent(tui.CharKey('r'), tui.KeyModNone))
+	if _, ok := a.orchReadJob(time.Now()); !ok {
+		t.Fatal("r did not retry the failed route read")
+	}
+}
+
+func TestActivityPartialObservations(t *testing.T) {
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	s := a.snapshot()
+	s.Roster.Members["other"] = &OpsMember{ID: "other", Name: "other"}
+	s.Roster.Squads[0].Members = append(s.Roster.Squads[0].Members, "other")
+	doc := valuedDocument(t)
+	members, _ := Arr(doc.Get("members"))
+	members[0].(*Object).Set("heldCount", Num(3))
+	a.labels = labelsFromDocument("digest", doc, false)
+	a.activityData.rows = map[string][]historySlice{
+		sceneMember: {{inputTokens: 15, complete: true}, {inputTokens: 9}},
+		"other":     {{coveredMS: 1}},
+	}
+	board := &BoardSession{app: a}
+	lines, _ := encodeFrame(board.Draw(210, 53))
+	frame := strings.Join(lines, "\n")
+	if strings.Count(frame, "≥24 ") != 2 || !strings.Contains(frame, "≥18.2k TOK saved") || !strings.Contains(frame, "≥3 held") {
+		t.Fatal("partial totals must be lower bounds")
+	}
+	if n, _ := activityUsage(a.activityData.rows["other"]); n != nil || a.activityHeld(s.Roster.memberIDs()) != "" {
+		t.Fatal("unknown usage or held count became a measured total")
+	}
+	a.digestWindow = DigestWeek
+	if bufferContains(board.Draw(210, 53), "≥24 ") || a.activitySpark([]string{sceneMember}, 6) != "······" {
+		t.Fatal("kept daily values after switching to the week")
+	}
+}
 
 func TestActivityLiveHistory(t *testing.T) {
 	const cut = 9_000_000

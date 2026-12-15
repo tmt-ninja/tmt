@@ -18,7 +18,15 @@ type flowHeat struct {
 	hovered, pinned flowRoute
 }
 
-func (h *flowHeat) mouse(e tui.MouseEvent) {
+func (h *flowHeat) selected() flowRoute {
+	if h.pinned != (flowRoute{}) {
+		return h.pinned
+	}
+	return h.hovered
+}
+
+func (a *boardApp) flowMouse(e tui.MouseEvent) {
+	h := &a.flow.heat
 	at := tui.Position{X: e.Column, Y: e.Row}
 	var hit flowRoute
 	for r, key := range h.hits {
@@ -27,13 +35,24 @@ func (h *flowHeat) mouse(e tui.MouseEvent) {
 			break
 		}
 	}
+	// The topmost visible curve wins at crossings. Use the same geometry
+	// as replay so the moving chevron is also a target.
+	if hit == (flowRoute{}) && a.screen.Contains(at) {
+		index := int(at.Y-a.screen.Y)*int(a.screen.Width) + int(at.X-a.screen.X)
+		for _, r := range slices.Backward(a.pulse.routes) {
+			if slices.Contains(r.path, index) {
+				hit = r.key
+				break
+			}
+		}
+	}
 	if e.Kind == tui.MouseMoved {
 		if h.pinned == (flowRoute{}) {
 			h.hovered = hit
 		}
 		return
 	}
-	if !h.area.Contains(at) {
+	if !h.area.Contains(at) && (hit == (flowRoute{}) || e.Kind != tui.MouseDown) {
 		return
 	}
 	switch {
@@ -52,17 +71,29 @@ func (h *flowHeat) mouse(e tui.MouseEvent) {
 	}
 }
 
-func flowSpark(bins []flowGain, now uint64) (string, uint64) {
-	var cells [24]uint64
-	var total, peak uint64
+type flowBins [24]uint64
+
+func (cells *flowBins) add(bins []flowGain, now uint64, window TokenWindow) {
 	for _, g := range bins {
-		age := satSub64(now, g.at) / 5000
+		age := satSub64(now, g.at) / (uint64(window) / 24)
 		if age >= 24 {
 			continue
 		}
 		cells[23-age] += g.n
-		peak = max(peak, cells[23-age])
-		total += g.n
+	}
+}
+
+func flowSpark(bins []flowGain, now uint64, window TokenWindow) (string, uint64) {
+	var cells flowBins
+	cells.add(bins, now, window)
+	return cells.spark()
+}
+
+func (cells flowBins) spark() (string, uint64) {
+	var total, peak uint64
+	for _, v := range cells {
+		total += v
+		peak = max(v, peak)
 	}
 	var s strings.Builder
 	for _, v := range cells {
@@ -73,6 +104,62 @@ func flowSpark(bins []flowGain, now uint64) (string, uint64) {
 		}
 	}
 	return s.String(), total
+}
+
+// The separator below the live panel keeps the same position on every tab.
+func (a *boardApp) paintObserved(b *tui.Buffer, y uint16) {
+	var cells flowBins
+	for _, bins := range a.flow.gains {
+		cells.add(bins, a.nowMS, a.liveWindow())
+	}
+	spark, observed := cells.spark()
+	label := "OBS  ·  " + a.liveWindowLabel()
+	if observed > 0 {
+		label = "OBS +" + liveCompact(observed) + "  /  " + a.liveWindowLabel()
+	}
+	ink := a.role(clistyle.RoleLink)
+	if a.flow.failed {
+		label = "OBS  ·  stale"
+		ink = a.role(clistyle.RoleDim)
+	}
+	x := b.Area.Right() - 48
+	// History and observed gains overlap. Never add them or spread a
+	// half-hour count over the finer live bins. Prefer history to a blank
+	// strip, and show both on a wide panel as soon as a gain arrives.
+	if len(a.flow.halfHours) > 0 && (observed == 0 || b.Area.Width >= 120) {
+		a.paintMessageHistory(b, x, y, ink)
+		if observed == 0 {
+			a.pulse.rail.area.Width = x - b.Area.X
+			return
+		}
+		x -= 48
+	}
+	a.pulse.rail.area.Width = x - b.Area.X
+	b.SetString(x, y, fit(" "+label, 24), a.role(clistyle.RoleMuted))
+	b.SetString(x+24, y, spark, ink)
+}
+
+func (a *boardApp) paintMessageHistory(b *tui.Buffer, x, y uint16, ink tui.Style) {
+	f := &a.flow
+	label := " MSG ~1h " + liveCompact(f.total) + " · 30m/bar"
+	if f.failed {
+		label = " MSG ~1h · stale"
+	}
+	b.SetString(x, y, fit(label, 24), a.role(clistyle.RoleMuted))
+	peak := slices.Max(f.halfHours)
+	for i, n := range f.halfHours {
+		glyph := "╌"
+		if n > 0 {
+			glyph = sparkGlyph(&n, peak)
+		}
+		style := ink
+		if i == len(f.halfHours)-1 && !f.failed {
+			style = a.role(clistyle.RoleWorking)
+		}
+		at := x + 24 + uint16(i)*8
+		b.SetString(at, y, strings.Repeat(glyph, 3), style)
+		b.SetString(at+3, y, clistyle.Fit(liveCompact(n), 5, clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleText))
+	}
 }
 
 func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total uint64) {
@@ -124,13 +211,15 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	if n, _ := data.count(h.pinned.from, h.pinned.to); n == 0 {
 		h.pinned = flowRoute{}
 	}
-	active := h.pinned
+	if n, _ := data.count(h.hovered.from, h.hovered.to); n == 0 {
+		h.hovered = flowRoute{}
+	}
+	active := h.selected()
 	if active == (flowRoute{}) {
 		for _, edge := range edges {
 			if slices.Contains(rows, edge.from) && slices.Contains(cols, edge.to) {
-				if active == (flowRoute{}) || edge.flowRoute == h.hovered {
-					active = edge.flowRoute
-				}
+				active = edge.flowRoute
+				break
 			}
 		}
 	}
@@ -185,10 +274,10 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	line(0, pin+a.flowName(active.from)+" → "+a.flowName(active.to), title)
 	n, _ := data.count(active.from, active.to)
 	line(1, fmt.Sprintf("%d msgs · %.1f%% of volume", n, 100*float64(n)/float64(total)), a.role(clistyle.RoleText))
-	spark, gain := flowSpark(a.flow.gains[active], a.nowMS)
-	status := fmt.Sprintf("+%d observed · 2m", gain)
+	spark, gain := flowSpark(a.flow.gains[active], a.nowMS, a.liveWindow())
+	status := fmt.Sprintf("+%d observed · %s", gain, a.liveWindowLabel())
 	if gain == 0 || a.flow.failed {
-		status = "No observed gain · 2m"
+		status = "No observed gain · " + a.liveWindowLabel()
 		spark = strings.Repeat("╌", 24)
 	}
 	if a.flow.failed {

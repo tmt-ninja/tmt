@@ -43,6 +43,8 @@ type menuChip struct {
 }
 
 type boardMenuEntry struct {
+	window    *ActivityWindow
+	flowView  *flowView
 	chip      *menuChip
 	separator bool
 	key       string
@@ -74,7 +76,10 @@ type menuSurface struct {
 func menuRowID(index int) string { return "entry-" + strconv.Itoa(index) }
 
 func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menuSurface {
-	const width = 48
+	width := 48
+	if title == liveWindowMenu || title == flowViewMenu {
+		width = 26
+	}
 	placement := "center"
 	if anchored {
 		placement = "body"
@@ -90,7 +95,10 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	if len(entries) > 0 && entries[0].kind == choiceHeading {
 		surface.heading = 1
 	}
-	if title == "Terminal keys" {
+	if title == liveWindowMenu || title == flowViewMenu {
+		footer := "Enter apply · Esc close"
+		surface.footer = &footer
+	} else if title == "Terminal keys" {
 		footer := "Enter changes a key · Esc closes"
 		surface.footer = &footer
 	} else if anchored {
@@ -223,10 +231,15 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 	}
 	if menu.anchor != nil {
 		screen := body
-		if menu.title == "Terminal keys" {
+		dropdown := menu.title == liveWindowMenu || menu.title == flowViewMenu
+		if menu.title == "Terminal keys" || dropdown {
 			screen = buffer.Area
 		}
 		area := menuArea(screen, *menu.anchor, uint16(len(menu.entries)+4))
+		if dropdown && area != nil {
+			area.Width = min(area.Width, 26)
+			area.X = min(menu.anchor.X, screen.Right()-area.Width)
+		}
 		if area == nil {
 			return
 		}

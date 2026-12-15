@@ -125,8 +125,17 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	a.pulse = boardPulse{numbers: a.pulse.numbers, rail: a.pulse.rail}
+	if buffer.Area.Height < 24 || !a.motionEnabled() || satSub64(a.nowMS, a.pulse.rail.start) >= a.pulse.rail.duration {
+		a.pulse.rail = pulseRail{}
+	}
+	if !a.instruments(buffer.Area) || !a.motionEnabled() {
+		a.pulse.numbers = [3]pulseNumber{}
+	}
+	a.counters.tick(a.nowMS)
 	a.inputCaret = nil
 	a.leaderboard.area = tui.Rect{}
+	a.leaderboard.window = nil
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits, a.rightTabHits = nil, nil, nil, nil, nil
@@ -135,7 +144,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
-	a.conversation.sendNowHit = nil
+	a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil
 	a.unread.painted = nil
 	a.providerAnswer.actionHit = nil
 	a.kept.invalidateHits()
@@ -154,19 +163,34 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.flow.open = false
 	}
 	if a.flow.open {
-		tui.PaintLeft(buffer, header, tui.StyledLine(" ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic", a.role(clistyle.RoleText)))
-		a.paintTabs(buffer, tabs)
-		a.paintFlow(buffer, body, footer)
+		a.paintFlowHeader(buffer, header)
+	} else {
+		a.paintShell(buffer, header)
+	}
+	a.paintTabs(buffer, tabs)
+	var usage liveUsage
+	full := a.instruments(area)
+	if full || a.flow.open {
+		usage = a.liveUsageAt(a.nowMS)
+	}
+	if full {
+		body = a.workspaceBody(area)
+		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), usage)
+	}
+	if a.pulse.rail.duration > 0 {
+		a.pulse.rail.area = tui.NewRect(area.X, body.Y-1, area.Width, 1)
+	}
+	if a.flow.open {
+		if full {
+			a.paintObserved(buffer, body.Y-1)
+		} else if body.Height >= 6 {
+			a.paintCompactUsage(buffer, takeTop(&body, 1), usage)
+		}
+		a.paintFlow(buffer, body, footer, usage)
 		if a.modalOpen() {
 			a.renderBoardOverlays(buffer, body)
 		}
 		return
-	}
-	a.paintShell(buffer, header)
-	a.paintTabs(buffer, tabs)
-	if a.instruments(area) {
-		body = a.workspaceBody(area)
-		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), a.liveUsageAt(a.nowMS), nil)
 	}
 	// Read before the body paints: the shell gap's rule meets the column divider.
 	var divider *uint16
@@ -181,6 +205,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderWorkspace(buffer, body)
 	if divider != nil {
 		paintTopRule(buffer, tui.NewRect(area.X, body.Y-1, area.Width, 1), *divider, a.look)
+	}
+	if full {
+		a.paintObserved(buffer, body.Y-1)
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)

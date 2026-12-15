@@ -272,7 +272,7 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	b.app.renderFrame(buffer)
 	b.app.unreadDrawn()
 	b.app.advanceKeptJump()
-	return buffer
+	return b.capturePulse(buffer)
 }
 
 // Cursor returns the visible editor caret from the last paint.
@@ -326,10 +326,20 @@ func (b *BoardSession) RunJobs() []LaneJob { return b.app.runJobs() }
 // answers read after a view arrived (refresh.rs HomeLeads).
 func (b *BoardSession) ReadJobs() []LaneJob {
 	var jobs []LaneJob
-	if job, ok := b.app.memberStreamJob(); ok {
-		jobs = append(jobs, job)
+	// The read lane is serial. Give the visible Activity table and matrix
+	// their data before background history, leads and saved terminals.
+	activity := b.app.tab == TabActivity && !b.app.flow.open
+	if activity {
+		now := time.Now()
+		if job, ok := b.app.activityReadJob(now); ok {
+			jobs = append(jobs, job)
+		}
+		jobs = append(jobs, b.app.digestReadJobs()...)
+		if job, ok := b.app.orchReadJob(now); ok {
+			jobs = append(jobs, job)
+		}
 	}
-	if job, ok := b.app.activityReadJob(time.Now()); ok {
+	if job, ok := b.app.memberStreamJob(); ok {
 		jobs = append(jobs, job)
 	}
 	if job, ok := b.app.flowJob(time.Now()); ok {
@@ -349,9 +359,6 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	} else if job, ok := b.app.savedPreviewJob(); ok {
 		jobs = append(jobs, job)
 	}
-	if job, ok := b.app.orchReadJob(time.Now()); ok {
-		jobs = append(jobs, job)
-	}
 	if job, ok := b.app.notesReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
@@ -359,7 +366,10 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	if job, ok := b.app.liveHistoryJob(); ok {
 		jobs = append(jobs, job)
 	}
-	return append(jobs, b.app.digestReadJobs()...)
+	if !activity {
+		jobs = append(jobs, b.app.digestReadJobs()...)
+	}
+	return jobs
 }
 func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
@@ -371,6 +381,11 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 		return LaneJob{}, false
 	}
 	b.reading = true
+	// A settings write may finish while this snapshot is still loading.
+	var prior *ActivityWindow
+	if s := b.app.snapshot(); s != nil {
+		prior = ptr(s.Preferences.LiveWindow)
+	}
 	return LaneJob{work: func(core *Core) func(a *boardApp) {
 		view, err := loadBoardView(core)
 		return func(a *boardApp) {
@@ -387,6 +402,9 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.applyProviderForms(view)
 			a.cronViewed(view)
 			a.digestViewed(view)
+			if s := a.snapshot(); s != nil && prior != nil && s.Preferences.LiveWindow != *prior {
+				view.home.workspace.Preferences.LiveWindow = s.Preferences.LiveWindow
+			}
 			a.err, a.view = nil, view
 			b.refresh = view.refresh
 			a.sampleMeters(nowMS())

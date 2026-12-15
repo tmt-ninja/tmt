@@ -84,7 +84,19 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 		deck = 6
 	}
 	room := right.Height - min(right.Height, context+2+deck)
-	layout.matrix = takeTop(&right, min(matrixHeight, max(room, 2)))
+	// The title and column headings alone look empty on a short split
+	// screen. Once routes arrive, leave room for at least one sender.
+	minimum := uint16(2)
+	if snapshot := a.orch.snapshot(); snapshot != nil && snapshot.sending.routes != nil {
+		minimum++
+		if a.digestOff() {
+			minimum++
+		}
+		if a.orch.failure != nil || a.orch.unavailable {
+			minimum++
+		}
+	}
+	layout.matrix = takeTop(&right, min(matrixHeight, max(room, minimum)))
 	takeTop(&right, 1)
 	layout.deck = takeTop(&right, deck)
 	takeTop(&right, 1)

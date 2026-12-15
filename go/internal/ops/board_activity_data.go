@@ -108,6 +108,21 @@ func readActivitySeries(ids []string, w DigestWindow, read func(string, any, tim
 	return rows, missing, true
 }
 
+// A partial window proves a lower bound only when something was observed.
+// An incomplete zero cannot establish that a member did no work.
+func activityUsage(points []historySlice) (*uint64, bool) {
+	var tokens uint64
+	partial := len(points) == 0
+	for _, p := range points {
+		tokens += p.inputTokens + p.outputTokens
+		partial = partial || !p.complete
+	}
+	if partial && tokens == 0 {
+		return nil, true
+	}
+	return &tokens, partial
+}
+
 func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	vis := a.workspace.Visibility
 	vis.RevealHidden = true
@@ -139,11 +154,7 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		row := treeMemberRow(member, room, false, s.Roster.Observation, nil)
 		row.Usage = nil
 		if a.activityData.window == a.digestWindow {
-			for _, p := range a.activityData.rows[id] {
-				if p.complete || p.coveredMS != 0 || p.inputTokens+p.outputTokens > 0 {
-					row.Usage = ptr(valueOrZero(row.Usage) + p.inputTokens + p.outputTokens)
-				}
-			}
+			row.Usage, _ = activityUsage(a.activityData.rows[id])
 		}
 		rows = append(rows, row)
 	}

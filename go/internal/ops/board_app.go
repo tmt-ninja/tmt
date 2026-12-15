@@ -167,6 +167,7 @@ type boardApp struct {
 	meters                  map[string]*boardMeter
 	history                 liveHistory
 	leaderboard             burnPanel
+	pulse                   boardPulse
 	activityData            activityData
 	flow                    liveFlow
 	cron                    cronState

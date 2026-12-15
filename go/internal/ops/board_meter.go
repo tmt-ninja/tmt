@@ -3,8 +3,8 @@ package ops
 import "strconv"
 
 // boardMeter is one squad's token meter (board/meter.rs) over its rate,
-// on the frame clock in milliseconds. The counter's ease toward a new total
-// joins with the run loop; until then the shown total settles at once.
+// on the frame clock in milliseconds. The meter keeps measured totals.
+// Visible tree digits ease independently in homeCounters.
 type boardMeter struct {
 	settings TokenRate
 	room     string
@@ -44,13 +44,15 @@ func (m *boardMeter) seed(input rateInput, seeds map[string]*historySeed, now ui
 }
 
 // sample is one read; a nil input is a failed read.
-func (m *boardMeter) sample(input *rateInput, now uint64) {
+func (m *boardMeter) sample(input *rateInput, now uint64) uint64 {
+	var gained uint64
 	if input != nil {
-		m.rate.sample(*input, now)
+		gained = m.rate.sample(*input, now)
 	} else {
 		m.rate.failed(now, uint64(m.settings.Every.Milliseconds()))
 	}
 	m.settle(now)
+	return gained
 }
 
 func (m *boardMeter) settle(now uint64) {

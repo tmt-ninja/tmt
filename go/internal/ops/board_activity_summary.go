@@ -47,7 +47,14 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	}
 	status := "Digest unavailable"
 	if summary.digestAvailable {
-		status = fmt.Sprintf("Digest · %d held", summary.held)
+		switch {
+		case summary.unknownHeld == 0:
+			status = fmt.Sprintf("Digest · %d held", summary.held)
+		case summary.unknownHeld < summary.total:
+			status = fmt.Sprintf("Digest · ≥%d held", summary.held)
+		default:
+			status = "Digest · — held"
+		}
 	}
 	parts := []tui.Span{tui.StyledSpan("Digest ", text.WithModifier(tui.ModifierBold)), tui.StyledSpan(strings.TrimPrefix(status, "Digest "), muted)}
 	state := "Usage loading…"
@@ -64,10 +71,7 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 		return
 	}
 	sum := summary.savings
-	saved := "—"
-	if sum.tokens != nil {
-		saved = sourceTokens(*sum.tokens)
-	}
+	saved := activitySaved(sum, SavingsTokens)
 	label, tail := saved+" TOK saved", ""
 	if sum.cost.value != nil {
 		cost := usdText(*sum.cost.value)
@@ -124,7 +128,7 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 				continue
 			}
 			for i, p := range d.rows[id] {
-				if p.complete || p.coveredMS > 0 || p.inputTokens+p.outputTokens > 0 {
+				if p.complete || p.inputTokens+p.outputTokens > 0 {
 					rows[0].values[i] = ptr(valueOrZero(rows[0].values[i]) + p.inputTokens + p.outputTokens)
 				}
 				if status == nil || stale {
