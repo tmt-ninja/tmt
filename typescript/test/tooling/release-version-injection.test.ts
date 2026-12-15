@@ -45,7 +45,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
     'go/VERSION': '5.0.0-dev\n',
   };
   if (goExtension)
-    files[product === 'remote' ? 'go/internal/remotecmd/VERSION' : 'go/internal/ops/VERSION'] =
+    files[product === 'ops' ? 'go/internal/ops/VERSION' : `go/internal/${product}cmd/VERSION`] =
       '0.1.0-dev\n';
   if (product === 'digest') files['go/internal/digestcmd/VERSION'] = '0.1.0-dev\n';
   if (goDriver) files['go/cmd/tmt-driver-herdr/VERSION'] = '0.1.0-dev\n';
@@ -117,7 +117,19 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
                 }
               : undefined,
         },
-        'tmt-colab': { package: 'tmt-colab', owns: ['extensions/tmt-colab'] },
+        'tmt-colab': {
+          package: 'tmt-colab',
+          owns: ['extensions/tmt-colab'],
+          go:
+            goExtension && product === 'colab'
+              ? {
+                  platforms: ['linux/amd64'],
+                  files: ['go/internal/colabcmd/VERSION'],
+                  commands: ['./cmd/tmt-colab'],
+                  closureOnly: ['go'],
+                }
+              : undefined,
+        },
         'driver-herdr': {
           package: 'tmt-driver-herdr',
           owns: ['drivers/herdr/rust/tmt-driver-herdr'],
@@ -182,6 +194,7 @@ describe('mechanical version injection', () => {
     ['ops', 'go/internal/ops/VERSION'],
     ['digest', 'go/internal/digestcmd/VERSION'],
     ['remote', 'go/internal/remotecmd/VERSION'],
+    ['colab', 'go/internal/colabcmd/VERSION'],
   ])('injects Go %s independently and refuses a changed CLI version', (product, file) => {
     const f = fixture(product, false, true);
     expect(f.snapshot.manifest).toBe(file);

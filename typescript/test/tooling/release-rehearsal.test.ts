@@ -111,6 +111,8 @@ describe('release rehearsal selection', () => {
   it.each([
     ['extensions/tmt-colab/rust/tmt-colab/Cargo.toml', ['colab']],
     ['go/internal/remotecmd/VERSION', ['remote']],
+    ['go/internal/colabcmd/VERSION', ['colab']],
+    ['go/scripts/build-colab.sh', ['colab']],
     ['go/internal/digestcmd/VERSION', ['digest']],
     ['extensions/tmt-ops/Cargo.toml', ['ops']],
     ['go/cmd/tmt-driver-herdr/VERSION', ['cli', 'driver-herdr']],

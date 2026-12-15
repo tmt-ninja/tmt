@@ -141,8 +141,7 @@
     },
     "extension-serve": {
       "owns": ["rust/crates/tmt-extension-serve"],
-      "release": false,
-      "releaseConsumers": ["tmt-colab"]
+      "release": false
     },
     "colab-client": {
       "owns": ["extensions/tmt-colab/typescript/colab-client"],
@@ -170,7 +169,31 @@
     "tmt-colab": {
       "package": "tmt-colab",
       "skills": true,
-      "owns": ["extensions/tmt-colab"],
+      "owns": [
+        "extensions/tmt-colab",
+        "go/scripts/build-colab.sh",
+        "go/cmd/tmt-colab",
+        "go/internal/colabcmd",
+        "go/internal/colabmodel",
+        "go/internal/colabschema",
+        "go/internal/adapters/colab",
+        "go/internal/adapters/colabdecoder",
+        "go/internal/adapters/storage/colabstore"
+      ],
+      "go": {
+        "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+        "files": [
+          "go/go.mod",
+          "go/go.sum",
+          "go/internal/colabcmd/VERSION",
+          "go/scripts/build-colab.sh",
+          "go/scripts/go-native-artifact.sh",
+          "rust/archive/NATIVE-INSTALL.md",
+          "LICENSE"
+        ],
+        "commands": ["./cmd/tmt-colab"],
+        "closureOnly": ["go", "extensions/tmt-colab/rust"]
+      },
       "neverShippedPaths": [
         {
           "root": "extensions/tmt-colab/rust/tmt-colab/tests",

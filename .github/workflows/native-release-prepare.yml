@@ -101,7 +101,7 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
-        if: (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '') || (inputs.product == 'driver-herdr' && hashFiles('release-source/go/cmd/tmt-driver-herdr/VERSION') != '')
+        if: (inputs.product == 'colab' && hashFiles('release-source/go/internal/colabcmd/VERSION') != '') || (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '') || (inputs.product == 'driver-herdr' && hashFiles('release-source/go/cmd/tmt-driver-herdr/VERSION') != '')
         uses: actions/setup-go@v5
         with:
           go-version-file: release-source/go/go.mod
@@ -143,6 +143,12 @@ jobs:
         run: |
           cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
           cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
+      - name: Build the Colab app for the Go archive
+        if: inputs.product == 'colab' && hashFiles('release-source/go/internal/colabcmd/VERSION') != ''
+        working-directory: release-source/typescript
+        run: |
+          corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+          corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build
       - name: Build release archive and target manifest
         env:
           PRODUCT: ${{ inputs.product }}
@@ -164,6 +170,7 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
+          if [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--colab); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
@@ -339,6 +346,8 @@ jobs:
             version=$(cat go/VERSION)
           elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then
             version=$(cat go/internal/ops/VERSION)
+          elif [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then
+            version=$(cat go/internal/colabcmd/VERSION)
           elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
             version=$(cat go/internal/remotecmd/VERSION)
             echo "go-remote=true" >> "$GITHUB_OUTPUT"
@@ -362,6 +371,7 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
+          if [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--colab); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi

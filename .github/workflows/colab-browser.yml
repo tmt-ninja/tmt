@@ -316,7 +316,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     outputs:
-      candidate_sha: ${{ steps.candidate.outputs.sha }}
+      reference_sha: ${{ steps.reference.outputs.sha }}
     if: >-
       !cancelled() && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
@@ -347,8 +347,10 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
       - name: Install pinned Rust toolchain
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore shared Rust dependencies without saving
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust
@@ -360,25 +362,25 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
-        # The CLI and Remote build from Go (#6938). Colab builds from Rust.
+        # The release and its acceptance shards use the same Go products.
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-      # A release cut gates the whole run on the shipped Rust binary alone.
-      - name: Build Go Colab from the same app
-        id: candidate
+      # A release cut gates the whole run on the shipped Go binary alone.
+      - name: Build the Rust reference from the same app
+        id: reference
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         run: |
           set -euo pipefail
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
-          echo "sha=$(sha256sum go/bin/tmt-colab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Publish the Go candidate separately from the release binaries
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          echo "sha=$(sha256sum rust/target/debug/tmt-colab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Publish the Rust reference separately from the release binaries
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         uses: actions/upload-artifact@v4
         with:
-          name: colab-go-candidate
-          path: go/bin/tmt-colab
+          name: colab-rust-reference
+          path: rust/target/debug/tmt-colab
           if-no-files-found: error
           retention-days: 1
       - name: Build Core's interpreted provider fixture
@@ -389,7 +391,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
           cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
@@ -415,7 +417,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["go","rust"]' || '["go"]') }}
     permissions:
       contents: read
     env:
@@ -462,23 +464,23 @@ jobs:
           cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
           # Artifacts drop the executable bit.
           chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
-      - &download-colab-go
-        if: matrix.colab == 'go'
+      - &download-colab-rust
+        if: matrix.colab == 'rust'
         uses: actions/download-artifact@v4
         with:
-          name: colab-go-candidate
-          path: ${{ runner.temp }}/colab-go-candidate
-      - &install-colab-go
-        name: Verify and install only the Go Colab candidate
-        if: matrix.colab == 'go'
+          name: colab-rust-reference
+          path: ${{ runner.temp }}/colab-rust-reference
+      - &install-colab-rust
+        name: Verify and install only the Rust Colab reference
+        if: matrix.colab == 'rust'
         env:
-          CANDIDATE_SHA: ${{ needs.colab-binaries.outputs.candidate_sha }}
+          REFERENCE_SHA: ${{ needs.colab-binaries.outputs.reference_sha }}
         run: |
           set -euo pipefail
-          candidate="$RUNNER_TEMP/colab-go-candidate/tmt-colab"
-          test -n "$CANDIDATE_SHA"
-          test "$(sha256sum "$candidate" | cut -d' ' -f1)" = "$CANDIDATE_SHA"
-          install -m 0755 "$candidate" go/bin/real-binaries/tmt-colab
+          reference="$RUNNER_TEMP/colab-rust-reference/tmt-colab"
+          test -n "$REFERENCE_SHA"
+          test "$(sha256sum "$reference" | cut -d' ' -f1)" = "$REFERENCE_SHA"
+          install -m 0755 "$reference" go/bin/real-binaries/tmt-colab
       # The embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
@@ -539,7 +541,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["go","rust"]' || '["go"]') }}
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     permissions:
       contents: read
@@ -572,8 +574,8 @@ jobs:
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - *download-colab-binaries
       - *place-colab-binaries
-      - *download-colab-go
-      - *install-colab-go
+      - *download-colab-rust
+      - *install-colab-rust
       - name: Record the tested source and exact build hashes
         shell: bash
         env:

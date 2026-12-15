@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build the Go CLI, Ops, Digest, Remote or Herdr release archive for one target. The native
+# Build the Go CLI, Ops, Digest, Remote, Colab or Herdr release archive for one target. The native
 # CLI archive contains tmt-cli-<target>.tar.gz holding the top directory
 # tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
 # NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Go tmt-driver-herdr.
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--driver-herdr] [--notices-only] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] <target> <version> <out-dir>
 #
 # Needs the pinned Go toolchain. Notices cover the target-specific Go
 # modules linked into both executables and the Go distribution license.
@@ -15,6 +15,7 @@ set -eu
 
 product=cli
 case "${1:-}" in
+  --colab) product=colab; package=colabcmd; shift ;;
   --remote) product=remote; package=remotecmd; shift ;;
   --ops) product=ops; package=ops; shift ;;
   --digest) product=digest; package=digestcmd; shift ;;
@@ -26,7 +27,7 @@ if [ "${1:-}" = --notices-only ]; then
   shift
 fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--driver-herdr] [--notices-only] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -120,6 +121,14 @@ fi
   export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
   if [ "$product" = driver-herdr ]; then
     go build -trimpath -tags "$tags" -ldflags '-s -w' -o "$stage/$binary" ./cmd/tmt-driver-herdr
+  elif [ "$product" = colab ]; then
+    app="$repo/extensions/tmt-colab/typescript/app/dist"
+    test -s "$app/index.html" && test -d "$app/assets" && test -s "$app/THIRD-PARTY-NOTICES.txt" || {
+      echo "Colab needs the complete app build and its notices." >&2
+      exit 1
+    }
+    cat "$app/THIRD-PARTY-NOTICES.txt" >> "$notices"
+    sh scripts/build-colab.sh "$app" "$stage/$binary" "$version"
   elif [ "$product" != cli ]; then
     go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/$package.Version=$version" -o "$stage/$binary" "./cmd/$binary"
   else
@@ -143,7 +152,7 @@ archive="$out/$name.tar.gz"
 set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
 if [ "$product" != cli ] && [ "$product" != driver-herdr ]; then
   cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
-  if [ "$product" = ops ] || [ "$product" = digest ]; then
+  if [ "$product" = ops ] || [ "$product" = digest ] || [ "$product" = colab ]; then
     cp -R "$repo/extensions/$binary/skills" "$stage/skills"
   fi
   chmod 0644 "$stage/TMT-USES.json"

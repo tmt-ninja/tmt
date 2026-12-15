@@ -45,6 +45,7 @@ const workspace = {
   goSources: {
     cli: { packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr'], embedded: [] },
     'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
+    'tmt-colab': {packages: ['go/cmd/tmt-colab','go/internal/colabcmd','go/internal/extobjects','go/internal/adapters/extserve'], embedded: []},
     'tmt-remote': {
       packages: ['go/cmd/tmt-remote', 'go/internal/extobjects', 'go/internal/adapters/extserve'],
       embedded: [],
@@ -252,7 +253,7 @@ describe('full repository-state release sweep', () => {
       const never = commit(paths);
       const mixed = commit([
         ...paths,
-        'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+        'go/cmd/tmt-colab/main.go',
         'rust/crates/tmt-cli/src/main.rs',
       ]);
       const p = project([item(1812, 'Merged', 'stale release'), item(2)]);
@@ -479,7 +480,7 @@ describe('full repository-state release sweep', () => {
     }));
 
   it.each(['tmt-cli-style', 'tmt-invoke'])(
-    'adds released extension consumers for %s; the Go CLI no longer reads it',
+    'does not attribute the Rust %s leaf to a Go producer',
     (leaf) => {
       const file = `rust/crates/${leaf}/src/lib.rs`;
       const before = {
@@ -488,9 +489,8 @@ describe('full repository-state release sweep', () => {
       };
       expect(affectedProducts([file], before)).toEqual({ products: ['cli'], unpublished: [] });
       expect(affectedProducts([file], map, workspace)).toEqual({
-        // The Go CLI and standalone Herdr use no Rust crates.
-        products: ['colab'],
-        unpublished: [],
+        products: [],
+        unpublished: [leaf],
       });
       expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
         products: ['cli'],
@@ -500,12 +500,11 @@ describe('full repository-state release sweep', () => {
   );
 
   it.each([
-    'go/cmd/tmt-remote/main.go',
     'go/internal/extobjects/frame.go',
     'go/internal/adapters/extserve/serve.go',
-  ])('attributes %s only to Remote', (path) => {
+  ])('attributes %s to both Colab and Remote', (path) => {
     expect(affectedProducts([path], actualMap, workspace)).toEqual({
-      products: ['remote'],
+      products: ['colab','remote'],
       unpublished: [],
     });
   });
@@ -516,8 +515,8 @@ describe('full repository-state release sweep', () => {
       unpublished: [],
     });
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['colab'],
-      unpublished: [],
+      products: [],
+      unpublished: ['tmt-invoke'],
     });
     expect(
       affectedProducts(['rust/crates/tmt-test-support/src/lib.rs'], actualMap, workspace)
@@ -531,11 +530,11 @@ describe('full repository-state release sweep', () => {
     });
   });
 
-  it.each(['tmt-cli-style', 'tmt-invoke'])(
-    'requires every published consuming product for a %s change',
-    (leaf) =>
+  it.each(['go/cmd/tmt-colab/main.go', 'go/internal/colabcmd/run.go'])(
+    'requires the published Colab tag for a %s change',
+    (file) =>
       history(({ directory, git, commit }) => {
-        const sha = commit([`rust/crates/${leaf}/src/lib.rs`]);
+        const sha = commit([file]);
         git(['tag', 'v5.0.0-alpha.2']);
         git(['tag', 'tmt-ops-v0.1.0-alpha.1']);
         const releases = [release('tmt-ops-v0.1.0-alpha.1')];

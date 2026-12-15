@@ -155,6 +155,7 @@ describe('native artifact stdout', () => {
   it.each(
     ['--notices-only', '--rust-notices-only'].flatMap((mode) => [
       [mode, 'ops', 'go/internal/ops', './cmd/tmt-ops'],
+      [mode, 'colab', 'go/internal/colabcmd', './cmd/tmt-colab'],
       [mode, 'remote', 'go/internal/remotecmd', './cmd/tmt-remote'],
       [mode, 'digest', 'go/internal/digestcmd', './cmd/tmt-digest'],
       [mode, 'driver-herdr', 'go/cmd/tmt-driver-herdr', './cmd/tmt-driver-herdr'],
@@ -204,6 +205,7 @@ describe('native artifact stdout', () => {
       );
       expect(notices).toContain('Runtime license');
       expect(notices).toContain('Module license');
+      expect(notices.endsWith('SPA license notice\n')).toBe(product === 'colab' && mode === '--notices-only');
     }
   );
   it.each(cargoProducts)('reserves stdout and selects the %s notice manifest', (product) => {

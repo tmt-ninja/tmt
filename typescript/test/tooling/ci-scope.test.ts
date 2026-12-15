@@ -1939,7 +1939,7 @@ describe('component map', () => {
       if (isComponentRetired(component.name)) continue;
       for (const root of [...component.owns, ...component.excludes]) {
         expect(
-          root === '.' || files.some((file) => file.startsWith(`${root}/`)),
+          root === '.' || files.some((file) => file === root || file.startsWith(`${root}/`)),
           `${component.name}: root ${root} has no tracked file`
         ).toBe(true);
       }
@@ -3065,6 +3065,10 @@ describe('CI diff and command integration', () => {
     '.github/workflows/colab-browser.yml',
     'extensions/tmt-colab/typescript/app/package.json',
     'extensions/tmt-colab/typescript/app/vite.config.ts',
+    'go/scripts/build-colab.sh',
+    'go/cmd/tmt-colab/main.go',
+    'go/internal/colabcmd/serve.go',
+    'go/internal/adapters/colab/serve/assets.go',
     'extensions/tmt-colab/rust/tmt-colab/src/serve.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/door.rs',
@@ -5243,55 +5247,55 @@ describe('required CI gate', () => {
     expect(binaries).toContain('shared-key: native-rust\n          save-if: false');
     expect(binaries).not.toContain('actions/cache/save');
     const appBuild = binaries.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
-    const nativeBuild = binaries.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
+    const nativeBuild = binaries.indexOf('sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"');
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
     // Both implementations use the same Core, Remote, app and provider fixture.
     const compare =
       "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)";
-    expect(binaries.split('if: ' + compare)).toHaveLength(3);
-    const compareGo = new Function('github', 'inputs = {}', `return (${compare})`);
-    expect(compareGo({ event_name: 'pull_request' })).toBe(true);
-    expect(compareGo({ event_name: 'workflow_dispatch' })).toBe(true);
-    expect(compareGo({ event_name: 'workflow_dispatch' }, { release_cut: 'a'.repeat(40) })).toBe(
+    expect(binaries.split('if: ' + compare)).toHaveLength(5);
+    const compareRust = new Function('github', 'inputs = {}', `return (${compare})`);
+    expect(compareRust({ event_name: 'pull_request' })).toBe(true);
+    expect(compareRust({ event_name: 'workflow_dispatch' })).toBe(true);
+    expect(compareRust({ event_name: 'workflow_dispatch' }, { release_cut: 'a'.repeat(40) })).toBe(
       false
     );
-    expect(compareGo({ event_name: 'schedule' })).toBe(false);
-    expect(compareGo({ event_name: 'push' })).toBe(false);
-    const arms = `colab: \${{ fromJSON((${compare}) && '["rust","go"]' || '["rust"]') }}`;
+    expect(compareRust({ event_name: 'schedule' })).toBe(false);
+    expect(compareRust({ event_name: 'push' })).toBe(false);
+    const arms = `colab: \${{ fromJSON((${compare}) && '["go","rust"]' || '["go"]') }}`;
     for (const id of ['colab-served', 'colab-acceptance']) {
       const leg = job(id);
       expect(leg).toContain(arms);
       expect(leg).toContain('fail-fast: false');
       expect(leg).toMatch(/^      group: .*\$\{\{ matrix\.colab \}\}/m);
     }
-    expect(binaries).toContain('candidate_sha: ${{ steps.candidate.outputs.sha }}');
-    expect(binaries).toContain('name: colab-go-candidate');
-    expect(binaries).toContain('sha256sum go/bin/tmt-colab');
-    const candidateBuild = binaries.indexOf(
-      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab'
+    expect(binaries).toContain('reference_sha: ${{ steps.reference.outputs.sha }}');
+    expect(binaries).toContain('name: colab-rust-reference');
+    expect(binaries).toContain('sha256sum rust/target/debug/tmt-colab');
+    const referenceBuild = binaries.indexOf(
+      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins'
     );
-    expect(candidateBuild).toBeGreaterThan(appBuild);
-    const servedCandidate = job('colab-served');
-    expect(servedCandidate).toContain("- &download-colab-go\n        if: matrix.colab == 'go'");
-    expect(servedCandidate).toContain('name: colab-go-candidate');
-    const install = servedCandidate.slice(
-      servedCandidate.indexOf('- &install-colab-go'),
-      servedCandidate.indexOf('# Last:')
+    expect(referenceBuild).toBeGreaterThan(appBuild);
+    const servedReference = job('colab-served');
+    expect(servedReference).toContain("- &download-colab-rust\n        if: matrix.colab == 'rust'");
+    expect(servedReference).toContain('name: colab-rust-reference');
+    const install = servedReference.slice(
+      servedReference.indexOf('- &install-colab-rust'),
+      servedReference.indexOf('# Last:')
     );
-    expect(install).toContain("if: matrix.colab == 'go'");
-    expect(install).toContain('CANDIDATE_SHA: ${{ needs.colab-binaries.outputs.candidate_sha }}');
+    expect(install).toContain("if: matrix.colab == 'rust'");
+    expect(install).toContain('REFERENCE_SHA: ${{ needs.colab-binaries.outputs.reference_sha }}');
     const digest = install.indexOf(
-      `test "$(sha256sum "$candidate" | cut -d' ' -f1)" = "$CANDIDATE_SHA"`
+      `test "$(sha256sum "$reference" | cut -d' ' -f1)" = "$REFERENCE_SHA"`
     );
     expect(digest).toBeGreaterThan(0);
     expect(
-      install.indexOf('install -m 0755 "$candidate" go/bin/real-binaries/tmt-colab')
+      install.indexOf('install -m 0755 "$reference" go/bin/real-binaries/tmt-colab')
     ).toBeGreaterThan(digest);
     expect(job('colab-acceptance')).toContain(
-      '- *place-colab-binaries\n      - *download-colab-go\n      - *install-colab-go\n      - name: Record the tested source'
+      '- *place-colab-binaries\n      - *download-colab-rust\n      - *install-colab-rust\n      - name: Record the tested source'
     );
-    // Only Colab still needs a Cargo build.
+    // Only the reference leg needs a Cargo build.
     expect(binaries.match(/cargo build /g)).toHaveLength(1);
     expect(binaries).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins\n'
@@ -5300,7 +5304,7 @@ describe('required CI gate', () => {
     expect(binaries).toContain(
       'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote'
     );
-    expect(binaries).toContain('cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab');
+    expect(binaries).toContain('cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab');
     expect(binaries).toContain(
       'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture\n'
     );
@@ -5451,9 +5455,7 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('"${files[@]}"');
     expect(acceptance).not.toContain('--shard=');
     expect(acceptance).toContain('-${{ matrix.shard }}\n      # A label edit must never cancel');
-    expect(acceptance).toContain(
-      'name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}'
-    );
+    expect(acceptance).toContain('name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}');
     expect(acceptance).not.toContain('continue-on-error');
     expect(acceptance).not.toContain('|| true');
     const upload = acceptance.slice(
@@ -5640,8 +5642,7 @@ it('schedules architecture CI for the map, every declaring crate file and releas
   for (const component of map.components.filter(
     (c) => c.neverShippedPaths.length || c.generatedInputs.length
   )) {
-    if (component.go) {
-      expect(component.name).toBe('cli');
+    if (component.go && component.name === 'cli') {
       expect(component.neverShippedPaths.map(({ root }) => root)).toEqual([
         '.agents/skills/tmt-colab/references',
       ]);
@@ -5951,6 +5952,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     const workspace = {
       ...cargo,
       goSources: {
+        'tmt-colab': { packages: ['go/cmd/tmt-colab','go/internal/colabcmd','go/internal/sys'], embedded: [] },
         'tmt-remote': {
           packages: [
             'go/cmd/tmt-remote',
@@ -5995,6 +5997,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'cli',
       'digest',
       'ops',
+      'tmt-colab',
       'tmt-remote',
       'driver-herdr',
     ]);
@@ -6021,6 +6024,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/internal/sys/main.go', workspace)).toEqual([
       'cli',
       'ops',
+      'tmt-colab',
       'tmt-remote',
       'driver-herdr',
     ]);
@@ -6053,7 +6057,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       expect(artifact).toContain(`cargo build --locked -p ${companion} `);
   });
 
-  it('refuses a go block outside the CLI, Ops and Remote or with unknown fields or platforms', () => {
+  it('refuses a go block outside the supported producers or with unknown fields or platforms', () => {
     const parse = (name: string, go: unknown) =>
       parseComponentMap(
         JSON.stringify({ components: { [name]: { package: `tmt-${name}`, owns: ['x'], go } } })
@@ -6082,12 +6086,13 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         { historical: true }
       ).components[0].go?.cargoCompanions
     ).toEqual(['tmt-driver-herdr']);
+    expect(() => parse('tmt-colab', valid)).toThrow('./cmd/tmt-colab');
     expect(() => parse('tmt-remote', valid)).toThrow('./cmd/tmt-remote');
     expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-remote'] })).toThrow(
       'including ./cmd/tmt'
     );
     expect(() => parse('remote', valid)).toThrow(
-      'only the CLI, Ops, Remote, Digest and standalone Herdr'
+      'only the CLI, Ops, Remote, Colab, Digest and standalone Herdr'
     );
     expect(() => parse('digest', valid)).toThrow('./cmd/tmt-digest');
     expect(
