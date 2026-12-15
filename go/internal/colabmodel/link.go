@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 )
 
 // LinkKeys keeps a link's capabilities separate from the transport's device key.
@@ -132,4 +133,10 @@ func LinkDeviceChain(seed [32]byte, space, id, revision string, statement [32]by
 		return nil, err
 	}
 	return &CertificateChain{statement, raw, sig}, nil
+}
+
+// ReaderSessionInput is what a link reader signs to turn a challenge into a
+// session ticket.
+func ReaderSessionInput(id string, nonce [32]byte, space, page, epoch string, chain [32]byte, expires uint64) ([]byte, error) {
+	return frame([]byte("tmt-colab-reader-session-v1"), []byte("1"), []byte(id), nonce[:], []byte(space), []byte(page), []byte(epoch), chain[:], []byte(strconv.FormatUint(expires, 10)))
 }

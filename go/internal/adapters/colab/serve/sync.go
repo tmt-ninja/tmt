@@ -136,6 +136,18 @@ type peer struct {
 	batchReply     bool // under hub, keep the batch receipt ahead of a required resync
 	partial        *transfer
 	commitPosition bool
+	reader         string // a reader session's principal; such a peer only reads
+}
+
+// admit checks the peer's current authority for one page scope: an owner
+// device's grant, or a reader session against the live owner log.
+func (p *peer) admit(ctx context.Context, sc scope) error {
+	if p.reader != "" {
+		_, err := p.server.checkReader(ctx, p.reader, sc)
+		return err
+	}
+	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
+	return p.server.owner.Store.AdmitDevice(ctx, p.server.owner.Key, p.device, sc.Page, epoch)
 }
 
 func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabstore.DeviceContext) {
@@ -143,7 +155,19 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		deny(w, 400)
 		return
 	}
-	if s.owner.Store.AdmitDevice(r.Context(), s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+	token, isReader, err := readerToken(r.Header.Get("Sec-WebSocket-Protocol"))
+	if err != nil {
+		deny(w, 400)
+		return
+	}
+	var reader string
+	if isReader {
+		if reader, err = s.upgradeReader(token); err != nil {
+			deny(w, 403)
+			return
+		}
+		defer s.releaseReader(reader)
+	} else if !device.Owner || s.owner.Store.AdmitDevice(r.Context(), s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
 		deny(w, 403)
 		return
 	}
@@ -158,7 +182,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		s.hub.Unlock()
 		return
 	}
-	p := &peer{server: s, conn: conn, device: device, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}}
+	p := &peer{server: s, conn: conn, device: device, reader: reader, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}}
 	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
 			p.commitPosition = true
@@ -241,8 +265,21 @@ func (p *peer) send(sc scope, kind string, fields object) error {
 func (p *peer) handle(ctx context.Context, f frame) error {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
-	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+	if err := p.admit(ctx, f.scope); err != nil {
 		return err
+	}
+	if p.reader != "" {
+		// A reader session reads. It never stores, saves or publishes.
+		switch f.Type {
+		case "hello", "subscribe", "ack":
+			if f.Type == "hello" && f.Device != p.reader {
+				return colabstore.ErrDenied
+			}
+			s.hub.Lock()
+			defer s.hub.Unlock()
+			return p.catchup(ctx, f, epoch)
+		}
+		return colabstore.ErrDenied
 	}
 	if p.partial != nil || f.Type == "chunk" {
 		return p.chunk(ctx, f)
@@ -326,7 +363,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 			return colabstore.ErrDenied
 		}
 		for q := range s.peers {
-			if q != p && q.subscribed && q.scope == f.scope && s.owner.Store.AdmitDevice(ctx, s.owner.Key, q.device, f.Page, epoch) == nil {
+			if q != p && q.subscribed && q.scope == f.scope && q.admit(ctx, f.scope) == nil {
 				if q.send(f.scope, "awareness", object{"device": f.Device, "data": f.Data}) != nil {
 					q.conn.CloseNow()
 				}
@@ -440,7 +477,7 @@ func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope,
 			q.waitingForAck = false
 			continue
 		}
-		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, q.device, sc.Page, e.Stream.Epoch) != nil {
+		if q.admit(ctx, sc) != nil {
 			q.conn.CloseNow()
 			continue
 		}

@@ -59,7 +59,15 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		}
 		after = n
 	}
-	boot, err := s.owner.Store.BootstrapOwner(ctx, s.owner.Key, p.device, f.Page, epoch, after)
+	var boot *colabstore.Bootstrap
+	if p.reader != "" {
+		var session *readerSession
+		if session, err = s.checkReader(ctx, p.reader, f.scope); err == nil {
+			boot, err = s.owner.Store.BootstrapReader(ctx, s.owner.Key, f.Page, session.chain, readerNow(), epoch, after)
+		}
+	} else {
+		boot, err = s.owner.Store.BootstrapOwner(ctx, s.owner.Key, p.device, f.Page, epoch, after)
+	}
 	if err != nil {
 		return err
 	}
@@ -259,7 +267,7 @@ func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) erro
 	if kind != websocket.MessageText || err != nil || ack.Type != "ack" || ack.scope != sc {
 		return colabstore.ErrInvalid
 	}
-	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, sc.Page, epoch); err != nil {
+	if err := p.admit(ctx, sc); err != nil {
 		return err
 	}
 	if missed {

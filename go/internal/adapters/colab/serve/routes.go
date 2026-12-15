@@ -140,6 +140,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.app.serve(w, r, hint.Owner)
 		return
 	}
+	if name == readerChallengePath || name == readerSessionPath {
+		s.readerRequest(w, r, name)
+		return
+	}
 	var device colabstore.DeviceContext
 	if raw := r.Header.Get("Tmt-Device-Context"); raw != "" {
 		if strict([]byte(raw), &device) != nil {
@@ -152,10 +156,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if name == "/sync" {
-		if !device.Owner {
-			deny(w, 403)
-			return
-		}
 		s.upgrade(w, r, device)
 		return
 	}

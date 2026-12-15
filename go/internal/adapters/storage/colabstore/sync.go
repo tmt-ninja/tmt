@@ -127,14 +127,31 @@ func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContex
 	if err != nil {
 		return nil, err
 	}
+	if err = forwardWraps(ctx, tx, key, b, a.Head.Revision); err != nil {
+		return nil, err
+	}
+	result, err := bootstrapPage(ctx, tx, key, a, page, epoch, after, wrapTarget{c.ID, b.Encryption, "member", a.Head.OwnerMember.ID, a.Head.OwnerMember.EncryptionKey})
+	if err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
+}
+
+// wrapTarget names whose epoch keys a catch-up carries: a device and one
+// principal. A zero kind carries none, as for a public reader.
+type wrapTarget struct {
+	device    string
+	deviceKey [32]byte
+	kind, id  string
+	key       [32]byte
+}
+
+func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.Authority, page string, epoch, after uint64, target wrapTarget) (*Bootstrap, error) {
 	if after > a.Head.Revision {
 		return nil, ErrResync
 	}
 	p, err := snapshot(ctx, tx, key, page)
 	if err != nil {
-		return nil, err
-	}
-	if err = forwardWraps(ctx, tx, key, b, a.Head.Revision); err != nil {
 		return nil, err
 	}
 	result := &Bootstrap{Snapshot: p}
@@ -158,10 +175,13 @@ func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContex
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	if target.kind == "" {
+		return result, nil
+	}
 	rows, err = tx.QueryContext(ctx, `SELECT envelope FROM wraps WHERE page=? AND epoch<=? AND revision<=?
- AND ((kind='device' AND recipient=?) OR (kind='member' AND recipient=?))
+ AND ((kind='device' AND recipient=?) OR (kind=? AND recipient=?))
  AND epoch IN (SELECT epoch FROM epoch_secrets WHERE page=? AND epoch<=? ORDER BY epoch DESC LIMIT 64)
- ORDER BY epoch,kind,recipient,revision LIMIT 513`, page, sequence(epoch), sequence(a.Head.Revision), c.ID, a.Head.OwnerMember.ID, page, sequence(epoch))
+ ORDER BY epoch,kind,recipient,revision LIMIT 513`, page, sequence(epoch), sequence(a.Head.Revision), target.device, target.kind, target.id, page, sequence(epoch))
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +200,7 @@ func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContex
 		}
 		h, err := w.Header()
 		n, ok := colabmodel.Decimal(h.Epoch, false)
-		if err != nil || !ok || n > epoch || h.Space != key.space || h.Page != page || !(h.RecipientKind == "device" && h.RecipientID == c.ID && h.RecipientKey == b.Encryption || h.RecipientKind == "member" && h.RecipientID == a.Head.OwnerMember.ID && h.RecipientKey == a.Head.OwnerMember.EncryptionKey) {
+		if err != nil || !ok || n > epoch || h.Space != key.space || h.Page != page || !(h.RecipientKind == "device" && h.RecipientID == target.device && h.RecipientKey == target.deviceKey || h.RecipientKind == target.kind && h.RecipientID == target.id && h.RecipientKey == target.key) {
 			return nil, ErrInvalid
 		}
 		if !a.Policy.CurrentHistory || n == epoch {
@@ -188,9 +208,6 @@ func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContex
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return result, nil

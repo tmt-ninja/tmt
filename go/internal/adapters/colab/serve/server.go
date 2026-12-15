@@ -45,6 +45,7 @@ type Server struct {
 	links        map[string]workLinks // guarded by writer
 	hub          sync.Mutex
 	peers        map[*peer]bool
+	readers      readerSessions
 	tunnels      sync.WaitGroup
 	gate         sync.Mutex
 	draining     bool

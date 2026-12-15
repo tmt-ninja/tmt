@@ -1,0 +1,169 @@
+package serve
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+func (f *fixture) manage(t *testing.T, operation string, payload object) object {
+	t.Helper()
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: newTestID(t), Operation: operation, Payload: encode(wire(t, payload))})
+	code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
+	must(t, err)
+	if code != 200 {
+		t.Fatalf("%s %d %s", operation, code, raw)
+	}
+	var out object
+	must(t, json.Unmarshal(raw, &out))
+	return out
+}
+
+var testIDs = 100
+
+func newTestID(t *testing.T) string { testIDs++; return id(testIDs) }
+
+type linkReader struct {
+	chain []byte
+	sign  ed25519.PrivateKey
+}
+
+func (f *fixture) addLink(t *testing.T, link string, seed [32]byte) linkReader {
+	t.Helper()
+	ack := f.manage(t, "link.add", object{"linkId": link, "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])})
+	head := ack["membershipHead"].(object)
+	hash, ok := colabmodel.Binary(head["statementHash"].(string), 32)
+	if !ok {
+		t.Fatal(ack)
+	}
+	chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+	must(t, err)
+	raw, err := chain.JSON()
+	must(t, err)
+	_, signSeed, err := colabmodel.LinkDevice(seed, f.Space(), link, colabmodel.LinkDoor)
+	must(t, err)
+	return linkReader{raw, ed25519.NewKeyFromSeed(signSeed[:])}
+}
+
+// session runs the challenge and signed exchange; a nil key signs wrongly.
+func (f *fixture) session(t *testing.T, r linkReader, want int) object {
+	t.Helper()
+	raw := f.request(t, "POST", readerChallengePath, wire(t, object{"kind": "link", "space": f.Space(), "page": id(1), "chain": encode(r.chain)}), nil, want)
+	if want != 200 {
+		return nil
+	}
+	var c object
+	must(t, json.Unmarshal(raw, &c))
+	nonce, _ := colabmodel.Binary(c["nonce"].(string), 32)
+	digest, _ := colabmodel.Binary(c["chainDigest"].(string), 32)
+	input, err := colabmodel.ReaderSessionInput(c["challengeId"].(string), [32]byte(nonce), f.Space(), id(1), c["epoch"].(string), [32]byte(digest), uint64(c["expiresAt"].(float64)))
+	must(t, err)
+	if r.sign == nil {
+		input = append(input, 0)
+		r.sign = ed25519.NewKeyFromSeed(make([]byte, 32))
+	}
+	exchange := wire(t, object{"kind": "link", "challengeId": c["challengeId"], "signature": encode(ed25519.Sign(r.sign, input))})
+	status := 200
+	if r.sign.Equal(ed25519.NewKeyFromSeed(make([]byte, 32))) {
+		status = 403
+	}
+	raw = f.request(t, "POST", readerSessionPath, exchange, nil, status)
+	if status != 200 {
+		// A failed proof consumed the challenge.
+		f.request(t, "POST", readerSessionPath, exchange, nil, 403)
+		return nil
+	}
+	var granted object
+	must(t, json.Unmarshal(raw, &granted))
+	return granted
+}
+
+func (f *fixture) dialReader(t *testing.T, token string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, Subprotocols: []string{protocol, readerProtocol + token}})
+	must(t, err)
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+
+func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	f.create(t)
+	var seed [32]byte
+	seed[0] = 5
+	link := id(50)
+	r := f.addLink(t, link, seed)
+	// A private page admits no link reader, however valid the link.
+	f.session(t, r, 403)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.session(t, linkReader{r.chain, nil}, 200)
+	granted := f.session(t, r, 200)
+	if granted["principal"] == nil || granted["page"] != id(1) {
+		t.Fatal(granted)
+	}
+	// No owner context and no ticket: denied.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, Subprotocols: []string{protocol}}); err == nil {
+		t.Fatal("anonymous socket admitted")
+	}
+	c := f.dialReader(t, granted["token"].(string))
+	epoch := granted["epoch"].(string)
+	send := func(c *websocket.Conn, kind string, fields object) {
+		t.Helper()
+		fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), epoch, kind
+		must(t, c.Write(t.Context(), websocket.MessageText, wire(t, fields)))
+	}
+	catchup := func(c *websocket.Conn, principal any) bool {
+		t.Helper()
+		send(c, "hello", object{"device": principal, "membershipRevision": "0", "cursors": []any{}})
+		linked := false
+		for range 15 {
+			out := receive(t, c, "catchup")
+			list, _ := out["wraps"].([]any)
+			for _, w := range list {
+				raw, _ := colabmodel.Binary(w.(string), 2048)
+				wrap, err := colabmodel.ParseWrapJSON(raw)
+				must(t, err)
+				h, err := wrap.Header()
+				must(t, err)
+				linked = linked || h.RecipientKind == "link" && h.RecipientID == link
+			}
+			send(c, "ack", object{"cursors": []any{}})
+			if out["more"] == false {
+				return linked
+			}
+		}
+		t.Fatal("unbounded catch-up")
+		return false
+	}
+	if !catchup(c, granted["principal"]) {
+		t.Fatal("catch-up carried no link wrap")
+	}
+	// A reader stores nothing.
+	send(c, "savestatus", object{"operationId": id(70)})
+	if got := receive(t, c, "error"); got["code"] != "DENIED" {
+		t.Fatal(got)
+	}
+	second := f.session(t, r, 200)
+	c2 := f.dialReader(t, second["token"].(string))
+	catchup(c2, second["principal"])
+	send(c2, "subscribe", object{"cursors": []any{}})
+	f.manage(t, "link.remove", object{"linkId": link, "pages": []string{id(1)}, "replacement": nil})
+	readCtx, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	if _, _, err := c2.Read(readCtx); err == nil || readCtx.Err() != nil {
+		t.Fatal("a removed link's socket stayed open", err)
+	}
+	f.session(t, r, 403)
+}
