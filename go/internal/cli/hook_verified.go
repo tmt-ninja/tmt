@@ -76,9 +76,10 @@ func hookSession(driver core.DriverName, body []byte) (string, bool) {
 // learnHookSession resolves a launch hint against the pane before dispatch.
 // The normal handler still proves and commits the event on a fresh snapshot.
 // No caller gets launch privileges by supplying a session or stale token.
-func (app *application) learnHookSession(ctx context.Context, root home.Root, provider string, body []byte, hint hookCoordinates, scoped bool) (hookCoordinates, bool) {
+func (app *application) learnHookSession(ctx context.Context, root home.Root, provider string, body []byte,
+	session string, start bool, hint hookCoordinates, scoped bool,
+) (hookCoordinates, bool) {
 	driver := core.DriverName(provider)
-	session, start := hookSession(driver, body)
 	if session == "" {
 		return hint, scoped
 	}

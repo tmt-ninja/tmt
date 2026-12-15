@@ -25,7 +25,7 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 	body []byte, scope *core.HookCaptureLaunch, worker, legacy bool,
 ) (status int, attempted bool) {
 	session := agy.DigestHookSession(body)
-	if session == "" {
+	if session == "" || app.indexedAgyChild(ctx, session) {
 		return 0, false
 	}
 	if worker {
