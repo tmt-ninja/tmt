@@ -5247,7 +5247,9 @@ describe('required CI gate', () => {
     expect(binaries).toContain('shared-key: native-rust\n          save-if: false');
     expect(binaries).not.toContain('actions/cache/save');
     const appBuild = binaries.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
-    const nativeBuild = binaries.indexOf('sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"');
+    const nativeBuild = binaries.indexOf(
+      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"'
+    );
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
     // Both implementations use the same Core, Remote, app and provider fixture.
@@ -5455,7 +5457,9 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('"${files[@]}"');
     expect(acceptance).not.toContain('--shard=');
     expect(acceptance).toContain('-${{ matrix.shard }}\n      # A label edit must never cancel');
-    expect(acceptance).toContain('name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}');
+    expect(acceptance).toContain(
+      'name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}'
+    );
     expect(acceptance).not.toContain('continue-on-error');
     expect(acceptance).not.toContain('|| true');
     const upload = acceptance.slice(
@@ -5952,7 +5956,10 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     const workspace = {
       ...cargo,
       goSources: {
-        'tmt-colab': { packages: ['go/cmd/tmt-colab','go/internal/colabcmd','go/internal/sys'], embedded: [] },
+        'tmt-colab': {
+          packages: ['go/cmd/tmt-colab', 'go/internal/colabcmd', 'go/internal/sys'],
+          embedded: [],
+        },
         'tmt-remote': {
           packages: [
             'go/cmd/tmt-remote',

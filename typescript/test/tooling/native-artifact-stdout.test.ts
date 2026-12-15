@@ -205,7 +205,9 @@ describe('native artifact stdout', () => {
       );
       expect(notices).toContain('Runtime license');
       expect(notices).toContain('Module license');
-      expect(notices.endsWith('SPA license notice\n')).toBe(product === 'colab' && mode === '--notices-only');
+      expect(notices.endsWith('SPA license notice\n')).toBe(
+        product === 'colab' && mode === '--notices-only'
+      );
     }
   );
   it.each(cargoProducts)('reserves stdout and selects the %s notice manifest', (product) => {

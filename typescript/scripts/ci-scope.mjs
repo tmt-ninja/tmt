@@ -239,7 +239,9 @@ function parseGo(name, go, historical) {
       ? commands.length !== 1 || commands[0] !== extensionCommand
       : !commands.includes('./cmd/tmt') ||
         commands.some((command) =>
-          ['./cmd/tmt-ops', './cmd/tmt-remote', './cmd/tmt-colab', './cmd/tmt-digest'].includes(command)
+          ['./cmd/tmt-ops', './cmd/tmt-remote', './cmd/tmt-colab', './cmd/tmt-digest'].includes(
+            command
+          )
         )) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
@@ -885,8 +887,15 @@ const COLAB_SERVED_INPUTS = new Set([
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
 export function selectColabServed(paths, selectApp = () => selectColabApp(paths)) {
-  return paths.some((path) => COLAB_SERVED_INPUTS.has(path) ||
-    (within('go/internal/adapters/colab/serve', path) && path.endsWith('.go') && !path.endsWith('_test.go'))) || selectApp();
+  return (
+    paths.some(
+      (path) =>
+        COLAB_SERVED_INPUTS.has(path) ||
+        (within('go/internal/adapters/colab/serve', path) &&
+          path.endsWith('.go') &&
+          !path.endsWith('_test.go'))
+    ) || selectApp()
+  );
 }
 
 // Real-binary acceptance drives the shipped Go tmt, tmt-remote and tmt-colab behind a served page
@@ -1781,7 +1790,11 @@ export function runCiScope(
     (pullRequest &&
       selectColabAcceptance(selection.paths, undefined, () => {
         try {
-          return readTmtSources(cwd, undefined, undefined, ['./cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab']);
+          return readTmtSources(cwd, undefined, undefined, [
+            './cmd/tmt',
+            './cmd/tmt-remote',
+            './cmd/tmt-colab',
+          ]);
         } catch (error) {
           goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
           return null;

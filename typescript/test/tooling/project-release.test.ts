@@ -45,7 +45,15 @@ const workspace = {
   goSources: {
     cli: { packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr'], embedded: [] },
     'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
-    'tmt-colab': {packages: ['go/cmd/tmt-colab','go/internal/colabcmd','go/internal/extobjects','go/internal/adapters/extserve'], embedded: []},
+    'tmt-colab': {
+      packages: [
+        'go/cmd/tmt-colab',
+        'go/internal/colabcmd',
+        'go/internal/extobjects',
+        'go/internal/adapters/extserve',
+      ],
+      embedded: [],
+    },
     'tmt-remote': {
       packages: ['go/cmd/tmt-remote', 'go/internal/extobjects', 'go/internal/adapters/extserve'],
       embedded: [],
@@ -499,15 +507,15 @@ describe('full repository-state release sweep', () => {
     }
   );
 
-  it.each([
-    'go/internal/extobjects/frame.go',
-    'go/internal/adapters/extserve/serve.go',
-  ])('attributes %s to both Colab and Remote', (path) => {
-    expect(affectedProducts([path], actualMap, workspace)).toEqual({
-      products: ['colab','remote'],
-      unpublished: [],
-    });
-  });
+  it.each(['go/internal/extobjects/frame.go', 'go/internal/adapters/extserve/serve.go'])(
+    'attributes %s to both Colab and Remote',
+    (path) => {
+      expect(affectedProducts([path], actualMap, workspace)).toEqual({
+        products: ['colab', 'remote'],
+        unpublished: [],
+      });
+    }
+  );
 
   it('excludes Rust leaves from Go extensions and attributes each Go executable to its owner', () => {
     expect(affectedProducts(['go/cmd/tmt-digest/main.go'], actualMap, workspace)).toEqual({

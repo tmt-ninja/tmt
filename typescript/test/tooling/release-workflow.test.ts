@@ -672,6 +672,10 @@ describe('release version gate workflow boundaries', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');
     expect(injection).toContain('product: [cli, ops, remote, colab, digest, driver-herdr]');
+    expect(injection).toContain('ops|remote|colab|digest|driver-herdr) go_args=("--$PRODUCT")');
+    expect(injection).toContain(
+      "if: matrix.product == 'colab'\n        working-directory: typescript\n        run: pnpm --filter @tmt/colab-app --fail-if-no-match build"
+    );
     const products = /product: \[([^\]]+)\]/
       .exec(injection)?.[1]
       .split(',')

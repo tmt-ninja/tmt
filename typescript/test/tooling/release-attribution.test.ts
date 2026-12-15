@@ -47,7 +47,10 @@ const goTmt = { packages: ['go/cmd/tmt', ...driver.packages], embedded: driver.e
 const workspace = {
   ...readCargoWorkspace(root),
   goSources: {
-    'tmt-colab': { packages: ['go/cmd/tmt-colab','go/internal/colabmodel','go/internal/colabcmd'], embedded: [] },
+    'tmt-colab': {
+      packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
+      embedded: [],
+    },
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
     cli: goTmt,
     digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
@@ -99,6 +102,8 @@ describe('Project-only never-shipped declarations', () => {
       'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
       'extensions/tmt-colab/skills/tmt-colab/references/future.md',
       'go/scripts/build-colab.sh',
+      'go/internal/ops/testdata/board/home/tests/oracle.json',
+      'rust/crates/tmt-cli-style/src/theme.rs',
       'go/internal/colabcmd/VERSION',
       'go/cmd/tmt-colab/main.go',
       'extensions/tmt-colab/typescript/app/src/main.ts',
@@ -120,7 +125,25 @@ function runGitFiles(): string[] {
 const sha = 'a'.repeat(40);
 const colab = 'go/cmd/tmt-colab/main.go';
 const cli = 'rust/crates/tmt-cli/src/main.rs';
-it('attributes the Go Colab model to its normal consumer rather than the CLI dev consumer', () => {
+it('keeps the frozen Rust baseline out of the Go Colab release closure', () => {
+  for (const path of [
+    'extensions/tmt-colab/rust/tmt-colab/build.rs',
+    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
+  ]) {
+    expect(releasedComponentsForPath(path, map, workspace), path).toEqual([]);
+    expect(
+      attributeCutCommits(
+        [{ sha, message: 'test: baseline', files: [path] }],
+        map,
+        'colab',
+        workspace
+      )
+    ).toEqual([]);
+  }
+});
+it('attributes the Go Colab model to Colab alone', () => {
   const path = 'go/internal/colabmodel/object.go';
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
   expect(affectedProducts([path], map, workspace).products).toEqual(['colab']);

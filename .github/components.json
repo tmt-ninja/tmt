@@ -187,6 +187,8 @@
           "go/go.sum",
           "go/internal/colabcmd/VERSION",
           "go/scripts/build-colab.sh",
+          "go/internal/ops/testdata/board/home/tests/oracle.json",
+          "rust/crates/tmt-cli-style/src/theme.rs",
           "go/scripts/go-native-artifact.sh",
           "rust/archive/NATIVE-INSTALL.md",
           "LICENSE"
