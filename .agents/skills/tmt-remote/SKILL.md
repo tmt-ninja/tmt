@@ -51,7 +51,18 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 
 ## Verify
 
-From the repository root; use `CARGO_BUILD_JOBS=2` on shared machines.
+Build the Go extension from the repository root. Rebuild the browser assets after
+a client change and copy each changed served asset into
+`go/internal/adapters/remote/door/assets`. The door test compares those copies
+with their sources.
+
+```bash
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+(cd go && go test -tags nativecompat ./internal/remotecmd ./internal/adapters/remote/... ./internal/adapters/storage/remotestore)
+(cd typescript && TMT_REMOTE_BINARY="$PWD/../go/bin/tmt-remote" corepack pnpm --filter @tmt/remote-client --fail-if-no-match test:browser)
+```
+
+Keep the independent Rust oracle for paired checks. Use `CARGO_BUILD_JOBS=2` on shared machines.
 
 ```bash
 (cd rust && CARGO_BUILD_JOBS=2 cargo build --offline --locked -p tmt-remote)

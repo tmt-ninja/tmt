@@ -23,7 +23,7 @@ owns activation, origin tickets, admission, dispatch, readiness and mounted
 read permits. It shares the installation budget across `extobjects/carrier`
 buses. The door supplies the trusted host, prefix and live owner check, and
 must stop its HTTP and tunnel workers before closing the service and releasing
-the serving lease. The shipped Remote service still uses Rust.
+the serving lease. The following table maps the retained Rust reference implementation.
 
 | Path                                                           | Owns                                                                                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

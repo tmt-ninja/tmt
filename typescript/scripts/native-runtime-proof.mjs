@@ -399,7 +399,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (products.includes('remote')) {
     const privateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tmt-source-proof-'));
     try {
-      const help = runPackedCommand(path.join(root, 'rust/target/debug/tmt-remote'), ['--help'], {
+      const help = runPackedCommand(path.join(root, 'go/bin/tmt-remote'), ['--help'], {
         cwd: privateRoot,
         env: {
           HOME: privateRoot,

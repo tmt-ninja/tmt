@@ -1462,6 +1462,9 @@ describe('main-push release rehearsal (release-rehearsal.yml)', () => {
     expect(select).toContain("|| '[]' }}");
     const rehearse = job(rehearsal, 'prepare');
     expect(rehearse).toContain("if: needs.changes.outputs.release_rehearsal == 'true'");
+    // Push and schedule have no dispatch inputs. A missing value cannot supply a typed boolean.
+    expect(rehearse).not.toMatch(/\binputs(?:\.|\[)/);
+    expect(rehearse).toContain('upgrade: true');
     expect(rehearse).not.toContain('verify');
     // A started push rehearsal finishes; only nightly and manual runs replace older ones.
     expect(rehearsal).toContain(
@@ -2327,7 +2330,7 @@ describe('cli release version source (#6938, phase 2)', () => {
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
     expect(step).toContain(
-      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          else\n'
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          else\n'
     );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(

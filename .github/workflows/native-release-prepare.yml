@@ -30,10 +30,6 @@ on:
         required: false
         default: ''
         type: string
-      remote-candidate:
-        description: Build the Go Remote candidate only in a dry upgrade rehearsal
-        type: boolean
-        default: false
       upgrade:
         description: Also prove the upgrade from the last published release with this run's verified bundle (rehearsals only)
         required: false
@@ -42,9 +38,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  REMOTE_CANDIDATE: ${{ inputs.remote-candidate && inputs.product == 'remote' && inputs.upgrade && inputs.tag == '' }}
 
 jobs:
   declaration:
@@ -108,7 +101,7 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
-        if: env.REMOTE_CANDIDATE == 'true' || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '')
+        if: (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '')
         uses: actions/setup-go@v5
         with:
           go-version-file: release-source/go/go.mod
@@ -170,7 +163,7 @@ jobs:
           fi
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
-          if [ "$REMOTE_CANDIDATE" = true ]; then go_args=(--remote); fi
+          if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Go archives have a product-specific plan and no Cargo build.
@@ -203,7 +196,7 @@ jobs:
           tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/injected-archive"
           binary="tmt-$PRODUCT"
           if [ "$PRODUCT" = cli ]; then binary=tmt; fi
-          if [ "$REMOTE_CANDIDATE" = true ]; then
+          if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
             go version -m "$RUNNER_TEMP/injected-archive/tmt-$PRODUCT-$TARGET/$binary" > "$RUNNER_TEMP/remote-build.txt"
             grep -Fx $'\tpath\tgithub.com/tmt-ninja/tmt/go/cmd/tmt-remote' "$RUNNER_TEMP/remote-build.txt"
           fi
@@ -248,6 +241,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      go-remote: ${{ steps.plan.outputs.go-remote }}
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
       CARGO_TARGET_DIR: ${{ github.workspace }}/release-source/rust/target
@@ -331,6 +325,7 @@ jobs:
           merge-multiple: true
           path: release-source/target/distrib
       - name: Merge with cargo-dist and verify bootstrap inputs
+        id: plan
         env:
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -341,6 +336,9 @@ jobs:
             version=$(cat go/VERSION)
           elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then
             version=$(cat go/internal/ops/VERSION)
+          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
+            version=$(cat go/internal/remotecmd/VERSION)
+            echo "go-remote=true" >> "$GITHUB_OUTPUT"
           else
             export PATH="$HOME/.tmt-packaging/bin:$PATH" PACKAGE="tmt-$PRODUCT"
             TMT_NATIVE_REAL_CARGO=$(command -v cargo)
@@ -356,7 +354,7 @@ jobs:
           fi
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
-          if [ "$REMOTE_CANDIDATE" = true ]; then go_args=(--remote); fi
+          if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Go archives have a product-specific plan and no Cargo build.
@@ -600,7 +598,7 @@ jobs:
         run: |
           node typescript/scripts/release-upgrade.mjs assess --directory "$RUNNER_TEMP/upgrade-assets" --sha "$RELEASE_SHA"
       - name: Require a published predecessor for the Go Remote rehearsal
-        if: env.REMOTE_CANDIDATE == 'true'
+        if: needs.assemble.outputs.go-remote == 'true'
         env:
           OUTCOME: ${{ steps.assess.outputs.outcome }}
         run: test "$OUTCOME" = proved
@@ -623,7 +621,7 @@ jobs:
       product: ${{ inputs.product }}
       tag: ${{ needs.assemble.outputs.tag }}
       sha: ${{ inputs.sha || github.sha }}
-      remote-candidate: ${{ inputs.remote-candidate && inputs.product == 'remote' && inputs.tag == '' }}
+      remote-candidate: ${{ needs.assemble.outputs.go-remote == 'true' }}
       outcome: ${{ needs.upgrade-fetch.outputs.outcome }}
       fetch-reason: ${{ needs.upgrade-fetch.outputs.reason }}
 

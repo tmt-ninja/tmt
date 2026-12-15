@@ -587,16 +587,16 @@ jobs:
         working-directory: rust
         run: |
           extension_started=$SECONDS
-          cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
-          echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          echo "Built Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
       - name: Build Ops process fixtures
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
         run: |
           extension_started=$SECONDS
-          cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
-          echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          echo "Built Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
       - name: Reopen private Colab stores across Go and Rust
         if: needs.changes.outputs.native_scope == 'full'
@@ -625,6 +625,7 @@ jobs:
           # as in a release archive (#6938).
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)

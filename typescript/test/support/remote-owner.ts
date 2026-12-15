@@ -536,9 +536,7 @@ else process.exitCode = exit.code ?? 1;
     }
   }
   private launch(args: string[]): RemoteProcess {
-    const executable = fileURLToPath(
-      new URL('../../../rust/target/debug/tmt-remote', import.meta.url)
-    );
+    const executable = fileURLToPath(new URL('../../../go/bin/tmt-remote', import.meta.url));
     fs.accessSync(executable, fs.constants.X_OK);
     const child = new RemoteProcess(executable, args, this.directory, this.env);
     this.processes.add(child);

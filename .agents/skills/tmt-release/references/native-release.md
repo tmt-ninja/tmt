@@ -209,6 +209,15 @@ Compare large executable buffers with `Buffer.equals`, not structural matchers (
 exhaustion), and verify the comparator detects a changed byte. Installation cases use an
 explicit 15 s subprocess budget for debug archive hashing.
 
+### Remote archives
+
+Go Remote uses the `tmt-remote-v` tag, `go/internal/remotecmd/VERSION` and
+the nativecompat closure of `./cmd/tmt-remote`. Use `--remote` with both
+`go-dist-plan.py` and `go-native-artifact.sh`. Verify the generated `TMT-USES.json`,
+linked Go notices, version and command help in the installed archive. Remote
+ships no skills. A historical source cut without the Remote Go producer uses
+its original Cargo manifest and archive build.
+
 ### Ops archives
 
 Go Ops uses the independent `tmt-ops-v` tag, `go/internal/ops/VERSION` and

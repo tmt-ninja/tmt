@@ -27,6 +27,7 @@ describe('active products', () => {
     };
     expect(activeProducts(blocked)).not.toContain('ops');
     expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], blocked)).toEqual([]);
+    expect(selectReleaseRehearsal(['go/internal/remotecmd/VERSION'], map)).toEqual(['remote']);
     expect(selectReleaseRehearsal(['go/internal/ops/VERSION'], map)).toEqual(['ops']);
   });
   it('lists released native products from the component map, not parked or private ones', () => {

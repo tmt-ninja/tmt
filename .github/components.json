@@ -123,7 +123,7 @@
     "extension-serve": {
       "owns": ["rust/crates/tmt-extension-serve"],
       "release": false,
-      "releaseConsumers": ["tmt-colab", "tmt-remote"]
+      "releaseConsumers": ["tmt-colab"]
     },
     "colab-client": {
       "owns": ["extensions/tmt-colab/typescript/colab-client"],
@@ -185,7 +185,29 @@
       "requiresCliSha": "5e430bc8b5598066619fe556e8dfee2db9226691"
     },
     "tmt-remote": {
-      "owns": ["extensions/tmt-remote/rust"],
+      "go": {
+        "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+        "files": [
+          "go/go.mod",
+          "go/go.sum",
+          "go/internal/remotecmd/VERSION",
+          "go/scripts/go-native-artifact.sh",
+          "rust/archive/NATIVE-INSTALL.md",
+          "LICENSE"
+        ],
+        "commands": ["./cmd/tmt-remote"],
+        "closureOnly": ["go", "extensions/tmt-remote/rust"]
+      },
+      "owns": [
+        "extensions/tmt-remote/rust",
+        "go/cmd/tmt-remote",
+        "go/internal/remotecmd",
+        "go/internal/remoteprotocol",
+        "go/internal/extobjects",
+        "go/internal/adapters/extserve",
+        "go/internal/adapters/remote",
+        "go/internal/adapters/storage/remotestore"
+      ],
       "release": true,
       "selectedBy": [
         "rust/crates/tmt-extension-state/**",
@@ -287,11 +309,18 @@
     {
       "id": "native-source",
       "consumers": ["native"],
-      "why": "Rust workspace, embedded skills and the Ops extension: checked by the native jobs.",
+      "why": "Native jobs cover the Rust workspace, embedded skills and Go Ops and Remote fixtures.",
       "paths": [
         "rust/**",
         "skills/**",
         "extensions/tmt-ops/**",
+        "go/cmd/tmt-remote/**",
+        "go/internal/remotecmd/**",
+        "go/internal/remoteprotocol/**",
+        "go/internal/extobjects/**",
+        "go/internal/adapters/extserve/**",
+        "go/internal/adapters/remote/**",
+        "go/internal/adapters/storage/remotestore/**",
         "go/cmd/tmt-ops/**",
         "go/internal/ops/**",
         "go/internal/tui/**",

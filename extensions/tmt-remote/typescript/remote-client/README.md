@@ -139,9 +139,10 @@ failure raises `TypeError` before publishing. A plain copied or fabricated
 `Session` contains no signer and cannot construct an operations helper.
 
 `pnpm build` bundles the browser entry with Vite+ on the aliased Vite core (library mode, unminified) into
-`../../rust/tmt-remote/assets/remote-v1.js`, which the door embeds; commit the
-result. `pnpm test:browser` runs the Playwright Chromium cases. Pairing uses
-`rust/target/debug/tmt-remote` (or `TMT_REMOTE_BINARY`).
+`../../rust/tmt-remote/assets/remote-v1.js`, which the Rust oracle embeds. Copy the result to
+`go/internal/adapters/remote/door/assets/remote-v1.js` from the repository root
+and commit both files. `pnpm test:browser` runs the Playwright Chromium cases. Pairing uses
+`go/bin/tmt-remote` (or `TMT_REMOTE_BINARY`).
 
 Network access goes through an injected fetch. The caller persists the device
 key's opaque `CryptoKey` (the browser page uses IndexedDB structured clone); the

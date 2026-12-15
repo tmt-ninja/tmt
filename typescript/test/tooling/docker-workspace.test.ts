@@ -363,6 +363,24 @@ it.each(dockerfiles)('preserves copied script import and file-read closure in %s
   expect(missingScriptInputs(file, readSource(file), trackedFiles, readSource)).toEqual([]);
 });
 
+it('packages Remote from Go and passes the same notices and declaration to the verifier', () => {
+  const recipe = readSource('typescript/test/native/artifact.Dockerfile');
+  const branch = recipe.split('      remote)')[1]?.split(';;')[0];
+  expect(branch).toContain('version=$(cat go/internal/remotecmd/VERSION)');
+  expect(branch).toContain('go-dist-plan.py --remote "tmt-remote-v$version"');
+  expect(branch).toContain(
+    'go-native-artifact.sh --remote "$TARGET_TRIPLE" "$version" target/distrib'
+  );
+  expect(branch).toContain('go-dist-manifest.py plan.json target/distrib');
+  expect(branch).toContain(
+    'cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt'
+  );
+  expect(branch).toContain(
+    'cp /run/secrets/release-version-state target/distrib/release-version-state.json'
+  );
+  expect(branch).not.toContain('scripts/build-native-artifact.sh');
+});
+
 it('rejects missing artifact verifier imports and transitive URL file inputs', () => {
   const file = 'typescript/test/native/artifact.Dockerfile';
   const current = readSource(file);
@@ -653,11 +671,16 @@ it('renders only two dependency COPYs while preserving the shipped native/runtim
   const rendered = renderDependencyDockerfile(text);
   expect(rendered.replace(inserted, '')).toBe(text);
   expect(rendered.split(inserted)).toHaveLength(2);
-  expect(rendered).toContain(inserted + 'RUN case "$TMT_NATIVE_PROFILE" in');
+  expect(rendered).toContain(
+    inserted + 'RUN cargo build --locked --example tmux-probe -p tmt-adapters'
+  );
   for (const invalid of [
     text.replace('AS native-tests', 'AS other'),
-    text.replace('RUN case "$TMT_NATIVE_PROFILE" in', 'RUN cargo changed'),
-    text + '\nRUN case "$TMT_NATIVE_PROFILE" in',
+    text.replace(
+      'RUN cargo build --locked --example tmux-probe -p tmt-adapters',
+      'RUN cargo changed'
+    ),
+    text + '\nRUN cargo build --locked --example tmux-probe -p tmt-adapters',
     text.replace('CARGO_INCREMENTAL=0', 'CARGO_INCREMENTAL=1'),
   ]) {
     expect(() => renderDependencyDockerfile(invalid)).toThrow(
@@ -719,7 +742,12 @@ it('keeps adapter selection after the shared native RUN and omits only the unuse
   expect(runs).toHaveLength(2);
   expect(runs[0]).not.toContain('TMT_E2E_ADAPTER_TESTS');
   expect(runs[0]).not.toContain('cargo test');
-  expect(runs[0]).toContain('cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote');
+  expect(runs[0]).toContain('cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe');
+  expect(runs[0]).not.toContain('tmt-remote');
+  expect(text).toContain(
+    'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/ ./cmd/tmt-ops ./cmd/tmt-remote'
+  );
+  expect(text).toContain('COPY --from=go-cli /go-cli/tmt-remote /workspace/go/bin/tmt-remote');
   const arg = 'ARG TMT_E2E_ADAPTER_TESTS=1';
   expect(native.indexOf(arg)).toBeGreaterThan(native.indexOf(runs[0]));
   expect(native[native.indexOf(arg) + 1]).toBe(runs[1]);

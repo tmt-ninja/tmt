@@ -218,8 +218,8 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (!['cli', 'ops'].includes(name))
-    throw new Error('Supported Go producers are only the CLI and Ops.');
+  if (!['cli', 'ops', 'tmt-remote'].includes(name))
+    throw new Error('Supported Go producers are only the CLI, Ops and Remote.');
   if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
       `${label} accepts only platforms, files, commands, cargoCompanions and closureOnly.`
@@ -231,15 +231,17 @@ function parseGo(name, go, historical) {
   // companion; only an immutable historical snapshot still names one.
   const commands =
     go.commands === undefined ? ['./cmd/tmt'] : nonEmptyStrings(go.commands, `${label}.commands`);
+  const extensionCommand = `./cmd/tmt-${productOfComponent(name)}`;
   if (
-    (name === 'ops'
-      ? commands.length !== 1 || commands[0] !== './cmd/tmt-ops'
-      : !commands.includes('./cmd/tmt') || commands.includes('./cmd/tmt-ops')) ||
+    (name !== 'cli'
+      ? commands.length !== 1 || commands[0] !== extensionCommand
+      : !commands.includes('./cmd/tmt') ||
+        commands.some((command) => ['./cmd/tmt-ops', './cmd/tmt-remote'].includes(command))) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
     throw new Error(
-      name === 'ops'
-        ? `${label}.commands must be ./cmd/tmt-ops.`
+      name !== 'cli'
+        ? `${label}.commands must be ${extensionCommand}.`
         : `${label}.commands are ./cmd/<name> packages including ./cmd/tmt.`
     );
   if (go.cargoCompanions !== undefined && !historical)
@@ -897,7 +899,7 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'extensions/tmt-digest',
   'design/browser-ui',
   'design/tokens',
-  // Rust is all server-binary source until it is deleted: tmt-remote and tmt-colab build from it.
+  // Colab still uses the Rust workspace. The Go closure below covers the CLI and Remote.
   'rust',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
@@ -923,7 +925,7 @@ export function selectsColabFull(path, map = componentMap()) {
 }
 
 /**
- * `tmtSources()` returns the Go tmt's build closure as package directories and embedded files
+ * `tmtSources()` returns the combined Go CLI and Remote build closure as package directories and embedded files
  * (readGoTmtSources), or null when it could not be read, which keeps acceptance selected.
  */
 export function selectColabAcceptance(paths, map = componentMap(), tmtSources = () => null) {
@@ -1657,7 +1659,7 @@ export function runCiScope(
     (pullRequest &&
       selectColabAcceptance(selection.paths, undefined, () => {
         try {
-          return readTmtSources(cwd);
+          return readTmtSources(cwd, undefined, undefined, ['./cmd/tmt', './cmd/tmt-remote']);
         } catch (error) {
           goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
           return null;
@@ -1687,6 +1689,7 @@ export function runCiScope(
       selection.paths.some(
         (p) =>
           p.startsWith(`extensions/tmt-${product}/`) ||
+          (product === 'remote' && p.startsWith('go/') && ownerOf(p) === 'tmt-remote') ||
           [
             'typescript/scripts/native-runtime-proof.mjs',
             'typescript/scripts/verify-native-artifact.mjs',
