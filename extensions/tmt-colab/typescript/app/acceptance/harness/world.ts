@@ -63,13 +63,13 @@ export function resolveBinaries(env = process.env): Binaries {
   const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'rust/target/debug');
   const binaries = {
     tmt: path.join(directory, 'tmt'),
-    remote: path.join(directory, 'tmt-remote'),
+    remote: path.join(env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin'), 'tmt-remote'),
     colab: path.join(directory, 'tmt-colab'),
   };
   for (const file of Object.values(binaries)) {
     if (!path.isAbsolute(file) || !fs.existsSync(file))
       throw new Error(
-        `Missing ${file}. Build with: cd rust && cargo build --locked -p tmt-cli -p tmt-remote -p tmt-colab --bins (or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory).`,
+        `Missing ${file}. Build tmt and tmt-colab in rust/target/debug and tmt-remote in go/bin (or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory).`,
       );
   }
   return binaries;

@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import sys
 
-root = Path(__file__).resolve().parents[4]
+root = Path(__file__).resolve().parents[2]
 peer = json.loads((root / 'typescript/remote-client/test/vectors.json').read_text())
 enrollment = bytes.fromhex(peer['enrollments'][0]['hex'])
 code = bytes(range(16))

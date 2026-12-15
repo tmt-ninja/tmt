@@ -1087,7 +1087,7 @@ describe('CI area selection', () => {
     });
     for (const file of [
       'extensions/tmt-remote/typescript/browser-addon-other/src/popup.ts',
-      'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
+      'extensions/tmt-remote/assets/pair.js',
       '.github/workflows/browser-addon.yml.orig',
     ]) {
       expect(selectCiAreas([file])).toMatchObject({ native: true });
@@ -1125,6 +1125,24 @@ describe('CI area selection', () => {
     expect(workflow).toContain('test:browser');
   });
 
+  it('keeps executable Remote parity against one locked pre-retirement revision', () => {
+    const workflow = (name: string) =>
+      readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    const pairing = workflow('remote-pairing');
+    const process = workflow('ci');
+    for (const source of [pairing, process]) {
+      expect(source).toContain(
+        'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
+      );
+      expect(source).toContain('cargo build --locked -p tmt-remote');
+      expect(source).toContain('remote-reference/rust/target/debug/');
+      expect(source).toContain('.Action == "pass" and .Test == $row');
+    }
+    expect(process).toContain('Go_then_Rust Rust_then_Go');
+    expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
+    expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
+  });
+
   it('pins the Remote pairing workflow paths to owners and consumed inputs', () => {
     const map = parseComponentMap(
       readFileSync(new URL('../../../.github/components.json', import.meta.url), 'utf8')
@@ -1138,7 +1156,7 @@ describe('CI area selection', () => {
     const owned = ['tmt-remote', 'remote-client'].flatMap(
       (name) => map.components.find((component) => component.name === name)?.owns ?? []
     );
-    expect(owned).toHaveLength(9);
+    expect(owned).toHaveLength(10);
     const digestInputs = [
       'extensions/tmt-digest/pricing/**',
       'extensions/tmt-digest/contracts/**',
@@ -1969,16 +1987,16 @@ describe('Colab contract prose native scope', () => {
   });
 });
 
-describe('remote Rust retains full CI coverage', () => {
-  const remote = 'extensions/tmt-remote/rust/tmt-remote/';
+describe('Remote inputs retain full CI coverage', () => {
+  const remote = 'extensions/tmt-remote/';
   const all = { native: true };
 
-  it.each(['Cargo.toml', 'src/core.rs', 'tests/door.rs'])(
+  it.each(['assets/pair.js', 'assets/remote-v1.js', 'tests/fixtures/mac-vectors.json'])(
     'explicitly selects full workspace checks for %s despite private release ownership',
     (suffix) => {
       const files = [remote + suffix];
       expect(explainCiSelection(files)).toMatchObject([
-        { owner: 'tmt-remote', rule: 'remote-rust', ...all },
+        { owner: 'tmt-remote', rule: 'remote-inputs', ...all },
       ]);
       expect(selectCiAreas(files)).toEqual(all);
       expect(selectNativeScope(files)).toBe('full');
@@ -1998,15 +2016,15 @@ describe('remote Rust retains full CI coverage', () => {
     'extensions/tmt-ops/rust/tmt-ops/src/main.rs',
     'unknown/new-file',
   ])('retains all consumers and full scope with %s', (other) => {
-    expect(selectNativeScope([remote + 'src/main.rs', other])).toBe('full');
-    expect(selectCiAreas([remote + 'src/main.rs', other])).toEqual(all);
+    expect(selectNativeScope([remote + 'assets/pair.js', other])).toBe('full');
+    expect(selectCiAreas([remote + 'assets/pair.js', other])).toEqual(all);
   });
 
   it.each([
-    'extensions/tmt-remote/rust-other/src/main.rs',
-    'extensions/tmt-remote-other/rust/src/main.rs',
+    'extensions/tmt-remote/assets-other/src/main.rs',
+    'extensions/tmt-remote-other/assets/src/main.rs',
     'extensions/tmt-remote/typescript/remote-client/src/canonical.ts',
-  ])('does not swallow %s into the Rust rule', (file) => {
+  ])('does not swallow %s into the Remote rule', (file) => {
     expect(explainCiSelection([file])[0].rule).toBe('unmapped');
     expect(selectCiAreas([file])).toEqual(all);
     expect(selectNativeScope([file])).toBe('full');
@@ -2016,7 +2034,7 @@ describe('remote Rust retains full CI coverage', () => {
     const browser = 'extensions/tmt-remote/typescript/browser-addon/src/popup.ts';
     expect(explainCiSelection([browser])[0].rule).toBe('browser-addon');
     expect(selectNativeScope([browser])).toBe('none');
-    const scope = selectNativeScope([remote + 'tests/door.rs']);
+    const scope = selectNativeScope([remote + 'tests/fixtures/mac-vectors.json']);
     const results = {
       nativeRust: 'success',
       unitTests: 'success',
@@ -2038,10 +2056,10 @@ describe('remote Rust retains full CI coverage', () => {
   });
 
   it.each([
-    { remote: true, checkStatus: 0, testStatus: 0, status: 0 },
-    { remote: false, checkStatus: 0, testStatus: 0, status: 1 },
-    { remote: true, checkStatus: 7, testStatus: 0, status: 7 },
-    { remote: true, checkStatus: 0, testStatus: 8, status: 8 },
+    { matches: true, exampleStatus: 0, testStatus: 0, status: 0 },
+    { matches: false, exampleStatus: 0, testStatus: 0, status: 1 },
+    { matches: true, exampleStatus: 7, testStatus: 0, status: 7 },
+    { matches: true, exampleStatus: 0, testStatus: 8, status: 8 },
   ])('executes producer discovery/compilation with status $status', (fixture) => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -2065,7 +2083,7 @@ describe('remote Rust retains full CI coverage', () => {
         '#!/bin/sh\ncase "$*" in *--ignored*) echo "ignored: test";; *) printf "a: test\\nb: test\\nignored: test\\n";; esac\n',
         0o755
       );
-      const packageName = fixture.remote ? 'tmt-remote' : 'unrelated';
+      const packageName = 'tmt-colab';
       const packageRoot = path.join(root, 'extensions', packageName, 'rust', packageName);
       const packageId = `path+file://${packageRoot}#0.1.0`;
       const build = JSON.stringify({
@@ -2093,7 +2111,7 @@ describe('remote Rust retains full CI coverage', () => {
             'package-id': packageId,
             'binary-name': 'fixture',
             kind: 'test',
-            'binary-path': executable,
+            'binary-path': fixture.matches ? executable : path.join(root, 'unrelated'),
             testcases: { a: { ignored: false }, b: { ignored: false }, ignored: { ignored: true } },
           },
         },
@@ -2119,9 +2137,8 @@ console.log(JSON.stringify(inventory));
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
-  'check --locked -p tmt-remote --tests') exit "$CHECK_STATUS" ;;
   'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
-  'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json') printf '%s\\n' "$EXAMPLES" ;;
+  'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json') printf '%s\\n' "$EXAMPLES"; exit "$EXAMPLE_STATUS" ;;
 esac
 `,
         0o755
@@ -2139,19 +2156,17 @@ esac
             EXAMPLES: examples,
             RUNNER_TEMP: path.join(root, 'temp'),
             K: '2',
-            CHECK_STATUS: String(fixture.checkStatus),
+            EXAMPLE_STATUS: String(fixture.exampleStatus),
             TEST_STATUS: String(fixture.testStatus),
           },
           expectedStatus: fixture.status === 0 ? 0 : 1,
         }
       );
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-      const expected = ['check --locked -p tmt-remote --tests'];
-      if (fixture.checkStatus === 0)
-        expected.push(
-          'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json'
-        );
-      if (fixture.checkStatus === 0 && fixture.testStatus === 0)
+      const expected = [
+        'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json',
+      ];
+      if (fixture.testStatus === 0)
         expected.push(
           'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json'
         );
@@ -2166,8 +2181,8 @@ esac
       const phases = JSON.parse(
         readFileSync(path.join(root, 'temp/workspace-proof/phases.json'), 'utf8')
       );
-      if (fixture.checkStatus !== 0) expect(phases[0].exit).toBe(fixture.checkStatus);
-      if (fixture.testStatus !== 0) expect(phases[1].exit).toBe(fixture.testStatus);
+      if (fixture.testStatus !== 0) expect(phases[0].exit).toBe(fixture.testStatus);
+      if (fixture.exampleStatus !== 0) expect(phases.at(-1).exit).toBe(fixture.exampleStatus);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2215,7 +2230,7 @@ describe('Colab real-binary acceptance selection', () => {
   it.each([
     ['extensions/tmt-colab/typescript/app/src/page.tsx', 'Colab app'],
     ['extensions/tmt-colab/rust/tmt-colab/src/serve.rs', 'Colab server'],
-    ['extensions/tmt-remote/rust/tmt-remote/src/main.rs', 'Remote server'],
+    ['extensions/tmt-remote/assets/pair.js', 'Remote browser asset'],
     ['extensions/tmt-remote/typescript/remote-client/src/main.ts', 'Remote client'],
     ['extensions/tmt-digest/pricing/pricing-v2.json', 'Digest pricing'],
     ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
@@ -2481,8 +2496,8 @@ describe('CI diff and command integration', () => {
       });
       expect(scopedLog.text()).toContain('native scope ops.');
       // A real remote-only git diff must drive the full output consumed by the workflow.
-      mkdirSync(path.join(root, 'extensions/tmt-remote/rust/tmt-remote/src'), { recursive: true });
-      writeFileSync(path.join(root, 'extensions/tmt-remote/rust/tmt-remote/src/main.rs'), '// x\n');
+      mkdirSync(path.join(root, 'extensions/tmt-remote/assets'), { recursive: true });
+      writeFileSync(path.join(root, 'extensions/tmt-remote/assets/pair.js'), '// x\n');
       const remoteHead = commit();
       const remoteOutput = capture();
       const remoteLog = capture();
@@ -2491,7 +2506,7 @@ describe('CI diff and command integration', () => {
         ...full,
         remote_runtime_proof: 'true',
       });
-      expect(remoteLog.text()).toContain('| tmt-remote | remote-rust | native |');
+      expect(remoteLog.text()).toContain('| tmt-remote | remote-inputs | native |');
 
       mkdirSync(path.join(root, 'go/internal/remotecmd'), { recursive: true });
       writeFileSync(path.join(root, 'go/internal/remotecmd/run.go'), 'package remotecmd\n');
@@ -4602,6 +4617,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
       'Reopen private Colab stores across Go and Rust',
+      'Check out the locked Rust Remote store peer',
       "Verify Rust and Go can reopen each other's Remote stores",
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
@@ -5327,7 +5343,7 @@ describe('browser UI gallery gate', () => {
     for (const input of [
       'site/src/main.tsx',
       'extensions/tmt-colab/typescript/app/src/router.tsx',
-      'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
+      'extensions/tmt-remote/assets/pair.js',
       'README.md',
     ])
       expect(selectBrowserUi([input]), input).toBe(false);
@@ -5556,7 +5572,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       expect(released(path, workspace), path).toEqual(['tmt-remote']);
     for (const path of [
       'go/internal/adapters/remote/door/pages_test.go',
-      'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
+      'extensions/tmt-remote/assets/pair.js',
     ])
       expect(released(path, workspace), path).toEqual([]);
     expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual(['ops']);

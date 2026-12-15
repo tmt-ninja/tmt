@@ -19,7 +19,7 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 - [references/architecture.md](references/architecture.md): boundaries, module
   owners, the rules that are easy to get wrong (one opener, authority in the
   transaction, revoke fence, serve lease, pre-auth refusals, mount trust) and the shared
-  extension-state leaf checks. Read before touching any `tmt-remote` Rust module.
+  extension-state leaf checks. Read before touching Remote implementation code.
 - [references/door-and-discovery.md](references/door-and-discovery.md): running the
   door, `status` / `stop` / remembered-port / route-prefix implementation checks,
   browser opening and `settings`.
@@ -62,13 +62,11 @@ with their sources.
 (cd typescript && TMT_REMOTE_BINARY="$PWD/../go/bin/tmt-remote" corepack pnpm --filter @tmt/remote-client --fail-if-no-match test:browser)
 ```
 
-Keep the independent Rust oracle for paired checks. Use `CARGO_BUILD_JOBS=2` on shared machines.
+CI checks out the last Rust Remote source separately at the revision pinned in
+`remote-pairing.yml` and `ci.yml`. The browser and serve tests use that binary as
+a reference. The store pair builds its example with the same locked dependencies.
 
 ```bash
-(cd rust && CARGO_BUILD_JOBS=2 cargo build --offline --locked -p tmt-remote)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote)
-(cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-remote --all-targets -- -D warnings)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-cli --test architecture)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 

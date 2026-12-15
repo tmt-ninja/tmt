@@ -70,33 +70,6 @@ export function compareInventories(cargo, nextest) {
   return cases;
 }
 
-/** Require active Remote coverage in the independently compared workspace inventories. */
-export function admitRemoteInventory(cargo, nextest, manifestPath) {
-  const remote = cargo.filter((suite) => suite.manifestPath === manifestPath);
-  const packageIds = new Set(remote.map((suite) => suite.packageId));
-  assert.equal(packageIds.size, 1, 'expected exactly one Remote Cargo package');
-  const [packageId] = packageIds;
-  assert.ok(typeof packageId === 'string' && packageId.length > 0, 'missing Remote package ID');
-  const listed = Object.values(nextest['rust-suites']).filter(
-    (suite) => suite['package-name'] === 'tmt-remote' || suite['package-id'] === packageId
-  );
-  const byPath = new Map(listed.map((suite) => [suite['binary-path'], suite]));
-  assert.equal(byPath.size, listed.length, 'duplicate Remote nextest executable');
-  assert.equal(listed.length, remote.length, 'Remote target count differs');
-  for (const original of remote) {
-    const suite = byPath.get(original.executable);
-    assert.ok(suite, `Remote target missing from nextest: ${original.targetName}`);
-    assert.equal(suite['package-name'], 'tmt-remote', 'Remote package name differs');
-    assert.equal(suite['package-id'], packageId, 'Remote package ID differs');
-    assert.equal(suite['binary-name'], original.targetName, 'Remote target name differs');
-    assert.deepEqual([suite.kind], original.targetKind, 'Remote target kind differs');
-  }
-  assert.ok(
-    remote.some((suite) => suite.tests.some((name) => !suite.ignored.includes(name))),
-    'no active Remote cases'
-  );
-}
-
 function terminalRecords(log) {
   return clean(log)
     .split('\n')
@@ -933,11 +906,6 @@ async function inventory(directory, total) {
   );
   writeJSON(path.join(directory, 'nextest-inventory.json'), nextest);
   const cases = compareInventories(cargo, nextest);
-  admitRemoteInventory(
-    cargo,
-    nextest,
-    path.resolve('../extensions/tmt-remote/rust/tmt-remote/Cargo.toml')
-  );
   admittedCases(cases);
   writeJSON(path.join(directory, 'cases.json'), cases);
   for (let index = 1; index <= total; index++) {

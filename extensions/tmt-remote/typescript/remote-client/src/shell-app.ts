@@ -13,11 +13,11 @@ import {
   type ShellSlot,
 } from '@tmt/browser-ui/shell-host';
 import { mountShell, rememberedShellAnswer, type ShellAnswer } from '@tmt/browser-ui/shell';
-import home from '../../../rust/tmt-remote/assets/home.html?raw';
-import landing from '../../../rust/tmt-remote/assets/landing.html?raw';
-import settings from '../../../rust/tmt-remote/assets/settings.html?raw';
-import tmtSettings from '../../../rust/tmt-remote/assets/tmt-settings.html?raw';
-import digest from '../../../rust/tmt-remote/assets/digest.html?raw';
+import home from '../../../assets/home.html?raw';
+import landing from '../../../assets/landing.html?raw';
+import settings from '../../../assets/settings.html?raw';
+import tmtSettings from '../../../assets/tmt-settings.html?raw';
+import digest from '../../../assets/digest.html?raw';
 import { digestPage } from './digest-page.js';
 import {
   extraModuleLoad,

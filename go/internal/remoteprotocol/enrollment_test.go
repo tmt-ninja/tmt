@@ -9,7 +9,7 @@ import (
 )
 
 func TestEnrollmentTranscriptMatchesNativeVector(t *testing.T) {
-	data, err := os.ReadFile("../../../extensions/tmt-remote/rust/tmt-remote/tests/fixtures/mac-vectors.json")
+	data, err := os.ReadFile("../../../extensions/tmt-remote/tests/fixtures/mac-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

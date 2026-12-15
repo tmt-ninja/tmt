@@ -214,8 +214,8 @@ jobs:
           pnpm --filter @tmt/remote-client --fail-if-no-match test
           # The door embeds the built SDK module; it must match its TypeScript source.
           pnpm --filter @tmt/remote-client --fail-if-no-match build
-          git diff --exit-code -- ../extensions/tmt-remote/rust/tmt-remote/assets/
-          test -z "$(git status --porcelain -- ../extensions/tmt-remote/rust/tmt-remote/assets/)"
+          git diff --exit-code -- ../extensions/tmt-remote/assets/
+          test -z "$(git status --porcelain -- ../extensions/tmt-remote/assets/)"
 
       - name: Install locked colab-client tools
         working-directory: typescript
@@ -636,15 +636,22 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check out the locked Rust Remote store peer
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
       - name: Verify Rust and Go can reopen each other's Remote stores
         if: needs.changes.outputs.native_scope == 'full'
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
           test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
           report="$RUNNER_TEMP/remote-store-parity.json"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \

@@ -22,7 +22,7 @@ func TestFrozenMembersAndOperationBackfill(t *testing.T) {
 			} else {
 				execLedgerFixture(t, db, "DROP TABLE _migrations")
 				load := func(name string) {
-					data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "extensions", "tmt-remote", "rust", "tmt-remote", "tests", "fixtures", "members", name))
+					data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "extensions", "tmt-remote", "tests", "fixtures", "members", name))
 					if err != nil {
 						t.Fatal(err)
 					}

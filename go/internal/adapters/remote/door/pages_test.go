@@ -20,7 +20,7 @@ func TestEmbeddedAssetsMatchSources(t *testing.T) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		path := "extensions/tmt-remote/rust/tmt-remote/assets/" + name
+		path := "extensions/tmt-remote/assets/" + name
 		switch name {
 		case "static.css":
 			path = "design/browser-ui/generated/static.css"

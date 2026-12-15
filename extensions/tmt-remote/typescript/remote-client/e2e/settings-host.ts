@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { build } from 'vite';
 import type { Page } from '@playwright/test';
 
-const assets = new URL('../../../rust/tmt-remote/assets/', import.meta.url);
+const assets = new URL('../../../assets/', import.meta.url);
 
 export interface SettingsHost {
   directory: string;

@@ -16,7 +16,7 @@ type Fixture = {
   role: 'owner' | 'user';
 };
 test.beforeAll(async () => {
-  const assets = new URL('../../../rust/tmt-remote/assets/', import.meta.url);
+  const assets = new URL('../../../assets/', import.meta.url);
   const css =
     (await readFile(
       new URL('../../../../../design/browser-ui/generated/static.css', import.meta.url),

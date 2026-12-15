@@ -7,12 +7,13 @@
 
 Build the app before the binaries so the native build embeds the current assets.
 From the repository root, point `TMT_ACCEPTANCE_BIN_DIR` at the directory holding the
-three binaries (default `rust/target/debug`):
+three binaries (defaults are `go/bin` for Remote and `rust/target/debug` for the others):
 
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
 CARGO_BUILD_JOBS=2 TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" \
-  cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli -p tmt-remote -p tmt-colab --bins
+  cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli -p tmt-colab --bins
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
 cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:acceptance
 ```

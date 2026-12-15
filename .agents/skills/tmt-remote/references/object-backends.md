@@ -3,9 +3,9 @@
 Follow [tmt-dev](../../tmt-dev/SKILL.md) and the
 [Remote architecture](architecture.md). The
 [storage proposal](../../../../extensions/tmt-colab/contracts/storage-v1-proposal.md)
-owns the accepted behavior and bounds; this guide owns how the implemented backend
-in `extensions/tmt-remote/rust/tmt-remote/src/objects*` works and how to add an
-adapter. Serve owns the lease-bound `object_service` below. Only the production
+owns the accepted behavior and bounds. The Go backend is in
+`go/internal/adapters/remote/objects` and the service in
+`go/internal/adapters/remote/objecthub`. Only the production
 `colab` declaration is Local; every other declaration remains Disabled, with no
 route, SDK setting or user action enabling storage. Starting serve may open an
 empty ledger. Without a Colab adapter's current admission, every object operation
@@ -23,7 +23,7 @@ owns activation, origin tickets, admission, dispatch, readiness and mounted
 read permits. It shares the installation budget across `extobjects/carrier`
 buses. The door supplies the trusted host, prefix and live owner check, and
 must stop its HTTP and tunnel workers before closing the service and releasing
-the serving lease. The following table maps the retained Rust reference implementation.
+the serving lease. The Rust names below refer to the pinned [reference implementation](architecture.md#module-owners).
 
 | Path                                                           | Owns                                                                                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -243,23 +243,16 @@ may exceed it. Corruption fixtures prove the response to foreign bytes, not thei
 
 ## Adding an adapter
 
-Implement `ObjectBackend` for one extension scope. An adapter claiming the implemented
-LocalFs profile shares one accounting across its handles and runs the full shared suite
-from `tests/objects/conformance.rs`:
-implement `Adapter` and `Session` (backend handle, clock advance, restart, installation
-usage) and invoke `conformance!`. `tests/objects/memory.rs` is the minimal example. A
-local-profile adapter that needs a different limit changes `Quotas`, not the scenarios.
-Consumers use the same trait and conformance suite.
+Use the lease-bound backend in `objects` and exercise each new adapter against
+the local profile in `local_test.go`, `recovery_test.go`, `safety_test.go` and
+`footprint_test.go`. Check limits, cross-handle accounting, restart and failure
+behavior with the same scenarios. Use the pinned Rust conformance suite as a
+reference for the independent in-memory adapter.
 
 ## Verify
 
-From the repository root, with `CARGO_BUILD_JOBS=2`:
-
 ```sh
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote objects)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-remote --test state)
-(cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-remote --all-targets -- -D warnings)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-cli --test architecture)
+(cd go && go test -tags nativecompat ./internal/adapters/remote/objects ./internal/adapters/remote/objecthub ./internal/adapters/storage/remotestore)
 ```
 
 The crash-window tests observe named milestones inside the real algorithms (compiled

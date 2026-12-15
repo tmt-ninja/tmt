@@ -80,7 +80,7 @@ it('draws one focus frame in the design system, the gallery and the Colab and Re
     ...sheets('../src/data-table/'),
     ...sheets('../gallery/'),
     ...sheets('../../../extensions/tmt-colab/typescript/app/src/'),
-    ...sheets('../../../extensions/tmt-remote/rust/tmt-remote/assets/'),
+    ...sheets('../../../extensions/tmt-remote/assets/'),
   ])
     expect(focusProblems(css), name).toEqual([]);
 });

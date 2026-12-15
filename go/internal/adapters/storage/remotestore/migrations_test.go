@@ -9,7 +9,7 @@ import (
 )
 
 func TestRemoteMigrationSQLMatchesNative(t *testing.T) {
-	native := filepath.Join("..", "..", "..", "..", "..", "extensions", "tmt-remote", "rust", "tmt-remote", "src", "store.rs")
+	native := filepath.Join("testdata", "native-migrations.txt")
 	source, err := os.ReadFile(native)
 	if err != nil {
 		t.Fatal(err)

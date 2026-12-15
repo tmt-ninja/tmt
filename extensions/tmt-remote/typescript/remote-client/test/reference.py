@@ -41,7 +41,7 @@ def enrollment(value):
     return b''.join(lp(field) for field in fields)
 
 
-WORDLIST = Path(__file__).resolve().parents[3] / 'rust/tmt-remote/assets/bip39-english.txt'
+WORDLIST = Path(__file__).resolve().parents[3] / 'assets/bip39-english.txt'
 WORDLIST_SHA256 = '2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda'
 WORDLIST_SOURCE = ('https://raw.githubusercontent.com/bitcoin/bips/'
                    'ce1862ac6bcffa1dd20aad858380e51e66e949ea/bip-0039/english.txt')

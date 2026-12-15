@@ -3,7 +3,7 @@ import { verify } from 'node:crypto';
 import { Door, paired, raw, publicKeyObject, ORIGIN, base32 } from './door.js';
 import { test } from 'vite-plus/test';
 import vectors from './vectors.json' with { type: 'json' };
-import signatures from '../../../rust/tmt-remote/tests/fixtures/webcrypto-vectors.json' with { type: 'json' };
+import signatures from '../../../tests/fixtures/webcrypto-vectors.json' with { type: 'json' };
 import {
   base64url,
   extCertSigningBytes,

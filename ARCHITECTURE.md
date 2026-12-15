@@ -212,7 +212,7 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `go/cmd/tmt-remote` serves the door and owns `<dataRoot>/remote/`.
-`extensions/tmt-remote` owns the browser SDK and the Rust compatibility oracle.
+`extensions/tmt-remote` owns the browser SDK, served assets and protocol fixtures.
 Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 [tmt-remote architecture](.agents/skills/tmt-remote/references/architecture.md).
 
@@ -224,8 +224,8 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
   Its tab reports bounded, redacted recovery observations to the local door.
   Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
-- **State leaf.** Go Remote uses `go/internal/extstate`. The Rust oracle and Colab
-  use `rust/crates/tmt-extension-state`. Core and Colab's model cannot consume these leaves.
+- **State leaf.** Go Remote uses `go/internal/extstate`. Rust Colab
+  uses `rust/crates/tmt-extension-state`. Core and Colab's model cannot consume these leaves.
 
 ## Colab extension
 

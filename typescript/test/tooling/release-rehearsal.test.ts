@@ -110,7 +110,7 @@ describe('release rehearsal selection', () => {
 
   it.each([
     ['extensions/tmt-colab/rust/tmt-colab/Cargo.toml', ['colab']],
-    ['extensions/tmt-remote/rust/Cargo.toml', ['remote']],
+    ['go/internal/remotecmd/VERSION', ['remote']],
     ['go/internal/digestcmd/VERSION', ['digest']],
     ['extensions/tmt-ops/Cargo.toml', ['ops']],
     ['go/cmd/tmt-driver-herdr/VERSION', ['cli', 'driver-herdr']],
@@ -233,7 +233,7 @@ describe('selection from a real git diff', () => {
     expect(
       diffRepository(['rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs'])
     ).toBe('release_rehearsal=true\nrelease_rehearsal_products=["cli"]\n');
-    expect(diffRepository(['extensions/tmt-remote/rust/Cargo.toml'])).toBe(
+    expect(diffRepository(['go/internal/remotecmd/VERSION'])).toBe(
       'release_rehearsal=true\nrelease_rehearsal_products=["remote"]\n'
     );
   });

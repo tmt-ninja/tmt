@@ -352,7 +352,7 @@ describe('required cumulative merge-group title gate', () => {
 });
 
 // Real released component roots from the checked-in map, so a map change is noticed here.
-const remotePath = 'extensions/tmt-remote/rust/src/lib.rs';
+const remotePath = 'go/internal/remotecmd/run.go';
 describe('pull-request title gate', () => {
   const map = componentMap();
   const check = (title: string, paths: string[]) => checkPullRequestTitle({ title, paths, map });

@@ -1567,7 +1567,7 @@ test('a browser pairs, gets a door session and certifies only its own extension'
 // No mocked HTML or network responses enter the captures.
 test('browser pages consume shared presentation in both schemes and fit desktop and mobile', async () => {
   const pairingBootstrap = await readFile(
-    new URL('../../../rust/tmt-remote/assets/pair.js', import.meta.url),
+    new URL('../../../assets/pair.js', import.meta.url),
     'utf8',
   );
   const testInfo = test.info();

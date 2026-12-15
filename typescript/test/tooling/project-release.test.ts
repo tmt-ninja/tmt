@@ -639,7 +639,9 @@ describe('full repository-state release sweep', () => {
         workspace
       )
     ).toEqual({ products: ['cli', 'ops'], unpublished: ['tmt-test-support'] });
-    expect(affectedProducts(['extensions/tmt-remote/rust/a.rs'], map).products).toEqual(['remote']);
+    expect(affectedProducts(['go/cmd/tmt-remote/main.go'], map, workspace).products).toEqual([
+      'remote',
+    ]);
     expect(affectedProducts(['extensions/tmt-colab/rust/a.rs'], map)).toEqual({
       products: ['colab'],
       unpublished: [],

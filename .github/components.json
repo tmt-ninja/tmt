@@ -209,10 +209,11 @@
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-remote"],
-        "closureOnly": ["go", "extensions/tmt-remote/rust"]
+        "closureOnly": ["go", "extensions/tmt-remote/assets", "extensions/tmt-remote/tests"]
       },
       "owns": [
-        "extensions/tmt-remote/rust",
+        "extensions/tmt-remote/assets",
+        "extensions/tmt-remote/tests",
         "go/cmd/tmt-remote",
         "go/internal/remotecmd",
         "go/internal/remoteprotocol",
@@ -327,10 +328,10 @@
       "paths": ["extensions/tmt-colab/rust/**"]
     },
     {
-      "id": "remote-rust",
+      "id": "remote-inputs",
       "consumers": ["native"],
-      "why": "Remote Rust retains full workspace checks.",
-      "paths": ["extensions/tmt-remote/rust/**"]
+      "why": "Remote browser assets and protocol fixtures require native checks.",
+      "paths": ["extensions/tmt-remote/assets/**", "extensions/tmt-remote/tests/**"]
     },
     {
       "id": "native-source",

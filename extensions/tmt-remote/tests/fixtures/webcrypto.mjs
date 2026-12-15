@@ -28,7 +28,7 @@ assert.equal(
   hex(await subtle.sign('Ed25519', privateKey, new Uint8Array())),
   'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'
 );
-const peer = await read('../../../../typescript/remote-client/test/vectors.json');
+const peer = await read('../../typescript/remote-client/test/vectors.json');
 const cases = [];
 for (const fixture of [...peer.envelopes, ...peer.enrollments, peer.possession, ...peer.extCerts]) {
   const message = fromHex(fixture.hex);
@@ -46,7 +46,7 @@ if (process.argv.includes('--write')) await writeFile(path, JSON.stringify(resul
 else {
   const saved = await read('./webcrypto-vectors.json');
   assert.deepEqual(result, saved);
-  // Rust tests independently reproduce these signatures; verify the committed native-matched bytes.
+  // The Go protocol tests independently reproduce the committed Rust-matched signatures.
   for (const c of saved.cases)
     assert(await subtle.verify('Ed25519', publicKey, fromHex(c.signature), fromHex(c.message)));
 }
@@ -71,6 +71,3 @@ assert.equal(
 console.log(
   `${process.version}: ${cases.length} Ed25519 signatures and enrollment/serverProof HMACs match; browser security remains a separate gate`
 );
-
-// Native cloud application framing shares this existing independent-vector gate.
-await import('./cloud-hpke-reference.mjs');

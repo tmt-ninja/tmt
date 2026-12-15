@@ -139,7 +139,7 @@ failure raises `TypeError` before publishing. A plain copied or fabricated
 `Session` contains no signer and cannot construct an operations helper.
 
 `pnpm build` bundles the browser entry with Vite+ on the aliased Vite core (library mode, unminified) into
-`../../rust/tmt-remote/assets/remote-v1.js`, which the Rust oracle embeds. Copy the result to
+`../../assets/remote-v1.js`. Copy the result to
 `go/internal/adapters/remote/door/assets/remote-v1.js` from the repository root
 and commit both files. `pnpm test:browser` runs the Playwright Chromium cases. Pairing uses
 `go/bin/tmt-remote` (or `TMT_REMOTE_BINARY`).
@@ -155,7 +155,7 @@ authority: live grants, timestamps and replay are checked by remote.
 Production uses TextEncoder and native WebCrypto; no Node imports or third-party
 crypto. Payload bytes are copied before asynchronous hashing and are never parsed,
 normalized or reserialized. Fingerprint indexes point into the pinned BIP-39
-English list at `../../rust/tmt-remote/assets/bip39-english.txt`; callers map
+English list at `../../assets/bip39-english.txt`; callers map
 indexes to words.
 
 From the repository's `typescript` directory with Node 26.14.0, pinned pnpm and Python 3:

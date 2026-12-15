@@ -185,10 +185,7 @@ test('settings refresh uses bounded admission and renders its verified capacity 
 
 // The served document must remain usable while the SDK checks current authority.
 test('settings initial choices are named disabled listboxes, without native select or confirm', async () => {
-  const html = await readFile(
-    new URL('../../../rust/tmt-remote/assets/settings.html', import.meta.url),
-    'utf8',
-  );
+  const html = await readFile(new URL('../../../assets/settings.html', import.meta.url), 'utf8');
   const entry = await readFile(new URL('../src/settings-page.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /<select\b/);
   assert.doesNotMatch(entry, /\bconfirm\(/);

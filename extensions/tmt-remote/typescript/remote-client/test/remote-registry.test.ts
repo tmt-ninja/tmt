@@ -135,10 +135,7 @@ test('door addresses reject pairing fragments', async () => {
 test('browser registry fixture preserves public address and name grammar', async () => {
   const { readFileSync } = await import('node:fs');
   const fixture = JSON.parse(
-    readFileSync(
-      new URL('../../../rust/tmt-remote/tests/fixtures/browser-remotes.json', import.meta.url),
-      'utf8',
-    ),
+    readFileSync(new URL('../../../tests/fixtures/browser-remotes.json', import.meta.url), 'utf8'),
   );
   assert.deepEqual(await parseCatalog(fixture.catalog), fixture.catalog);
   for (const alias of fixture.validNames) assert.equal((await reference(alias, a.url)).name, alias);

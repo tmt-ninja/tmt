@@ -9,7 +9,7 @@ import (
 )
 
 func TestPairingMACMatchesNativeVectors(t *testing.T) {
-	file, err := os.ReadFile("../../../extensions/tmt-remote/rust/tmt-remote/tests/fixtures/mac-vectors.json")
+	file, err := os.ReadFile("../../../extensions/tmt-remote/tests/fixtures/mac-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}
