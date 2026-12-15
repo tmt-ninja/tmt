@@ -342,6 +342,29 @@ test('a page opened by a link in a strict tree still shows its labels, with no r
   expect(spaceHomeRunning).toBe(0);
 });
 
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`a direct page keeps its title height when Add label arrives at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      const app = await open(page, width, theme, { current: [], deepLink: true, slowRead: true });
+      await expect.poll(async () => (await proof(page)).spaceHomeRunning).toBe(1);
+      const add = app.getByRole('button', { name: 'Add label', exact: true });
+      await expect(add).toBeHidden();
+      const title = app.locator('.page-mobile-title:visible');
+      const height = () => title.evaluate((node) => node.getBoundingClientRect().height);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await height();
+      expect(before).toBeGreaterThan(0);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`title-${width}-${theme}-pending.png`) });
+      await run(page, 'releaseProjectRead');
+      await expect(add).toBeVisible();
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`title-${width}-${theme}-ready.png`) });
+      expect(await height()).toBe(before);
+    });
+
 test('leaving a page while its list read waits cancels that read', async ({ page }) => {
   await open(page, 1440, 'light', { deepLink: true, slowRead: true });
   await expect.poll(async () => (await proof(page)).spaceHomeRunning).toBe(1);

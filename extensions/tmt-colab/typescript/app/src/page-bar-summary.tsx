@@ -25,7 +25,7 @@ import type { WorkFactView } from './reading-details.js';
 import { text } from './strings.js';
 import { computedLabel, computedTone } from './work-band-live.js';
 import type { ManualStatus } from './page-status-details.js';
-import { PageMetaPicker, type Picker } from './page-meta-picker.js';
+import { PageMetaPicker, type LabelPicker } from './page-meta-picker.js';
 import { projectTone } from './projects.js';
 import './page-projects.css';
 import './page-bar-summary.css';
@@ -82,7 +82,7 @@ export function PageBarSummary({
   placement?: 'bar' | 'meta';
   /** Title metadata after status and progress, before project labels. */
   attribution?: ReactNode;
-  labelPicker?: Extract<Picker, { kind: 'labels' }>;
+  labelPicker?: LabelPicker;
   /** What the status chip opens (#6652): a popover, or on a phone a sheet that also lists the
    * page's projects (`sheet` true). `close` shuts it, for a control inside that opens a window. */
   details?(sheet: boolean, close: () => void): ReactNode;
