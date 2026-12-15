@@ -1641,7 +1641,7 @@ fn extension_state_is_a_leaf_with_reviewed_consumers() {
 
 /// Every workspace package, so a consumer cannot be forgotten or misspelled: a
 /// misspelled name would be refused as an unreviewed package, not for the leaf.
-const WORKSPACE_PACKAGES: [&str; 17] = [
+const WORKSPACE_PACKAGES: &[&str] = &[
     "tmt-job-calendar",
     "tmt-core",
     "tmt-adapters",
@@ -1809,7 +1809,7 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
                 );
             }
             // The two consumers have only plain normal edges; no rename or gated/dev/build edge.
-            for consumer in WORKSPACE_PACKAGES {
+            for &consumer in WORKSPACE_PACKAGES {
                 for rename in [None, Some("objects")] {
                     let reviewed = ["tmt-remote", "tmt-colab"].contains(&consumer)
                         && kind == "normal"
@@ -1824,7 +1824,7 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
             }
         }
     }
-    for consumer in WORKSPACE_PACKAGES {
+    for &consumer in WORKSPACE_PACKAGES {
         assert!(
             !policy::source_violations(&[syntax(
                 consumer,
@@ -2437,7 +2437,8 @@ fn job_calendar_is_stateless_and_has_only_the_adapter_consumer() {
         }
     }
     for owner in WORKSPACE_PACKAGES
-        .into_iter()
+        .iter()
+        .copied()
         .chain(["tmt-extension-objects", "tmt-extension-serve"])
     {
         assert_eq!(
