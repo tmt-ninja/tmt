@@ -221,6 +221,82 @@ func TestLiveDigitsEaseAndRetarget(t *testing.T) {
 	}
 }
 
+func TestPulseProviderInk(t *testing.T) {
+	drivers := []struct {
+		id, hue string
+		role    clistyle.Role
+	}{{"agy", "cyan", clistyle.RoleAccent}, {"claude", "amber", clistyle.RoleWaiting}, {"codex", "green", clistyle.RoleText}}
+	for _, theme := range boardLooks() {
+		a := activityScene(t, "activity-1m", theme.look, [2]uint16{160, 36})
+		a.snapshot().Preferences.LiveBoardOff = false
+		a.orch = newOrchState(a.nowMS)
+		var identities []any
+		var u liveUsage
+		for _, d := range drivers {
+			identities = append(identities, Obj("id", d.id, "name", d.id, "runningDriver", d.id, "hue", d.hue))
+			u.providers = append(u.providers, &liveProvider{id: d.id, members: 1, tokens: 10, latest: a.nowMS, trend: liveTrend{11: ptr(uint64(10))}})
+		}
+		a.references.agents = inventoryFromListed(Obj("identities", identities)).agents
+		frame := tui.EmptyBuffer(tui.NewRect(0, 0, 240, 5))
+		a.paintInstruments(frame, frame.Area, u)
+		legend := uint16(0)
+		x := a.leaderboard.area.X
+		for i, d := range drivers {
+			want := a.role(d.role).Fg
+			if theme.look.Depth == clistyle.NoColor {
+				want = tui.ResetColor
+			}
+			y := uint16(i + 1)
+			for _, c := range []*tui.BufferCell{frame.At(legend, 4), frame.At(x, y), frame.At(x+13, y)} {
+				if c.Symbol == " " || c.Fg != want {
+					t.Fatalf("%s %s legend, label or meter: %+v want %v", theme.name, d.id, c, want)
+				}
+			}
+			found := false
+			for col := x + 14; col < frame.Area.Right(); col++ {
+				if c := frame.At(col, y); c.Symbol == "▆" {
+					found = true
+					if c.Fg != want {
+						t.Fatalf("%s %s trend color: %v want %v", theme.name, d.id, c.Fg, want)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("missing trend")
+			}
+			legend += uint16(len(d.id) + 4)
+			a.references.agents[sceneMember] = a.references.agents[d.id]
+			a.activityData.rows = map[string][]historySlice{sceneMember: {{inputTokens: 5}, {inputTokens: 4}, {inputTokens: 7}, {inputTokens: 1}, {inputTokens: 3}, {inputTokens: 6}}}
+			for _, tab := range "12" {
+				a.key(plainKey(tui.CharKey(tab)))
+				a.workspace.Selected = ptr(OpsTarget{Kind: TargetDigestAll})
+				a.nowMS += 100
+				a.observeBurn(map[string]*bool{sceneMember: ptr(true)}, a.nowMS)
+				base := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+				a.renderFrame(base)
+				found = false
+				for _, h := range a.hits {
+					if h.kind != hitRow || h.target.Identity != sceneMember {
+						continue
+					}
+					for _, bar := range a.pulse.bars {
+						if bar.area.Y != h.area.Y {
+							continue
+						}
+						found = true
+						if got := base.At(bar.area.X, bar.area.Y).Fg; got != want {
+							t.Fatalf("%s %s tab %c member bar: %v want %v", theme.name, d.id, tab, got, want)
+						}
+					}
+				}
+				if !found {
+					t.Fatalf("%s %s tab %c missing member spark", theme.name, d.id, tab)
+				}
+			}
+		}
+	}
+}
+
 func TestPulseMemberHighlights(t *testing.T) {
 	for _, theme := range boardLooks() {
 		for _, tab := range "12" {
@@ -228,7 +304,7 @@ func TestPulseMemberHighlights(t *testing.T) {
 			a.snapshot().Preferences.LiveBoardOff = false
 			a.orch = newOrchState(a.nowMS)
 			a.key(plainKey(tui.CharKey(tab)))
-			a.references.agents[sceneMember] = inventoryAgent{hue: "green"}
+			a.references.agents[sceneMember] = inventoryAgent{runtime: ptr("agy"), hue: "cyan"}
 			m := a.snapshot().Roster.Members[sceneMember]
 			m.Activity = ObservedActivity{Phase: PhaseIdle}
 			a.activityData.rows = map[string][]historySlice{sceneMember: {
@@ -279,12 +355,12 @@ func TestPulseMemberHighlights(t *testing.T) {
 						if tab == '2' {
 							switch theme.look.Depth {
 							case clistyle.TrueColor:
-								if c.Fg.G <= base.Fg.G || c.Fg.G <= c.Fg.R || c.Fg.R <= c.Fg.B {
-									t.Fatalf("green ink lost its hue or failed to brighten: %v -> %v", base.Fg, c.Fg)
+								if c.Fg.B <= base.Fg.B || c.Fg.B <= c.Fg.G || c.Fg.G <= c.Fg.R {
+									t.Fatalf("blue ink lost its hue or failed to brighten: %v -> %v", base.Fg, c.Fg)
 								}
 							case clistyle.ANSI16:
-								if base.Fg != tui.GreenColor || c.Fg != tui.LightGreenColor {
-									t.Fatalf("expected bright green: %v -> %v", base.Fg, c.Fg)
+								if base.Fg != tui.BlueColor || c.Fg != tui.LightBlueColor {
+									t.Fatalf("expected bright blue: %v -> %v", base.Fg, c.Fg)
 								}
 							case clistyle.NoColor:
 								if c.Fg != base.Fg {
@@ -319,7 +395,7 @@ func TestPulseMemberAfterglow(t *testing.T) {
 	for _, theme := range boardLooks() {
 		a := liveScene(t, "live-activity", theme.look)
 		a.workspace.Selected = ptr(OpsTarget{Kind: TargetDigestAll})
-		a.references.agents[sceneMember] = inventoryAgent{hue: "green"}
+		a.references.agents[sceneMember] = inventoryAgent{runtime: ptr("codex"), hue: "green"}
 		a.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: PhaseIdle}
 		a.activityData.rows = map[string][]historySlice{sceneMember: {
 			{inputTokens: 2}, {inputTokens: 1}, {}, {inputTokens: 1}, {inputTokens: 1}, {inputTokens: 2},

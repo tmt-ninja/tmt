@@ -65,6 +65,17 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			return
 		}
 		if left(event, tui.MouseDown) {
+			at := tui.Position{X: event.Column, Y: event.Row}
+			if a.flow.viewHit.Contains(at) {
+				a.openFlowView()
+				return
+			}
+			for i, r := range a.flow.rotate {
+				if r.Contains(at) {
+					a.flow.turn(2*i - 1)
+					return
+				}
+			}
 			for _, hit := range a.tabHits {
 				if hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) && hit.tab < 2 {
 					a.flow.open = false
@@ -73,7 +84,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 				}
 			}
 		}
-		a.flow.heat.mouse(event)
+		a.flowMouse(event)
 		return
 	}
 	if event.Kind == tui.MouseMoved {

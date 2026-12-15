@@ -163,7 +163,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.flow.open = false
 	}
 	if a.flow.open {
-		tui.PaintLeft(buffer, header, tui.StyledLine(" ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic", a.role(clistyle.RoleText)))
+		a.paintFlowHeader(buffer, header)
 	} else {
 		a.paintShell(buffer, header)
 	}

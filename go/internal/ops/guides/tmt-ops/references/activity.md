@@ -32,9 +32,24 @@ bars stay dimmer than newer ones.
 Press `3` to open Flow when the key is unbound. It shows the past hour while
 the first 30 seconds of live observations accumulate. In live mode, only
 observed increases in the selected window contribute to routes. A moving dot
-marks a new increase and chevrons show volume. Press `H` to toggle hourly
-history, use ←/→ to page and press Esc to return. Use [Settings](keys.md)
-for the classic layout or to turn off motion.
+marks a fresh increase. Brighter, thicker segments follow the chevrons.
+Busy routes have more frequent chevrons. Hover over a path to trace its
+sender, receiver and count. Click to pin it, then click again to unpin.
+Press `H` to toggle hourly history, use ←/→ to page and press Esc to return.
+Use [Settings](keys.md) for the classic layout or to turn off motion.
+
+Click **View** at the top right of Flow or press unbound `v` to switch
+views. Both use the same observations. The choice lasts for this
+board session. Small terminals fall back to the line chart or route list.
+
+- **Lines** shows senders on the left and receivers on the right.
+- **3D Globe** projects agents onto a transparent sphere. Match the
+  letters to the names at the sides. Comets follow directed routes. A
+  solid dot marks a fresh delivery. Hollow diamonds and fainter trails
+  show the far side. Click the rotation arrows or press ↑/↓ to turn the
+  globe in 15° steps. Each page fits up to 64 distinct agents, fewer on
+  shorter screens. Both ends of each route stay together. Positions follow
+  identity order, so distance on the globe does not measure message volume.
 
 ## Home dashboard
 

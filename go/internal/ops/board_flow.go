@@ -9,6 +9,10 @@ import (
 type flowRoute struct{ from, to string }
 type flowGain struct{ at, n uint64 }
 type liveFlow struct {
+	view                           flowView
+	viewHit                        tui.Rect
+	rotation                       int
+	rotate                         [2]tui.Rect
 	open, history, failed, reading bool
 	traffic                        *exchangeTraffic
 	halfHours                      []uint64
@@ -187,6 +191,12 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 		return true
 	}
 	switch {
+	case k.Code == tui.CharKey('v') && a.bindings()["v"] == nil:
+		a.openFlowView()
+	case a.flow.view == flowGlobe && k.Code.Kind == tui.KeyUp:
+		a.flow.turn(-1)
+	case a.flow.view == flowGlobe && k.Code.Kind == tui.KeyDown:
+		a.flow.turn(1)
 	case k.Code == tui.CharKey('q'):
 		a.quit = true
 	case k.Code.Kind == tui.KeyEsc || k.Code == tui.CharKey('1') || k.Code == tui.CharKey('2'):

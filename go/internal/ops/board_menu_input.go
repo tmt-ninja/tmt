@@ -125,6 +125,10 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 
 // menuChoose runs one entry (App::choose for the menus this board builds).
 func (a *boardApp) menuChoose(entry boardMenuEntry) {
+	if entry.flowView != nil {
+		a.flow.view, a.flow.page, a.flow.heat.hovered = *entry.flowView, 0, flowRoute{}
+		return
+	}
 	if entry.window != nil {
 		a.chooseLiveWindow(*entry.window)
 		return

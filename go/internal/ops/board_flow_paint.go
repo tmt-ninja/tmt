@@ -146,6 +146,8 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			if r.Height >= 8 && r.Width >= 45 {
 				a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
 			}
+		} else if f.view == flowGlobe && r.Height >= 10 {
+			a.paintFlowGlobe(b, r, eligible, sent, received, live)
 		} else {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
 		}
@@ -185,6 +187,20 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 	rows := int(r.Height) - 3
 	start, end := a.flow.rangeFor(len(edges), min(14, max(2, rows/2)))
 	shown := edges[start:end]
+	pick := a.flow.heat.selected()
+	traced := slices.IndexFunc(shown, func(e flowEdge) bool { return e.flowRoute == pick })
+	tracing := traced >= 0
+	if tracing {
+		span, pin := "1h", ""
+		if live {
+			span = a.liveWindowLabel()
+		}
+		if a.flow.heat.pinned == pick {
+			pin = "◆ "
+		}
+		label := fmt.Sprintf("%s%s ━━▸ %s   ·   %d msgs / %s", pin, a.flowName(pick.from), a.flowName(pick.to), shown[traced].count, span)
+		b.SetString(r.X, r.Y+1, clistyle.Fit(label, int(r.Width), clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))
+	}
 	wide := r.Width >= 108
 	side := min(r.Width/4, 23)
 	if wide {
@@ -228,6 +244,12 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			y := r.Y + 3 + uint16((2*j+1)*rows/(2*len(ids)))
 			positions[k][id] = y
 			hue := a.harnessStyle(id)
+			if tracing {
+				hue = a.role(clistyle.RoleDim)
+				if k == 0 && id == pick.from || k == 1 && id == pick.to {
+					hue = a.role(clistyle.RoleAccent)
+				}
+			}
 			strong := hue.WithModifier(tui.ModifierBold)
 			b.SetString(col, y, fit(a.flowName(id), int(width)), strong)
 			b.SetString(col+side-9, y, fmt.Sprintf("%7s", liveCompact(counts[id])), strong)
@@ -254,7 +276,7 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 					length = (side - 4) / 2
 					left += length + 1
 					if known {
-						paintBurnBar(b, col, y+1, length, reading.tokens, u.peak, a.ageInk(a.barInk(id), u.latest[id]), dim)
+						paintBurnBar(b, col, y+1, length, reading.tokens, u.peak, a.ageInk(a.harnessStyle(id), u.latest[id]), dim)
 						a.addSweep(b, tui.NewRect(col, y+1, length, 1), a.burnTime(id))
 					} else {
 						b.SetString(col, y+1, strings.Repeat("·", int(length)), dim)
@@ -266,14 +288,26 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			}
 		}
 	}
+	// A traced route stays on top even when a busier path crosses it.
+	if traced > 0 {
+		shown = slices.Clone(shown)
+		copy(shown[1:traced+1], shown[:traced])
+		shown[0] = edges[start+traced]
+	}
 	for _, e := range slices.Backward(shown) {
 		hue := a.harnessStyle(e.from)
 		if live {
 			hue = a.ageInk(hue, e.latest)
 		}
+		if tracing {
+			hue = a.role(clistyle.RoleDim)
+			if e.flowRoute == pick {
+				hue = a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+			}
+		}
 		path := drawFlowPath(b, x, right, r.Y, positions[0][e.from], positions[1][e.to], hue)
-		if !a.flow.failed && len(path) > 0 && satSub64(a.nowMS, a.flow.sampled) < 5000 {
-			a.pulse.routes = append(a.pulse.routes, pulseRoute{path, e.count, a.flow.sampled, a.flow.flights[e.flowRoute]})
+		if len(path) > 0 {
+			a.addFlowRoute(path, e, live, tracing && e.flowRoute != pick)
 		}
 	}
 }
@@ -299,14 +333,17 @@ func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) []
 		if len(path) == 0 || path[len(path)-1] != at {
 			path = append(path, at)
 		}
-		cell := &b.Content[at]
-		prev, _ := utf8.DecodeRuneInString(cell.Symbol)
-		if prev < 0x2800 || prev >= 0x2900 {
-			prev = 0x2800
-		}
-		bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
-		cell.SetSymbol(string(prev | bit))
-		cell.SetStyle(hue)
+		flowDot(&b.Content[at], px, py, hue)
 	}
 	return path
+}
+
+func flowDot(cell *tui.BufferCell, px, py int, hue tui.Style) {
+	prev, _ := utf8.DecodeRuneInString(cell.Symbol)
+	if prev < 0x2800 || prev >= 0x2900 {
+		prev = 0x2800
+	}
+	bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
+	cell.SetSymbol(string(prev | bit))
+	cell.SetStyle(hue)
 }

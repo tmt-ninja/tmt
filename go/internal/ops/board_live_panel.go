@@ -85,8 +85,7 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 			title += fmt.Sprintf(" ×%d", g.members)
 		}
 		b.SetString(x, row, fit(title, int(name)-1), hue)
-		bar := a.role(memberChipRole(a.groupHue(driver), clistyle.RoleText))
-		paintBurnBar(b, start, row, tok-start, g.tokens, u.providers[0].tokens, a.ageInk(bar, g.latest), dim)
+		paintBurnBar(b, start, row, tok-start, g.tokens, u.providers[0].tokens, a.ageInk(hue, g.latest), dim)
 		a.addSweep(b, tui.NewRect(start, row, tok-start, 1), g.burn)
 		amount := "—"
 		if len(u.rows) > 0 && (!u.partial || g.tokens > 0) {
@@ -100,7 +99,7 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 			b.SetString(tok+9, row, fmt.Sprintf("%8.1f%%", 100*float64(g.tokens)/float64(u.total)), hue)
 		}
 		if trend > 0 {
-			b.SetString(spark+1, row, g.trend.spark(12), bar)
+			b.SetString(spark+1, row, g.trend.spark(12), hue)
 			a.addSweep(b, tui.NewRect(spark+1, row, 12, 1), g.burn)
 		}
 		if short > 0 {
@@ -186,7 +185,7 @@ func (a *boardApp) paintAgentPanel(b *tui.Buffer, r tui.Rect, u liveUsage, first
 			b.SetString(r.X+uint16(name), row, fit(d, driver-1), hue)
 		}
 		reading := u.rows[id]
-		paintBurnBar(b, left, row, tok-left, reading.tokens, u.peak, a.ageInk(a.barInk(id), u.latest[id]), a.role(clistyle.RoleDim))
+		paintBurnBar(b, left, row, tok-left, reading.tokens, u.peak, a.ageInk(hue, u.latest[id]), a.role(clistyle.RoleDim))
 		a.addSweep(b, tui.NewRect(left, row, tok-left, 1), a.burnTime(id))
 		label := liveCompact(reading.tokens)
 		if reading.partial {

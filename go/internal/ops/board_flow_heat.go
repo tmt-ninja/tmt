@@ -18,7 +18,15 @@ type flowHeat struct {
 	hovered, pinned flowRoute
 }
 
-func (h *flowHeat) mouse(e tui.MouseEvent) {
+func (h *flowHeat) selected() flowRoute {
+	if h.pinned != (flowRoute{}) {
+		return h.pinned
+	}
+	return h.hovered
+}
+
+func (a *boardApp) flowMouse(e tui.MouseEvent) {
+	h := &a.flow.heat
 	at := tui.Position{X: e.Column, Y: e.Row}
 	var hit flowRoute
 	for r, key := range h.hits {
@@ -27,13 +35,24 @@ func (h *flowHeat) mouse(e tui.MouseEvent) {
 			break
 		}
 	}
+	// The topmost visible curve wins at crossings. Use the same geometry
+	// as replay so the moving chevron is also a target.
+	if hit == (flowRoute{}) && a.screen.Contains(at) {
+		index := int(at.Y-a.screen.Y)*int(a.screen.Width) + int(at.X-a.screen.X)
+		for _, r := range slices.Backward(a.pulse.routes) {
+			if slices.Contains(r.path, index) {
+				hit = r.key
+				break
+			}
+		}
+	}
 	if e.Kind == tui.MouseMoved {
 		if h.pinned == (flowRoute{}) {
 			h.hovered = hit
 		}
 		return
 	}
-	if !h.area.Contains(at) {
+	if !h.area.Contains(at) && (hit == (flowRoute{}) || e.Kind != tui.MouseDown) {
 		return
 	}
 	switch {
@@ -192,13 +211,15 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	if n, _ := data.count(h.pinned.from, h.pinned.to); n == 0 {
 		h.pinned = flowRoute{}
 	}
-	active := h.pinned
+	if n, _ := data.count(h.hovered.from, h.hovered.to); n == 0 {
+		h.hovered = flowRoute{}
+	}
+	active := h.selected()
 	if active == (flowRoute{}) {
 		for _, edge := range edges {
 			if slices.Contains(rows, edge.from) && slices.Contains(cols, edge.to) {
-				if active == (flowRoute{}) || edge.flowRoute == h.hovered {
-					active = edge.flowRoute
-				}
+				active = edge.flowRoute
+				break
 			}
 		}
 	}

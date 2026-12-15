@@ -78,11 +78,6 @@ type pulseBar struct {
 	at   uint64
 }
 
-type pulseRoute struct {
-	path                   []int
-	volume, sample, flight uint64
-}
-
 // One pass per measured token gain. Preserve the original speed curve
 // and skip junctions and labels along the separator.
 type pulseRail struct {
@@ -175,8 +170,8 @@ func (a *boardApp) memberBar(b *tui.Buffer, area tui.Rect, id string, selected b
 	if selected {
 		return
 	}
-	ink := a.barInk(id)
-	if !ink.HasFg {
+	ink := a.harnessStyle(id)
+	if !ink.HasFg && a.look.Depth == clistyle.NoColor {
 		return
 	}
 	// A recent sample leaves a soft glow on the newest measured bars.
@@ -213,10 +208,6 @@ func (a *boardApp) memberBar(b *tui.Buffer, area tui.Rect, id string, selected b
 			c.Modifier |= tui.ModifierDim
 		}
 	}
-}
-
-func (a *boardApp) barInk(id string) tui.Style {
-	return a.role(memberChipRole(a.references.agents[id].hue, clistyle.RoleText))
 }
 
 func (a *boardApp) burnTime(id string) uint64 {
@@ -325,7 +316,7 @@ func (b *BoardSession) AnimationDelay() time.Duration {
 		if r.flight != 0 && satSub64(now, r.flight) < 600 {
 			return 33 * time.Millisecond
 		}
-		if satSub64(now, r.sample) < 5000 {
+		if r.sample != 0 && satSub64(now, r.sample) < 5000 {
 			wait = 60
 		}
 	}
@@ -383,43 +374,10 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 		}
 	}
 	bright := a.role(clistyle.RoleText).WithoutModifier(tui.ModifierDim).WithModifier(tui.ModifierBold)
-	accent := a.role(clistyle.RoleAccent).WithoutModifier(tui.ModifierDim).WithModifier(tui.ModifierBold)
 	p.rail.paint(&out, a.nowMS, bright, a.role(clistyle.RoleWorking))
 	for _, bar := range p.bars {
 		bar.paint(&out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
 	}
-	for _, r := range p.routes {
-		if satSub64(a.nowMS, r.sample) >= 5000 {
-			continue
-		}
-		level := min(8, bits.Len64(r.volume)-1)
-		period := uint64(5200 - 450*level)
-		n := len(r.path)
-		count := min(1+level/2, max(1, n/14))
-		phase := int((a.nowMS+uint64(r.path[0])*13)%period) * n / int(period)
-		for i := range count {
-			head := (phase + i*n/count) % n
-			for _, at := range r.path[max(0, head-4-level):head] {
-				out.Content[at].Modifier |= tui.ModifierBold
-			}
-			c := &out.Content[r.path[head]]
-			c.Symbol = "›"
-			c.Modifier |= tui.ModifierBold
-		}
-	}
-	// New observations travel above the volume currents, including at crossings.
-	for _, r := range p.routes {
-		age := satSub64(a.nowMS, r.flight)
-		if r.flight == 0 || age >= 600 {
-			continue
-		}
-		head := min(len(r.path)-1, int(age)*len(r.path)/567)
-		for _, at := range r.path[max(0, head-6):head] {
-			out.Content[at].SetStyle(accent)
-		}
-		c := &out.Content[r.path[head]]
-		c.Symbol = "●"
-		c.SetStyle(bright)
-	}
+	a.paintFlowMotion(&out, bright)
 	return &out
 }
