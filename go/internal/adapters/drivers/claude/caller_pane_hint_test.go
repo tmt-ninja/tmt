@@ -1,21 +1,12 @@
 package claude
 
-import (
-	"os"
-	"regexp"
-	"testing"
-)
+import "testing"
 
-// The sentence is native's bytes, read from native's source, and only the
-// presence of CLAUDE_JOB_DIR selects it.
+// Frozen from tmt-adapters/src/drivers/claude.rs at 7bb31fbfa9.
 func TestMissingCallerPaneHintIsNativeSentenceSelectedByPresence(t *testing.T) {
-	source, err := os.ReadFile("../../../../../rust/crates/tmt-adapters/src/drivers/claude.rs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	native := regexp.MustCompile(`"(This command may run inside a Claude background session[^"]*)"`).FindSubmatch(source)
-	if native == nil || string(native[1]) != missingCallerPaneHint {
-		t.Fatalf("the hint is not native's sentence:\n Go: %s\nnative: %s", missingCallerPaneHint, native)
+	const native = "This command may run inside a Claude background session that cannot be tied to a pane. Stop it (`claude agents --json` lists its id and sessionId; then `claude stop <id>`) and resume it in that pane: `tmt run <name> claude --resume <sessionId>`."
+	if native != missingCallerPaneHint {
+		t.Fatalf("caller hint %q, want %q", missingCallerPaneHint, native)
 	}
 	for name, tc := range map[string]struct {
 		value   string

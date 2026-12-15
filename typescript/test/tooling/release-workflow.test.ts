@@ -2373,8 +2373,8 @@ describe('README GitHub-only install and upgrade origin (#6314)', () => {
     expect(readme).toContain(
       'curl -fsSL https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh | sh'
     );
-    const allowed = /const ALLOWED_HOSTS: &\[&str\] = &\[([^\]]+)\]/.exec(
-      read('rust/crates/tmt-adapters/src/release_http.rs')
+    const allowed = /hosts := \[\]string\{([^}]+)\}/.exec(
+      read('go/internal/adapters/release/native_http.go')
     );
     expect(allowed).not.toBeNull();
     const client = [...allowed![1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);

@@ -11,11 +11,11 @@ it('preserves arguments, caller directory and exit status in a checkout with spa
   await withSandbox(async (sandbox) => {
     const root = path.join(sandbox.root, 'workspace with spaces');
     mkdirSync(path.join(root, 'scripts'), { recursive: true });
-    mkdirSync(path.join(root, 'rust/target/debug'), { recursive: true });
+    mkdirSync(path.join(root, 'go/bin'), { recursive: true });
     const script = path.join(root, 'scripts/tmt-dev.sh');
     writeExecutable(script, readFileSync(launcher), statSync(launcher).mode & 0o777);
     writeExecutable(
-      path.join(root, 'rust/target/debug/tmt'),
+      path.join(root, 'go/bin/tmt'),
       '#!/bin/sh\npwd -P\nprintf "<%s>\\n" "$@"\nexit 7\n',
       0o755
     );
@@ -43,7 +43,7 @@ it('fails with build guidance instead of invoking a PATH binary when the checkou
     ]);
     expect(result.status).toBe(127);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('cargo build --locked -p tmt-cli');
+    expect(result.stderr).toContain('sh go/scripts/build-cli.sh go/bin/tmt');
     expect(result.stderr).toContain('globally installed tmt will not be used');
   });
 });
