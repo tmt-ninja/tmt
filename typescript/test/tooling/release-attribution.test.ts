@@ -413,6 +413,7 @@ it.each([false, true])(
 it('cuts Remote from its Go command while the Rust objects leaf still ships in Colab', () => {
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
+  expect(affectedProducts([leaf], map, workspace).products).toEqual(['colab', 'remote']);
   expect(releasedComponentsForPath(leaf, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
   const cuts = (path: string) =>
     attributeCutCommits(
@@ -508,8 +509,12 @@ describe('historical Cargo extension objects leaf attribution', () => {
       expect(cutsOf(sources, product, edges), product).toBe(count);
   });
 
-  it('keeps a prefix-sharing path with CLI and releases the real workspace leaf with Colab and Remote', () => {
+  it('keeps a prefix-sharing path with CLI and releases the historical leaf with both consumers', () => {
     expect(productsOf(`${leaf}-other/src/lib.rs`, [['tmt-colab', 'normal']])).toEqual(['cli']);
+    const workspace = worldOf([
+      ['tmt-colab', 'normal'],
+      ['tmt-remote', 'normal'],
+    ]);
     expect(affectedProducts([sources], map, workspace).products).toEqual(['colab', 'remote']);
     // Both normal consumers release when their shared object-channel leaf changes.
     expect(
