@@ -527,7 +527,11 @@ func (w *cliProcessWorld) runLoopPane(caller *cliProcessWorld, server *tmuxtest.
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		private = append(private, key+"="+env[key])
 	}
-	const script = `n=1
+	// set -m: each run is its own foreground job and process group, as from
+	// the e2e's interactive shell, so a signal to the CLI's group never
+	// ends this loop, and the terminal's C-c reaches the CLI.
+	const script = `set -m
+n=1
 while :; do
 	waited=0
 	while [ ! -e "go.$n" ]; do
