@@ -128,3 +128,12 @@ func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenDescribesALaunchInRustsWords(t *testing.T) {
+	if row, warning := described("http://x/colab/p/1", nil); row != "opened in your browser: http://x/colab/p/1" || warning != "" {
+		t.Fatal(row, warning)
+	}
+	if row, warning := described("http://x/colab/p/1", errors.New("no opener.\ndetail")); row != "http://x/colab/p/1" || warning != "Could not open the browser. no opener. Open the link above yourself" {
+		t.Fatal(row, warning)
+	}
+}

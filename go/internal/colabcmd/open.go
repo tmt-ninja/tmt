@@ -155,8 +155,10 @@ func (c *command) open(ctx context.Context, args []string) error {
 		return c.print(facts)
 	}
 	if running && launch && door.Origin != "" && block == "" {
-		if err := serve.Launch(c.core, c.stop.Load, path); err != nil {
-			shown += " (open this link manually)"
+		var warning string
+		shown, warning = described(shown, serve.Launch(c.core, c.stop.Load, path))
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, warning)
 		}
 	}
 	if _, err := fmt.Fprintln(c.out, shown); err != nil {
@@ -168,4 +170,14 @@ func (c *command) open(ctx context.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+// described is the open row for a link and the warning a failed launch
+// prints, in the words of Rust's open::describe.
+func described(link string, launch error) (string, string) {
+	if launch == nil {
+		return "opened in your browser: " + link, ""
+	}
+	why := strings.TrimRight(strings.TrimSpace(strings.SplitN(launch.Error(), "\n", 2)[0]), ".")
+	return link, "Could not open the browser. " + why + ". Open the link above yourself"
 }
