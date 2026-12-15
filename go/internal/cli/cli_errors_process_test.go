@@ -77,7 +77,7 @@ func TestCLIErrorsProcess(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 			base, server := w.paneCaller()
-			caller := base.windowProgram(server, "cat")
+			caller := base.windowProgram(server, "/bin/sh", "-c", "exec cat")
 			pane := caller.env["TMUX_PANE"]
 			caller.jsonCommand("name", "Receiver")
 			type outcome struct {
