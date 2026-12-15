@@ -130,3 +130,53 @@ func TestFooterLimitsReadOnlyTheExactStatusline(t *testing.T) {
 		}
 	}
 }
+
+// The Providers FORECAST also projects the last 3 h of tokens at the points
+// per token the last 24 h cost, from the Activity day series (#7768).
+func TestProvidersForecastProjectsRecentTokens(t *testing.T) {
+	const hour = uint64(3_600_000)
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	now := a.nowMS
+	// 42% left, resetting in 60 h; every measured rate lasts past the reset.
+	a.limits = []limitStanding{{
+		provider: boardProviderNamed("codex"),
+		latest:   &limitReading{observedAtMs: now - 60_000, weekly: limitWindow{42, now + 60*hour}},
+		rates:    limitRates{hours3: ptr(0.4), hours6: ptr(0.4), hours24: ptr(0.5), sinceReset: ptr(0.4)},
+	}}
+	row := func() string {
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, 240, 36))
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		for _, line := range lines {
+			// The panel row, not the header's limits summary.
+			if strings.Contains(line, "Codex") && strings.Contains(line, "42%") && !strings.Contains(line, "OPS / UI") {
+				return line
+			}
+		}
+		t.Fatalf("no Codex row in\n%s", strings.Join(lines, "\n"))
+		return ""
+	}
+	if got := row(); !strings.Contains(got, "Past reset") {
+		t.Fatalf("without a day series: %q", got)
+	}
+	// The worker's day: 24 000 tokens, 6 000 in the last 3 h. At 0.5%/h for
+	// the day that is 1%/h now, which empties the window in 42 h.
+	day := make([]historySlice, 24)
+	start := now/hour*hour - 24*hour
+	for i := range day {
+		day[i] = historySlice{fromMS: start + uint64(i)*hour, toMS: start + uint64(i+1)*hour, complete: true, inputTokens: 900}
+		if i >= 21 {
+			day[i].inputTokens = 2000
+		}
+	}
+	day[0].inputTokens = 0
+	a.activityData = activityData{window: DigestDay, rows: map[string][]historySlice{sceneMember: day}}
+	if got, want := row(), "Out "+a.providerClock(now+42*hour); !strings.Contains(got, want) {
+		t.Fatalf("with the day series: %q, want %q", got, want)
+	}
+	// One incomplete hour leaves the driver without an honest total.
+	day[5].complete = false
+	if got := row(); !strings.Contains(got, "Past reset") {
+		t.Fatalf("with an incomplete hour: %q", got)
+	}
+}
