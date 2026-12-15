@@ -76,6 +76,7 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
     return all;
   const selected = new Set();
   for (const path of paths) {
+    if (path === 'go/internal/remotecmd/VERSION' && all.includes('remote')) selected.add('remote');
     if (path === 'go/internal/ops/VERSION' && all.includes('ops')) selected.add('ops');
     if (path === DIGEST_PRICING.source && all.includes('digest')) selected.add('digest');
     if (

@@ -8,10 +8,13 @@ Remote's internal structure.
 
 ## Boundaries
 
-- `extensions/tmt-remote` owns listen, restart and the
-  [lifecycle](../../../../contracts/remote-channel-v1.md#local-cli-discovery), the door,
-  the [browser SDK](../../../../extensions/tmt-remote/typescript/remote-client/README.md) and
-  `<dataRoot>/remote/` on the [state leaf](#shared-extension-state).
+- `go/internal/remotecmd` owns command dispatch, restart and the
+  [lifecycle](../../../../contracts/remote-channel-v1.md#local-cli-discovery).
+  `go/internal/remoteprotocol` owns the wire format. Under `go/internal/adapters/remote`,
+  `door` serves the embedded [browser SDK](../../../../extensions/tmt-remote/typescript/remote-client/README.md),
+  `mount` hosts extensions and `control` serves the local owner.
+  `go/internal/adapters/storage/remotestore` owns `<dataRoot>/remote/` on the
+  [state leaf](#shared-extension-state).
 - Core calls use only public Core JSON. Dispatch pins the UUID and the name; a bare UUID is
   used only for capture.
 - Remote owns member and channel authority and local effect fences.
@@ -21,7 +24,11 @@ Remote's internal structure.
 
 ## Module owners
 
-Put a change in its existing owner. `canonical`, `crypto` and `wire` have no I/O, clock, storage or `CoreClient` access.
+The Rust crate remains the compatibility oracle. The table and Rust paths below
+describe its correspondence with the Go implementation. The Go packages own
+production changes. Keep the oracle independent for the paired process tests.
+
+`canonical`, `crypto` and `wire` have no I/O, clock, storage or `CoreClient` access.
 
 | Module                                   | Owns                                                                                                                                                                                                                         |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

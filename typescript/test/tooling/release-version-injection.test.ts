@@ -27,7 +27,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(product = 'cli', releaseHerdr = false, goOps = false) {
+function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
   const root = mkdtempSync(join(tmpdir(), 'tmt-injection-test-'));
   roots.push(root);
   const files: Record<string, string> = {
@@ -44,7 +44,9 @@ function fixture(product = 'cli', releaseHerdr = false, goOps = false) {
     'rust/crates/tmt-cli/src/main.rs': 'fn main() {}\n',
     'go/VERSION': '5.0.0-dev\n',
   };
-  if (goOps) files['go/internal/ops/VERSION'] = '0.1.0-dev\n';
+  if (goExtension)
+    files[product === 'remote' ? 'go/internal/remotecmd/VERSION' : 'go/internal/ops/VERSION'] =
+      '0.1.0-dev\n';
   for (const extension of ['remote', 'colab']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
       `[package]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
@@ -80,16 +82,29 @@ function fixture(product = 'cli', releaseHerdr = false, goOps = false) {
         ops: {
           package: 'tmt-ops',
           owns: ['extensions/ops'],
-          go: goOps
-            ? {
-                platforms: ['linux/amd64'],
-                files: ['go/internal/ops/VERSION'],
-                commands: ['./cmd/tmt-ops'],
-                closureOnly: ['go'],
-              }
-            : undefined,
+          go:
+            goExtension && product === 'ops'
+              ? {
+                  platforms: ['linux/amd64'],
+                  files: ['go/internal/ops/VERSION'],
+                  commands: ['./cmd/tmt-ops'],
+                  closureOnly: ['go'],
+                }
+              : undefined,
         },
-        'tmt-remote': { package: 'tmt-remote', owns: ['extensions/tmt-remote'] },
+        'tmt-remote': {
+          package: 'tmt-remote',
+          owns: ['extensions/tmt-remote'],
+          go:
+            goExtension && product === 'remote'
+              ? {
+                  platforms: ['linux/amd64'],
+                  files: ['go/internal/remotecmd/VERSION'],
+                  commands: ['./cmd/tmt-remote'],
+                  closureOnly: ['go'],
+                }
+              : undefined,
+        },
         'tmt-colab': { package: 'tmt-colab', owns: ['extensions/tmt-colab'] },
         'driver-herdr': {
           package: 'tmt-driver-herdr',
@@ -130,14 +145,15 @@ function fixture(product = 'cli', releaseHerdr = false, goOps = false) {
 }
 
 describe('mechanical version injection', () => {
-  it('injects the Go Ops version independently and refuses a changed CLI version', () => {
-    const f = fixture('ops', false, true);
-    expect(f.snapshot.manifest).toBe('go/internal/ops/VERSION');
+  it.each([
+    ['ops', 'go/internal/ops/VERSION'],
+    ['remote', 'go/internal/remotecmd/VERSION'],
+  ])('injects Go %s independently and refuses a changed CLI version', (product, file) => {
+    const f = fixture(product, false, true);
+    expect(f.snapshot.manifest).toBe(file);
     expect(f.snapshot.lock).toBeUndefined();
     injectVersion(f.root, f.snapshot);
-    expect(verifyVersionState(f.root, f.snapshot, f.metadata).changed).toEqual([
-      'go/internal/ops/VERSION',
-    ]);
+    expect(verifyVersionState(f.root, f.snapshot, f.metadata).changed).toEqual([file]);
     writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-alpha.999\n');
     expect(() => verifyVersionState(f.root, f.snapshot, f.metadata)).toThrow(
       'Source differs beyond'

@@ -42,7 +42,11 @@ const map = parseComponentMap(source);
 const goTmt = { packages: ['go/cmd/tmt'], embedded: [] };
 const workspace = {
   ...readCargoWorkspace(root),
-  goSources: { cli: goTmt, ops: { packages: ['go/cmd/tmt-ops'], embedded: [] } },
+  goSources: {
+    'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
+    cli: goTmt,
+    ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
+  },
 };
 
 describe('Project-only never-shipped declarations', () => {
@@ -400,7 +404,25 @@ it.each([false, true])(
   70_000
 );
 
-describe('extension objects leaf attribution', () => {
+it('cuts Remote from its Go command while the Rust objects leaf still ships in Colab', () => {
+  const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
+  const command = 'go/cmd/tmt-remote/main.go';
+  expect(releasedComponentsForPath(leaf, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
+  const cuts = (path: string) =>
+    attributeCutCommits(
+      [{ sha, message: 'fix: objects', files: [path] }],
+      map,
+      'remote',
+      workspace
+    );
+  expect(cuts(leaf)).toEqual([]);
+  expect(cuts(command)).toHaveLength(1);
+});
+
+describe('historical Cargo extension objects leaf attribution', () => {
+  const historical = JSON.parse(source);
+  delete historical.components['tmt-remote'].go;
+  const map = parseComponentMap(JSON.stringify(historical));
   const leaf = 'rust/crates/tmt-extension-objects';
   const sources = `${leaf}/src/lib.rs`;
   const members = {
@@ -416,7 +438,11 @@ describe('extension objects leaf attribution', () => {
   type Edge = [consumer: string, kind: 'normal' | 'build' | 'dev'];
   // Synthetic `cargo metadata`: each edge is a consumer's dependency on the leaf.
   const worldOf = (edges: Edge[]) => ({
-    goSources: { cli: goTmt, ops: { packages: ['go/cmd/tmt-ops'], embedded: [] } },
+    goSources: {
+      'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
+      cli: goTmt,
+      ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
+    },
     ...readCargoWorkspace('/world', {
       runner: () =>
         JSON.stringify({

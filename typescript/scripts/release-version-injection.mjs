@@ -34,9 +34,12 @@ function isGoSnapshot(snapshot) {
   const file = goManifest(snapshot.product);
   return file !== undefined && snapshot.manifest === file;
 }
-const OPS_VERSION = 'go/internal/ops/VERSION';
 const goManifest = (product) =>
-  product === 'cli' ? GO_VERSION : product === 'ops' ? OPS_VERSION : undefined;
+  ({
+    cli: GO_VERSION,
+    ops: 'go/internal/ops/VERSION',
+    remote: 'go/internal/remotecmd/VERSION',
+  })[product];
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const hash = (root, file) =>
   createHash('sha256')
@@ -108,7 +111,7 @@ export function captureVersionState({
   const component = componentOfProduct(map, product);
   if (!component?.package || component.release === false)
     throw new Error('Injection requires a released component package.');
-  if (product === 'cli' || (product === 'ops' && component.go))
+  if (product === 'cli' || component.go)
     return captureGoVersionState({ product, root, files, tag, cut, declaration });
   const crates = metadata.packages.filter((p) => metadata.workspace_members.includes(p.id));
   const selected = crates.filter((p) => p.name === component.package);
@@ -145,11 +148,11 @@ export function captureVersionState({
 /** For a Go snapshot the version file is the manifest and its bytes the source; no Cargo state. */
 function captureGoVersionState({ product, root, files, tag, cut, declaration }) {
   const manifest = goManifest(product);
-  if (!files.includes(manifest)) throw new Error('go/VERSION must be tracked.');
+  if (!files.includes(manifest)) throw new Error(`${manifest} must be tracked.`);
   const source = read(root, manifest);
   const oldVersion = source.slice(0, -1);
   if (source !== `${oldVersion}\n` || !SEMVER.test(oldVersion))
-    throw new Error('go/VERSION must hold one version line.');
+    throw new Error(`${manifest} must hold one version line.`);
   tag ||= `${releasePolicy(product).tagPrefix}${syntheticAlphaVersion(oldVersion)}`;
   const version = versionOfTag(tag, product);
   if (!SEMVER.test(version)) throw new Error('Invalid injection tag version.');
@@ -204,7 +207,7 @@ export function verifyVersionState(root, snapshot, metadata) {
     'Source differs beyond version manifest and implied lock entries.'
   );
   if (go) {
-    assert.equal(read(root, manifest), `${snapshot.version}\n`, 'go/VERSION differs from tag.');
+    assert.equal(read(root, manifest), `${snapshot.version}\n`, `${manifest} differs from tag.`);
     return {
       product: snapshot.product,
       tag: snapshot.tag,
@@ -330,8 +333,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (git(['ls-files', '--others', '--exclude-standard', '-z']))
         throw new Error('Untracked source before injection.');
       // --no-deps is sufficient for inheritance discovery ONLY. Verification below resolves fully.
+      const map = parseComponentMap(read(root, '.github/components.json'));
       const metadata =
-        product === 'cli' || (product === 'ops' && git(['ls-files', OPS_VERSION]))
+        product === 'cli' || componentOfProduct(map, product).go
           ? null
           : JSON.parse(
               command(root, 'cargo', [
@@ -346,7 +350,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               ])
             );
       const declaration = JSON.parse(process.env.TMT_RELEASE_DECLARATION || 'null');
-      const map = parseComponentMap(read(root, '.github/components.json'));
       const snapshot = captureVersionState({
         root,
         files: git(['ls-files', '-z']).split('\0').filter(Boolean),

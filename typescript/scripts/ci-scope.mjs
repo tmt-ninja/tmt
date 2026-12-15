@@ -218,8 +218,8 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (!['cli', 'ops'].includes(name))
-    throw new Error('Supported Go producers are only the CLI and Ops.');
+  if (!['cli', 'ops', 'tmt-remote'].includes(name))
+    throw new Error('Supported Go producers are only the CLI, Ops and Remote.');
   if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
       `${label} accepts only platforms, files, commands, cargoCompanions and closureOnly.`
@@ -231,15 +231,17 @@ function parseGo(name, go, historical) {
   // companion; only an immutable historical snapshot still names one.
   const commands =
     go.commands === undefined ? ['./cmd/tmt'] : nonEmptyStrings(go.commands, `${label}.commands`);
+  const extensionCommand = `./cmd/tmt-${productOfComponent(name)}`;
   if (
-    (name === 'ops'
-      ? commands.length !== 1 || commands[0] !== './cmd/tmt-ops'
-      : !commands.includes('./cmd/tmt') || commands.includes('./cmd/tmt-ops')) ||
+    (name !== 'cli'
+      ? commands.length !== 1 || commands[0] !== extensionCommand
+      : !commands.includes('./cmd/tmt') ||
+        commands.some((command) => ['./cmd/tmt-ops', './cmd/tmt-remote'].includes(command))) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
     throw new Error(
-      name === 'ops'
-        ? `${label}.commands must be ./cmd/tmt-ops.`
+      name !== 'cli'
+        ? `${label}.commands must be ${extensionCommand}.`
         : `${label}.commands are ./cmd/<name> packages including ./cmd/tmt.`
     );
   if (go.cargoCompanions !== undefined && !historical)
@@ -1687,6 +1689,7 @@ export function runCiScope(
       selection.paths.some(
         (p) =>
           p.startsWith(`extensions/tmt-${product}/`) ||
+          (product === 'remote' && p.startsWith('go/') && ownerOf(p) === 'tmt-remote') ||
           [
             'typescript/scripts/native-runtime-proof.mjs',
             'typescript/scripts/verify-native-artifact.mjs',

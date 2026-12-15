@@ -2478,6 +2478,16 @@ describe('CI diff and command integration', () => {
       });
       expect(remoteLog.text()).toContain('| tmt-remote | remote-rust | native |');
 
+      mkdirSync(path.join(root, 'go/internal/remotecmd'), { recursive: true });
+      writeFileSync(path.join(root, 'go/internal/remotecmd/run.go'), 'package remotecmd\n');
+      const goHead = commit();
+      const goOutput = capture();
+      runCiScope([remoteHead, goHead], { cwd: root, stdout: goOutput, stderr: capture() });
+      expect(outputs(goOutput.text())).toMatchObject({
+        native_scope: 'full',
+        remote_runtime_proof: 'true',
+      });
+
       const officePath = path.join(root, 'extensions/tmt-office/docs/fixture.md');
       mkdirSync(path.dirname(officePath), { recursive: true });
       writeFileSync(officePath, 'Office fixture\n');
@@ -4555,7 +4565,10 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       expect(goFixtures?.body).toContain(
         'go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops'
       );
-      const products = ['tmt-remote', 'tmt-colab', 'tmt-digest'];
+      expect(goFixtures?.body).toContain(
+        'go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote'
+      );
+      const products = ['tmt-colab', 'tmt-digest'];
       for (const product of products) {
         expect(
           debugBuilds.some((args) => new RegExp(`(?:^|\\s)-p\\s+${product}(?=\\s|$)`).test(args)),
@@ -4784,10 +4797,14 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
     expect(binaries.match(/cargo build /g)).toHaveLength(2);
     expect(binaries).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins\n'
+      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins\n'
     );
     // The CLI is the Go tmt (#6938), packaged beside the Rust executables.
     expect(binaries).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
+    expect(binaries).toContain(
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote'
+    );
+    expect(binaries).toContain('cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab');
     expect(binaries).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
     );
@@ -5405,6 +5422,18 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     const workspace = {
       ...cargo,
       goSources: {
+        'tmt-remote': {
+          packages: [
+            'go/cmd/tmt-remote',
+            'go/internal/adapters/remote/door',
+            'go/internal/sys',
+            'go/internal/remoteprotocol',
+          ],
+          embedded: [
+            'go/internal/adapters/remote/door/assets',
+            'go/internal/remoteprotocol/bip39-english.txt',
+          ],
+        },
         cli: { ...goTmt, packages: [...goTmt.packages, 'go/internal/sys'] },
         ops: {
           packages: ['go/cmd/tmt-ops', 'go/internal/ops', 'go/internal/sys'],
@@ -5423,13 +5452,29 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/internal/cli/root.go', workspace)).toEqual(['cli']);
     expect(released('go/internal/cli/guides/tmt/SKILL.md', workspace)).toEqual(['cli']);
     expect(released('go/VERSION', workspace)).toEqual(['cli']);
-    expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual(['cli', 'ops']);
+    expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual([
+      'cli',
+      'ops',
+      'tmt-remote',
+    ]);
     expect(released('go/internal/cli/root_test.go', workspace)).toEqual([]);
     expect(released('go/internal/cli/sub/x.go', workspace)).toEqual([]);
+    for (const path of [
+      'go/cmd/tmt-remote/main.go',
+      'go/internal/remotecmd/VERSION',
+      'go/internal/adapters/remote/door/assets/remote-v1.js',
+      'go/internal/remoteprotocol/bip39-english.txt',
+    ])
+      expect(released(path, workspace), path).toEqual(['tmt-remote']);
+    for (const path of [
+      'go/internal/adapters/remote/door/pages_test.go',
+      'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
+    ])
+      expect(released(path, workspace), path).toEqual([]);
     expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual(['ops']);
     expect(released('go/internal/ops/guides/tmt-ops/SKILL.md', workspace)).toEqual(['ops']);
     expect(released('go/internal/ops/session_test.go', workspace)).toEqual([]);
-    expect(released('go/internal/sys/main.go', workspace)).toEqual(['cli', 'ops']);
+    expect(released('go/internal/sys/main.go', workspace)).toEqual(['cli', 'ops', 'tmt-remote']);
     expect(released('go/PORTING.md', workspace)).toEqual([]);
     expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
     // The archive's Herdr companion is Go (#7485): the Rust driver's closure cuts only the
@@ -5464,7 +5509,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       expect(artifact).toContain(`cargo build --locked -p ${companion} `);
   });
 
-  it('refuses a go block outside the CLI and Ops or with unknown fields or platforms', () => {
+  it('refuses a go block outside the CLI, Ops and Remote or with unknown fields or platforms', () => {
     const parse = (name: string, go: unknown) =>
       parseComponentMap(
         JSON.stringify({ components: { [name]: { package: `tmt-${name}`, owns: ['x'], go } } })
@@ -5493,7 +5538,11 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         { historical: true }
       ).components[0].go?.cargoCompanions
     ).toEqual(['tmt-driver-herdr']);
-    expect(() => parse('digest', valid)).toThrow('only the CLI and Ops');
+    expect(() => parse('digest', valid)).toThrow('only the CLI, Ops and Remote');
+    expect(() => parse('tmt-remote', valid)).toThrow('./cmd/tmt-remote');
+    expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-remote'] })).toThrow(
+      'including ./cmd/tmt'
+    );
     expect(() => parse('ops', valid)).toThrow('./cmd/tmt-ops');
     expect(
       parse('ops', { ...valid, commands: ['./cmd/tmt-ops'] }).components[0].go?.commands

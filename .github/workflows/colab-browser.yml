@@ -337,8 +337,9 @@ jobs:
       - name: Build all three real executables once
         # The CLI is the Go tmt (#6938); Remote and Colab are still Rust.
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
           sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       # Core's native fixture the recipient provider runs as (codex/claude basename, managed launch
       # options accepted, then the recipient script under Node). Its own invocation, like the example above.
       - name: Build Core's interpreted provider fixture
@@ -348,7 +349,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt rust/target/debug/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
           cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"

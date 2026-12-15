@@ -44,6 +44,10 @@ const workspace = {
   ...readCargoWorkspace(repositoryRoot),
   goSources: {
     cli: { packages: ['go/cmd/tmt'], embedded: [] },
+    'tmt-remote': {
+      packages: ['go/cmd/tmt-remote', 'go/internal/extobjects', 'go/internal/adapters/extserve'],
+      embedded: [],
+    },
     ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
   },
 };
@@ -484,9 +488,7 @@ describe('full repository-state release sweep', () => {
       expect(affectedProducts([file], map, workspace)).toEqual({
         products:
           // rust/crates counts for the Go CLI only through its Go commands (#6938, #7485).
-          leaf === 'tmt-invoke'
-            ? ['colab', 'digest', 'driver-herdr', 'remote']
-            : ['colab', 'digest', 'remote'],
+          leaf === 'tmt-invoke' ? ['colab', 'digest', 'driver-herdr'] : ['colab', 'digest'],
         unpublished: [],
       });
       expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
@@ -496,9 +498,20 @@ describe('full repository-state release sweep', () => {
     }
   );
 
+  it.each([
+    'go/cmd/tmt-remote/main.go',
+    'go/internal/extobjects/frame.go',
+    'go/internal/adapters/extserve/serve.go',
+  ])('attributes %s only to Remote', (path) => {
+    expect(affectedProducts([path], actualMap, workspace)).toEqual({
+      products: ['remote'],
+      unpublished: [],
+    });
+  });
+
   it('keeps Rust leaves out of the Go Ops release and attributes its executable to Ops', () => {
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['colab', 'digest', 'driver-herdr', 'remote'],
+      products: ['colab', 'digest', 'driver-herdr'],
       unpublished: [],
     });
     expect(
@@ -535,18 +548,18 @@ describe('full repository-state release sweep', () => {
           text: '',
           waiting:
             leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr', 'Awaiting remote']
-              : ['Awaiting colab', 'Awaiting digest', 'Awaiting remote'],
+              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr']
+              : ['Awaiting colab', 'Awaiting digest'],
         });
         releases.push(release('v5.0.0-alpha.2', 1));
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
           waiting:
             leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr', 'Awaiting remote']
-              : ['Awaiting colab', 'Awaiting digest', 'Awaiting remote'],
+              ? ['Awaiting colab', 'Awaiting digest', 'Awaiting driver-herdr']
+              : ['Awaiting colab', 'Awaiting digest'],
         });
-        for (const product of ['remote', 'colab', 'digest']) {
+        for (const product of ['colab', 'digest']) {
           const tag = `tmt-${product}-v0.1.0-alpha.1`;
           git(['tag', tag]);
           releases.push(release(tag, 2));

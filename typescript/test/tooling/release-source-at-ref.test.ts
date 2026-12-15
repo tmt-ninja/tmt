@@ -129,6 +129,10 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
   const options = { root: f.root, warm: true, product: 'cli', execute };
   const { workspace } = readReleaseSourceAtRef(cut, options);
   expect(workspace.goSources?.cli?.packages).toEqual(['go/cmd/tmt', 'go/cmd/tmt-driver-herdr']);
+  const remote = readReleaseSourceAtRef(cut, { ...options, product: 'remote' });
+  expect(remote.workspace.goSources).toEqual({
+    'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
+  });
   expect(calls).not.toContain('cargo');
   const file = join(f.root, '.github/components.json');
   const map = JSON.parse(readFileSync(file, 'utf8'));

@@ -25,18 +25,14 @@ COPY extensions/tmt-colab/typescript/app/src/reader-style.css ../extensions/tmt-
 COPY extensions/tmt-colab/typescript/app/src/notice-card.css ../extensions/tmt-colab/typescript/app/src/notice-card.css
 COPY extensions/tmt-colab/typescript/app/runtime-pin.json ../extensions/tmt-colab/typescript/app/runtime-pin.json
 COPY contracts/ ../contracts/
-ARG TMT_NATIVE_PROFILE=dev
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-RUN case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
-  && cargo build --locked --example tmux-probe -p tmt-adapters \
-  && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
+RUN cargo build --locked --example tmux-probe -p tmt-adapters \
   && mkdir -p /native-artifacts \
-  && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
-  && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
+  && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe
 # Keep the shared build layer independent of this shard-only selection.
 ARG TMT_E2E_ADAPTER_TESTS=1
 RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
@@ -57,7 +53,7 @@ COPY go/cmd/ ./cmd/
 COPY go/internal/ ./internal/
 COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
 COPY go/VERSION ./VERSION
-RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/tmt-ops ./cmd/tmt-ops
+RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/ ./cmd/tmt-ops ./cmd/tmt-remote
 
 FROM go-cli AS go-fixtures
 COPY go/test/fixtures/ ./test/fixtures/
@@ -94,8 +90,7 @@ COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-
 # CLI is the Go tmt at go/bin/tmt; Ops is built independently from the same Go sources.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
 COPY --from=go-cli /go-cli/tmt-ops /workspace/go/bin/tmt-ops
-# Ops suites find the Ops companion beside the selected CLI, as in a release.
-COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
+COPY --from=go-cli /go-cli/tmt-remote /workspace/go/bin/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture
 # Selection changes never invalidate the Cargo or frozen-pnpm build layers above.

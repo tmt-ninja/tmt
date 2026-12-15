@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCargoWorkspace } from './cargo-workspace.mjs';
 import { parseComponentMap, readGoTmtSources } from './ci-scope.mjs';
+import { productOfComponent } from './native-release-policy.mjs';
 import { runPackedCommand } from './packed-command.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -57,7 +58,7 @@ export function readReleaseSourceAtRef(sha, { warm = false, product, ...options 
         historical: true,
       });
       const producers = map.components.filter(
-        (component) => component.go && (!product || component.name === product)
+        (component) => component.go && (!product || productOfComponent(component.name) === product)
       );
       // Only a single-product gate can narrow attribution. Allocation and Project need every closure.
       const goOnly =
