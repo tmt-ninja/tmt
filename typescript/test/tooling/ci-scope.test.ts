@@ -2973,28 +2973,63 @@ describe('CI diff and command integration', () => {
 
   it('selects cumulative merge-group endpoints and fails closed when the diff is unreadable', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-queue-'));
-    const git = (args: string[]) =>
-      runPackedCommand('git', args, {
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const git = (args: string[]) => runPackedCommand('git', args, { cwd: root, env });
+    // Build the real commit graph in one process. Only changed paths matter to the
+    // selector, so each commit writes its name as distinct content (including edits).
+    const history = {
+      base: [null, 'README.md'],
+      first: ['base', '.agents/first.md'],
+      docs: ['first', '.agents/second.md'],
+      ops: ['docs', 'extensions/tmt-ops/rust/tmt-ops/src/main.rs'],
+      shared: ['ops', 'unknown-input'],
+      office: ['shared', 'extensions/tmt-office/rust/tmt-office/src/main.rs'],
+      chromeHead: ['office', 'extensions/tmt-colab/rust/tmt-colab/src/chrome.rs'],
+      galleryHead: ['base', 'design/browser-ui/gallery/main.tsx'],
+      browser: ['base', 'extensions/tmt-colab/typescript/app/src/style.css'],
+      browserTip: ['browser', 'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts'],
+      native: ['browserTip', 'rust/native.rs'],
+      browserOnlyTip: ['native', 'extensions/tmt-colab/typescript/app/test/reader.test.ts'],
+      contract: ['base', 'extensions/tmt-colab/contracts/colab-v1.md'],
+      vector: ['contract', 'extensions/tmt-colab/contracts/vectors/fixture.json'],
+      contractTip: ['vector', 'extensions/tmt-colab/contracts/colab-v1.md'],
+      workspace: ['base', 'rust/Cargo.toml', 'rust/Cargo.lock'],
+      siteTip: ['workspace', 'site/src/chapters/start.mdx'],
+      goOps: ['base', 'go/internal/ops/fixture.go'],
+      goTui: ['base', 'go/internal/tui/fixture.go'],
+      core: ['base', 'rust/fixture.rs'],
+    } as const;
+    const importHistory = () => {
+      const marks = new Map<string, number>();
+      const commands = [];
+      for (const [name, [parent, ...files]] of Object.entries(history)) {
+        const mark = marks.size + 1;
+        marks.set(name, mark);
+        commands.push(
+          `commit refs/heads/${name}`,
+          `mark :${mark}`,
+          'committer TMT Test <test@example.invalid> 1700000000 +0000',
+          `data ${name.length}`,
+          name,
+          ...(parent ? [`from :${marks.get(parent)}`] : [])
+        );
+        for (const file of files)
+          commands.push(`M 100644 inline ${file}`, `data ${name.length}`, name);
+        commands.push('', `get-mark :${mark}`);
+      }
+      const result = spawnSync('git', ['fast-import', '--quiet', '--done'], {
         cwd: root,
-        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+        env,
+        input: [...commands, 'done', ''].join('\n'),
+        encoding: 'utf8',
+        timeout: 5000,
       });
-    const commit = (name: string, contents: string) => {
-      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-      writeFileSync(path.join(root, name), contents);
-      git(['add', '.']);
-      git([
-        '-c',
-        'user.name=TMT Test',
-        '-c',
-        'user.email=test@example.invalid',
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '--quiet',
-        '-m',
-        'Test fixture',
-      ]);
-      return git(['rev-parse', 'HEAD']).trim();
+      expect(result.status, result.stderr).toBe(0);
+      const ids = result.stdout.trim().split('\n');
+      expect(ids).toHaveLength(marks.size);
+      return Object.fromEntries(
+        Array.from(marks, ([name, mark]) => [name, ids[mark - 1]])
+      ) as Record<keyof typeof history, string>;
     };
     const select = (args: string[], cwd = root) => {
       let output = '';
@@ -3023,11 +3058,29 @@ describe('CI diff and command integration', () => {
       };
     };
     try {
-      git(['init', '--quiet']);
-      const base = commit('README.md', 'base');
+      // HEAD must point at the divergent core tip for the real shallow clone below.
+      git(['init', '--quiet', '--initial-branch=core']);
+      const {
+        base,
+        docs,
+        ops,
+        shared,
+        office,
+        chromeHead,
+        galleryHead,
+        browserTip,
+        native,
+        browserOnlyTip,
+        contract,
+        vector,
+        contractTip,
+        workspace,
+        siteTip,
+        goOps,
+        goTui,
+        core,
+      } = importHistory();
       git(['update-ref', 'refs/remotes/origin/main', base]);
-      commit('.agents/first.md', 'first PR');
-      const docs = commit('.agents/second.md', 'second PR');
       const docsRun = select(['merge-group', docs]);
       expect(docsRun.outputs).toMatchObject({
         native: 'false',
@@ -3041,7 +3094,6 @@ describe('CI diff and command integration', () => {
       expect(docsRun.evidence).toContain('.agents/first.md');
       expect(docsRun.evidence).toContain('.agents/second.md');
       expect(docsRun.outputs).toEqual(select([base, docs]).outputs);
-      const ops = commit('extensions/tmt-ops/rust/tmt-ops/src/main.rs', '// ops');
       const opsRun = select(['merge-group', ops]);
       expect(opsRun.outputs).toMatchObject({
         native: 'true',
@@ -3054,11 +3106,9 @@ describe('CI diff and command integration', () => {
         'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
       );
       expect(opsRun.outputs).toEqual(select([base, ops]).outputs);
-      const shared = commit('unknown-input', 'shared');
       const full = select(['seed']).outputs;
       expect(full.go_tests).toBe('true');
       expect(select(['full']).outputs).toMatchObject({});
-      const office = commit('extensions/tmt-office/rust/tmt-office/src/main.rs', '// Office');
       expect(select([shared, office]).outputs).toMatchObject({});
       expect(select(['merge-group', office]).outputs).toMatchObject({
         colab_harness: 'false',
@@ -3090,7 +3140,6 @@ describe('CI diff and command integration', () => {
         });
         expect(fallback.evidence).toContain('diff unreadable; using full verification');
       }
-      const chromeHead = commit('extensions/tmt-colab/rust/tmt-colab/src/chrome.rs', '// chrome');
       const chromeQueue = select(['merge-group', chromeHead]);
       expect(chromeQueue.outputs.colab_chrome).toBe('true');
       // The PR range holds unknown-input and Office paths, which fail safe to every Colab browser
@@ -3112,18 +3161,10 @@ describe('CI diff and command integration', () => {
       expect(chromeQueue.evidence).toContain('Colab cross-screen chrome spec selection');
       expect(select(['full']).outputs.colab_chrome).toBe('false');
       expect(select(['seed']).outputs.colab_chrome).toBe('false');
-      git(['checkout', '--quiet', '--detach', base]);
-      const galleryHead = commit('design/browser-ui/gallery/main.tsx', 'gallery');
       expect(select(['merge-group', galleryHead]).outputs.browser_ui).toBe('true');
       expect(select([base, galleryHead]).outputs.browser_ui).toBe('true');
       expect(select(['full']).outputs.browser_ui).toBe('true');
       expect(select(['seed']).outputs.browser_ui).toBe('false');
-      git(['checkout', '--quiet', '--detach', base]);
-      commit('extensions/tmt-colab/typescript/app/src/style.css', 'browser');
-      const browserTip = commit(
-        'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts',
-        'browser spec'
-      );
       expect(select(['merge-group', browserTip]).outputs).toMatchObject({
         native_scope: 'none',
         colab_app: 'false',
@@ -3132,43 +3173,22 @@ describe('CI diff and command integration', () => {
         native_scope: 'none',
         colab_app: 'true',
       });
-      const native = commit('rust/native.rs', '// earlier queued native input');
-      const browserOnlyTip = commit(
-        'extensions/tmt-colab/typescript/app/test/reader.test.ts',
-        'browser-only tip'
-      );
       expect(select([native, browserOnlyTip]).outputs.native_scope).toBe('none');
-      expect(select(['merge-group', browserOnlyTip]).outputs.native_scope).toBe('full');
-      expect(select(['merge-group', browserOnlyTip]).evidence).toContain('rust/native.rs');
-      git(['checkout', '--quiet', '--detach', base]);
-      const contract = commit('extensions/tmt-colab/contracts/colab-v1.md', 'contract prose');
+      const browserQueue = select(['merge-group', browserOnlyTip]);
+      expect(browserQueue.outputs.native_scope).toBe('full');
+      expect(browserQueue.evidence).toContain('rust/native.rs');
       expect(select(['merge-group', contract]).outputs.native_scope).toBe('none');
-      const vector = commit('extensions/tmt-colab/contracts/vectors/fixture.json', '{}');
-      const contractTip = commit('extensions/tmt-colab/contracts/colab-v1.md', 'new prose');
       expect(select([vector, contractTip]).outputs.native_scope).toBe('none');
-      expect(select(['merge-group', contractTip]).outputs.native_scope).toBe('full');
-      expect(select(['merge-group', contractTip]).evidence).toContain(
+      const contractQueue = select(['merge-group', contractTip]);
+      expect(contractQueue.outputs.native_scope).toBe('full');
+      expect(contractQueue.evidence).toContain(
         'extensions/tmt-colab/contracts/vectors/fixture.json'
       );
       // The earlier queued workspace change selects native, even when HEADGREEN's last tip is site-only.
-      git(['checkout', '--quiet', '--detach', base]);
-      mkdirSync(path.join(root, 'rust'), { recursive: true });
-      writeFileSync(
-        path.join(root, 'rust/Cargo.toml'),
-        '[workspace.package]\nversion = "5.0.0-alpha.35"\n'
-      );
-      writeFileSync(
-        path.join(root, 'rust/Cargo.lock'),
-        '[[package]]\nname = "tmt-cli"\nversion = "5.0.0-alpha.35"\n'
-      );
-      const workspace = commit(
-        'rust/Cargo.toml',
-        '[workspace.package]\nversion = "5.0.0-alpha.35"\n'
-      );
-      const siteTip = commit('site/src/chapters/start.mdx', 'site-only tip');
       // The old event-base range contains no native files: this is the causal negative control.
-      expect(select([workspace, siteTip]).outputs.native_scope).toBe('none');
-      expect(select([workspace, siteTip]).outputs.native_notices).toBe('false');
+      const siteOnly = select([workspace, siteTip]);
+      expect(siteOnly.outputs.native_scope).toBe('none');
+      expect(siteOnly.outputs.native_notices).toBe('false');
       const pending = select(['merge-group', siteTip]);
       expect(pending.outputs).toEqual({ ...full, native_notices: 'true' });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
@@ -3185,9 +3205,7 @@ describe('CI diff and command integration', () => {
       expect(absentTarget.evidence).toContain('diff unreadable; using full verification');
       git(['update-ref', 'refs/remotes/origin/main', base]);
       // Each Go-only PR and its merge group retain the Ops inventory and require Go tests.
-      for (const dir of ['ops', 'tui']) {
-        git(['checkout', '--quiet', '--detach', base]);
-        const tip = commit(`go/internal/${dir}/fixture.go`, `package ${dir}\n`);
+      for (const tip of [goOps, goTui]) {
         for (const args of [
           [base, tip],
           ['merge-group', tip],
@@ -3200,8 +3218,6 @@ describe('CI diff and command integration', () => {
         }
       }
       // Divergent target/head histories use their common ancestor, excluding target-only work.
-      git(['checkout', '--quiet', '--detach', base]);
-      const core = commit('rust/fixture.rs', '// core');
       git(['update-ref', 'refs/remotes/origin/main', core]);
       expect(select(['merge-group', docs]).outputs.native_scope).toBe('none');
       expect(select([core, docs]).outputs.native_scope).toBe('none');
