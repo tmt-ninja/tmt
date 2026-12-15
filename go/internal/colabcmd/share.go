@@ -293,6 +293,11 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 		}
 		out["readerPath"] = fmt.Sprintf("/read/%s#v=1&space=%s&page=%s&link=%s&rev=%s&st=%s&seed=%s&root=%s&role=%s",
 			created["linkId"], m.Space, m.Page, created["linkId"], ack.MembershipHead.Revision, ack.MembershipHead.StatementHash, created["seed"], owner, created["role"])
+		// The door is looked up after the commit, so a slow answer never
+		// delays the effect; without a running door only the path is printed.
+		if door := serve.CreationDoor(c.core, c.stop.Load); door.Origin != "" {
+			out["readerUrl"] = door.Origin + out["readerPath"].(string)
+		}
 	}
 	if !c.json {
 		_, err = fmt.Fprintln(c.out, m.Page, "link", verb, out["linkId"])

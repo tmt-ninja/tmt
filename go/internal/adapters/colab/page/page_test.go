@@ -459,8 +459,18 @@ func TestDocumentSaveRequiresCreatorProofAndCommitsSourceWithDescriptors(t *test
 	}
 	forged := sel
 	forged.DescriptorHash = strings.Repeat("0", 64)
-	if _, err = v.ResolveAttachment(forged); err == nil {
-		t.Fatal("forged hash resolved")
+	if _, err = v.ResolveAttachment(forged); !errors.Is(err, ErrInvalid) {
+		t.Fatal("forged hash resolved", err)
+	}
+	// A message or attachment the page does not hold is missing, not forged.
+	unknown := sel
+	unknown.AttachmentID = id(99)
+	if _, err = v.ResolveAttachment(unknown); !errors.Is(err, ErrAttachmentMissing) {
+		t.Fatal("unknown attachment", err)
+	}
+	message := colabmodel.AttachmentSelector{Kind: "message", WriterID: f.local.ID, MessageID: id(98), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: sel.DescriptorHash}
+	if _, err = v.ResolveAttachment(message); !errors.Is(err, ErrAttachmentMissing) {
+		t.Fatal("unknown message", err)
 	}
 	edit.Attachments = &colabmodel.DocumentAttachmentChange{Remove: []string{d.AttachmentID}}
 	job, err = f.PrepareContent(ctx, v, f.local, id(86), edit)

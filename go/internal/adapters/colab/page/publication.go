@@ -347,6 +347,10 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 // ErrStaleAttachment reports a document selector made at another revision.
 var ErrStaleAttachment = errors.New("COLAB_STALE_BASE")
 
+// ErrAttachmentMissing reports a selector whose message or attachment this
+// page does not hold.
+var ErrAttachmentMissing = errors.New("COLAB_STATE_MISSING")
+
 // ResolveAttachment authenticates one selected attachment in this view: a
 // document attachment listed at the selector's revision with its creator's
 // own-stream proof, or a file of a live comment. Only current-epoch assets
@@ -366,6 +370,9 @@ func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.
 		list = object(v.Content["meta"])["attachments"]
 	case "message":
 		m := object(object(v.Own[sel.WriterID]["messages"])[sel.MessageID+":"+sel.MessageRevision])
+		if len(m) == 0 {
+			return none, ErrAttachmentMissing
+		}
 		if m["kind"] != "comment" || m["deleted"] != false || m["senderDevice"] != sel.WriterID || m["messageId"] != sel.MessageID || m["spaceId"] != a.Space || m["pageId"] != a.Page {
 			return none, ErrInvalid
 		}
@@ -398,7 +405,7 @@ func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.
 		}
 		return d, nil
 	}
-	return none, ErrInvalid
+	return none, ErrAttachmentMissing
 }
 
 func anyList(v any) []any {

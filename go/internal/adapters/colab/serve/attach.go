@@ -274,15 +274,30 @@ var ErrAttachmentNotFound = errors.New("COLAB_ATTACHMENT_NOT_FOUND")
 
 func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
 	data, err := s.readAttachment(ctx, body)
-	// A changed reference and a refused one keep their meaning for the caller.
+	// A changed, missing, forged or refused reference keeps its meaning for
+	// the caller, as a status and a stable code.
 	switch {
 	case errors.Is(err, page.ErrStaleAttachment), errors.Is(err, objectchannel.ErrStale):
-		err = colabstore.ErrConflict
-	case errors.Is(err, objectchannel.ErrDenied), errors.Is(err, page.ErrInvalid):
+		err = codedError{409, "COLAB_STALE_BASE", colabstore.ErrConflict}
+	case errors.Is(err, page.ErrAttachmentMissing), errors.Is(err, ErrAttachmentNotFound):
+		err = codedError{404, "COLAB_STATE_MISSING", err}
+	case errors.Is(err, page.ErrInvalid):
+		err = codedError{400, "COLAB_INPUT_INVALID", colabstore.ErrInvalid}
+	case errors.Is(err, objectchannel.ErrDenied):
 		err = colabstore.ErrDenied
 	}
 	return data, err
 }
+
+// codedError answers a refusal with its status and stable code.
+type codedError struct {
+	status int
+	code   string
+	err    error
+}
+
+func (e codedError) Error() string { return e.code }
+func (e codedError) Unwrap() error { return e.err }
 
 func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 	// A read names an attachment by ID prefix, or an export names its exact reference.

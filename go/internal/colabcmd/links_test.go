@@ -3,6 +3,8 @@ package colabcmd
 import (
 	"bytes"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +68,20 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 		t.Fatal("added link does not admit its reader", err)
 	}
 	epoch := a.Policy.Epoch
+	if added["readerUrl"] != nil {
+		t.Fatal("a reader URL without a running door", added["readerUrl"])
+	}
+	// With a door running, the same link is printed under its origin.
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+[ "$*" = "remote status --machine --json" ] && echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}'
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	reset := run("share", "link", "reset", id, link, "--yes")
+	if reset["readerUrl"] != "http://127.0.0.1:8888"+reset["readerPath"].(string) {
+		t.Fatal("reader URL", reset["readerUrl"])
+	}
 	second, next := reader(reset)
 	a = snapshot()
 	if next == link || a.Policy.Epoch != epoch+1 {

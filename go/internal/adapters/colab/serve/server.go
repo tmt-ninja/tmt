@@ -43,6 +43,7 @@ type Server struct {
 	door         string
 	writer       sync.Mutex
 	links        map[string]workLinks // guarded by writer
+	managed      managedReplies
 	hub          sync.Mutex
 	peers        map[*peer]bool
 	readers      readerSessions

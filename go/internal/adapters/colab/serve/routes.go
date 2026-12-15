@@ -49,9 +49,12 @@ func deny(w http.ResponseWriter, status int) {
 	respond(w, status, object{"code": code})
 }
 func result(w http.ResponseWriter, data any, err error) {
+	var coded codedError
 	switch {
 	case err == nil:
 		respond(w, 200, data)
+	case errors.As(err, &coded):
+		respond(w, coded.status, object{"code": coded.code})
 	case errors.Is(err, colabstore.ErrDenied):
 		deny(w, 403)
 	case errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabstore.ErrStaleEpoch):

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -62,6 +63,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			code = "COLAB_INPUT_INVALID"
 		}
 		if errors.Is(err, page.ErrTeamTaken) || errors.Is(err, page.ErrAgentTaken) {
+			code = msg
+		}
+		if codedRefusal.MatchString(msg) {
 			code = msg
 		}
 		switch msg {
@@ -149,3 +153,6 @@ func (c *command) print(value any) error { return json.NewEncoder(c.out).Encode(
 func withoutJSON(args []string) []string {
 	return slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 }
+
+// codedRefusal is an error that is itself a stable refusal code.
+var codedRefusal = regexp.MustCompile(`^COLAB_[A-Z_]+$`)

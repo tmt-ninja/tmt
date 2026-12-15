@@ -81,9 +81,9 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 				assets.Bytes[row.File] = data
 			case err == nil:
 				// A length that disagrees with the descriptor is never disclosed.
-			case strings.Contains(err.Error(), " 409 "):
+			case refused(err, 409):
 				row.Reason = "changed"
-			case strings.Contains(err.Error(), " 403 "):
+			case refused(err, 403):
 				row.Reason = "denied"
 			}
 		}
@@ -106,4 +106,10 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 		return err
 	}
 	return c.print(object{"directory": dir, "files": files, "disclosure": exportDisclosure, "pageId": id})
+}
+
+// refused reports a serve refusal with this status.
+func refused(err error, status int) bool {
+	var r refusal
+	return errors.As(err, &r) && r.status == status || strings.Contains(err.Error(), fmt.Sprintf(" %d ", status))
 }

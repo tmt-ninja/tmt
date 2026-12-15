@@ -139,6 +139,9 @@ func (c *command) post(ctx context.Context, path string, request, reply any) err
 	if code != 200 {
 		var failure struct{ Code, Message string }
 		json.Unmarshal(raw, &failure)
+		if codedRefusal.MatchString(failure.Code) {
+			return refusal{code, failure.Code}
+		}
 		return fmt.Errorf("COLAB_ATTACHMENT_REFUSED: %d %s %s", code, failure.Code, failure.Message)
 	}
 	return json.Unmarshal(raw, reply)
@@ -233,3 +236,11 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 	}
 	return c.print(object{"directory": dir, "files": files, "disclosure": attachmentDisclosure, "pageId": id, "path": filepath.Join(dir, name), "reference": read.Reference})
 }
+
+// refusal is a serve refusal that carries its own code.
+type refusal struct {
+	status int
+	code   string
+}
+
+func (r refusal) Error() string { return r.code }

@@ -24,8 +24,11 @@ func resolvePage(catalog *colabstore.Catalog, prefix string) (string, error) {
 			found = p
 		}
 	}
-	if found.ID == "" || found.Deleted {
+	if found.ID == "" {
 		return "", errors.New("COLAB_PAGE_NOT_FOUND")
+	}
+	if found.Deleted {
+		return "", errors.New("COLAB_PAGE_DELETED")
 	}
 	return found.ID, nil
 }

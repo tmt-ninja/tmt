@@ -60,9 +60,7 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 
 func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcome, blocksReceipt *colabschema.BlockReceipt, receipt object) error {
 	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
-	if out.Reclaimed > 0 {
-		receipt["historyReclaimedAtMs"] = out.Reclaimed
-	}
+	publicationReceipt(receipt, out)
 	if blocksReceipt != nil {
 		receipt["ops"], receipt["droppedHunks"] = blocksReceipt.Ops, blocksReceipt.Dropped
 	}
@@ -249,4 +247,16 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 		receipt["identityVerified"] = verified
 	}
 	return c.structured(ctx, id, revision, "questions", "question."+verb, body, receipt)
+}
+
+// publicationReceipt adds what a committed write published, as the native
+// receipt does, and when the page's history was reclaimed to admit it.
+func publicationReceipt(receipt object, out *colabstore.Outcome) {
+	if out.Reclaimed > 0 {
+		receipt["historyReclaimedAtMs"] = out.Reclaimed
+	}
+	if out.Status == "committed" && out.Position != nil {
+		receipt["streamId"], receipt["count"] = out.Key.StreamID, out.Count
+		receipt["seq"], receipt["envelopeHash"] = out.Position.Seq, out.Position.Hash
+	}
 }

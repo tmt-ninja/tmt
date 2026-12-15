@@ -55,6 +55,15 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	if len(ack) != 2 || ack["operationId"] != id(62) || len(head) != 2 || head["revision"] == nil || head["statementHash"] == nil {
 		t.Fatalf("%s", first)
 	}
+	// A lost reply: the byte-identical request answers the same
+	// acknowledgment and commits nothing more; other bytes under the same
+	// operation are a conflict.
+	if again := f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200); string(again) != string(first) {
+		t.Fatalf("retry answered %s, first %s", again, first)
+	}
+	if got := code(f.request(t, "POST", BrowserManagementPath, envelope(id(62), object{"pageId": id(1), "mode": "private"}, sign, now), device(t, 2), 409)); got != "STALE_HEAD" {
+		t.Fatal(got)
+	}
 	c, err := f.Catalog(t.Context())
 	must(t, err)
 	if c.Pages[0].Sharing != "link" {
@@ -62,13 +71,13 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	}
 	// Display-only: projects and a pin change the owner's list and answer the head.
 	projects := object{"pages": []any{object{"pageId": id(1), "projects": []any{"Design"}}}}
-	for _, req := range []struct {
+	for i, req := range []struct {
 		op      string
 		payload object
 	}{{"page.projects", projects}, {"page.pin", object{"pageId": id(1), "pinned": true}}} {
 		var got map[string]any
-		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, envelope(id(63), req.payload, sign, now, req.op), device(t, 2), 200), &got))
-		if got["operationId"] != id(63) || got["membershipHead"] == nil {
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, envelope(id(63+2*i), req.payload, sign, now, req.op), device(t, 2), 200), &got))
+		if got["operationId"] != id(63+2*i) || got["membershipHead"] == nil {
 			t.Fatal(req.op, got)
 		}
 	}
@@ -82,7 +91,7 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 		t.Fatalf("pin did not apply: %s", raw)
 	}
 	bad := object{"pages": []any{object{"pageId": id(1), "projects": []any{" bad"}}}}
-	if got := code(f.request(t, "POST", BrowserManagementPath, envelope(id(64), bad, sign, now, "page.projects"), device(t, 2), 400)); got != "INVALID" {
+	if got := code(f.request(t, "POST", BrowserManagementPath, envelope(id(66), bad, sign, now, "page.projects"), device(t, 2), 400)); got != "INVALID" {
 		t.Fatal(got)
 	}
 	// Another device's context cannot carry this device's request.

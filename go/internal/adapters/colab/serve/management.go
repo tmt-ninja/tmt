@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -60,6 +61,31 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 		if now := uint64(time.Now().UnixMilli()); now < r.IssuedAt || now >= r.ExpiresAt {
 			return nil, errExpired
 		}
+		// A lost reply to a revision-fenced request is answered again only
+		// for the byte-identical request. A new page and display-only
+		// requests replay through their own state.
+		if r.ExpectedRevision == "" {
+			return s.applyManagement(ctx, r, payload)
+		}
+		transport := sha256.Sum256(body)
+		if ack, found, err := s.managed.replay(r.OperationID, transport); found || err != nil {
+			return ack, err
+		}
+		ack, err := s.applyManagement(ctx, r, payload)
+		if err == nil {
+			s.managed.record(r.OperationID, transport, ack)
+		}
+		return ack, err
+	}()
+	if err == nil {
+		respond(w, 200, out)
+		return
+	}
+	s.manageFailed(w, err)
+}
+
+func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementRequest, payload []byte) (any, error) {
+	{
 		// Display-only requests name no revision and change only the owner's list.
 		switch r.Operation {
 		case "page.projects", "page.pin":
@@ -96,11 +122,10 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			ack["storage"] = "pending"
 		}
 		return ack, err
-	}()
-	if err == nil {
-		respond(w, 200, out)
-		return
 	}
+}
+
+func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 	status, code := 503, "UNAVAILABLE"
 	switch {
 	case errors.Is(err, errExpired):
@@ -287,4 +312,49 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		return s.owner.PrepareContent(ctx, v, s.local, newOperation(), edit)
 	}) == nil
 	return reply(attached)
+}
+
+// managedReplies holds the acknowledgments of recent committed management
+// requests, so a browser whose reply was lost can retry the same bytes.
+// Another request under a recorded operation ID is a conflict.
+type managedReplies struct {
+	sync.Mutex
+	order   []string
+	replies map[string]managedReply
+}
+
+type managedReply struct {
+	transport [32]byte
+	ack       any
+}
+
+const managedReplyLimit = 256
+
+func (m *managedReplies) replay(operation string, transport [32]byte) (any, bool, error) {
+	m.Lock()
+	defer m.Unlock()
+	reply, ok := m.replies[operation]
+	switch {
+	case !ok:
+		return nil, false, nil
+	case reply.transport != transport:
+		return nil, true, colabstore.ErrConflict
+	}
+	return reply.ack, true, nil
+}
+
+func (m *managedReplies) record(operation string, transport [32]byte, ack any) {
+	m.Lock()
+	defer m.Unlock()
+	if m.replies == nil {
+		m.replies = map[string]managedReply{}
+	}
+	if _, ok := m.replies[operation]; !ok {
+		m.order = append(m.order, operation)
+	}
+	m.replies[operation] = managedReply{transport, ack}
+	if len(m.order) > managedReplyLimit {
+		delete(m.replies, m.order[0])
+		m.order = m.order[1:]
+	}
 }

@@ -44,7 +44,9 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	if !listed {
 		t.Fatal("no dated audit in the page list")
 	}
-	replace(source + "<p>The next save works.</p>")
+	if next := replace(source + "<p>The next save works.</p>"); next["count"].(float64) < 1 || next["seq"] == nil || next["envelopeHash"] == nil || next["streamId"] == nil {
+		t.Fatal("publication receipt", next)
+	}
 	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history"}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
