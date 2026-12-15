@@ -106,6 +106,10 @@ type Create struct {
 
 func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 	value, err := s.commitManagement(ctx, raw)
+	if err == nil {
+		// A management change may have advanced an epoch.
+		s.nudgeRekey()
+	}
 	var m Management
 	if err != nil || strict(raw, &m) != nil || m.Operation != "page.delete" {
 		return value, err

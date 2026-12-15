@@ -40,6 +40,7 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 			return
 		}
 		if changed {
+			s.nudgeRekey()
 			var sockets []*websocket.Conn
 			s.hub.Lock()
 			for peer := range s.peers {
