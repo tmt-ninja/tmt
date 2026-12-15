@@ -167,6 +167,16 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.memberLinkMouse(event) {
 		return
 	}
+	// A press outside the open message keeps its draft, closes it and gives
+	// the keys back to the list (app.rs mouse), so choosing another agent
+	// never leaves the first one's composer taking the keys (#7776).
+	if left(event, tui.MouseDown) && a.input != nil && a.input.compose == composeTalk && a.input.draftKey != nil &&
+		(a.inputBand == nil || !a.inputBand.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+		a.rememberDraft()
+		a.input = nil
+		a.updateMentions()
+		a.focus = 0
+	}
 	if !a.modalOpen() && a.selectionMouse(event, time.Now()) {
 		return
 	}
@@ -221,6 +231,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		if hit.kind != hitRow || !hit.area.Contains(at) {
 			continue
 		}
+		// A click on a row puts focus on the list first (focus_at), so the
+		// chat's composer stops taking keys once another agent is chosen.
+		a.focus = 0
 		a.notice = nil
 		a.workspaceSelect(hit.row)
 		double := a.lastClick != nil && a.lastClick.row == hit.row && a.nowMS-a.lastClick.atMS <= doubleClickMS
