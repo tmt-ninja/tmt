@@ -241,111 +241,56 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		}
 	}
 	reload()
-	refreshed, lastInput := time.Now(), time.Now()
 	var terminal terminalWorker
 	defer terminal.stop()
-	overlay := board.OverlayOpen()
-	renewMouse := false
-	var animate <-chan time.Time
-	paint := func(frame *tui.Buffer) error {
-		animate = nil
-		if delay := board.AnimationDelay(); delay > 0 {
-			animate = time.After(delay)
-		}
+	write := func(frame *tui.Buffer) error {
 		if text := output.paint(board, frame); text != "" {
 			_, err := out.WriteString(beginFrame + text + endFrame)
 			return err
 		}
 		return nil
 	}
-	for {
-		actions.Submit(board.TakeJobs()...)
-		runs.Submit(board.RunJobs()...)
-		if board.WantsReload() {
-			refreshed = time.Now()
-			reload()
-		}
-		if job, ok := board.ViewJob(time.Now()); ok {
-			actions.Submit(job)
-		}
-		if board.Quit() {
-			return 0
-		}
-		// A due reload ends the session; the caller restores the terminal
-		// and runs the board again in this process.
-		if board.ReloadDue(time.Now(), lastInput) {
-			return 0
-		}
-		// Multiplexers can drop the request without notifying the board.
-		if renewMouse || overlay && !board.OverlayOpen() {
-			if _, err := out.WriteString(mouseReports); err != nil {
-				return 1
-			}
-			renewMouse = false
-		}
-		overlay = board.OverlayOpen()
-		width, height, err := term.GetSize(int(out.Fd()))
-		if err == nil && width > 0 && height > 0 {
-			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
+	loop := &boardLoop{
+		board:   board,
+		input:   input,
+		ticks:   ticker.C,
+		signals: signals,
+		report:  report,
+		events:  [4]<-chan ops.BoardEvent{actions.Events(), terminal.events, reads.Events(), runs.Events()},
+		size: func() (int, int, error) {
+			return term.GetSize(int(out.Fd()))
+		},
+		frame: func(width, height uint16) error {
+			frame := board.Draw(width, height)
 			terminal.sync(board.SyncTerminal())
-			if paint(frame) != nil {
-				return 1
+			if err := write(frame); err != nil {
+				return err
 			}
 			trace.Drawn(board)
 			// The painted frame decides the selected conversation's read.
 			reads.Submit(board.ReadJobs()...)
-		}
-	waitEvent:
-		select {
-		case <-animate:
-			if frame := board.Animate(uint64(time.Now().UnixMilli())); frame != nil {
-				if paint(frame) != nil {
-					return 1
-				}
-			} else {
-				animate = nil
-			}
-			goto waitEvent
-		case <-report:
+			return nil
+		},
+		pulse:         write,
+		apply:         func(event tui.Event) { trace.Input(board, event) },
+		submitActions: actions.Submit,
+		submitRuns:    runs.Submit,
+		reload:        reload,
+		requestMouse: func() error {
+			_, err := out.WriteString(mouseReports)
+			return err
+		},
+		keyboard: func() error {
 			keyboard.enhanced = true
-			if _, err := out.WriteString(keyboard.enable()); err != nil {
-				return 1
-			}
-			board.SetKeyboardEnhanced(true)
-			report = nil
-		case event, ok := <-input:
-			if !ok {
-				return 0
-			}
-			lastInput = time.Now()
-			renewMouse = event.Kind == tui.EventFocusGained
-			trace.Input(board, event)
-		case event := <-actions.Events():
-			board.Apply(event)
-		case event := <-terminal.events:
-			board.Apply(event)
-		case event := <-reads.Events():
-			board.Apply(event)
-		case event := <-runs.Events():
-			board.Apply(event)
-		case signal := <-signals:
-			if signal == sys.TerminalSuspendSignal() {
-				if err := tty.suspend(); err != nil {
-					return 1
-				}
-			} else if !sys.IsTerminalResize(signal) {
-				return 128 + sys.TerminalSignalNumber(signal)
-			}
-			output.previous = nil
-			renewMouse = true
-		case <-ticker.C:
-			if every := board.Refresh(); every != nil && time.Since(refreshed) >= *every {
-				refreshed = time.Now()
-				renewMouse = true
-				reload()
-			}
-		}
+			_, err := out.WriteString(keyboard.enable())
+			return err
+		},
+		suspend:    tty.suspend,
+		invalidate: func() { output.previous = nil },
 	}
+	status := loop.run()
+	trace.Loop(loop.draws, loop.pulses)
+	return status
 }
 
 // Main is tmt-ops with its concurrent owners.

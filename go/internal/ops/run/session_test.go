@@ -204,7 +204,16 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	}
 
 	var milestones []string
+	loops := 0
 	for _, row := range traceRecords(t, timing) {
+		if row.Event == "loop" {
+			// The session's frame count: the opening board, Help open and
+			// closed, and the Ctrl-R refresh each paint at least once.
+			if loops++; row.Draws < 3 {
+				t.Fatalf("the loop record counts %d frames", row.Draws)
+			}
+			continue
+		}
 		if row.Event == "stage" {
 			if strings.HasPrefix(row.Stage, "startup.") {
 				milestones = append(milestones, row.Stage)
@@ -212,6 +221,9 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		} else {
 			milestones = append(milestones, row.Event)
 		}
+	}
+	if loops != 1 {
+		t.Fatalf("%d loop records", loops)
 	}
 	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.Config::load,first_frame,fresh_board" {
 		t.Fatalf("startup order %s", got)
@@ -275,7 +287,10 @@ func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
 	}
 }
 
-type traceRow struct{ Event, Stage, Key, Modifiers, Effect, Status string }
+type traceRow struct {
+	Event, Stage, Key, Modifiers, Effect, Status string
+	Draws                                        int
+}
 
 func traceRecords(t *testing.T, path string) []traceRow {
 	t.Helper()

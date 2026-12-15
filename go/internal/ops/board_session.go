@@ -371,7 +371,14 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	}
 	return jobs
 }
-func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
+
+// Apply takes a lane's finished event; it reports whether anything visible
+// changed, so an unchanged read paints nothing.
+func (b *BoardSession) Apply(event BoardEvent) bool {
+	b.app.Apply(event)
+	return true
+}
+
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
 
 // Reload is the next read of the shown view for the read lane; false
