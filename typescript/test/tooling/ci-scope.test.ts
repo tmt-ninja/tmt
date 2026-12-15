@@ -5216,6 +5216,40 @@ describe('required CI gate', () => {
     const nativeBuild = binaries.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
+    // Both implementations use the same Core, Remote, app and provider fixture.
+    const arms = `colab: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && '["rust","go"]' || '["rust"]') }}`;
+    for (const id of ['colab-served', 'colab-acceptance']) {
+      const leg = job(id);
+      expect(leg).toContain(arms);
+      expect(leg).toContain('fail-fast: false');
+      expect(leg).toMatch(/^      group: .*\$\{\{ matrix\.colab \}\}/m);
+    }
+    expect(binaries).toContain('candidate_sha: ${{ steps.candidate.outputs.sha }}');
+    expect(binaries).toContain('name: colab-go-candidate');
+    expect(binaries).toContain('sha256sum go/bin/tmt-colab');
+    const candidateBuild = binaries.indexOf(
+      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab'
+    );
+    expect(candidateBuild).toBeGreaterThan(appBuild);
+    const servedCandidate = job('colab-served');
+    expect(servedCandidate).toContain("- &download-colab-go\n        if: matrix.colab == 'go'");
+    expect(servedCandidate).toContain('name: colab-go-candidate');
+    const install = servedCandidate.slice(
+      servedCandidate.indexOf('- &install-colab-go'),
+      servedCandidate.indexOf('# Last:')
+    );
+    expect(install).toContain("if: matrix.colab == 'go'");
+    expect(install).toContain('CANDIDATE_SHA: ${{ needs.colab-binaries.outputs.candidate_sha }}');
+    const digest = install.indexOf(
+      `test "$(sha256sum "$candidate" | cut -d' ' -f1)" = "$CANDIDATE_SHA"`
+    );
+    expect(digest).toBeGreaterThan(0);
+    expect(
+      install.indexOf('install -m 0755 "$candidate" go/bin/real-binaries/tmt-colab')
+    ).toBeGreaterThan(digest);
+    expect(job('colab-acceptance')).toContain(
+      '- *place-colab-binaries\n      - *download-colab-go\n      - *install-colab-go\n      - name: Record the tested source'
+    );
     // Only Colab still needs a Cargo build.
     expect(binaries.match(/cargo build /g)).toHaveLength(1);
     expect(binaries).toContain(
@@ -5376,7 +5410,9 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('"${files[@]}"');
     expect(acceptance).not.toContain('--shard=');
     expect(acceptance).toContain('-${{ matrix.shard }}\n      # A label edit must never cancel');
-    expect(acceptance).toContain('name: colab-acceptance-results-${{ matrix.shard }}');
+    expect(acceptance).toContain(
+      'name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}'
+    );
     expect(acceptance).not.toContain('continue-on-error');
     expect(acceptance).not.toContain('|| true');
     const upload = acceptance.slice(
