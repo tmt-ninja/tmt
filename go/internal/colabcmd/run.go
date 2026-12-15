@@ -40,8 +40,15 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		fmt.Fprintln(stdout, "colab", Version)
 		return 0
 	}
+	if len(args) > 0 && args[0] == "skill" && !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
+		if err := printSkill(stdout, app, args[1:]); err != nil {
+			fmt.Fprintln(stderr, "COLAB_ERROR:", err.Error())
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: serve, stop, settings, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
