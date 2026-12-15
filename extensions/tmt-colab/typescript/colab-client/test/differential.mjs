@@ -1,6 +1,9 @@
 import { chromium, firefox, webkit } from 'playwright';
 import ts from 'typescript';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -29,26 +32,33 @@ const fixtureEnvelope = {
   ciphertext: Buffer.from(fixture.ciphertext, 'hex').toString('base64url'),
   signature: Buffer.from(fixture.signature, 'hex').toString('base64url'),
 };
+// Build once from this checkout. A fresh directory prevents a failed build
+// from falling back to an installed or stale peer.
+const goRoot = fileURLToPath(new URL('../../../../go/', root));
+const peerDir = mkdtempSync(join(tmpdir(), 'colab-browser-'));
+process.once('exit', () => rmSync(peerDir, { recursive: true, force: true }));
+const peer = join(peerDir, 'interop');
+const build = spawnSync(
+  'go',
+  ['test', '-c', '-mod=readonly', '-o', peer, './internal/colabmodel'],
+  {
+    cwd: goRoot,
+    env: { ...process.env, GOWORK: 'off' },
+    encoding: 'utf8',
+    timeout: 180000,
+  },
+);
+if (build.status !== 0 || build.error)
+  throw new Error(`Go interop build failed: ${build.error ?? build.stderr}`);
 function native(input, example = 'browser_conformance') {
-  const result = spawnSync(
-    'cargo',
-    [
-      process.env.COLAB_RUST_TOOLCHAIN ?? '+1.97.0',
-      'run',
-      '--quiet',
-      '--offline',
-      '--locked',
-      '--manifest-path',
-      fileURLToPath(new URL('../../../../rust/Cargo.toml', root)),
-      '-p',
-      'tmt-colab-model',
-      '--example',
-      example,
-    ],
-    { input: JSON.stringify(input), encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 },
-  );
+  const result = spawnSync(peer, [example], {
+    input: JSON.stringify(input),
+    encoding: 'utf8',
+    timeout: 60000,
+    maxBuffer: 1024 * 1024,
+  });
   if (result.status !== 0 || result.error)
-    throw new Error(`Rust interop failed: ${result.error ?? result.stderr}`);
+    throw new Error(`Go interop failed: ${result.error ?? result.stderr}`);
   return JSON.parse(result.stdout);
 }
 const nativeEnvelope = native({
@@ -117,13 +127,14 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const results = [];
-const rustToolchain = process.env.COLAB_RUST_TOOLCHAIN ?? '+1.97.0';
 const source = spawnSync('git', ['rev-parse', 'HEAD'], {
   cwd: fileURLToPath(root),
   encoding: 'utf8',
   timeout: 10000,
 });
-const rust = spawnSync('rustc', [rustToolchain, '--version'], {
+const go = spawnSync('go', ['version', peer], {
+  cwd: goRoot,
+  env: { ...process.env, GOWORK: 'off' },
   encoding: 'utf8',
   timeout: 10000,
 });
@@ -145,8 +156,7 @@ const metadata = {
     .digest('hex'),
   node: process.version,
   playwright: createRequire(import.meta.url)('playwright/package.json').version,
-  rustToolchain,
-  rustc: rust.status === 0 ? rust.stdout.trim() : 'unavailable',
+  goToolchain: go.status === 0 ? go.stdout.trim().split(' ').at(-1) : 'unavailable',
   platform: process.platform,
   arch: process.arch,
   runnerImage: process.env.ImageVersion ?? null,
@@ -969,10 +979,10 @@ const opened = strictResults.flatMap((r) =>
   }),
 );
 if (opened.length !== strictEngines.length * 4 || opened.some((v) => v !== true))
-  throw new Error('Incomplete browser-to-Rust interop');
+  throw new Error('Incomplete browser-to-Go interop');
 console.log(`Selected engines: ${engines.join(', ')}`);
 console.log(
-  `Ciphertext interoperability: Rust to all${strictEngines.length} browsers; all${opened.length} fresh browser seals to Rust`,
+  `Ciphertext interoperability: Go to all ${strictEngines.length} browsers, all ${opened.length} fresh browser seals to Go`,
 );
 console.log(
   engines

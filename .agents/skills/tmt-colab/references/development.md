@@ -317,16 +317,16 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-client install --froz
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-client --fail-if-no-match check
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-client --fail-if-no-match test
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-client exec playwright install chromium firefox webkit
-(cd rust && cargo build --locked -p tmt-colab-model --example browser_conformance --example browser_authority)
 COLAB_REPORT=/tmp/colab-browser-results.json corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-client --fail-if-no-match test:browser
 ```
 
 Add `--with-deps` to the Playwright install on Linux. The harness requires Chromium,
 Firefox and WebKit, every strict Ed25519 row and the accepted controls; missing or
-skipped engines fail. Build the two Rust examples first so cold compilation does not
-consume its bounded native-call deadline. `COLAB_RUST_TOOLCHAIN` (default `+1.97.0`),
-`COLAB_CHROMIUM_EXECUTABLE`, `COLAB_FIREFOX_EXECUTABLE` and `COLAB_WEBKIT_EXECUTABLE`
-select toolchain and binaries; launch failures never skip an engine.
+skipped engines fail. Use the Go toolchain from `go/go.mod`. The harness builds the
+Colab model test binary from the checkout before any browser runs. Its conformance
+and authority modes use separate call deadlines. A build or launch failure fails
+the run. `COLAB_CHROMIUM_EXECUTABLE`, `COLAB_FIREFOX_EXECUTABLE` and
+`COLAB_WEBKIT_EXECUTABLE` select the browser binaries.
 `test:browser --engines chromium` (no extra `--`) is a scoped diagnostic, not a
 three-engine pass. The report retains source/toolchain/browser identity, frozen input
 hashes, lifecycle timings, last started/completed checks and failure stacks. Progress
