@@ -45,10 +45,11 @@ Only a successful cadence skip on main enqueues a deferred run. Its push summary
 links the run and the `release-cut-deferred-main` key. A second skip joins the
 existing pending run with its original timer. The protected `release-deferred`
 environment waits 55 minutes outside the cut lock, without holding a runner.
-After the wait the run acquires `release-cut`, verifies the environment and the
-origin's exact successful skip attempt, and independently checks 55 elapsed minutes.
-A newer live admission supersedes it. Otherwise it reads fresh main and uses the
-usual allocation path, including the no-change exit. Missing protection or
+After the wait the run acquires `release-cut` and checks out live main once for
+both tooling and source. It verifies the environment and the origin's exact
+successful skip attempt, and independently checks 55 elapsed minutes.
+A newer live admission supersedes it. Otherwise it verifies the checkout remains
+on main's history and uses the usual allocation path, including the no-change exit. Missing protection or
 incomplete history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass push cadence.
 

@@ -72,7 +72,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          # After the protected wait, capture trusted main under the cut lock.
+          ref: ${{ needs.deferred-wait.result == 'success' && 'refs/heads/main' || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: Decide whether this run changes anything
@@ -124,6 +125,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LIVE: ${{ steps.mode.outputs.live }}
+          DEFERRED: ${{ needs.deferred-wait.result == 'success' }}
           PRODUCT: ${{ inputs.product != 'all' && inputs.product || '' }}
           VERSION: ${{ inputs.version }}
         run: node typescript/scripts/release-cut-live.mjs > "$RUNNER_TEMP/release-cut-plan.json"

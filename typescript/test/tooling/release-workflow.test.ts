@@ -1031,6 +1031,10 @@ describe('live main release cuts (release.yml)', () => {
     expect(wait).not.toContain('concurrency:');
     expect(cut).toContain('needs: deferred-wait');
     expect(cut).toContain(
+      "ref: ${{ needs.deferred-wait.result == 'success' && 'refs/heads/main' || github.sha }}"
+    );
+    expect(cut).toContain("DEFERRED: ${{ needs.deferred-wait.result == 'success' }}");
+    expect(cut).toContain(
       "inputs.deferred_origin != '' && needs.deferred-wait.result == 'success'"
     );
     expect(cut).toContain(
@@ -1894,7 +1898,14 @@ describe('write access and release code', () => {
       for (const [jobName, text] of jobs(workflow)) {
         const writes = /^ {6}[a-z-]+: write$/m.test(text);
         const checksOutRelease = [...text.matchAll(/^ {10}ref: (.+)$/gm)].some(
-          ([, ref]) => ref !== '${{ github.sha }}'
+          ([, ref]) =>
+            ref !== '${{ github.sha }}' &&
+            !(
+              name === 'release.yml' &&
+              jobName === 'cut' &&
+              ref ===
+                "${{ needs.deferred-wait.result == 'success' && 'refs/heads/main' || github.sha }}"
+            )
         );
         expect(writes && checksOutRelease, `${name} job ${jobName}`).toBe(false);
       }
