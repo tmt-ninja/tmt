@@ -204,12 +204,21 @@ list, or uses bounded apt on a miss.
 Browser downloads stay separate.
 The Colab three-engine safety net retains Playwright's own dependency installation.
 
-[Design gallery audits](../../../../.github/workflows/design-gallery.yml) run hourly
-on main, outside PR, merge-group and main-push CI. Three Chromium gallery shards
-and the TUI docs matrix entry keep their 15-minute limits, negative controls and
-seven-day failure traces. Only the serialized failure reporter can write issues.
-It creates or updates one tracking issue with the main SHA and run link.
-The browser leaf checks and Colab chrome gate remain in CI.
+`browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
+in Chromium, with seeded negative controls. It is one matrix job under one gate: three gallery
+shards (`test:browser --shard N/3`) and a parallel TUI docs entry (`test:tui-docs`), each within
+the 15-minute limit, with fail-fast off.
+`browser_ui` selects `design/browser-ui/**`,
+`design/tokens/**`, the Ops oracle and CLI theme the TUI docs read at build time, and the
+closed CI/tooling/workspace inputs in `ci-scope.mjs`; a tooling
+guard follows the gallery's local import graph and refuses inputs outside that selector.
+PR and merge-group diffs select it independently of native scope; main-full and weekly/manual
+full runs also select it. Unrelated product-only changes and cache seeds do not. It uses the
+same pinned Chromium cache and `install-chromium-deps` action as `colab-chrome`.
+The existing `Native package matrix` requires selected success (unselected means skipped),
+and complete-main includes it; no required-check name changes. Only synthetic gallery
+failure traces are retained, one artifact per matrix entry, for seven days. The leaf remains developer tooling, with no
+product or tmux fixture.
 
 ## Trusted main verification
 

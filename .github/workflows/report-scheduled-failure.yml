@@ -20,7 +20,6 @@ jobs:
         run: |
           set -euo pipefail
           case "$AUDIT" in
-            'Design gallery audits') title='Design gallery audits failing on main'; marker='<!-- hourly-design-gallery -->' ;;
             go) title='Nightly Go race failing on main'; marker='<!-- nightly-go-race -->' ;;
             'Colab browser verification') title='Nightly Colab stress failing on main'; marker='<!-- nightly-colab-stress -->' ;;
             *) echo "Unknown scheduled audit" >&2; exit 1 ;;

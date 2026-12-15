@@ -53,6 +53,7 @@ import {
   selectColabApp,
   selectColabHarness,
   selectColabChrome,
+  selectBrowserUi,
   selectRendererProof,
   selectWireContracts,
   selectColabServed,
@@ -299,6 +300,7 @@ describe('complete trusted-main verification', () => {
       'native',
       'native_notices',
       'colab_chrome',
+      'browser_ui',
     ]) {
       const needs = completeNeeds();
       needs.changes.outputs![key] = 'false';
@@ -2478,6 +2480,7 @@ describe('CI diff and command integration', () => {
         colab_served: 'false',
         colab_acceptance: 'false',
         colab_chrome: 'false',
+        browser_ui: 'false',
         native_scope: 'ops',
         renderer_proof: 'false',
         wire_contracts: 'false',
@@ -2744,6 +2747,7 @@ describe('CI diff and command integration', () => {
   ])('leaves standalone TUI docs inputs with the existing required selectors: %s', (file) => {
     expect(selectColabApp([file])).toBe(false);
     expect(selectColabChrome([file])).toBe(true);
+    expect(selectBrowserUi([file])).toBe(true);
   });
 
   // #7354: the Colab bundle compiles remote-client's `registered-doors` and every file it imports.
@@ -3092,6 +3096,12 @@ describe('CI diff and command integration', () => {
       expect(chromeQueue.evidence).toContain('Colab cross-screen chrome spec selection');
       expect(select(['full']).outputs.colab_chrome).toBe('false');
       expect(select(['seed']).outputs.colab_chrome).toBe('false');
+      git(['checkout', '--quiet', '--detach', base]);
+      const galleryHead = commit('design/browser-ui/gallery/main.tsx', 'gallery');
+      expect(select(['merge-group', galleryHead]).outputs.browser_ui).toBe('true');
+      expect(select([base, galleryHead]).outputs.browser_ui).toBe('true');
+      expect(select(['full']).outputs.browser_ui).toBe('true');
+      expect(select(['seed']).outputs.browser_ui).toBe('false');
       git(['checkout', '--quiet', '--detach', base]);
       commit('extensions/tmt-colab/typescript/app/src/style.css', 'browser');
       const browserTip = commit(
@@ -3723,6 +3733,19 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       expect(job(go, id)).toContain("github.event_name != 'schedule'");
     const report = job(go, 'report-nightly');
     expect(report).toContain("failure() && github.event_name == 'schedule'");
+    const reporter = readFileSync(
+      new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
+      'utf8'
+    );
+    expect(reporter).toContain(
+      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    );
+    expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
+    expect(reporter).toContain('<!-- nightly-go-race -->');
+    expect(reporter).toContain('<!-- nightly-colab-stress -->');
+    expect(reporter).not.toContain('actions/checkout');
+    expect(reporter).toContain('gh api --method PATCH');
+    expect(reporter).toContain('gh api --method POST');
     expect(report).toContain('needs: race');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
     expect(report).toContain('issues: write');
@@ -4184,14 +4207,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       ],
       ['browser-ui', 'Run design gallery audits', '"design/browser-ui/test-results"'],
     ]) {
-      const workflow =
-        name === 'browser-ui'
-          ? readFileSync(
-              new URL('../../../.github/workflows/design-gallery.yml', import.meta.url),
-              'utf8'
-            )
-          : ci;
-      const job = workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0];
+      const job = ci.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0];
       const baseline = job
         .split('      - name: Record browser disk baseline\n')[1]
         .split('      - name:')[0];
@@ -5277,8 +5293,35 @@ it('rejects hostname commit addresses on pull requests first in Code quality', (
   expect(quality).toContain('test/tooling/pr-commit-email-check.test.ts');
 });
 
-describe('hourly browser UI gallery audits', () => {
-  it('keeps the remaining CI gate selection fail closed', () => {
+describe('browser UI gallery gate', () => {
+  it('selects the complete leaf and closed shared build inputs without unrelated products', () => {
+    for (const input of [
+      'design/browser-ui/gallery/main.tsx',
+      'design/browser-ui/e2e/design-audit.spec.ts',
+      'design/tokens/browser.css',
+      '.github/workflows/ci.yml',
+      'typescript/scripts/ci-scope.mjs',
+      'typescript/scripts/ci-scope.d.mts',
+      'typescript/test/tooling/ci-scope.test.ts',
+      'typescript/pnpm-lock.yaml',
+      'typescript/pnpm-workspace.yaml',
+      'typescript/package.json',
+      'typescript/scripts/lint-config.mjs',
+      '.github/actions/setup-tooling/action.yml',
+      '.github/actions/apt-install/action.yml',
+      '.github/actions/install-chromium-deps/action.yml',
+      'go/internal/ops/testdata/board/home/tests/oracle.json',
+      'rust/crates/tmt-cli-style/src/theme.rs',
+    ])
+      expect(selectBrowserUi([input]), input).toBe(true);
+    for (const input of [
+      'site/src/main.tsx',
+      'extensions/tmt-colab/typescript/app/src/router.tsx',
+      'extensions/tmt-remote/rust/tmt-remote/src/main.rs',
+      'README.md',
+    ])
+      expect(selectBrowserUi([input]), input).toBe(false);
+    expect(selectBrowserUi([])).toBe(false);
     for (const result of ['failure', 'cancelled', 'skipped', ''])
       expect(ciGatePasses('true', [result])).toBe(false);
     expect(ciGatePasses('true', [])).toBe(false);
@@ -5286,7 +5329,36 @@ describe('hourly browser UI gallery audits', () => {
     expect(ciGatePasses('false', ['skipped'])).toBe(true);
   });
 
-  it('keeps every local non-test gallery import within the design tree', () => {
+  it('selects main and scheduled/manual full runs, but never cache-only seeds', () => {
+    const output = (mode: string) => {
+      let text = '';
+      runCiScope([mode], {
+        cwd: '/unused',
+        stdout: {
+          write: (value: string) => {
+            text += value;
+          },
+        },
+        stderr: { write() {} },
+      });
+      return Object.fromEntries(
+        text
+          .trim()
+          .split('\n')
+          .map((line) => line.split('='))
+      );
+    };
+    expect(output('main-full').browser_ui).toBe('true');
+    expect(output('full').browser_ui).toBe('true');
+    expect(output('seed').browser_ui).toBe('false');
+  });
+
+  it('selects every file the TUI docs read at build time', async () => {
+    const { sources } = await import('../../../design/browser-ui/docs/tui/generate.mjs');
+    for (const source of sources) expect(selectBrowserUi([source]), source).toBe(true);
+  });
+
+  it('keeps every local non-test gallery import within the selector', () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const seen = new Set<string>();
     const outside: string[] = [];
@@ -5294,7 +5366,7 @@ describe('hourly browser UI gallery audits', () => {
       if (seen.has(file)) return;
       seen.add(file);
       const relative = path.relative(root, file).split(path.sep).join('/');
-      if (!/^design\/(browser-ui|tokens)\//.test(relative)) {
+      if (!selectBrowserUi([relative])) {
         outside.push(relative);
         return;
       }
@@ -5349,43 +5421,22 @@ describe('hourly browser UI gallery audits', () => {
     visit(path.join(root, 'design/browser-ui/vite.gallery.config.ts'));
     expect(seen.size).toBeGreaterThan(20);
     expect(outside).toEqual([]);
+    // A future relative import cannot silently add an unselected product input.
+    expect(selectBrowserUi(['extensions/tmt-colab/typescript/app/src/router.tsx'])).toBe(false);
   });
 
-  it('runs the same Chromium matrix hourly with a single serialized issue writer', () => {
+  it('uses the existing Chromium install verbatim and gates the selected job', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const job = (name: string) =>
       ci.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[a-z0-9-]+:\n/)[0] ?? '';
-    const workflow = readFileSync(
-      new URL('../../../.github/workflows/design-gallery.yml', import.meta.url),
-      'utf8'
-    );
-    const [browser, report] = workflow.split('\n  report:\n');
-    expect(browser).toContain("on:\n  schedule:\n    - cron: '17 * * * *'");
-    expect(browser).not.toMatch(/pull_request|push:|merge_group|issues: write/);
-    expect(browser).toContain("if: github.ref == 'refs/heads/main'");
-    expect(report).toContain("needs.browser-ui.result == 'failure'");
-    expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
-    expect(report).toContain('issues: write');
-    const reporter = readFileSync(
-      new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
-      'utf8'
-    );
-    expect(reporter).toContain(
-      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
-    );
-    expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
-    expect(reporter).toContain('<!-- hourly-design-gallery -->');
-    expect(reporter).toContain('<!-- nightly-go-race -->');
-    expect(reporter).toContain('<!-- nightly-colab-stress -->');
-    expect(reporter).not.toContain('actions/checkout');
-    expect(reporter).toContain('gh api --method PATCH');
-    expect(reporter).toContain('gh api --method POST');
+    const browser = job('browser-ui');
     const chrome = job('colab-chrome');
     const chromiumSteps = (text: string) =>
       text.slice(
         text.indexOf('      - name: Point Playwright'),
         text.indexOf('      - name: Install pinned Rust toolchain')
       );
+    expect(browser).toContain("needs.changes.outputs.browser_ui == 'true'");
     expect(browser).toContain('runs-on: ubuntu-24.04');
     expect(browser).toContain('timeout-minutes: 15');
     expect(browser).toContain('test:browser --workers=2 --shard=${{ matrix.shard }}/3');
@@ -5407,9 +5458,13 @@ describe('hourly browser UI gallery audits', () => {
         .replaceAll('design/browser-ui', 'extensions/tmt-colab/typescript/app')
         .replaceAll('@tmt/browser-ui', '@tmt/colab-app')
     ).toBe(chromiumSteps(chrome));
-    expect(job('browser-ui')).toBe('');
-    expect(ci).not.toMatch(/browser_ui|BROWSER_UI_|needs\.browser-ui/);
-    expect(MAIN_FULL_JOBS).not.toContain('browser-ui');
+    const gate = job('native-install-gate');
+    expect(gate).toMatch(/needs:[\s\S]*browser-ui,/);
+    expect(gate).toContain('BROWSER_UI_SELECTED: ${{ needs.changes.outputs.browser_ui }}');
+    expect(gate).toContain('BROWSER_UI_RESULT: ${{ needs.browser-ui.result }}');
+    expect(gate).toContain('gate "$BROWSER_UI_SELECTED" "$BROWSER_UI_RESULT"');
+    expect(job('complete-main')).toContain('      - browser-ui\n');
+    expect(MAIN_FULL_JOBS).toContain('browser-ui');
   });
 });
 
