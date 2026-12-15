@@ -15,7 +15,6 @@
     "command-options.e2e.test.ts": 2,
     "completion.e2e.test.ts": 17,
     "direct-session.e2e.test.ts": 17,
-    "discovery.e2e.test.ts": 4,
     "driver-consent.e2e.test.ts": 2,
     "exchange-attention.e2e.test.ts": 7,
     "exchange-retention.e2e.test.ts": 2,
