@@ -12,7 +12,6 @@ import {
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import {
-  baseImageKey,
   dependencyCacheKey,
   inspectDependencyCache,
   renderDependencyDockerfile,
@@ -529,59 +528,6 @@ COPY typescript/pnpm-workspace.yaml typescript/
         install
     )
   ).toEqual(['other: /workspace/design/browser-ui/package.json']);
-});
-
-it('keys the E2E base by compiled inputs but always overlays current Go and test sources', () => {
-  expect(baseImageKey(root)).toMatch(/^[a-f0-9]{64}$/);
-  const directory = mkdtempSync(path.join(tmpdir(), 'tmt-e2e-base-'));
-  const recipe = path.join(directory, 'typescript/test/e2e/Dockerfile');
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8' });
-    expect(result.status, result.stderr).toBe(0);
-  };
-  try {
-    git('init', '-q');
-    mkdirSync(path.dirname(recipe), { recursive: true });
-    mkdirSync(path.join(directory, 'rust'));
-    const text =
-      'FROM rust AS native-tests\nCOPY rust/ ./\nFROM node AS e2e-base\nCOPY pnpm-lock.yaml ./\nFROM golang:1 AS go-cli\nCOPY . .\n';
-    writeFileSync(recipe, text);
-    writeFileSync(path.join(directory, '.dockerignore'), 'target');
-    const update = (file: string, value: string) => {
-      writeFileSync(path.join(directory, file), value);
-      git('add', '.');
-      git(
-        '-c',
-        'user.name=fixture',
-        '-c',
-        'user.email=fixture@example.invalid',
-        '-c',
-        'commit.gpgSign=false',
-        'commit',
-        '-qm',
-        'fixture'
-      );
-    };
-    update('rust/main.rs', 'first');
-    expect(() => baseImageKey(directory)).toThrow('Incomplete');
-    update('pnpm-lock.yaml', 'one');
-    const first = baseImageKey(directory);
-    update('scenario.e2e.test.ts', 'new scenario');
-    update('main.go', 'new Go');
-    expect(baseImageKey(directory)).toBe(first);
-    update('rust/main.rs', 'second');
-    const compiled = baseImageKey(directory);
-    expect(compiled).not.toBe(first);
-    update('pnpm-lock.yaml', 'two');
-    const locked = baseImageKey(directory);
-    expect(locked).not.toBe(compiled);
-    writeFileSync(recipe, text.replace('FROM node', 'FROM node:26'));
-    expect(baseImageKey(directory)).not.toBe(locked);
-    writeFileSync(recipe, text.replace('COPY rust/', 'COPY *.rs'));
-    expect(() => baseImageKey(directory)).toThrow('Unsupported E2E input');
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
 });
 
 it('keys E2E dependency archives by dependency bytes and auto-target paths, not ordinary source', () => {

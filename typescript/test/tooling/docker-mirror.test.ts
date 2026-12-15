@@ -121,7 +121,7 @@ docker() {
     expect(ci.match(/uses: \.\/\.github\/actions\/setup-docker-mirror/g)).toHaveLength(2);
     expect(ci).toContain('steps: *docker-e2e-steps');
     expect(ci.indexOf('Configure the hosted Docker mirror')).toBeLessThan(
-      ci.indexOf('Run Docker end-to-end tests on a cold base')
+      ci.indexOf('Run Docker end-to-end tests')
     );
     expect(ci.lastIndexOf('Configure the hosted Docker mirror')).toBeLessThan(
       ci.indexOf('Build the verification-only Alpine environment')

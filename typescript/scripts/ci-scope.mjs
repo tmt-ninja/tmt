@@ -1224,7 +1224,6 @@ export const MAIN_FULL_JOBS = [
   'go-tests',
   'go-race',
   'unit-tests',
-  'docker-e2e-build',
   'docker-e2e-shard-1',
   'docker-e2e-shard-2',
   'docker-e2e-shard-3',
@@ -1255,14 +1254,9 @@ export function admitMainFull(context, readMain) {
 /** A main full result cannot be supplied by a seed or an incomplete worker inventory. */
 export function mainFullGatePasses(context, needs) {
   if (!trustedMain(context) || !record(needs)) return false;
-  const hit = needs.changes?.outputs?.e2e_base_hit;
-  if (hit !== 'true' && hit !== 'false') return false;
   if (
     Object.keys(needs).length !== MAIN_FULL_JOBS.length ||
-    MAIN_FULL_JOBS.some((job) => {
-      const expected = job === 'docker-e2e-build' && hit === 'false' ? 'skipped' : 'success';
-      return !Object.hasOwn(needs, job) || needs[job]?.result !== expected;
-    })
+    MAIN_FULL_JOBS.some((job) => !Object.hasOwn(needs, job) || needs[job]?.result !== 'success')
   )
     return false;
   const outputs = needs.changes.outputs;
