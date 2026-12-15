@@ -148,6 +148,8 @@ remain independent of storage access.
 | `board.flow`             | Optional `window` and `cursor`                                                                                                                                                | [Board reads](#board-reads) with bucketed exchange counts and explicit kind coverage                                                                                                                                                                                                   |
 | `board.members`          | `{}`                                                                                                                                                                          | `identities` from the read-only member listing                                                                                                                                                                                                                                         |
 | `board.config`           | `{}`                                                                                                                                                                          | Global config path, resolved theme and user name, name source and theme diagnostic                                                                                                                                                                                                     |
+| `board.rooms`            | `{}`                                                                                                                                                                          | Active `rooms` in Core order, as in `room list --json`                                                                                                                                                                                                                                 |
+| `board.inbox`            | `identityId`, `limit?`                                                                                                                                                        | `identity`, `items`, `more` as in `inbox --json` without acknowledgement                                                                                                                                                                                                               |
 | `requests.list`          | `recipientId` and/or `roomId` (`roomId` alone: `since`), or `originatorId` + `view:"results"`/`"answers"`, or `view:"conversation"` + `memberId` (`since`); `limit`, `before` | `items`, `nextBefore` (room and conversation: also `changePosition`, `changedSince`; conversation: `viewerId`, `member`)                                                                                                                                                               |
 | `requests.show`          | `requestId`                                                                                                                                                                   | Request detail including retained prompt/final state; a passthrough adds its turn-output capture ([Passthrough](request-response-v1.md#passthrough))                                                                                                                                   |
 | `keptReplies.list`       | Optional `memberId`, `limit`, `before`                                                                                                                                        | `items`, `nextBefore` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                  |
@@ -212,7 +214,7 @@ create the root or read its files. `capabilities` remains a constant document.
 
 ## Board reads
 
-These v1 reads take no identity or originator. Check `capabilities.operations`
+These v1 reads take no envelope identity or originator. Check `capabilities.operations`
 before use. Each operation works on its own or in a persistent session.
 
 ### Flow
@@ -257,6 +259,19 @@ Other Core writes can also invalidate a cursor.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.
+
+### Rooms and inbox
+
+- `board.rooms` takes `{}` and returns `rooms` in the same order as
+  `room list --json`. Each active room has `id`, `name`, `revision`, `retired`
+  and `memberIds`. Empty lists are arrays. Core does no squad filtering.
+- `board.inbox` requires a canonical recipient UUID in `input.identityId`.
+  The optional integer `limit` is 1 through 200, default 50. A missing or
+  retired recipient returns `IDENTITY_NOT_FOUND`. Core does no caller lookup.
+  The result matches `inbox --identity <id> --limit N --json`, including
+  `identity`, `items` and `more`. Items retain `requestId`, nullable `from`,
+  `preparedAtMs`, `delivery`, `messageState`, nullable `preview` and optional
+  `roomId`. Reading does not acknowledge, claim or deliver requests.
 
 ## Recent agent responses
 

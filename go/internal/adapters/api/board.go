@@ -9,18 +9,23 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const (
 	boardFlow    = "board.flow"
 	boardMembers = "board.members"
 	boardConfig  = "board.config"
+	boardRooms   = "board.rooms"
+	boardInbox   = "board.inbox"
 )
 
 // BoardReads binds the CLI's read-only projections without invoking another tmt.
 type BoardReads struct {
 	Members func(context.Context, *storage.Storage) (any, error)
 	Config  func(context.Context) (any, error)
+	Rooms   func(context.Context, *storage.Storage) (any, error)
+	Inbox   func(context.Context, *storage.Storage, *core.Identity, uint64) (any, error)
 }
 
 type boardFlowSnapshot struct {
@@ -89,20 +94,27 @@ func (s *requestSession) respondBoard(ctx context.Context, req Request, now uint
 	if req.Operation == boardFlow {
 		return s.readBoardFlow(ctx, req.Input, now)
 	}
+	if req.Operation == boardInbox {
+		return s.readBoardInbox(ctx, req.Input)
+	}
 	if !emptyObject(req.Input) {
 		return nil, invalid()
 	}
 	var doc any
 	var err error
 	switch req.Operation {
-	case boardMembers:
-		if s.board.Members == nil {
+	case boardMembers, boardRooms:
+		read := s.board.Members
+		if req.Operation == boardRooms {
+			read = s.board.Rooms
+		}
+		if read == nil {
 			return nil, unavailable()
 		}
 		if fault := s.open(ctx); fault != nil {
 			return nil, fault
 		}
-		doc, err = s.board.Members(ctx, s.store)
+		doc, err = read(ctx, s.store)
 	case boardConfig:
 		if s.board.Config == nil {
 			return nil, unavailable()
@@ -111,6 +123,42 @@ func (s *requestSession) respondBoard(ctx context.Context, req Request, now uint
 	default:
 		return nil, invalid()
 	}
+	if err != nil || ctx.Err() != nil {
+		return nil, unavailable()
+	}
+	return doc, nil
+}
+
+func (s *requestSession) readBoardInbox(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+	var input struct {
+		ID    core.IdentityID `json:"identityId"`
+		Limit jsontext.Value  `json:"limit"`
+	}
+	if !decodeObject(raw, &input) || !core.IsCanonicalIdentityID(string(input.ID)) {
+		return nil, invalid()
+	}
+	var limit uint64 // zero selects the CLI default only when omitted
+	if input.Limit != nil && (json.Unmarshal(input.Limit, &limit) != nil || limit < 1 || limit > 200) {
+		return nil, invalid()
+	}
+	if s.board.Inbox == nil {
+		return nil, unavailable()
+	}
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	var recipient *core.Identity
+	if err := s.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		recipient, err = tx.Identities().FindByID(input.ID)
+		return err
+	}); err != nil {
+		return nil, unavailable()
+	}
+	if recipient == nil {
+		return nil, &Fault{Code: "IDENTITY_NOT_FOUND", Message: "The inbox identity was not found."}
+	}
+	doc, err := s.board.Inbox(ctx, s.store, recipient, limit)
 	if err != nil || ctx.Err() != nil {
 		return nil, unavailable()
 	}
