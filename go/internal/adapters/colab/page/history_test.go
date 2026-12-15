@@ -90,3 +90,36 @@ func TestDiscardHistoryKeepsAPageOfBlocks(t *testing.T) {
 		t.Fatal("blocks changed or revision kept", len(object(after.Content["blocks"])))
 	}
 }
+
+func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	page := id(7)
+	check(t, f.Create(ctx, page, f.local, Object{"html": "start", "meta": Object{"title": "Tail"}}))
+	read := func() *View {
+		v, err := f.Read(ctx, page)
+		check(t, err)
+		return v
+	}
+	edit := func(i int) {
+		job, err := f.PrepareContent(ctx, read(), f.local, id(400+i), colabdecoder.ContentEdit{Source: strings.Repeat(string(rune('p'+i)), 600_000)})
+		check(t, err)
+		f.commit(t, job, colabstore.New)
+	}
+	edit(0)
+	if combined, err := f.CombineOwnTail(ctx, read(), f.local); err != nil || combined {
+		t.Fatal("combined below the trigger", combined, err)
+	}
+	edit(1)
+	before := read()
+	combined, err := f.CombineOwnTail(ctx, before, f.local)
+	if err != nil || !combined {
+		t.Fatal("past 1 MiB not combined", err)
+	}
+	after := read()
+	used, err := after.Usage(f.local.ID)
+	check(t, err)
+	if after.Content["html"] != before.Content["html"] || used.Updates != 0 {
+		t.Fatal("combine changed the page or kept the tail", used)
+	}
+}

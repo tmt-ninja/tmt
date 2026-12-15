@@ -304,6 +304,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}
 	if accepted == colabstore.New && out.Status == "committed" {
 		s.announce(ctx, m)
+		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
 }
@@ -448,10 +449,35 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 }
 
 // combineOwnTail is best effort: the write is already durable, and the next
-// write tries again. It runs only where no page socket is open: a served
-// combine must also move every connected peer's view, which this does not.
+// write tries again. Open pages are told which checkpoints it stored.
 func (s *Server) combineOwnTail(ctx context.Context, page string) {
-	if v, err := s.owner.Read(ctx, page); err == nil {
-		_, _ = s.owner.CombineOwnTail(ctx, v, s.local)
+	v, err := s.owner.Read(ctx, page)
+	if err != nil {
+		return
+	}
+	if combined, err := s.owner.CombineOwnTail(ctx, v, s.local); err == nil && combined {
+		s.announceCheckpoints(ctx, page, s.local.ID)
+	}
+}
+
+// announceCheckpoints names one writer's stored checkpoints to every
+// subscribed page socket; the caller holds the hub. The notice grants
+// nothing: no cut or cursor moves.
+func (s *Server) announceCheckpoints(ctx context.Context, page, stream string) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, page)
+	if err != nil || snap.Streams[stream] == nil {
+		return
+	}
+	sc := scope{snap.Authority.Space, page, number(snap.Authority.Policy.Epoch)}
+	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+		cp, ok := snap.Streams[stream].Checkpoints[ns]
+		if !ok {
+			continue
+		}
+		for q := range s.peers {
+			if q.scope == sc && q.subscribed {
+				_ = q.send(sc, "checkpoint", object{"streamId": stream, "namespace": string(ns), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])})
+			}
+		}
 	}
 }
