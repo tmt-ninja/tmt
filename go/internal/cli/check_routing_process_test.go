@@ -122,6 +122,9 @@ if [ -n "${TMT_TEST_METADATA_BARRIER-}" ]; then
 		done
 	fi
 fi
+# TMT_TEST_TRANSPORT_FAULT=set-buffer fails the buffer load before it runs,
+# like the e2e wrapper's fault-before stage.
+if [ "$command:${TMT_TEST_TRANSPORT_FAULT-}" = set-buffer:set-buffer ]; then trace fault-before "$*"; exit 98; fi
 if [ -n "${TMT_TEST_SOCKET-}" ]; then
 	` + shellWord(real) + ` -S "$TMT_TEST_SOCKET" "$@"
 else
