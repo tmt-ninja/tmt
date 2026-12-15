@@ -28,9 +28,9 @@ type codexChannelWorld struct {
 }
 
 type codexSession struct {
-	pane, log string
-	channel   bool
-	step      runStep
+	home, pane, log string
+	channel         bool
+	step            runStep
 }
 
 func (w *cliProcessWorld) newCodexChannelWorld() *codexChannelWorld {
@@ -46,13 +46,16 @@ func (w *cliProcessWorld) newCodexChannelWorld() *codexChannelWorld {
 
 // start launches "run [--channel|--no-channel] -s name codex" in a new pane;
 // channel is "on", "off" or "default".
-func (c *codexChannelWorld) start(name, channel string, extra map[string]string) codexSession {
+func (c *codexChannelWorld) start(name, channel string, extra map[string]string, providerArgs ...string) codexSession {
 	c.w.t.Helper()
 	dir := c.w.t.TempDir()
 	log := filepath.Join(dir, name+".log")
 	peer, err := json.Marshal(map[string]any{"executable": c.w.executable, "args": []string{}})
 	if err != nil {
 		c.w.t.Fatal(err)
+	}
+	if mode := extra["MOCK_SANDBOX_MODE"]; mode != "" {
+		writeFixture(c.w.t, filepath.Join(dir, "config.toml"), "sandbox_mode = \""+mode+"\"\napproval_policy = \"on-request\"\n")
 	}
 	env := map[string]string{"HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
 	for key, value := range extra {
@@ -65,9 +68,9 @@ func (c *codexChannelWorld) start(name, channel string, extra map[string]string)
 	case "off":
 		args = append(args, "--no-channel")
 	}
-	args = append(args, "-s", name, c.codex)
+	args = append(append(args, "-s", name, c.codex), providerArgs...)
 	pane, loop := c.w.runLoopPane(c.base, c.server, env)
-	return codexSession{pane: pane, log: log, channel: channel == "on", step: loop.start(args...)}
+	return codexSession{home: dir, pane: pane, log: log, channel: channel == "on", step: loop.start(args...)}
 }
 
 // events are the fixture's complete JSON lines named name.
@@ -357,6 +360,78 @@ func TestCodexChannelProcess(t *testing.T) {
 					t.Fatalf("queue %v channel %v paste %v writes %q", worker.events(t, "queue"), worker.events(t, "channel"), worker.events(t, "paste"), writes(trace, worker.pane))
 				}
 				c.quit(worker)
+			})
+		})
+	}
+
+	// Ported: first opt-in channel hook remembers its session and model
+	// without replacing foreground admission.
+	t.Run("first hook remembers session and model", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("HookModel", "on", map[string]string{"MOCK_HOOK_MODEL": "fixture-hook-model"})
+			c.ready(worker)
+			record := c.records()[0]
+			foreground := field(record, "foreground.process")
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.run("talk", "HookModel", "observe first hook model", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			waitWithin(t, 10*time.Second, "real first enrolled hook", func() bool { return len(worker.events(t, "hook")) == 1 })
+			hook := worker.events(t, "hook")[0]
+			stdout, _ := hook["stdout"].(string)
+			if hook["ok"] != true || hook["stderr"] != "" || !strings.Contains(stdout, "HookModel") {
+				t.Fatalf("hook %v", hook)
+			}
+			if context, _ := field(jsonValue(t, []byte(stdout)).(map[string]any), "hookSpecificOutput.additionalContext").(string); !strings.Contains(context, "HookModel") {
+				t.Fatalf("hook context %q", stdout)
+			}
+			saved := w.rows(`SELECT b.runtime_pid, b.runtime_start_identity, b.observed_provider_session_id, p.provider_session_id, p.driver_state
+				FROM bindings b JOIN identity_session_preferences p ON b.identity_id = p.identity_id JOIN identities i ON i.id = b.identity_id WHERE i.name = 'HookModel'`)[0]
+			thread := field(record, "ready.thread")
+			if float64(saved["runtime_pid"].(int64)) != field(foreground.(map[string]any), "pid") || saved["runtime_start_identity"] != field(foreground.(map[string]any), "start") ||
+				float64(saved["runtime_pid"].(int64)) == field(record, "ready.server.pid") || saved["observed_provider_session_id"] != thread || saved["provider_session_id"] != thread {
+				t.Fatalf("saved %v record %v", saved, record)
+			}
+			requireSubset(t, jsonValue(t, []byte(saved["driver_state"].(string))).(map[string]any), map[string]any{"model": "fixture-hook-model"})
+			requireJSONEqual(t, "foreground kept", field(c.records()[0], "foreground.process"), foreground)
+			if len(worker.events(t, "queue")) != 1 || len(worker.events(t, "paste")) != 0 || len(writes(trace, worker.pane)) != 0 {
+				t.Fatalf("queue %v paste %v writes %q", worker.events(t, "queue"), worker.events(t, "paste"), writes(trace, worker.pane))
+			}
+			serverPID := int64(field(record, "ready.server.pid").(float64))
+			c.quit(worker)
+			waitWithin(t, 5*time.Second, "owned app-server and enrollment gone", func() bool { return !w.processAlive(serverPID) && len(c.records()) == 0 })
+		})
+	})
+
+	// Ported: preserves private Codex permissions and user roots under each
+	// sandbox mode.
+	for _, mode := range []string{"workspace-write", "read-only", "danger-full-access"} {
+		t.Run("permissions "+mode, func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				userRoot := filepath.Join(t.TempDir(), "user-writable-root")
+				if err := os.Mkdir(userRoot, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				worker := c.start("Permissions", "off", map[string]string{"MOCK_SANDBOX_MODE": mode}, "--add-dir", userRoot)
+				config := filepath.Join(worker.home, "config.toml")
+				original := string(mustRead(t, config))
+				c.ready(worker)
+				args, _ := worker.events(t, "started")[0]["args"].([]any)
+				if len(args) != 5 || args[0] != "--no-daemon" || args[1] != "--add-dir" || args[2] != userRoot || args[3] != "-c" ||
+					!strings.Contains(args[4].(string), " __digest-hook codex --discover-launch") {
+					t.Fatalf("started args %v", args)
+				}
+				if string(mustRead(t, config)) != original {
+					t.Fatal("config.toml changed")
+				}
+				c.quit(worker)
+				if len(c.records()) != 0 {
+					t.Fatal("records left")
+				}
 			})
 		})
 	}
