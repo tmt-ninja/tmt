@@ -190,6 +190,12 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if out["pageId"] != id || out["membershipHead"] == nil || out["storage"] != "pending" {
 		t.Fatal(out)
 	}
+	c.json = false
+	c.out.(*bytes.Buffer).Reset()
+	if err := c.local(t.Context(), []string{"delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string)}); err != nil || !strings.Contains(c.out.(*bytes.Buffer).String(), "File data will be freed when Remote reconnects.") {
+		t.Fatal("human delete", err, c.out)
+	}
+	c.json = true
 	// The same delete again answers its recorded head and the file data state.
 	again := run("delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string))
 	if again["pageId"] != id || again["storage"] != "pending" || fmt.Sprint(again["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {

@@ -99,7 +99,10 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
 	if !c.json {
-		_, err = fmt.Fprintln(c.out, m.Page, description)
+		if _, err = fmt.Fprintln(c.out, m.Page, description); err != nil || ack.Storage == "" {
+			return err
+		}
+		_, err = fmt.Fprintln(c.out, storageMessages[ack.Storage])
 		return err
 	}
 	out := object{"pageId": m.Page, "operationId": m.ID, "expectedRevision": m.Revision, "membershipHead": ack.MembershipHead}
@@ -324,4 +327,12 @@ func (c *command) ownerKey(ctx context.Context) (string, error) {
 		return nil
 	})
 	return owner, err
+}
+
+// storageMessages says what a delete did with the page's file data.
+var storageMessages = map[string]string{
+	"freed":       "✓ File data freed. A small fixed record remains.",
+	"pending":     "… File data will be freed when Remote reconnects.",
+	"unsupported": "! File data not freed.",
+	"unknown":     "! File data not confirmed freed. Colab checks again when Remote reconnects.",
 }

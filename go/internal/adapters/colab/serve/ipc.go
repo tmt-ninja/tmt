@@ -304,7 +304,6 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}
 	if accepted == colabstore.New && out.Status == "committed" {
 		s.announce(ctx, m)
-		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
 }
@@ -449,7 +448,8 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 }
 
 // combineOwnTail is best effort: the write is already durable, and the next
-// write tries again.
+// write tries again. It runs only where no page socket is open: a served
+// combine must also move every connected peer's view, which this does not.
 func (s *Server) combineOwnTail(ctx context.Context, page string) {
 	if v, err := s.owner.Read(ctx, page); err == nil {
 		_, _ = s.owner.CombineOwnTail(ctx, v, s.local)
