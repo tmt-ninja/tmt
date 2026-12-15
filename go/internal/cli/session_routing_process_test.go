@@ -322,7 +322,10 @@ func TestSessionRoutingProcess(t *testing.T) {
 				t.Fatalf("observer %q group %q", args, group)
 			}
 			// The observer leads its own group, which this test started.
-			w.signal(-int64(pid), "KILL")
+			// "-s KILL --": util-linux kill reads a bare negative PID as an option.
+			if result := w.tool("/bin/kill", "-s", "KILL", "--", "-"+strconv.Itoa(pid)); result.ExitCode != 0 {
+				t.Fatalf("kill group %d: %+v", pid, result)
+			}
 			w.waitObserverGone(pid)
 			// A crashed observer never reaches cleanup; its log remains.
 			if !strings.Contains(string(mustRead(t, w.observerLog(id))), "observer_pid=") {
