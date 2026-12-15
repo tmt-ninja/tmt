@@ -98,13 +98,13 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			}
 			defer listener.Close()
 			origin, prefix, window := listener.Origin, machine.RoutePrefix, remoteprotocol.NewID()
-			pair := pairing.New(machine.ID, window, key.Public(), origin, store).WithAutoPairNotice(stderr)
 			sessions := session.New(session.Config{
 				MachineID: machine.ID, WindowID: window, DoorOrigin: origin, CookiePath: prefix + "/x/",
 				Key: key, Store: store, Idle: session.Idle,
 				SessionLimit: func() *int { return remotestore.ReadSettingsOrDefault(root).SessionsPerDevice() },
 			})
 			devices := operations.NewDevices(sessions, nil)
+			pair := pairing.New(machine.ID, window, key.Public(), origin, devices).WithAutoPairNotice(stderr)
 			ops := operations.New(core, stop.Load, limit, devices)
 			approval := operations.NewApproval(sessions, ops)
 			routes, err := door.NewRoutes(limit, prefix)

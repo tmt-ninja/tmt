@@ -54,6 +54,32 @@ func (d *Devices) Wake() {
 	}
 }
 
+// CommitGrant wakes the same snapshot worker as removal. A mount that was
+// offline at revocation may be back by the time the replacement pairs.
+// Keep all socket work outside the commit and the pairing acknowledgment.
+func (d *Devices) CommitGrant(ctx context.Context, grant remoteprotocol.Grant, offer string, digest [32]byte) (string, error) {
+	var member string
+	err := d.WithStoreOnly(func(store *remotestore.Store) error {
+		var err error
+		member, err = store.CommitGrant(ctx, grant, offer, digest)
+		return err
+	})
+	if err == nil {
+		d.Wake()
+	}
+	return member, err
+}
+
+func (d *Devices) HasLiveBrowserGrant(ctx context.Context, key [32]byte, origin string, now uint64) (bool, error) {
+	var live bool
+	err := d.WithStoreOnly(func(store *remotestore.Store) error {
+		var err error
+		live, err = store.HasLiveBrowserGrant(ctx, key, origin, now)
+		return err
+	})
+	return live, err
+}
+
 // WithStoreOnly resolves a terminal target against either a serving session
 // store or an offline store already held under the same exclusive lease.
 func (d *Devices) WithStoreOnly(action func(*remotestore.Store) error) error {
