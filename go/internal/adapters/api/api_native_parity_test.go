@@ -769,8 +769,9 @@ var (
 )
 
 // Both runtimes get the same admission inputs for every advertised operation.
-// The new Digest operations require fields absent from every probe. All shared
-// answers must match byte for byte (stdout, stderr and status). The
+// Digest requires fields absent from every probe. The Go board reads accept
+// only {} among these probes. All shared answers must match byte for byte
+// (stdout, stderr and status). The
 // normalizer masks only what differs by construction: observedAtMs values,
 // the path-derived skills rootsStamp, the sandbox root, the identity this
 // test creates, and the user identity's generated id in user.* answers.
@@ -800,20 +801,38 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 		}
 		answers[w.rt.name] = got
 	})
-	var prefix []any
-	for _, op := range parity.DigestOperations() {
-		prefix = append(prefix, op)
+	var expected []any
+	checkGoOnly := func(op, resultField string) {
+		t.Helper()
+		expected = append(expected, op)
 		for _, input := range admissionInputs {
+			got := answers["go"][op+" "+input]
+			if input == "{}" && resultField != "" {
+				body, ok := strings.CutSuffix(got, "\n||0")
+				var doc map[string]json.RawMessage
+				if !ok || json.Unmarshal([]byte(body), &doc) != nil || doc[resultField] == nil {
+					t.Errorf("%s %s: want successful %s document, got %q", op, input, resultField, got)
+				}
+				continue
+			}
 			const refusal = `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}` + "\n||1"
-			if got := answers["go"][op+" "+input]; got != refusal {
+			if got != refusal {
 				t.Errorf("%s %s: got %q, want %q", op, input, got, refusal)
 			}
 		}
 	}
+	for _, op := range parity.DigestOperations() {
+		checkGoOnly(op, "")
+	}
+	expected = append(expected, operations["native"]...)
+	fields := map[string]string{"board.flow": "cursor", "board.members": "identities", "board.config": "resolved"}
+	for _, op := range parity.BoardOperations() {
+		checkGoOnly(op, fields[op])
+	}
 	if answers["native"] == nil {
 		return
 	}
-	if !reflect.DeepEqual(operations["go"], append(prefix, operations["native"]...)) {
+	if !reflect.DeepEqual(operations["go"], expected) {
 		t.Fatalf("capabilities differ:\n go %v\nnative %v", operations["go"], operations["native"])
 	}
 	keys := make([]string, 0, len(answers["native"]))
