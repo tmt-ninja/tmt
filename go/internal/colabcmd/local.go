@@ -272,7 +272,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			return invalid
 		}
 		switch name {
-		case "--html", "--structured", "--no-open":
+		case "--html", "--structured", "--no-open", "--open":
 			fields[name] = "true"
 		case "--title", "--layout", "--reason", "--file", "--project":
 			if len(args) == 0 {
@@ -312,9 +312,17 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	} else if reason != "" || kind != "" || file != "" {
 		return invalid
 	}
+	if fields["--open"] != "" && fields["--no-open"] != "" {
+		return invalid
+	}
 	out, err := c.commitCreation(ctx, req)
 	if err != nil {
 		return err
+	}
+	// --open asks the running door to open the committed page; the private
+	// launch link goes only to the browser, never to the output.
+	if fields["--open"] != "" && out["link"] != nil {
+		out["opened"] = serve.Launch(c.core, c.stop.Load, out["path"].(string)) == nil
 	}
 	return c.print(out)
 }

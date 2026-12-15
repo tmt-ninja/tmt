@@ -9,6 +9,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -81,5 +83,36 @@ func TestAWriteThePageMovedUnderIsRefusedAsStale(t *testing.T) {
 	}
 	if got := run("page", "read", id)["source"]; got != "<p>Competing.</p>" {
 		t.Fatal("stale write landed", got)
+	}
+}
+
+func TestPageCreateOpenLaunchesThroughTheRunningDoor(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	launched := c.core + ".launched"
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+case "$1 $2" in
+ "remote status") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote members") echo '{"members":[],"nextCursor":null}' ;;
+ "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"http://127.0.0.1:8888/remote/pair#auto=x","state":"opened","opened":true}' ;;
+ *) exit 1 ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.stdin = strings.NewReader("<p>Open me.</p>")
+	out := run("page", "create", "--html", "--reason", "Open", "--layout", "column", "--title", "Opened", "--file", "-", "--open")
+	if out["opened"] != true || out["shortLink"] != "http://127.0.0.1:8888"+out["path"].(string) {
+		t.Fatal(out)
+	}
+	if got, err := os.ReadFile(launched); err != nil || strings.TrimSpace(string(got)) != out["path"] {
+		t.Fatal("launch target", string(got), err)
+	}
+	// A page with no discussion lists an empty thread array, not null.
+	if threads, ok := run("threads", out["pageId"].(string))["threads"].([]any); !ok || len(threads) != 0 {
+		t.Fatal("threads", threads)
+	}
+	if err := c.local(t.Context(), []string{"page", "create", "--title", "Both", "--open", "--no-open"}); err == nil {
+		t.Fatal("--open with --no-open")
 	}
 }

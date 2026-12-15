@@ -82,7 +82,7 @@ func (v *View) Conversations() Conversations {
 
 func (v *View) conversations() (Conversations, map[string]bool) {
 	a := v.snapshot.Authority
-	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead()}
+	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead(), Threads: []Thread{}, Asks: []Ask{}}
 	keys := map[string][32]byte{}
 	owners := map[string]bool{}
 	for id := range v.Own {
