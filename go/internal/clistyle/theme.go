@@ -168,28 +168,73 @@ func ParseRole(name string) (Role, bool) {
 	return RoleText, false
 }
 
-// Paint applies a role to text. The caller escapes untrusted cell values
-// before applying the style.
-func (theme Theme) Paint(role Role, depth Depth, text string) string {
-	if depth == NoColor || text == "" || int(role) >= len(roleStyles) {
-		return text
+// Ink is a role's resolved terminal paint: nothing, one SGR code (an
+// effect or an ANSI color) or a 24-bit color, on the text or behind it.
+// Paint writes it as escape sequences; screens read it as a cell style.
+type Ink struct {
+	Kind       InkKind
+	SGR        uint8
+	RGB        uint32
+	Background bool
+}
+
+// InkKind says which of Ink's values applies.
+type InkKind uint8
+
+const (
+	InkNone InkKind = iota
+	InkSGR
+	InkRGB
+)
+
+// Ink resolves role through the theme at depth.
+func (theme Theme) Ink(role Role, depth Depth) Ink {
+	if depth == NoColor || int(role) >= len(roleStyles) {
+		return Ink{}
 	}
 	style := roleStyles[role]
 	if override := theme.overrides[role]; override.kind != paintUnset {
-		return override.apply(style.background, depth, text)
+		return override.ink(style.background, depth)
 	}
 	switch {
 	case theme.Base == ThemeMono:
-		return paintSGR(style.mono, text)
+		return sgrInk(style.mono)
 	case theme.Base == ThemeTerminal || depth == ANSI16:
-		return paintSGR(style.terminal, text)
+		return sgrInk(style.terminal)
 	default:
 		color := style.dark
 		if theme.Base == ThemeLight {
 			color = style.light
 		}
-		return paintRGB(color, style.background, text)
+		return Ink{Kind: InkRGB, RGB: color, Background: style.background}
 	}
+}
+
+// Paint applies a role to text. The caller escapes untrusted cell values
+// before applying the style.
+func (theme Theme) Paint(role Role, depth Depth, text string) string {
+	if text == "" {
+		return text
+	}
+	return theme.Ink(role, depth).Paint(text)
+}
+
+// Paint writes text in this ink, reset after it.
+func (ink Ink) Paint(text string) string {
+	switch ink.Kind {
+	case InkSGR:
+		return paintSGR(ink.SGR, text)
+	case InkRGB:
+		return paintRGB(ink.RGB, ink.Background, text)
+	}
+	return text
+}
+
+func sgrInk(code uint8) Ink {
+	if code == 0 {
+		return Ink{}
+	}
+	return Ink{Kind: InkSGR, SGR: code}
 }
 
 type paintKind uint8
@@ -239,19 +284,19 @@ func parsePaint(text string) paint {
 	return paint{}
 }
 
-func (p paint) apply(background bool, depth Depth, text string) string {
+func (p paint) ink(background bool, depth Depth) Ink {
 	switch p.kind {
 	case paintEffect:
-		return paintSGR(uint8(p.value), text)
+		return sgrInk(uint8(p.value))
 	case paintHex:
 		if depth == TrueColor {
-			return paintRGB(p.value, background, text)
+			return Ink{Kind: InkRGB, RGB: p.value, Background: background}
 		}
-		return paintANSIColor(nearestANSI(p.value), background, text)
+		return ansiInk(nearestANSI(p.value), background)
 	case paintANSI:
-		return paintANSIColor(int(p.value), background, text)
+		return ansiInk(int(p.value), background)
 	default:
-		return text
+		return Ink{}
 	}
 }
 
@@ -270,7 +315,7 @@ func nearestANSI(color uint32) int {
 	return index
 }
 
-func paintANSIColor(index int, background bool, text string) string {
+func ansiInk(index int, background bool) Ink {
 	code := 30 + index
 	if index >= 8 {
 		code = 90 + index - 8
@@ -278,7 +323,7 @@ func paintANSIColor(index int, background bool, text string) string {
 	if background {
 		code += 10
 	}
-	return paintSGR(uint8(code), text)
+	return sgrInk(uint8(code))
 }
 
 func paintRGB(color uint32, background bool, text string) string {

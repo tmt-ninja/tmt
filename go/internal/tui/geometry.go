@@ -81,6 +81,38 @@ type layoutNode struct {
 	rawX, rawY         float64
 	rawW, rawH         float64
 	contentW, contentH float64
+
+	// measured holds this pass's measure-only results (Taffy's per-node
+	// cache): a measure is a pure function of its inputs, so an ancestor's
+	// repeated probes reuse it instead of walking the subtree again.
+	measured [measureSlots]measureEntry
+	used     int
+}
+
+// measureSlots bounds the distinct probes one node keeps per pass; flex and
+// grid ask each child for at most a few (min, max and definite sizes).
+const measureSlots = 8
+
+type measureKey struct {
+	knownW, knownH       float64
+	hasKnownW, hasKnownH bool
+	availW, availH       availSpace
+}
+
+type measureEntry struct {
+	key  measureKey
+	w, h float64
+}
+
+func keyOf(knownW, knownH *float64, availW, availH availSpace) measureKey {
+	key := measureKey{availW: availW, availH: availH}
+	if knownW != nil {
+		key.knownW, key.hasKnownW = *knownW, true
+	}
+	if knownH != nil {
+		key.knownH, key.hasKnownH = *knownH, true
+	}
+	return key
 }
 
 type availKind uint8
@@ -333,6 +365,33 @@ func clampWidth(w float64, style *CellStyle) float64 {
 }
 
 func computeNode(
+	ln *layoutNode,
+	knownW, knownH *float64,
+	availW, availH availSpace,
+	measureText MeasureTextFunc,
+	commit bool,
+) (float64, float64) {
+	if commit {
+		return measureNode(ln, knownW, knownH, availW, availH, measureText, true)
+	}
+	key := keyOf(knownW, knownH, availW, availH)
+	for _, entry := range ln.measured[:ln.used] {
+		if entry.key == key {
+			return entry.w, entry.h
+		}
+	}
+	w, h := measureNode(ln, knownW, knownH, availW, availH, measureText, false)
+	// A full cache keeps its earlier entries; the rest are recomputed.
+	if ln.used < measureSlots {
+		ln.measured[ln.used] = measureEntry{key: key, w: w, h: h}
+		ln.used++
+	}
+	return w, h
+}
+
+// measureNode lays out ln for the given constraints; only commit writes
+// positions and sizes.
+func measureNode(
 	ln *layoutNode,
 	knownW, knownH *float64,
 	availW, availH availSpace,
