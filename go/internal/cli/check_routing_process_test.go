@@ -60,7 +60,8 @@ func waitPaneText(t *testing.T, server *tmuxtest.Server, pane, text string) {
 // tmuxTrace is the e2e installTmuxTrace wrapper: every tmux call the caller
 // makes is recorded as "<command>\t<argv>" before the real tmux runs. With
 // TMT_TEST_CAPTURE_FAULT or TMT_TEST_TRANSPORT_FAULT it injects the e2e
-// harness's capture-pane and transport faults.
+// harness's capture-pane and transport faults; TMT_TEST_METADATA_BARRIER
+// holds agent-marker writes.
 type tmuxTrace struct {
 	t    *testing.T
 	path string
@@ -97,6 +98,33 @@ if [ "$command" = capture-pane ]; then
 		timeout) exec /bin/sleep 5 ;;
 	esac
 fi
+# TMT_TEST_METADATA_BARRIER (a directory) holds a pane agent-marker write
+# before it runs, like the e2e metadata barrier: the wrapper creates
+# entered, then waits for release.
+if [ -n "${TMT_TEST_METADATA_BARRIER-}" ]; then
+	marker=
+	case "$command" in
+	set-option)
+		pane_option=; unset_option=
+		for word; do
+			case "$word" in -p) pane_option=1 ;; -u) unset_option=1 ;; @*.agent) marker=1 ;; esac
+		done
+		[ -n "$pane_option" ] && [ -z "$unset_option" ] || marker= ;;
+	# A conditional publication runs the marker write inside if-shell.
+	if-shell) case "$*" in *"set-option -p "*".agent "*) marker=1 ;; esac ;;
+	esac
+	if [ -n "$marker" ]; then
+		: > "$TMT_TEST_METADATA_BARRIER/entered"
+		n=0
+		while [ ! -e "$TMT_TEST_METADATA_BARRIER/release" ]; do
+			n=$((n + 1)); [ "$n" -le 1000 ] || exit 124
+			/bin/sleep 0.01
+		done
+	fi
+fi
+# TMT_TEST_TRANSPORT_FAULT=set-buffer fails the buffer load before it runs,
+# like the e2e wrapper's fault-before stage.
+if [ "$command:${TMT_TEST_TRANSPORT_FAULT-}" = set-buffer:set-buffer ]; then trace fault-before "$*"; exit 98; fi
 if [ -n "${TMT_TEST_SOCKET-}" ]; then
 	` + shellWord(real) + ` -S "$TMT_TEST_SOCKET" "$@"
 else

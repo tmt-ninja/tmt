@@ -91,7 +91,12 @@ func TestIncomingIdentitySelectionProcess(t *testing.T) {
 // has a pane claim and access to tmux, as in the Docker fixture.
 func (w *cliProcessWorld) paneCaller() (*cliProcessWorld, *tmuxtest.Server) {
 	w.t.Helper()
-	server := tmuxtest.Start(w.t)
+	return w.paneCallerOn(tmuxtest.Start(w.t))
+}
+
+// paneCallerOn is paneCaller on a server the test started.
+func (w *cliProcessWorld) paneCallerOn(server *tmuxtest.Server) (*cliProcessWorld, *tmuxtest.Server) {
+	w.t.Helper()
 	server.Run("set-option", "-gw", "pane-border-status", "top")
 	caller := *w
 	caller.env = maps.Clone(w.env)
