@@ -118,23 +118,24 @@ func (c *frameClock) since(now, at, unit uint64) {
 // until: text counting down to at in steps of unit changes when the
 // remainder drops below its current step.
 func (c *frameClock) until(now, at, unit uint64) {
-	if c == nil || unit == 0 || now >= at {
+	// Under a whole step the text already reads zero and stays.
+	if c == nil || unit == 0 || now >= at || at-now < unit {
 		return
 	}
 	c.changesAt(now + (at-now)%unit + 1)
 }
 
-// untilCeil: text counting down to at in whole steps rounded up changes
-// when the remainder reaches the step below.
+// untilCeil: text counting down to at in whole steps rounded up, never
+// below one step, changes when the remainder reaches the step below.
 func (c *frameClock) untilCeil(now, at, unit uint64) {
-	if c == nil || unit == 0 || now >= at {
+	if c == nil || unit == 0 || now >= at || at-now <= unit {
 		return
 	}
-	if rest := (at - now) % unit; rest != 0 {
-		c.changesAt(now + rest)
-		return
+	rest := (at - now) % unit
+	if rest == 0 {
+		rest = unit
 	}
-	c.changesAt(now + 1)
+	c.changesAt(now + rest)
 }
 
 // age is requestAge(now, at), reporting when its text changes.
