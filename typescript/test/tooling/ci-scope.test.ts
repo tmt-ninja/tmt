@@ -1138,6 +1138,11 @@ describe('CI area selection', () => {
       expect(source).toContain('remote-reference/rust/target/debug/');
       expect(source).toContain('.Action == "pass" and .Test == $row');
     }
+    const restore = process.indexOf('Restore the reviewed development source before process tests');
+    const checkout = process.indexOf('Check out the locked Rust Remote store peer');
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(checkout).toBeGreaterThan(restore);
+    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(checkout);
     expect(process).toContain('Go_then_Rust Rust_then_Go');
     expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
