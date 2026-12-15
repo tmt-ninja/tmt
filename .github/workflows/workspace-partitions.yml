@@ -82,17 +82,11 @@ jobs:
         if: always() && inputs.scope == 'full' && steps.toolchain.outcome == 'success'
         working-directory: rust
         run: |
-          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" doctests cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc
+          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" doctests cargo test --locked --workspace --doc
       - name: Build workspace development binaries
         if: inputs.scope == 'full'
         working-directory: rust
-        run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys
-      # The retired CLI crates leave the workspace run (#6938), but their architecture test
-      # checks every workspace crate's dependencies, so it keeps running on its own.
-      - name: Test the workspace architecture
-        if: inputs.scope == 'full'
-        working-directory: rust
-        run: cargo test --locked -p tmt-cli --test architecture
+        run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace
       - name: Set up Go for Ops
         if: inputs.scope == 'ops'
         uses: actions/setup-go@v5
@@ -104,7 +98,7 @@ jobs:
         working-directory: rust
         run: |
           (cd ../go && env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...)
-          cargo test --locked -p tmt-cli --test architecture
+          cargo test --locked -p tmt-test-support --test architecture
       - name: Upload compiled closure
         id: closure
         if: inputs.scope == 'full'

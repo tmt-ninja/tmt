@@ -944,9 +944,7 @@ describe('CI area selection', () => {
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
       'utf8'
     );
-    expect(workspace).toContain(
-      'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
-    );
+    expect(workspace).toContain('cargo test --locked --workspace --doc');
     expect(workspace).toContain('workspace-nextest.mjs inventory');
   });
 
@@ -2026,7 +2024,7 @@ describe('Remote inputs retain full CI coverage', () => {
     'rust/Cargo.toml',
     'rust/Cargo.lock',
     'rust/crates/tmt-cli-style/src/lib.rs',
-    'rust/crates/tmt-cli/tests/architecture.rs',
+    'rust/crates/tmt-test-support/tests/architecture.rs',
     'extensions/tmt-ops/rust/tmt-ops/src/main.rs',
     'unknown/new-file',
   ])('retains all consumers and full scope with %s', (other) => {
@@ -2151,8 +2149,8 @@ console.log(JSON.stringify(inventory));
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
-  'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
-  'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json') printf '%s\\n' "$EXAMPLES"; exit "$EXAMPLE_STATUS" ;;
+  'test --locked --workspace --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
+  'build --locked --workspace --examples --message-format=json') printf '%s\\n' "$EXAMPLES"; exit "$EXAMPLE_STATUS" ;;
 esac
 `,
         0o755
@@ -2178,11 +2176,11 @@ esac
       );
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
       const expected = [
-        'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json',
+        'test --locked --workspace --no-run --message-format=json',
       ];
       if (fixture.testStatus === 0)
         expected.push(
-          'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json'
+          'build --locked --workspace --examples --message-format=json'
         );
       if (fixture.status === 0) {
         expect(
@@ -3979,16 +3977,10 @@ describe('required CI gate', () => {
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
       'utf8'
     );
-    expect(workspace).toContain(
-      'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
-    );
+    expect(workspace).toContain('cargo test --locked --workspace --doc');
     expect(workspace).toContain('workspace-nextest.mjs inventory');
-    expect(native).toContain(
-      'cargo clippy --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets -- -D warnings'
-    );
-    expect(native).toContain(
-      'cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets'
-    );
+    expect(native).toContain('cargo clippy --locked --workspace --all-targets -- -D warnings');
+    expect(native).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
     expect(native).not.toMatch(/cargo \+\d/);
     expect(native).toContain('go/bin/storage-probe');
     expect(native).toContain(
@@ -4479,9 +4471,7 @@ describe('required CI gate', () => {
     expect(job('native-msrv')).toContain('RUSTUP_TOOLCHAIN=%s');
     expect(job('native-msrv')).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
     expect(job('native-msrv')).not.toMatch(/install-ci-rust\.sh \d/);
-    expect(job('native-msrv')).toContain(
-      'cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets'
-    );
+    expect(job('native-msrv')).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
     // The E2E suite is three shard jobs; only the first runs for a scoped component that
     // names E2E files. No shard runs the retired Rust adapter tests (#6938).
     // An empty file list would make the harness run every file, so it skips the job.
@@ -5277,9 +5267,7 @@ it('schedules architecture CI for the map, every declaring crate file and releas
     'utf8'
   );
   expect(workspaceWorkflow).toContain("if: inputs.scope == 'full'");
-  expect(workspaceWorkflow).toContain(
-    'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
-  );
+  expect(workspaceWorkflow).toContain('cargo test --locked --workspace --doc');
   expect(workspaceWorkflow).toContain('workspace-nextest.mjs inventory');
 });
 

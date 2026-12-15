@@ -526,7 +526,7 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full'
         working-directory: rust
         run: |
-          cargo clippy --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets -- -D warnings
   native-workspace-tests:
     name: Native Rust workspace tests
     needs: changes
@@ -862,7 +862,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
       - name: Check all workspace targets at MSRV
         working-directory: rust
-        run: cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets
+        run: cargo +"$MSRV" check --locked --workspace --all-targets
 
   native-rust:
     name: Native Rust contracts
