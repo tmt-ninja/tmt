@@ -344,12 +344,14 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 					}
 					return &source{rows[0]["identity_id"].(string), rows[0]["sampled_at_ms"].(int64), doc.Consumption.Output}
 				}
-				poll := func(what string, limit time.Duration, done func() bool) {
+				log := strings.TrimSuffix(report, ".json") + ".log"
+				w.env["TMT_SAMPLE_DEBUG"] = "1"
+				poll := func(what string, deadline time.Time, done func() bool) {
 					t.Helper()
-					deadline := time.Now().Add(limit)
 					for !done() {
 						if time.Now().After(deadline) {
-							t.Fatalf("%s: timed out", what)
+							trace, _ := os.ReadFile(log)
+							t.Fatalf("%s: timed out; sampler log: %s", what, trace)
 						}
 						time.Sleep(50 * time.Millisecond)
 					}
@@ -362,6 +364,13 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 						if _, err := os.Stat(report); err == nil {
 							t.Fatal("report before Stop")
 						}
+						// Confirm the prompt seed before changing the transcript. Both
+						// observations share the original pre-Stop deadline.
+						deadline := time.Now().Add(8500 * time.Millisecond)
+						poll("prompt baseline before append", deadline, func() bool {
+							baseline := latest()
+							return baseline != nil && baseline.output == provider.consumption["outputTokens"]
+						})
 						file, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
 						if err == nil {
 							_, err = file.WriteString(provider.appended)
@@ -370,7 +379,13 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						poll("foreground counter advanced before Stop", 8500*time.Millisecond, func() bool {
+						poll("foreground counter advanced before Stop", deadline, func() bool {
+							// The sampler opens with zero lock wait. Avoid probing SQLite
+							// during its tick, then verify the committed value itself.
+							trace, err := os.ReadFile(log)
+							if err != nil || !strings.Contains(string(trace), "tmt: sampler counter committed") {
+								return false
+							}
 							observed = latest()
 							return observed != nil && observed.output == provider.updated["outputTokens"]
 						})
@@ -391,7 +406,7 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 						}
 						// One real closed-bucket history control; the arithmetic is
 						// also covered with explicit timestamps in unit tests.
-						poll("sample bucket closed with confirmed coverage", 7*time.Second, func() bool {
+						poll("sample bucket closed with confirmed coverage", time.Now().Add(7*time.Second), func() bool {
 							through := time.Now().UnixMilli() / 5000 * 5000
 							rows := w.rows(fmt.Sprintf("SELECT coalesce(SUM(covered_ms), 0) AS covered FROM consumption_buckets WHERE identity_id = %s AND from_ms < %d",
 								sqlText(observed.identity), through))
@@ -408,7 +423,7 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 				}, w.executable, "run", "--no-channel", "--save", "Sample Reader", scenario.runtime[provider.name], w.executable, scenarioPath, report)
 				scenario.waitRuntimeExit(provider.name)
 				// The original child exited and the launcher reaped it with status 0.
-				if status := scenario.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
+				if status := scenario.exitStatus(log); status != "0" {
 					t.Fatalf("launcher exit %s", status)
 				}
 				requireCleanResults(t, results, 7)
