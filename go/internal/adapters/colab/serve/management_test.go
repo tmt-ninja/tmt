@@ -145,6 +145,24 @@ func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 	if !slices.Contains(graph[id(1)].children, any(child)) {
 		t.Fatal("not attached", graph[id(1)])
 	}
+	// The list names the sub-page's parent and its place, for attach rules.
+	listed, err := f.listed(t.Context())
+	must(t, err)
+	parented := false
+	for _, p := range listed.Pages {
+		var summary struct {
+			Parent *struct {
+				Page  string `json:"page"`
+				Index int    `json:"index"`
+			} `json:"parent"`
+		}
+		if p.ID == child && json.Unmarshal(p.Summary, &summary) == nil && summary.Parent != nil {
+			parented = summary.Parent.Page == id(1) && summary.Parent.Index == 0
+		}
+	}
+	if !parented {
+		t.Fatal("list row has no parent")
+	}
 	post(id(71), object{"pageId": child, "title": "Wrong ID"}, 400)
 }
 

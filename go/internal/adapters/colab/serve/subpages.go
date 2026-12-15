@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -42,6 +44,27 @@ func (s *Server) workGraph(ctx context.Context) (workGraph, error) {
 		s.links = g
 	}
 	return g, err
+}
+
+// parentLink is where one sub-page sits under its parent.
+type parentLink struct {
+	page  string
+	index int
+}
+
+// parents maps each attached page to its first parent and its place there.
+func (g workGraph) parents() map[string]parentLink {
+	out := map[string]parentLink{}
+	for _, parent := range slices.Sorted(maps.Keys(g)) {
+		for index, child := range g[parent].children {
+			if id, ok := child.(string); ok {
+				if _, seen := out[id]; !seen {
+					out[id] = parentLink{parent, index}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // CanAttach applies the served attach admission to a caller's own snapshot.

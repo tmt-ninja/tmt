@@ -35,7 +35,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	})
 	// Cached displays are immutable and available even during a write.
 	s.activity.mu.Lock()
-	previous := s.activity.pages
+	previous, previousParents := s.activity.pages, s.activity.parents
 	s.activity.mu.Unlock()
 	owners := make(map[string]pageDisplay, len(order))
 	for _, i := range order {
@@ -89,10 +89,36 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 				}
 				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
 			}
+			parents := previousParents
+			if limited.Err() == nil {
+				if g, err := readWorkGraph(limited, s.owner, c, s.links); err == nil {
+					s.links, parents = g, g.parents()
+				}
+			}
 			s.activity.mu.Lock()
-			s.activity.pages = owners
+			s.activity.pages, s.activity.parents = owners, parents
 			s.activity.mu.Unlock()
 		}()
+	}
+	// A listed sub-page names its parent and its place there, for the
+	// browser's attach rules; the walk stops a loop a writers' race left.
+	s.activity.mu.Lock()
+	parents := s.activity.parents
+	s.activity.mu.Unlock()
+	for i := range c.Pages {
+		p := &c.Pages[i]
+		link, ok := parents[p.ID]
+		if !ok || len(p.Summary) == 0 {
+			continue
+		}
+		var summary object
+		if json.Unmarshal(p.Summary, &summary) != nil {
+			continue
+		}
+		summary["parent"] = object{"page": link.page, "index": link.index}
+		if raw, err := json.Marshal(summary); err == nil {
+			p.Summary = raw
+		}
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {

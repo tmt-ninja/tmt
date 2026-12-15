@@ -26,6 +26,7 @@ type observation struct {
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
 	pages   map[string]pageDisplay
+	parents map[string]parentLink
 	refresh sync.Mutex
 	mu      sync.Mutex
 	rows    map[string]observation
