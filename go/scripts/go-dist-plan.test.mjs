@@ -97,3 +97,19 @@ test('plans the independent Ops binary, declaration and skill tree for every tar
   for (const tag of ['v5.0.0', 'tmt-remote-v0.1.0', 'tmt-ops-v0.1'])
     assert.throws(() => run('--ops', tag));
 });
+
+test('Remote ships its executable and declaration for each target', () => {
+  const plan = JSON.parse(run('--remote', 'tmt-remote-v0.1.0-alpha.123'));
+  assert.equal(plan.releases[0].app_name, 'tmt-remote');
+  assert.equal(plan.releases[0].env.install_dir_env_var, 'TMT_REMOTE_INSTALL_DIR');
+  const archives = Object.values(plan.artifacts).filter((a) => a.kind === 'executable-zip');
+  assert.equal(archives.length, 3);
+  for (const archive of archives) {
+    assert.equal(archive.name, `tmt-remote-${archive.target_triples[0]}.tar.gz`);
+    assert.deepEqual(archive.assets.map((a) => a.path), [
+      'LICENSE', 'NATIVE-INSTALL.md', 'THIRD-PARTY-NOTICES.txt', 'tmt-remote', 'TMT-USES.json',
+    ]);
+  }
+  for (const tag of ['v5.0.0', 'tmt-ops-v0.1.0', 'tmt-remote-v0.1'])
+    assert.throws(() => run('--remote', tag));
+});

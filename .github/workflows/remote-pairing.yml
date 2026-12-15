@@ -53,7 +53,7 @@ jobs:
           pnpm --filter @tmt/remote-client exec playwright install chromium
           pnpm --filter @tmt/remote-client --fail-if-no-match test:browser
       # Transitional R7 gate. Keep the Rust baseline and drive the same
-      # browser spec with the separately built Go candidate.
+      # browser suite with the separately built Go candidate.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -77,13 +77,13 @@ jobs:
             jq -es --arg row "$row" \
               'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
           done
-      - name: Exercise the Go door with the SPA host spec
+      - name: Exercise Go pairing and the SPA host
         working-directory: typescript
         env:
           TMT_REMOTE_BINARY: ${{ runner.temp }}/tmt-remote
         run: |
           test -x "$TMT_REMOTE_BINARY"
-          pnpm --filter @tmt/remote-client exec playwright test spa-host.spec.ts --output=test-results-go
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/remote-client exec playwright test --output=test-results-go
       - uses: actions/upload-artifact@v4
         if: always()
         with:

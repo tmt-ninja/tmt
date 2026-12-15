@@ -409,11 +409,13 @@ function waitingCard(
         },
       };
       let painted = '';
+      let waitingTitle: HTMLHeadingElement | null = null;
       // A card is drawn again only when what it says changes, so its status is not re-announced.
       const paint = (view: ReturnType<typeof card>) => {
         if (painted === view.text) return;
         painted = view.text;
         message(slot, title, view.text, view.link, view.status);
+        waitingTitle = slot.topBarReady() ? slot.setTopBar().title.querySelector('h1') : null;
       };
       paint(shown);
       retryWhileVisible(async () => {
@@ -472,6 +474,8 @@ function waitingCard(
         let given: Awaited<ReturnType<ShellRouteModule['mount']>>;
         try {
           given = await module.mount(slot);
+          // The module may have added its own title alongside the waiting card's (#7716).
+          waitingTitle?.remove();
         } catch {
           // A module that loads but cannot start will not start by waiting: its own page is left.
           painted = '';

@@ -10914,10 +10914,12 @@ function waitingCard(title, select, shown) {
 			inner?.release();
 		} };
 		let painted = "";
+		let waitingTitle = null;
 		const paint = (view) => {
 			if (painted === view.text) return;
 			painted = view.text;
 			message(slot, title, view.text, view.link, view.status);
+			waitingTitle = slot.topBarReady() ? slot.setTopBar().title.querySelector("h1") : null;
 		};
 		paint(shown);
 		retryWhileVisible(async () => {
@@ -10974,6 +10976,7 @@ function waitingCard(title, select, shown) {
 			let given;
 			try {
 				given = await module.mount(slot);
+				waitingTitle?.remove();
 			} catch {
 				painted = "";
 				paint({
