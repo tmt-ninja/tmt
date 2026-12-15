@@ -192,8 +192,7 @@ func TestExchangeAttentionProcess(t *testing.T) {
 				t.Fatal("implicit list lost the exchange")
 			}
 			server := self.server
-			server.Run("kill-server")
-			server.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "/bin/sh", "-c", "exec cat")
+			w.restartServer(server)
 			restarted, _ := w.paneCallerOn(server)
 			bind(restarted, "alice", restarted.env["TMUX_PANE"])
 			requireJSONEqual(t, "rebound identity", restarted.jsonCommand("x", "show", id)["identity"], alice)

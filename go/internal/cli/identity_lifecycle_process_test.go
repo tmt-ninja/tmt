@@ -324,8 +324,7 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 			}
 			requireJSONEqual(t, "names", names, []any{"BeforeRestart", "SecondaryBeforeRestart"})
 			oldPID := server.Run("display-message", "-p", "#{pid}")
-			server.Run("kill-server")
-			server.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "/bin/sh", "-c", "exec cat")
+			w.restartServer(server)
 			restarted, _ := w.paneCallerOn(server)
 			pane := restarted.env["TMUX_PANE"]
 			if server.Run("display-message", "-p", "#{pid}") == oldPID || pane == secondary.pane {

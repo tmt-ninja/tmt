@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,6 +26,30 @@ func candidateOf(t *testing.T, scan map[string]any, pane string) map[string]any 
 
 func (w *cliProcessWorld) serverID(server *tmuxtest.Server) string {
 	return strings.TrimSpace(server.Run("display-message", "-p", "#{"+w.serverIDOption()+"}"))
+}
+
+// restartServer replaces server with a fresh one on the same socket, read
+// with no configuration file. The old server must be gone first: a client
+// that reaches its exiting listener fails with "server exited unexpectedly".
+func (w *cliProcessWorld) restartServer(server *tmuxtest.Server) {
+	w.t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "#{pid}")))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	server.Run("kill-server")
+	waitForPrivateFake(w.t, w.t.Context(), func() (bool, error) {
+		if w.processAlive(int64(pid)) {
+			return false, nil
+		}
+		conn, err := net.Dial("unix", server.Socket)
+		if err == nil {
+			_ = conn.Close()
+			return false, nil
+		}
+		return true, nil
+	})
+	server.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "/bin/sh", "-c", "exec cat")
 }
 
 // refusedAdd runs a guarded add expecting a refusal document.
@@ -96,9 +122,7 @@ func TestDiscoveryInventoryProcess(t *testing.T) {
 			oldPID := server.Run("display-message", "-p", "#{pid}")
 			// Replace the server on the same socket: the address exists again,
 			// so the refusal must fence replacement, not absence.
-			server.Run("kill-server")
-			// -f /dev/null: the replacement reads no configuration file.
-			server.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "/bin/sh", "-c", "exec cat")
+			w.restartServer(server)
 			if server.Run("display-message", "-p", "#{pid}") == oldPID ||
 				strings.TrimSpace(server.Run("display-message", "-p", "-t", "t:0", "#{pane_id}")) != pane || w.serverID(server) != "" {
 				t.Fatal("replacement server differs in address or kept the old one")
