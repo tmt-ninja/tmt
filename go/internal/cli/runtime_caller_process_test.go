@@ -179,7 +179,7 @@ func TestRuntimeCallerProcessSharedServerRefusal(t *testing.T) {
 		}
 		receiver := detached.jsonCommand("identity", "create", "Receiver")["identity"].(map[string]any)["id"].(string)
 		metadata := func() string {
-			return strings.TrimSpace(server.Run("show-options", "-p", "-t", host, "-v", tmux.AgentOption))
+			return strings.TrimSpace(server.Run("show-options", "-p", "-q", "-t", host, "-v", tmux.AgentOption))
 		}
 		before, beforeMetadata := w.durableIdentityState(), metadata()
 		unchanged := func(step string) {

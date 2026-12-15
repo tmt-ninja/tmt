@@ -4,44 +4,9 @@ import { describe, expect, it } from 'vite-plus/test';
 import { withE2EFixture } from './harness.js';
 
 describe('capture numeric contract', { concurrent: false }, () => {
-  it('reports invalid loaded config without touching tmux or rewriting its config', async () => {
-    await withE2EFixture(async (fixture) => {
-      const configFile = path.join(fixture.globalDir, 'config.json');
-      const configBytes = JSON.stringify({ defaults: { captureLines: '12junk' }, unrelated: true });
-      fs.writeFileSync(configFile, configBytes);
-      const result = await fixture.runJsonCli<{ error: { code: string } }>(['check', 'missing'], {
-        withoutTmux: true,
-      });
-      expect(result).toMatchObject({
-        code: 1,
-        json: { error: { code: 'CONFIG_ERROR' } },
-      });
-      expect(fs.readFileSync(configFile, 'utf8')).toBe(configBytes);
-      expect(fs.existsSync(path.join(fixture.globalDir, 'tmt.db'))).toBe(false);
-      expect(fs.existsSync(fixture.forbiddenTmuxLogPath)).toBe(false);
-    });
-  });
-
-  it('rejects invalid counts before creating storage or invoking tmux', async () => {
-    await withE2EFixture(async (fixture) => {
-      const database = path.join(fixture.globalDir, 'tmt.db');
-      expect(fs.existsSync(database)).toBe(false);
-      const metadata = fixture.paneMetadata(fixture.pane);
-      for (const args of [
-        ['check', fixture.pane, '9'.repeat(400)],
-        ['read', fixture.pane, '--lines=2147483648'],
-        ['--lines', '2147483648', 'check', fixture.pane, '0'],
-      ]) {
-        const result = await fixture.runJsonCli<{ error: { code: string } }>(args, {
-          withoutTmux: true,
-        });
-        expect(result).toMatchObject({ code: 1, json: { error: { code: 'USAGE_ERROR' } } });
-      }
-      expect(fs.existsSync(database)).toBe(false);
-      expect(fs.existsSync(fixture.forbiddenTmuxLogPath)).toBe(false);
-      expect(fixture.paneMetadata(fixture.pane)).toBe(metadata);
-    });
-  });
+  // "reports invalid loaded config without touching tmux or rewriting its config" and
+  // "rejects invalid counts before creating storage or invoking tmux" moved to Go:
+  // TestCaptureLimitsProcess in go/internal/cli (#7706, rule 1). The mock-agent case stays.
 
   it('captures causal mock output at zero and the supported maximum without changing binding', async () => {
     await withE2EFixture(async (fixture) => {
