@@ -143,6 +143,20 @@ func (w *cliProcessWorld) mockAgent(caller *cliProcessWorld, server *tmuxtest.Se
 // mockAgentIn is mockAgent with the pane started in dir.
 func (w *cliProcessWorld) mockAgentIn(cwd string, caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
 	w.t.Helper()
+	return w.startMockAgent([]string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", cwd}, "", caller, server, settings)
+}
+
+// mockAgentAt replaces the program of an existing pane with the mock, so the
+// pane keeps its ID.
+func (w *cliProcessWorld) mockAgentAt(pane string, caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
+	w.t.Helper()
+	return w.startMockAgent([]string{"respawn-pane", "-k", "-t", pane, "-c", w.sandbox}, pane, caller, server, settings)
+}
+
+// startMockAgent runs the mock through command (new-window prints the new
+// pane's ID; otherwise pane names it).
+func (w *cliProcessWorld) startMockAgent(command []string, pane string, caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
+	w.t.Helper()
 	dir := filepath.Join(w.t.TempDir(), "mock-agent")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		w.t.Fatal(err)
@@ -154,12 +168,14 @@ func (w *cliProcessWorld) mockAgentIn(cwd string, caller *cliProcessWorld, serve
 	delete(env, "TMUX_PANE")
 	maps.Copy(env, settings)
 	env["MOCK_DIR"], env["MOCK_TMT"] = dir, w.executable
-	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", cwd}
+	args := slices.Clone(command)
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		args = append(args, "-e", key+"="+env[key])
 	}
-	agent := &mockAgent{t: w.t, dir: dir, server: server}
-	agent.pane = strings.TrimSpace(server.Run(append(args, "/bin/sh", script)...))
+	agent := &mockAgent{t: w.t, dir: dir, server: server, pane: pane}
+	if printed := strings.TrimSpace(server.Run(append(args, "/bin/sh", script)...)); pane == "" {
+		agent.pane = printed
+	}
 	agent.waitEvent("ready", "")
 	return agent
 }
