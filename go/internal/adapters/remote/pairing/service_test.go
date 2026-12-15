@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -135,6 +136,8 @@ func TestRemotePairingWrongCodeAndCommitFailureLeaveNoGrant(t *testing.T) {
 
 func TestRemoteAutomaticPairingUsesReadOnlyPolicyAndRequiresAGrantToCancel(t *testing.T) {
 	service, store, _ := pairingFixture()
+	var notice bytes.Buffer
+	service.WithAutoPairNotice(&notice)
 	target, origin := "/remote/", service.origin
 	offered, err := service.Open(&target)
 	if err != nil {
@@ -159,6 +162,11 @@ func TestRemoteAutomaticPairingUsesReadOnlyPolicyAndRequiresAGrantToCancel(t *te
 	cancel, _ = pairRequest(t, service, offered, 13, false, true)
 	if got := service.Submit(t.Context(), cancel, &origin, true); got.Outcome != Cancelled || len(store.grants) != 1 {
 		t.Fatal("the paired browser could not cancel its automatic offer")
+	}
+	grant := store.grants[0]
+	want := fmt.Sprintf("Remote auto-paired device %s; issuedAtMs %d; origin %s\n", grant.ClientID, grant.IssuedAtMs, origin)
+	if notice.String() != want {
+		t.Fatal("expected exactly one public diagnostic for the committed automatic pairing")
 	}
 }
 

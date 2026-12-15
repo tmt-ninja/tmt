@@ -131,6 +131,10 @@ func TestMountLookupAndPublicOfferLifetime(t *testing.T) {
 	if !strings.Contains(b, o.ID) || strings.Contains(b, remoteprotocol.PairingCodeText(o.Code)) || strings.Contains(b, "code") {
 		t.Fatal("unsafe descriptor")
 	}
+	var manual map[string]string
+	if json.Unmarshal([]byte(b), &manual) != nil || len(manual) != 7 || manual["offerId"] != o.ID {
+		t.Fatal("manual descriptor must contain exactly the seven SDK string fields")
+	}
 	service.Cancel(o.ID)
 	exchange(t, d, offer, 404)
 }

@@ -98,7 +98,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			}
 			defer listener.Close()
 			origin, prefix, window := listener.Origin, machine.RoutePrefix, remoteprotocol.NewID()
-			pair := pairing.New(machine.ID, window, key.Public(), origin, store)
+			pair := pairing.New(machine.ID, window, key.Public(), origin, store).WithAutoPairNotice(stderr)
 			sessions := session.New(session.Config{
 				MachineID: machine.ID, WindowID: window, DoorOrigin: origin, CookiePath: prefix + "/x/",
 				Key: key, Store: store, Idle: session.Idle,
