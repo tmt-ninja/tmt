@@ -37,7 +37,9 @@ type saveHunk struct {
 }
 
 type frame struct {
-	Hunks []saveHunk `json:"hunks"`
+	RequestID string          `json:"requestId"`
+	Request   json.RawMessage `json:"request"`
+	Hunks     []saveHunk      `json:"hunks"`
 	scope
 	Version    int             `json:"version"`
 	Type       string          `json:"type"`
@@ -64,7 +66,7 @@ type frame struct {
 }
 
 var required = map[string]string{
-	"usage": "", "compact": "",
+	"object": "requestId request", "usage": "", "compact": "",
 	"metadata": "operationId expectedRevision action body",
 	"blocks":   "operationId ops",
 	"work":     "operationId action body",
@@ -117,6 +119,7 @@ type transfer struct {
 	deadline     time.Time
 }
 type peer struct {
+	objects        mountedObjects
 	server         *Server
 	conn           *websocket.Conn
 	device         colabstore.DeviceContext
@@ -148,7 +151,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		s.hub.Unlock()
 		return
 	}
-	p := &peer{server: s, conn: conn, device: device}
+	p := &peer{server: s, conn: conn, device: device, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}}
 	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
 			p.commitPosition = true
@@ -238,6 +241,8 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.chunk(ctx, f)
 	}
 	switch f.Type {
+	case "object":
+		return p.objectRequest(ctx, f)
 	case "usage", "compact":
 		if !s.admit() {
 			return colabstore.ErrDenied
@@ -270,7 +275,11 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		s.hub.Lock()
 		defer s.hub.Unlock()
-		return p.catchup(ctx, f, epoch)
+		err := p.catchup(ctx, f, epoch)
+		if err == nil && f.Type == "hello" {
+			p.objects.hello = f.scope
+		}
+		return err
 	case "append", "save":
 		payload, hash := f.Envelope, f.Hash
 		if f.Type == "save" {

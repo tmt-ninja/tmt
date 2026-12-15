@@ -3,6 +3,7 @@ package objectchannel
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"sync/atomic"
@@ -227,4 +228,39 @@ func TestWrongGrant(t *testing.T) {
 	if !errors.Is(<-done, ErrDenied) {
 		t.Fatal("changed grant accepted")
 	}
+}
+
+func TestBrowserUploadRequest(t *testing.T) {
+	p := pair(t)
+	v := vectors(t)[0]
+	var live atomic.Bool
+	live.Store(true)
+	owner := p.mounted(v, &live)
+	d, err := v.u.descriptor.JSON()
+	check(t, err)
+	id := v.u.begin.TransferID
+	body, err := json.Marshal(map[string]any{"method": "begin", "descriptor": json.RawMessage(d), "transferId": id.String(), "base": v.u.base})
+	check(t, err)
+	for _, bad := range []string{`{"method":"config","origin":"forged"}`, `{"method":"config","method":"config"}`, `{"method":"part","index":null,"bytes":"AA","transferId":"` + id.String() + `"}`} {
+		if _, err := owner.UploadRequest(t.Context(), []byte(bad)); !errors.Is(err, ErrInvalid) {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		result, err := owner.UploadRequest(t.Context(), body)
+		if err == nil && string(result) != `{"result":"pending","nextIndex":0,"received":0}` {
+			err = errors.New("unexpected projected result " + string(result))
+		}
+		done <- err
+	}()
+	req := p.next().(*wire.Request)
+	if req.Call != v.u.begin {
+		t.Fatal("wrong transfer")
+	}
+	for _, step := range []wire.Checkpoint{wire.CheckpointAcquire, wire.CheckpointEffect, wire.CheckpointDisclose} {
+		p.admit(req, step, p.owner.Context, wire.DecisionAllow)
+	}
+	check(t, p.Send(&wire.ResultFrame{Generation: p.Generation(), RequestID: req.RequestID, Method: wire.MethodBegin, TransferID: &id, Success: wire.Pending{}}))
+	check(t, <-done)
 }

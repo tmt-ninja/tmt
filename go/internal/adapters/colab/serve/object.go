@@ -2,11 +2,20 @@ package serve
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
 )
 
@@ -80,4 +89,144 @@ func (s *Server) objectChannel(w http.ResponseWriter) {
 		}
 		return carrier.Expect{Host: strings.TrimPrefix(origin, "http://"), Mount: path + "/x/colab/"}, nil
 	})
+}
+
+// Only the socket read loop changes the binding. Never carry a transfer
+// across a different page, epoch, origin or object channel generation.
+type mountedObjects struct {
+	origin       string
+	hello, bound scope
+	client       *objectchannel.Client
+	peer         *objectchannel.Peer
+}
+
+func (p *peer) objectRequest(ctx context.Context, f frame) error {
+	if !colabmodel.ValidGeneratedID(f.RequestID) {
+		return colabstore.ErrInvalid
+	}
+	s := p.server
+	s.hub.Lock()
+	same := p.scope == f.scope && p.objects.hello == f.scope
+	s.hub.Unlock()
+	if !same {
+		return colabstore.ErrDenied
+	}
+	if !s.admit() {
+		return colabstore.ErrResync
+	}
+	defer s.admitted.Done()
+	reply := func(result object) error {
+		return p.send(f.scope, "object-result", object{"requestId": f.RequestID, "result": result})
+	}
+	fail := func(code string) error { return reply(object{"error": object{"code": code}}) }
+	m := &p.objects
+	if m.origin == "" {
+		return fail("no-object-channel")
+	}
+	origin, err := objects.ParseUuid4(m.origin)
+	if err != nil {
+		return fail("denied")
+	}
+	device, err := objects.ParseUuid4(p.device.ID)
+	if err != nil {
+		return fail("denied")
+	}
+	client, _ := s.objects.Current()
+	if client == nil {
+		return fail("unavailable")
+	}
+	if m.peer == nil || m.client != client || m.bound != f.scope {
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		err = client.WaitOrigin(wait, origin)
+		cancel()
+		if err != nil {
+			return fail("unavailable")
+		}
+		binding := objectchannel.Binding{Context: objects.Context{Kind: objects.ContextOwnerSession, OriginID: origin, DeviceID: device, GrantRevision: p.device.Revision}}
+		sc := f.scope
+		peer, err := client.Peer(objectchannel.PeerScope{Binding: binding, Principal: p.device.ID, Space: sc.Space, Page: sc.Page, Epoch: sc.Epoch, Authorize: p.objectAuthority(sc)})
+		if err != nil {
+			return fail("unavailable")
+		}
+		m.peer, m.client, m.bound = peer, client, sc
+	}
+	ok, err := m.peer.UploadRequest(ctx, f.Request)
+	switch {
+	case err == nil:
+		return reply(object{"ok": ok})
+	case errors.Is(err, objectchannel.ErrUnknown):
+		return fail("unknown")
+	case errors.Is(err, objectchannel.ErrDenied):
+		return fail("denied")
+	case errors.Is(err, objectchannel.ErrInvalid):
+		return fail("invalid")
+	case errors.Is(err, objectchannel.ErrFull):
+		return fail("capacity")
+	case errors.Is(err, objectchannel.ErrStale):
+		return fail("conflict")
+	default:
+		return fail("unavailable")
+	}
+}
+
+func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, colabmodel.AttachmentDescriptor, string) ([32]byte, error) {
+	s := p.server
+	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
+	// Reopen the authority on every callback. Decode the source only once
+	// for an unchanged revision, including transfers resumed through status.
+	var mu sync.Mutex
+	var revision, sourceDigest string
+	return func(ctx context.Context, method objects.Method, d colabmodel.AttachmentDescriptor, base string) ([32]byte, error) {
+		var zero [32]byte
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, sc.Page, epoch) != nil {
+			return zero, objectchannel.ErrDenied
+		}
+		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
+		if err != nil {
+			return zero, err
+		}
+		a := snap.Authority
+		if a.Policy.Epoch != epoch || snap.Revoked[p.device.ID] || snap.Devices[p.device.ID] == nil {
+			return zero, objectchannel.ErrDenied
+		}
+		if method == objects.MethodConfig {
+			return a.Head.Hash, nil
+		}
+		if !a.Policy.Writable() || snap.Frozen || d.Epoch != sc.Epoch || d.MembershipRevision != number(a.Head.Revision) {
+			return zero, objectchannel.ErrDenied
+		}
+		switch d.Source.Kind {
+		case "document":
+			if snap.Revision != base {
+				return zero, objectchannel.ErrStale
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if revision != base || revision == "" {
+				s.writer.Lock()
+				v, err := s.owner.Read(ctx, sc.Page)
+				s.writer.Unlock()
+				if err != nil {
+					return zero, err
+				}
+				source, ok := v.Content["html"].(string)
+				hash := sha256.Sum256([]byte(source))
+				if !ok || v.Revision != base {
+					return zero, objectchannel.ErrStale
+				}
+				revision, sourceDigest = base, hex.EncodeToString(hash[:])
+			}
+			if sourceDigest != d.Source.SourceDigest {
+				return zero, objectchannel.ErrStale
+			}
+		case "message":
+			expected, err := colabmodel.MessageAttachmentFence(sc.Space, sc.Page, sc.Epoch, d.MembershipRevision, a.Head.Hash, p.device.ID)
+			if err != nil || d.Source.WriterID != p.device.ID || expected != base {
+				return zero, objectchannel.ErrDenied
+			}
+		default:
+			return zero, objectchannel.ErrDenied
+		}
+		return a.Head.Hash, nil
+	}
 }

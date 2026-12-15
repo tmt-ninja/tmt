@@ -20,10 +20,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -1095,5 +1097,55 @@ func TestEditorSaveHunkValidation(t *testing.T) {
 		if _, err := parseFrame(wire(t, msg)); err == nil {
 			t.Fatalf("accepted invalid hunks %d", i)
 		}
+	}
+}
+
+func TestObjectRequestNeedsHelloAndRemoteOrigin(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	send := func(c *websocket.Conn, n int) {
+		f.send(t, c, "object", object{"requestId": id(n), "request": object{"method": "config"}})
+	}
+	before := f.dial(t, 4)
+	send(before, 50)
+	if got := receive(t, before, "error"); got["code"] != "DENIED" {
+		t.Fatal(got)
+	}
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	for _, n := range []int{51, 52} {
+		send(c, n)
+		got := receive(t, c, "object-result")
+		if got["requestId"] != id(n) || got["result"].(object)["error"].(object)["code"] != "no-object-channel" {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestUploadRechecksDocument(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	p := peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
+	_, err = check(t.Context(), objects.MethodBegin, d, snap.Revision)
+	must(t, err)
+	changed := d
+	changed.Source.SourceDigest = strings.Repeat("0", 64)
+	if _, err = check(t.Context(), objects.MethodStatus, changed, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal(err)
+	}
+	c := f.dial(t, 4)
+	f.send(t, c, "save", object{"operationId": id(82), "source": encode([]byte("next")), "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("next"))})
+	if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	if _, err = check(t.Context(), objects.MethodCommit, d, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal(err)
 	}
 }
