@@ -84,7 +84,7 @@ func TestProviderProgramsRunDirectlyAndFailuresAreFailedRuns(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, script string) string {
 		path := filepath.Join(dir, name)
-		os.WriteFile(path, []byte(script), 0o700)
+		writeExecutable(t, path, script)
 		return path
 	}
 	ok := write("ok", "#!/bin/sh\necho '{\"number\":7,\"state\":\"OPEN\",\"isDraft\":false,\"reviewDecision\":\"APPROVED\"}'\n")

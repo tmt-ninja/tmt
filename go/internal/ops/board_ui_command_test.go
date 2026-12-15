@@ -17,9 +17,7 @@ func TestUIWithoutATerminalPrintsWhatLsPrints(t *testing.T) {
 		"api) input=$(cat); case \"$input\" in *rooms.roster*) printf '%s\\n' '{\"room\":" + room + ",\"members\":[]}' ;; *user.identity*) printf '%s\\n' '{\"error\":{\"code\":\"USER_NAME_UNAVAILABLE\",\"message\":\"none\"}}'; exit 1 ;; *) printf '%s\\n' '{}' ;; esac ;;\n" +
 		"*) exit 9 ;;\nesac\n"
 	executable := filepath.Join(root, "tmt")
-	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, executable, script)
 	t.Setenv("TMT_EXECUTABLE", executable)
 	for _, json := range []bool{false, true} {
 		suffix := []string{}
