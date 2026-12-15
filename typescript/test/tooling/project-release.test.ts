@@ -501,9 +501,11 @@ describe('full repository-state release sweep', () => {
       products: ['colab', 'digest', 'driver-herdr', 'remote'],
       unpublished: [],
     });
-    expect(affectedProducts(['rust/crates/tmt-tui/src/lib.rs'], actualMap, workspace)).toEqual({
+    expect(
+      affectedProducts(['rust/crates/tmt-test-support/src/lib.rs'], actualMap, workspace)
+    ).toEqual({
       products: [],
-      unpublished: ['tmt-tui'],
+      unpublished: [],
     });
     expect(affectedProducts(['go/cmd/tmt-ops/main.go'], actualMap, workspace)).toEqual({
       products: ['ops'],
@@ -613,13 +615,27 @@ describe('full repository-state release sweep', () => {
       expect(writes(api)).toHaveLength(0);
     }));
   it('uses the owner map, selected paths and private consumers without silently releasing private components', () => {
+    // Exercise a private component awaiting a publication policy without relying on
+    // a live product being in that transient state.
+    const pending = {
+      ...map,
+      components: map.components.map((component) =>
+        component.name === 'tmt-test-support'
+          ? { ...component, releaseStatus: undefined }
+          : component
+      ),
+    };
     expect(
       affectedProducts(
-        ['docs/fixture.md', 'typescript/test/native/ops.test.ts', 'rust/crates/tmt-tui/a.rs'],
-        map,
+        [
+          'docs/fixture.md',
+          'typescript/test/native/ops.test.ts',
+          'rust/crates/tmt-test-support/a.rs',
+        ],
+        pending,
         workspace
       )
-    ).toEqual({ products: ['cli', 'ops'], unpublished: ['tmt-tui'] });
+    ).toEqual({ products: ['cli', 'ops'], unpublished: ['tmt-test-support'] });
     expect(affectedProducts(['extensions/tmt-remote/rust/a.rs'], map).products).toEqual(['remote']);
     expect(affectedProducts(['extensions/tmt-colab/rust/a.rs'], map)).toEqual({
       products: ['colab'],

@@ -35,10 +35,11 @@ Shared browser components and token generation have one owner in
 [tmt-design](../../tmt-design/SKILL.md). Colab consumes that output; it does not
 copy its implementation. The Colab contract owns pin and bundle behavior.
 
-TerminalFrame renders in TypeScript in the pinned UI chunk. Verify it with
-`test/terminal-frame.test.ts` in the Colab app. The test losslessly expands
-`terminal-frame-assets/terminal-frame.json`, verifies the Rust capture digest,
-and compares registry, cell grids, hits and errors byte for byte. Before changing
-that fixture, send the decoded delta to the TUI lead for approval. Its provenance
-records the frozen Rust checkout and the command to reproduce it. Regenerate
+TerminalFrame renders in TypeScript in the pinned UI chunk. Run
+`test/terminal-frame.test.ts` in the Colab app. It expands the frozen
+`terminal-frame-assets/terminal-frame.json` and compares registry, grids, hits
+and errors byte for byte. The fixture header names the Rust source checkout,
+WASM digest and original command. The recording script is historical and can
+be read at commit `3ccb8a81a753`. Never generate expected bytes from TypeScript.
+Get TUI approval of the decoded delta before any fixture change. Regenerate
 `runtime-pin.json` with the runtime verifier whenever the bundle changes.

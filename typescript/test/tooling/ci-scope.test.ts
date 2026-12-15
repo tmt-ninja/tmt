@@ -54,7 +54,6 @@ import {
   selectColabHarness,
   selectColabChrome,
   selectBrowserUi,
-  selectRendererProof,
   selectWireContracts,
   selectColabServed,
   selectColabAcceptance,
@@ -103,28 +102,19 @@ const lockFixture = (unrelated = '1.0.0', transitiveIntegrity = 'sha512-fixture'
     },
   });
 
-it('selects the wasm renderer proof for its inputs and CI wiring only', () => {
-  for (const file of [
-    'rust/crates/tmt-tui-wasm/src/lib.rs',
-    'rust/crates/tmt-tui-components/src/lib.rs',
-    'rust/crates/tmt-cli-style/src/lib.rs',
-    '.github/workflows/ci.yml',
-    'rust/Cargo.lock',
-    'extensions/tmt-colab/scripts/terminal-frame-regen.sh',
-    'extensions/tmt-colab/contracts/vectors/page-runtime-chunks-v1.json',
-    'extensions/tmt-colab/typescript/app/terminal-frame-assets/tmt_tui_wasm_bg.wasm',
-    'extensions/tmt-colab/typescript/app/terminal-frame-assets/tmt_tui_wasm.js',
-  ])
-    expect(selectRendererProof([file]), file).toBe(true);
-  expect(selectRendererProof([])).toBe(false);
-  expect(selectRendererProof(['rust/crates/tmt-core/src/lib.rs'])).toBe(false);
-  expect(selectRendererProof(['rust/crates/tmt-tui-wasm-extra/src/lib.rs'])).toBe(false);
+it('checks the frozen terminal frames in code quality independently of Rust', () => {
   const workflow = readFileSync(
     new URL('../../../.github/workflows/ci.yml', import.meta.url),
     'utf8'
   );
-  expect(workflow).toContain("if: needs.changes.outputs.renderer_proof == 'true'");
-  expect(workflow).toContain('b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f');
+  const parity = workflow
+    .split('      - name: Verify TypeScript terminal frames against the frozen Rust fixture\n')[1]
+    .split('\n      - ')[0];
+  expect(parity).toContain(
+    'pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts'
+  );
+  expect(parity).not.toMatch(/^\s+if:/m);
+  expect(workflow).not.toContain('wasm-bindgen');
 });
 
 it('selects the wire contract checks for their inputs and CI wiring only', () => {
@@ -1403,7 +1393,7 @@ describe('component map', () => {
     ['rust/crates/tmt-cli-style', ['cli']],
     ['rust/crates/tmt-cli-style/src/lib.rs', ['cli']],
     ['rust/crates/tmt-invoke/src/lib.rs', ['cli']],
-    ['rust/crates/tmt-tui/src/lib.rs', []],
+    ['rust/crates/tmt-tui/src/lib.rs', ['cli']],
     ['rust/crates/tmt-tui-other/src/lib.rs', ['cli']],
     ['extensions/tmt-ops/rust/src/lib.rs', ['ops']],
     ['extensions/tmt-ops-other/rust/src/lib.rs', ['cli']],
@@ -2482,7 +2472,6 @@ describe('CI diff and command integration', () => {
         colab_chrome: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
-        renderer_proof: 'false',
         wire_contracts: 'false',
         native_notices: 'false',
         remote_runtime_proof: 'false',
@@ -3055,7 +3044,6 @@ describe('CI diff and command integration', () => {
       expect(empty.outputs).toEqual({
         ...full,
         native_notices: 'true',
-        renderer_proof: 'true',
         wire_contracts: 'true',
       });
       expect(empty.evidence).toContain('diff is empty; using full verification');
@@ -3069,7 +3057,6 @@ describe('CI diff and command integration', () => {
         expect(fallback.outputs).toEqual({
           ...full,
           native_notices: 'true',
-          renderer_proof: 'true',
           wire_contracts: 'true',
         });
         expect(fallback.evidence).toContain('diff unreadable; using full verification');
@@ -3154,7 +3141,7 @@ describe('CI diff and command integration', () => {
       expect(select([workspace, siteTip]).outputs.native_scope).toBe('none');
       expect(select([workspace, siteTip]).outputs.native_notices).toBe('false');
       const pending = select(['merge-group', siteTip]);
-      expect(pending.outputs).toEqual({ ...full, native_notices: 'true', renderer_proof: 'true' });
+      expect(pending.outputs).toEqual({ ...full, native_notices: 'true' });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
       for (const file of ['rust/Cargo.toml', 'rust/Cargo.lock']) {
         expect(pending.evidence).toContain(file);
@@ -3164,7 +3151,6 @@ describe('CI diff and command integration', () => {
       expect(absentTarget.outputs).toEqual({
         ...full,
         native_notices: 'true',
-        renderer_proof: 'true',
         wire_contracts: 'true',
       });
       expect(absentTarget.evidence).toContain('diff unreadable; using full verification');
@@ -3190,7 +3176,6 @@ describe('CI diff and command integration', () => {
       expect(fallback.outputs).toEqual({
         ...full,
         native_notices: 'true',
-        renderer_proof: 'true',
         wire_contracts: 'true',
       });
       expect(fallback.evidence).toContain('diff unreadable; using full verification');

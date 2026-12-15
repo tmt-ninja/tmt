@@ -73,12 +73,6 @@ const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
         "tmt-extension-objects",
         "rust/crates/tmt-extension-objects/Cargo.toml",
     ),
-    ("tmt-tui", "rust/crates/tmt-tui/Cargo.toml"),
-    ("tmt-tui-wasm", "rust/crates/tmt-tui-wasm/Cargo.toml"),
-    (
-        "tmt-tui-components",
-        "rust/crates/tmt-tui-components/Cargo.toml",
-    ),
     (
         "tmt-command-output",
         "rust/crates/tmt-command-output/Cargo.toml",

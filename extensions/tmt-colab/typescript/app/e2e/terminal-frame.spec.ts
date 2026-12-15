@@ -67,18 +67,10 @@ test('verified TerminalFrame renders live and in the offline copy, and changed r
   const live = page.frameLocator('#terminal-proof iframe');
   await expect(live.locator(`${body.prefix}-terminal-preview`)).toContainText('Saved · 1d');
   expect(fetched.filter((name) => name.endsWith('.wasm'))).toHaveLength(0);
-  // Compare the actual live cells with the checked-in native tmt/40 golden, including color.
-  const golden = readFileSync(
-    new URL(
-      '../../../../../rust/crates/tmt-tui/src/components/design_system_ratatui/cell-grids.txt',
-      import.meta.url,
-    ),
-    'utf8',
-  );
-  const section = golden
-    .split('=== tmt 40 ===')[1]!
-    .split('[section-note] hits=[]\n')[1]!
-    .split('\n')[0]!;
+  // Frozen tmt/40 [section-note] from rust/crates/tmt-tui/src/components/design_system_ratatui/cell-grids.txt
+  // at 4684497adf79a524c2429cc7be2611e8738230b9. Preserve the exact text and RGB runs.
+  const section =
+    '── Saved · 1d ───────── 0.9% of input ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..13:Rgb(176, 176, 176)/Reset/Reset/NONE;14..22:Rgb(133, 133, 133)/Reset/Reset/NONE;23..23:Reset/Reset/Reset/NONE;24..36:Rgb(176, 176, 176)/Reset/Reset/NONE;37..39:Rgb(133, 133, 133)/Reset/Reset/NONE;';
   const [expectedText, runs] = section.split(' | ');
   const actual = await live
     .locator(`${body.prefix}-terminal-preview #stacked-frames > span:first-child > span`)

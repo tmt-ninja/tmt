@@ -27,13 +27,10 @@ policy refuse or hold during request preparation; canonical jobs share acceptanc
 - Rust extension executables use their own `tmt-invoke` leaf for executable
   discovery, capture, stdio exchanges, child environment and browser launch.
   Extensions use public Core protocols.
-
-- `tmt-tui-components` owns portable role-based cell grids and pure components; it depends on `tmt-cli-style` without default features and does no terminal I/O. `tmt-tui` adapts and re-exports those components.
-- `tmt-tui-wasm` exposes the portable component renderer and its bounded, versioned cell-grid wire contract; the wasm leaf has no terminal or board dependencies.
-- `tmt-tui` is an internal, unpublished, application-neutral presentation leaf for TMT
-  terminal UIs, taking its tokens from `tmt-cli-style` roles. Core, adapters, CLI and extension behavior stay out of it. Ops is its one
-  reviewed consumer, and a new consumer or dependency goes to tmt-lead. The
-  [`tmt-tui` skill](../../tmt-tui/SKILL.md) owns the leaf itself.
+- `go/internal/tuicomponents` measures and renders role-based cell grids without terminal I/O.
+  `go/internal/tui` paints those grids and owns terminal layout and interaction.
+  Applications own acquisition and effects. See the [TUI skill](../../tmt-tui/SKILL.md)
+  for the component boundary and Colab parity checks.
 - `tmt-invoke` owns executable discovery, bounded capture and ordered newline exchanges
   over one owned child, child-only environment overlays and browser launch. Callers own
   protocols, admission and presentation; it has no TMT dependencies.

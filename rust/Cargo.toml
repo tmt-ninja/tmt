@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tmt-job-calendar", "crates/tmt-sys", "crates/tmt-core", "crates/tmt-adapters", "crates/tmt-cli-style", "crates/tmt-tui", "crates/tmt-tui-components", "crates/tmt-tui-wasm", "crates/tmt-invoke", "crates/tmt-extension-state", "crates/tmt-extension-serve", "crates/tmt-extension-objects", "crates/tmt-command-output", "crates/tmt-driver-protocol", "crates/tmt-pty-protocol", "../drivers/herdr/rust/tmt-driver-herdr", "crates/tmt-host-grammar", "crates/tmt-cli", "../extensions/tmt-digest/rust/tmt-digest", "../extensions/tmt-remote/rust/tmt-remote", "../extensions/tmt-colab/rust/tmt-colab", "../extensions/tmt-colab/rust/tmt-colab-model", "crates/tmt-test-support", "crates/tmt-release-tool"]
+members = ["crates/tmt-job-calendar", "crates/tmt-sys", "crates/tmt-core", "crates/tmt-adapters", "crates/tmt-cli-style", "crates/tmt-invoke", "crates/tmt-extension-state", "crates/tmt-extension-serve", "crates/tmt-extension-objects", "crates/tmt-command-output", "crates/tmt-driver-protocol", "crates/tmt-pty-protocol", "../drivers/herdr/rust/tmt-driver-herdr", "crates/tmt-host-grammar", "crates/tmt-cli", "../extensions/tmt-digest/rust/tmt-digest", "../extensions/tmt-remote/rust/tmt-remote", "../extensions/tmt-colab/rust/tmt-colab", "../extensions/tmt-colab/rust/tmt-colab-model", "crates/tmt-test-support", "crates/tmt-release-tool"]
 resolver = "3"
 
 [workspace.package]
@@ -21,8 +21,6 @@ libc = "=0.2.189"
 tmt-sys = { path = "crates/tmt-sys" }
 time = { version = "=0.3.55", default-features = false }
 jiff = { version = "=0.2.37", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-roxmltree = "=0.20.0"
-taffy = { version = "=0.7.7", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 getrandom = "=0.4.3"
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -51,9 +49,6 @@ tmt-command-output = { path = "crates/tmt-command-output" }
 tmt-driver-protocol = { path = "crates/tmt-driver-protocol" }
 tmt-driver-herdr = { path = "../drivers/herdr/rust/tmt-driver-herdr" }
 tmt-cli-style = { path = "crates/tmt-cli-style" }
-tmt-tui = { path = "crates/tmt-tui" }
-tmt-tui-components = { path = "crates/tmt-tui-components" }
-tmt-tui-wasm = { path = "crates/tmt-tui-wasm" }
 tmt-invoke = { path = "crates/tmt-invoke" }
 tmt-extension-state = { path = "crates/tmt-extension-state" }
 tmt-extension-serve = { path = "crates/tmt-extension-serve" }
