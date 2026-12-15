@@ -35,7 +35,7 @@ describe('Docker E2E shards', () => {
   const sorted = (list: readonly string[]) => [...list].sort();
 
   it('puts every scenario file in exactly one shard, for any shard count', () => {
-    expect(files.length).toBeGreaterThan(40);
+    expect(files.length).toBeGreaterThan(FULL_E2E_SHARDS);
     for (const count of [1, 2, 3, 5]) {
       const shards = splitE2eFiles(files, count, weights);
       expect(shards, `count ${count}`).toHaveLength(count);
