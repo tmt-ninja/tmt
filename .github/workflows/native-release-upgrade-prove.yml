@@ -8,6 +8,10 @@ name: Native release upgrade proof stages
 on:
   workflow_call:
     inputs:
+      remote-candidate:
+        description: Require a round trip through the retained Remote executable
+        type: boolean
+        default: false
       product:
         description: Native product of the release
         required: true
@@ -126,6 +130,7 @@ jobs:
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ inputs.tag }}
           TARGET: ${{ matrix.target }}
+          TMT_REMOTE_CANDIDATE: ${{ inputs.remote-candidate }}
           CURRENT_TOOLING: ${{ inputs.current-tooling }}
         run: |
           verification="$PWD/scripts/run-native-verification.sh"
@@ -145,6 +150,9 @@ jobs:
           node "$tooling/typescript/scripts/release-upgrade.mjs" prove --product "$PRODUCT" --tag "$RELEASE_TAG" \
             --target "$TARGET" --directory "$RUNNER_TEMP/upgrade" --skill "$skill" "$@" \
             2>&1 | tee "$RUNNER_TEMP/upgrade-proof.log"
+          if [ "$TMT_REMOTE_CANDIDATE" = true ]; then
+            grep -Fx "Remote rollback verified ($TARGET)" "$RUNNER_TEMP/upgrade-proof.log"
+          fi
           # Handoff-capable candidate source requires its exact protocol-1 probe before either source runs.
           # Source/bootstrap durations and the separately injected adapter proof stay in this log.
           echo "Verified $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"

@@ -201,6 +201,7 @@ await withNativeArtifact(values.archive, metadata, async (artifactRoot) => {
     `Verified native archive ${metadata.name}: ${
       {
         cli: 'linkage, version, skill bundle, Herdr driver, managed install, SQLite persistence',
+        remote: 'linkage, version, command help, no application state',
         ops: 'linkage, version, exact skills tree, no application state',
         squad: 'linkage, version, exact skills tree, no application state',
         digest:

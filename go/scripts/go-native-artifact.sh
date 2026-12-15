@@ -1,12 +1,13 @@
 #!/bin/sh
-# Build the shipped tmt's release archive for one target, with the native
+# Build one Go archive. Extensions ship their own binary and TMT-USES.json,
+# plus skills for Ops. The default product uses the native
 # CLI archive's inventory: tmt-cli-<target>.tar.gz holding the top directory
 # tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
 # NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Go tmt-driver-herdr.
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--ops] [--notices-only] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops|--remote] [--notices-only] <target> <version> <out-dir>
 #
 # Needs the pinned Go toolchain. Notices cover the target-specific Go
 # modules linked into both executables and the Go distribution license.
@@ -17,6 +18,9 @@ product=cli
 if [ "${1:-}" = --ops ]; then
   product=ops
   shift
+elif [ "${1:-}" = --remote ]; then
+  product=remote
+  shift
 fi
 notices_only=false
 if [ "${1:-}" = --notices-only ]; then
@@ -24,7 +28,7 @@ if [ "${1:-}" = --notices-only ]; then
   shift
 fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--ops] [--notices-only] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--remote] [--notices-only] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -47,6 +51,9 @@ name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
 if [ "$product" = ops ]; then
   name="tmt-ops-$target" binary=tmt-ops
   set -- ./cmd/tmt-ops
+elif [ "$product" = remote ]; then
+  name="tmt-remote-$target" binary=tmt-remote
+  set -- ./cmd/tmt-remote
 else
   set -- ./cmd/tmt ./cmd/tmt-driver-herdr
 fi
@@ -57,8 +64,8 @@ mkdir "$stage"
 
 notices="$work/THIRD-PARTY-NOTICES.txt"
 {
-  if [ "$product" = ops ]; then
-    printf '%s\n\n' 'Third-party notices for tmt-ops (Go).'
+  if [ "$product" != cli ]; then
+    printf '%s\n\n' "Third-party notices for $binary (Go)."
   else
     printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
   fi
@@ -101,17 +108,23 @@ if [ "$notices_only" = true ]; then
   exit 0
 fi
 
-if [ "$product" = ops ]; then
-  : "${TMT_RELEASE_VERSION_STATE:?Ops requires the captured extension declaration.}"
-  node "${TMT_RELEASE_TOOLING_ROOT:-$repo}/typescript/scripts/release-declaration.mjs" verify "$repo" "$TMT_RELEASE_VERSION_STATE" ops
-  test "$(cat "$repo/go/internal/ops/VERSION")" = "$version"
+if [ "$product" != cli ]; then
+  : "${TMT_RELEASE_VERSION_STATE:?Extension requires the captured extension declaration.}"
+  node "${TMT_RELEASE_TOOLING_ROOT:-$repo}/typescript/scripts/release-declaration.mjs" verify "$repo" "$TMT_RELEASE_VERSION_STATE" "$product"
+  if [ "$product" = ops ]; then
+    test "$(cat "$repo/go/internal/ops/VERSION")" = "$version"
+  else
+    grep -Fxq "version = \"$version\"" "$repo/extensions/tmt-remote/rust/tmt-remote/Cargo.toml"
+  fi
 fi
-# Both executables use the native-compatible Go build.
+# Every product uses the native-compatible Go build.
 (
   cd "$repo/go"
   export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
   if [ "$product" = ops ]; then
     go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/ops.Version=$version" -o "$stage/$binary" ./cmd/tmt-ops
+  elif [ "$product" = remote ]; then
+    go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/remotecmd.Version=$version" -o "$stage/$binary" ./cmd/tmt-remote
   else
     go build -trimpath -tags "$tags" \
       -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
@@ -131,9 +144,11 @@ chmod 0644 "$stage/LICENSE" "$stage/$doc" "$stage/THIRD-PARTY-NOTICES.txt"
 # The archive: the same names and order as the native CLI archive.
 archive="$out/$name.tar.gz"
 set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
-if [ "$product" = ops ]; then
+if [ "$product" != cli ]; then
   cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
-  cp -R "$repo/extensions/tmt-ops/skills" "$stage/skills"
+  if [ "$product" = ops ]; then
+    cp -R "$repo/extensions/tmt-ops/skills" "$stage/skills"
+  fi
   chmod 0644 "$stage/TMT-USES.json"
   set -- "$name"
 else

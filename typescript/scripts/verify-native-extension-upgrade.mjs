@@ -40,6 +40,39 @@ export function extensionUpgradeOptions(args) {
   return values;
 }
 
+// Run the installed predecessor again by its retained release path. The installer must
+// still refuse a downgrade and keep the candidate selected throughout this round trip.
+function seedRemote(link, version, run) {
+  const retained = fs.realpathSync(link);
+  const json = (binary, ...args) => JSON.parse(run(binary, [...args, '--json']));
+  const checkVersion = (binary, expected) =>
+    assert.equal(run(binary, ['--version']).trim(), `remote ${expected}`);
+  checkVersion(retained, version);
+  json(retained, 'settings', 'remote-name', 'Before upgrade');
+  const { remoteId } = json(retained, 'members');
+  assert.equal(typeof remoteId, 'string');
+  assert(remoteId.length > 0);
+  const check = (binary, name) => {
+    assert.equal(json(binary, 'settings').remoteName, name);
+    const members = json(binary, 'members');
+    assert.equal(members.remoteId, remoteId, 'Remote database identity changed');
+    assert.equal(members.displayName, name);
+  };
+  check(retained, 'Before upgrade');
+  return (candidateVersion) => {
+    const candidate = fs.realpathSync(link);
+    assert.notEqual(candidate, retained);
+    checkVersion(link, candidateVersion);
+    check(link, 'Before upgrade');
+    json(link, 'settings', 'remote-name', 'After upgrade');
+    checkVersion(retained, version);
+    check(retained, 'After upgrade');
+    json(retained, 'settings', 'remote-name', 'After rollback');
+    check(link, 'After rollback');
+    assert.equal(fs.realpathSync(link), candidate);
+  };
+}
+
 export async function verifyExtensionUpgrade(values, runCommand = runPackedCommand) {
   const { product, target } = values;
   // The archive under release is strict; the previous release and the CLI driver are published
@@ -82,8 +115,12 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
     });
   });
   await withNativeArtifact(values['driver-archive'], driverArtifact, async (driverSource) => {
+    const transition = product === 'remote' && process.env.TMT_REMOTE_CANDIDATE === 'true';
+    // Leave room for the Remote control socket on Darwin.
     const root = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "tmt extension's upgrade "))
+      fs.mkdtempSync(
+        transition ? '/tmp/tmt remote ' : path.join(os.tmpdir(), "tmt extension's upgrade ")
+      )
     );
     try {
       const prefix = path.join(root, 'prefix with spaces');
@@ -137,6 +174,15 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assert.equal(installedVersion(), previous.version);
       assert.equal(releases(), 1);
 
+      const rollback = transition
+        ? seedRemote(path.join(prefix, 'bin', 'tmt-remote'), previous.version, (binary, args) =>
+            runCommand(binary, args, {
+              cwd: root,
+              env: { ...env, TMT_EXECUTABLE: driver },
+              timeoutMs: 60_000,
+            })
+          )
+        : undefined;
       const upgraded = install(values.archive, values.manifest);
       assertMacOsArchitecture(path.join(prefix, 'bin', `tmt-${product}`), target, {
         cwd: root,
@@ -151,11 +197,13 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
         'An extension install must not create the CLI link'
       );
 
+      rollback?.(current.version);
       assert.equal(install(values.archive, values.manifest).changed, false);
       const downgrade = install(values['previous-archive'], values['previous-manifest'], 1);
       assert.match(downgrade.error.message, /downgrade/);
       assert.equal(installedVersion(), current.version);
       assert.equal(releases(), 2);
+      if (rollback) console.log(`Remote rollback verified (${target})`);
       console.log(
         `Extension upgrade verified: ${product} ${previous.version} -> ${current.version} (${target})`
       );

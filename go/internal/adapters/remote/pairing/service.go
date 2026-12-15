@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"runtime"
 	"sync"
 	"time"
@@ -40,6 +42,7 @@ type Service struct {
 	store                       Store
 	now                         func() time.Time
 	wait                        time.Duration
+	notice                      io.Writer
 
 	mu      sync.Mutex
 	offer   *offer
@@ -49,6 +52,12 @@ type Service struct {
 func New(machineID, windowID string, machineKey [32]byte, origin string, store Store) *Service {
 	return &Service{machineID: machineID, windowID: windowID, origin: origin, machineKey: machineKey,
 		store: store, now: time.Now, wait: submitWait, changed: make(chan struct{})}
+}
+
+// WithAutoPairNotice sets the owner diagnostic stream before serving requests.
+func (s *Service) WithAutoPairNotice(w io.Writer) *Service {
+	s.notice = w
+	return s
 }
 
 // OwnerOffer contains the private one-use code. It must never go to the public
@@ -62,14 +71,15 @@ type OwnerOffer struct {
 }
 
 type Event struct {
-	Kind     string
-	Origin   string
-	Name     string
-	Words    [4]string
-	End      string
-	ClientID string
-	MemberID string
-	Message  string
+	Kind       string
+	Origin     string
+	Name       string
+	Words      [4]string
+	End        string
+	IssuedAtMs uint64
+	ClientID   string
+	MemberID   string
+	Message    string
 }
 
 type offer struct {
@@ -91,7 +101,7 @@ type Descriptor struct {
 	OfferID         string  `json:"offerId"`
 	Address         string  `json:"address"`
 	ServerChallenge string  `json:"serverChallenge"`
-	Automatic       bool    `json:"automatic,omitempty"`
+	Automatic       bool    `json:"automatic,omitzero"`
 	Target          *string `json:"target,omitempty"`
 }
 
@@ -167,6 +177,14 @@ func newID() string { return remoteprotocol.NewID() }
 // Submit uses one admitted offer and waits only within the original offer
 // lifetime and the bounded request budget. The owner may arrive after Pending.
 func (service *Service) Submit(ctx context.Context, body []byte, origin *string, cancel bool) Result {
+	// Write after releasing the offer lock. Only the public grant summary may
+	// reach the owner stream, never the offer or launch URL.
+	var notice string
+	defer func() {
+		if notice != "" {
+			_, _ = io.WriteString(service.notice, notice)
+		}
+	}()
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	service.expire()
@@ -202,10 +220,13 @@ func (service *Service) Submit(ctx context.Context, body []byte, origin *string,
 		if enrolled.Kind != "browser" {
 			return Result{Outcome: Refused}
 		}
-		_, result, err := service.issue(ctx, current, candidate, remoteprotocol.OwnerPolicy{})
+		event, result, err := service.issue(ctx, current, candidate, remoteprotocol.OwnerPolicy{})
 		service.end(Event{End: "cancelled"})
 		if err != nil {
 			return Result{Outcome: Refused}
+		}
+		if service.notice != nil {
+			notice = fmt.Sprintf("Remote auto-paired device %s; issuedAtMs %d; origin %s\n", event.ClientID, event.IssuedAtMs, enrolled.Origin)
 		}
 		return result
 	}
@@ -332,7 +353,7 @@ func (service *Service) issue(ctx context.Context, current *offer, candidate rem
 	if err != nil {
 		return Event{}, Result{}, err
 	}
-	return Event{End: "paired", ClientID: grant.ClientID, MemberID: member}, Result{Receipt, receipt, proof}, nil
+	return Event{End: "paired", IssuedAtMs: grant.IssuedAtMs, ClientID: grant.ClientID, MemberID: member}, Result{Receipt, receipt, proof}, nil
 }
 
 func (service *Service) Refuse(id string) { service.close(id, "refused") }

@@ -131,7 +131,7 @@
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
           "name:Set up Node.js and pnpm",
-          "name:Set up Go for the CLI and Go Ops",
+          "name:Set up Go for Go archives",
           "name:Install native build dependencies",
           "name:Install pinned Rust",
           "name:Cache Rust dependencies",
@@ -144,7 +144,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "bbb3b2b8a5718e42f5ebda92a819ac3539f1f08ac91355deb2d470996d53e357",
+        "sha256": "d882158d1956f67e6c10c573117796d84e029392c017a0b4d2ab11521bcafa3f",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -177,7 +177,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "8c585a5c061d9c08fce82cfffa8e3e25c3ad9453d05f6048d6f190a7129ecf7e",
+        "sha256": "a905e742c5edad2acb95bdf6dd661fb06588a4dec5d9316f3006232780d5f869",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -231,9 +231,10 @@
           "uses:./.github/actions/download-artifact-retry",
           "name:Stage the candidate with the published releases it upgrades from",
           "id:assess",
+          "name:Require a published predecessor for the Go Remote rehearsal",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "eee35ff3d870dc54a0faaf1418c6dfe956e606cee5ee97fb257155e506aa77bc",
+        "sha256": "4aa92eb94096fd087fe1cd1e7d0aff7b7e64090fa19be6c65d639331dea2d3fa",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -250,7 +251,7 @@
       },
       "upgrade": {
         "steps": ["uses:./.github/workflows/native-release-upgrade-prove.yml"],
-        "sha256": "1ce6ec4608d87b59cae6619e322b95b706bfd3a506e9a5041fd7f3ea0224e251",
+        "sha256": "a7ca3916c9d5ce0bfd48081f518999aad25fe0e90d08ca44b1f52541b0120c77",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -360,7 +361,7 @@
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "d2a1c6081947077aba7d018a1ad556b28d35102ad0db73c4fa3027e7478abb31",
+        "sha256": "6deb84c489a641d47a8f9f60dd8a1396ccbea7820b08f9a1fd3aa6a9f4c4e61b",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

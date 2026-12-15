@@ -1300,7 +1300,15 @@ test.describe('a module entry', () => {
       );
       await page.route(`**${PREFIX}/x/-/shell`, (route) => route.fulfill({ json: answer }));
       await page.route(`**${entry}`, (route) =>
-        route.fulfill({ body: stub, contentType: 'text/javascript' }),
+        route.fulfill({
+          body: `export function mount(slot) {
+            const label = document.createElement('span');
+            label.textContent = 'Page title';
+            slot.setTopBar().title.append(label);
+            slot.main.textContent = 'colab stub mounted';
+          }`,
+          contentType: 'text/javascript',
+        }),
       );
     });
     const card = second.page.locator('.tmt-ui-shell-main');
@@ -1308,9 +1316,13 @@ test.describe('a module entry', () => {
       'Work is not running on your machine. Run tmt colab serve there.',
     );
     await expect(card.getByRole('status')).toHaveText('Waiting for Work to start. Trying again…');
+    const waitingTitle = second.page.locator('h1[aria-label="Work"]');
+    await expect(waitingTitle).toBeVisible();
     answer = composed(MOUNT);
     // An entry this document never tried is imported in place: no reload.
     await expect(card).toContainText('colab stub mounted', { timeout: 20_000 });
+    await expect(waitingTitle).toHaveCount(0);
+    await expect(second.page.getByText('Page title', { exact: true })).toHaveCount(1);
     expect(second.requests.filter((request) => request.isNavigationRequest())).toHaveLength(1);
     await second.page.close();
 

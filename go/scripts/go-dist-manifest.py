@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write dist-manifest.json and sha256.sum for Go CLI and Ops archives.
+"""Write dist-manifest.json and sha256.sum for Go product archives.
 
 Usage: go-dist-manifest.py <plan.json> <distrib-dir>
 
@@ -44,7 +44,7 @@ def main():
     if not isinstance(artifacts, dict) or not isinstance(releases, list) or len(releases) != 1:
         fail("The plan must hold one release and its artifacts.")
     release = releases[0]
-    if release.get("app_name") not in ("tmt-cli", "tmt-ops"):
+    if release.get("app_name") not in ("tmt-cli", "tmt-ops", "tmt-remote"):
         fail(f"Unknown Go release plan: {release.get('app_name')!r}")
     sums = []
     for name in release.get("artifacts", []):
