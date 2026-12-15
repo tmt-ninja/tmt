@@ -31,7 +31,6 @@
     "reply-child-lifecycle.e2e.test.ts": 2,
     "run-harness.e2e.test.ts": 10,
     "session-routing.e2e.test.ts": 26,
-    "skill-reminder.e2e.test.ts": 1,
     "smoke.e2e.test.ts": 6,
     "tmux-adapter.e2e.test.ts": 4,
     "tmux-trace.e2e.test.ts": 2,
