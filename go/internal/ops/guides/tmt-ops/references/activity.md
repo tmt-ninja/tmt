@@ -5,18 +5,19 @@ Read when you use the Home dashboard, the Activity tab, Digest time or its owner
 ## Live board
 
 Unicode terminals offer Flow by default. At 88 columns and 26 rows or more,
-Agents, Activity and Flow share a usage panel. Click the arrow by TOK or BURN
-to select 60s (default), 5m, 10m, 30m or 1h. Unbound `W` cycles these choices.
-The board saves the window in `board.live_window`. The panel and live Flow
-share it. Older activity fades as it approaches the end of the window.
+Agents, Activity and Flow share a usage panel. Click **Range** in Usage or Activity, or the arrow
+by TOK or BURN. The same range applies across all tabs and named views.
+Choose 60s (default), 5m, 10m, 30m, 1h, 3h, 6h, 1d, 7d or 30d. Unbound
+`W` cycles the five short ranges through 1h. The board saves the choice
+in `board.live_window`. Older activity fades as it approaches the cutoff.
 Click Providers or Agents or press `4` to switch rankings. Provider quota
 and exhaustion estimates depend on available readings. A missing reading
 does not mean zero.
 
 A fresh token gain sends `━━▸` across the divider. Its right side shows
-message history even when no new messages have arrived. `MSG ~1h` uses
-Core's half-hour buckets, oldest first. The first starts at the half hour
-at or before the hour cutoff and the last is still filling. `OBS` shows
+message history even when no new messages have arrived. `MSG` counts talks and replies, oldest first.
+Through 1h the cutoff is exact. Longer ranges include the whole first
+UTC half-hour bucket and show `~` and a rounding note. `OBS` shows
 increases observed over the selected window while the panel or Flow is
 visible. At 120 columns or more both fit. On smaller panels OBS takes
 the place of history when there are new messages. Their counts overlap.
@@ -29,13 +30,13 @@ The sweep stops six seconds after the last observation. On truecolor terminals
 the newest bars glow gently until 30 seconds have passed. At rest, older
 bars stay dimmer than newer ones.
 
-Press `3` to open Flow when the key is unbound. It shows the past hour while
-the first 30 seconds of live observations accumulate. In live mode, only
-observed increases in the selected window contribute to routes. A moving dot
+Press `3` to open Flow when the key is unbound. The figures,
+routes and graph share the selected range. Live sorts routes by recent
+activity, while History sorts by volume. A moving dot
 marks a fresh increase. Brighter, thicker segments follow the chevrons.
 Busy routes have more frequent chevrons. Hover over a path to trace its
 sender, receiver and count. Click to pin it, then click again to unpin.
-Press `H` to toggle hourly history, use ←/→ to page and press Esc to return.
+Press `H` to switch between Live and History, use ←/→ to page and press Esc to return.
 Use [Settings](keys.md) for the classic layout or to turn off motion.
 
 Click **View** at the top right of Flow or press unbound `v` to switch

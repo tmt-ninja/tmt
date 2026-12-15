@@ -44,6 +44,7 @@ type menuChip struct {
 
 type boardMenuEntry struct {
 	window    *ActivityWindow
+	each      *chartEachSetting
 	flowView  *flowView
 	chip      *menuChip
 	separator bool

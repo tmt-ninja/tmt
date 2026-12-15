@@ -53,6 +53,19 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if left(event, tui.MouseDown) && !a.modalOpen() && !a.searching && a.input == nil {
+		if a.chart != nil && !a.flow.open && a.tab == TabAgents {
+			for id, r := range a.chart.controlHits {
+				if !r.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+					continue
+				}
+				if id == "each" {
+					a.openChartEach(r)
+				} else {
+					a.openLiveWindow(r)
+				}
+				return
+			}
+		}
 		for _, area := range a.leaderboard.window {
 			if area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 				a.openLiveWindow(area)

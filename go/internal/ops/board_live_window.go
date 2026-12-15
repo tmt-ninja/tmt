@@ -1,19 +1,21 @@
 package ops
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-const liveWindowMenu = "Pulse window"
+const liveWindowMenu = "Range"
 
 func (a *boardApp) openLiveWindow(anchor tui.Rect) {
 	current := a.liveWindowChoice()
 	menu := &boardMenu{title: liveWindowMenu, anchor: &anchor, selected: int(current)}
-	for i := range activityWindowArguments {
+	d := newChartDropdown(a.chart, chartFocusRange)
+	for i, entry := range d.entries {
 		w := ActivityWindow(i)
-		label := w.liveLabel()
+		label := entry.label
 		if w == current {
 			label += "  ✓"
 		}
@@ -22,24 +24,46 @@ func (a *boardApp) openLiveWindow(anchor tui.Rect) {
 	a.menu = menu
 }
 
-const liveWindowError = "Use 60s, 5m, 10m, 30m or 1h for board.live_window."
+const liveWindowError = "Use 60s, 5m, 10m, 30m, 1h, 3h, 6h, 1d, 7d or 30d for board.live_window."
 
 func parseLiveWindow(label string) (ActivityWindow, bool) {
-	if label == "60s" {
-		return ActivityMinute, true
+	for i, m := range chartRange {
+		if chartRangeLabel(m) == label {
+			return ActivityWindow(i), true
+		}
 	}
-	w, ok := parseActivityWindow(label)
-	return w, ok && w != ActivityMinute
+	return 0, false
 }
 
-func (w ActivityWindow) liveLabel() string {
-	if w == ActivityMinute {
-		return "60s"
-	}
-	return w.Argument()
+func (w ActivityWindow) liveLabel() string { return w.tokRange().Argument() }
+func (w ActivityWindow) tokRange() TokRange {
+	return [...]TokRange{TokMinute, TokFiveMinutes, TokTenMinutes, TokThirtyMinutes, TokHour, TokThreeHours, TokSixHours, TokDay, TokWeek, TokMonth}[w]
 }
 
-func (a *boardApp) liveWindowChoice() ActivityWindow {
+func (a *boardApp) syncChartRange() {
+	if a.chart == nil {
+		return
+	}
+	w := a.persistedWindow()
+	minutes := chartRange[w]
+	if a.chart.selection.rangeMinutes != minutes {
+		a.chart.restoreControls(minutes, a.chart.each)
+		a.leaderboard.page = 0
+		f := &a.flow
+		*f = liveFlow{open: f.open, history: f.history, view: f.view, rotation: f.rotation, reading: f.reading}
+		a.activityData = activityData{cost: a.activityData.cost, selected: -1, reading: a.activityData.reading}
+		a.projectActivityRing()
+	}
+	if d, ok := parseDigestWindow(w.liveLabel()); ok {
+		a.digestWindow = d
+	}
+}
+
+func (a *boardApp) digestMatches() bool {
+	return a.liveWindowLabel() == a.digestWindow.label()
+}
+
+func (a *boardApp) persistedWindow() ActivityWindow {
 	if pending := a.leaderboard.pending; pending != nil {
 		return *pending
 	}
@@ -47,6 +71,12 @@ func (a *boardApp) liveWindowChoice() ActivityWindow {
 		return snapshot.Preferences.LiveWindow
 	}
 	return ActivityMinute
+}
+func (a *boardApp) liveWindowChoice() ActivityWindow {
+	if a.chart != nil {
+		return ActivityWindow(slices.Index(chartRange, a.chart.selection.rangeMinutes))
+	}
+	return a.persistedWindow()
 }
 func (a *boardApp) liveWindow() TokenWindow { return a.liveWindowChoice().tokenWindow() }
 func (a *boardApp) liveWindowLabel() string { return a.liveWindowChoice().liveLabel() }
@@ -87,7 +117,7 @@ func (a *boardApp) chooseLiveWindow(window ActivityWindow) {
 	}
 	waiting := a.leaderboard.pending != nil
 	a.leaderboard.pending = &window
-	a.leaderboard.page, a.flow.page = 0, 0
+	a.syncChartRange()
 	if !waiting {
 		a.changeLiveSetting("board.live_window")
 	}
@@ -110,6 +140,7 @@ func (a *boardApp) changeLiveSetting(key string) {
 			requested := a.liveWindowChoice()
 			if key == "board.live_window" {
 				a.leaderboard.pending = nil
+				defer a.syncChartRange()
 			}
 			if err != nil {
 				a.say(err.Message)
@@ -122,7 +153,8 @@ func (a *boardApp) changeLiveSetting(key string) {
 			}
 			if key == "board.live_window" {
 				if requested != saved.LiveWindow {
-					a.chooseLiveWindow(requested)
+					a.leaderboard.pending = &requested
+					a.changeLiveSetting("board.live_window")
 					return
 				}
 				a.say("Live window: " + saved.LiveWindow.liveLabel())
@@ -132,4 +164,20 @@ func (a *boardApp) changeLiveSetting(key string) {
 			}
 		}
 	})
+}
+
+func (a *boardApp) openChartEach(anchor tui.Rect) {
+	d := newChartDropdown(a.chart, chartFocusEach)
+	m := &boardMenu{title: "Time per bar", anchor: &anchor}
+	for i, e := range d.entries {
+		if e.unavailable != nil {
+			continue
+		}
+		if i == d.selected {
+			m.selected = len(m.entries)
+			e.label += "  ✓"
+		}
+		m.entries = append(m.entries, boardMenuEntry{label: e.label, each: d.targets[i].each})
+	}
+	a.menu = m
 }

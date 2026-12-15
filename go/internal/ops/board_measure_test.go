@@ -220,16 +220,17 @@ func activityScene(t *testing.T, state string, look Look, size [2]uint16) *board
 	app := metered(t, look, now)
 	workspace := &app.view.home.workspace
 	preferences := workspace.Preferences
-	preferences.ActivityWindow = window
+	preferences.LiveWindow = window
 	preferences.TokRange = TokHour
 	switch state {
 	case "tokens-10m-quiet":
-		preferences.TokRange = TokTenMinutes
+		preferences.LiveWindow = ActivityTenMinutes
 	case "tokens-5m-burning":
-		preferences.TokRange = TokFiveMinutes
+		preferences.LiveWindow = ActivityFiveMinutes
 	}
 	preferences.MotionOff = state == "activity-motion-off"
 	workspace.setPreferences(preferences)
+	app.syncChartRange()
 	member := workspace.Roster.Members[sceneMember]
 	member.Activity.Phase = PhaseWorking
 	member.Activity.SinceMS = ptr(now - 192_000)

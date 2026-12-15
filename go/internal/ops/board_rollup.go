@@ -130,6 +130,10 @@ func (a *boardApp) applyHistory(read historyRead) bool {
 		return false
 	}
 	changed := false
+	if read.retained != nil {
+		a.holdRollups(read.retained, a.nowMS)
+		changed = true
+	}
 	for _, name := range sortedKeys(a.view.homeRate) {
 		current := a.view.homeRate[name]
 		meter := a.meters[name]

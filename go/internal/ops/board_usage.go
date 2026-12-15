@@ -6,6 +6,8 @@ package ops
 
 func (r TokRange) liveWindow() (TokenWindow, bool) {
 	switch r {
+	case TokMinute, TokThirtyMinutes:
+		return TokenWindow(r.Milliseconds()), true
 	case TokFiveMinutes:
 		return 300_000, true
 	case TokTenMinutes:
@@ -18,7 +20,7 @@ func (r TokRange) liveWindow() (TokenWindow, bool) {
 
 func (a *boardApp) tokRange() TokRange {
 	if snapshot := a.snapshot(); snapshot != nil {
-		return snapshot.Preferences.TokRange
+		return a.liveWindowChoice().tokRange()
 	}
 	return TokHour
 }
@@ -72,7 +74,20 @@ func (a *boardApp) memberUsageObservation(id string, window TokenWindow) (*board
 }
 
 func (a *boardApp) overviewMemberUsage(id string) (rateReading, bool) {
+	if a.liveWindow() > liveHourMS {
+		if a.retainedMember(id) == nil {
+			return rateReading{}, false
+		}
+		n, partial := activityUsage(a.activityData.rows[id])
+		return rateReading{tokens: valueOrZero(n), partial: partial, span: uint64(a.liveWindow())}, n != nil
+	}
 	window, ok := a.tokRange().liveWindow()
+	if a.history.meter != nil {
+		reading, _, seen := a.history.meter.observation(id, window, a.nowMS)
+		if seen {
+			return reading, true
+		}
+	}
 	if !ok {
 		return rateReading{}, false
 	}
@@ -81,11 +96,19 @@ func (a *boardApp) overviewMemberUsage(id string) (rateReading, bool) {
 }
 
 func (a *boardApp) overviewMemberTrend(id string, bars int) []*float64 {
-	meter, _, ok := a.memberUsageObservation(id, 3_600_000)
+	if a.liveWindow() > liveHourMS {
+		return a.retainedTrend(id, bars)
+	}
+	if m := a.history.meter; m != nil {
+		if _, _, ok := m.observation(id, a.liveWindow(), a.nowMS); ok {
+			return m.rate.memberTrend(id, a.nowMS, a.liveWindow(), bars)
+		}
+	}
+	meter, _, ok := a.memberUsageObservation(id, a.liveWindow())
 	if !ok {
 		return make([]*float64, bars)
 	}
-	return meter.memberTrend(id, a.nowMS, bars)
+	return meter.rate.memberTrend(id, a.nowMS, a.liveWindow(), bars)
 }
 
 // overviewSquadUsage sums each member once; it is partial unless every

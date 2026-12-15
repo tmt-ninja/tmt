@@ -108,7 +108,7 @@ projection and providers stay on the shared fetcher path.
 The new interactive shell uses `config::workspace` preferences Auto/Side/Stack,
 optional hidden room UUIDs, written by the existing
 Config CAS owner. Authored sort/reverse values are cold defaults; interactive
-sort, committed search, authored chart range/time per bar, quota-window choice and pane scroll belong to the selected
+sort, committed search, Usage time per bar, quota-window choice and pane scroll belong to the selected
 [view-state layer](board.md#workspace-and-retained-identity). `workspace.hidden` is a unique array of at most 1,024 canonical
 lowercase room UUIDs. An absent key means none; an empty saved set removes the key.
 Unknown/deleted room IDs remain stored without pruning and do not inflate the
@@ -130,7 +130,7 @@ deletion is confirmed and removes only that definition and its assignments.
 Definitions are limited to 32 and glyphs to one nonblank, unjoined grapheme of
 one or two terminal cells. They do not alter Core metadata or supplied labels.
 `workspace.digest_window` is accepted with any value and ignored, and never written: the
-Digest window is view state ([board reference](board.md)), and Config seeds nothing from it.
+[global range](refresh-and-meter.md#global-chart-range) selects the matching savings window.
 `workspace.savings_unit` (`tokens` default, `percent`, `cost`) selects the estimate unit
 through the same format-preserving Config CAS; `SavingsUnit::next` cycles all three. The `savings-unit` action ships without a default key so that no frozen
 binding table moves; a click on a painted estimate (`Choice::SavingsUnit`) and the Actions
@@ -232,7 +232,7 @@ is inferred. Form/worker ownership is in [the board reference](board.md).
 
 ## Settings inspection and editing
 
-The `?` panel settings rows offer workspace layout, Motion, Live board, the Digest window, Bindings (with z presets),
+The `?` panel settings rows offer workspace layout, Motion, Live board, Range, Bindings (with z presets),
 Theme, Token window and Actions. It does not expose the former general
 configuration-inspection overlay. Bindings reuses the Settings list, editor and
 Config CAS writer for every admitted event, including unassigned keys; z presets

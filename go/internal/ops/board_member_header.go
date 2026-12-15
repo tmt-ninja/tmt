@@ -234,6 +234,15 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	return y + 1
 }
 
+func savingsRangeHint(width int) string {
+	for _, s := range []string{"Savings 1d/7d/30d", "Savings 1d+", "1d+ only"} {
+		if len(s) <= width {
+			return s
+		}
+	}
+	return "1d+"
+}
+
 // renderMemberTiles paints an agent's four Measure cells: TOK, STATE,
 // DIGEST and TIMERS.
 func (a *boardApp) renderMemberTiles(buffer *tui.Buffer, area tui.Rect, y *uint16, row *Object, target OpsTarget, squad *OpsSquad) {
@@ -313,7 +322,9 @@ func (a *boardApp) renderMemberTiles(buffer *tui.Buffer, area tui.Rect, y *uint1
 	for _, chip := range detailChips[:shownChips] {
 		digestDetail += chip.text
 	}
-	if estimate, ok := a.compactSavingsCaption(a.digestSavings([]string{id}), trackWidth(2)); ok {
+	if !a.digestMatches() {
+		digestDetail = savingsRangeHint(trackWidth(2))
+	} else if estimate, ok := a.compactSavingsCaption(a.digestSavings([]string{id}), trackWidth(2)); ok {
 		digestDetail = estimate
 	}
 	scope := cronCountScope{owner: id, byOwner: true}

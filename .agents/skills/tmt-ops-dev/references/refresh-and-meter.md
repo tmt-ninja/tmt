@@ -97,10 +97,8 @@
   The Measure Digest table (`overview/summary.rs`) calls it over the visible roster, so
   its `(N of M)` agrees with the line's agent counts; the held scene is keyed by
   the Digest window and appends the shared `savings_caption` only when it fits whole.
-  The Digest window (`App::digest_window`) changes only that supplier's argv (`--window 7d`);
-  other sources keep their argv. Startup takes a pending view hint's window before the
-  reader spawns, so the first read already uses it; the session loop publishes a later
-  change once, coalesces wakes and discards an old-window result completed after it.
+  The global chart range selects the matching Digest supplier window when supported.
+  Other sources keep their argv. Results for a different window cannot supply savings.
   Paint never computes savings from provider state or reconstructs a source window. Unsupported or
   malformed typed fields leave that projection unavailable without discarding valid
   generic labels. Null counts/timestamps remain null, and source observations are
@@ -112,30 +110,7 @@
   [board.md](board.md#frame-and-terminal). A `Refresh` handle (`Reader::refresher`) makes the thread read at once and restart its wait;
   the lane uses it after a successful digest change. Dropping the reader cancels the read in
   flight and joins the thread.
-- TOK observations: `usage_report::Reader` is a separate cancellable thread beside
-  labels. `App::usage_report_want` supplies the saved TOK range and the acquired
-  roster's immutable UUID inventory while Digest is selected or Agents uses a
-  non-hour range. One public `x flow --since W --bucket W` read aggregates traffic;
-  batches of at most 32 identities read `consumption.history` for one exact
-  selected-range aggregate and 24 hourly activity buckets. Digest additionally requests
-  the selected 7d/30d daily series (1d reuses the hourly series); range, inventory and
-  selected-series demand share the existing cancellation owner. Model shares use the
-  aggregate's input plus output with an explicit unattributed remainder. The first
-  successful history response supplies `throughMs`; every later aggregate and
-  activity request of that refresh pins the same echoed cut, while `asOfMs`
-  remains the actual admission time. Core's echoed window bounds own closed-window
-  placement; Ops validates intervals and coverage without re-deriving Core's bucket
-  resolution. The retained report is immutable and shared with display projections
-  rather than copied. All calls share one 45 s deadline (within
-  Core's 60 s pin age limit). A changed range or inventory cancels the in-flight
-  process and starts the latest coalesced demand; identical demand leaves it
-  running. Late changed-demand results are dropped. Reads repeat every 60 s,
-  backing off to 5 min on failure.
-  `BoardEvent::UsageReport` publishes held evidence and reconciles UUID sorting
-  before input. `State` retains the latest good observation and exposes refresh
-  failure separately; another range stays loading rather than reusing its totals.
-  Missing hourly data keeps valid totals, with unknown activity and a warning.
-  Paint/input start no commands. Drop cancels the in-flight process and joins.
+- TOK observations follow the [global chart range](#global-chart-range).
 - Squad enrichment: a squad tab publishes without its digest-policy read and reply-body
   reads. It applies the digest rows and bodies this worker already read (`Known`), so a
   reload never blinks them off. The first deferred job (`EnrichJob`) then makes one
@@ -344,21 +319,8 @@ cost or text volume. `board::rate` owns evidence, `board::meter` presentation an
   and requested window; missing UUIDs are fetched, failures are not cached, and
   any unknown/changed cursor or time range discards reuse. This bounded worker
   cache does not replace interval freshness for panes or notebooks.
-  Long chart ranges use the same reader and worker, requesting one retained
-  window with exactly Range/Each buckets (at most 720 per UUID). That window
-  closes on Core's five-minute boundary and validates its own resolution, retained
-  start and availability; fine reporting does not suppress older evidence. Its
-  pair cache is bounded to the current five-second source-refresh tick, successful
-  cursor and identical UUID set; each entry additionally validates the closed
-  retained boundary and interval/range. There is no historical paging contract
-  or session-long page cache. Range
-  changes and each new closed boundary submit a coalesced `HistoryJob` using the
-  published workspace's inputs on the existing base worker. This demand does not
-  reload roster/config, wait for a new snapshot, or cancel the selected lane.
-  An already queued full reload takes priority and applies the newest demand to
-  freshly acquired inputs. Jobs carry the base generation; admission also checks the displayed owner,
-  current window and target observations. Leaving the Usage surface releases the
-  demand through the same history owner. The Agents tab's visible quota requests a separate fixed four-hour window
+  Long chart ranges share the retained series described in
+  [Global chart range](#global-chart-range). The Agents tab's visible quota requests a separate fixed four-hour window
   at five-minute resolution (48 buckets), independent of chart Each/Range. The
   quota cache remains independent of token interval/range pairs;
   inactive demand releases its corresponding cache. If a workspace is loading, the session
@@ -588,3 +550,22 @@ cost or text volume. `board::rate` owns evidence, `board::meter` presentation an
   cycle order, and the global/per-squad `tok` setting. The normal cached renderer and ratatui
   diff own output; meter-only ticks stay in the meter band. No parallel paint,
   worker, core dependency, provider-file read or Squad persistence is introduced.
+
+## Global chart range
+
+The board projects one `chart.selection.rangeMinutes` across all tabs and
+persists it through the Config writer as `board.live_window`. Named views
+keep the Usage bar interval. Legacy range and Digest hints cannot override
+the shared selection. Quota periods stay independent.
+
+Through 1h, project token activity from the held five-second ring. For longer
+ranges the read lane requests `consumption.history` in batches of at most 32
+identities with one pinned cut, at most 720 buckets each and a shared four-second
+deadline. Only matching roster and window answers apply. Group whole intervals
+for Usage, member and squad trends, Measure and Activity. Digest savings require
+the corresponding 1d, 7d or 30d answer.
+
+Flow requests an explicit `board.flow` window on the read lane. Count only
+talk and reply even when the coarse answer includes result and ack. Mark
+ranges above 1h as rounded to UTC half-hours. Live and History reorder the same
+routes. A new selection discards previous counts and flight baselines.

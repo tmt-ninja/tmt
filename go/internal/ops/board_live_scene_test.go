@@ -13,6 +13,7 @@ func liveScene(t *testing.T, state string, look Look) *boardApp {
 	t.Helper()
 	a := metered(t, look, meteredNow)
 	a.snapshot().Preferences.LiveBoardOff = false
+	a.syncChartRange()
 	a.localZone = time.UTC
 	a.orch = newOrchState(meteredNow)
 	switch state {
@@ -458,8 +459,8 @@ func TestPulseWorkingMemberBeforeTokenReport(t *testing.T) {
 		m := a.snapshot().Roster.Members[sceneMember]
 		m.Waiting = true
 		m.Activity = ObservedActivity{Phase: PhaseWorking, SinceMS: ptr(meteredNow - 60000)}
-		a.activityData.rows = map[string][]historySlice{sceneMember: {{inputTokens: 12, complete: true}}}
 		a.sampleMeters(meteredNow)
+		a.activityData.rows = map[string][]historySlice{sceneMember: {{inputTokens: 12, complete: true}}}
 		b := &BoardSession{app: a}
 		frame := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
 		a.renderFrame(frame)
@@ -489,6 +490,7 @@ func TestPulseUsageSweepAndAge(t *testing.T) {
 			a.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: PhaseIdle}
 			b := &BoardSession{app: a}
 			a.snapshot().Preferences.LiveWindow = ActivityHour
+			a.syncChartRange()
 			resume := chartResume(t)
 			rate := a.view.homeRate["product"]
 			rate.input.resumes = map[string]any{sceneMember: resume}
@@ -559,11 +561,11 @@ func TestPulseLiveRouteWindow(t *testing.T) {
 		lines, _ := encodeFrame(frame)
 		return strings.Join(lines, "\n")
 	}
-	if s := draw(); !strings.Contains(s, "No new traffic observed") {
+	if s := draw(); !strings.Contains(s, "1/1 routes") || strings.Contains(s, "OBS +1") {
 		t.Fatal(s)
 	}
 	a.key(plainKey(tui.CharKey('W')))
-	if s := draw(); !strings.Contains(s, "LIVE 5m") || !strings.Contains(s, "1/1 routes") || !strings.Contains(s, "OBS +1") {
+	if s := draw(); !strings.Contains(s, "Reading exchange traffic") || strings.Contains(s, "1/1 routes") || strings.Contains(s, "OBS +1") {
 		t.Fatal(s)
 	}
 }
@@ -602,18 +604,18 @@ func TestPulseMessageHistoryAndDelayedRead(t *testing.T) {
 	if !ok {
 		t.Fatal("no traffic read")
 	}
-	core := fakeTMT(t, `[ "$*" = "x flow --since 1h --bucket 30m --json" ] || exit 9
-echo '{"sinceMs":0,"observedAtMs":3900000,"bucketMs":1800000,"rows":[
-{"bucketStartMs":0,"senderIdentityId":"a","recipientIdentityId":"b","kind":"talk","count":30},
-{"bucketStartMs":1800000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"reply","count":60},
-{"bucketStartMs":3600000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"talk","count":15},
-{"bucketStartMs":3600000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"ack","count":500}]}'`)
+	core := fakeTMT(t, `[ "$*" = "api" ] || exit 9
+case "$(cat)" in *'"operation":"board.flow"'*'"window":"60s"'*) ;; *) exit 8 ;; esac
+echo '{"kinds":["talk","reply"],"sinceMs":3840000,"observedAtMs":3900000,"bucketMs":1000,"rows":[
+{"bucketStartMs":3840000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"talk","count":30},
+{"bucketStartMs":3870000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"reply","count":60},
+{"bucketStartMs":3900000,"senderIdentityId":"a","recipientIdentityId":"b","kind":"talk","count":15}]}'`)
 	board.Apply(job.Run(core))
 	for _, tab := range "123" {
 		board.Input(tui.KeyInputEvent(tui.CharKey(tab), tui.KeyModNone))
 		lines, _ := encodeFrame(board.Draw(160, 36))
 		row := strings.Join(strings.Fields(lines[7]), " ")
-		if !strings.Contains(row, "MSG ~1h 105 · 30m/bar ▄▄▄ 30 ███ 60 ▂▂▂ 15") || len(a.flow.flights) > 0 || len(a.flow.gains) > 0 {
+		if !strings.Contains(row, "MSG 60s 105 ▄··········█···········▂") || len(a.flow.flights) > 0 || len(a.flow.gains) > 0 {
 			t.Fatalf("tab %c: expected measured history without live delivery: %s", tab, row)
 		}
 	}
@@ -626,7 +628,7 @@ echo '{"sinceMs":0,"observedAtMs":3900000,"bucketMs":1800000,"rows":[
 	frame := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
 	a.renderFrame(frame)
 	lines, _ := encodeFrame(frame)
-	if !strings.Contains(lines[7], "OBS +2") || !strings.Contains(lines[7], "MSG ~1h 107") {
+	if !strings.Contains(lines[7], "OBS +2") || !strings.Contains(lines[7], "MSG 60s 107") {
 		t.Fatal(lines[7])
 	}
 }

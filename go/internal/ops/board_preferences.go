@@ -199,10 +199,12 @@ const (
 	TokSixHours
 	TokDay
 	TokWeek
-	TokMonth // Digest only; not offered by the Agents controls.
+	TokMonth
+	TokMinute
+	TokThirtyMinutes
 )
 
-var tokRangeArguments = []string{"5m", "10m", "1h", "3h", "6h", "1d", "7d", "30d"}
+var tokRangeArguments = []string{"5m", "10m", "1h", "3h", "6h", "1d", "7d", "30d", "60s", "30m"}
 
 func parseTokRange(value string) (TokRange, bool) {
 	index := slices.Index(tokRangeArguments[:TokMonth], value)
@@ -219,7 +221,7 @@ func (r TokRange) CaptionIn(money bool) string {
 }
 
 func (r TokRange) Milliseconds() uint64 {
-	return [...]uint64{300_000, 600_000, 3_600_000, 10_800_000, 21_600_000, 86_400_000, 604_800_000, 2_592_000_000}[r]
+	return [...]uint64{300_000, 600_000, 3_600_000, 10_800_000, 21_600_000, 86_400_000, 604_800_000, 2_592_000_000, 60_000, 1_800_000}[r]
 }
 
 func (r TokRange) Next() TokRange {
@@ -249,7 +251,10 @@ func parseActivityWindow(value string) (ActivityWindow, bool) {
 
 func (w ActivityWindow) Argument() string { return activityWindowArguments[w] }
 func (w ActivityWindow) Next() ActivityWindow {
-	return (w + 1) % ActivityWindow(len(activityWindowArguments))
+	if w >= ActivityHour {
+		return ActivityMinute
+	}
+	return w + 1
 }
 
 type SavingsUnit int

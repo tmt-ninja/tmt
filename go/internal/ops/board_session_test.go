@@ -322,6 +322,8 @@ exit 1`)
 
 func TestActivityWindowAndEstimateUseTheSelectedData(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
+	a.snapshot().Preferences.LiveWindow, _ = parseLiveWindow("1d")
+	a.syncChartRange()
 	a.tab = TabActivity
 	a.labels = labelsFromDocument("digest", digestRowsDocument(t, a, true), false)
 	a.openEstimateBasis()

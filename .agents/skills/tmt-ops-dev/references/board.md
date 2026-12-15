@@ -391,7 +391,7 @@ if its boundary disappears. Drag ratios remain live previews until mouse-up;
 Esc discards the preview. Hover changes separator
 strokes only. Double-click identity belongs to a boundary, independently of row
 clicks. Hidden panels and space below usable minimums publish no drag target.
-`view_state::Controls` carries ratios (and the Digest window, `digestWindow`) through the existing named-layer writer and
+`view_state::Controls` carries ratios through the existing named-layer writer and
 exec snapshot. Defaults keep exact original geometry; temporary resize clamps do
 not replace retained ratios. Effective bindings supply optional resize actions;
 no raw key interception or default binding is added.
@@ -428,7 +428,7 @@ per-user Ops cache after the opening frame. The default keeps `board/view.json`;
 `ui --view <name>` selects `board/views/<name>.json` (1–32 lowercase ASCII letters,
 digits or hyphens). Each bounded 64 KiB file retains destination, expanded squad
 UUIDs, pool expansion, exact UUID selection, committed search, Agents
-filters and sort, authored chart Range/Each, the shared quota-window choice, and pane scroll offsets clamped
+filters and sort, Usage time per bar, the shared quota-window choice, and pane scroll offsets clamped
 by the next draw. Missing or unknown quota choices restore the default 7d without
 discarding other valid controls. Old v1 hints
 without the additive controls/scroll fields still restore without a migration.
@@ -629,7 +629,7 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   An active status form retains its typed applied/unknown outcome and frozen
   notification retry without claiming delivery; acquired request data is unchanged.
 
-The Agents tree displays a retained one-hour activity strip and a one-minute token
+The Agents tree displays an activity strip over the [global range](refresh-and-meter.md#global-chart-range) and a one-minute token
 rate alongside the selected TOK range. Its rate stays in tokens when the range is
 shown as cost. The selected squad's detail owns the Idle alert control; narrow
 list layouts drop HOST, activity and rate columns in that order.

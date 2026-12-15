@@ -38,7 +38,7 @@ func rollupAdmits(eachMS, rangeMS uint64) bool {
 
 func newChartGrid(eachMS, rangeMS, nowMS uint64) (chartGrid, error) {
 	minEach := uint64(300_000)
-	if rangeMS == 300_000 || rangeMS == 600_000 {
+	if rangeMS <= 1_800_000 {
 		minEach = 60_000
 	}
 	if eachMS < minEach || eachMS%60_000 != 0 || eachMS > rangeMS || rangeMS%eachMS != 0 || rangeMS > 3_600_000 && !rollupAdmits(eachMS, rangeMS) {
@@ -155,7 +155,7 @@ type seriesEvidence struct {
 
 // retained is the member's retained view when it answers exactly this grid.
 func (g chartGrid) retained(member *rateMember) *rateRetained {
-	if r := member.retained; r != nil && r.request.eachMS == g.eachMS && r.request.rangeMS == g.rangeMS && int64(r.through) == g.throughMS {
+	if r := member.retained; r != nil && r.request.eachMS > 0 && g.eachMS%r.request.eachMS == 0 && r.request.rangeMS == g.rangeMS && int64(r.through) == g.throughMS {
 		return r
 	}
 	return nil
@@ -284,7 +284,7 @@ type chartSelection struct{ eachMinutes, rangeMinutes uint32 }
 
 var (
 	chartEach  = []uint32{5, 15, 30, 60, 120, 360, 720, 1_440}
-	chartRange = []uint32{5, 10, 60, 360, 1_440, 10_080, 43_200}
+	chartRange = []uint32{1, 5, 10, 30, 60, 180, 360, 1_440, 10_080, 43_200}
 )
 
 func defaultChartSelection() chartSelection { return chartSelection{5, 60} }
@@ -357,6 +357,9 @@ func chartInterval_(minutes uint32) string {
 }
 
 func chartRangeLabel(minutes uint32) string {
+	if minutes == 1 {
+		return "60s"
+	}
 	if minutes == 1_440 {
 		return "1d"
 	}
@@ -380,6 +383,9 @@ func chartAxis(minutes uint32) [3]string {
 		return fmt.Sprintf("−%d%s%s", minutes/divisor, half, suffix)
 	}
 	start := label(unit)
+	if minutes == 1 {
+		return [3]string{"−60s", "−30s", "now"}
+	}
 	if minutes == 1_440 {
 		start = "−1d"
 	}
@@ -558,6 +564,7 @@ func (c *usageChart) restoreControls(rangeMinutes uint32, each chartEachSetting)
 	c.each = each
 	c.selection = each.resolve(rangeMinutes, c.viewport)
 	c.observed, c.viewportFrom = nil, nil
+	c.hover, c.pinned = nil, nil
 }
 
 // scroll moves the viewport by delta bars; the newest edge follows new bars.
@@ -590,11 +597,17 @@ func (a *boardApp) refreshChart(now uint64) {
 		roster := &a.snapshot().Roster
 		var rates []*boardRate
 		if a.view != nil {
+			if a.history.meter != nil {
+				rates = append(rates, a.history.meter.rate)
+			}
 			for _, name := range sortedKeys(a.view.homeRate) {
 				if meter := a.homeMeter(name); meter != nil && a.view.homeRate[name].settings.Enabled {
 					rates = append(rates, meter.rate)
 				}
 			}
+		}
+		if grid.rangeMS > liveHourMS && a.activityData.retained != nil {
+			rates = append(rates, a.activityData.retained)
 		}
 		// Several accounts per driver come from the limits standings.
 		observed := projectSeries(grid, rates, sortedKeys(roster.Members), nil)

@@ -252,10 +252,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		if resume != nil {
 			board.view.hint = nil
 		}
-		if hint := board.view.hint; hint != nil && hint.controls != nil {
-			// The restored Digest window is the app's from the start.
-			app.digestWindow = hint.controls.digestWindow
-		}
+
 	}
 	return board, nil
 }
@@ -332,11 +329,11 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	// The read lane is serial. Give the visible Activity table and matrix
 	// their data before background history, leads and saved terminals.
 	activity := b.app.tab == TabActivity && !b.app.flow.open
+	if job, ok := b.app.activityReadJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if activity {
 		now := time.Now()
-		if job, ok := b.app.activityReadJob(now); ok {
-			jobs = append(jobs, job)
-		}
 		jobs = append(jobs, b.app.digestReadJobs()...)
 		if job, ok := b.app.orchReadJob(now); ok {
 			jobs = append(jobs, job)
@@ -409,6 +406,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				view.home.workspace.Preferences.LiveWindow = s.Preferences.LiveWindow
 			}
 			a.err, a.view = nil, view
+			a.syncChartRange()
 			// A sample that read nothing keeps the held standings.
 			if view.limits != nil {
 				a.limits = view.limits

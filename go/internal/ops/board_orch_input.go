@@ -61,18 +61,17 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 	case focus == sectionChart && (name == "Expand" || name == "Fold"):
 		d := &a.activityData
 		if d.selected < 0 {
-			d.selected = a.digestWindow.bars() - 1
+			d.selected = a.activityBars() - 1
 		}
 		if name == "Expand" {
-			d.selected = min(a.digestWindow.bars()-1, d.selected+1)
+			d.selected = min(a.activityBars()-1, d.selected+1)
 		} else {
 			d.selected = max(0, d.selected-1)
 		}
 	case name == "SavingsUnit":
 		a.activityData.cost = !a.activityData.cost
 	case name == "UsageControls":
-		a.digestWindow = (a.digestWindow + 1) % 3
-		a.activityData.selected = -1
+		a.openDigestWindow()
 	case name == "DeckPrevious" || name == "DeckNext":
 		state.turnDeck(name == "DeckNext")
 	case name == "OwnerView":
@@ -174,7 +173,9 @@ func (a *boardApp) activityVisibleRows() []int {
 			}
 			points := a.activityData.rows[id]
 			n := 1
-			if a.digestWindow == DigestDay {
+			if !a.digestMatches() {
+				n = a.activityBars()
+			} else if a.digestWindow == DigestDay {
 				n = 24
 			}
 			if len(points) >= n && !slices.ContainsFunc(points[len(points)-n:], func(p historySlice) bool { return !p.complete || p.inputTokens != 0 || p.outputTokens != 0 }) {

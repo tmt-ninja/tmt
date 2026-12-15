@@ -81,8 +81,7 @@ func (a *boardApp) overviewSummary() overviewSummary {
 			ids = append(ids, id)
 		}
 	}
-	all, allStale, allHeld := a.labels.digest()
-	summary.savings = summarizeSavings(all, allStale, allHeld, ids, summary.window)
+	summary.savings = a.digestSavings(ids)
 	activityStale := a.activityStale()
 	for _, id := range ids {
 		member := roster.Members[id]

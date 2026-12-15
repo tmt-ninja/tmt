@@ -13,6 +13,8 @@ import (
 // changes before the results return, without a new Core cursor.
 func TestActivityReadResultsSurviveTabSwitch(t *testing.T) {
 	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	a.snapshot().Preferences.LiveWindow, _ = parseLiveWindow("1d")
+	a.syncChartRange()
 	a.orch = newOrchState(orchWed23)
 	s := a.snapshot()
 	other := orchRosterID(2)
@@ -20,17 +22,19 @@ func TestActivityReadResultsSurviveTabSwitch(t *testing.T) {
 	s.Roster.Squads[0].Members = append(s.Roster.Squads[0].Members, other)
 	a.digestViewed(a.view)
 	var buckets, saved []any
-	for start := orchWed23 - orchDay; start < orchWed23; start += orchHour {
-		buckets = append(buckets, Obj("fromMs", Num(start), "toMs", Num(start+orchHour), "coveredMs", Num(orchHour),
-			"inputTokens", Num(10), "cachedInputTokens", Num(0), "outputTokens", Num(2),
+	for start := orchWed23 - orchDay; start < orchWed23; start += rollupResolution {
+		buckets = append(buckets, Obj("fromMs", Num(start), "toMs", Num(start+rollupResolution), "coveredMs", Num(rollupResolution),
+			"inputTokens", Num(1), "cachedInputTokens", Num(0), "outputTokens", Num(0),
 			"complete", true, "gap", false, "discontinuous", false))
+	}
+	for start := orchWed23 - orchDay; start < orchWed23; start += orchHour {
 		amount := 750
 		if start+orchHour == orchWed23 {
 			amount += 200
 		}
 		saved = append(saved, Obj("fromMs", Num(start), "toMs", Num(start+orchHour), "estimatedInputTokensAvoided", Num(amount), "complete", true, "gap", nil))
 	}
-	series := Obj("fromMs", Num(orchWed23-orchDay), "toMs", Num(orchWed23), "bucketMs", Num(orchHour), "windowMs", Num(orchDay), "buckets", buckets)
+	series := Obj("fromMs", Num(orchWed23-orchDay), "toMs", Num(orchWed23), "bucketMs", Num(rollupResolution), "windowMs", Num(orchDay), "buckets", buckets)
 	history := Obj("throughMs", Num(orchWed23), "asOfMs", Num(orchWed23), "identities", []any{
 		Obj("id", sceneMember, "found", true, "availableFromMs", Num(orchWed23-orchDay), "windows", []any{series}),
 		Obj("id", other, "found", true, "availableFromMs", Num(orchWed23-orchDay), "windows", []any{series}),
@@ -54,7 +58,7 @@ func TestActivityReadResultsSurviveTabSwitch(t *testing.T) {
 "api --session")
 while read -r request; do
  case "$request" in
- *consumption.history*'"windowsMs":[86400000]'*'"maxBuckets":24'*) echo '`+Encode(history)+`' ;;
+ *consumption.history*'"windowsMs":[86400000]'*'"maxBuckets":288'*) echo '`+Encode(history)+`' ;;
  *capabilities*) echo '{"operations":["orchestration.read"]}' ;;
  *'"view":"overview"'*) echo '`+reply("overview")+`' ;;
  *'"view":"routes"'*) echo '`+reply("routes")+`' ;;
@@ -115,6 +119,17 @@ esac`).BoardReader()
 	if !strings.Contains(frame, "Saved ") || strings.Count(frame, "36.4k") < 3 {
 		t.Fatal("expected saved series, summary and aggregate")
 	}
+	u := a.liveUsageAt(orchWed23)
+	if u.total != 576 || len(u.rows) != 2 || u.partial || len(u.providers) == 0 {
+		t.Fatalf("wrong retained header: %+v", u)
+	}
+	if cells := a.memberActivityCells(sceneMember); len(cells) != 12 || cells[0] == nil || *cells[0] != 24 || cells[11] == nil || *cells[11] != 24 {
+		t.Fatal("missing retained activity cells")
+	}
+	a.refreshChart(orchWed23)
+	if title := chartSummary(a.chart.observed, 1440); !strings.Contains(title, "576 tok") {
+		t.Fatal(title)
+	}
 	if !bufferContains(board.Draw(120, 28), "◷ 20") {
 		t.Fatal("short split view hides all measured routes")
 	}
@@ -145,6 +160,8 @@ func TestActivityRetryRoutesAtSameCursor(t *testing.T) {
 
 func TestActivityPartialObservations(t *testing.T) {
 	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	a.snapshot().Preferences.LiveWindow, _ = parseLiveWindow("1d")
+	a.syncChartRange()
 	s := a.snapshot()
 	s.Roster.Members["other"] = &OpsMember{ID: "other", Name: "other"}
 	s.Roster.Squads[0].Members = append(s.Roster.Squads[0].Members, "other")

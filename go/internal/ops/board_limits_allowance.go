@@ -152,7 +152,7 @@ func seatSpent(points []historySlice, now uint64) *limitSpent {
 // driver out, never as zero.
 func (a *boardApp) providerSpent(now uint64) map[string]limitSpent {
 	data := a.activityData
-	if a.view == nil || data.window != DigestDay || data.rows == nil {
+	if a.view == nil || data.window != DigestDay || data.span != 0 && data.span != 86400000 || data.rows == nil {
 		return nil
 	}
 	drivers := map[string]string{}

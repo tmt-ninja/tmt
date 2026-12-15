@@ -24,7 +24,10 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 		period = "d"
 	}
 	each := fmt.Sprintf(" %d%s per bar ▾ ", max(1, d.each), period)
-	span := " " + a.digestWindow.label() + " ▾ "
+	if !a.digestMatches() {
+		each = " " + liveCellTime(a.liveWindow(), 1) + " per bar "
+	}
+	span := " " + a.liveWindowLabel() + " ▾ "
 	start := max(0, int(r.Width)-20-clistyle.DisplayWidth(span+each))
 	chip := func(selected bool) tui.Style {
 		state := tui.ChipStateIdle
@@ -94,6 +97,9 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 		}
 		tail += "  ·  data incomplete (" + note + ")"
 	}
+	if !a.digestMatches() {
+		label, tail = "Savings unavailable for "+a.liveWindowLabel(), "  ·  Digest supports 1d, 7d and 30d"
+	}
 	tui.PaintLeft(b, tui.NewRect(r.X, r.Y+1, r.Width, 1), tui.LineFromSpans(tui.StyledSpan(label, a.role(clistyle.RoleWorking).WithModifier(tui.ModifierBold)), tui.StyledSpan(tail, muted)))
 	if r.Height < 3 {
 		return
@@ -110,7 +116,7 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 	d := &a.activityData
 	pending := d.rows == nil || d.window != a.digestWindow
-	n := a.digestWindow.bars()
+	n := a.activityBars()
 	if pending {
 		n = 1
 	}
@@ -128,10 +134,13 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 				continue
 			}
 			for i, p := range d.rows[id] {
+				if i >= n {
+					break
+				}
 				if p.complete || p.inputTokens+p.outputTokens > 0 {
 					rows[0].values[i] = ptr(valueOrZero(rows[0].values[i]) + p.inputTokens + p.outputTokens)
 				}
-				if status == nil || stale {
+				if !a.digestMatches() || status == nil || stale {
 					continue
 				}
 				s := status.members[id].savings

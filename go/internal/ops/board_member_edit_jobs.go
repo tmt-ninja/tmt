@@ -75,8 +75,6 @@ func (c *Config) saveWorkspacePreferences(expected, next OpsPreferences) *SquadE
 		for _, each := range [][2]string{
 			{"sort", tomlString([...]string{"name", "attention", "members"}[next.Sort])},
 			{"reverse", strconv.FormatBool(next.Reversed)},
-			{"tok_range", tomlString(next.TokRange.Argument())},
-			{"activity_window", tomlString(next.ActivityWindow.Argument())},
 			{"motion", strconv.FormatBool(!next.MotionOff)},
 			{"savings_unit", tomlString(next.SavingsUnit.Argument())},
 			{"layout", tomlString([...]string{"auto", "side", "stack"}[next.Layout])},

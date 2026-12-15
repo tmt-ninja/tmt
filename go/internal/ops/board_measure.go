@@ -81,13 +81,10 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 		a.renderMemberTiles(buffer, tui.NewRect(area.X, y, area.Width, bottom-y), &y, memberRow, *member, squad)
 		y++
 	} else if satSub16(bottom, y) >= statTileRows && area.Width >= 40 {
-		// The native board reads overview_squad_usage's partial flag as
-		// "exact", so "~" marks a complete total here; the oracle records
-		// that inversion (reported to the TUI lead) and the port keeps it.
 		tokens := "—"
 		if selectedSquad != nil {
 			if total, partial, known := a.overviewSquadUsage(selectedSquad); known {
-				tokens = map[bool]string{true: "", false: "~"}[partial] + sourceTokens(total)
+				tokens = map[bool]string{true: "~", false: ""}[partial] + sourceTokens(total)
 			}
 		} else {
 			sum, exact, known := uint64(0), true, true
@@ -101,7 +98,7 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 					known = false
 					break
 				}
-				sum, exact = sum+total, exact && partial
+				sum, exact = sum+total, exact && !partial
 			}
 			if known {
 				tokens = map[bool]string{true: "", false: "~"}[exact] + sourceTokens(sum)
@@ -109,6 +106,9 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 		}
 		text := func(value string) tui.Line { return tui.StyledLine(value, look.role(clistyle.RoleText)) }
 		digest := a.digestRows(summary)[2]
+		if !a.digestMatches() {
+			digest.key = savingsRangeHint(int(statTracks(area, 4)[2].Width) - 2)
+		}
 		paintStatTiles(buffer, tui.NewRect(area.X, y, area.Width, statTileRows), []statTile{
 			{label: a.tokRange().Caption(), value: text(tokens)},
 			{label: "STATE", value: text(fmt.Sprintf("%d working · %d unknown", summary.working, summary.unknownActivity))},
@@ -169,8 +169,8 @@ func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *Ops
 			participants = append(participants, exchangeParticipant{id, member.Name})
 		}
 	}
-	var traffic *exchangeTraffic
-	if report := a.reportFor(a.tokRange()); report != nil {
+	traffic := a.flow.traffic
+	if report := a.reportFor(a.tokRange()); traffic == nil && report != nil {
 		traffic = report.exchange
 	}
 	ranked := byTraffic(participants, traffic)
@@ -178,7 +178,7 @@ func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *Ops
 	if target := a.workspace.Selected; target != nil && target.Kind == TargetMember {
 		selected = &target.Identity
 	}
-	paintSectionRule(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), "Exchanges · "+a.tokRange().Argument(), tui.Line{}, a.focused() == PaneReplies, look)
+	paintSectionRule(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), "Exchanges · "+a.flowLabel(), tui.Line{}, a.focused() == PaneReplies, look)
 	body := tui.NewRect(area.X+1, area.Y+1, satSub16(area.Width, 1), min(satSub16(area.Height, 1), measureExchangeLimit+1))
 	if len(ranked) == 0 {
 		paintEmptyState(buffer, body, "No agents observed.", nil, look)

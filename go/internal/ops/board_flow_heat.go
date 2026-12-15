@@ -126,7 +126,7 @@ func (a *boardApp) paintObserved(b *tui.Buffer, y uint16) {
 	// History and observed gains overlap. Never add them or spread a
 	// half-hour count over the finer live bins. Prefer history to a blank
 	// strip, and show both on a wide panel as soon as a gain arrives.
-	if len(a.flow.halfHours) > 0 && (observed == 0 || b.Area.Width >= 120) {
+	if len(a.flow.buckets) > 0 && (observed == 0 || b.Area.Width >= 120) {
 		a.paintMessageHistory(b, x, y, ink)
 		if observed == 0 {
 			a.pulse.rail.area.Width = x - b.Area.X
@@ -141,25 +141,18 @@ func (a *boardApp) paintObserved(b *tui.Buffer, y uint16) {
 
 func (a *boardApp) paintMessageHistory(b *tui.Buffer, x, y uint16, ink tui.Style) {
 	f := &a.flow
-	label := " MSG ~1h " + liveCompact(f.total) + " · 30m/bar"
+	label := " MSG " + a.flowLabel() + " " + liveCompact(f.total)
 	if f.failed {
-		label = " MSG ~1h · stale"
+		label = " MSG " + a.flowLabel() + " · stale"
 	}
 	b.SetString(x, y, fit(label, 24), a.role(clistyle.RoleMuted))
-	peak := slices.Max(f.halfHours)
-	for i, n := range f.halfHours {
-		glyph := "╌"
-		if n > 0 {
-			glyph = sparkGlyph(&n, peak)
-		}
-		style := ink
-		if i == len(f.halfHours)-1 && !f.failed {
-			style = a.role(clistyle.RoleWorking)
-		}
-		at := x + 24 + uint16(i)*8
-		b.SetString(at, y, strings.Repeat(glyph, 3), style)
-		b.SetString(at+3, y, clistyle.Fit(liveCompact(n), 5, clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleText))
+	// Assign each UTC bucket exactly once, including both partial edges.
+	var bins flowBins
+	for i, n := range f.buckets {
+		bins[i*len(bins)/len(f.buckets)] += n
 	}
+	spark, _ := bins.spark()
+	b.SetString(x+24, y, spark, ink)
 }
 
 func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total uint64) {
@@ -225,7 +218,7 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	}
 	title := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
 	muted, dim := a.role(clistyle.RoleMuted), a.role(clistyle.RoleDim)
-	b.SetString(r.X, r.Y, "HOT ROUTES 1h →", title)
+	b.SetString(r.X, r.Y, "HOT ROUTES "+a.flowLabel(), title)
 	for j, id := range rows {
 		b.SetString(r.X, r.Y+1+uint16(j), fit(a.flowName(id), 15), a.harnessStyle(id))
 	}
