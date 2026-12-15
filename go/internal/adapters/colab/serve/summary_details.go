@@ -47,8 +47,8 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 		return nil, colabstore.ErrDenied
 	}
 	unavailable := object{"pageId": id, "state": "unavailable"}
-	s.writer.Lock()
-	defer s.writer.Unlock()
+	// A fold reads committed state and never waits behind a write; only a
+	// block page's answer bindings are recorded under the writer.
 	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return nil, err
@@ -56,6 +56,10 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 	if meta, _ := v.Content["meta"].(object); meta["pageType"] != "blocks" {
 		return unavailable, nil
 	}
+	if !s.writer.TryLock() {
+		return object{"pageId": id, "state": "pending"}, nil
+	}
+	defer s.writer.Unlock()
 	states, err := s.owner.QuestionStates(ctx, v, true)
 	if err != nil {
 		return unavailable, nil

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -35,7 +36,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	})
 	// Cached displays are immutable and available even during a write.
 	s.activity.mu.Lock()
-	previous, previousParents := s.activity.pages, s.activity.parents
+	previous := s.activity.pages
 	s.activity.mu.Unlock()
 	owners := make(map[string]pageDisplay, len(order))
 	for _, i := range order {
@@ -45,6 +46,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 			p.Summary = known.summary
 		}
 	}
+	var links workGraph
 	if s.writer.TryLock() {
 		func() {
 			defer s.writer.Unlock()
@@ -89,16 +91,20 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 				}
 				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
 			}
-			parents := previousParents
-			if limited.Err() == nil {
-				if g, err := readWorkGraph(limited, s.owner, c, s.links); err == nil {
-					s.links, parents = g, g.parents()
-				}
-			}
+			links = maps.Clone(s.links)
 			s.activity.mu.Lock()
-			s.activity.pages, s.activity.parents = owners, parents
+			s.activity.pages = owners
 			s.activity.mu.Unlock()
 		}()
+		// The sub-page links fold outside the writer, from the cached graph,
+		// so a list read never holds back an edit.
+		limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		if g, err := readWorkGraph(limited, s.owner, c, links); err == nil {
+			s.activity.mu.Lock()
+			s.activity.parents = g.parents()
+			s.activity.mu.Unlock()
+		}
+		cancel()
 	}
 	// A listed sub-page names its parent and its place there, for the
 	// browser's attach rules; the walk stops a loop a writers' race left.
