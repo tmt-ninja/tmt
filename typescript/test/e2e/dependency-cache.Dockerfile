@@ -23,7 +23,6 @@ ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 RUN mkdir -p target/debug/deps /usr/local/cargo/registry \
     && cargo chef cook --locked --recipe-path /recipe.json --examples -p tmt-adapters \
     && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-cli \
-    && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-remote \
     && cargo chef cook --locked --recipe-path /recipe.json --profile test --tests -p tmt-adapters \
     && find target/debug/deps -maxdepth 1 -type f -perm -111 -regex '.*/tmt_adapters-[0-9a-f][0-9a-f]*' -delete
 

@@ -669,6 +669,8 @@ it('builds the fixture examples with the package scope the dependency archive co
     path.join(root, 'typescript/test/e2e/dependency-cache.Dockerfile'),
     'utf8'
   );
+  // Remote is built in the Go stage and has no package in the Cargo recipe.
+  expect(cook).not.toMatch(/cargo chef cook .* -p tmt-remote\b/);
   const examples = image
     .split('\n')
     .filter((line) => line.includes('cargo build --locked --example '));
