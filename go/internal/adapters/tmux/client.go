@@ -14,7 +14,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const operationTimeout = time.Second
+// operationTimeout bounds each tmux command. Only a test build with the
+// tmuxbudgetfixture tag changes it (operation_budget_fixture.go).
+var operationTimeout = time.Second
 
 // Client runs bounded tmux commands through the process port.
 type Client struct {
