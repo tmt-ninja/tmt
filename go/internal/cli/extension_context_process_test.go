@@ -14,8 +14,11 @@ import (
 // from a file the test writes, and it records each call and its input. A
 // late reply sleeps through a link in the extension's own directory, so this
 // world's leftover process is found by its path even with other worlds running.
-const contextExtension = `#!/bin/sh
-dir=$(dirname "$0")
+func contextExtension(dir string) string {
+	// LinkScript keys by content. Embed the private directory so another
+	// world's link or unlink cannot change the consented inode's ctime.
+	return `#!/bin/sh
+dir=` + shellWord(dir) + `
 if [ "$1 $2 $3" = "__tmt-hooks 1 capabilities" ]; then
   printf 'TMT-HOOKS/1\ncontext_v1\n'
   exit 0
@@ -29,13 +32,14 @@ if [ "$1 $2 $3" = "__tmt-hooks 1 context" ]; then
 fi
 exit 2
 `
+}
 
 // installContextExtension links tmt-ctxfix into its own directory and
 // returns that directory and a function that sets its reply.
-func installContextExtension(t *testing.T, w *cliProcessWorld) (string, func(any)) {
+func installContextExtension(t *testing.T, sandbox string) (string, func(any)) {
 	t.Helper()
-	dir := filepath.Join(w.sandbox, "ctxfix-bin")
-	linkFixtureScript(t, filepath.Join(dir, "tmt-ctxfix"), contextExtension)
+	dir := filepath.Join(sandbox, "ctxfix-bin")
+	linkFixtureScript(t, filepath.Join(dir, "tmt-ctxfix"), contextExtension(dir))
 	if err := os.Symlink("/bin/sleep", filepath.Join(dir, "ctxfix-sleep")); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +58,7 @@ func installContextExtension(t *testing.T, w *cliProcessWorld) (string, func(any
 func TestExtensionContextProcessEnabledOnly(t *testing.T) {
 	t.Parallel()
 	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-		dir, reply := installContextExtension(t, w)
+		dir, reply := installContextExtension(t, w.sandbox)
 		input := filepath.Join(dir, "ctxfix-input")
 		reply(map[string]any{"summary": "Fixture: context line"})
 		caller, _ := w.paneCaller()
@@ -80,6 +84,8 @@ func TestExtensionContextProcessEnabledOnly(t *testing.T) {
 			t.Fatalf("disabled extension ran: %v", err)
 		}
 		caller.jsonCommand("extension", "hooks", "enable", "ctxfix")
+		// Linking the extension in another world must not invalidate this consent.
+		installContextExtension(t, t.TempDir())
 		before := w.contextRequestState()
 		requireSubset(t, context(), map[string]any{"bound": true, "id": id,
 			"extensions": []any{map[string]any{"extension": "ctxfix", "summary": "Fixture: context line"}}, "originated.count": 0.0})
@@ -167,7 +173,7 @@ func TestExtensionContextProcessPromptFollowsProvider(t *testing.T) {
 					t.Skip("Go behavior: prompt context across a verified session change")
 				}
 				scenario := w.providerScenario()
-				dir, reply := installContextExtension(t, w)
+				dir, reply := installContextExtension(t, w.sandbox)
 				reply(map[string]any{"summary": "Next turn: \"quoted\"\nsecond line"})
 				owner := scenario.owner()
 				owner.env["PATH"] = dir + string(os.PathListSeparator) + owner.env["PATH"]
