@@ -6,11 +6,10 @@ import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Core/Infra-approved pinned-procps slice. Real-tmux library cases remain ignored;
-// real tmux coverage belongs to the Docker scenarios, not this library slice.
+// Pinned procps comparisons only. The Docker scenarios own real tmux coverage.
 export const PINNED_ADAPTER_TESTS = Object.freeze([
-  'process::process_info::tests::stopped_and_exited_owned_children_keep_batch_parity',
-  'process::ancestry::tests::a_real_chain_is_the_same_natively_and_through_ps',
+  'TestPinnedProcpsStoppedAndExitedChildren',
+  'TestPinnedProcpsRealAncestry',
 ]);
 
 export function runAdapterTests({
@@ -35,9 +34,7 @@ export function runAdapterTests({
     assert.equal(result.status, 0, `Adapter test command failed: ${result.status}`);
     return result.stdout;
   };
-  const inventory = [...run(['--list', '--format', 'terse'], false).matchAll(/^(.+): test$/gm)].map(
-    (match) => match[1]
-  );
+  const inventory = run(['-test.list', '^TestPinnedProcps'], false).trim().split(/\r?\n/);
   for (const name of PINNED_ADAPTER_TESTS)
     assert.equal(
       inventory.filter((candidate) => candidate === name).length,
@@ -45,17 +42,13 @@ export function runAdapterTests({
       `Expected exactly one listed adapter test: ${name}`
     );
   for (const name of PINNED_ADAPTER_TESTS) {
-    // Include-ignored applies ONLY to this exact approved name, never the inventory.
-    // The current two names are active; adding another case needs owner review.
-    const text = run(['--exact', '--include-ignored', '--format', 'pretty', name], true);
-    const summaries = [
-      ...text.matchAll(/^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;/gm),
-    ];
+    const text = run(['-test.v', '-test.run', `^${name}$`], true);
+    const results = [...text.matchAll(/^--- (PASS|FAIL|SKIP): (\S+)/gm)];
     assert.ok(
-      summaries.length === 1 &&
-        summaries[0][1] === '1' &&
-        summaries[0][2] === '0' &&
-        summaries[0][3] === '0',
+      results.length === 1 &&
+        results[0][1] === 'PASS' &&
+        results[0][2] === name &&
+        text.trimEnd().endsWith('\nPASS'),
       `Adapter test did not run exactly once: ${name}`
     );
   }

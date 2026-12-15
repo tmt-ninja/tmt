@@ -50,7 +50,7 @@ only admission spacing/pass progress. Claims freeze eligible membership and coun
 in the existing summary-tagged checklist; settlement is terminal without captured
 input, prompt confirmation or reoffer. No range history or member copy exists. [Orchestration v1](../../../../contracts/orchestration-v1.md)
 owns shapes, recurrence rules, state defaults and slice boundaries. Stateless job calendars live in
-`tmt-job-calendar`, shared only by adapters and Ops; the Core domain does not import it.
+`go/internal/jobcalendar`, shared only by adapters and Ops; the Core domain does not import it.
 The leaf owns no store, identity, policy, dispatch or clock lifecycle.
 
 - Raw connections stay private; core sees narrow ports. Frozen fixtures keep their provenance in
@@ -126,7 +126,7 @@ owns commands, limits, status and recovery behavior.
 
 `storage::requests` owns SQL and cleanup; `request::attention` owns attention.
 `request::delivery` derives message state and decides send-now. Talk and Digest
-use `tmt-adapters::request_frame` for each item; the Digest adapter renders the
+use `output.RequestFrame` for each item; the Digest adapter renders the
 sealed checklist, each request with `request_with_reply` and one
 `SHARED_CLOSING_GUIDANCE` after the last item. Claims seal whole-item prefixes
 within 32 KiB, counting that line; live paste may carry one oversized first item,

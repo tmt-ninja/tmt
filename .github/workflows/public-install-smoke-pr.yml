@@ -8,8 +8,8 @@ on:
       - .github/actions/public-install-smoke/**
       - .github/workflows/public-install-smoke-pr.yml
       - typescript/scripts/verify-public-install.*
-      - rust/crates/tmt-adapters/src/native_install/**
-      - rust/crates/tmt-adapters/src/release_http*
+      - go/internal/adapters/install/**
+      - go/internal/adapters/release/native_http*
 
 permissions:
   contents: read

@@ -661,24 +661,19 @@ it('admits exact dependency payloads and refuses absent, mismatched, scratch and
   }
 });
 
-it('builds the fixture examples with the package scope the dependency archive cooks', () => {
-  // An unscoped example build resolves features across the workspace, so Cargo rebuilds the
-  // third-party crates the archive already holds (#6302).
-  const image = readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
-  const cook = readFileSync(
-    path.join(root, 'typescript/test/e2e/dependency-cache.Dockerfile'),
-    'utf8'
-  );
+it('seeds the same locked SQLite peer package used by the native parity target', () => {
+  const image = readSource('typescript/test/e2e/Dockerfile');
+  const cook = readSource('typescript/test/e2e/dependency-cache.Dockerfile');
   // Remote is built in the Go stage and has no package in the Cargo recipe.
   expect(cook).not.toMatch(/cargo chef cook .* -p tmt-remote\b/);
-  const examples = image
-    .split('\n')
-    .filter((line) => line.includes('cargo build --locked --example '));
-  expect(examples).toHaveLength(1);
-  expect(examples[0]).toMatch(/ -p tmt-adapters \\$/);
+  expect(image).toContain('RUN cargo build --locked -p tmt-extension-state');
   expect(cook).toContain(
-    'cargo chef cook --locked --recipe-path /recipe.json --examples -p tmt-adapters'
+    'cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-extension-state'
   );
+  expect(cook).not.toMatch(/--tests|--examples|--profile test/);
+  expect(cook).toContain('a3733ab416c3ffddd37914cd13919ca05fee1a1cf654f3016dcfe7f399d89cd1');
+  expect(cook).not.toMatch(/cache-(?:from|to)|type=gha/);
+  expect(cook).toContain('COPY --from=ci-cook /native/rust/target/debug/ /target/debug/');
 });
 
 it('renders only two dependency COPYs while preserving the shipped native/runtime Dockerfile', () => {
@@ -688,16 +683,11 @@ it('renders only two dependency COPYs while preserving the shipped native/runtim
   const rendered = renderDependencyDockerfile(text);
   expect(rendered.replace(inserted, '')).toBe(text);
   expect(rendered.split(inserted)).toHaveLength(2);
-  expect(rendered).toContain(
-    inserted + 'RUN cargo build --locked --example tmux-probe -p tmt-adapters'
-  );
+  expect(rendered).toContain(inserted + 'RUN cargo build --locked -p tmt-extension-state');
   for (const invalid of [
     text.replace('AS native-tests', 'AS other'),
-    text.replace(
-      'RUN cargo build --locked --example tmux-probe -p tmt-adapters',
-      'RUN cargo changed'
-    ),
-    text + '\nRUN cargo build --locked --example tmux-probe -p tmt-adapters',
+    text.replace('RUN cargo build --locked -p tmt-extension-state', 'RUN cargo changed'),
+    text + '\nRUN cargo build --locked -p tmt-extension-state',
     text.replace('CARGO_INCREMENTAL=0', 'CARGO_INCREMENTAL=1'),
   ]) {
     expect(() => renderDependencyDockerfile(invalid)).toThrow(
@@ -706,60 +696,23 @@ it('renders only two dependency COPYs while preserving the shipped native/runtim
   }
 });
 
-it('sanitizes only extensionless regular executable adapter dummies in the dependency seed', () => {
-  const seed = readFileSync(
-    path.join(root, 'typescript/test/e2e/dependency-cache.Dockerfile'),
-    'utf8'
-  );
-  const command = seed.match(/&& (find target\/debug\/deps[^\n]+)$/m)![1];
-  expect(seed).toContain('a3733ab416c3ffddd37914cd13919ca05fee1a1cf654f3016dcfe7f399d89cd1');
-  expect(seed).not.toMatch(/cache-(?:from|to)|type=gha/);
-  expect(seed).toContain('COPY --from=ci-cook /native/rust/target/debug/ /target/debug/');
-  const directory = mkdtempSync(path.join(tmpdir(), 'tmt-dependency-sanitize-'));
-  try {
-    const deps = path.join(directory, 'target/debug/deps');
-    mkdirSync(deps, { recursive: true });
-    const retained = [
-      'tmt_adapters-abcdef.rlib',
-      'tmt_adapters-abcdef.rmeta',
-      'tmt_adapters-abcdef.d',
-      'thirdparty-abcdef',
-      'tmt_adapters-nothex',
-      'tmt_adapters-123456',
-    ];
-    for (const file of [...retained, 'tmt_adapters-abcdef']) {
-      writeFileSync(path.join(deps, file), 'fixture');
-      chmodSync(path.join(deps, file), file === 'tmt_adapters-123456' ? 0o644 : 0o755);
-    }
-    mkdirSync(path.join(deps, 'tmt_adapters-aaaaaa'));
-    const result = spawnSync('sh', ['-c', command], {
-      cwd: directory,
-      encoding: 'utf8',
-      timeout: 1000,
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(0);
-    expect(existsSync(path.join(deps, 'tmt_adapters-abcdef'))).toBe(false);
-    expect(readdirSync(deps).sort()).toEqual([...retained, 'tmt_adapters-aaaaaa'].sort());
-    for (const file of retained)
-      expect(readFileSync(path.join(deps, file), 'utf8')).toBe('fixture');
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
 it('keeps adapter selection after the shared native RUN and omits only the unused test compile', () => {
   const text = readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
   const lines = instructions(text);
+  const start = lines.findIndex((line) => line.endsWith(' AS go-fixtures'));
+  expect(start).toBeGreaterThan(0);
   const native = lines.slice(
-    0,
-    lines.findIndex((line, index) => index > 0 && /^FROM\s/i.test(line))
+    start,
+    lines.findIndex((line, index) => index > start && /^FROM\s/i.test(line))
   );
   const runs = native.filter((line) => /^RUN /i.test(line));
   expect(runs).toHaveLength(2);
   expect(runs[0]).not.toContain('TMT_E2E_ADAPTER_TESTS');
   expect(runs[0]).not.toContain('cargo test');
-  expect(runs[0]).toContain('cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe');
+  expect(runs[0]).toContain('./test/fixtures/tmux-probe');
+  expect(text).toContain(
+    'COPY --from=go-fixtures /go-fixtures/tmux-probe /opt/tmt-tests/tmux-probe'
+  );
   expect(runs[0]).not.toContain('tmt-remote');
   expect(text).toContain(
     'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/ ./cmd/tmt-ops ./cmd/tmt-remote'
@@ -769,7 +722,7 @@ it('keeps adapter selection after the shared native RUN and omits only the unuse
   expect(native.indexOf(arg)).toBeGreaterThan(native.indexOf(runs[0]));
   expect(native[native.indexOf(arg) + 1]).toBe(runs[1]);
   expect(text).toContain(
-    'COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests'
+    'COPY --from=go-fixtures /go-fixtures/adapter-tests /opt/tmt-tests/adapter-tests'
   );
   const defaultFlag = /^ARG TMT_E2E_ADAPTER_TESTS=(\S+)$/m.exec(text)![1];
   for (const flag of [undefined, '1', '0', 'compile failure']) {
@@ -779,33 +732,21 @@ it('keeps adapter selection after the shared native RUN and omits only the unuse
       const artifacts = path.join(directory, 'artifacts');
       mkdirSync(bin);
       mkdirSync(artifacts);
-      const cargo = path.join(bin, 'cargo');
+      const compiler = path.join(bin, 'go');
       writeFileSync(
-        cargo,
+        compiler,
         `#!/usr/bin/env node
 const fs = require('node:fs');
-fs.appendFileSync('calls.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');
+const args = process.argv.slice(2);
+fs.appendFileSync('calls.jsonl', JSON.stringify(args) + '\\n');
 if (process.env.COMPILE_FAILURE === '1') process.exit(23);
-fs.mkdirSync('target/debug/deps', { recursive: true });
-fs.writeFileSync('target/debug/deps/tmt_adapters-aaaaaaaa', 'test-owned executable');
-fs.chmodSync('target/debug/deps/tmt_adapters-aaaaaaaa', 0o755);
+fs.writeFileSync(args[args.indexOf('-o')+1], 'test-owned executable', {mode:0o755});
 `
       );
-      chmodSync(cargo, 0o755);
-      // The fixture is mode 0755; map GNU find's executable predicate for BSD hosts.
-      const find = path.join(bin, 'find');
-      writeFileSync(
-        find,
-        `#!/usr/bin/env node
-const args = process.argv.slice(2).flatMap(arg => arg === '-executable' ? ['-perm', '-111'] : [arg]);
-const result = require('node:child_process').spawnSync('/usr/bin/find', args, { stdio: 'inherit' });
-process.exit(result.status ?? 1);
-`
-      );
-      chmodSync(find, 0o755);
+      chmodSync(compiler, 0o755);
       const result = spawnSync(
         'sh',
-        ['-c', runs[1].slice(4).replaceAll('/native-artifacts', '"$ARTIFACTS"')],
+        ['-c', runs[1].slice(4).replaceAll('/go-fixtures', '"$ARTIFACTS"')],
         {
           cwd: directory,
           encoding: 'utf8',
@@ -831,13 +772,25 @@ process.exit(result.status ?? 1);
             .map((line) => JSON.parse(line))
         : [];
       expect(calls).toEqual(
-        flag === '0' ? [] : [['test', '--locked', '--no-run', '-p', 'tmt-adapters']]
+        flag === '0'
+          ? []
+          : [
+              [
+                'test',
+                '-c',
+                '-tags',
+                'nativecompat,pinnedprocps',
+                '-o',
+                path.join(artifacts, 'adapter-tests'),
+                './internal/adapters/runtime',
+              ],
+            ]
       );
       const artifact = path.join(artifacts, 'adapter-tests');
       if (flag === 'compile failure') expect(existsSync(artifact)).toBe(false);
       else if (flag === '0') {
         expect(result.stdout).toContain(
-          'Skipping tmt-adapters test compile (TMT_E2E_ADAPTER_TESTS=0)'
+          'Skipping Go adapter test compile (TMT_E2E_ADAPTER_TESTS=0)'
         );
         expect(statSync(artifact).size).toBe(0);
         expect(statSync(artifact).mode & 0o111).toBe(0);

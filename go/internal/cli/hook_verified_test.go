@@ -236,7 +236,7 @@ func verifiedProviderTurn(t *testing.T, bin, driver, change string) {
 		if driver == "codex" {
 			file, path = "codex-token-count.jsonl", filepath.Join(world, "sessions", "2026", "09", "29", "rollout-"+session+".jsonl")
 		}
-		raw, err := os.ReadFile(filepath.Join("../../../rust/crates/tmt-adapters/src/runtime/fixtures", file))
+		raw, err := os.ReadFile(filepath.Join("testdata/runtime", file))
 		if err != nil {
 			t.Fatal(err)
 		}

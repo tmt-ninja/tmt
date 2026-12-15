@@ -100,9 +100,8 @@ describe('retained developer tooling boundaries', () => {
     expect(fs.existsSync(path.join(repositoryRoot, 'src'))).toBe(false);
     expect(fs.existsSync(path.join(workspaceRoot, 'bin', 'tmux-team'))).toBe(false);
     expect(fs.existsSync(path.join(repositoryRoot, 'bin', 'tmux-team'))).toBe(false);
-    expect(
-      fs.existsSync(path.join(repositoryRoot, 'rust', 'crates', 'tmt-cli', 'src', 'main.rs'))
-    ).toBe(true);
+    expect(fs.existsSync(path.join(repositoryRoot, 'go', 'cmd', 'tmt', 'main.go'))).toBe(true);
+    expect(fs.existsSync(path.join(repositoryRoot, 'rust', 'crates', 'tmt-cli'))).toBe(false);
   });
 
   it('rejects legacy runtime imports from retained native test infrastructure', () => {

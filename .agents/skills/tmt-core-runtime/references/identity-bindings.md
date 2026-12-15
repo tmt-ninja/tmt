@@ -57,7 +57,7 @@ caller/target and CLI `target` selects recorded servers.
   A new name (create, add, `name`/`this`, rename) is at most 64 Unicode scalar values after
   that trim and NFKC, else `INVALID_NAME` naming the limit; an identity that already holds a
   longer name keeps it and stays listable and addressable (`validate_existing_name`).
-- `tmt-core::identity::canonical_identity_id` owns the lowercase RFC 4122 UUIDv4
+- `core.IsCanonicalIdentityID` owns the lowercase RFC 4122 UUIDv4
   predicate shared by UUID target admission and identity-owned note paths.
 - Metadata and self-reported status are descriptive, untrusted data with no permission,
   availability or prompt authority. Expired status stays inspectable but is not current.
@@ -82,7 +82,7 @@ caller/target and CLI `target` selects recorded servers.
 ## Candidate discovery
 
 The [discovery v1 contract](../../../../contracts/discovery-v1.md) owns the public
-shape and bounds. `tmt-core::discovery` owns native/UUID expectation values and
+shape and bounds. `go/internal/core` owns native/UUID expectation values and
 the observation shape; the fence starts with the pane's host, so one host's
 expectation never admits another host's pane, and guarded add and discovery
 storage look up bindings by that host. `tmux::discovery` reads escaped topology
@@ -169,15 +169,15 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   not observe (one macOS `ps` costs about 110 ms).
 - `ProcessIncarnation` (PID plus core's start token, `ps-v1` UTC seconds; on Linux boot seconds
   plus clock ticks) compares runtimes, launch owners, notification waiters and external host
-  servers. Native reads (macOS `tmt-sys::process_record`, the `sysctl KERN_PROC_PID` record ps
+  servers. Native reads (macOS `sys.ReadProcessStarts`, the `sysctl KERN_PROC_PID` record ps
   reads, which also covers root's processes and PID 1 (#7372); Linux `/proc/<pid>/stat`) fall back
   to bounded `ps` for the whole batch when any one fails. Vanished, zombie, exiting (`ps` flag
   `E`), reaped (`X`) or changed start is ended; stopped, traced or inconclusive is unknown and
   never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
   needs a live matching launch owner, else the runtime is unknown (child death is still ended).
   Owner fields take part in the same full-observation compare-and-set.
-- `tmt-sys` is the single audited `unsafe` boundary: a leaf over `libc` with no build script;
-  only `tmt-adapters` may depend on it.
+- `go/internal/sys` owns the process system calls. `go/internal/archtest` checks
+  its import boundary and limits unsafe code to `sys` and `sqliteopen`.
 - `whoami --context` reads SQLite read-only in one transaction and still needs fresh driver
   evidence. It never creates, migrates, refreshes timestamps, acknowledges or cleans up, bounds
   output to 4 KiB (keeping counts and inspect commands), and carries no request IDs, bodies,
@@ -256,7 +256,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   the session unrecorded, without repair or scanning. Verified direct Codex
   discovery uses the admitted resume transition when its main thread changes
   inside the same live process; hooks retain their reported transition. Fixtures and recorded
-  provider versions live in `tmt-adapters::runtime/fixtures/README.md`.
+  provider versions live in `go/internal/cli/testdata/runtime/README.md`.
   `sqlite_home` in `CODEX_HOME/config.toml` precedes `CODEX_SQLITE_HOME` and the
   default `CODEX_HOME`. Unsupported relative config paths, profile configuration
   and CLI config/profile overrides refuse rather than guess across homes.
@@ -660,7 +660,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   maps SessionEnd regardless of reason to the same provider-session boundary.
   Shared Codex app-server hooks need one exact provider-session mapping and then revalidate the
   binding's endpoint and session compare-and-set; a shared client exit is unknown.
-- `tmt-adapters::setup` replaces or removes only exact owned hook entries, keeps user values as
+- `go/internal/adapters/install` replaces or removes only exact owned hook entries, keeps user values as
   raw JSON, compares the plan again under the setup lock and keeps a byte-exact owner-only
   backup in `.tmt-setup-backups` (more than 32 warns, none is deleted automatically). A final
   settings symlink is refused, never resolved, except for a driver whose file another tool

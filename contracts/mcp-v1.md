@@ -150,7 +150,7 @@ receipt type, storage or retry semantics.
 ## Boundaries and later slices
 
 The CLI owns launch selection and composes existing command services in-process.
-`tmt-adapters::mcp` owns only bounded framing, MCP lifecycle and typed schemas;
+`go/internal/adapters/mcp` owns only bounded framing, MCP lifecycle and typed schemas;
 core owns exchange decisions. All are core paths. The private
 [Claude channel](claude-channel-v1.md) server is unchanged and shares no extracted
 framing with this server. Native Claude and [Codex](codex-channel-v1.md) channels

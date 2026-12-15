@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -131,11 +132,10 @@ func dispatch(ctx context.Context, client tmux.Client, home string, args []strin
 	case mode == "send" && len(args) == 3:
 		result, err := client.Deliver(ctx, ports.PaneRef{Server: args[0], PaneID: args[1]}, ports.DeliveryInput{Text: args[2]})
 		if err != nil {
-			code := "DELIVERY_PREPARATION_FAILED"
 			if result == ports.DeliveryUncertain {
-				code = "DELIVERY_UNCERTAIN"
+				return nil, &probeError{"DELIVERY_UNCERTAIN", "Message delivery is uncertain during " + delivery.FailedStage(err) + "."}
 			}
-			return nil, &probeError{code, err.Error()}
+			return nil, &probeError{"DELIVERY_PREPARATION_FAILED", err.Error()}
 		}
 		return object{"sent": result == ports.DeliveryDelivered}, nil
 	default:

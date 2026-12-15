@@ -5,7 +5,9 @@ package channel
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,14 +20,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// The embedded extension is native drivers/pi/channel-extension.mjs, byte for byte.
+// Frozen from drivers/pi/channel-extension.mjs in tmt-adapters at 7bb31fbfa9.
 func TestPiChannelExtensionIsTheNativeFile(t *testing.T) {
-	native, err := os.ReadFile("../../../../rust/crates/tmt-adapters/src/drivers/pi/channel-extension.mjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(native, piChannelExtension) {
-		t.Fatal("pi-channel-extension.mjs differs from the native channel-extension.mjs")
+	const want = "620585bc71e41e584a8be37052198c6059c83319b6b260ba59f54b509bb04edc"
+	if got := fmt.Sprintf("%x", sha256.Sum256(piChannelExtension)); got != want {
+		t.Fatalf("Pi extension digest %s, want %s", got, want)
 	}
 }
 

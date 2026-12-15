@@ -67,6 +67,40 @@ describe('native installer protocol and legacy recovery controls', () => {
     }
   });
 
+  it('checks the Go installer declarations and never falls back to Rust for a broken Go cut', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-go-source-'));
+    const source = pathToFileURL(root + '/');
+    const dir = path.join(root, 'go/internal/adapters/install');
+    const published = path.join(dir, 'native_handoff.go');
+    const pr = path.join(dir, 'native_pr_handoff_parent.go');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(root, 'go/VERSION'), '5.0.0-dev\n');
+      const old = path.join(root, 'rust/crates/tmt-adapters/src/native_install');
+      fs.mkdirSync(old, { recursive: true });
+      fs.writeFileSync(path.join(old, 'handoff.rs'), 'pub const VERSION: u32 = 1;');
+      expect(() => hasInstallerHandoff(source)).toThrow();
+      for (const file of [published, pr])
+        fs.copyFileSync(path.resolve('..', path.relative(root, file)), file);
+      expect(hasInstallerHandoff(source)).toBe(true);
+      expect(hasMovedInstallerHandoff(source)).toBe(true);
+      for (const [file, version] of [
+        [pr, 4],
+        [published, 3],
+        [published, 1],
+      ] as const) {
+        const bytes = fs.readFileSync(file, 'utf8');
+        fs.writeFileSync(file, bytes.replace('Version = ' + version + '\n', 'Version = 99\n'));
+        expect(() => hasMovedInstallerHandoff(source)).toThrow(
+          version === 1 ? 'protocol 1' : 'protocols 3 and 4'
+        );
+        fs.writeFileSync(file, bytes);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('requires both source-declared moved protocols without treating malformed declarations as historical', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-move-source-'));
     const directory = path.join(root, 'rust/crates/tmt-adapters/src/native_install');

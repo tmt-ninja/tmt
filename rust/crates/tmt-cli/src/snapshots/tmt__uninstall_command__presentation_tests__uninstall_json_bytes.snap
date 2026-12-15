@@ -1,6 +1,0 @@
----
-source: crates/tmt-cli/src/uninstall_command.rs
-assertion_line: 472
-expression: "report(&plan, &removed, false).to_string()"
----
-{"removed":["/prefix/bin/tmt-ops","/prefix/lib/tmt-ops","/prefix/bin/tmt-remote","/prefix/lib/tmt-remote","/prefix/bin/tmt-colab","/prefix/lib/tmt-colab","/prefix/bin/tmt-digest","/prefix/lib/tmt-digest","/prefix/bin/tmt","/prefix/bin/tmux-team","/prefix/lib/tmt"],"kept":[],"data":{"path":"/data/tmt","deleted":false}}

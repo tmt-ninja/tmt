@@ -1,6 +1,6 @@
 package storage
 
-// Migration names are persisted verbatim by the Rust migration registry.
+// Migration names are persisted verbatim in the shared database.
 var migrationNames = [...]string{
 	"create durable identities and transient tmux bindings",
 	"create optional identity role profiles",

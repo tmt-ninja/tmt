@@ -14,10 +14,7 @@ function quote(value: string): string {
 
 const capturedCodex = JSON.parse(
   readFileSync(
-    new URL(
-      '../../../rust/crates/tmt-adapters/src/runtime/fixtures/codex-caller-session.json',
-      import.meta.url
-    ),
+    new URL('../../../go/internal/cli/testdata/runtime/codex-caller-session.json', import.meta.url),
     'utf8'
   )
 ) as {

@@ -11,9 +11,7 @@ import (
 	"sync"
 )
 
-// Schema holds the migration files, byte-identical copies of
-// rust/crates/tmt-adapters/src/storage/schema (checked by go/scripts/check-schema-copy.sh).
-// The Rust files stay the single owner; refresh the copies, never edit them here.
+// Schema owns the migration SQL. The rollback test pins the original Rust bytes.
 //
 //go:embed schema/*.sql
 var Schema embed.FS

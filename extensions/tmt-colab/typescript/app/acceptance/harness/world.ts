@@ -60,29 +60,32 @@ export interface Binaries {
 
 /** Built binaries only; a missing one fails with the build command, never a skip. */
 export function resolveBinaries(env = process.env): Binaries {
-  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'rust/target/debug');
+  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin');
   const binaries = {
     tmt: path.join(directory, 'tmt'),
-    remote: path.join(env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin'), 'tmt-remote'),
-    colab: path.join(directory, 'tmt-colab'),
+    remote: path.join(directory, 'tmt-remote'),
+    colab: path.join(
+      env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'rust/target/debug'),
+      'tmt-colab',
+    ),
   };
   for (const file of Object.values(binaries)) {
     if (!path.isAbsolute(file) || !fs.existsSync(file))
       throw new Error(
-        `Missing ${file}. Build tmt and tmt-colab in rust/target/debug and tmt-remote in go/bin (or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory).`,
+        `Missing ${file}. Build the Go CLI and Remote and the Rust Colab binary using the Colab acceptance guide or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory.`,
       );
   }
   return binaries;
 }
 
-/** Core's native interpreted-provider fixture (the adapters example), built next to the binaries.
+/** Core's Go interpreted-provider fixture, packaged under examples/ alongside the CLI.
  * A missing one fails with the build command, never a skip. */
 export function resolveProviderFixture(env = process.env): string {
-  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'rust/target/debug');
+  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin');
   const file = path.join(directory, 'examples', 'provider-script-fixture');
   if (!path.isAbsolute(file) || !fs.existsSync(file))
     throw new Error(
-      `Missing ${file}. Build with: cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture (it is read from examples/ of the binaries directory).`,
+      `Missing ${file}. Build with: cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture (it is read from examples/ of the binaries directory).`,
     );
   return file;
 }

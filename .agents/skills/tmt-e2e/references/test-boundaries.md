@@ -116,8 +116,9 @@ Every additional helper needs its own two-caller justification and review.
 Follow [DEVELOPMENT's ETXTBSY rules](../../tmt-dev/references/development.md#rust-checks)
 for the three publication cases; scenario-local readiness/assertions stay local.
 
-Adapters' `provider-script-fixture` uses the scripted managed-launch option
-decoder in `examples/provider_launch`. Build it with `cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture`.
+Core's `go/test/fixtures/provider-script-fixture` uses the managed launch decoder
+in `go/test/fixtures/internal/launchopts`. Build it from `go/` with
+`CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture`.
 Copy it under the provider basename and set `TMT_TEST_PROVIDER_INTERPRETER` to an
 absolute interpreter path. Remaining argv is literal, stdio inherited, and child
 exit status preserved (signal death is 128 + signal). The native parent forwards
@@ -145,7 +146,7 @@ exits remain failures. These checks share the existing launch deadline.
 
 ## Native sandbox lifecycle
 
-`tmt-cli/tests/support` owns isolated Rust process environments and direct-child
+`go/test/clitest` guards isolated Go process environments and direct-child
 lifetime. TypeScript `test/support/cli-process.ts` registers each sandbox run and
 uses `go/bin/fixtures/runtime-caller-fixture` to reparent before CLI spawn,
 without a product guard override. A PID-1-adopted supervisor starts a second CLI
@@ -156,7 +157,7 @@ runtime-caller positive controls remain separate.
 The harness owns short private per-run Unix socket directories under `/tmp`,
 avoiding Darwin's socket-path bound. The exact acknowledgment connection becomes
 stdin without protocol bytes; no-input uses `/dev/null`. Inherited stdout/stderr
-preserve CLI output, and Rust sockets close on exec except the stdin clone.
+preserve CLI output, and supervisor sockets close on exec except the stdin clone.
 Reparenting/spawn use the original execution deadline; unknown adoption fails.
 `TMUX_TMPDIR` stays sandbox-local so cleared caller variables cannot reach the
 host default socket. Native process fixtures never start default-socket servers: a native

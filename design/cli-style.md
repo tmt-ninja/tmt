@@ -633,80 +633,28 @@ Attention marks (`◆`, `✕`) keep their own roles in every state, including se
 
 ## Enforcement
 
-These tests enforce this document. Except for the hidden-command allowlist, each
-keeps a migration list of what does not follow it yet. A list must equal what still fails: a command or file that now
-follows the style fails the test until its entry is removed, and anything new
-that breaks a rule fails at once. Migrating a command means deleting its
-entries. The first two lists are empty when #436 closes, the interaction list when #485 does.
+Core checks grammar, help, aliases and hidden commands in
+`go/internal/cli/grammar_test.go` and exercises scoped help in
+`go/internal/cli/grammar_process_test.go`. Ops checks its command pages in
+`go/internal/ops/help_test.go`. Keep examples parseable and test generated
+hints with the command they recommend.
 
-- **Grammar walk** (`tmt_cli_style::audit`). For every visible command,
-  extension trees included, it checks that the command:
-  - has a summary;
-  - prints the same text for `-h`, `--help` and `help <command>`;
-  - follows the section order above;
-  - has one to three examples.
-
-  It reads the examples back from the help a user sees (`help::examples`, the
-  inverse of what `command` writes). Each example must invoke its own command
-  and parse through the CLI's real parser without running. Core's walk and its
-  list are in `rust/crates/tmt-cli/src/cli_style_{tests,allowlist}.rs`;
-  Ops checks its command pages in `go/internal/ops/help_test.go`.
-
-- **Hidden-command guard** (`tmt_cli_style::audit::hidden_report`). It walks the
-  same grammars, extension trees included, and applies
-  [Hidden commands](#hidden-commands). Its `HIDDEN` allowlists are permanent
-  (command and reason), not migration lists, and sit beside the style lists in
-  `cli_style_allowlist.rs`; `tmt-cli` and `tmt-ops` run it in `cli_style_tests`.
-  An extension with a grammar of its own calls it from its own test.
-
-- **Printed command guard** (`tmt-cli`'s `cli_style_tests`, #1079). Core help
-  examples use the same rendered-help walk. Presentation sites own small,
-  test-only `HintSpec` lists: each records the actual source template, command
-  boundaries and representative substitutions. A source scan rejects missing
-  or stale templates, including literals inside formatting macros. Dynamic
-  context and channel hints also supply samples from their real formatters.
-  Commands are shell-tokenized and passed to `parser::parse_core`; config set
-  and clear commands additionally use the pure `Setting::edit` and
-  `LocalClear::parse` policies. Nothing is dispatched or written. Invalid
-  commands cannot use the help-style migration allowlist. External extension
-  commands have explicit skip reasons and remain their owner's responsibility;
-  core does not import an extension grammar. Non-command prose and bundled
-  `learn` guidance are labeled separately, rather than treated as hints.
-
-- **Output guard** (the architecture test). In `tmt-cli`
-  and `tmt-ops`, production code may not:
-  - call `print!`, `println!`, `eprint!` or `eprintln!`;
-  - reach `std::io::stdout` or `std::io::stderr` in any form, including an
-    import;
-  - write an escape character in a literal.
-
-  It writes through `stream` instead. A function whose output is an exact byte
-  stream or a terminal protocol (`tmt api`, `tmt learn`, provider hooks, the
-  Squad board) is exempt by name, with a reason. The rest of its file is still
-  checked. The lists are in
-  `rust/crates/tmt-cli/tests/architecture/output_allowlist.rs`.
-
-- **Interaction guard** (the architecture test, #485). In the same crates,
-  production code may not call `is_terminal` or name `IsTerminal`; it receives
-  an `Interaction` decision instead. The files that still decide for themselves
-  are listed in `rust/crates/tmt-cli/tests/architecture/interaction.rs`.
+Rust extensions use `tmt_cli_style::audit` for the grammar and hidden-command
+checks. The workspace architecture tests in `rust/crates/tmt-test-support/tests/architecture`
+check Colab output and interaction. Production commands use the style layer for
+stdout, stderr and escapes and receive an `Interaction` decision instead of
+calling `is_terminal` themselves. No production output exemptions remain.
 
 ## Migrating a command
 
-Each step leaves the command's tests passing; delete the command's entries from
-the migration lists in the same change.
+Core help lists `--version` only in `tmt --help`. Subcommand help keeps it
+hidden. Test each example with the real parser without executing the command.
+For a Rust extension using the style crate, follow these steps.
 
-1. **Help.** Build the command from a `CommandSpec`: a one-line summary and one
-   to three examples, the common use first. A CLI that parses help itself (core)
-   calls `apply` on its own `Command`; any other CLI calls `command`, which also
-   adds `-h`/`--help` and `--json`, and answers `help <command>` through
-   `route`. `command` turns clap's version flag off: a root that reports its
-   version adds `version_arg`, the hidden `-V`/`--version`
-   (`ArgAction::Version` prints `<name> <version>`; core passes `SetTrue` and
-   answers itself). Core lists `--version` only in `tmt --help`; subcommand help
-   keeps it hidden. Each example is the full command a user types. The grammar
-   walk parses it through the real parser, so run the walk until the command
-   leaves its help list.
+1. **Help.** Build the command from a `CommandSpec` with a one-line summary
+   and one to three examples, the common use first. Use `command` for
+   `-h`/`--help` and `--json`, and `route` for `help <command>`. A root
+   reporting its version adds `version_arg` for the hidden `-V`/`--version`.
 2. **Streams.** Replace `io::stdout()`/`io::stderr()` and print macros with
    `stream::stdout(json)` and `stream::stderr()`. Pass `stream.terminal()` to
    every renderer.

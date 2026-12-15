@@ -24,7 +24,7 @@ type usageProvider struct {
 
 func usageProviders(t *testing.T) []usageProvider {
 	t.Helper()
-	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	const fixtures = "testdata/runtime"
 	read := func(name string) string {
 		data, err := os.ReadFile(filepath.Join(fixtures, name))
 		if err != nil {

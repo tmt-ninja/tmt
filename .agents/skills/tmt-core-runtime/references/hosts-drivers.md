@@ -51,7 +51,7 @@ Delivery refuses with `REPLY_CAPTURE_UNAVAILABLE` until the person runs `tmt set
 
 ### Provider channel port
 
-`tmt-adapters::runtime::channel` is the provider-neutral port; drivers own exact-launch
+`go/internal/adapters/channel` is the provider-neutral port; drivers own exact-launch
 enrollment, transport and recovery. Delivery prefers the channel and forbids paste
 on enrolled or uncertain evidence; no receipt means no replay. Module gates:
 [provider channels](#provider-channels).
@@ -60,10 +60,10 @@ contracts own behavior and limits.
 
 ### Driver protocol seam
 
-`tmt-driver-protocol` owns host/runtime wire types and `tmt-host-grammar` owns host
+`go/internal/driverprotocol` owns host/runtime wire types and `go/internal/hostgrammar` owns host
 syntax; [driver-protocol-v1](../../../../contracts/driver-protocol-v1.md) owns the wire contract.
-`tmt-adapters::driver_protocol` owns explicit approval, automatic approval of the
-shipped driver (`registry::approve_shipped`) and bounded calls; `host::external`
+`go/internal/adapters/host` owns explicit approval, automatic approval of the
+shipped driver (`driver_approval.go`) and bounded calls; `host::external`
 composes approved hosts. Core decides evidence; unavailable drivers
 never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 [hosts and drivers](#driver-protocol-crates).
@@ -304,13 +304,13 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 
 ## Driver protocol crates
 
-- `tmt-host-grammar` (leaf, no dependencies) defines host name, pane-ID prefix and target
-  template once. `tmt-driver-protocol` adds wire types and limits in one `Op` set (a driver
+- `go/internal/hostgrammar` (leaf, no dependencies) defines host name, pane-ID prefix and target
+  template once. `go/internal/driverprotocol` adds wire types and limits in one `Op` set (a driver
   answers `unsupported` to the other kind's operations), strict `decode`,
   `serve`/`serve_runtime` and conformance checks, over `serde` and `serde_json` only.
-- A host's launch template (`LaunchTemplate` in `tmt-host-grammar`, the optional `launch`
+- A host's launch template (`LaunchTemplate` in `go/internal/hostgrammar`, the optional `launch`
   capability) is data core publishes and never runs: Ops expands and runs it. The tmux
-  template is the constant in `tmt-adapters::tmux::launch`; `host::launch::launch_templates`
+  template is the constant in `go/internal/adapters/tmux`; `host::launch::launch_templates`
   composes it with the built-in host's (`host::pty::launch_template`, which starts a background
   member through `tmt run --host pty` and opens no pane) and each approved driver's (an `ok`
   driver only) for `tmt host templates`. Its advisory `callerHost` is
@@ -345,7 +345,7 @@ reaches its in-process `host::pty` driver; no executable approval is involved.
 stream through the public `terminal.stream` API rather than deriving socket paths.
 
 - **One process per member, no daemon.** `tmt __pty-serve DIRECTORY ID COLS ROWS PROGRAM...`
-  (hidden; `tmt-adapters::pty::serve_process`) leaves its session, takes the member's lock,
+  (hidden; `go/internal/adapters/pty`) leaves its session, takes the member's lock,
   binds the socket, starts the program on a new pseudo-terminal (a new session whose
   controlling terminal it is), prints `ready <program pid>` and points its standard streams
   at `/dev/null`, so a launcher can read its pipes to the end. A supervisor
@@ -401,13 +401,12 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   still running at the deadline goes to the close's own checks. Restore
   captures only members whose agent runs; a built-in `workspace show` reads its members
   within the driver's own 3 s `BUDGET`, not the hook capture's.
-- **Ownership.** `tmt-pty-protocol` is a dependency-free leaf for the frames
+- **Ownership.** `go/internal/ptyprotocol` is a dependency-free leaf for the frames
   (`kind: u8`, `length: u32`, payload of at most 64 KiB; strict decode; the version is in
   `Hello`/`Welcome`). `go/internal/adapters/pty` owns the effects (`Supervisor`, `Connection`);
-  `tmt-sys` owns only the system calls (`spawn_on_terminal`, `set_window_size`,
-  `peer_uid`, `process_cwd`). Core-internal controls use kinds `0x20–0x2f` and `0xa0–0xaf` on the same socket at version 1; these are separate from the attach stream.
+  `go/internal/sys` owns terminal system calls, peer credentials and process directory reads. Core-internal controls use kinds `0x20–0x2f` and `0xa0–0xaf` on the same socket at version 1; these are separate from the attach stream.
 - **Current directory.** A snapshot reports the member process's live directory as the pane
-  `cwd` (`tmt_sys::process_cwd`, read by the observer; no frame or supervisor change). It is
+  `cwd` (`sys.ProcessCwd`, read by the observer; no frame or supervisor change). It is
   read before the snapshot's one start observation, so a member that observation finds was
   alive and owned the pid at the read; a pid reused in between shows as another incarnation
   and fails the binding fence every trusting reader checks. No extra process observation is

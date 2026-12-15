@@ -543,7 +543,7 @@ the future job execution policy; no cron parser is copied into Core.
 
 ## Decision journal and storage
 
-The [handwritten wire vectors](../rust/crates/tmt-adapters/src/orchestration/wire/tests/vectors.json)
+The [handwritten wire vectors](../go/internal/adapters/orchestration/testdata/vectors.json)
 freeze state defaults, inheritance, explicit unlimited and source provenance.
 
 The journal lives in Core's existing SQLite database. Plans, settings, audience,

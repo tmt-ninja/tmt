@@ -14,6 +14,7 @@ import (
 )
 
 type observedRunner struct {
+	process.Runner
 	root, socket, tmuxPath string
 	count                  int
 	diagnostic             bool
@@ -52,7 +53,7 @@ func (r *observedRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports
 	}
 	r.count++
 	started := time.Now()
-	out, err := (process.Runner{}).Run(ctx, spec)
+	out, err := r.Runner.Run(ctx, spec)
 	if r.diagnostic {
 		r.last = commandDiagnostic(spec, started, out, err)
 	}

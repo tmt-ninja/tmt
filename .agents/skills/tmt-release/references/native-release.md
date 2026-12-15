@@ -81,7 +81,7 @@ Every native product archive carries its executable, `LICENSE`, `NATIVE-INSTALL.
 and `THIRD-PARTY-NOTICES.txt`. The CLI may also carry optional companion executables;
 A component declaring `skills: true` in `.github/components.json` additionally carries its
 skills tree. The installer enforces inventory in
-`tmt-core`'s `native_install/product.rs`: adding, renaming or dropping an entry
+`go/internal/adapters/install`: adding, renaming or dropping an entry
 changes the installer contract and needs upgrade proof.
 Extension archives carry generated `TMT-USES.json`; Core owns its format and installer
 validation in [`extension-api.md`](../../../../contracts/extension-api.md#optional-cross-extension-uses).
@@ -503,8 +503,9 @@ separately authorized three-host proof are delivery gates; tooling fixtures prov
 
 The existing target jobs export from their verified archive's CLI with matching-host
 execution and no extra build. `native-application-schema.mjs` checks the strict compact v1 record
-against the exact-cut version snapshot: the complete direct `storage/schema/*.sql` inventory,
-`storage/migrations.rs` and `storage/migrations/host_names.rs`, including the separate indexes input.
+against the exact-cut snapshot. Go owns the SQL inventory and the six sources embedded by
+`go/internal/adapters/storage/schema.go`. Historical Rust archives retain their own closure.
+Publication compares the ordered Go migration list with the previous cut, including Rust-only cuts.
 Unknown/omitted/extra closure inputs refuse; changing that declared closure requires Core review.
 Core owns domain/version semantics; SQL counts and the descriptive caller SHA prove neither.
 Version-only manifest/lock edits remain with the existing injection owner. Export runs with an

@@ -183,24 +183,6 @@ export function admitPartition(cases, inventory, index, total) {
   return expected;
 }
 
-/**
- * The Rust CLI crates are no longer the product after the Go cutover (#6938): they stay
- * in the tree only as go.yml's pair oracle until they are deleted, so main CI neither
- * tests nor lints them. No other workspace crate depends on them. Their architecture
- * test still runs on its own, because it checks the whole workspace.
- */
-export const RETIRED_CLI_PACKAGES = Object.freeze([
-  'tmt-adapters',
-  'tmt-cli',
-  'tmt-command-output',
-  'tmt-core',
-  'tmt-sys',
-]);
-export const WORKSPACE_SELECTION = Object.freeze([
-  '--workspace',
-  ...RETIRED_CLI_PACKAGES.flatMap((name) => ['--exclude', name]),
-]);
-
 /** Cargo builds non-test examples that nextest does not automatically archive. */
 export function exampleExecutables(artifacts, targetDirectory) {
   assert.ok(path.isAbsolute(targetDirectory), 'target directory must be absolute');
@@ -845,7 +827,7 @@ async function inventory(directory, total) {
   const build = await run('compile-inventory', 'cargo', [
     'test',
     '--locked',
-    ...WORKSPACE_SELECTION,
+    '--workspace',
     '--no-run',
     '--message-format=json',
   ]);
@@ -854,7 +836,7 @@ async function inventory(directory, total) {
   const examples = await run('compile-examples', 'cargo', [
     'build',
     '--locked',
-    ...WORKSPACE_SELECTION,
+    '--workspace',
     '--examples',
     '--message-format=json',
   ]);
@@ -899,7 +881,7 @@ async function inventory(directory, total) {
       'nextest',
       'list',
       '--locked',
-      ...WORKSPACE_SELECTION,
+      '--workspace',
       '--message-format',
       'json',
     ])
@@ -914,7 +896,7 @@ async function inventory(directory, total) {
         'nextest',
         'list',
         '--locked',
-        ...WORKSPACE_SELECTION,
+        '--workspace',
         '--partition',
         `slice:${index}/${total}`,
         '--message-format',
@@ -934,7 +916,21 @@ async function inventory(directory, total) {
   console.log(`Cargo/nextest inventory equal: ${cases.length} cases in ${cargo.length} binaries`);
 }
 
+// Full scope runs this suite in the partitioned workspace. Ops runs it directly.
+export function verifyArchitectureSelection(cases) {
+  const selected = cases.filter(
+    (test) =>
+      test.binary === 'tmt-test-support::architecture' &&
+      test.name === 'workspace_obeys_native_architecture' &&
+      test.ignored === false
+  );
+  assert.equal(selected.length, 1, 'expected one active workspace architecture test');
+}
+
 async function archive(directory, total) {
+  const cases = admittedCases(readJSON(path.join(directory, 'cases.json')));
+  verifyArchitectureSelection(cases);
+  partitionCases(cases, 1, total);
   const runtimeFiles = readJSON(path.join(directory, 'runtime-files.json'));
   verifyRuntimeExecutables(runtimeFiles, path.resolve('target'));
   const config = path.join(directory, 'archive-config.toml');
@@ -946,14 +942,12 @@ async function archive(directory, total) {
     config,
     'archive',
     '--locked',
-    ...WORKSPACE_SELECTION,
+    '--workspace',
     '--archive-file',
     archive,
   ]);
   const stat = lstatSync(archive);
   assert.ok(stat.isFile() && stat.size > 0 && stat.size <= 1024 ** 3, 'archive byte bound');
-  const cases = admittedCases(readJSON(path.join(directory, 'cases.json')));
-  partitionCases(cases, 1, total);
   const manifest = {
     schema: 2,
     producerIdentity: executionIdentity(),

@@ -6,20 +6,19 @@
 ## Run
 
 Build the app before the binaries so the native build embeds the current assets.
-From the repository root, point `TMT_ACCEPTANCE_BIN_DIR` at the directory holding the
-three binaries (defaults are `go/bin` for Remote and `rust/target/debug` for the others):
+From the repository root, build the CLI, Remote and provider fixture under `go/bin`
+and Colab under `rust/target/debug`. Set `TMT_ACCEPTANCE_BIN_DIR` to override both.
 
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
 CARGO_BUILD_JOBS=2 TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" \
-  cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli -p tmt-colab --bins
+  cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --bins
+sh go/scripts/build-cli.sh go/bin/tmt
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:acceptance
 ```
 
-The provider build is Core's interpreted-provider fixture, its own invocation (an example selected
-next to `tmt-cli` enables test-isolation features that make `tmt` refuse to run in a world).
 A recipient started as a `claude` or `codex` driver is that fixture copied under the provider
 basename, with `TMT_TEST_PROVIDER_INTERPRETER` set to the absolute Node: it accepts Core's managed
 launch options and runs the recipient script. The harness reads it from `examples/` of the binaries
@@ -311,7 +310,7 @@ The clock cannot move on a real binary, so staging expiry and quota stay at conf
 
 ### Frozen-binary protocol
 
-1. Build the SPA and `tmt-cli`, `tmt-remote` and `tmt-colab` once from the delivered head and
+1. Build the SPA and Go `tmt`, `tmt-remote` and `tmt-colab` once from the delivered head and
    copy the three binaries into a dedicated directory; record the head, each binary's SHA256 and
    the served asset hashes.
 2. Run `storage-lifecycle`, `attachments`, `object-channel` and `export` twice with

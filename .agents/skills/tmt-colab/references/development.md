@@ -62,7 +62,7 @@ then rebuild and `--update` the pin.
 (cd rust && cargo build --offline --locked -p tmt-colab)
 (cd rust && cargo test --offline --locked -p tmt-colab)
 (cd rust && cargo clippy --offline --locked -p tmt-colab --all-targets -- -D warnings)
-(cd rust && cargo test --offline --locked -p tmt-cli --test architecture)
+(cd rust && cargo test --offline --locked -p tmt-test-support --test architecture)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 
@@ -173,9 +173,10 @@ Each is `(cd rust && cargo test --offline --locked -p tmt-colab <selector>)`:
 ## Run it
 
 ```bash
-(cd rust && cargo build --offline --locked -p tmt-cli -p tmt-colab)
-PATH="$PWD/rust/target/debug:$PATH" tmt colab spaces --json
-PATH="$PWD/rust/target/debug:$PATH" tmt colab serve --json
+sh go/scripts/build-cli.sh go/bin/tmt
+(cd rust && cargo build --offline --locked -p tmt-colab)
+PATH="$PWD/go/bin:$PWD/rust/target/debug:$PATH" tmt colab spaces --json
+PATH="$PWD/go/bin:$PWD/rust/target/debug:$PATH" tmt colab serve --json
 ```
 
 `serve` listens on the owner-only `<dataRoot>/colab/door.sock`; the data root comes

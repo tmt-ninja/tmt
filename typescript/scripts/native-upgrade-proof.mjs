@@ -11,8 +11,21 @@ import { CLI_NAMESPACE, readCliLayout } from './native-install-layout.mjs';
 
 export const HANDOFF_PROBE = ['__native-install', '--handoff-version', '1', '--probe', '--json'];
 
+function goInstallerSource(sourceRoot) {
+  if (!fs.existsSync(new URL('go/VERSION', sourceRoot))) return;
+  const owner = new URL('go/internal/adapters/install/', sourceRoot);
+  const handoff = fs.readFileSync(new URL('native_handoff.go', owner), 'utf8');
+  assert.match(
+    handoff,
+    /^const nativeLegacyHandoffVersion = 1$/m,
+    'Candidate source must declare installer handoff protocol 1'
+  );
+  return { owner, handoff };
+}
+
 /** Candidate source owns historical applicability; malformed/new protocols never become legacy. */
 export function hasInstallerHandoff(sourceRoot) {
+  if (goInstallerSource(sourceRoot)) return true;
   const directory = new URL('rust/crates/tmt-adapters/src/native_install/', sourceRoot);
   assert(fs.statSync(directory).isDirectory(), 'Candidate installer source is required');
   const marker = new URL('handoff.rs', directory);
@@ -27,6 +40,16 @@ export function hasInstallerHandoff(sourceRoot) {
 
 /** Source declares the moved-prefix protocols; a failed probe never selects historical mode. */
 export function hasMovedInstallerHandoff(sourceRoot) {
+  const go = goInstallerSource(sourceRoot);
+  if (go) {
+    const pr = fs.readFileSync(new URL('native_pr_handoff_parent.go', go.owner), 'utf8');
+    assert(
+      /^const NativeHandoffVersion = 3$/m.test(go.handoff) &&
+        /^const nativeMovedPRHandoffVersion = 4$/m.test(pr),
+      'Candidate source must declare moved installer protocols 3 and 4'
+    );
+    return true;
+  }
   if (!hasInstallerHandoff(sourceRoot)) return false;
   const source = fs.readFileSync(
     new URL('rust/crates/tmt-adapters/src/native_install/handoff.rs', sourceRoot),

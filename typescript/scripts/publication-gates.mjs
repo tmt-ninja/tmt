@@ -167,12 +167,11 @@ export function checkMonotonic({ releases, product, tag }) {
     : fail(`${newest.tag_name} is already published and is not older than ${tag}`);
 }
 
-/**
- * The number of entries of the `MIGRATIONS` list in a Rust source: the top-level elements of the
- * `&[ ... ]` it is assigned, whatever their shape, skipping strings and comments.
- */
+/** Count the Go ledger or a historical Rust list, skipping nested values, strings and comments. */
 export function countMigrations(source) {
-  const start = /\bconst\s+MIGRATIONS\s*:[^=]*=\s*&\[/.exec(source);
+  const start =
+    /^var migrationNames = \[\.\.\.\]string\{/m.exec(source) ??
+    /\bconst\s+MIGRATIONS\s*:[^=]*=\s*&\[/.exec(source);
   if (!start) return 0;
   let depth = 1;
   let count = 0;
@@ -390,7 +389,21 @@ const ghJson = (args) => {
   return JSON.parse(result.stdout);
 };
 
-function fileCount(sha, file) {
+const GO_LEDGER = 'go/internal/adapters/storage/migration_names.go';
+const RUST_LEDGER = 'rust/crates/tmt-adapters/src/storage/migrations.rs';
+
+function fileCount(sha, file, historical) {
+  if (file === GO_LEDGER) {
+    // A previous CLI cut can predate the Go ledger. Never substitute the
+    // historical list for a missing or malformed candidate.
+    const ledger =
+      historical && spawn('git', ['cat-file', '-e', `${sha}:${file}`]).status !== 0
+        ? RUST_LEDGER
+        : file;
+    const count = countMigrations(git(['show', `${sha}:${ledger}`]));
+    if (!count) throw new Error(`Missing migration list in ${ledger} at ${sha}`);
+    return count;
+  }
   const result = spawn('git', ['show', `${sha}:${file}`]);
   return result.status === 0 ? countMigrations(result.stdout) : 0;
 }
@@ -472,7 +485,9 @@ function earlyChecks({ product, tag, release, releases, repository }) {
         excludeTag: tag,
       }).previous;
       const count = (at) =>
-        Object.fromEntries(component.migrations.map((file) => [file, fileCount(at, file)]));
+        Object.fromEntries(
+          component.migrations.map((file) => [file, fileCount(at, file, at !== sha)])
+        );
       if (!previousCut) {
         return checkMigration({
           files: component.migrations,

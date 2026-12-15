@@ -3,6 +3,7 @@ export interface TestCase {
   name: string;
   ignored: boolean;
 }
+export function verifyArchitectureSelection(cases: TestCase[]): void;
 export function libtestCases(text: string): string[];
 export function compareInventories(
   cargo: { executable: string; tests: string[]; ignored: string[] }[],

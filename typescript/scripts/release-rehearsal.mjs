@@ -43,11 +43,11 @@ const SHARED_PATTERNS = [
 const CLI_UPGRADE_INPUTS = [
   'go/internal/adapters/release/upgrade_archive_test.go',
   'go/internal/adapters/release/upgrade_source_test.go',
-  'rust/crates/tmt-adapters/src/native_install/',
-  'rust/crates/tmt-adapters/src/skill_installation/',
-  'rust/crates/tmt-cli/src/native_upgrade_command/',
-  'rust/crates/tmt-cli/src/native_upgrade_command.rs',
-  'rust/crates/tmt-cli/src/native_upgrade_command_tests.rs',
+  'go/internal/adapters/install/',
+  'go/internal/adapters/skills/',
+  'go/internal/cli/upgrade_entry.go',
+  'go/internal/cli/upgrade_integrations.go',
+  'go/internal/cli/upgrade_preview.go',
 ];
 // Product manifests belong to one product, so component attribution picks the products.
 const PRODUCT_MANIFEST = /^(?:extensions|drivers)\/(?:.*\/)?Cargo\.toml$/;

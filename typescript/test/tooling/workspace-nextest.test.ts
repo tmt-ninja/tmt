@@ -17,6 +17,7 @@ import { writeExecutable } from '../support/executable-fixture.mjs';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   runWorkspacePhase,
+  verifyArchitectureSelection,
   admitProducerReceipt,
   admitManifest,
   admitExecutionIdentity,
@@ -524,14 +525,8 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   expect(producer).not.toContain('tmt-remote');
   expect(producer).not.toContain('remote-list');
   expect(producer).toContain('workspace-nextest.mjs inventory');
-  expect(producer).toContain(
-    'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
-  );
-  expect(producer).toContain(
-    'cargo build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys'
-  );
-  // The retired CLI crates leave the run, but the whole-workspace architecture test stays.
-  expect(producer).toContain('cargo test --locked -p tmt-cli --test architecture');
+  expect(producer).toContain('cargo test --locked --workspace --doc');
+  expect(producer).toContain('cargo build --locked --workspace');
   expect(consumers).toContain('needs: producer');
   expect(consumers).toContain('fail-fast: false');
   expect(consumers).toContain('fromJSON(needs.producer.outputs.matrix');
@@ -586,7 +581,7 @@ it('keeps recovery and bounded failure evidence token-free and gives only the co
   const producer = workflow.split('\n  producer:\n')[1].split('\n  consumers:')[0];
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];
   const aggregate = workflow.split('\n  aggregate:\n')[1];
-  expect(producer.match(/\n      - /g)).toHaveLength(16);
+  expect(producer.match(/\n      - /g)).toHaveLength(15);
   expect(consumers.match(/\n      - /g)).toHaveLength(8);
   expect(aggregate.match(/\n      - /g)).toHaveLength(7);
   expect(workflow.match(/actions: read/g)).toHaveLength(1);
@@ -681,6 +676,26 @@ it('renders a producer receipt from the proof and original upload outputs only o
   });
 });
 
+it('requires exactly one active workspace guard in the archived test selection', () => {
+  const guard = {
+    binary: 'tmt-test-support::architecture',
+    name: 'workspace_obeys_native_architecture',
+    ignored: false,
+  };
+  verifyArchitectureSelection([guard, { ...guard, name: 'another_test' }]);
+  for (const invalid of [
+    [],
+    [guard, guard],
+    [{ ...guard, ignored: true }],
+    [{ ...guard, binary: 'other' }],
+    [{ ...guard, name: 'other' }],
+  ]) {
+    expect(() => verifyArchitectureSelection(invalid)).toThrow(
+      'expected one active workspace architecture test'
+    );
+  }
+});
+
 it('keeps Ops on common setup plus Go and architecture while full scope owns the partition path', () => {
   const workflow = readFileSync(
     new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -701,7 +716,6 @@ it('keeps Ops on common setup plus Go and architecture while full scope owns the
     'Test and build workspace',
     'Archive the verified compilation inventory',
     'Build workspace development binaries',
-    'Test the workspace architecture',
     'Upload compiled closure',
   ];
   const guards = new Map<string, string | undefined>([
@@ -727,7 +741,7 @@ it('keeps Ops on common setup plus Go and architecture while full scope owns the
       expect(step).toContain(
         'go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...'
       );
-      expect(step).toContain('cargo test --locked -p tmt-cli --test architecture');
+      expect(step).toContain('cargo test --locked -p tmt-test-support --test architecture');
     }
   }
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];

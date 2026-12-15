@@ -86,7 +86,7 @@ export function inspectDependencyCache(bundle, key) {
 
 /** Insert only dependency bytes, keeping every source COPY and real RUN intact. */
 export function renderDependencyDockerfile(text) {
-  const anchor = 'RUN cargo build --locked --example tmux-probe -p tmt-adapters';
+  const anchor = 'RUN cargo build --locked -p tmt-extension-state';
   if (
     !text.startsWith(`FROM ${NATIVE_BASE} AS native-tests\n`) ||
     text.split(anchor).length !== 2 ||

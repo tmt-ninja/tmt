@@ -26,7 +26,7 @@ import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
 
 const script = fileURLToPath(new URL('../../scripts/publication-gates.mjs', import.meta.url));
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const MIGRATIONS = 'rust/crates/tmt-adapters/src/storage/migrations.rs';
+const MIGRATIONS = 'go/internal/adapters/storage/migration_names.go';
 const PRICING_SOURCE = 'extensions/tmt-digest/pricing/pricing-v2.json';
 
 let root: string;
@@ -128,7 +128,7 @@ if (method === 'POST') {
 `;
 
 const list = (count: number) =>
-  `const MIGRATIONS: &[Migration] = &[\n${Array.from({ length: count }, (_, index) => `    Migration { name: "m${index}", sql: "" },`).join('\n')}\n];\n`;
+  `package storage\nvar migrationNames = [...]string{\n${Array.from({ length: count }, (_, index) => `  "m${index}",`).join('\n')}\n}\n`;
 
 const green = REQUIRED_CONTEXTS.map((name) => ({
   name,
@@ -140,6 +140,7 @@ const green = REQUIRED_CONTEXTS.map((name) => ({
 }));
 
 interface Scenario {
+  rustBaseline?: boolean;
   digestPricing?: 'valid' | 'missing' | 'oversized';
   predecessor?: boolean;
   migrations?: number;
@@ -167,7 +168,7 @@ function scenario(options: Scenario = {}) {
   const previousTag = options.predecessor ? 'tmt-fixture-old-v0.1.0-alpha.8' : 'v5.0.0-alpha.8';
   const candidateTag =
     options.draftTag ?? (options.predecessor ? 'tmt-fixture-new-v0.1.0-alpha.9' : 'v5.0.0-alpha.9');
-  const key = `${options.predecessor ?? false}:${options.digestPricing ?? 'none'}`;
+  const key = `${options.rustBaseline ?? false}:${options.predecessor ?? false}:${options.digestPricing ?? 'none'}`;
   let published = publishedRepositories.get(key);
   if (published) {
     // Only the immutable published baseline is reused; all later history is private.
@@ -216,7 +217,16 @@ function scenario(options: Scenario = {}) {
       writeFileSync(path.join(dir, 'main.go'), 'package main\n\nfunc main() {}\n');
     }
     writeFileSync(path.join(repo, 'go/go.mod'), 'module github.com/tmt-ninja/tmt/go\n\ngo 1.22\n');
-    writeFileSync(path.join(repo, MIGRATIONS), list(2));
+    if (options.rustBaseline) {
+      const old = 'rust/crates/tmt-adapters/src/storage/migrations.rs';
+      mkdirSync(path.dirname(path.join(repo, old)), { recursive: true });
+      writeFileSync(
+        path.join(repo, old),
+        'const MIGRATIONS: &[Migration] = &[migration!("a"), migration!("b")];'
+      );
+      const mapFile = path.join(repo, '.github/components.json');
+      writeFileSync(mapFile, readFileSync(mapFile, 'utf8').replace(MIGRATIONS, old));
+    } else writeFileSync(path.join(repo, MIGRATIONS), list(2));
     writeFileSync(path.join(repo, 'rust/lib.rs'), 'fn a() {}\n');
     if (options.digestPricing && options.digestPricing !== 'missing') {
       mkdirSync(path.join(repo, path.dirname(PRICING_SOURCE)), { recursive: true });
@@ -237,6 +247,15 @@ function scenario(options: Scenario = {}) {
     publishedRepositories.set(key, published);
   }
   const { previous } = published;
+  if (options.rustBaseline) {
+    copyFileSync(
+      path.join(repositoryRoot, '.github/components.json'),
+      path.join(repo, '.github/components.json')
+    );
+    mkdirSync(path.join(repo, path.dirname(MIGRATIONS)), { recursive: true });
+    writeFileSync(path.join(repo, MIGRATIONS), list(2));
+    git('add', MIGRATIONS);
+  }
   let digestScript: string | undefined;
   if (options.digestPricing) {
     const mapFile = path.join(repo, '.github/components.json');
@@ -616,6 +635,12 @@ describe('publication-gates.mjs early', () => {
       runUrl: 'https://github.test/wkh237/tmt/actions/runs/4242',
     });
     expect(Date.parse(marker.recordedAt)).not.toBeNaN();
+  });
+
+  it('compares a Go candidate to the previous Rust-only migration ledger', () => {
+    const result = scenario({ rustBaseline: true, migrations: 3, hold: null }).run(early);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain(`${MIGRATIONS} has 3 migrations, 2 in v5.0.0-alpha.8`);
   });
 
   it('publishes an alpha draft that adds migrations and reports the count in the summary', () => {

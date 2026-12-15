@@ -85,9 +85,7 @@ for (const host of ['tmux', 'external'] as const) {
         fs.mkdirSync(path.dirname(transcript), { recursive: true });
         const final = JSON.parse(
           fs.readFileSync(
-            path.resolve(
-              '../rust/crates/tmt-adapters/src/runtime/fixtures/claude-assistant-usage.jsonl'
-            ),
+            path.resolve('../go/internal/cli/testdata/runtime/claude-assistant-usage.jsonl'),
             'utf8'
           )
         );
@@ -206,9 +204,7 @@ for (const host of ['tmux', 'external'] as const) {
           const codexHome = path.join(home, '.codex');
           const captured = JSON.parse(
             fs.readFileSync(
-              path.resolve(
-                '../rust/crates/tmt-adapters/src/runtime/fixtures/codex-caller-session.json'
-              ),
+              path.resolve('../go/internal/cli/testdata/runtime/codex-caller-session.json'),
               'utf8'
             )
           );

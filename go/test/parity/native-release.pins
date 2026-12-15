@@ -3,9 +3,8 @@
 # Colab parity legs run beside it. Digests are the archive sha256 values each
 # release's dist-manifest.json lists. One owner: this file.
 #
-# tmt v5.0.0-alpha.771 was built from b19c19b59a; rust/ is unchanged since but
-# for one tmt-test-support example, one Cargo.lock line and one architecture
-# policy row. tmt-colab v0.1.0-alpha.641 was built from main 8ad61a6c9d.
+# tmt v5.0.0-alpha.771 was built from b19c19b59a.
+# tmt-colab v0.1.0-alpha.641 was built from main 8ad61a6c9d.
 # Its embedded app must match the assets checked by agent-status.spec.ts.
 # tmt-remote v0.1.0-alpha.389 was built from main ead8dd7ecf.
 #
