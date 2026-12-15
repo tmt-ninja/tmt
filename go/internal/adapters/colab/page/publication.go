@@ -356,6 +356,19 @@ var ErrAttachmentMissing = errors.New("COLAB_STATE_MISSING")
 // own-stream proof, or a file of a live comment. Only current-epoch assets
 // resolve.
 func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	return v.resolveAttachment(sel, false)
+}
+
+// ResolveEarlierAttachment authenticates a current document attachment
+// sealed under an earlier epoch, which the owner's re-seal reads once more.
+func (v *View) ResolveEarlierAttachment(sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	if sel.Kind != "document-current" {
+		return colabmodel.AttachmentDescriptor{}, ErrInvalid
+	}
+	return v.resolveAttachment(sel, true)
+}
+
+func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool) (colabmodel.AttachmentDescriptor, error) {
 	var none colabmodel.AttachmentDescriptor
 	if _, err := sel.JSON(); err != nil {
 		return none, ErrInvalid
@@ -390,7 +403,10 @@ func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.
 			continue
 		}
 		hash, err := d.Hash()
-		if err != nil || hex.EncodeToString(hash[:]) != sel.DescriptorHash || d.Space != a.Space || d.Page != a.Page || d.Epoch != number(a.Policy.Epoch) {
+		if err != nil || hex.EncodeToString(hash[:]) != sel.DescriptorHash || d.Space != a.Space || d.Page != a.Page {
+			return none, ErrInvalid
+		}
+		if epoch, _ := colabmodel.Decimal(d.Epoch, false); earlier != (epoch != a.Policy.Epoch) || epoch == 0 || epoch > a.Policy.Epoch {
 			return none, ErrInvalid
 		}
 		if sel.Kind == "document-current" {
@@ -491,6 +507,22 @@ func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelecto
 		}
 	}
 	return out
+}
+
+// EarlierAttachmentKey returns the retained key of the earlier epoch an
+// asset resolved by ResolveEarlierAttachment was sealed under.
+func (o *Owner) EarlierAttachmentKey(ctx context.Context, v *View, d colabmodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
+	chain := v.snapshot.Devices[d.AuthorDevice]
+	epoch, ok := colabmodel.Decimal(d.Epoch, false)
+	if chain == nil || !ok {
+		return [32]byte{}, [32]byte{}, ErrInvalid
+	}
+	cert, err := chain.Certificate()
+	if err != nil || cert.DeviceID != d.AuthorDevice {
+		return [32]byte{}, [32]byte{}, ErrInvalid
+	}
+	secret, err := o.Store.EarlierSecret(ctx, o.Key, v.snapshot.Authority.Page, epoch)
+	return secret, cert.SigningKey, err
 }
 
 // AttachmentKey returns the current epoch's key and the author's signing key

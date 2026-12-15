@@ -109,10 +109,15 @@ func (n nativePage) ReadKey(ctx context.Context, page string, ref colabmodel.Att
 			return colabmodel.AttachmentDescriptor{}, [32]byte{}, [32]byte{}, err
 		}
 		d, err := v.ResolveAttachment(ref)
-		if err != nil {
+		if err == nil {
+			secret, public, err := v.AttachmentKey(d)
+			return d, secret, public, err
+		}
+		// The asset waiting for its re-seal was sealed before the advance.
+		if d, err = v.ResolveEarlierAttachment(ref); err != nil {
 			return d, [32]byte{}, [32]byte{}, err
 		}
-		secret, public, err := v.AttachmentKey(d)
+		secret, public, err := n.s.owner.EarlierAttachmentKey(ctx, v, d)
 		return d, secret, public, err
 	}
 	d, secret, public, err := resolve(ctx)

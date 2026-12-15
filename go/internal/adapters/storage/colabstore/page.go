@@ -297,3 +297,28 @@ func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
 func (p *PageSnapshot) same(other *PageSnapshot) bool {
 	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
 }
+
+// EarlierSecret returns an earlier epoch's retained secret, for the owner's
+// re-seal of assets sealed before the page's last epoch advance.
+func (s *Store) EarlierSecret(ctx context.Context, key *Keyring, page string, epoch uint64) ([32]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer tx.Rollback()
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if epoch == 0 || epoch >= a.Policy.Epoch {
+		return [32]byte{}, ErrInvalid
+	}
+	var secret []byte
+	if err = tx.QueryRowContext(ctx, "SELECT secret FROM epoch_secrets WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&secret); err != nil {
+		return [32]byte{}, err
+	}
+	if len(secret) != 32 {
+		return [32]byte{}, ErrInvalid
+	}
+	return [32]byte(secret), nil
+}

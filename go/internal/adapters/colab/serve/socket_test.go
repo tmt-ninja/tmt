@@ -419,6 +419,13 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 	if view.Revision != updated.Pages[0].Revision || view.Content["html"] != "first" {
 		t.Fatal("lost baseline or stale listed revision")
 	}
+	// The re-seal reads epoch 1's retained secret; the current one is not "earlier".
+	if secret, err := f.owner.Store.EarlierSecret(t.Context(), f.owner.Key, id(1), 1); err != nil || secret == [32]byte{} {
+		t.Fatal("epoch 1 secret not retained", err)
+	}
+	if _, err := f.owner.Store.EarlierSecret(t.Context(), f.owner.Key, id(1), 2); err == nil {
+		t.Fatal("the current epoch read as earlier")
+	}
 	f.request(t, "POST", "/api/storage", []byte("{}"), device(t, 2), 403)
 }
 
