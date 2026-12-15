@@ -60,6 +60,18 @@ func TestRunStopsWhenCoreReportsItsClockStopped(t *testing.T) {
 	}
 }
 
+// A clock that reports its own stop is still running while it exits: the
+// run reaps it as it is rather than signalling it, so the stop never reads as
+// an unexpected exit (#7796). The fixture stays until its stdin closes, which
+// puts any signal deterministically before its own exit.
+func TestRunReapsAClockThatReportedItsStopWithoutSignallingIt(t *testing.T) {
+	fakeTMT(t, `[ "$2" = run ] && printf '%s\n' '`+strings.Replace(frame, `"complete"`, `"stopped":true,"complete"`, 1)+`' && cat >/dev/null`)
+	status, document := entry(t, "squad", "cron", "run", "--json")
+	if status != 0 || document["action"] != "run" || document["accepted"] != 2.0 {
+		t.Fatalf("%d %v", status, document)
+	}
+}
+
 func TestACoreClockRefusalFailsTheForegroundTick(t *testing.T) {
 	fakeTMT(t, `printf '%s\n' '{"error":{"code":"TICK_CLOCK_RUNNING","message":"Another clock runs."}}'; exit 1`)
 	status, document := entry(t, "squad", "cron", "tick", "--json")

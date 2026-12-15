@@ -60,7 +60,7 @@ func (f *feed) serve(program string, continuous bool) *ops.SquadError {
 	if startErr != nil {
 		return confirmFailed(startErr)
 	}
-	complete := true
+	complete, reportedStop := true, false
 	work := func() *ops.SquadError {
 		for {
 			bytes, err := channel.Receive(time.Now().Add(readWait), stop)
@@ -82,16 +82,20 @@ func (f *feed) serve(program string, continuous bool) *ops.SquadError {
 			f.mu.Lock()
 			f.latest = report
 			f.mu.Unlock()
-			if !continuous || ops.Path(value, "stopped") == true {
+			reportedStop = ops.Path(value, "stopped") == true
+			if !continuous || reportedStop {
 				return nil
 			}
 		}
 	}()
 	// The supervisor owns isolated component groups: let it terminate and
-	// reap them before forced cleanup is considered.
+	// reap them before forced cleanup is considered. A clock that reported
+	// its own stop is exiting already: close and reap it, never signal it,
+	// or its exit races the signal (#7796). Only cancellation, a failed read
+	// or a continuous clock that is still running is terminated.
 	var output *invoke.Output
 	var closeErr *invoke.Error
-	if continuous || work != nil || stop() {
+	if work != nil || stop() || continuous && !reportedStop {
 		output, closeErr = channel.Terminate(time.Now().Add(cleanup))
 	} else {
 		output, closeErr = channel.Close(time.Now().Add(cleanup), func() bool { return false })
