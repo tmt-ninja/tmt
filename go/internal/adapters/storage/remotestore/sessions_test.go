@@ -146,9 +146,18 @@ func TestSequenceAdmissionNeedsTheLiveSessionAndRevision(t *testing.T) {
 		t.Fatalf("end reason after second end = %q", code)
 	}
 	// End notices outlive cleanup only briefly; rows of other windows go at once.
-	other := remoteprotocol.NewID()
-	if err := store.StartSession(ctx, grant, other, remoteprotocol.NewID(), now); err != nil {
+	other, otherWindow := remoteprotocol.NewID(), remoteprotocol.NewID()
+	if err := store.StartSession(ctx, grant, other, otherWindow, now); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.EndWindow(ctx, window, "REMOTE_SERVE_STOPPED", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ended, err := store.EndedReason(ctx, grant.ClientID, other, otherWindow); err != nil || ended {
+		t.Fatalf("other window ended = %v, %v", ended, err)
+	}
+	if code, limit, _, err := store.EndedReason(ctx, grant.ClientID, session, window); err != nil || code != "REMOTE_SESSION_EVICTED" || limit == nil || *limit != 2 {
+		t.Fatalf("window stop changed eviction = %q %v %v", code, limit, err)
 	}
 	if err := store.PruneSessions(ctx, window, now); err != nil {
 		t.Fatal(err)
