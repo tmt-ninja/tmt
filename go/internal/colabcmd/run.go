@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"io"
 	"io/fs"
 	"os"
@@ -76,8 +77,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.As(err, &start) {
 			code, msg = start.Code, start.Message
 		}
+		var diagrams *colabschema.DiagramRefused
+		if errors.As(err, &diagrams) {
+			code = "COLAB_INPUT_INVALID"
+		}
 		if c.json {
-			json.NewEncoder(stderr).Encode(object{"code": code, "message": msg})
+			failure := object{"code": code, "message": msg}
+			if diagrams != nil {
+				failure["findings"] = diagrams.Findings
+			}
+			json.NewEncoder(stderr).Encode(failure)
 		} else {
 			fmt.Fprintln(stderr, code+":", msg)
 		}

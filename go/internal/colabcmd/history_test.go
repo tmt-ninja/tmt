@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,5 +115,16 @@ esac
 	}
 	if err := c.local(t.Context(), []string{"page", "create", "--title", "Both", "--open", "--no-open"}); err == nil {
 		t.Fatal("--open with --no-open")
+	}
+}
+
+func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Diagrams", "--no-open")["pageId"].(string)
+	run("block", "insert", id, "--type", "diagram", "--text", "flowchart LR\n  A --> B")
+	err := c.local(t.Context(), []string{"block", "insert", id, "--type", "diagram", "--text", "pie\n  \"A\": 1"})
+	var refused *colabschema.DiagramRefused
+	if !errors.As(err, &refused) || refused.Findings[0].Code != "diagram-kind" {
+		t.Fatal(err)
 	}
 }

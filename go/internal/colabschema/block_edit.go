@@ -433,6 +433,9 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 	if ValidateBlocks(blocks) != nil {
 		return nil, ErrInvalid
 	}
+	if err := checkDiagramChanges(base, blocks, ops); err != nil {
+		return nil, err
+	}
 	return blocks, registerQuestions(base, blocks, meta, attr)
 }
 func keysOf(m fieldsMap, allowed string) bool {
