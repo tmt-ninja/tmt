@@ -41,7 +41,6 @@
     "reply-batching.e2e.test.ts": 40,
     "reply-child-lifecycle.e2e.test.ts": 2,
     "response-integrity.e2e.test.ts": 2,
-    "routing.e2e.test.ts": 4,
     "run-harness.e2e.test.ts": 10,
     "session-routing.e2e.test.ts": 26,
     "skill-reminder.e2e.test.ts": 1,

@@ -67,19 +67,13 @@ func (r *runningCLI) wait() (int, map[string]any) {
 	return r.cmd.ProcessState.ExitCode(), doc
 }
 
-// catCaller is paneCaller whose pane runs cat: delivered requests stay
-// visible input, as with the e2e silent mock agent, and are never run as
-// shell commands.
+// catCaller is a caller in a new window of a fresh private server that runs
+// cat: delivered requests stay visible input, as with the e2e silent mock
+// agent, and are never run as shell commands.
 func (w *cliProcessWorld) catCaller() (*cliProcessWorld, *tmuxtest.Server) {
 	w.t.Helper()
-	caller, server := w.paneCaller()
-	pane := caller.env["TMUX_PANE"]
-	server.Run("send-keys", "-t", pane, "-l", "exec cat")
-	server.Run("send-keys", "-t", pane, "Enter")
-	waitForPrivateFake(w.t, w.ctx, func() (bool, error) {
-		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_current_command}")) == "cat", nil
-	})
-	return caller, server
+	base, server := w.paneCaller()
+	return base.windowProgram(server, "cat"), server
 }
 
 func (w *cliProcessWorld) liveAttempts() []map[string]any {
