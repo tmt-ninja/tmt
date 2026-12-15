@@ -319,6 +319,62 @@ func TestDeviceReplayAndWakeAfterCommit(t *testing.T) {
 	}
 }
 
+func TestReplacementPairingWakesMissedRevocationReplay(t *testing.T) {
+	b := managed(t, false)
+	d := b.app.management.(*Devices)
+	target, err := b.store.ResolveMachine(t.Context(), b.grant.ClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Terminal(t.Context(), func(s *remotestore.Store) (remotestore.Change, error) {
+		return s.TerminalMachine(t.Context(), target, "remove", "", "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Consume the removal wake. The first sweep below finds Colab offline.
+	select {
+	case <-d.wake:
+	default:
+		t.Fatal("removal did not wake the worker")
+	}
+	fresh := b.grant
+	fresh.ClientID, fresh.Name = remoteprotocol.NewID(), "Replacement"
+	copy(fresh.PublicKey[:], fresh.ClientID)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var missed bool
+	seen := map[string]map[string]any{}
+	d.RunEvents(ctx, func(ctx context.Context, event map[string]any) bool {
+		if !missed {
+			missed = true
+			if event["type"] != "device.revoked" || event["deviceId"] != b.grant.ClientID {
+				t.Fatal(event)
+			}
+			if _, err := d.CommitGrant(ctx, fresh, remoteprotocol.NewID(), [32]byte{}); err != nil {
+				t.Fatal(err)
+			}
+			// The pending wake must interrupt backoff even if it arrives
+			// before the worker has finished the failed delivery.
+			if len(d.wake) != 1 {
+				t.Fatal("replacement left the old revocation waiting for retry")
+			}
+			return false
+		}
+		seen[event["deviceId"].(string)] = event
+		if len(seen) == 2 {
+			cancel()
+		}
+		return true
+	})
+	if !equalJSON(t, seen[b.grant.ClientID], object_("type", "device.revoked", "deviceId", b.grant.ClientID, "grantRevision", 2)) ||
+		!equalJSON(t, seen[fresh.ClientID], object_("type", "device.renamed", "deviceId", fresh.ClientID, "grantRevision", 1, "name", fresh.Name)) {
+		t.Fatal(seen)
+	}
+	if _, err := d.CommitGrant(t.Context(), fresh, remoteprotocol.NewID(), [32]byte{}); err == nil || len(d.wake) != 0 {
+		t.Fatal("duplicate pairing produced a new wake")
+	}
+}
+
 func TestTerminalAdmissionAndOfflineViews(t *testing.T) {
 	b := managed(t, false)
 	d := b.app.management.(*Devices)
