@@ -50,7 +50,10 @@ func (c *command) local(ctx context.Context, args []string) error {
 		return c.print(object{"spaces": spaces})
 	}
 	if len(args) >= 2 && args[0] == "page" && args[1] == "create" {
-		return c.create(ctx, args[2:])
+		return c.create(ctx, args[2:], "blocks")
+	}
+	if len(args) == 4 && args[0] == "dashboard" && args[1] == "create" && args[2] == "--title" {
+		return c.create(ctx, args[2:], "shell")
 	}
 	if len(args) == 0 {
 		return errors.New("missing Colab command")
@@ -127,7 +130,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 	})
 }
 
-func (c *command) create(ctx context.Context, args []string) error {
+func (c *command) create(ctx context.Context, args []string, pageType string) error {
 	fields := map[string]string{}
 	invalid := errors.New("invalid page creation options")
 	for len(args) > 0 {
@@ -149,7 +152,7 @@ func (c *command) create(ctx context.Context, args []string) error {
 			return invalid
 		}
 	}
-	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: "blocks"}
+	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType}
 	if req.Title == "" || len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
 		return invalid
 	}

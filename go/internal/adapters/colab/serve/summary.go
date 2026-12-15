@@ -1,0 +1,102 @@
+package serve
+
+import (
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+)
+
+// Emit a display row only for a verified block page. Pages requiring an
+// answer-form binding must not appear to have no pending questions.
+func blockSummary(v *page.View, ids []string, numbers map[string]string) json.RawMessage {
+	meta, _ := v.Content["meta"].(object)
+	blocks, _ := v.Content["blocks"].(object)
+	if questions, _ := meta["questions"].([]any); len(questions) > 0 {
+		return nil
+	}
+	for _, raw := range blocks {
+		block, _ := raw.(object)
+		if block["type"] == "question" && block["deleted"] == nil {
+			return nil
+		}
+	}
+	discussion := v.Conversations()
+	comments := 0
+	for _, thread := range discussion.Threads {
+		if thread.Deleted || thread.Anchor == nil {
+			continue
+		}
+		for _, comment := range thread.Comments {
+			if !comment.Deleted && !strings.HasPrefix(comment.Body, "Answer to \u201c") {
+				comments++
+			}
+		}
+	}
+	row := object{"comments": comments, "waiting": false, "needsYou": 0}
+	creator, _ := meta["creator"].(object)
+	agent, _ := creator["agent"].(object)
+	if name, ok := agent["name"].(string); ok {
+		row["author"] = name
+	} else if author, ok := meta["originalAuthor"].(string); ok {
+		row["author"] = author
+	}
+	if icon, ok := meta["icon"].(string); ok {
+		row["icon"] = icon
+	}
+	fields := object{}
+	for _, key := range []string{"owner", "priority", "next", "blocked", "team", "agent"} {
+		if value, ok := meta[key]; ok {
+			fields[key] = value
+		}
+	}
+	if len(fields) > 0 {
+		row["fields"] = fields
+	}
+	done, total := 0, 0
+	var todos []object
+	for _, id := range ids {
+		block, _ := blocks[id].(object)
+		if _, deleted := block["deleted"]; deleted {
+			continue
+		}
+		props, _ := block["props"].(object)
+		checked := props["checked"] == true
+		total++
+		if checked {
+			done++
+		}
+		if len(todos) >= 64 {
+			continue
+		}
+		text, _ := block["text"].(object)
+		line, _ := text["s"].(string)
+		if len(line) > 256 {
+			end := 256
+			for !utf8.RuneStart(line[end]) {
+				end--
+			}
+			line = line[:end]
+		}
+		item := object{"id": id, "text": line, "checked": checked}
+		if number := numbers[id]; number != "" {
+			item["number"] = number
+		}
+		for _, key := range []string{"assignee", "due"} {
+			if value, _ := props[key].(string); value != "" {
+				item[key] = value
+			}
+		}
+		todos = append(todos, item)
+	}
+	if total > 0 {
+		row["todoCount"] = object{"done": done, "total": total}
+		row["todos"] = todos
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		return nil
+	}
+	return raw
+}

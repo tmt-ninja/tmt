@@ -33,18 +33,23 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	slices.SortFunc(order, func(i, j int) int {
 		return cmp.Or(cmp.Compare(updated(j), updated(i)), cmp.Compare(c.Pages[i].ID, c.Pages[j].ID))
 	})
+	// Cached displays are immutable and available even during a write.
+	s.activity.mu.Lock()
+	previous := s.activity.pages
+	s.activity.mu.Unlock()
+	owners := make(map[string]pageDisplay, len(order))
+	for _, i := range order {
+		p := &c.Pages[i]
+		if known, ok := previous[p.ID]; ok && known.revision == p.Revision {
+			owners[p.ID] = known
+			p.Summary = known.summary
+		}
+	}
 	if s.writer.TryLock() {
 		func() {
 			defer s.writer.Unlock()
 			limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			defer cancel()
-			owners := make(map[string]pageOwner, len(order))
-			for _, i := range order {
-				p := c.Pages[i]
-				if known, ok := s.activity.pages[p.ID]; ok && known.revision == p.ContentRevision {
-					owners[p.ID] = known
-				}
-			}
 			for _, i := range order {
 				p := &c.Pages[i]
 				if limited.Err() != nil {
@@ -60,14 +65,26 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 				meta, _ := v.Content["meta"].(object)
 				owner, _ := meta["owner"].(object)
 				id, _ := owner["id"].(string)
-				owners[p.ID] = pageOwner{revision: p.ContentRevision, id: id}
-				if p.Title != "" {
-					continue
-				}
 				title, _ := meta["title"].(string)
-				if s.owner.Store.RecordDisplay(limited, *p, title, v.TodoIDs()) == nil {
+				todos := v.TodoIDs()
+				if p.Title == "" {
+					if s.owner.Store.RecordDisplay(limited, *p, title, todos) != nil {
+						continue
+					}
 					p.Title = colabstore.DisplayTitle(title)
 				}
+				if meta["pageType"] == "blocks" {
+					numbers := map[string]string{}
+					if len(todos) > 0 {
+						var err error
+						numbers, err = s.owner.Store.TodoNumbers(limited, s.owner.Key, p.ID, todos)
+						if err != nil {
+							continue
+						}
+					}
+					p.Summary = blockSummary(v, todos, numbers)
+				}
+				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
 			}
 			s.activity.mu.Lock()
 			s.activity.pages = owners
@@ -82,6 +99,13 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	for _, i := range slices.Backward(order) {
 		if size <= 2<<20 {
 			break
+		}
+		if summary := c.Pages[i].Summary; len(summary) > 0 {
+			size -= len(summary) + len(`,"summary":`)
+			c.Pages[i].Summary = nil
+			if size <= 2<<20 {
+				break
+			}
 		}
 		if title := c.Pages[i].Title; title != "" {
 			b, _ := json.Marshal(title)

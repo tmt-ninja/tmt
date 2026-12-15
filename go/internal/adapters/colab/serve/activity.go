@@ -12,7 +12,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-type pageOwner struct{ revision, id string }
+type pageDisplay struct {
+	revision, id string
+	summary      json.RawMessage
+}
 type observation struct {
 	State    string  `json:"state"`
 	Last     *uint64 `json:"lastActivityMs"`
@@ -22,7 +25,7 @@ type observation struct {
 
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
-	pages   map[string]pageOwner
+	pages   map[string]pageDisplay
 	refresh sync.Mutex
 	mu      sync.Mutex
 	rows    map[string]observation
@@ -49,7 +52,7 @@ func (s *Server) workActivity(ctx context.Context, device colabstore.DeviceConte
 	named := map[string]bool{}
 	s.activity.mu.Lock()
 	for _, p := range catalog.Pages {
-		if entry, ok := s.activity.pages[p.ID]; ok && !p.Archived && entry.revision == p.ContentRevision && entry.id != "" {
+		if entry, ok := s.activity.pages[p.ID]; ok && !p.Archived && entry.revision == p.Revision && entry.id != "" {
 			named[entry.id] = true
 		}
 	}

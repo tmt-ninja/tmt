@@ -137,11 +137,18 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 			}
 		}
 		if create.PageType != "" {
-			if create.Source != "" || create.PageType != "blocks" || create.Layout != nil {
+			if create.Source != "" || create.Layout != nil {
 				return nil, colabstore.ErrInvalid
 			}
-			meta["pageType"] = "blocks"
-			content["blocks"] = object{}
+			meta["pageType"] = create.PageType
+			switch create.PageType {
+			case "blocks":
+				content["blocks"] = object{}
+			case "shell":
+				meta["shell"] = object{"version": json.Number("1"), "items": object{}, "order": []any{}}
+			default:
+				return nil, colabstore.ErrInvalid
+			}
 		}
 		if err = s.owner.Create(ctx, m.Page, s.local, content); err != nil {
 			return nil, err

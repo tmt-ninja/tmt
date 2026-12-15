@@ -511,7 +511,7 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 	exe, err := os.Executable()
 	must(t, err)
 	_, err = Edit(ctx, f.root, exe, id(1), id(35), func(*page.View) (colabdecoder.ContentEdit, error) {
-		ops := []any{object{"op": "insert", "id": id(8), "type": "todo", "text": "first"}, object{"op": "insert", "id": id(7), "type": "todo", "text": "second", "after": id(8)}, object{"op": "insert", "id": id(9), "type": "paragraph", "text": "not numbered"}}
+		ops := []any{object{"op": "insert", "id": id(8), "type": "todo", "text": "first", "props": object{"assignee": "Release reviewer", "checked": true}}, object{"op": "insert", "id": id(7), "type": "todo", "text": "second", "after": id(8)}, object{"op": "insert", "id": id(9), "type": "paragraph", "text": "not numbered"}}
 		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	must(t, err)
@@ -519,6 +519,26 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &catalog))
 	if len(catalog.Pages) != 1 || catalog.Pages[0].WorkNumber != "W-1" {
 		t.Fatalf("catalog: %+v", catalog.Pages)
+	}
+	var summary struct {
+		Todos []struct {
+			ID, Number, Text, Assignee string
+			Checked                    bool
+		}
+		TodoCount struct{ Done, Total int }
+	}
+	must(t, json.Unmarshal(catalog.Pages[0].Summary, &summary))
+	if summary.TodoCount.Total != 2 || summary.TodoCount.Done != 1 || len(summary.Todos) != 2 {
+		t.Fatalf("summary: %s", catalog.Pages[0].Summary)
+	}
+	first, second := summary.Todos[0], summary.Todos[1]
+	if first.ID != id(8) || first.Number != "W-2" || first.Text != "first" || first.Assignee != "Release reviewer" || !first.Checked || second.ID != id(7) || second.Number != "W-3" || second.Checked {
+		t.Fatal(summary)
+	}
+	var cached colabstore.Catalog
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &cached))
+	if !bytes.Equal(catalog.Pages[0].Summary, cached.Pages[0].Summary) {
+		t.Fatal("cached projection changed")
 	}
 	if got := read(id(7), id(9)); len(got) != 1 || got[id(7)] != "W-3" {
 		t.Fatal("wrong subset", got)

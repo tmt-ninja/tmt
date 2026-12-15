@@ -175,3 +175,77 @@ func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
 		t.Fatal(id, err)
 	}
 }
+
+func TestDashboardCreateOfflineAndServing(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "cd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: root, exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	run := func(args ...string) object {
+		t.Helper()
+		buf.Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var got object
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	create := func(title string) string {
+		t.Helper()
+		result := run("dashboard", "create", "--title", title, "--json")
+		id := result["pageId"].(string)
+		if result["opened"] != false || result["path"] != "/colab/p/"+id[:8] {
+			t.Fatal(result)
+		}
+		return id
+	}
+	first := create("Team")
+	s, err := serve.Bind(t.Context(), root, exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	defer func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	second := create("Release")
+	if err := c.local(t.Context(), []string{"dashboard", "create", "--title", "X", "--structured"}); err == nil {
+		t.Fatal("accepted a blocks flag")
+	}
+	for id, title := range map[string]string{first: "Team", second: "Release"} {
+		got := run("page", "read", id, "--json")
+		meta := got["meta"].(object)
+		shell := meta["shell"].(object)
+		if meta["pageType"] != "shell" || meta["title"] != title || shell["version"] != float64(1) || len(shell["items"].(object)) != 0 || len(shell["order"].([]any)) != 0 || got["blocks"] != nil || got["source"] != "" {
+			t.Fatal(got)
+		}
+	}
+	run("page", "create", "--title", "Normal", "--no-open")
+	catalog, err := s.Catalog(t.Context())
+	if err != nil || len(catalog.Pages) != 3 {
+		t.Fatalf("catalog %#v: %v", catalog, err)
+	}
+	for _, p := range catalog.Pages {
+		want := "W-1"
+		if p.ID == first || p.ID == second {
+			want = ""
+		}
+		if p.WorkNumber != want {
+			t.Fatalf("%s got work number %q want %q", p.ID, p.WorkNumber, want)
+		}
+	}
+}

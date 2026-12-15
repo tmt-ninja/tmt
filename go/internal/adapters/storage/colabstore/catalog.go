@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,9 +22,11 @@ type ProjectPins struct {
 	Automatic bool     `json:"automatic"`
 }
 type CatalogPage struct {
-	Fingerprint     string `json:"-"`
-	Revision        string `json:"revision,omitempty"`
-	ContentRevision string `json:"contentRevision,omitempty"`
+	// Summary is filled by the serve's verified fold and never stored.
+	Summary         json.RawMessage `json:"summary,omitempty"`
+	Fingerprint     string          `json:"-"`
+	Revision        string          `json:"revision,omitempty"`
+	ContentRevision string          `json:"contentRevision,omitempty"`
 
 	Expires    *int64   `json:"expiresAtMs"`
 	Warnings   []string `json:"warnings"`
