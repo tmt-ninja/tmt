@@ -4929,22 +4929,23 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     const nativeBuild = binaries.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
-    // Build the three executables together and Core's interpreted provider fixture separately.
-    // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
-    expect(binaries.match(/cargo build /g)).toHaveLength(2);
+    // Only Colab still needs a Cargo build.
+    expect(binaries.match(/cargo build /g)).toHaveLength(1);
     expect(binaries).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins\n'
     );
-    // The CLI is the Go tmt (#6938), packaged beside the Rust executables.
     expect(binaries).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
     expect(binaries).toContain(
       'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote'
     );
     expect(binaries).toContain('cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab');
     expect(binaries).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture\n'
     );
-    expect(binaries).not.toMatch(/-p tmt-cli[^\n]*--example/);
+    expect(binaries).toContain(
+      'cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"'
+    );
+    expect(binaries).not.toContain('-p tmt-adapters');
     expect(binaries).toContain(
       '(cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"'
     );
