@@ -1138,13 +1138,15 @@ describe('CI area selection', () => {
     const owned = ['tmt-remote', 'remote-client'].flatMap(
       (name) => map.components.find((component) => component.name === name)?.owns ?? []
     );
-    expect(owned).toHaveLength(2);
+    expect(owned).toHaveLength(9);
     const digestInputs = [
       'extensions/tmt-digest/pricing/**',
       'extensions/tmt-digest/contracts/**',
       'contracts/owner-reads-v1.json',
     ];
     const shared = [
+      'go/go.mod',
+      'go/go.sum',
       '.github/workflows/remote-pairing.yml',
       '.github/actions/setup-tooling/**',
       '.github/actions/install-chromium-deps/**',
@@ -2175,8 +2177,18 @@ esac
 describe('Colab real-binary acceptance selection', () => {
   // A stand-in Go tmt closure: one package with a directly embedded file and an embedded tree.
   const closure = {
-    packages: ['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/skills'],
-    embedded: ['go/internal/cli/help_native.json', 'go/internal/adapters/skills/guides/tmt'],
+    packages: [
+      'go/cmd/tmt',
+      'go/internal/cli',
+      'go/internal/adapters/skills',
+      'go/cmd/tmt-remote',
+      'go/internal/remotecmd',
+    ],
+    embedded: [
+      'go/internal/cli/help_native.json',
+      'go/internal/adapters/skills/guides/tmt',
+      'go/internal/adapters/remote/door/assets',
+    ],
   };
   const select = (path: string, sources: () => typeof closure | null = () => closure) =>
     selectColabAcceptance([path], undefined, sources);
@@ -2213,6 +2225,8 @@ describe('Colab real-binary acceptance selection', () => {
     ['go/scripts/build-cli.sh', 'Go tmt build script'],
     ['typescript/pnpm-lock.yaml', 'pnpm lockfile'],
     ['go/internal/cli/root.go', 'Go tmt package source'],
+    ['go/internal/remotecmd/run.go', 'Go Remote package source'],
+    ['go/internal/adapters/remote/door/assets/remote-v1.js', 'Go Remote embedded client'],
     ['go/internal/cli/help_native.json', 'Go tmt embedded file'],
     ['go/internal/adapters/skills/guides/tmt/new-guide.md', 'file added to an embedded tree'],
   ])('selects acceptance for %s (%s)', (path) => {

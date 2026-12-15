@@ -14,10 +14,6 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
-      remote-candidate:
-        description: Exercise the Go Remote archive and prove rollback on an isolated installation
-        type: boolean
-        default: false
       product:
         description: Rehearse one released product instead of every active one
         required: false
@@ -89,4 +85,3 @@ jobs:
       product: ${{ matrix.product }}
       sha: ${{ github.sha }}
       upgrade: true
-      remote-candidate: ${{ inputs.remote-candidate && matrix.product == 'remote' }}

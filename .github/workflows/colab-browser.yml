@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
       - if: github.event_name == 'pull_request'
         uses: ./.github/actions/setup-tooling
-      # Acceptance selection reads the Go tmt build closure with go list.
+      # Acceptance selection reads the Go CLI and Remote build closure with go list.
       - if: github.event_name == 'pull_request'
         uses: actions/setup-go@v5
         with:
@@ -335,7 +335,7 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
-        # The CLI is the Go tmt (#6938); Remote and Colab are still Rust.
+        # The CLI and Remote build from Go (#6938). Colab builds from Rust.
         run: |
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
           sh go/scripts/build-cli.sh go/bin/tmt

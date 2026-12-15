@@ -163,15 +163,20 @@ fi`
   };
 }
 
-const cargoProducts = ['cli', 'driver-herdr', 'remote', 'colab', 'digest'];
+const cargoProducts = ['cli', 'driver-herdr', 'colab', 'digest'];
 describe('native artifact stdout', () => {
-  it.each(['--notices-only', '--rust-notices-only'])(
-    'uses the Go Ops closure for %s and refuses missing module licenses',
-    (mode) => {
-      const { root, bin, script } = artifactFixture('ops');
-      mkdirSync(path.join(root, 'go/internal/ops'), { recursive: true });
+  it.each(
+    ['ops', 'remote'].flatMap((product) =>
+      ['--notices-only', '--rust-notices-only'].map((mode) => ({ product, mode }))
+    )
+  )(
+    'uses the Go $product closure for $mode and refuses missing module licenses',
+    ({ product, mode }) => {
+      const { root, bin, script } = artifactFixture(product);
+      const dir = product === 'ops' ? 'ops' : 'remotecmd';
+      mkdirSync(path.join(root, 'go/internal', dir), { recursive: true });
       mkdirSync(path.join(root, 'go/scripts'));
-      writeFileSync(path.join(root, 'go/internal/ops/VERSION'), '0.1.0-dev\n');
+      writeFileSync(path.join(root, 'go/internal', dir, 'VERSION'), '0.1.0-dev\n');
       writeExecutable(
         path.join(root, 'go/scripts/go-native-artifact.sh'),
         readFileSync(path.resolve('../go/scripts/go-native-artifact.sh')),
@@ -186,13 +191,13 @@ describe('native artifact stdout', () => {
         'go',
         `case "$1" in
       env) test "$2" = GOROOT; echo "$FAKE_ROOT" ;;
-      list) test "$7" = ./cmd/tmt-ops; echo example.org/module@v1.0.0 ;;
+      list) test "$7" = ./cmd/tmt-${product}; echo example.org/module@v1.0.0 ;;
       mod) printf '  "Dir": "%s/module",\\n' "$FAKE_ROOT" ;;
       *) exit 98 ;;
     esac`
       );
       const run = () =>
-        spawnSync(script, [mode, 'aarch64-apple-darwin', 'ops'], {
+        spawnSync(script, [mode, 'aarch64-apple-darwin', product], {
           encoding: 'utf8',
           env: { ...process.env, FAKE_ROOT: bin, PATH: `${bin}:${process.env.PATH}` },
         });

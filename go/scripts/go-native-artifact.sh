@@ -114,7 +114,7 @@ if [ "$product" != cli ]; then
   if [ "$product" = ops ]; then
     test "$(cat "$repo/go/internal/ops/VERSION")" = "$version"
   else
-    grep -Fxq "version = \"$version\"" "$repo/extensions/tmt-remote/rust/tmt-remote/Cargo.toml"
+    test "$(cat "$repo/go/internal/remotecmd/VERSION")" = "$version"
   fi
 fi
 # Every product uses the native-compatible Go build.

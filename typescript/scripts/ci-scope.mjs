@@ -899,7 +899,7 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'extensions/tmt-digest',
   'design/browser-ui',
   'design/tokens',
-  // Rust is all server-binary source until it is deleted: tmt-remote and tmt-colab build from it.
+  // Colab still uses the Rust workspace. The Go closure below covers the CLI and Remote.
   'rust',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
@@ -925,7 +925,7 @@ export function selectsColabFull(path, map = componentMap()) {
 }
 
 /**
- * `tmtSources()` returns the Go tmt's build closure as package directories and embedded files
+ * `tmtSources()` returns the combined Go CLI and Remote build closure as package directories and embedded files
  * (readGoTmtSources), or null when it could not be read, which keeps acceptance selected.
  */
 export function selectColabAcceptance(paths, map = componentMap(), tmtSources = () => null) {
@@ -1659,7 +1659,7 @@ export function runCiScope(
     (pullRequest &&
       selectColabAcceptance(selection.paths, undefined, () => {
         try {
-          return readTmtSources(cwd);
+          return readTmtSources(cwd, undefined, undefined, ['./cmd/tmt', './cmd/tmt-remote']);
         } catch (error) {
           goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
           return null;

@@ -144,7 +144,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "d882158d1956f67e6c10c573117796d84e029392c017a0b4d2ab11521bcafa3f",
+        "sha256": "2abd0f7ca4cd0785d695c19346799cde4edba2fa46811872e800b9307fd597c2",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -173,11 +173,11 @@
           "id:archives-download",
           "name:Wait before retrying the target archive download",
           "name:Retry the target archive download once",
-          "name:Merge with cargo-dist and verify bootstrap inputs",
+          "id:plan",
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "a905e742c5edad2acb95bdf6dd661fb06588a4dec5d9316f3006232780d5f869",
+        "sha256": "62a5a5f8d1132e789ea650a4ff5682654d28b39528038409aa496e63442cf47b",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -234,7 +234,7 @@
           "name:Require a published predecessor for the Go Remote rehearsal",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "4aa92eb94096fd087fe1cd1e7d0aff7b7e64090fa19be6c65d639331dea2d3fa",
+        "sha256": "07b085e34360a95029552022d13b5ef9cd86121c3f2159455319e2399eeabfbe",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -251,7 +251,7 @@
       },
       "upgrade": {
         "steps": ["uses:./.github/workflows/native-release-upgrade-prove.yml"],
-        "sha256": "a7ca3916c9d5ce0bfd48081f518999aad25fe0e90d08ca44b1f52541b0120c77",
+        "sha256": "9bb090fead2e38184a489a42cc65cf33f778b3b20850c67745e1b939d1a20e8e",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

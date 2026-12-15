@@ -2,6 +2,15 @@ name: Remote pairing page
 on:
   pull_request:
     paths:
+      - 'go/go.mod'
+      - 'go/go.sum'
+      - 'go/cmd/tmt-remote/**'
+      - 'go/internal/remotecmd/**'
+      - 'go/internal/remoteprotocol/**'
+      - 'go/internal/extobjects/**'
+      - 'go/internal/adapters/extserve/**'
+      - 'go/internal/adapters/remote/**'
+      - 'go/internal/adapters/storage/remotestore/**'
       - 'extensions/tmt-remote/rust/**'
       - 'extensions/tmt-remote/typescript/remote-client/**'
       - 'extensions/tmt-digest/pricing/**'
