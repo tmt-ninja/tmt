@@ -266,9 +266,20 @@ func TestPaneBadgeProcess(t *testing.T) {
 				t.Fatalf("badge %q", b.badge(pane))
 			}
 			const running = "#[push-default]#[fg=green]●#[default]#[pop-default] State (tmt)"
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("pane:\n%s\nbadge %q runtime %v", b.server.Run("capture-pane", "-p", "-t", pane), b.badge(pane),
+						w.rows("SELECT runtime_state, runtime_pid FROM bindings"))
+				}
+			})
 			for _, disable := range []bool{false, true} {
 				step := steps.start()
-				waitForPrivateFake(t, t.Context(), func() (bool, error) { return b.badge(pane) == running, nil })
+				waitForPrivateFake(t, t.Context(), func() (bool, error) {
+					if code, ended := step.ended(); ended {
+						t.Fatalf("run ended with %q before the running badge", code)
+					}
+					return b.badge(pane) == running, nil
+				})
 				if disable {
 					w.jsonCommand("config", "set", "ui.paneBadge", "off", "--global")
 				}
@@ -538,6 +549,12 @@ func (l *runLoop) start() runStep {
 	l.n++
 	writeFixture(l.t, filepath.Join(l.dir, "go."+strconv.Itoa(l.n)), "")
 	return runStep{t: l.t, exit: filepath.Join(l.dir, "exit."+strconv.Itoa(l.n))}
+}
+
+// ended reports the run's exit status once it has one.
+func (s runStep) ended() (string, bool) {
+	data, err := os.ReadFile(s.exit)
+	return string(data), err == nil
 }
 
 func (s runStep) wait() string {
