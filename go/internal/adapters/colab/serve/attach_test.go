@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
@@ -40,6 +41,29 @@ func TestRootLocalAttachStagesUnderTheServeAndListsNothingWithoutTheObjectPeer(t
 	must(t, err)
 	if after.Revision != before.Revision {
 		t.Fatal("a failed attach changed the page")
+	}
+	pending := func() map[string]any {
+		t.Helper()
+		code, raw := post(AttachPendingPath, object{"version": 1})
+		var v map[string]any
+		if code != 200 || json.Unmarshal(raw, &v) != nil {
+			t.Fatalf("pending %d %s", code, raw)
+		}
+		return v
+	}
+	// The copy was sealed before the upload failed, so the slot resumes later.
+	if got := pending(); len(got["slots"].([]any)) != 1 || got["counts"].(map[string]any)["sealed"] != float64(1) {
+		t.Fatal("the sealed slot is not listed", got)
+	}
+	// A sealed transfer cannot be released without the object peer; the slot stays.
+	if code, _ = post(AttachCancelPath, object{"version": 1, "slot": staged.Slot}); code == 200 {
+		t.Fatal("cancelled a sealed slot without the object peer")
+	}
+	if got := pending(); len(got["slots"].([]any)) != 1 {
+		t.Fatal("a refused cancel dropped the slot", got)
+	}
+	if code, raw = post(AttachCancelPath, object{"version": 1, "slot": strings.Repeat("a", 32)}); code != 200 || !strings.Contains(string(raw), `"absent"`) {
+		t.Fatalf("absent slot %d %s", code, raw)
 	}
 	page := nativePage{f.Server}
 	cut, err := page.Capture(t.Context(), id(1))

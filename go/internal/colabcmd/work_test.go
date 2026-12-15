@@ -87,3 +87,30 @@ func TestSubpageCreateAttachAndSummary(t *testing.T) {
 		t.Fatal("multi-line title accepted")
 	}
 }
+
+func TestListHidesArchivedPagesAndSummarizesWork(t *testing.T) {
+	_, run := testLocalCommand(t)
+	kept := run("page", "create", "--title", "Kept", "--no-open")["pageId"].(string)
+	gone := run("page", "create", "--title", "Gone", "--no-open")["pageId"].(string)
+	run("page", "icon", kept, "🚀")
+	run("block", "insert", kept, "--type", "todo", "--text", "One")
+	run("archive", gone, "--yes")
+	ids := func(args ...string) map[string]object {
+		rows := map[string]object{}
+		for _, row := range run(args...)["pages"].([]any) {
+			rows[row.(object)["pageId"].(string)] = row.(object)
+		}
+		return rows
+	}
+	if rows := ids("ls"); len(rows) != 1 || rows[kept] == nil {
+		t.Fatal("default list", rows)
+	}
+	if rows := ids("ls", "--archived"); len(rows) != 2 || rows[gone]["archived"] != true {
+		t.Fatal("archived list", rows)
+	}
+	summary, _ := ids("ls", "--work")[kept]["summary"].(object)
+	count, _ := summary["todoCount"].(object)
+	if summary["icon"] != "🚀" || count["total"] != float64(1) || count["done"] != float64(0) {
+		t.Fatal("work summary", summary)
+	}
+}

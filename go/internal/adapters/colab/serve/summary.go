@@ -100,3 +100,12 @@ func blockSummary(v *page.View, ids []string, numbers map[string]string) json.Ra
 	}
 	return raw
 }
+
+// ListSummary is the page list's display row for a verified block page, as a
+// read-only caller sees it: no work numbers are issued for it.
+func ListSummary(v *page.View) json.RawMessage {
+	if meta, _ := v.Content["meta"].(object); meta["pageType"] != "blocks" {
+		return nil
+	}
+	return blockSummary(v, v.TodoIDs(), nil)
+}

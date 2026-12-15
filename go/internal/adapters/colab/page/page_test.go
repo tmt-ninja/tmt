@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -432,6 +433,34 @@ func TestDocumentSaveRequiresCreatorProofAndCommitsSourceWithDescriptors(t *test
 	list, _ := object(v.Content["meta"])["attachments"].([]any)
 	if v.Content["html"] != source || len(list) != 1 || object(list[0])["attachmentId"] != d.AttachmentID {
 		t.Fatal("missing saved attachment")
+	}
+	native, err := v.NativeAttachment(f.other.ID)
+	check(t, err)
+	if len(native.Listed) != 1 || native.Listed[0] != d || len(native.Proofs) != 1 || native.Proofs[0].AttachmentID != d.AttachmentID || native.Sequence == 0 || native.Source != sha256.Sum256([]byte(source)) {
+		t.Fatalf("%+v", native)
+	}
+	sel := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), ContentRevision: v.Revision}
+	if got, err := v.ResolveAttachment(sel); err != nil || got != d {
+		t.Fatal("listed attachment does not resolve", err)
+	}
+	if found := v.AttachmentSelectors(d.AttachmentID[:8]); len(found) != 1 || found[0] != sel {
+		t.Fatal("prefix selector", found)
+	}
+	if found := v.AttachmentSelectors("ffffffff"); len(found) != 0 {
+		t.Fatal("unrelated prefix", found)
+	}
+	if _, public, err := v.AttachmentKey(d); err != nil || public != colabmodel.SigningPublicKey(f.other.Seed) {
+		t.Fatal("author key", err)
+	}
+	stale := sel
+	stale.ContentRevision = base.Revision
+	if _, err = v.ResolveAttachment(stale); !errors.Is(err, ErrStaleAttachment) {
+		t.Fatal("stale selector", err)
+	}
+	forged := sel
+	forged.DescriptorHash = strings.Repeat("0", 64)
+	if _, err = v.ResolveAttachment(forged); err == nil {
+		t.Fatal("forged hash resolved")
 	}
 	edit.Attachments = &colabmodel.DocumentAttachmentChange{Remove: []string{d.AttachmentID}}
 	job, err = f.PrepareContent(ctx, v, f.local, id(86), edit)

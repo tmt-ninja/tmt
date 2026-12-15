@@ -231,7 +231,8 @@ func (p *Peer) readRange(ctx context.Context, b wire.Retained, offset uint64, co
 	return r, nil
 }
 
-// UploadRequest accepts only browser upload fields. The peer owns the origin,
+// UploadRequest accepts only browser object fields: config, uploads and
+// reads of attachments this peer's page references. The peer owns the origin,
 // grant and retained transfer, including the original descriptor for parts.
 func (p *Peer) UploadRequest(ctx context.Context, raw []byte) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
@@ -244,7 +245,38 @@ func (p *Peer) UploadRequest(ctx context.Context, raw []byte) (json.RawMessage, 
 	}
 	result := &wire.ResultFrame{Generation: p.client.bus.Generation(), RequestID: 1}
 	var err error
-	if method == "config" {
+	if method == "httpreadbatch" {
+		// Without batch mints the browser reads each committed object
+		// through this peer, one bounded range at a time.
+		if len(fields) != 2 {
+			return nil, ErrInvalid
+		}
+		return json.RawMessage(`{"result":"http-unavailable"}`), nil
+	}
+	if method == "read" || method == "httpread" {
+		ref, e := model.ParseAttachmentSelector(fields["selector"])
+		if e != nil {
+			return nil, ErrInvalid
+		}
+		if method == "httpread" {
+			if len(fields) != 2 {
+				return nil, ErrInvalid
+			}
+			result.Method = wire.MethodMintRead
+			result.Success, err = p.Mint(ctx, ref)
+		} else {
+			var offset *uint64
+			var count uint32
+			if len(fields) != 4 || json.Unmarshal(fields["offset"], &offset) != nil || offset == nil || json.Unmarshal(fields["count"], &count) != nil || count == 0 {
+				return nil, ErrInvalid
+			}
+			r, fence, e := p.Read(ctx, ref, *offset, count)
+			if e == nil {
+				e = fence(ctx)
+			}
+			result.Method, result.Success, err = wire.MethodRead, r, e
+		}
+	} else if method == "config" {
 		if len(fields) != 1 {
 			return nil, ErrInvalid
 		}

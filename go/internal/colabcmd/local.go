@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -103,6 +104,21 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("missing page command")
 	}
+	listing := len(args) > 0 && (args[0] == "list" || args[0] == "ls")
+	archived, work := false, false
+	if listing {
+		for _, flag := range args[1:] {
+			switch {
+			case flag == "--archived" && !archived:
+				archived = true
+			case flag == "--work" && !work:
+				work = true
+			default:
+				return errors.New("invalid Colab command")
+			}
+		}
+		args = args[:1]
+	}
 	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
 	subpages := len(args) == 3 && args[0] == "subpage" && (args[1] == "ls" || args[1] == "list")
 	if subpages || dashboard {
@@ -113,7 +129,11 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
+		if listing {
+			// Archived pages list only on request, as the native CLI does.
+			if !archived {
+				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.Archived })
+			}
 			// The public list may already have cached a verified title.
 			// For a cold CLI read, never mix a later fold into an older row.
 			for i := range catalog.Pages {
@@ -121,6 +141,16 @@ func (c *command) local(ctx context.Context, args []string) error {
 				if row.Archived {
 					row.Warnings = append(row.Warnings, "title-unavailable")
 					continue
+				}
+				if work {
+					v, err := o.Read(ctx, row.ID)
+					if err != nil {
+						return err
+					}
+					if v.Revision != row.Revision {
+						return colabstore.ErrConflict
+					}
+					row.Summary = serve.ListSummary(v)
 				}
 				if row.Title != "" {
 					continue

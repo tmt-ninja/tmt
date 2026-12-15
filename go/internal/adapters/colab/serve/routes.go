@@ -299,6 +299,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + AttachPath:
 		data, err := s.attachRun(ctx, body)
 		result(w, data, err)
+	case "POST " + AttachPendingPath:
+		data, err := s.attachPending(body)
+		result(w, data, err)
+	case "POST " + AttachCancelPath:
+		data, err := s.attachCancel(ctx, body)
+		result(w, data, err)
+	case "POST " + AttachReadPath:
+		data, err := s.attachRead(ctx, body)
+		result(w, data, err)
 	case "POST " + local + "page-compact":
 		var req struct {
 			Version int    `json:"version"`

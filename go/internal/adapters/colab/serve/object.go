@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
@@ -144,7 +145,7 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 		}
 		binding := objectchannel.Binding{Context: objects.Context{Kind: objects.ContextOwnerSession, OriginID: origin, DeviceID: device, GrantRevision: p.device.Revision}}
 		sc := f.scope
-		peer, err := client.Peer(objectchannel.PeerScope{Binding: binding, Principal: p.device.ID, Space: sc.Space, Page: sc.Page, Epoch: sc.Epoch, Authorize: p.objectAuthority(sc)})
+		peer, err := client.Peer(objectchannel.PeerScope{Binding: binding, Principal: p.device.ID, Space: sc.Space, Page: sc.Page, Epoch: sc.Epoch, Authorize: p.objectAuthority(sc), Reference: p.objectReference(sc)})
 		if err != nil {
 			return fail("unavailable")
 		}
@@ -228,5 +229,43 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 			return zero, objectchannel.ErrDenied
 		}
 		return a.Head.Hash, nil
+	}
+}
+
+// objectReference resolves a selected attachment in the page this peer reads.
+// The returned check reopens the device's admission and the same reference.
+func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
+	s := p.server
+	resolve := func(ctx context.Context, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+		if p.admit(ctx, sc) != nil {
+			return colabmodel.AttachmentDescriptor{}, objectchannel.ErrDenied
+		}
+		s.writer.Lock()
+		v, err := s.owner.Read(ctx, sc.Page)
+		s.writer.Unlock()
+		if err != nil {
+			return colabmodel.AttachmentDescriptor{}, err
+		}
+		d, err := v.ResolveAttachment(ref)
+		if errors.Is(err, page.ErrStaleAttachment) {
+			return d, objectchannel.ErrStale
+		}
+		if err != nil || d.Epoch != sc.Epoch {
+			return d, objectchannel.ErrDenied
+		}
+		return d, nil
+	}
+	return func(ctx context.Context, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
+		d, err := resolve(ctx, ref)
+		if err != nil {
+			return d, nil, err
+		}
+		return d, func(ctx context.Context) error {
+			again, err := resolve(ctx, ref)
+			if err == nil && again != d {
+				err = objectchannel.ErrStale
+			}
+			return err
+		}, nil
 	}
 }

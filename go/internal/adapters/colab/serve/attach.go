@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -254,4 +256,122 @@ func newOperation() string {
 	b[8] = b[8]&63 | 128
 	h := hex.EncodeToString(b[:])
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// AttachReadPath returns one verified attachment's plaintext to the owner's
+// CLI: the serve resolves the reference in its current view and opens the
+// committed ciphertext through the object peer.
+const AttachReadPath = local + "attachment-read"
+
+// AttachmentRead is the reply to a read request.
+type AttachmentRead struct {
+	Reference json.RawMessage `json:"reference"`
+	Bytes     string          `json:"bytes"`
+}
+
+// ErrAttachmentNotFound reports no attachment, or more than one, for a prefix.
+var ErrAttachmentNotFound = errors.New("COLAB_ATTACHMENT_NOT_FOUND")
+
+func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
+	var req struct {
+		Version    int    `json:"version"`
+		Page       string `json:"page"`
+		Attachment string `json:"attachment"`
+	}
+	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) || req.Attachment == "" || len(req.Attachment) > 36 {
+		return nil, colabstore.ErrInvalid
+	}
+	client, _ := s.objects.Current()
+	if client == nil {
+		return nil, ErrUnavailable
+	}
+	resolve := func(ctx context.Context) (*page.View, colabmodel.AttachmentSelector, colabmodel.AttachmentDescriptor, error) {
+		s.writer.Lock()
+		v, err := s.owner.Read(ctx, req.Page)
+		s.writer.Unlock()
+		if err != nil {
+			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, err
+		}
+		found := v.AttachmentSelectors(req.Attachment)
+		if len(found) != 1 {
+			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, ErrAttachmentNotFound
+		}
+		d, err := v.ResolveAttachment(found[0])
+		return v, found[0], d, err
+	}
+	v, sel, d, err := resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	secret, public, err := v.AttachmentKey(d)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(secret[:])
+	check := func(ctx context.Context) error {
+		_, _, current, err := resolve(ctx)
+		if err == nil && current != d {
+			err = objectchannel.ErrStale
+		}
+		return err
+	}
+	plain, err := client.Read(ctx, objectchannel.Binding{}, d, d.Epoch, sel, objectchannel.Asset{Context: d.Context(), Secret: secret, Public: public}, check)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	reference, err := sel.JSON()
+	if err != nil {
+		return nil, err
+	}
+	return AttachmentRead{reference, base64.RawURLEncoding.EncodeToString(plain)}, nil
+}
+
+// Attachment staging maintenance for the owner's CLI.
+const (
+	AttachPendingPath = local + "attachment-pending"
+	AttachCancelPath  = local + "attachment-cancel"
+)
+
+func (s *Server) attachPending(body []byte) (any, error) {
+	var req struct {
+		Version int `json:"version"`
+	}
+	if strict(body, &req) != nil || req.Version != 1 {
+		return nil, colabstore.ErrInvalid
+	}
+	slots, err := s.slots()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := slots.Pending()
+	if err != nil {
+		return nil, err
+	}
+	counts := object{"limit": 16, "unsealed": 0, "sealed": 0, "pendingRepairs": 0}
+	for _, p := range pending {
+		key := map[string]string{"unsealed": "unsealed", "sealed": "sealed", "pendingRepair": "pendingRepairs"}[p.State]
+		counts[key] = counts[key].(int) + 1
+	}
+	return object{"counts": counts, "slots": pending}, nil
+}
+
+func (s *Server) attachCancel(ctx context.Context, body []byte) (any, error) {
+	var req struct {
+		Version int    `json:"version"`
+		Slot    string `json:"slot"`
+	}
+	if strict(body, &req) != nil || req.Version != 1 {
+		return nil, colabstore.ErrInvalid
+	}
+	slots, err := s.slots()
+	if err != nil {
+		return nil, err
+	}
+	client, _ := s.objects.Current()
+	status, err := slots.Cancel(ctx, req.Slot, client, nativePage{s}, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, err
+	}
+	return object{"slot": req.Slot, "status": status}, nil
 }

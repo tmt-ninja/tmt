@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -22,6 +23,22 @@ import (
 // `attachment attach <page> --resume <slot>` through the running serve,
 // which seals, uploads, proves and lists the file.
 func (c *command) attachment(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "pending" || len(args) == 2 && args[0] == "cancel" {
+		request := map[string]any{"version": 1}
+		path := serve.AttachPendingPath
+		if args[0] == "cancel" {
+			request["slot"], path = args[1], serve.AttachCancelPath
+		}
+		var reply json.RawMessage
+		if err := c.post(ctx, path, request, &reply); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(c.out, "%s\n", reply)
+		return err
+	}
+	if len(args) >= 3 && args[0] == "read" {
+		return c.attachmentRead(ctx, args[1], args[2], args[3:])
+	}
 	if len(args) < 3 || args[0] != "attach" {
 		return errors.New("invalid Colab command")
 	}
@@ -120,4 +137,69 @@ func (c *command) post(ctx context.Context, path string, request, reply any) err
 		return fmt.Errorf("COLAB_ATTACHMENT_REFUSED: %d %s %s", code, failure.Code, failure.Message)
 	}
 	return json.Unmarshal(raw, reply)
+}
+
+const attachmentDisclosure = "This is a plaintext copy of an encrypted page file. Anyone who can read this directory can read it."
+
+// attachmentRead writes one verified attachment and its manifest into a
+// fresh private directory. The type comes from the bytes, never the label.
+func (c *command) attachmentRead(ctx context.Context, selector, attachment string, args []string) error {
+	parent := os.TempDir()
+	if len(args) == 2 && args[0] == "--output" {
+		parent = args[1]
+	} else if len(args) != 0 {
+		return colabstore.ErrInvalid
+	}
+	var id string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err = resolvePage(catalog, selector)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var read serve.AttachmentRead
+	if err := c.post(ctx, serve.AttachReadPath, map[string]any{"version": 1, "page": id, "attachment": attachment}, &read); err != nil {
+		return err
+	}
+	data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
+	if !ok {
+		return errors.New("COLAB_OUTCOME_UNKNOWN")
+	}
+	media := objectchannel.MediaType(data)
+	name := "attachment." + map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf", "text/plain": "txt"}[media]
+	if name == "attachment." {
+		name += "bin"
+	}
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	manifest, err := json.Marshal(object{"format": "tmt-colab-attachment-read", "version": 1, "pageId": id, "reference": read.Reference, "file": object{"name": name, "mediaType": media, "sizeBytes": len(data), "sha256": digest}})
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(parent, "colab-attachment-")
+	if err != nil {
+		return err
+	}
+	files := []object{}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{name, data}, {"manifest.json", manifest}} {
+		if err := os.WriteFile(filepath.Join(dir, f.name), f.data, 0600); err != nil {
+			return err
+		}
+		h := sha256.Sum256(f.data)
+		files = append(files, object{"name": f.name, "bytes": len(f.data), "sha256": hex.EncodeToString(h[:])})
+	}
+	if !c.json {
+		fmt.Fprintln(os.Stderr, attachmentDisclosure)
+		_, err = fmt.Fprintf(c.out, "%s\n", filepath.Join(dir, name))
+		return err
+	}
+	return c.print(object{"directory": dir, "files": files, "disclosure": attachmentDisclosure, "pageId": id, "path": filepath.Join(dir, name), "reference": read.Reference})
 }

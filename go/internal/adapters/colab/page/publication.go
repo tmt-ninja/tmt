@@ -15,6 +15,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 var (
@@ -327,4 +328,118 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 		n.Sequence = st.Last
 	}
 	return n, nil
+}
+
+// ErrStaleAttachment reports a document selector made at another revision.
+var ErrStaleAttachment = errors.New("COLAB_STALE_BASE")
+
+// ResolveAttachment authenticates one selected attachment in this view: a
+// document attachment listed at the selector's revision with its creator's
+// own-stream proof, or a file of a live comment. Only current-epoch assets
+// resolve.
+func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	var none colabmodel.AttachmentDescriptor
+	if _, err := sel.JSON(); err != nil {
+		return none, ErrInvalid
+	}
+	a := v.snapshot.Authority
+	var list any
+	switch sel.Kind {
+	case "document-current":
+		if sel.ContentRevision != v.Revision {
+			return none, ErrStaleAttachment
+		}
+		list = object(v.Content["meta"])["attachments"]
+	case "message":
+		m := object(object(v.Own[sel.WriterID]["messages"])[sel.MessageID+":"+sel.MessageRevision])
+		if m["kind"] != "comment" || m["deleted"] != false || m["senderDevice"] != sel.WriterID || m["messageId"] != sel.MessageID || m["spaceId"] != a.Space || m["pageId"] != a.Page {
+			return none, ErrInvalid
+		}
+		list = m["attachments"]
+	default:
+		return none, ErrInvalid
+	}
+	for _, value := range anyList(list) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return none, err
+		}
+		d, err := colabmodel.ParseAttachmentDescriptor(raw)
+		if err != nil || d.AttachmentID != sel.AttachmentID {
+			continue
+		}
+		hash, err := d.Hash()
+		if err != nil || hex.EncodeToString(hash[:]) != sel.DescriptorHash || d.Space != a.Space || d.Page != a.Page || d.Epoch != number(a.Policy.Epoch) {
+			return none, ErrInvalid
+		}
+		if sel.Kind == "document-current" {
+			raw, err := json.Marshal(object(v.Own[d.AuthorDevice]["intents"])[d.AttachmentID])
+			if err != nil {
+				return none, ErrInvalid
+			}
+			proof, err := colabmodel.ParseAttachmentPublication(raw)
+			if err != nil || proof.Matches(d) != nil {
+				return none, ErrInvalid
+			}
+		}
+		return d, nil
+	}
+	return none, ErrInvalid
+}
+
+func anyList(v any) []any {
+	list, _ := v.([]any)
+	return list
+}
+
+// AttachmentSelectors lists the document and live comment attachments whose
+// ID starts with prefix, as selectors this view can resolve.
+func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelector {
+	var out []colabmodel.AttachmentSelector
+	add := func(value any, sel colabmodel.AttachmentSelector) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return
+		}
+		d, err := colabmodel.ParseAttachmentDescriptor(raw)
+		if err != nil || !strings.HasPrefix(d.AttachmentID, prefix) {
+			return
+		}
+		hash, err := d.Hash()
+		if err != nil {
+			return
+		}
+		sel.AttachmentID, sel.DescriptorHash = d.AttachmentID, hex.EncodeToString(hash[:])
+		out = append(out, sel)
+	}
+	for _, value := range anyList(object(v.Content["meta"])["attachments"]) {
+		add(value, colabmodel.AttachmentSelector{Kind: "document-current", ContentRevision: v.Revision})
+	}
+	for writer, roots := range v.Own {
+		for _, value := range object(roots["messages"]) {
+			m := object(value)
+			if m["kind"] != "comment" || m["deleted"] != false || m["senderDevice"] != writer {
+				continue
+			}
+			for _, file := range anyList(m["attachments"]) {
+				add(file, colabmodel.AttachmentSelector{Kind: "message", WriterID: writer, MessageID: str(m["messageId"]), MessageRevision: str(m["revision"])})
+			}
+		}
+	}
+	return out
+}
+
+// AttachmentKey returns the current epoch's key and the author's signing key
+// for a resolved current-epoch asset.
+func (v *View) AttachmentKey(d colabmodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
+	p := v.snapshot
+	chain := p.Devices[d.AuthorDevice]
+	if chain == nil || d.Epoch != number(p.Authority.Policy.Epoch) {
+		return [32]byte{}, [32]byte{}, ErrInvalid
+	}
+	cert, err := chain.Certificate()
+	if err != nil || cert.DeviceID != d.AuthorDevice {
+		return [32]byte{}, [32]byte{}, ErrInvalid
+	}
+	return p.Secret, cert.SigningKey, nil
 }
