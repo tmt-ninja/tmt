@@ -13,10 +13,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// TestIdleBoardMeasure is a measurement, not a check: it runs the board on
-// a private PTY against a fake Core with one working member, leaves it idle
-// for TMT_OPS_IDLE_MEASURE seconds and logs how many full frames and pulse
-// frames the loop painted (#7784). It runs only when that variable is set.
+// TestIdleBoardMeasure runs the board on a private PTY against a fake Core
+// whose answers never change, leaves it idle for TMT_OPS_IDLE_MEASURE
+// seconds and logs the full and pulse frames the loop painted (#7784). After
+// a 3 s warm-up, while every read hears what it heard before, no lane result
+// may paint a frame: only clock deadlines and pulses may. It runs only when
+// that variable is set: it takes real seconds.
 func TestIdleBoardMeasure(t *testing.T) {
 	seconds, err := strconv.Atoi(os.Getenv("TMT_OPS_IDLE_MEASURE"))
 	if err != nil || seconds <= 0 {
@@ -31,11 +33,11 @@ func TestIdleBoardMeasure(t *testing.T) {
 	roomDoc := `{"id":"` + room + `","name":"squad-product","revision":2,"retired":false,"memberIds":["` + member + `"]}`
 	identity := `{"id":"` + member + `","name":"worker","lifetime":"saved","presence":"active","state":"working"}`
 	config := `{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}`
-	script := "#!/bin/sh\nprintf 'exec %s\\n' \"$*\" >> \"" + filepath.Join(root, "ops") + "\"\ncase \"$1\" in\n" +
+	script := "#!/bin/sh\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '" + config + "' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
-		"api) while read -r request || [ -n \"$request\" ]; do printf '%s\\n' \"$request\" | sed -E 's/.*\"operation\":\"([^\"]+)\".*/\\1/' >> \"" + filepath.Join(root, "ops") + "\"; case \"$request\" in\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
 		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
 		"  *board.members*) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[{\"id\":\"" + member + "\",\"name\":\"worker\",\"lifetime\":\"saved\",\"status\":null,\"metadata\":{}}]}' ;;\n" +
@@ -89,9 +91,16 @@ func TestIdleBoardMeasure(t *testing.T) {
 			break
 		}
 		if row["event"] == "loop" {
-			ops, _ := os.ReadFile(filepath.Join(root, "ops"))
-			t.Logf("api requests:\n%s", ops)
 			t.Logf("idle %ds: %v full frames %v, %v pulse frames over %v ms", seconds, row["draws"], row["causes"], row["pulses"], int64(row["elapsed_us"].(float64))/1000)
+			var late []float64
+			for _, at := range row["lane_ms"].([]any) {
+				if ms := at.(float64); ms >= 3000 {
+					late = append(late, ms)
+				}
+			}
+			if len(late) != 0 {
+				t.Fatalf("unchanged reads painted %d frames after the warm-up, at %v ms", len(late), late)
+			}
 			return
 		}
 	}

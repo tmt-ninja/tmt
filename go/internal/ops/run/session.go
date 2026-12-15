@@ -204,7 +204,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	}
 	board.RegisterPane(core)
 	reader := core.BoardReader()
-	actions, reads, runs := StartLane(core), StartLane(reader), StartLane(core)
+	actions, reads, runs := StartLane(core), StartReadLane(reader), StartLane(core)
 	status := session(board, tty, signals, actions, reads, runs, trace)
 	started = time.Now()
 	actions.Close()
@@ -289,7 +289,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		invalidate: func() { output.previous = nil },
 	}
 	status := loop.run()
-	trace.Loop(loop.draws, loop.pulses, loop.causes)
+	trace.Loop(loop.draws, loop.pulses, loop.causes, loop.laneAt)
 	return status
 }
 

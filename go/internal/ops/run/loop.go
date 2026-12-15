@@ -66,6 +66,8 @@ type boardLoop struct {
 	// counts each full frame by what made it due.
 	draws, pulses int
 	causes        map[string]int
+	// laneAt is when each lane-caused frame was painted (first 256).
+	laneAt []time.Time
 }
 
 type loopWake struct {
@@ -237,6 +239,9 @@ func (l *boardLoop) run() int {
 			}
 			l.draws++
 			l.causes[cause]++
+			if cause == "lane" && len(l.laneAt) < 256 {
+				l.laneAt = append(l.laneAt, time.Now())
+			}
 			dirty = false
 			schedule()
 		}

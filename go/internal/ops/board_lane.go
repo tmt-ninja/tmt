@@ -37,8 +37,12 @@ func (j LaneJob) RunEmitting(core *Core, emit func(BoardEvent)) BoardEvent {
 	return BoardEvent{apply: j.work(core)}
 }
 
-// BoardEvent is a finished job's result for the loop.
-type BoardEvent struct{ apply func(a *boardApp) }
+// BoardEvent is a finished job's result for the loop. unchanged: a read
+// that heard exactly what it heard last time.
+type BoardEvent struct {
+	apply     func(a *boardApp)
+	unchanged bool
+}
 
 // submit queues a job for the loop to hand to the lane.
 func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardApp)) {

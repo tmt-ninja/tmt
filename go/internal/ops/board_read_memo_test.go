@@ -1,0 +1,61 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// A read that hears exactly what it heard last time comes back unchanged
+// (no frame); any change in what it asked or heard, or a failed call,
+// comes back changed, and its apply always runs (#7784).
+func TestARepeatedIdenticalReadPaintsNoFrame(t *testing.T) {
+	root := t.TempDir()
+	answer := filepath.Join(root, "answer")
+	core := fakeTMT(t, `[ -f "`+answer+`" ] || exit 7; cat "`+answer+`"`)
+	write := func(text string) {
+		if err := os.WriteFile(answer, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applied := 0
+	read := func(args ...string) LaneJob {
+		return LaneJob{work: func(core *Core) func(*boardApp) {
+			_, _ = core.JSON(args...)
+			return func(*boardApp) { applied++ }
+		}}
+	}
+	memo := NewReadMemo()
+	board := &BoardSession{app: &boardApp{}}
+	run := func(job LaneJob) bool {
+		return board.Apply(job.RunRemembered(core, memo, func(BoardEvent) {}))
+	}
+	job := read("status")
+	write(`{"n":1}`)
+	if !run(job) {
+		t.Fatal("a first read must paint")
+	}
+	if run(job) {
+		t.Fatal("an identical read painted a frame")
+	}
+	write(`{"n":2}`)
+	if !run(job) {
+		t.Fatal("a changed answer did not paint")
+	}
+	if err := os.Remove(answer); err != nil {
+		t.Fatal(err)
+	}
+	if !run(job) {
+		t.Fatal("a failed read did not paint")
+	}
+	write(`{"n":2}`)
+	if !run(job) {
+		t.Fatal("the read after a failure must paint")
+	}
+	if !run(read("other")) {
+		t.Fatal("another job's first read must paint")
+	}
+	if applied != 6 {
+		t.Fatalf("applied %d of 6 results; an unchanged read still applies", applied)
+	}
+}
