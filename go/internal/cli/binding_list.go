@@ -585,6 +585,14 @@ func observeListedBindings(ctx context.Context, entries []bindingEntry, selected
 }
 
 func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+	row, err := observeListedBinding(tx, previous, probe)
+	if err != nil || row.entry.binding == nil || row.state == core.BindingUnknown {
+		return row, err
+	}
+	return reconcileBindingEntry(tx, row.entry, row.state, now)
+}
+
+func observeListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
 	current := bindingEntry{}
 	var err error
 	current.identity, err = tx.Identities().FindByID(previous.identity.ID)
@@ -605,7 +613,7 @@ func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.
 		return reconciledBinding{entry: current}, nil
 	}
 
-	return reconcileBindingEntry(tx, current, state, now)
+	return reconciledBinding{entry: current, state: state}, nil
 }
 
 func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.BindingEvidence, now uint64) (reconciledBinding, error) {
@@ -643,7 +651,7 @@ func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 	if err != nil {
 		return bindingRejected(err)
 	}
-	rows, err := b.listRows(ctx, inv, room, entries, true)
+	rows, err := b.listRows(ctx, inv, room, entries, listWithSupport)
 	if err != nil {
 		return bindingRejected(err)
 	}
@@ -703,7 +711,35 @@ type listedBinding struct {
 	preferred *core.DriverName
 }
 
-func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, withSupport bool) ([]bindingPresence, error) {
+type listMode uint8
+
+const (
+	listTargetOnly listMode = iota
+	listWithSupport
+	listBoardSnapshot
+)
+
+func (mode listMode) listedBinding(tx ports.StoreTx, prior bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+	if mode != listBoardSnapshot {
+		return reconcileListedBinding(tx, prior, probe, now)
+	}
+	row, err := observeListedBinding(tx, prior, probe)
+	if err != nil || row.entry.identity == nil {
+		return row, err
+	}
+	// Mirror the visible result of ls without touching active rows,
+	// detaching saved members or retiring temporary identities.
+	if row.state == core.BindingEndpointLost && row.entry.identity.Lifetime == core.LifetimeTemporary {
+		return reconciledBinding{}, nil
+	}
+	if row.state == core.BindingEndpointLost || row.state == core.BindingMarkerMismatch {
+		row.entry.binding = nil
+	}
+	return row, nil
+}
+
+func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, mode listMode) ([]bindingPresence, error) {
+	withSupport := mode != listTargetOnly
 	var observations map[core.ServerEvidence]core.EndpointProbe
 	panes := make(map[core.ServerEvidence]map[string]ports.PaneEvidence)
 	// A built-in member is its own supervisor: one recorded binding per server.
@@ -767,7 +803,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	}
 
 	prepare := b.store.Read
-	if len(observations) != 0 {
+	if mode != listBoardSnapshot && len(observations) != 0 {
 		prepare = b.store.Write
 	}
 	var visible []listedBinding
@@ -778,7 +814,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if prior.binding != nil {
 				probe = observations[prior.binding.Server]
 			}
-			row, err := reconcileListedBinding(tx, prior, probe, now)
+			row, err := mode.listedBinding(tx, prior, probe, now)
 			if err != nil {
 				return err
 			}
@@ -1110,7 +1146,7 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	if entry.identity == nil {
 		return identityMissing(target)
 	}
-	rows, err := b.listRows(ctx, invocation{}, nil, []bindingEntry{entry}, false)
+	rows, err := b.listRows(ctx, invocation{}, nil, []bindingEntry{entry}, listTargetOnly)
 	if err != nil {
 		return bindingRejected(err)
 	}

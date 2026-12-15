@@ -176,26 +176,34 @@ func (r configShow) HumanDiagnostic(w io.Writer) error {
 	return clistyle.WriteError(w, term, r.problem.Key+" "+message+"; commands use the terminal's colors until it is fixed", "")
 }
 
+func readConfigShow(files config.Files) (configShow, error) {
+	values, global, err := readSettings(files)
+	if err != nil {
+		return configShow{}, err
+	}
+	if values["user.name"].source == "default" {
+		var login any
+		if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+			login = account.Username
+		}
+		values["user.name"] = settingValue{value: login, source: "default"}
+	}
+	theme, order, problem := readConfigTheme(global)
+	return configShow{settings: values, theme: theme, themeOrder: order, problem: problem,
+		paths: map[string]string{"global": files.Path(config.Global), "local": files.Path(config.Local)}}, nil
+}
+
 func runConfig(ctx context.Context, root home.Root, inv invocation) output.Report {
 	files, err := configFiles(root)
 	if err != nil {
 		return configFileFailure(err)
 	}
 	if len(inv.path) == 1 || inv.path[1] == "show" {
-		values, global, err := readSettings(files)
+		shown, err := readConfigShow(files)
 		if err != nil {
 			return configFileFailure(err)
 		}
-		if values["user.name"].source == "default" {
-			var login any
-			if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
-				login = account.Username
-			}
-			values["user.name"] = settingValue{value: login, source: "default"}
-		}
-		theme, order, problem := readConfigTheme(global)
-		return configShow{settings: values, theme: theme, themeOrder: order, problem: problem,
-			paths: map[string]string{"global": files.Path(config.Global), "local": files.Path(config.Local)}}
+		return shown
 	}
 	switch inv.path[1] {
 	case "set":

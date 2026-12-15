@@ -751,8 +751,15 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 					}},
 				bindings: listingTestBindings{callerBindingRepo: callerBindingRepo{row: current}, write: write},
 			}
-			row, err := reconcileListedBinding(tx, bindingEntry{identity: &member, binding: &previous},
-				core.EndpointProbe{State: tc.probe, Server: server, Panes: []core.PaneObservation{observation}}, now)
+			prior := bindingEntry{identity: &member, binding: &previous}
+			probe := core.EndpointProbe{State: tc.probe, Server: server, Panes: []core.PaneObservation{observation}}
+			snapshot, err := listBoardSnapshot.listedBinding(tx, prior, probe, now)
+			if err != nil || len(actions) != 0 || (snapshot.entry.identity == nil) != (tc.action == "retire") ||
+				(snapshot.entry.binding == nil) != (tc.action == "retire" || tc.action == "detach") ||
+				(snapshot.state == core.BindingActive) != (tc.action == "touch") {
+				t.Fatalf("board snapshot %+v, writes %v, error %v", snapshot, actions, err)
+			}
+			row, err := reconcileListedBinding(tx, prior, probe, now)
 			var expected []string
 			if tc.action != "" {
 				expected = []string{tc.action}

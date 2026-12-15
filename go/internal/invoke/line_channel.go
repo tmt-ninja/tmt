@@ -116,27 +116,50 @@ func (l *LineChannel) Receive(deadline time.Time, stop func() bool) ([]byte, *Er
 	return frame, nil
 }
 
-func (l *LineChannel) readStderr(buffer []byte) *Error {
+// transfer performs at most one nonblocking transfer per ready pipe.
+// Stderr remains bounded across the whole channel, including lifeline drains.
+func (l *LineChannel) transfer(input *[]byte, buffer []byte, left time.Duration) (int, *Error) {
 	c := l.child
-	if c.stderr == nil {
-		return nil
+	var stdin *os.File
+	if len(*input) > 0 {
+		stdin = c.stdin
 	}
-	_ = c.stderr.SetReadDeadline(time.Now().Add(slice))
-	n, err := c.stderr.Read(buffer)
-	if n > 0 {
+	ready, err := waitPipes(stdin, c.stdout, c.stderr, left)
+	if err != nil {
+		return 0, err
+	}
+	if ready.Stderr {
+		n, retry, e := sys.StdioRead(c.stderr, buffer)
+		if e != nil {
+			return 0, ioFailure(e)
+		}
 		if n > l.limit-len(l.stderrBytes) {
-			return &Error{Kind: FailureOutputLimit, Stream: Stderr}
+			return 0, &Error{Kind: FailureOutputLimit, Stream: Stderr}
 		}
 		l.stderrBytes = append(l.stderrBytes, buffer[:n]...)
+		if n == 0 && !retry {
+			_ = c.stderr.Close()
+			c.stderr = nil
+		}
 	}
-	switch {
-	case err == io.EOF:
-		_ = c.stderr.Close()
-		c.stderr = nil
-	case err != nil && !errors.Is(err, os.ErrDeadlineExceeded):
-		return ioFailure(err)
+	if ready.Stdin {
+		n, _, e := sys.StdioWrite(stdin, *input)
+		if e != nil {
+			return 0, ioFailure(e)
+		}
+		*input = (*input)[n:]
 	}
-	return nil
+	if !ready.Stdout {
+		return 0, nil
+	}
+	n, retry, e := sys.StdioRead(c.stdout, buffer)
+	if e != nil {
+		return 0, ioFailure(e)
+	}
+	if n == 0 && !retry {
+		return 0, ioFailure(io.ErrUnexpectedEOF)
+	}
+	return n, nil
 }
 
 // communicate writes the framed payload, if any, and reads one frame.
@@ -146,7 +169,7 @@ func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Ti
 	if streaming {
 		input = nil
 	}
-	written := 0
+
 	var output []byte
 	if streaming && len(l.pending) != 0 {
 		if end := bytes.IndexByte(l.pending, '\n'); end >= 0 {
@@ -162,25 +185,16 @@ func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Ti
 			return nil, &Error{Kind: FailureOutputLimit, Stream: Stdout}
 		}
 	}
-	c := l.child
 	buffer := make([]byte, readChunk)
 	for {
-		if _, err := budget(deadline, stopped()); err != nil {
+		left, err := budget(deadline, stopped())
+		if err != nil {
 			return nil, err
 		}
-		if err := l.readStderr(buffer); err != nil {
+		n, err := l.transfer(&input, buffer, left)
+		if err != nil {
 			return nil, err
 		}
-		if written < len(input) {
-			_ = c.stdin.SetWriteDeadline(time.Now().Add(slice))
-			n, err := c.stdin.Write(input[written:])
-			written += n
-			if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-				return nil, ioFailure(err)
-			}
-		}
-		_ = c.stdout.SetReadDeadline(time.Now().Add(slice))
-		n, err := c.stdout.Read(buffer)
 		if n > 0 {
 			chunk := buffer[:n]
 			newline := bytes.IndexByte(chunk, '\n')
@@ -193,7 +207,7 @@ func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Ti
 			}
 			output = append(output, body...)
 			if newline >= 0 {
-				if written != len(input) || !streaming && newline+1 != n {
+				if len(input) != 0 || !streaming && newline+1 != n {
 					return nil, ioFailure(errUnexpectedResponse)
 				}
 				if streaming {
@@ -201,12 +215,6 @@ func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Ti
 				}
 				return output, nil
 			}
-		}
-		switch {
-		case err == io.EOF:
-			return nil, ioFailure(io.ErrUnexpectedEOF)
-		case err != nil && !errors.Is(err, os.ErrDeadlineExceeded):
-			return nil, ioFailure(err)
 		}
 	}
 }

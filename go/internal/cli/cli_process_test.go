@@ -59,6 +59,11 @@ func forEachOfflineRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWo
 
 func forEachCLIRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)) {
 	t.Helper()
+	runCLIWorlds(t, true, test)
+}
+
+func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *cliProcessWorld)) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
@@ -76,6 +81,9 @@ func forEachCLIRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)
 		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db", "tmt"},
 	} {
+		if !includeNative && tc.name == "native" {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.executable == "" {
 				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")

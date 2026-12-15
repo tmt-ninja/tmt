@@ -3,13 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"io"
 	"os"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -82,7 +82,8 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 				}
 				return id
 			},
-			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
+			Board: app.boardReads(discovered),
+			Root:  discovered, ExecuteJob: app.jobAPIExecution(discovered),
 			CaptureWorkspace: app.workspaceCapture(discovered),
 			ResolveUserName:  configuredUserNameResolver(discovered),
 			DispatchDelivery: app.apiDispatchDelivery(discovered),

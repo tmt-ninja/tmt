@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -131,6 +132,94 @@ func TestRequestFlowFailureRollsBackPreparationAndFinal(t *testing.T) {
 		t.Fatalf("failed first final left response or attention evidence: %+v, %v", got, err)
 	}
 	requireFlowTotals(t, store, core.ExchangeFlowReply, "receiver", "sender", 0, core.MaxJSSafeInteger, 0)
+}
+
+func TestBoardFlowCountsExactLastHourAndExpiresWithinBucket(t *testing.T) {
+	store, service, clock := seedRequestService(t)
+	ctx := t.Context()
+	const hour = 3_600_000
+	window := BoardFlowWindow{WindowMs: hour, BucketMs: 60_000}
+	clock.ms = hour + 100
+	in := inboxRequest("req_1f2f8c9c-ecc4-46e5-9230-e08a7bf54f61")
+	in.Message = "é\x00秘"
+	in.ExpiresAtMs = 3 * hour
+	prepared, err := service.Enqueue(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.ms += 200
+	reply := core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "answer é"}
+	for range 2 {
+		if _, err := service.SubmitResponse(ctx, reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := service.ResultByPrefix(ctx, string(in.RequestID)); err != nil {
+		t.Fatal(err)
+	}
+	read := func(at uint64, prior *FlowRevision, want ...core.ExchangeFlowKind) FlowRevision {
+		t.Helper()
+		report, rev, err := store.ReadBoardFlow(ctx, at, window, prior)
+		if err != nil || len(report.Rows) != len(want) {
+			t.Fatalf("at %d rows %+v err %v", at, report.Rows, err)
+		}
+		for i, row := range report.Rows {
+			from, to, size := "sender", "receiver", uint64(6)
+			if want[i] == core.ExchangeFlowReply {
+				from, to, size = to, from, 9
+			}
+			if row.Kind != want[i] || row.Count != 1 || row.Bytes != size || row.BucketStartMs != hour || row.SenderIdentityID == nil || string(*row.SenderIdentityID) != from || row.RecipientIdentityID == nil || string(*row.RecipientIdentityID) != to {
+				t.Fatalf("bad row at %d: %+v", at, row)
+			}
+		}
+		return rev
+	}
+	// Both events are in one UTC minute. Neither entry nor expiry can
+	// depend on crossing a minute boundary or on another write.
+	before := read(hour+299, nil, core.ExchangeFlowTalk)
+	full := read(hour+300, &before, core.ExchangeFlowReply, core.ExchangeFlowTalk)
+	if quiet := read(hour+301, &full); quiet != full {
+		t.Fatal("unchanged request rescanned")
+	}
+	full = read(2*hour+99, &full, core.ExchangeFlowReply, core.ExchangeFlowTalk)
+	final := read(2*hour+100, &full, core.ExchangeFlowReply)
+	if empty := read(2*hour+300, &final); empty == final {
+		t.Fatal("stale reply retained")
+	}
+}
+
+func TestBoardFlowRevisionObservesWritesAndExpiry(t *testing.T) {
+	store, service, clock := seedRequestService(t)
+	const bucket = core.ExchangeFlowBucketMs
+	clock.ms = 4 * bucket
+	window := BoardFlowWindow{WindowMs: 2 * bucket, BucketMs: bucket}
+	ctx := t.Context()
+	_, previous, err := store.ReadBoardFlow(ctx, uint64(clock.ms), window, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"INSERT INTO exchange_flow VALUES ('','','talk',?1,1,4)",
+		"UPDATE exchange_flow SET count=count+1,bytes=bytes+4 WHERE bucket_start_ms=?1",
+		"DELETE FROM exchange_flow WHERE bucket_start_ms=?1",
+		"INSERT INTO exchange_flow VALUES ('','','reply',?1,1,3)",
+	} {
+		editResumeFixture(t, store, statement, 2*bucket)
+		report, next, err := store.ReadBoardFlow(ctx, uint64(clock.ms), window, &previous)
+		want, readErr := service.ReadExchangeFlow(ctx, 2*bucket)
+		if err != nil || readErr != nil || previous == next || !reflect.DeepEqual(report, want) {
+			t.Fatalf("%s: %+v %v, want %+v %v", statement, report, err, want, readErr)
+		}
+		quiet, same, err := store.ReadBoardFlow(ctx, uint64(clock.ms)+1, window, &next)
+		if err != nil || same != next || quiet.Rows != nil {
+			t.Fatalf("unchanged: %+v %v", quiet, err)
+		}
+		previous = next
+	}
+	expired, next, err := store.ReadBoardFlow(ctx, 5*bucket, window, &previous)
+	if err != nil || next == previous || len(expired.Rows) != 0 {
+		t.Fatalf("rollover: %+v %v", expired, err)
+	}
 }
 
 func TestReadExchangeFlowKeepsNativeOrderingWindowAndUnknownIDs(t *testing.T) {

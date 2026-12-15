@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -108,23 +109,12 @@ type exchangeFlowReport struct {
 }
 
 func (r exchangeFlowReport) JSON() any {
-	type row struct {
-		SenderIdentityID    *core.IdentityID      `json:"senderIdentityId"`
-		RecipientIdentityID *core.IdentityID      `json:"recipientIdentityId"`
-		Kind                core.ExchangeFlowKind `json:"kind"`
-		BucketStartMs       uint64                `json:"bucketStartMs"`
-		Count               uint64                `json:"count"`
-		Bytes               uint64                `json:"bytes"`
-	}
-	rows := make([]row, 0, len(r.flow.Rows))
-	for _, item := range r.flow.Rows {
-		rows = append(rows, row(item))
-	}
+	rows := api.FlowRows(r.flow.Rows)
 	return struct {
-		ObservedAtMs uint64 `json:"observedAtMs"`
-		SinceMs      uint64 `json:"sinceMs"`
-		BucketMs     uint64 `json:"bucketMs"`
-		Rows         []row  `json:"rows"`
+		ObservedAtMs uint64        `json:"observedAtMs"`
+		SinceMs      uint64        `json:"sinceMs"`
+		BucketMs     uint64        `json:"bucketMs"`
+		Rows         []api.FlowRow `json:"rows"`
 	}{r.flow.ObservedAtMs, r.flow.SinceMs, r.options.bucketMs, rows}
 }
 

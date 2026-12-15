@@ -25,6 +25,45 @@ func startChannel(t *testing.T, script string, limit int) (*invoke.LineChannel, 
 	return channel, f
 }
 
+func TestExchangeDrainsStderrWhileWritingLargeRequest(t *testing.T) {
+	const size = 512 * 1024
+	channel, _ := startChannel(t, "head -c 524288 /dev/zero >&2; exec cat", size)
+	request := strings.Repeat("x", size)
+	frame, err := channel.Exchange([]byte(request), time.Now().Add(startBudget), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := channel.Close(time.Now().Add(startBudget), nil)
+	if err != nil || !output.Status.Success() || string(frame) != request || len(output.Stderr) != size || len(output.Stdout) != 0 {
+		t.Fatalf("exchange returned %d bytes, close error %v", len(frame), err)
+	}
+}
+
+func TestExchangeDoesNotWaitForQuietStderr(t *testing.T) {
+	channel, _ := startChannel(t, "exec cat", 64)
+	defer func() {
+		out, err := channel.Close(time.Now().Add(startBudget), nil)
+		if err != nil || !out.Status.Success() || len(out.Stderr)+len(out.Stdout) != 0 {
+			t.Errorf("close = %+v, %v", out, err)
+		}
+	}()
+	echo := func(payload string) {
+		frame, err := channel.Exchange([]byte(payload), time.Now().Add(startBudget), nil)
+		if err != nil || string(frame) != payload {
+			t.Fatalf("%q -> %q, %v", payload, frame, err)
+		}
+	}
+	echo("ready") // Exclude process startup from the measured exchanges.
+	start := time.Now()
+	for i := 1; i <= 20; i++ {
+		echo(strings.Repeat("x", i))
+	}
+	// The old serial stderr wait alone cost at least 20 × 5 ms.
+	if elapsed := time.Since(start); elapsed >= 80*time.Millisecond {
+		t.Fatalf("20 ready exchanges took %s, want under 80ms", elapsed)
+	}
+}
+
 func TestExchangesAnswerInOrderAndCloseReturnsStatusAndStderr(t *testing.T) {
 	channel, _ := startChannel(t, `while IFS= read -r line; do printf 'got %s\n' "$line"; printf e >&2; done; exit 3`, 64)
 	for _, request := range []string{"one", "two", ""} {
@@ -109,7 +148,9 @@ func TestCloseAfterStderrEndedAndAFailedReceiveIsReaped(t *testing.T) {
 	if err != nil || !output.Status.Success() || len(output.Stderr) != 0 {
 		t.Fatalf("close after stderr ended = %+v, %+v", output, err)
 	}
-	for _, script := range []string{`echo $$ > pid; printf '12345\n'; sleep 30`, `echo $$ > pid; exec 1>&-; sleep 30`} {
+	// Establish the descendant before publishing readiness. A fast reader
+	// can terminate the group as soon as the bad frame or EOF is visible.
+	for _, script := range []string{`sleep 30 >&- & echo $$ > pid; printf '12345\n'; wait`, `sleep 30 >&- & echo $$ > pid; exec 1>&-; wait`} {
 		channel, f := startChannel(t, script, 4)
 		ready(t, filepath.Join(f.dir, "pid"))
 		_, err := channel.Receive(time.Now().Add(startBudget), nil)
