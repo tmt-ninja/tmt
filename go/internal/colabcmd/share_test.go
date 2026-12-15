@@ -2,9 +2,8 @@ package colabcmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
-	"os"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
@@ -12,29 +11,8 @@ import (
 )
 
 func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "sh-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	c := command{root: root, exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
-	run := func(args ...string) object {
-		t.Helper()
-		buf.Reset()
-		if err := c.local(t.Context(), args); err != nil {
-			t.Fatalf("%v: %v", args, err)
-		}
-		var result object
-		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
+	c, run := testLocalCommand(t)
+	buf := c.out.(*bytes.Buffer)
 	id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
 	refuse := func(kind, mode string) {
 		t.Helper()
@@ -49,18 +27,7 @@ func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 	if len(receipt) != 4 || receipt["pageId"] != id || receipt["membershipHead"].(object)["statementHash"] == nil {
 		t.Fatal(receipt)
 	}
-	s, err := serve.Bind(t.Context(), root, exe, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- s.Run(t.Context(), "attached") }()
-	defer func() {
-		s.Stop()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}()
+	s := serveLocalCommand(t, c)
 	verify := func(mode, history string) string {
 		t.Helper()
 		got, err := s.Catalog(t.Context())
@@ -78,7 +45,7 @@ func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 	if receipt["expectedRevision"] != rev || receipt["membershipHead"].(object)["revision"] != verify("private", "shared") {
 		t.Fatal(receipt)
 	}
-	if _, _, err := serve.Manage(t.Context(), root, exe, serve.Management{Space: s.Space(), Page: id, Revision: rev, Operation: "page.share", ID: newID()}); !errors.Is(err, colabstore.ErrConflict) {
+	if _, _, err := serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: s.Space(), Page: id, Revision: rev, Operation: "page.share", ID: newID()}); !errors.Is(err, colabstore.ErrConflict) {
 		t.Fatalf("stale selection: %v", err)
 	}
 	run("share", "history", id, "current")
@@ -86,4 +53,73 @@ func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 	refuse("history", "shared")
 	run("share", "history", id, "shared", "--yes")
 	verify("private", "shared")
+}
+
+func TestArchiveAndRetryAcrossServe(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
+	original := run("unarchive", id)
+	if original["changed"] != false {
+		t.Fatal(original)
+	}
+	rev := original["membershipHead"].(object)["revision"].(string)
+	op := newID()
+	args := []string{"archive", id[:8], "--operation-id", op, "--expected-revision", rev}
+	first := run(args...)
+	if first["operationId"] != op || first["pageId"] != id {
+		t.Fatal(first)
+	}
+	s := serveLocalCommand(t, c)
+	verify := func(archived bool, ack object) {
+		t.Helper()
+		catalog, err := s.Catalog(t.Context())
+		if err != nil || len(catalog.Pages) != 1 || catalog.Pages[0].Archived != archived || catalog.Revision != ack["membershipHead"].(object)["revision"] {
+			t.Fatal(catalog, err)
+		}
+	}
+	verify(true, first)
+	if got := run("page", "read", id); got["meta"].(object)["title"] != "Review" {
+		t.Fatal(got)
+	}
+	for _, bad := range [][]string{
+		{"archive", id}, {"page", "title", id, "Forbidden"}, {"share", "mode", id, "link", "--yes"}, {"share", "history", id, "current"},
+		{"unarchive", id, "--operation-id", op, "--expected-revision", rev},
+		{"unarchive", id, "--operation-id", newID(), "--expected-revision", rev},
+	} {
+		if err := c.local(t.Context(), bad); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	verify(true, first)
+	restored := run("unarchive", id)
+	verify(false, restored)
+	replay := run(args...)
+	if !reflect.DeepEqual(first, replay) {
+		t.Fatal(first, replay)
+	}
+	verify(false, restored)
+	if run("unarchive", id)["changed"] != false {
+		t.Fatal("unarchive repeated")
+	}
+	run("page", "title", id, "Restored")
+	if run("page", "read", id)["meta"].(object)["title"] != "Restored" {
+		t.Fatal("not writable after unarchive")
+	}
+}
+
+func serveLocalCommand(t *testing.T, c *command) *serve.Server {
+	t.Helper()
+	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	t.Cleanup(func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	return s
 }

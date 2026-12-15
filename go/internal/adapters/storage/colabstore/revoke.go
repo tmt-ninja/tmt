@@ -156,7 +156,7 @@ func (s *Store) RevokeRemote(ctx context.Context, key *Keyring, id string, grant
 			if applied || change == nil {
 				return nil, ErrInvalid
 			}
-			data, e := applyTransition(ctx, tx, key, p, st, change)
+			data, e := s.applyTransition(ctx, tx, key, p, st, change)
 			applied = e == nil
 			return data, e
 		})

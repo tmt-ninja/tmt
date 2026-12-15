@@ -8,6 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // ReadLocal opens an existing store without creating or upgrading any state.
@@ -39,6 +40,7 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
 		return "", nil, err
 	}
+	var replay []byte
 	prepare := func(o *page.Owner) error {
 		catalog, e := o.Store.Catalog(ctx, o.Key)
 		if e != nil {
@@ -46,8 +48,35 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 		}
 		// An audience confirmation is bound to the space and revision the
 		// caller inspected. Never refresh it onto a different policy.
-		if (m.Space != "" && m.Space != catalog.Space) || (m.Revision != "" && m.Revision != catalog.Revision) {
+		if m.Space != "" && m.Space != catalog.Space {
 			return colabstore.ErrConflict
+		}
+		if m.Revision != "" && m.Revision != catalog.Revision {
+			if m.Operation != "page.archive" && m.Operation != "page.unarchive" {
+				return colabstore.ErrConflict
+			}
+			expected, ok := colabmodel.Decimal(m.Revision, false)
+			payload, err := json.Marshal(object{"pageId": m.Page})
+			if err != nil || !ok || m.Payload != encode(payload) || m.Actor != "" {
+				return colabstore.ErrConflict
+			}
+			digest, err := colabmodel.LocalTransitionDigest(m.Space, m.ID, expected, m.Page, m.Operation, payload)
+			if err != nil {
+				return err
+			}
+			saved, err := o.Store.RecordedTransition(ctx, m.ID, digest)
+			if err != nil {
+				return err
+			}
+			if saved == nil {
+				return colabstore.ErrConflict
+			}
+			ack, err := transitionAck(m.ID, saved)
+			if err != nil {
+				return err
+			}
+			replay, err = json.Marshal(ack)
+			return err
 		}
 		m.Space, m.Revision = catalog.Space, catalog.Revision
 		return nil
@@ -60,6 +89,9 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 	}
 	if err != nil {
 		return "", nil, err
+	}
+	if replay != nil {
+		return m.Space, replay, nil
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {

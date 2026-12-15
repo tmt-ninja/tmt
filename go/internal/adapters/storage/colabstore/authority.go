@@ -221,17 +221,8 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 		return nil, err
 	}
 	defer tx.Rollback()
-	var saved []byte
-	var matches bool
-	err = tx.QueryRowContext(ctx, "SELECT outcome,digest=? AND publication_kind IS NULL FROM owner_operations WHERE id=?", digest[:], operation).Scan(&saved, &matches)
-	if err == nil {
-		if !matches {
-			return nil, ErrConflict
-		}
-		return saved, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
+		return saved, err
 	}
 	page := base.Authority.Page
 	current, err := snapshot(ctx, tx, key, page)
@@ -241,7 +232,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
-	outcome, err := applyTransition(ctx, tx, key, current, statement, epoch)
+	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch)
 	if err != nil {
 		return nil, err
 	}
@@ -251,11 +242,22 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	return outcome, tx.Commit()
 }
 
-func applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange) ([]byte, error) {
+func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange) ([]byte, error) {
 	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
 		return nil, err
+	}
+	policy := current.Authority.Policy
+	if policy.Deleted {
+		return nil, ErrInvalid
+	}
+	if policy.Archived {
+		switch v.Header.Operation {
+		case "page.unarchive", "page.delete", "retention.set":
+		default:
+			return nil, ErrInvalid
+		}
 	}
 	statementJSON, err := statement.JSON()
 	if err != nil {
@@ -341,6 +343,19 @@ func applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *Pag
 	case colabmodel.StatementPage:
 		if payload.PageID != page {
 			return nil, ErrInvalid
+		}
+		switch v.Header.Operation {
+		case "page.archive":
+			if _, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page); err != nil {
+				return nil, err
+			}
+		case "page.unarchive":
+			if !policy.Archived {
+				return nil, ErrInvalid
+			}
+			if err = s.touchActivity(ctx, tx, page, Own); err != nil {
+				return nil, err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", page); err != nil {
 			return nil, err
@@ -429,4 +444,31 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 		return nil, err
 	}
 	return s.Transition(ctx, key, base, statement, nil, operation)
+}
+
+func recordedTransition(ctx context.Context, tx *sql.Tx, operation string, digest [32]byte) ([]byte, error) {
+	var saved []byte
+	var matches bool
+	err := tx.QueryRowContext(ctx, "SELECT outcome,digest=? AND publication_kind IS NULL FROM owner_operations WHERE id=?", digest[:], operation).Scan(&saved, &matches)
+	if err == nil {
+		if !matches {
+			return nil, ErrConflict
+		}
+		return saved, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// RecordedTransition never submits a stale request. It returns only an
+// existing receipt with the caller's exact transition digest.
+func (s *Store) RecordedTransition(ctx context.Context, operation string, digest [32]byte) ([]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return recordedTransition(ctx, tx, operation, digest)
 }

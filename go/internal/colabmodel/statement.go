@@ -242,15 +242,25 @@ func statementOwnerBinding(payload any, previous *StatementHead) (OwnerMember, e
 // any fresh epoch secret, nonce or encrypted wrap produced by preparation.
 func (e *StatementEnvelope) TransitionDigest(space, id string, expected uint64, page string) ([32]byte, error) {
 	h, err := DecodeStatementHeader(e.statement)
-	if err != nil || h.Space != space || !ValidGeneratedID(id) || !ValidGeneratedID(page) || expected == 0 || h.Revision != strconv.FormatUint(expected+1, 10) {
+	if err != nil || h.Space != space || h.Revision != strconv.FormatUint(expected+1, 10) {
 		return [32]byte{}, ErrInvalid
 	}
+	return LocalTransitionDigest(space, id, expected, page, h.Operation, e.payload)
+}
+
+// LocalTransitionDigest binds a retry to the original owner revision and
+// admitted statement payload before any new statement is signed.
+func LocalTransitionDigest(space, id string, expected uint64, page, action string, payload []byte) ([32]byte, error) {
+	if !ValidSpaceID(space) || !ValidGeneratedID(id) || !ValidGeneratedID(page) || expected == 0 {
+		return [32]byte{}, ErrInvalid
+	}
+	var err error
 	revision := strconv.AppendUint(nil, expected, 10)
 	var input []byte
-	if h.Operation == "epoch.advance" {
+	if action == "epoch.advance" {
 		input, err = frame([]byte("tmt-colab-local-epoch-request-v1"), []byte(space), []byte(id), revision, []byte(page))
 	} else {
-		input, err = frame([]byte("tmt-colab-local-transition-v1"), []byte(space), []byte(id), revision, []byte(h.Operation), e.payload)
+		input, err = frame([]byte("tmt-colab-local-transition-v1"), []byte(space), []byte(id), revision, []byte(action), payload)
 	}
 	if err != nil {
 		return [32]byte{}, err

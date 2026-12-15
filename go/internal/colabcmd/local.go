@@ -31,6 +31,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) >= 3 && args[0] == "question" {
 		return c.question(ctx, args[1], args[2], args[3:])
 	}
+	if len(args) > 0 && (args[0] == "archive" || args[0] == "unarchive") {
+		return c.archive(ctx, args[0], args[1:])
+	}
 	if len(args) > 0 && args[0] == "share" {
 		return c.share(ctx, args[1:])
 	}
