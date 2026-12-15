@@ -1725,6 +1725,8 @@ export function runCiScope(
   stderr.write(evidence);
   if (summaryFile) appendFileSync(summaryFile, evidence);
   const { areas, nativeScope } = selection;
+  // Ops and TUI Go paths keep the narrow native inventory but still need both Go test modes.
+  const goTests = nativeScope === 'full' || selection.paths.some((p) => p.startsWith('go/'));
   const checks = scopedChecks(nativeScope);
   const [firstShard, secondShard, thirdShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
   stdout.write(
@@ -1739,6 +1741,7 @@ export function runCiScope(
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +
+      `go_tests=${goTests}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +
       `e2e_shard_1=${firstShard.join(' ')}\n` +
