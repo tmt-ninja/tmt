@@ -261,10 +261,15 @@ The CLI archive retains its companion until released-package acquisition (#1084)
 standalone archives use the existing explicit executable-path approval. Build independently (no `tmt` build):
 
 ```sh
-scripts/build-native-artifact.sh aarch64-apple-darwin driver-herdr > /absolute/driver-manifest.json
-node typescript/scripts/verify-native-artifact.mjs --product driver-herdr --manifest /absolute/driver-manifest.json \
-  --archive target/distrib/tmt-driver-herdr-aarch64-apple-darwin.tar.gz --target aarch64-apple-darwin \
-  --notices rust/target/native-notices/THIRD-PARTY-NOTICES.txt --license LICENSE
+target=aarch64-apple-darwin
+version=$(cat go/cmd/tmt-driver-herdr/VERSION)
+out=/absolute/new
+sh go/scripts/go-native-artifact.sh --driver-herdr "$target" "$version" "$out"
+python3 -I go/scripts/go-dist-plan.py --driver-herdr "tmt-driver-herdr-v$version" "$target" > "$out/plan.json"
+python3 -I go/scripts/go-dist-manifest.py "$out/plan.json" "$out"
+node typescript/scripts/verify-native-artifact.mjs --product driver-herdr --manifest "$out/dist-manifest.json" \
+  --archive "$out/tmt-driver-herdr-$target.tar.gz" --target "$target" \
+  --notices "$out/$target-notices.txt" --license LICENSE
 node typescript/scripts/verify-native-driver-upgrade.mjs --product driver-herdr \
   --archive /absolute/new/tmt-driver-herdr-aarch64-apple-darwin.tar.gz --manifest /absolute/new/dist-manifest.json \
   --previous-archive /absolute/old/tmt-driver-herdr-aarch64-apple-darwin.tar.gz --previous-manifest /absolute/old/dist-manifest.json \

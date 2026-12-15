@@ -44,7 +44,7 @@ def main():
     if not isinstance(artifacts, dict) or not isinstance(releases, list) or len(releases) != 1:
         fail("The plan must hold one release and its artifacts.")
     release = releases[0]
-    if release.get("app_name") not in ("tmt-cli", "tmt-ops", "tmt-digest", "tmt-remote"):
+    if release.get("app_name") not in ("tmt-cli", "tmt-ops", "tmt-digest", "tmt-remote", "tmt-driver-herdr"):
         fail(f"Unknown Go release plan: {release.get('app_name')!r}")
     sums = []
     for name in release.get("artifacts", []):

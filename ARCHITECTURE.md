@@ -27,7 +27,7 @@ Infra reviews the [layout map/allowlist](.github/repository-layout.json).
 and `typescript/packages/wire` (`@tmt/wire`), the TypeScript generated from
 `contracts/proto` that browser packages import.
 Ops, Colab, Remote, Digest and the standalone Herdr driver ship separately.
-The CLI archive bundles the Go Herdr companion from `go/cmd/tmt-driver-herdr`; `contracts/` owns normative
+Both Herdr builds use `go/cmd/tmt-driver-herdr` and its version. `contracts/` owns normative
 interfaces. Root files are entry points/configuration; `.github/` owns automation
 and maps, `scripts/` shared development helpers, `skills/` bundled guidance and
 `.agents/` contributor skills. Provider workspace metadata belongs in its declared

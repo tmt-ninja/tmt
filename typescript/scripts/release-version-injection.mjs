@@ -37,6 +37,7 @@ function isGoSnapshot(snapshot) {
 const goManifest = (product) =>
   ({
     cli: GO_VERSION,
+    'driver-herdr': 'go/cmd/tmt-driver-herdr/VERSION',
     ops: 'go/internal/ops/VERSION',
     digest: 'go/internal/digestcmd/VERSION',
     remote: 'go/internal/remotecmd/VERSION',

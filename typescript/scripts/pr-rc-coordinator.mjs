@@ -19,7 +19,7 @@ export const PR_RC_REQUIRED_PATHS = Object.freeze([
   '.github/components.json',
   'rust/Cargo.toml',
   'rust/Cargo.lock',
-  'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml',
+  'go/cmd/tmt-driver-herdr/VERSION',
   'skills/tmt/SKILL.md',
   'skills/tmt-inbox/SKILL.md',
   'scripts/native-cargo.sh',

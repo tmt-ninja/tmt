@@ -18,6 +18,7 @@ on:
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
       - 'go/internal/digestcmd/VERSION'
+      - 'go/cmd/tmt-driver-herdr/**'
       - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
@@ -36,6 +37,7 @@ on:
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
       - 'go/internal/digestcmd/VERSION'
+      - 'go/cmd/tmt-driver-herdr/**'
       - 'go/scripts/go-dist-plan.py'
       - 'go/scripts/go-native-artifact.sh'
       - 'go/scripts/go-dist-manifest.py'
@@ -80,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: [cli, ops, remote, colab, digest]
+        product: [cli, ops, remote, colab, digest, driver-herdr]
         # One host list per event: an `exclude` on target alone would leave the macOS
         # `include` rows as standalone legs with no product, so PRs select Linux hosts only.
         host: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-24.04"}]' || '[{"target":"aarch64-apple-darwin","runner":"macos-15"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-24.04"}]') }}
@@ -103,8 +105,8 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
-      - name: Set up Go for the CLI, Ops, Remote and Digest
-        if: matrix.product == 'cli' || matrix.product == 'ops' || matrix.product == 'remote' || matrix.product == 'digest'
+      - name: Set up Go for Go archives
+        if: matrix.product == 'cli' || matrix.product == 'ops' || matrix.product == 'remote' || matrix.product == 'digest' || matrix.product == 'driver-herdr'
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -159,13 +161,14 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           case "$PRODUCT" in
-            ops|remote|digest) go_args=("--$PRODUCT") ;;
+            ops|remote|digest|driver-herdr) go_args=("--$PRODUCT") ;;
           esac
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Generate the selected Go product's archive plan without cargo-dist.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
-            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "${tag#*v}" target/distrib
+            version=$(node -p 'require(process.env.TMT_RELEASE_VERSION_STATE).version')
+            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "$version" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"

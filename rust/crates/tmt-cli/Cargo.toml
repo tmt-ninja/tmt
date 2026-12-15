@@ -15,7 +15,6 @@ include = [
   "../../../LICENSE",
   "../../archive/NATIVE-INSTALL.md",
   "../../target/native-notices/THIRD-PARTY-NOTICES.txt",
-  "../../target/native-companion/tmt-driver-herdr",
 ]
 
 [[bin]]

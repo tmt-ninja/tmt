@@ -656,7 +656,7 @@ describe('native dependency notices selection', () => {
     'rust/licenses/yrs-0.28.0/LICENSE',
     'rust/Cargo.toml',
     'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
-    'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml',
+    'go/cmd/tmt-driver-herdr/VERSION',
     'dist-workspace.toml',
     '.github/components.json',
     '.github/workflows/ci.yml',
@@ -5486,7 +5486,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
   // package and one embedded tree.
   const goTmt = {
     packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr', 'go/internal/cli'],
-    embedded: ['go/internal/cli/guides/tmt'],
+    embedded: ['go/internal/cli/guides/tmt', 'go/cmd/tmt-driver-herdr/VERSION'],
   };
   const released = (path: string, workspace?: Parameters<typeof releasedComponentsForPath>[2]) =>
     releasedComponentsForPath(path, map, workspace).map(({ name }) => name);
@@ -5507,6 +5507,10 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
             'go/internal/remoteprotocol/bip39-english.txt',
           ],
         },
+        'driver-herdr': {
+          packages: ['go/cmd/tmt-driver-herdr', 'go/internal/sys'],
+          embedded: ['go/cmd/tmt-driver-herdr/VERSION'],
+        },
         cli: { ...goTmt, packages: [...goTmt.packages, 'go/internal/sys'] },
         digest: {
           packages: ['go/cmd/tmt-digest', 'go/internal/digestcmd'],
@@ -5525,7 +5529,9 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'rust/crates',
     ]);
     expect(released('go/cmd/tmt/main.go', workspace)).toEqual(['cli']);
-    expect(released('go/cmd/tmt-driver-herdr/main.go', workspace)).toEqual(['cli']);
+    expect(released('go/cmd/tmt-driver-herdr/main.go', workspace)).toEqual(['cli', 'driver-herdr']);
+    expect(released('go/cmd/tmt-driver-herdr/VERSION', workspace)).toEqual(['cli', 'driver-herdr']);
+    expect(released('go/cmd/tmt-driver-herdr/version_test.go', workspace)).toEqual([]);
     expect(released('go/internal/cli/root.go', workspace)).toEqual(['cli']);
     expect(released('go/internal/cli/guides/tmt/SKILL.md', workspace)).toEqual(['cli']);
     expect(released('go/VERSION', workspace)).toEqual(['cli']);
@@ -5534,6 +5540,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'digest',
       'ops',
       'tmt-remote',
+      'driver-herdr',
     ]);
     expect(released('go/cmd/tmt-digest/main.go', workspace)).toEqual(['digest']);
     expect(released('go/internal/digestcmd/skill.md', workspace)).toEqual(['digest']);
@@ -5555,15 +5562,15 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual(['ops']);
     expect(released('go/internal/ops/guides/tmt-ops/SKILL.md', workspace)).toEqual(['ops']);
     expect(released('go/internal/ops/session_test.go', workspace)).toEqual([]);
-    expect(released('go/internal/sys/main.go', workspace)).toEqual(['cli', 'ops', 'tmt-remote']);
-    expect(released('go/PORTING.md', workspace)).toEqual([]);
-    expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
-    // The archive's Herdr companion is Go (#7485): the Rust driver's closure cuts only the
-    // standalone driver-herdr product.
-    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace)).not.toContain('cli');
-    expect(released('drivers/herdr/rust/tmt-driver-herdr/src/main.rs', workspace)).toEqual([
+    expect(released('go/internal/sys/main.go', workspace)).toEqual([
+      'cli',
+      'ops',
+      'tmt-remote',
       'driver-herdr',
     ]);
+    expect(released('go/PORTING.md', workspace)).toEqual([]);
+    expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
+    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace)).toEqual([]);
     // Outside the closure-only roots the CLI keeps its owned roots.
     expect(released('rust/Cargo.lock', workspace)).toContain('cli');
     expect(released('skills/tmt/SKILL.md', workspace)).toEqual(['cli']);
@@ -5623,11 +5630,14 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-remote'] })).toThrow(
       'including ./cmd/tmt'
     );
-    expect(() => parse('remote', valid)).toThrow('only the CLI, Ops, Remote and Digest');
+    expect(() => parse('remote', valid)).toThrow(
+      'only the CLI, Ops, Remote, Digest and standalone Herdr'
+    );
     expect(() => parse('digest', valid)).toThrow('./cmd/tmt-digest');
     expect(
       parse('digest', { ...valid, commands: ['./cmd/tmt-digest'] }).components[0].go?.commands
     ).toEqual(['./cmd/tmt-digest']);
+    expect(() => parse('driver-herdr', valid)).toThrow('./cmd/tmt-driver-herdr');
     expect(() => parse('ops', valid)).toThrow('./cmd/tmt-ops');
     expect(
       parse('ops', { ...valid, commands: ['./cmd/tmt-ops'] }).components[0].go?.commands

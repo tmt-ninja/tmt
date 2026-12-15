@@ -87,15 +87,23 @@ const executable = {
 let herdrVersion;
 if (values.product === 'cli') {
   const source = values['source-root'] ?? fileURLToPath(new URL('../../', import.meta.url));
-  const declaration = fs
-    .readFileSync(path.join(source, 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml'), 'utf8')
-    .split(/\n\[/)[0];
-  const explicit = /^version\s*=\s*"([^"]+)"$/m.exec(declaration)?.[1];
-  assert(
-    explicit || /^version\.workspace\s*=\s*true$/m.test(declaration),
-    'Herdr version declaration is missing'
-  );
-  herdrVersion = explicit ?? metadata.version;
+  const versionFile = path.join(source, 'go/cmd/tmt-driver-herdr/VERSION');
+  if (fs.existsSync(versionFile)) {
+    const version = fs.readFileSync(versionFile, 'utf8');
+    assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?\n$/, 'Invalid Go Herdr version');
+    herdrVersion = version.slice(0, -1);
+  } else {
+    // Historical CLI cuts used the Cargo package version for the companion.
+    const declaration = fs
+      .readFileSync(path.join(source, 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml'), 'utf8')
+      .split(/\n\[/)[0];
+    const explicit = /^version\s*=\s*"([^"]+)"$/m.exec(declaration)?.[1];
+    assert(
+      explicit || /^version\.workspace\s*=\s*true$/m.test(declaration),
+      'Herdr version declaration is missing'
+    );
+    herdrVersion = explicit ?? metadata.version;
+  }
 }
 
 /** Every regular file under `root`, by relative path; links fail. */

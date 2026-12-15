@@ -74,36 +74,6 @@ fn private_hook_binding_lookup_and_locator_have_one_owner_each() {
 }
 
 #[test]
-fn the_herdr_driver_is_referenced_only_by_its_bin() {
-    let call = "fn main() { tmt_driver_herdr::serve_call(); }";
-    assert_exact(&[syntax("tmt-driver-herdr", "main.rs", call)], &[]);
-    for (package, file, code) in [
-        ("tmt-cli", "tmt-driver-herdr.rs", call),
-        ("tmt-cli", "main.rs", call),
-        (
-            "tmt-cli",
-            "driver_command.rs",
-            "use tmt_driver_herdr::HerdrDriver;",
-        ),
-        ("tmt-adapters", "host.rs", call),
-        ("tmt-driver-herdr", "lib.rs", call),
-        (
-            "tmt-driver-herdr",
-            "main.rs",
-            "use tmt_driver_herdr::HerdrDriver;",
-        ),
-    ] {
-        let failures = policy::source_violations(&[syntax(package, file, code)]);
-        assert!(
-            failures
-                .iter()
-                .any(|v| v.contains("tmt_driver_herdr belongs only to the tmt-driver-herdr bin")),
-            "{package}/{file}: {failures:?}"
-        );
-    }
-}
-
-#[test]
 fn retired_office_commands_have_no_core_facade_exception() {
     for package in ["tmt-core", "tmt-adapters", "tmt-cli"] {
         for file in ["extra.rs", "office_facade.rs"] {
@@ -798,7 +768,6 @@ fn every_workspace_crate_reviews_new_dev_dependencies() {
         "tmt-host-grammar",
         "tmt-pty-protocol",
         "tmt-driver-protocol",
-        "tmt-driver-herdr",
         "tmt-invoke",
         "tmt-test-support",
         "tmt-remote",
@@ -900,7 +869,6 @@ fn fixture_publication_has_exactly_four_dev_consumers_and_no_product_edges() {
         "tmt-command-output",
         "tmt-cli-style",
         "tmt-driver-protocol",
-        "tmt-driver-herdr",
         "tmt-host-grammar",
         "tmt-pty-protocol",
         "tmt-sys",
@@ -1332,27 +1300,6 @@ fn the_host_grammar_is_the_only_crate_core_and_the_protocol_share() {
 }
 
 #[test]
-fn the_herdr_driver_reaches_tmt_only_through_the_protocol() {
-    let violations = |dependencies: &[&str]| {
-        policy::dependency_violations(&package(
-            "tmt-driver-herdr",
-            dependencies
-                .iter()
-                .map(|name| dependency(name, "normal", None, None))
-                .collect(),
-        ))
-        .len()
-    };
-    assert_eq!(
-        violations(&["semver", "serde_json", "tmt-driver-protocol", "tmt-invoke"]),
-        0
-    );
-    for crate_name in ["tmt-core", "tmt-adapters", "tmt-host-grammar", "serde"] {
-        assert_eq!(violations(&[crate_name]), 1, "{crate_name}");
-    }
-}
-
-#[test]
 fn terminal_hosts_are_reached_only_through_the_host_port() {
     assert_exact(
         &[
@@ -1694,7 +1641,7 @@ fn extension_state_is_a_leaf_with_reviewed_consumers() {
 
 /// Every workspace package, so a consumer cannot be forgotten or misspelled: a
 /// misspelled name would be refused as an unreviewed package, not for the leaf.
-const WORKSPACE_PACKAGES: [&str; 17] = [
+const WORKSPACE_PACKAGES: &[&str] = &[
     "tmt-job-calendar",
     "tmt-core",
     "tmt-adapters",
@@ -1704,7 +1651,6 @@ const WORKSPACE_PACKAGES: [&str; 17] = [
     "tmt-host-grammar",
     "tmt-pty-protocol",
     "tmt-driver-protocol",
-    "tmt-driver-herdr",
     "tmt-invoke",
     "tmt-extension-state",
     "tmt-test-support",
@@ -1825,7 +1771,6 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
                 "tmt-colab-model",
                 "tmt-office-model",
                 "tmt-driver-protocol",
-                "tmt-driver-herdr",
                 "tmt-host-grammar",
                 "tmt-pty-protocol",
                 "tmt-extension-state",
@@ -1864,7 +1809,7 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
                 );
             }
             // The two consumers have only plain normal edges; no rename or gated/dev/build edge.
-            for consumer in WORKSPACE_PACKAGES {
+            for &consumer in WORKSPACE_PACKAGES {
                 for rename in [None, Some("objects")] {
                     let reviewed = ["tmt-remote", "tmt-colab"].contains(&consumer)
                         && kind == "normal"
@@ -1879,7 +1824,7 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
             }
         }
     }
-    for consumer in WORKSPACE_PACKAGES {
+    for &consumer in WORKSPACE_PACKAGES {
         assert!(
             !policy::source_violations(&[syntax(
                 consumer,
@@ -2492,7 +2437,8 @@ fn job_calendar_is_stateless_and_has_only_the_adapter_consumer() {
         }
     }
     for owner in WORKSPACE_PACKAGES
-        .into_iter()
+        .iter()
+        .copied()
         .chain(["tmt-extension-objects", "tmt-extension-serve"])
     {
         assert_eq!(

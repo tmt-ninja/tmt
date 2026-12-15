@@ -1021,11 +1021,11 @@ jobs:
           ], check=True)
           PY
 
-      - name: Build native extension and Herdr fixtures
+      - name: Build native extension fixtures
         working-directory: .
         run: |
           start=$(date +%s)
-          trap 'echo "fixture compile (native extensions and Herdr): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "fixture compile (native extensions): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           image="$PARITY_IMAGE-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
@@ -1033,10 +1033,9 @@ jobs:
           docker run --rm \
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
-              cargo build --locked -p tmt-colab -p tmt-driver-herdr --bins
+              cargo build --locked -p tmt-colab --bins
               cargo build --locked -p tmt-test-support --example recording-cli-fixture
               cp target/debug/tmt-colab /fixtures/
-              cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
               cp target/debug/examples/recording-cli-fixture /fixtures/
             '
       - uses: actions/setup-go@v5
@@ -1055,6 +1054,8 @@ jobs:
           fixture="$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-digest"
           go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
           test "$("$fixture" --version)" = "digest $version"
+      - name: Build the Go Herdr fixture
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture/tmt-driver-herdr" ./cmd/tmt-driver-herdr
       - name: Build the Go storage probe
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"

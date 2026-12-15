@@ -39,13 +39,18 @@ const source = readFileSync(`${root}.github/components.json`, 'utf8');
 const map = parseComponentMap(source);
 // The CLI is the Go tmt (#6938): release workspaces carry its Go closure. A synthetic one keeps
 // this suite independent of the host Go toolchain; ci-scope.test.ts pins the real read.
-const goTmt = { packages: ['go/cmd/tmt'], embedded: [] };
+const driver = {
+  packages: ['go/cmd/tmt-driver-herdr'],
+  embedded: ['go/cmd/tmt-driver-herdr/VERSION'],
+};
+const goTmt = { packages: ['go/cmd/tmt', ...driver.packages], embedded: driver.embedded };
 const workspace = {
   ...readCargoWorkspace(root),
   goSources: {
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
     cli: goTmt,
     digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
+    'driver-herdr': driver,
     ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
   },
 };
@@ -148,10 +153,10 @@ it('does not attribute a dev-only crate to CLI', () => {
   ).toEqual([]);
 });
 it('preserves Herdr attribution and CI selection', () => {
-  expect(
-    affectedProducts(['drivers/herdr/rust/tmt-driver-herdr/src/lib.rs'], map, workspace).products
-    // The cli archive ships the Go Herdr companion (#7485): the Rust driver cuts only its product.
-  ).toEqual(['driver-herdr']);
+  expect(affectedProducts(['go/cmd/tmt-driver-herdr/main.go'], map, workspace).products).toEqual([
+    'cli',
+    'driver-herdr',
+  ]);
   const before = JSON.parse(source);
   delete before.components['browser-addon'].releaseStatus;
   delete before.components['tmt-test-support'].releaseStatus;
@@ -443,6 +448,7 @@ describe('historical Cargo extension objects leaf attribution', () => {
       'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
       cli: goTmt,
       digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
+      'driver-herdr': driver,
       ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
     },
     ...readCargoWorkspace('/world', {

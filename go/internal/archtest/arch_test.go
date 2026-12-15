@@ -217,6 +217,10 @@ func TestLayerRules(t *testing.T) {
 			target, internal := internalOf(imp)
 			fail := func(rule string) { t.Errorf("%s imports %s: %s", f.path, imp, rule) }
 
+			if internal && under(target, "internal/adapters/herdr") && !f.test && f.pkg != "cmd/tmt-driver-herdr" && !under(f.pkg, "internal/adapters/herdr") {
+				fail("only the Herdr executable imports the external host adapter")
+			}
+
 			// The SQLite ABI boundary may use unsafe, but not raw system calls;
 			// protoc-gen-go output reads its embedded descriptor through unsafe.
 			if imp == "unsafe" || imp == "syscall" || strings.HasPrefix(imp, "golang.org/x/sys") {
@@ -308,6 +312,10 @@ func TestLayerRules(t *testing.T) {
 				if internal && !under(target, "internal/extobjects") {
 					fail("extobjects imports only itself")
 				}
+			case under(f.pkg, "internal/adapters/herdr"):
+				if internal && target != "internal/adapters/herdr" && target != "internal/adapters/process" && target != "internal/adapters/release" && target != "internal/driverprotocol" && target != "internal/invoke" && target != "internal/ports" && target != "internal/sys" {
+					fail("Herdr depends only on the driver protocol and its host operation helpers")
+				}
 			case under(f.pkg, "internal/adapters"):
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
 					fail("adapters never import the application layer")
@@ -319,6 +327,10 @@ func TestLayerRules(t *testing.T) {
 			case under(f.pkg, "cmd/tmt"):
 				if internal && target != "internal/cli" {
 					fail("the entry point imports only internal/cli")
+				}
+			case under(f.pkg, "cmd/tmt-driver-herdr"):
+				if internal && target != "internal/adapters/herdr" && !(f.test && target == "test/clitest") {
+					fail("the Herdr command imports only the Herdr adapter")
 				}
 			case under(f.pkg, "cmd/tmt-ops"):
 				if internal && target != "internal/ops" && target != "internal/ops/run" {

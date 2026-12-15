@@ -15,17 +15,22 @@ target=$1
 product=${2:-cli}
 case "$product" in cli|ops|driver-herdr|remote|colab|digest) ;; *) printf '%s\n' 'Unknown native product.' >&2; exit 2 ;; esac
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [ "$product" = ops ] || [ "$product" = remote ] || [ "$product" = digest ]; then
-  package=ops
-  if [ "$product" = remote ]; then package=remotecmd; fi
-  if [ "$product" = digest ]; then package=digestcmd; fi
-  if [ "$notices_only" = false ]; then
-    echo "Build Go $product with go/scripts/go-native-artifact.sh --$product." >&2
-    exit 2
-  fi
-  exec "$repo/go/scripts/go-native-artifact.sh" "--$product" --notices-only "$target" \
-    "$(cat "$repo/go/internal/$package/VERSION")" "$repo/rust/target/native-notices"
-fi
+case "$product" in
+  cli|ops|remote|digest|driver-herdr)
+    case "$product" in
+      cli) version_file=go/VERSION; set -- ;;
+      ops) version_file=go/internal/ops/VERSION; set -- --ops ;;
+      remote|digest) version_file=go/internal/${product}cmd/VERSION; set -- "--$product" ;;
+      driver-herdr) version_file=go/cmd/tmt-driver-herdr/VERSION; set -- --driver-herdr ;;
+    esac
+    if [ "$notices_only" = false ]; then
+      echo "Build $product with go/scripts/go-native-artifact.sh $*." >&2
+      exit 2
+    fi
+    exec "$repo/go/scripts/go-native-artifact.sh" "$@" --notices-only "$target" \
+      "$(cat "$repo/$version_file")" "$repo/rust/target/native-notices"
+    ;;
+esac
 if [ "$product" = colab ] && [ "$frontend_notices" = true ]; then
   cd "$repo/typescript"
   corepack pnpm@10.33.0 install --frozen-lockfile --ignore-scripts 1>&2
@@ -61,20 +66,7 @@ if [ "$notices_only" = false ]; then
   # Cargo emits either #version or #name@version for a resolved package ID.
   version=${package_id##*#}
   version=${version##*@}
-  # Extensions are versioned and tagged independently of the CLI.
-  case "$product" in
-    cli) tag="v$version" ;;
-    *) tag="tmt-$product-v$version" ;;
-  esac
-  # The CLI retains its independently owned companion until released-package
-  # acquisition (#1084). Build it once from its package, then let cargo-dist include it
-  # without a second bin target.
-  if [ "$product" = cli ]; then
-    cargo build --locked -p tmt-driver-herdr --bin tmt-driver-herdr \
-      --profile dist --target "$target" --target-dir "$repo/rust/target" 1>&2
-    mkdir -p target/native-companion
-    cp -p "target/$target/dist/tmt-driver-herdr" target/native-companion/tmt-driver-herdr
-  fi
+  tag="tmt-$product-v$version"
   # cargo-dist checks its own version against dist-workspace.toml.
   cd "$repo"
   dist generate --check --target "$target" --tag "$tag" 1>&2
@@ -115,20 +107,10 @@ while read -r crate version file; do
 done <<EOF_LICENSES
 $vendored_licenses
 EOF_LICENSES
-case "$product" in
-  cli) product_manifest="crates/tmt-cli/Cargo.toml" ;;
-  driver-herdr) product_manifest="../drivers/herdr/rust/tmt-driver-herdr/Cargo.toml" ;;
-  *) product_manifest="../extensions/tmt-$product/rust/tmt-$product/Cargo.toml" ;;
-esac
+product_manifest="../extensions/tmt-$product/rust/tmt-$product/Cargo.toml"
 cargo-about generate --manifest-path "$product_manifest" \
   --config target/native-notices/about.toml --target "$target" --locked --offline --fail about.hbs \
   --output-file target/native-notices/THIRD-PARTY-NOTICES.txt 1>&2
-if [ "$product" = cli ]; then
-  cargo-about generate --manifest-path ../drivers/herdr/rust/tmt-driver-herdr/Cargo.toml \
-    --config target/native-notices/about.toml --target "$target" --locked --offline --fail about.hbs \
-    --output-file target/native-notices/HERDR-NOTICES.txt 1>&2
-  cat target/native-notices/HERDR-NOTICES.txt >> target/native-notices/THIRD-PARTY-NOTICES.txt
-fi
 if [ "$product" = colab ] && [ "$frontend_notices" = true ]; then
   cat "$TMT_COLAB_APP_DIR/THIRD-PARTY-NOTICES.txt" >> target/native-notices/THIRD-PARTY-NOTICES.txt
 fi

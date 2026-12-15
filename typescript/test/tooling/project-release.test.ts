@@ -43,7 +43,8 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const workspace = {
   ...readCargoWorkspace(repositoryRoot),
   goSources: {
-    cli: { packages: ['go/cmd/tmt'], embedded: [] },
+    cli: { packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr'], embedded: [] },
+    'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
     'tmt-remote': {
       packages: ['go/cmd/tmt-remote', 'go/internal/extobjects', 'go/internal/adapters/extserve'],
       embedded: [],
@@ -437,7 +438,7 @@ describe('full repository-state release sweep', () => {
     history(({ directory, git, commit }) => {
       const driverRoot = map.components.find((component) => component.name === 'driver-herdr')!
         .owns[0];
-      const sha = commit([`${driverRoot}/src/main.rs`]);
+      const sha = commit([`${driverRoot}/main.go`]);
       git(['tag', 'v5.0.0-alpha.1']);
       git(['tag', 'tmt-driver-herdr-v0.1.0-alpha.1']);
       const releases = [release('v5.0.0-alpha.1')];
@@ -487,9 +488,8 @@ describe('full repository-state release sweep', () => {
       };
       expect(affectedProducts([file], before)).toEqual({ products: ['cli'], unpublished: [] });
       expect(affectedProducts([file], map, workspace)).toEqual({
-        products:
-          // rust/crates counts for the Go CLI only through its Go commands (#6938, #7485).
-          leaf === 'tmt-invoke' ? ['colab', 'driver-herdr'] : ['colab'],
+        // The Go CLI and standalone Herdr use no Rust crates.
+        products: ['colab'],
         unpublished: [],
       });
       expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
@@ -516,7 +516,7 @@ describe('full repository-state release sweep', () => {
       unpublished: [],
     });
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: ['colab', 'driver-herdr'],
+      products: ['colab'],
       unpublished: [],
     });
     expect(
@@ -551,36 +551,21 @@ describe('full repository-state release sweep', () => {
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
           text: '',
-          waiting:
-            leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting driver-herdr']
-              : ['Awaiting colab'],
+          waiting: ['Awaiting colab'],
         });
         releases.push(release('v5.0.0-alpha.2', 1));
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
-          waiting:
-            leaf === 'tmt-invoke'
-              ? ['Awaiting colab', 'Awaiting driver-herdr']
-              : ['Awaiting colab'],
+          waiting: ['Awaiting colab'],
         });
         for (const product of ['colab']) {
           const tag = `tmt-${product}-v0.1.0-alpha.1`;
           git(['tag', tag]);
           releases.push(release(tag, 2));
         }
-        if (leaf === 'tmt-invoke') {
-          expect(reconcile(input).rows[0]).toMatchObject({
-            status: 'Merged',
-            waiting: ['Awaiting driver-herdr'],
-          });
-          const tag = 'tmt-driver-herdr-v0.1.0-alpha.1';
-          git(['tag', tag]);
-          releases.push(release(tag, 3));
-        }
         const row = reconcile(input).rows[0];
         expect(row.status).toBe('Released');
-        if (leaf === 'tmt-invoke') expect(row.text).toContain('tmt-driver-herdr 0.1.0-alpha.1');
+        expect(row.text).not.toContain('tmt-driver-herdr');
         expect(row.text).not.toContain('tmt-cli');
         expect(row.text).not.toContain('tmt-ops');
         expect(row.text).not.toContain('tmt-digest');
@@ -660,8 +645,8 @@ describe('full repository-state release sweep', () => {
       unpublished: [],
     });
     expect(releaseIdentity('tmt-ops-v0.1.0-alpha.9')?.product).toBe('ops');
-    expect(affectedProducts(['drivers/herdr/rust/tmt-driver-herdr/src/main.rs'], map)).toEqual({
-      products: ['driver-herdr'],
+    expect(affectedProducts(['go/cmd/tmt-driver-herdr/main.go'], map, workspace)).toEqual({
+      products: ['cli', 'driver-herdr'],
       unpublished: [],
     });
     expect(releaseIdentity('tmt-driver-herdr-v0.1.0-alpha.1')?.label).toBe(
