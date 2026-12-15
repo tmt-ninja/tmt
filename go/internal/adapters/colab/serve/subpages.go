@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -173,7 +174,7 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		missed := p.batchReply && !p.subscribed
 		p.batchReply = false
 		if missed && err == nil {
-			err = p.send(f.scope, "error", object{"code": "RESYNC_REQUIRED"})
+			err = colabstore.ErrResync
 		}
 	}()
 	var result object

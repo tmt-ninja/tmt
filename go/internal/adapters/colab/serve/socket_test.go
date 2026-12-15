@@ -971,3 +971,59 @@ func TestPublicRuntimeUsesCurrentJavaScriptChunks(t *testing.T) {
 		t.Fatal("unexpected WASM content type")
 	}
 }
+
+// The client starts the next chunk as soon as the first receipt arrives.
+// That request can cross the resync notice on the retiring connection.
+func TestBatchRacingResyncNeedsFreshSubscription(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	batch := func(n int, title string) object {
+		return object{"operationId": id(n), "action": "subpage.createBatch", "body": object{"titles": []string{title}, "format": "html"}}
+	}
+	f.send(t, c, "work", batch(91, "First"))
+	f.send(t, c, "work", batch(92, "Second"))
+	if got := receive(t, c, "workresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	for range 2 {
+		if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+			t.Fatal(got)
+		}
+	}
+	fresh := f.dial(t, 4)
+	if updates := f.hello(t, fresh, 4); len(updates) != 2 {
+		t.Fatalf("stale request committed %d updates", len(updates))
+	}
+	f.send(t, fresh, "savestatus", object{"operationId": id(92)})
+	if got := receive(t, fresh, "saveresult"); got["state"] != "absent" {
+		t.Fatal(got)
+	}
+	f.send(t, fresh, "work", batch(92, "Second"))
+	if got := receive(t, fresh, "workresult"); got["state"] != "committed" || got["nextIndex"] != float64(1) {
+		t.Fatal(got)
+	}
+	if got := receive(t, fresh, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	again := f.dial(t, 4)
+	if updates := f.hello(t, again, 4); len(updates) != 3 {
+		t.Fatalf("wrong update count %d", len(updates))
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	order := v.Content["meta"].(object)["work"].(object)["order"].([]any)
+	if len(order) != 2 {
+		t.Fatal(order)
+	}
+	for i, n := range []int{91, 92} {
+		entry := workID("subpage-batch-entry", f.Space(), id(n)+":0")
+		if order[i] != childID(f.Space(), entry) {
+			t.Fatal(order)
+		}
+	}
+}

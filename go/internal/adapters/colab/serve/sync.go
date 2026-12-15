@@ -147,6 +147,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		s.tunnels.Done()
 	}()
 	conn.SetReadLimit(frameLimit)
+	needsHello := false
 	for {
 		deadline := time.Now().Add(120 * time.Second)
 		if p.partial != nil {
@@ -162,9 +163,18 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		if err != nil || f.Space != s.Space() {
 			return
 		}
-		ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
-		err = p.handle(ctx, f)
-		cancel()
+		// A request already in flight can cross RESYNC_REQUIRED. It must
+		// not mutate the page while the client catches up on a new socket.
+		if needsHello && f.Type != "hello" {
+			err = colabstore.ErrResync
+		} else {
+			ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
+			err = p.handle(ctx, f)
+			cancel()
+			if err == nil {
+				needsHello = false
+			}
+		}
 		if err != nil {
 			p.partial = nil
 			code := "INVALID"
@@ -172,6 +182,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 			case errors.Is(err, colabstore.ErrDenied):
 				code = "DENIED"
 			case errors.Is(err, colabstore.ErrResync):
+				needsHello = true
 				code = "RESYNC_REQUIRED"
 			case errors.Is(err, colabstore.ErrStaleEpoch):
 				code = "STALE_EPOCH"
