@@ -130,7 +130,6 @@ describe('what the Docker E2E shards select', () => {
   it('is needed: vitest matches a bare file name by substring', () => {
     // If this ever stops holding, the anchoring above is no longer needed, but harmless.
     expect(selected[shards.length + 1]).toEqual([
-      'test/e2e/check-routing.e2e.test.ts',
       'test/e2e/routing.e2e.test.ts',
       'test/e2e/session-routing.e2e.test.ts',
     ]);
