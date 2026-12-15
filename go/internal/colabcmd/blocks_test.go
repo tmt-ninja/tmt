@@ -176,12 +176,13 @@ func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
 	}
 }
 
-func TestDashboardCreateOfflineAndServing(t *testing.T) {
+func testLocalCommand(t *testing.T) (*command, func(...string) object) {
+	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cd-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
+	t.Cleanup(func() { os.RemoveAll(root) })
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +201,44 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		}
 		return got
 	}
+
+	return &c, run
+}
+
+func TestQuestionTransitions(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.stdin = strings.NewReader("")
+	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Review", "--file", "-", "--no-open")["pageId"].(string)
+	q, agent := newID(), newID()
+	added := run("question", "add", id[:8], "--id", q, "--title", "Ready?", "--agent", agent)
+	if added["identityVerified"] != false {
+		t.Fatal(added)
+	}
+	check := func(state, title string) {
+		t.Helper()
+		list := run("page", "read", id)["meta"].(object)["questions"].([]any)
+		if len(list) != 1 {
+			t.Fatal(list)
+		}
+		entry := list[0].(object)
+		if entry["id"] != q || entry["title"] != title || entry["state"] != state || entry["agent"].(object)["id"] != agent {
+			t.Fatal(entry)
+		}
+	}
+	check("open", "Ready?")
+	run("question", "handle", id, q, "--expected-revision", added["revision"].(string))
+	if err := c.local(t.Context(), []string{"question", "reopen", id, q, "--expected-revision", added["revision"].(string)}); err != colabstore.ErrConflict {
+		t.Fatalf("stale reopen: %v", err)
+	}
+	check("handled", "Ready?")
+	run("question", "add", id, "--id", q, "--title", "Release?")
+	check("handled", "Release?")
+	run("question", "reopen", id, q)
+	check("open", "Release?")
+}
+
+func TestDashboardCreateOfflineAndServing(t *testing.T) {
+	c, run := testLocalCommand(t)
 	create := func(title string) string {
 		t.Helper()
 		result := run("dashboard", "create", "--title", title, "--json")
@@ -210,7 +249,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		return id
 	}
 	first := create("Team")
-	s, err := serve.Bind(t.Context(), root, exe, nil)
+	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

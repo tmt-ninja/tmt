@@ -110,18 +110,79 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 }
 
 func (c *command) identity(selector string) (object, error) {
+	agent, _, err := c.selectAgent(selector)
+	return agent, err
+}
+
+func (c *command) selectAgent(selector string) (object, bool, error) {
 	if selector == "" {
-		return nil, colabstore.ErrInvalid
+		return nil, false, colabstore.ErrInvalid
 	}
 	agent, err := serve.LookupIdentity(c.core, selector, c.stop.Load)
 	if err == nil {
-		return agent, nil
+		return agent, true, nil
 	}
 	if errors.Is(err, serve.ErrIdentityUnknown) {
-		return nil, errors.New("COLAB_QUESTION_AGENT_UNKNOWN")
+		return nil, false, errors.New("COLAB_QUESTION_AGENT_UNKNOWN")
 	}
 	if colabmodel.ValidCoreID(selector) {
-		return object{"id": selector, "name": selector}, nil
+		return object{"id": selector, "name": selector}, false, nil
 	}
-	return nil, err
+	return nil, false, err
+}
+
+func (c *command) question(ctx context.Context, verb, selector string, args []string) error {
+	if !slices.Contains([]string{"add", "handle", "reopen"}, verb) {
+		return colabstore.ErrInvalid
+	}
+	body, receipt := object{}, object{}
+	var revision, agent string
+	if verb != "add" {
+		if len(args) == 0 {
+			return colabstore.ErrInvalid
+		}
+		body["id"] = args[0]
+		args = args[1:]
+	}
+	for len(args) > 0 {
+		if len(args) < 2 || args[1] == "" || !strings.HasPrefix(args[0], "--") {
+			return colabstore.ErrInvalid
+		}
+		key, value := strings.TrimPrefix(args[0], "--"), args[1]
+		args = args[2:]
+		switch {
+		case key == "expected-revision" && revision == "":
+			revision = value
+		case verb == "add" && key == "agent" && agent == "":
+			agent = value
+		case verb == "add" && slices.Contains([]string{"id", "group", "title"}, key) && body[key] == nil:
+			body[key] = value
+		default:
+			return colabstore.ErrInvalid
+		}
+	}
+	if body["id"] == nil {
+		return colabstore.ErrInvalid
+	}
+	var id string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err = resolvePage(catalog, selector)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if agent != "" {
+		identity, verified, err := c.selectAgent(agent)
+		if err != nil {
+			return err
+		}
+		body["agent"] = identity
+		receipt["identityVerified"] = verified
+	}
+	return c.structured(ctx, id, revision, "questions", "question."+verb, body, receipt)
 }
