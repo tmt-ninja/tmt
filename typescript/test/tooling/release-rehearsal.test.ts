@@ -94,7 +94,7 @@ describe('release rehearsal selection', () => {
     'typescript/scripts/verify-native-extension-upgrade.mjs',
     'typescript/scripts/native-artifact-policy.mjs',
     'typescript/scripts/native-runtime-proof.mjs',
-    'rust/crates/tmt-core/Cargo.toml',
+    'rust/crates/tmt-invoke/Cargo.toml',
   ])('rehearses every active product for the shared release input %s', (changed) => {
     expect(select(changed)).toEqual(all);
   });
@@ -119,22 +119,22 @@ describe('release rehearsal selection', () => {
   });
 
   it.each([
-    'rust/crates/tmt-adapters/src/native_install/mod.rs',
+    'go/internal/adapters/install/native_handoff.go',
     'go/internal/adapters/release/upgrade_archive_test.go',
     'go/internal/adapters/release/upgrade_source_test.go',
-    'rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs',
-    'rust/crates/tmt-adapters/src/native_install/post_upgrade/skills.rs',
-    'rust/crates/tmt-adapters/src/skill_installation/refresh.rs',
-    'rust/crates/tmt-adapters/src/skill_installation/refresh_tests.rs',
-    'rust/crates/tmt-cli/src/native_upgrade_command.rs',
-    'rust/crates/tmt-cli/src/native_upgrade_command_tests.rs',
-    'rust/crates/tmt-cli/src/native_upgrade_command/extensions/tests.rs',
+    'go/internal/adapters/install/upgrade_test.go',
+    'go/internal/adapters/install/guidance_refresh.go',
+    'go/internal/adapters/skills/assets.go',
+    'go/internal/adapters/skills/assets_test.go',
+    'go/internal/cli/upgrade_entry.go',
+    'go/internal/cli/upgrade_integrations.go',
+    'go/internal/cli/upgrade_preview.go',
   ])('rehearses only CLI for the upgrade-proof owner %s', (changed) => {
     expect(select(changed)).toEqual(['cli']);
   });
 
   it('unions upgrade proof with an extension manifest and keeps shared inputs conservative', () => {
-    const upgrade = 'rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs';
+    const upgrade = 'go/internal/adapters/install/upgrade_test.go';
     expect(select(upgrade, 'extensions/tmt-colab/rust/tmt-colab/Cargo.toml')).toEqual([
       'cli',
       'colab',
@@ -149,9 +149,7 @@ describe('release rehearsal selection', () => {
         component.name === 'cli' ? { ...component, release: false } : component
       ),
     };
-    expect(
-      selectReleaseRehearsal(['rust/crates/tmt-cli/src/native_upgrade_command.rs'], blocked)
-    ).toEqual([]);
+    expect(selectReleaseRehearsal(['go/internal/cli/upgrade_entry.go'], blocked)).toEqual([]);
   });
 
   it.each([
@@ -159,12 +157,12 @@ describe('release rehearsal selection', () => {
     'extensions/tmt-colab/typescript/app/src/main.ts',
     'extensions/tmt-colab/typescript/colab-client/src/index.ts',
     'extensions/tmt-office/typescript/apps/office/src/App.tsx',
-    'rust/crates/tmt-cli/src/main.rs',
-    'rust/crates/tmt-cli/src/native_upgrade_command.rs.backup',
-    'rust/crates/tmt-cli/src/native_upgrade_command_other/tests.rs',
-    'rust/crates/tmt-adapters/src/native_install_other/mod.rs',
-    'rust/crates/tmt-adapters/src/skill_installation_other/refresh.rs',
-    'rust/crates/tmt-adapters/src/process.rs',
+    'go/cmd/tmt/main.go',
+    'go/internal/cli/upgrade_entry.go.backup',
+    'go/internal/cli/upgrade_other/tests.go',
+    'go/internal/adapters/install_other/mod.go',
+    'go/internal/adapters/skills_other/refresh.go',
+    'go/internal/adapters/process/run.go',
     'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
     'docs/guide.md',
     'site/src/index.md',
@@ -230,9 +228,9 @@ describe('selection from a real git diff', () => {
     expect(diffRepository(['extensions/tmt-colab/typescript/app/src/main.ts'])).toBe(
       'release_rehearsal=false\nrelease_rehearsal_products=[]\n'
     );
-    expect(
-      diffRepository(['rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs'])
-    ).toBe('release_rehearsal=true\nrelease_rehearsal_products=["cli"]\n');
+    expect(diffRepository(['go/internal/adapters/install/upgrade_test.go'])).toBe(
+      'release_rehearsal=true\nrelease_rehearsal_products=["cli"]\n'
+    );
     expect(diffRepository(['go/internal/remotecmd/VERSION'])).toBe(
       'release_rehearsal=true\nrelease_rehearsal_products=["remote"]\n'
     );

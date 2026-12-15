@@ -39,7 +39,7 @@
         "go/cmd/tmt-driver-herdr",
         "go/internal/adapters/herdr"
       ],
-      "migrations": ["rust/crates/tmt-adapters/src/storage/migrations.rs"],
+      "migrations": ["go/internal/adapters/storage/migration_names.go"],
       "neverShippedPaths": [
         {
           "root": ".agents/skills/tmt-colab/references",

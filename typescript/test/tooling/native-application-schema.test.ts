@@ -181,23 +181,17 @@ function goFixture(owners = GO_OWNERS) {
 }
 
 describe('compiled CLI schema carrier', () => {
-  it('admits every source declared by the compiled Rust schema', () => {
-    const source = fs.readFileSync(
-      new URL('../../../rust/crates/tmt-adapters/src/storage/migrations.rs', import.meta.url),
-      'utf8'
+  it('admits the frozen Rust closure including all SQL paths from the rollback baseline', () => {
+    // tmt-adapters at 7bb31fbfa9 embedded three source files and the same SQL
+    // files now pinned by the Go storage rollback test.
+    const owner = 'rust/crates/tmt-adapters/src/storage/';
+    const direct = ['migrations.rs', 'hook_queue.rs', 'migrations/host_names.rs'].map(
+      (name) => owner + name
     );
-    const explicit = source.match(/for \(path, bytes\) in \[([\s\S]*?)\] \{/);
-    expect(explicit, 'compiled_schema explicit source list must be readable').not.toBeNull();
-    const direct = [...explicit![1].matchAll(/"([^"]+)"\s*,\s*include_bytes!/g)].map(
-      (match) => match[1]
-    );
-    const migrations = [...source.matchAll(/migration!\(\s*"[^"]*",\s*"([^"]+)"/g)].map(
-      (match) => `rust/crates/tmt-adapters/src/storage/${match[1]}`
-    );
-    expect(direct.length).toBeGreaterThan(0);
-    expect(direct.length).toBe((explicit![1].match(/include_bytes!/g) ?? []).length);
-    expect(migrations.length).toBeGreaterThan(0);
-    expect(migrations.length).toBe((source.match(/migration!\s*\(/g) ?? []).length);
+    const migrations = fs
+      .readdirSync(new URL('../../../go/internal/adapters/storage/schema/', import.meta.url))
+      .map((name) => owner + 'schema/' + name);
+    expect(migrations).toHaveLength(104);
     const f = fixture(false);
     for (const name of new Set([...direct, ...migrations])) {
       if (name in f.snapshot.hashes) continue;

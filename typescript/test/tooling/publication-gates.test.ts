@@ -81,14 +81,12 @@ describe('countMigrations', () => {
     expect(() => countMigrations('const MIGRATIONS: &[u8] = &[1, /* open')).toThrow('unterminated');
   });
 
-  it('agrees with an independent count of the real lists', () => {
-    const cli = read('rust/crates/tmt-adapters/src/storage/migrations.rs');
-    const cliRegion = cli.slice(
-      cli.indexOf('const MIGRATIONS'),
-      cli.indexOf('\n];', cli.indexOf('const MIGRATIONS'))
-    );
-    expect(countMigrations(cli)).toBe(cliRegion.match(/^ {4}migration!\(/gm)?.length);
-    expect(countMigrations(cli)).toBeGreaterThan(20);
+  it('counts every persisted Go migration name, including names containing commas', () => {
+    const cli = read('go/internal/adapters/storage/migration_names.go');
+    expect(countMigrations(cli)).toBe(cli.match(/^\s*"[^"]+",$/gm)?.length);
+    expect(countMigrations(cli)).toBe(103);
+    expect(countMigrations('var migrationNames = [...]string{"a, b", "c",}')).toBe(2);
+    expect(() => countMigrations('var migrationNames = [...]string{"a",')).toThrow('not closed');
   });
 });
 

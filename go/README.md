@@ -50,8 +50,9 @@ Before every push: `gofmt -l .` empty, `go vet ./...`, `env -u TMUX -u TMUX_PANE
 
 ## Schema
 
-`internal/adapters/storage/schema/*.sql` are byte copies of
-`rust/crates/tmt-adapters/src/storage/schema`; `scripts/check-schema-copy.sh` fails on drift.
+`internal/adapters/storage` owns the migration names and SQL. Its
+`TestTrialSchemaPinsMatchNativeSources` checks them and the hook queue version
+against the frozen Rust rollback baseline.
 
 ## Parity target
 

@@ -22,7 +22,6 @@ on:
     paths:
       - 'go/**'
       - '.github/workflows/go.yml'
-      - 'rust/crates/tmt-adapters/src/storage/schema/**'
   workflow_dispatch:
     inputs:
       macos:
@@ -115,7 +114,7 @@ jobs:
           go vet -tags nativecompat ./...
           # The trial binary Ben runs against his native root before merge.
           go vet -tags nativecompat,trial ./...
-          sh scripts/check-schema-copy.sh
+          go test -count=1 -run '^TestTrialSchemaPinsMatchNativeSources$' ./internal/adapters/storage
           node --test scripts/colab-parity-identities.test.mjs
           node --test scripts/go-dist-plan.test.mjs
           echo "check: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
