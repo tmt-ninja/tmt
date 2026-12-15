@@ -34,6 +34,14 @@ type metadataBarrier struct {
 
 func newMetadataBarrier(t *testing.T, traced *cliProcessWorld) *metadataBarrier {
 	t.Helper()
+	return newMetadataBarrierFor(t, traced, "before", "publish")
+}
+
+// newMetadataBarrierFor holds the traced caller's next agent-marker write of
+// operation (publish or clear), before or after it runs (phase).
+func newMetadataBarrierFor(t *testing.T, traced *cliProcessWorld, phase, operation string) *metadataBarrier {
+	t.Helper()
+	traced.env["TMT_TEST_METADATA_BARRIER_PHASE"], traced.env["TMT_TEST_METADATA_BARRIER_OPERATION"] = phase, operation
 	dir := filepath.Join(t.TempDir(), "barrier")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -42,10 +50,14 @@ func newMetadataBarrier(t *testing.T, traced *cliProcessWorld) *metadataBarrier 
 	return &metadataBarrier{t: t, dir: dir}
 }
 
-func (b *metadataBarrier) entered() {
+func (b *metadataBarrier) entered() { b.t.Helper(); b.reached("entered") }
+
+func (b *metadataBarrier) applied() { b.t.Helper(); b.reached("applied") }
+
+func (b *metadataBarrier) reached(name string) {
 	b.t.Helper()
 	waitForPrivateFake(b.t, b.t.Context(), func() (bool, error) {
-		_, err := os.Stat(filepath.Join(b.dir, "entered"))
+		_, err := os.Stat(filepath.Join(b.dir, name))
 		return err == nil, nil
 	})
 }
