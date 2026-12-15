@@ -39,12 +39,17 @@ func writerContext(a *colabmodel.Authority, w Writer, ns string) colabmodel.Obje
 }
 
 func (o *Owner) Create(ctx context.Context, page string, w Writer, content Object) error {
+	return o.CreateIn(ctx, page, w, content, "")
+}
+
+// CreateIn commits a new page, in project when one is named.
+func (o *Owner) CreateIn(ctx context.Context, page string, w Writer, content Object, project string) error {
 	chunks, err := o.Decoder.InitialUpdates(content, stopped(ctx))
 	if err != nil {
 		return err
 	}
 	shell := object(content["meta"])["pageType"] == "shell"
-	return o.Store.NewPage(ctx, o.Key, page, shell, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+	return o.Store.NewPage(ctx, o.Key, page, shell, project, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
 		c := writerContext(a, w, "content")
 		var entries []colabstore.Envelope
 		for i, chunk := range chunks {

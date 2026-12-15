@@ -114,7 +114,7 @@ func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id st
 	return nil
 }
 
-func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bool, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
+func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bool, project string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
 	if !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
 		return ErrInvalid
 	}
@@ -138,9 +138,18 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 	if _, err = tx.ExecContext(ctx, "INSERT INTO epoch_secrets VALUES (?,?,?)", page, sequence(1), secret[:]); err != nil {
 		return err
 	}
+	// A new page may join one project, which also prefixes its work label.
+	if project != "" {
+		if shell {
+			return ErrInvalid
+		}
+		if err := setPageProjects(ctx, tx, page, []string{project}); err != nil {
+			return err
+		}
+	}
 	// Shell pages are space navigation and have no owner-local work label.
 	if !shell {
-		if err := allocateWorkNumber(ctx, tx, page, sql.NullString{}); err != nil {
+		if err := allocateWorkNumber(ctx, tx, page, sql.NullString{String: project, Valid: project != ""}); err != nil {
 			return err
 		}
 	}

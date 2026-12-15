@@ -105,14 +105,19 @@ func (c *command) local(ctx context.Context, args []string) error {
 		return errors.New("missing page command")
 	}
 	listing := len(args) > 0 && (args[0] == "list" || args[0] == "ls")
-	archived, work := false, false
+	archived, work, project := false, false, ""
 	if listing {
-		for _, flag := range args[1:] {
+		rest := args[1:]
+		for len(rest) > 0 {
+			flag := rest[0]
+			rest = rest[1:]
 			switch {
 			case flag == "--archived" && !archived:
 				archived = true
 			case flag == "--work" && !work:
 				work = true
+			case flag == "--project" && project == "" && len(rest) > 0 && colabstore.ValidProject(rest[0]):
+				project, rest = rest[0], rest[1:]
 			default:
 				return errors.New("invalid Colab command")
 			}
@@ -133,6 +138,12 @@ func (c *command) local(ctx context.Context, args []string) error {
 			// Archived pages list only on request, as the native CLI does.
 			if !archived {
 				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.Archived })
+			}
+			if project != "" {
+				if !slices.Contains(catalog.Projects, project) {
+					return errors.New("COLAB_PROJECT_NOT_FOUND")
+				}
+				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return !slices.Contains(p.Projects, project) })
 			}
 			// The public list may already have cached a verified title.
 			// For a cold CLI read, never mix a later fold into an older row.
@@ -240,7 +251,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		switch name {
 		case "--html", "--structured", "--no-open":
 			fields[name] = "true"
-		case "--title", "--layout", "--reason", "--file":
+		case "--title", "--layout", "--reason", "--file", "--project":
 			if len(args) == 0 {
 				return invalid
 			}
@@ -250,7 +261,10 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			return invalid
 		}
 	}
-	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType}
+	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType, Project: fields["--project"]}
+	if _, named := fields["--project"]; named && !colabstore.ValidProject(req.Project) {
+		return errors.New("Invalid project name.")
+	}
 	if req.Title == "" || len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
 		return invalid
 	}

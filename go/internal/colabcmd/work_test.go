@@ -114,3 +114,28 @@ func TestListHidesArchivedPagesAndSummarizesWork(t *testing.T) {
 		t.Fatal("work summary", summary)
 	}
 }
+
+func TestPageCreateJoinsOneProjectAndListFilters(t *testing.T) {
+	c, run := testLocalCommand(t)
+	in := run("page", "create", "--title", "In", "--project", "Atlas Launch", "--no-open")["pageId"].(string)
+	run("page", "create", "--title", "Out", "--no-open")
+	for _, bad := range []string{" Atlas", "a  b", "tab\tname", strings.Repeat("x", 33)} {
+		if err := c.local(t.Context(), []string{"page", "create", "--title", "Bad", "--project", bad, "--no-open"}); err == nil {
+			t.Fatalf("accepted project %q", bad)
+		}
+	}
+	all := run("ls")
+	if projects, _ := all["projects"].([]any); len(projects) != 1 || projects[0] != "Atlas Launch" {
+		t.Fatal("space projects", all["projects"])
+	}
+	rows := run("ls", "--project", "Atlas Launch")["pages"].([]any)
+	if len(rows) != 1 || rows[0].(object)["pageId"] != in {
+		t.Fatal("project filter", rows)
+	}
+	if got := rows[0].(object)["projects"].([]any); len(got) != 1 || got[0] != "Atlas Launch" {
+		t.Fatal("page projects", got)
+	}
+	if err := c.local(t.Context(), []string{"ls", "--project", "Nope"}); err == nil || err.Error() != "COLAB_PROJECT_NOT_FOUND" {
+		t.Fatal("unknown project", err)
+	}
+}

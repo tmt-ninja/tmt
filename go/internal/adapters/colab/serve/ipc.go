@@ -96,6 +96,7 @@ type Create struct {
 	Layout    object `json:"layout,omitempty"`
 	Recipient object `json:"creationRecipient,omitempty"`
 	Creator   object `json:"creator,omitempty"`
+	Project   string `json:"project,omitempty"`
 }
 
 func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
@@ -159,7 +160,7 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 				return nil, colabstore.ErrInvalid
 			}
 		}
-		if err = s.owner.Create(ctx, m.Page, s.local, content); err != nil {
+		if err = s.owner.CreateIn(ctx, m.Page, s.local, content, create.Project); err != nil {
 			return nil, err
 		}
 		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.Page)
