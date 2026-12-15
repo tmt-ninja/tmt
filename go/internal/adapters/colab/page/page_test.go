@@ -2,6 +2,8 @@ package page
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -378,5 +380,64 @@ func TestTemplateCopyPinsSourceRevision(t *testing.T) {
 	f.write(t, f.local, 96, "later", nil)
 	if copyPage(97) != ErrInvalid {
 		t.Fatal("stale template accepted")
+	}
+}
+
+func TestDocumentSaveRequiresCreatorProofAndCommitsSourceWithDescriptors(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	raw, err := os.ReadFile(vectors + "block-attachments-v1.json")
+	check(t, err)
+	var fixture struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	check(t, json.Unmarshal(raw, &fixture))
+	d := fixture.Descriptor
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Key.SpaceID(), id(1), f.other.ID, id(80)
+	d.Signature = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 64))
+	source := "new document"
+	d.Source.SourceDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
+	h, err := d.Hash()
+	check(t, err)
+	base := f.read(t)
+	edit := colabdecoder.ContentEdit{Source: source, Attachments: &colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}}
+	if _, err = f.PrepareContent(ctx, base, f.local, id(81), edit); err == nil {
+		t.Fatal("accepted without proof")
+	}
+	proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
+	raw, err = json.Marshal(proof)
+	check(t, err)
+	var value Object
+	check(t, json.Unmarshal(raw, &value))
+	seed, err := f.PrepareOwn(ctx, base, f.other, id(82), []Record{{"intents", d.AttachmentID, value}})
+	check(t, err)
+	f.commit(t, seed, colabstore.New)
+	edit.Attachments.Set[0].Filename = "other.png"
+	if _, err = f.PrepareContent(ctx, f.read(t), f.local, id(83), edit); err == nil {
+		t.Fatal("accepted changed descriptor")
+	}
+	edit.Attachments.Set[0] = d
+	edit.Source = "different"
+	if _, err = f.PrepareContent(ctx, f.read(t), f.local, id(84), edit); err == nil {
+		t.Fatal("accepted changed source")
+	}
+	if v := f.read(t); v.Content["html"] != "first" || object(v.Content["meta"])["attachments"] != nil {
+		t.Fatal("partial edit")
+	}
+	edit.Source = source
+	job, err := f.PrepareContent(ctx, f.read(t), f.local, id(85), edit)
+	check(t, err)
+	f.commit(t, job, colabstore.New)
+	v := f.read(t)
+	list, _ := object(v.Content["meta"])["attachments"].([]any)
+	if v.Content["html"] != source || len(list) != 1 || object(list[0])["attachmentId"] != d.AttachmentID {
+		t.Fatal("missing saved attachment")
+	}
+	edit.Attachments = &colabmodel.DocumentAttachmentChange{Remove: []string{d.AttachmentID}}
+	job, err = f.PrepareContent(ctx, v, f.local, id(86), edit)
+	check(t, err)
+	f.commit(t, job, colabstore.New)
+	if object(f.read(t).Content["meta"])["attachments"] != nil {
+		t.Fatal("empty list retained")
 	}
 }

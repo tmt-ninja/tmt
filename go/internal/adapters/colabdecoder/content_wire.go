@@ -176,7 +176,7 @@ func prepareCommand(req object) (object, error) {
 	for k, v := range req {
 		switch k {
 		case "version", "baseline", "updates", "source", "expected_base", "publisher_agent":
-		case "layout", "structured":
+		case "layout", "structured", "attachments":
 			if v != nil && asObject(v) == nil {
 				return nil, ErrInvalidInput
 			}
@@ -219,5 +219,5 @@ func editedView(before, req object, receipt *colabschema.BlockReceipt) (object, 
 	if !ok || len(source) > sourceLimit {
 		return nil, ErrInvalidInput
 	}
-	return colabschema.EditContent(before, source, req["publisher_agent"], asObject(req["layout"]), asObject(req["structured"]), receipt)
+	return colabschema.EditContent(before, source, req["publisher_agent"], req["attachments"], asObject(req["layout"]), asObject(req["structured"]), receipt)
 }

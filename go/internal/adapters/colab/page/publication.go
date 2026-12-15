@@ -81,6 +81,23 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+	if edit.Attachments != nil {
+		a := v.snapshot.Authority
+		for _, d := range edit.Attachments.Set {
+			if d.Space != a.Space || d.Page != a.Page || d.Epoch != number(a.Policy.Epoch) || !v.ownerDevice(d.AuthorDevice) {
+				return nil, ErrInvalid
+			}
+			// Fold only admits authenticated own streams and checks their writer and scope.
+			raw, err := json.Marshal(object(v.Own[d.AuthorDevice]["intents"])[d.AttachmentID])
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			proof, err := colabmodel.ParseAttachmentPublication(raw)
+			if err != nil || proof.Matches(d) != nil {
+				return nil, ErrInvalid
+			}
+		}
+	}
 	switch edit.Structured["kind"] {
 	case "workfields":
 		fields := object(edit.Structured["body"])

@@ -37,9 +37,10 @@ type saveHunk struct {
 }
 
 type frame struct {
-	RequestID string          `json:"requestId"`
-	Request   json.RawMessage `json:"request"`
-	Hunks     []saveHunk      `json:"hunks"`
+	RequestID   string          `json:"requestId"`
+	Request     json.RawMessage `json:"request"`
+	Attachments json.RawMessage `json:"attachments"`
+	Hunks       []saveHunk      `json:"hunks"`
 	scope
 	Version    int             `json:"version"`
 	Type       string          `json:"type"`
@@ -96,6 +97,12 @@ func parseFrame(raw []byte) (frame, error) {
 			}
 		}
 		keys = append(keys, "hunks")
+	}
+	if f.Attachments != nil {
+		if f.Type != "save" || len(f.Hunks) != 0 {
+			return f, colabstore.ErrInvalid
+		}
+		keys = append(keys, "attachments")
 	}
 	if len(fields) != len(keys)+5 {
 		return f, colabstore.ErrInvalid

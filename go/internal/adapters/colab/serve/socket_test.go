@@ -1085,8 +1085,18 @@ func TestEditorSaveHunkValidation(t *testing.T) {
 	f := start(t)
 	msg := object{"type": "save", "version": 1, "space": f.Space(), "page": id(1), "epoch": "1", "operationId": id(2), "baseSha256": digest([]byte("a")), "sourceSha256": digest(nil), "source": ""}
 	valid := object{"oldStart": 1, "old": "a", "new": ""}
+	msg["attachments"] = object{"remove": []string{id(9)}}
+	frame, err := parseFrame(wire(t, msg))
+	must(t, err)
+	if frame.Attachments == nil {
+		t.Fatal("attachment change lost")
+	}
 	msg["hunks"] = []object{valid}
-	_, err := parseFrame(wire(t, msg))
+	if _, err := parseFrame(wire(t, msg)); err == nil {
+		t.Fatal("accepted merge with source-bound attachments")
+	}
+	delete(msg, "attachments")
+	_, err = parseFrame(wire(t, msg))
 	must(t, err)
 	many := make([]object, 65)
 	for i := range many {

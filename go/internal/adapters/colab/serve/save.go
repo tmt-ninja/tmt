@@ -87,7 +87,15 @@ func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 	if !utf8.Valid(raw) || len(raw) > 2<<20 || digest(raw) != f.SourceHash {
 		return colabstore.ErrInvalid
 	}
-	return p.publish(ctx, f, colabdecoder.ContentEdit{Source: string(raw)})
+	edit := colabdecoder.ContentEdit{Source: string(raw)}
+	if f.Attachments != nil {
+		change, err := colabmodel.ParseDocumentAttachmentChange(f.Attachments)
+		if err != nil || change.Validate(sha256.Sum256(raw)) != nil {
+			return colabstore.ErrInvalid
+		}
+		edit.Attachments = &change
+	}
+	return p.publish(ctx, f, edit)
 }
 
 // Browser saves and structured mutations use the same owner writer, durable
