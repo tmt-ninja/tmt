@@ -94,6 +94,11 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("missing page command")
 	}
+	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
+	subpages := len(args) == 3 && args[0] == "subpage" && args[1] == "ls"
+	if subpages || dashboard {
+		args = args[1:]
+	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
@@ -102,7 +107,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
 			return c.print(catalog)
 		}
-		if len(args) != 2 || args[0] != "read" && args[0] != "show" && args[0] != "threads" {
+		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
 		}
 		id, err := resolvePage(catalog, args[1])
@@ -112,6 +117,17 @@ func (c *command) local(ctx context.Context, args []string) error {
 		v, err := o.Read(ctx, id)
 		if err != nil {
 			return err
+		}
+		if dashboard {
+			meta, _ := v.Content["meta"].(object)
+			if meta["pageType"] != "shell" {
+				return colabstore.ErrInvalid
+			}
+			epoch, head := v.ReadHead()
+			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
+		}
+		if subpages || args[0] == "show" {
+			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if args[0] == "threads" {
@@ -135,7 +151,15 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.print(object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": v.Content["meta"], "blocks": v.Content["blocks"], "usage": usage})
+		meta, _ := v.Content["meta"].(object)
+		epoch, head := v.ReadHead()
+		out := object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": meta, "blocks": v.Content["blocks"], "usage": usage, "state": manualState(meta), "epoch": epoch, "membershipHead": head}
+		for _, key := range []string{"title", "publisherAgent", "originalAuthor", "creationRecipient", "creator", "questions", "template", "fromTemplate"} {
+			if value, ok := meta[key]; ok {
+				out[key] = value
+			}
+		}
+		return c.print(out)
 	})
 }
 

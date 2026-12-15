@@ -268,7 +268,11 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 	for id, title := range map[string]string{first: "Team", second: "Release"} {
 		got := run("page", "read", id, "--json")
 		meta := got["meta"].(object)
-		shell := meta["shell"].(object)
+		dash := run("dashboard", "read", id[:8])
+		if dash["revision"] != got["revision"] || dash["pageType"] != "shell" || dash["title"] != title {
+			t.Fatal(dash)
+		}
+		shell := dash["shell"].(object)
 		if meta["pageType"] != "shell" || meta["title"] != title || shell["version"] != float64(1) || len(shell["items"].(object)) != 0 || len(shell["order"].([]any)) != 0 || got["blocks"] != nil || got["source"] != "" {
 			t.Fatal(got)
 		}
@@ -329,7 +333,11 @@ esac
 		}
 		c.stdin = strings.NewReader("<p>Read this</p>")
 		got := run("page", "create", "--title", "Review", "--html", "--file", "-", "--layout", "column", "--reason", "Review notes", "--no-open")
-		meta := run("page", "read", got["pageId"].(string))["meta"].(object)
+		read := run("page", "read", got["pageId"].(string))
+		meta := read["meta"].(object)
+		if read["originalAuthor"] != "Reviewer" || read["publisherAgent"] != "Reviewer" {
+			t.Fatal(read)
+		}
 		if meta["publisherAgent"] != "Reviewer" || meta["originalAuthor"] != "Reviewer" {
 			t.Fatal(meta)
 		}
@@ -339,10 +347,48 @@ esac
 			}
 			continue
 		}
-		target := meta["creationRecipient"].(object)
-		creator := meta["creator"].(object)
+		target := read["creationRecipient"].(object)
+		creator := read["creator"].(object)
 		if target["machineId"] != machine || target["agentId"] != agent || creator["machineId"] != machine || creator["agent"].(object)["id"] != agent || creator["attribution"].(object)["writerId"] == nil {
 			t.Fatal(meta)
 		}
+	}
+}
+
+func TestSubpageListAndShowReadCommittedChildren(t *testing.T) {
+	c, run := testLocalCommand(t)
+	create := func(title string) string {
+		return run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+	}
+	parent, child, second := create("Parent"), create("Structured child"), create("Second")
+	if err := c.local(t.Context(), []string{"dashboard", "read", parent}); err == nil {
+		t.Fatal("accepted a block page as a dashboard")
+	}
+	for _, key := range []string{child, second} {
+		if err := c.structured(t.Context(), parent, "", "work", "subpage.attach", object{"pageId": key}, object{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("page", "state", child, "done")
+	run("page", "state", second, "in-progress")
+	serveLocalCommand(t, c)
+	got := run("subpage", "ls", parent[:8])
+	ids := got["children"].([]any)
+	progress := got["progress"].(object)
+	if len(ids) != 2 || ids[0] != child || ids[1] != second || got["stage"] != "in-progress" || progress["done"] != float64(1) || progress["inProgress"] != float64(1) {
+		t.Fatal(got)
+	}
+	shown := run("show", child)
+	row := shown["page"].(object)
+	if row["title"] != "Structured child" || row["state"] != "done" || row["progress"].(object)["total"] != float64(0) || shown["membershipHead"].(object)["revision"] != got["membershipHead"].(object)["revision"] {
+		t.Fatal(shown)
+	}
+	if blocks := run("block", "ls", child)["blocks"].([]any); len(blocks) != 0 {
+		t.Fatal(blocks)
+	}
+	run("archive", second)
+	got = run("subpage", "ls", parent)
+	if len(got["children"].([]any)) != 2 || got["subpages"].([]any)[1].(object)["archived"] != true || got["stage"] != "done" || got["progress"].(object)["total"] != float64(1) {
+		t.Fatal(got)
 	}
 }

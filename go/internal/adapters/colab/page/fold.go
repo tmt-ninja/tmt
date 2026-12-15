@@ -238,3 +238,17 @@ func (v *View) TodoIDs() []string {
 	})
 	return ids
 }
+
+// ReadHead returns the page epoch and membership head of this exact fold.
+func (v *View) ReadHead() (string, colabmodel.PublicationHead) {
+	a := v.snapshot.Authority
+	return number(a.Policy.Epoch), a.PublicationHead()
+}
+
+// ManagementDetail uses the public encoding of the membership hash.
+func (v *View) ManagementDetail() Object {
+	a := v.snapshot.Authority
+	head := a.PublicationHead()
+	head.StatementHash = binary(a.Head.Hash[:])
+	return Object{"spaceId": a.Space, "membershipHead": head, "members": a.PagePrincipals("member"), "links": a.PagePrincipals("link"), "discussions": "not-available"}
+}

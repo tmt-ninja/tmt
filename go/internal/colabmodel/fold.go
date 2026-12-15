@@ -7,6 +7,7 @@ import (
 	json "encoding/json/v2"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type PagePolicy struct {
@@ -391,4 +392,27 @@ func (a *Authority) AdmitsPrefix(cert Certificate, h ObjectHeader, hash [32]byte
 		}
 	}
 	return true
+}
+
+// PagePrincipal exposes the page's explicit grants without signing or encryption keys.
+type PagePrincipal struct {
+	ID      string   `json:"id"`
+	Role    string   `json:"role"`
+	Pages   []string `json:"pages"`
+	Revoked bool     `json:"revoked"`
+}
+
+func (a *Authority) PagePrincipals(kind string) []PagePrincipal {
+	out := []PagePrincipal{}
+	for k, history := range a.issuers {
+		if k[0] != kind {
+			continue
+		}
+		g := history[len(history)-1]
+		if slices.Contains(g.pages, a.Page) {
+			out = append(out, PagePrincipal{k[1], g.role, slices.Clone(g.pages), g.revoked})
+		}
+	}
+	slices.SortFunc(out, func(a, b PagePrincipal) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
