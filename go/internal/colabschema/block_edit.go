@@ -106,7 +106,9 @@ func (r *BlockReceipt) note(id string, op fieldsMap) {
 	r.Ops = append(r.Ops, map[string]string{"op": name, "id": id})
 }
 
-func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, error) {
+// editText applies one text edit and returns the spans it wrote, where they
+// landed, so a writer's Markdown and bare URLs convert only there.
+func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, [][2]int, error) {
 	current := stringOf(value["s"])
 	text := []rune(current)
 	attrs := make([][]string, len(marks))
@@ -126,20 +128,20 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 	if has(op, "format") {
 		format := obj(op["format"])
 		if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || hasAny(op, "replace", "set", "base", "overlap") {
-			return nil, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		name := stringOf(format["mark"])
 		kind := slices.Index(marks, name)
 		start, ok := jsonUint(format["from"])
 		end, valid := jsonUint(format["to"])
 		if !ok || !valid || start >= end || end > uint64(len(text)) || kind < 0 {
-			return nil, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		val := ""
 		if IsFlagMark(name) {
 			enabled, ok := format["value"].(bool)
 			if !ok {
-				return nil, ErrInvalid
+				return nil, nil, ErrInvalid
 			}
 			if enabled {
 				val = "true"
@@ -147,7 +149,7 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 		} else if format["value"] != nil {
 			val = stringOf(format["value"])
 			if !ValidMarkValue(name, val) {
-				return nil, ErrInvalid
+				return nil, nil, ErrInvalid
 			}
 		}
 		if attrs[kind] == nil {
@@ -156,14 +158,14 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 		for j := start; j < end; j++ {
 			attrs[kind][j] = val
 		}
-		return markedText(current, attrs), nil
+		return markedText(current, attrs), nil, nil
 	}
 	var hunks []Hunk
 	if has(op, "replace") {
 		replace := obj(op["replace"])
 		find, with := stringOf(replace["find"]), stringOf(replace["with"])
 		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "") || find == "" || replace["with"] != with || strings.Count(current, find) != 1 {
-			return nil, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		from := utf8.RuneCountInString(current[:strings.Index(current, find)])
 		hunks = []Hunk{{from, from + utf8.RuneCountInString(find), with}}
@@ -171,7 +173,7 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 		base, ok := op["base"].(string)
 		set, valid := op["set"].(string)
 		if !ok || !valid || len(base) > blockTextBytes || len(set) > blockTextBytes || has(op, "overlap") && op["overlap"] != "both" && op["overlap"] != "remote" {
-			return nil, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		merged, dropped := MergeText(base, current, set, op["overlap"] == "both")
 		if receipt != nil {
@@ -180,6 +182,13 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 			}
 		}
 		hunks = TextHunks(current, merged)
+	}
+	var written [][2]int
+	shift := 0
+	for _, h := range hunks {
+		n := utf8.RuneCountInString(h.Text)
+		written = append(written, [2]int{h.From + shift, h.From + shift + n})
+		shift += n - (h.To - h.From)
 	}
 	for _, h := range slices.Backward(hunks) {
 		piece := []rune(h.Text)
@@ -190,7 +199,7 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 			}
 		}
 	}
-	return markedText(string(text), attrs), nil
+	return markedText(string(text), attrs), written, nil
 }
 func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
 	ops, ok := body["ops"].([]any)
@@ -228,7 +237,7 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 				return nil, ErrInvalid
 			}
 			if op["op"] == "insert" {
-				if block != nil || !keysOf(op, "op id type parent after props text") {
+				if block != nil || !keysOf(op, "op id type parent after props text markdown autolink") {
 					return nil, ErrInvalid
 				}
 				kind = stringOf(op["type"])
@@ -248,8 +257,29 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 					if kind == "question" && strings.TrimSpace(s) != "" && strings.TrimSpace(stringOf(props["description"])) == "" {
 						return nil, ErrInvalid
 					}
-					block["text"] = plain(s)
-				} else if has(op, "text") {
+					markdown, autolink, err := inlineFlags(op)
+					if err != nil {
+						return nil, err
+					}
+					// A written quote or divider marker changes the paragraph's kind.
+					if markdown && kind == "paragraph" {
+						switch blockMarker([]rune(s), func(int) bool { return false }, [][2]int{{0, utf8.RuneCountInString(s)}}) {
+						case markerQuote:
+							s, kind, props = s[2:], "quote", fieldsMap{}
+						case markerDivider:
+							kind, props = "divider", fieldsMap{}
+						}
+						block = fieldsMap{"type": kind, "props": props}
+					}
+					if blockTypes[kind].hasText {
+						block["text"] = plain(s)
+						if (markdown || autolink) && RichBlock(kind) {
+							if block["text"], err = inlineWritten(op, plain(s), [][2]int{{0, utf8.RuneCountInString(s)}}); err != nil {
+								return nil, err
+							}
+						}
+					}
+				} else if has(op, "text") || has(op, "markdown") || has(op, "autolink") {
 					return nil, ErrInvalid
 				}
 			} else if kind == blockRow || !keysOf(op, "op id parent after") {
@@ -284,7 +314,7 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 			}
 			maps.Copy(props, set)
 		case "text":
-			if !keysOf(op, "op id cell replace set base overlap format") {
+			if !keysOf(op, "op id cell replace set base overlap format markdown autolink") {
 				return nil, ErrInvalid
 			}
 			target, field := block, "text"
@@ -298,9 +328,36 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 			} else if !blockTypes[kind].hasText {
 				return nil, ErrInvalid
 			}
-			updated, err := editText(obj(target[field]), op, id, receipt)
+			updated, written, err := editText(obj(target[field]), op, id, receipt)
 			if err != nil {
 				return nil, err
+			}
+			markdown, _, err := inlineFlags(op)
+			if err != nil {
+				return nil, err
+			}
+			if markdown && !has(op, "cell") && kind == "paragraph" && !has(block, "deleted") {
+				r := richOf(updated)
+				switch blockMarker(r.chars, func(at int) bool { return r.has("code", at) }, written) {
+				case markerQuote:
+					r.splice(0, 2)
+					for i := range written {
+						written[i] = [2]int{max(written[i][0]-2, 0), max(written[i][1]-2, 0)}
+					}
+					updated, kind = r.value(), "quote"
+					block["type"], block["props"] = kind, fieldsMap{}
+				case markerDivider:
+					// The whole record is replaced, so no text stays on a divider.
+					block = fieldsMap{"type": "divider", "parent": block["parent"], "pos": block["pos"], "props": fieldsMap{}}
+				}
+				if block["type"] == "divider" {
+					break
+				}
+			}
+			if has(op, "cell") || RichBlock(kind) {
+				if updated, err = inlineWritten(op, updated, written); err != nil {
+					return nil, err
+				}
 			}
 			target[field] = updated
 		case "retype":
@@ -447,7 +504,7 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt
 	action := op["action"]
 	switch action {
 	case "add-row":
-		if !keysOf(op, "op id action row after cells") || r != nil || !propID(row) {
+		if !keysOf(op, "op id action row after cells markdown autolink") || r != nil || !propID(row) {
 			return false
 		}
 		cells := fieldsMap{}
@@ -455,7 +512,11 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt
 			if index(k) < 0 || stringOf(v) != v {
 				return false
 			}
-			cells[k] = plain(stringOf(v))
+			cell, err := inlineWritten(op, plain(stringOf(v)), [][2]int{{0, utf8.RuneCountInString(stringOf(v))}})
+			if err != nil {
+				return false
+			}
+			cells[k] = cell
 		}
 		blocks[row] = fieldsMap{"parent": id, "type": "row", "pos": place(blocks, row, id, op), "props": fieldsMap{}, "cells": cells}
 	case "remove-row", "set-cell":
@@ -470,7 +531,7 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt
 				r["deleted"] = at
 			}
 		} else {
-			if !keysOf(op, "op id action row column text base overlap") || index(col) < 0 {
+			if !keysOf(op, "op id action row column text base overlap markdown autolink") || index(col) < 0 {
 				return false
 			}
 			cells := maps.Clone(obj(r["cells"]))
@@ -480,7 +541,10 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt
 				edit["base"] = op["base"]
 			}
 			put(edit, "overlap", op["overlap"])
-			text, err := editText(old, edit, row, receipt)
+			text, written, err := editText(old, edit, row, receipt)
+			if err == nil {
+				text, err = inlineWritten(op, text, written)
+			}
 			if err != nil {
 				return false
 			}

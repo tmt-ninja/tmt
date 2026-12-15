@@ -30,6 +30,50 @@ func decodeInput(s string) (any, error) {
 }
 
 func (c *command) blockOps(verb string, args []string) ([]any, error) {
+	// Text writes read their Markdown unless --no-markdown says otherwise.
+	markdown := true
+	ops, err := c.blockOpList(verb, args, &markdown)
+	if err != nil {
+		return nil, err
+	}
+	return inlineWrites(ops, markdown), nil
+}
+
+// inlineWrites asks every op that writes text to link the bare URLs it
+// writes and read the Markdown it writes, unless it says so itself: a
+// block's text, a replace or set, and a table's new or set cells.
+func inlineWrites(ops []any, markdown bool) []any {
+	for _, raw := range ops {
+		op, ok := raw.(object)
+		if !ok {
+			continue
+		}
+		writes := false
+		switch op["op"] {
+		case "insert":
+			_, writes = op["text"]
+		case "text":
+			_, replace := op["replace"]
+			_, set := op["set"]
+			writes = replace || set
+		case "table":
+			_, cells := op["cells"]
+			writes = op["action"] == "add-row" && cells || op["action"] == "set-cell"
+		}
+		if !writes {
+			continue
+		}
+		if _, ok := op["autolink"]; !ok {
+			op["autolink"] = true
+		}
+		if _, ok := op["markdown"]; !ok && markdown {
+			op["markdown"] = true
+		}
+	}
+	return ops
+}
+
+func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any, error) {
 	if verb == "batch" {
 		if len(args) != 2 || args[0] != "--file" {
 			return nil, colabstore.ErrInvalid
@@ -64,6 +108,14 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 		return nil, colabstore.ErrInvalid
 	}
 	for len(args) > 0 {
+		// --key=value is the same as --key value, for a value that starts with --.
+		if name, value, joined := strings.Cut(args[0], "="); joined && strings.HasPrefix(name, "--") {
+			args = append([]string{name, value}, args[1:]...)
+		}
+		if args[0] == "--no-markdown" && *markdown && (verb == "insert" || verb == "text") {
+			*markdown, args = false, args[1:]
+			continue
+		}
 		if len(args) < 2 {
 			return nil, colabstore.ErrInvalid
 		}

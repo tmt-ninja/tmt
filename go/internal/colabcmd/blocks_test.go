@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -494,5 +495,36 @@ func TestBlockPropsTakeRepeatedPairs(t *testing.T) {
 	}
 	if ops, err = c.blockOps("props", []string{block, "--set", `{"checked":false}`}); err != nil || ops[0].(object)["set"].(object)["checked"] != false {
 		t.Fatal("JSON --set no longer accepted", err)
+	}
+}
+
+func TestBlockWritesReadMarkdownMarkersAndBareURLs(t *testing.T) {
+	_, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	insert := func(args ...string) object {
+		t.Helper()
+		out := run(append([]string{"block", "insert", id}, args...)...)
+		block := out["blockIds"].([]any)[0].(string)
+		return run("block", "get", id, block)["block"].(object)
+	}
+	marked := insert("--type", "paragraph", "--text", "Ship **Friday** see https://x.example/a.")
+	text := marked["text"].(object)
+	names := []string{}
+	for _, m := range text["marks"].([]any) {
+		names = append(names, m.(object)["mark"].(string))
+	}
+	if text["s"] != "Ship Friday see https://x.example/a." || !slices.Contains(names, "bold") || !slices.Contains(names, "link") {
+		t.Fatal("marked text", text)
+	}
+	literal := insert("--type", "paragraph", "--text", "Literal **stars** stay.", "--no-markdown")
+	if s := literal["text"].(object)["s"]; s != "Literal **stars** stay." {
+		t.Fatal("literal", s)
+	}
+	if divider := insert("--type", "paragraph", "--text=---"); divider["type"] != "divider" || divider["text"] != nil {
+		t.Fatal("divider", divider)
+	}
+	quote := insert("--type", "paragraph", "--text", "> Said *once*")
+	if quote["type"] != "quote" || quote["text"].(object)["s"] != "Said once" {
+		t.Fatal("quote", quote)
 	}
 }
