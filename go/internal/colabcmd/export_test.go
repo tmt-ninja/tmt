@@ -18,6 +18,10 @@ func TestExportWritesBlocksSourceRenderingAndManifest(t *testing.T) {
 	if filepath.Dir(dir) != parent || out["pageId"] != id || out["disclosure"] != exportDisclosure {
 		t.Fatal("export reply", out)
 	}
+	// Nothing included, so no attachments folder.
+	if _, err := os.Stat(filepath.Join(dir, "attachments")); !os.IsNotExist(err) {
+		t.Fatal("an export with no files made an attachments folder", err)
+	}
 	html, err := os.ReadFile(filepath.Join(dir, "page.html"))
 	if err != nil || !strings.Contains(string(html), "<p>Ship &lt;Friday&gt;</p>") {
 		t.Fatalf("page.html %v %q", err, html)

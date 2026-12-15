@@ -30,3 +30,15 @@ func TestAnExportReferenceReachesTheServeAsItsSelector(t *testing.T) {
 		t.Fatalf("%s: %v %+v", body, err, got)
 	}
 }
+
+// The largest file reads back through one local reply.
+func TestTheLargestAttachmentReadFitsOneLocalReply(t *testing.T) {
+	data := make([]byte, colabmodel.AttachmentPlaintextBytes)
+	reply, err := json.Marshal(AttachmentRead{Reference: json.RawMessage(`{}`), Bytes: encode(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reply) > ipcReplyBytes {
+		t.Fatal(len(reply))
+	}
+}

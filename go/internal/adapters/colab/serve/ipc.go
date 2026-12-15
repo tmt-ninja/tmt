@@ -69,7 +69,8 @@ func Post(ctx context.Context, root, path string, body []byte) (int, []byte, err
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	if resp.ContentLength < 0 || resp.ContentLength > 8<<20 {
+	// A whole attachment read is the largest reply: 8 MiB of plaintext, in base64.
+	if resp.ContentLength < 0 || resp.ContentLength > ipcReplyBytes {
 		return 0, nil, colabstore.ErrCapacity
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
@@ -78,6 +79,9 @@ func Post(ctx context.Context, root, path string, body []byte) (int, []byte, err
 	}
 	return resp.StatusCode, raw, nil
 }
+
+// ipcReplyBytes bounds one local reply; it holds a base64 attachment read.
+const ipcReplyBytes = 12 << 20
 
 type Management struct {
 	Space     string `json:"space"`
