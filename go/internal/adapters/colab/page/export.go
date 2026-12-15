@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -229,4 +230,21 @@ func (b Bundle) Publish(parent string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// Files lists every published file, the manifest last, in name order before it.
+func (b Bundle) Files() []FileInfo {
+	names := make([]string, 0, len(b.files))
+	for name := range b.files {
+		if name != "manifest.json" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	names = append(names, "manifest.json")
+	out := make([]FileInfo, 0, len(names))
+	for _, name := range names {
+		out = append(out, FileInfo{Name: name, SizeBytes: len(b.files[name]), Sha256: sha(b.files[name])})
+	}
+	return out
 }

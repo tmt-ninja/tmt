@@ -2,6 +2,7 @@ package page
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -397,17 +399,26 @@ func anyList(v any) []any {
 	return list
 }
 
-// AttachmentSelectors lists the document and live comment attachments whose
-// ID starts with prefix, as selectors this view can resolve.
-func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelector {
-	var out []colabmodel.AttachmentSelector
-	add := func(value any, sel colabmodel.AttachmentSelector) {
+// AttachmentCandidate is one attachment a page lists, in export order.
+type AttachmentCandidate struct {
+	Source     string
+	Selector   colabmodel.AttachmentSelector
+	Descriptor colabmodel.AttachmentDescriptor
+}
+
+// AttachmentCandidates lists the document attachments, then each writer's
+// live current-epoch comment files by (message, revision), as the export
+// and the browser order them. Unparsable entries are left out.
+func (v *View) AttachmentCandidates() []AttachmentCandidate {
+	a := v.snapshot.Authority
+	var out []AttachmentCandidate
+	add := func(source string, value any, sel colabmodel.AttachmentSelector) {
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return
 		}
 		d, err := colabmodel.ParseAttachmentDescriptor(raw)
-		if err != nil || !strings.HasPrefix(d.AttachmentID, prefix) {
+		if err != nil {
 			return
 		}
 		hash, err := d.Hash()
@@ -415,20 +426,54 @@ func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelecto
 			return
 		}
 		sel.AttachmentID, sel.DescriptorHash = d.AttachmentID, hex.EncodeToString(hash[:])
-		out = append(out, sel)
+		out = append(out, AttachmentCandidate{source, sel, d})
 	}
 	for _, value := range anyList(object(v.Content["meta"])["attachments"]) {
-		add(value, colabmodel.AttachmentSelector{Kind: "document-current", ContentRevision: v.Revision})
+		add("document", value, colabmodel.AttachmentSelector{Kind: "document-current", ContentRevision: v.Revision})
 	}
-	for writer, roots := range v.Own {
-		for _, value := range object(roots["messages"]) {
+	writers := make([]string, 0, len(v.Own))
+	for writer := range v.Own {
+		writers = append(writers, writer)
+	}
+	slices.Sort(writers)
+	epoch := number(a.Policy.Epoch)
+	for _, writer := range writers {
+		type live struct {
+			id       string
+			revision uint64
+			message  Object
+		}
+		var messages []live
+		for key, value := range object(v.Own[writer]["messages"]) {
+			id, revision, ok := strings.Cut(key, ":")
 			m := object(value)
-			if m["kind"] != "comment" || m["deleted"] != false || m["senderDevice"] != writer {
+			n, err := strconv.ParseUint(revision, 10, 64)
+			if !ok || err != nil || m["kind"] != "comment" || m["deleted"] != false || m["senderDevice"] != writer || m["messageId"] != id || m["revision"] != revision || m["spaceId"] != a.Space || m["pageId"] != a.Page || m["epoch"] != epoch {
 				continue
 			}
-			for _, file := range anyList(m["attachments"]) {
-				add(file, colabmodel.AttachmentSelector{Kind: "message", WriterID: writer, MessageID: str(m["messageId"]), MessageRevision: str(m["revision"])})
+			messages = append(messages, live{id, n, m})
+		}
+		slices.SortFunc(messages, func(x, y live) int {
+			if c := strings.Compare(x.id, y.id); c != 0 {
+				return c
 			}
+			return cmp.Compare(x.revision, y.revision)
+		})
+		for _, m := range messages {
+			for _, file := range anyList(m.message["attachments"]) {
+				add("message", file, colabmodel.AttachmentSelector{Kind: "message", WriterID: writer, MessageID: m.id, MessageRevision: str(m.message["revision"])})
+			}
+		}
+	}
+	return out
+}
+
+// AttachmentSelectors lists the attachments whose ID starts with prefix.
+func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelector {
+	var out []colabmodel.AttachmentSelector
+	for _, c := range v.AttachmentCandidates() {
+		if strings.HasPrefix(c.Selector.AttachmentID, prefix) {
+			out = append(out, c.Selector)
 		}
 	}
 	return out

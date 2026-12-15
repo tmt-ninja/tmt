@@ -273,13 +273,35 @@ type AttachmentRead struct {
 var ErrAttachmentNotFound = errors.New("COLAB_ATTACHMENT_NOT_FOUND")
 
 func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
-	var req struct {
-		Version    int    `json:"version"`
-		Page       string `json:"page"`
-		Attachment string `json:"attachment"`
+	data, err := s.readAttachment(ctx, body)
+	// A changed reference and a refused one keep their meaning for the caller.
+	switch {
+	case errors.Is(err, page.ErrStaleAttachment), errors.Is(err, objectchannel.ErrStale):
+		err = colabstore.ErrConflict
+	case errors.Is(err, objectchannel.ErrDenied), errors.Is(err, page.ErrInvalid):
+		err = colabstore.ErrDenied
 	}
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) || req.Attachment == "" || len(req.Attachment) > 36 {
+	return data, err
+}
+
+func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
+	// A read names an attachment by ID prefix, or an export names its exact reference.
+	var req struct {
+		Version    int             `json:"version"`
+		Page       string          `json:"page"`
+		Attachment string          `json:"attachment,omitempty"`
+		Reference  json.RawMessage `json:"reference,omitempty"`
+	}
+	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) || (req.Attachment == "") == (req.Reference == nil) || len(req.Attachment) > 36 {
 		return nil, colabstore.ErrInvalid
+	}
+	var exact *colabmodel.AttachmentSelector
+	if req.Reference != nil {
+		sel, err := colabmodel.ParseAttachmentSelector(req.Reference)
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		exact = &sel
 	}
 	client, _ := s.objects.Current()
 	if client == nil {
@@ -292,8 +314,10 @@ func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
 		if err != nil {
 			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, err
 		}
-		found := v.AttachmentSelectors(req.Attachment)
-		if len(found) != 1 {
+		found := []colabmodel.AttachmentSelector{}
+		if exact != nil {
+			found = append(found, *exact)
+		} else if found = v.AttachmentSelectors(req.Attachment); len(found) != 1 {
 			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, ErrAttachmentNotFound
 		}
 		d, err := v.ResolveAttachment(found[0])
