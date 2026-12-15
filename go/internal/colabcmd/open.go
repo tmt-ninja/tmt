@@ -33,6 +33,16 @@ func resolvePage(catalog *colabstore.Catalog, prefix string) (string, error) {
 	return found.ID, nil
 }
 
+// deletedPage is the one deleted page a selector names.
+func deletedPage(catalog *colabstore.Catalog, prefix string) string {
+	for _, p := range catalog.All {
+		if p.Deleted && len(prefix) >= 8 && strings.HasPrefix(p.ID, prefix) {
+			return p.ID
+		}
+	}
+	return ""
+}
+
 func serving(root string) (bool, error) {
 	lock, err := colabstore.AcquireServeLock(root)
 	if errors.Is(err, colabstore.ErrAlreadyServing) {

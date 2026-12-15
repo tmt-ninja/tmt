@@ -120,6 +120,9 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 		ack, err := managementAck(r.OperationID, value)
 		if err == nil && r.Operation == "page.delete" {
 			ack["storage"] = "pending"
+			if storage, ok := value.(object)["storage"]; ok {
+				ack["storage"] = storage
+			}
 		}
 		return ack, err
 	}

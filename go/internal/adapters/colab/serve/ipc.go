@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -100,6 +101,55 @@ type Create struct {
 }
 
 func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
+	value, err := s.commitManagement(ctx, raw)
+	var m Management
+	if err != nil || strict(raw, &m) != nil || m.Operation != "page.delete" {
+		return value, err
+	}
+	ack, ok := value.(object)
+	if !ok {
+		return value, nil
+	}
+	// The tombstone is committed: the page's file data is removed after the
+	// write lock is released, in one bounded request.
+	ack["storage"] = s.removePageFiles(ctx, m.Page)
+	return ack, nil
+}
+
+// removePageFiles removes a deleted page's object namespace through the
+// connected object peer. Without one, Remote frees it when it reconnects.
+func (s *Server) removePageFiles(ctx context.Context, page string) string {
+	client, _ := s.objects.Current()
+	if client == nil {
+		return "pending"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := client.RemoveNamespace(ctx, page, s.deletedPolicy)
+	switch {
+	case err == nil:
+		return "freed"
+	case errors.Is(err, objectchannel.ErrUnavailable):
+		return "pending"
+	}
+	return "unknown"
+}
+
+// deletedPolicy reads a page's deletion from the owner's verified catalog.
+func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.Policy, error) {
+	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return objectchannel.Policy{}, err
+	}
+	for _, p := range catalog.All {
+		if p.ID == page {
+			return objectchannel.Policy{Space: s.Space(), Deleted: p.Deleted}, nil
+		}
+	}
+	return objectchannel.Policy{}, colabstore.ErrDenied
+}
+
+func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) {
 	var m Management
 	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
 		return nil, colabstore.ErrInvalid

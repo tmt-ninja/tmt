@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -185,8 +186,14 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if err := c.local(t.Context(), []string{"delete", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
-	if out := run("delete", id, "--yes"); out["pageId"] != id || out["membershipHead"] == nil {
+	out := run("delete", id, "--yes")
+	if out["pageId"] != id || out["membershipHead"] == nil || out["storage"] != "pending" {
 		t.Fatal(out)
+	}
+	// The same delete again answers its recorded head and the file data state.
+	again := run("delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string))
+	if again["pageId"] != id || again["storage"] != "pending" || fmt.Sprint(again["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
+		t.Fatal("repeated delete", again, out)
 	}
 	for _, row := range run("ls", "--archived")["pages"].([]any) {
 		if p := row.(object); p["pageId"] == id && p["deleted"] != true && p["archived"] != true {

@@ -53,7 +53,7 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 			return colabstore.ErrConflict
 		}
 		if m.Revision != "" && m.Revision != catalog.Revision {
-			if m.Operation != "page.archive" && m.Operation != "page.unarchive" {
+			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" {
 				return colabstore.ErrConflict
 			}
 			expected, ok := colabmodel.Decimal(m.Revision, false)
@@ -91,8 +91,12 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 	if err != nil {
 		return "", nil, err
 	}
+	if replay != nil && m.Operation == "page.delete" {
+		// A repeated delete frees what the first could not reach.
+		replay, err = withStorage(ctx, root, s, m.Page, replay)
+	}
 	if replay != nil {
-		return m.Space, replay, nil
+		return m.Space, replay, err
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
@@ -284,4 +288,29 @@ func Compact(ctx context.Context, root, exe, id string) (object, error) {
 		return nil, err
 	}
 	return s.owner.CompactPage(ctx, v, s.local)
+}
+
+// filesRemovePath asks the running owner to free a deleted page's file data.
+const filesRemovePath = local + "page-files-remove"
+
+// withStorage adds to a replayed delete what freeing its file data says.
+func withStorage(ctx context.Context, root string, s *Server, page string, replay []byte) ([]byte, error) {
+	var ack object
+	if err := json.Unmarshal(replay, &ack); err != nil {
+		return nil, err
+	}
+	ack["storage"] = "pending"
+	if s == nil {
+		raw, err := json.Marshal(object{"version": 1, "page": page})
+		if err != nil {
+			return nil, err
+		}
+		var reply struct {
+			Storage string `json:"storage"`
+		}
+		if code, data, err := Post(ctx, root, filesRemovePath, raw); err == nil && code == 200 && strict(data, &reply) == nil && reply.Storage != "" {
+			ack["storage"] = reply.Storage
+		}
+	}
+	return json.Marshal(ack)
 }

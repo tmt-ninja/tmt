@@ -86,6 +86,7 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 	var ack struct {
 		OperationID    string
 		MembershipHead colabmodel.PublicationHead
+		Storage        string
 	}
 	if json.Unmarshal(raw, &ack) != nil || ack.OperationID != m.ID {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
@@ -100,7 +101,11 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 		_, err = fmt.Fprintln(c.out, m.Page, description)
 		return err
 	}
-	return c.print(object{"pageId": m.Page, "operationId": m.ID, "expectedRevision": m.Revision, "membershipHead": ack.MembershipHead})
+	out := object{"pageId": m.Page, "operationId": m.ID, "expectedRevision": m.Revision, "membershipHead": ack.MembershipHead}
+	if ack.Storage != "" {
+		out["storage"] = ack.Storage
+	}
+	return c.print(out)
 }
 
 func (c *command) archive(ctx context.Context, verb string, args []string) error {
@@ -139,6 +144,10 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 			return err
 		}
 		id, err := resolvePage(catalog, selector)
+		// A delete retried under its operation names the page it deleted.
+		if err != nil && err.Error() == "COLAB_PAGE_DELETED" && verb == "delete" && operation != "" {
+			id, err = deletedPage(catalog, selector), nil
+		}
 		if err != nil {
 			return err
 		}

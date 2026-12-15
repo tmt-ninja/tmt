@@ -311,6 +311,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + AttachReadPath:
 		data, err := s.attachRead(ctx, body)
 		result(w, data, err)
+	case "POST " + filesRemovePath:
+		var req struct {
+			Version int    `json:"version"`
+			Page    string `json:"page"`
+		}
+		if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+			deny(w, 400)
+			return
+		}
+		respond(w, 200, object{"storage": s.removePageFiles(ctx, req.Page)})
 	case "POST " + reclaimPath:
 		var req struct {
 			Version int    `json:"version"`
