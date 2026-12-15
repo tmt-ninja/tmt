@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"io"
 	"math"
+	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -221,9 +222,11 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		}
 	}
 	if err != nil {
-		// A missing socket and ESRCH independently prove loss. Preserve
-		// other tmux failures so inaccessible evidence never retires a row.
-		if _, socketErr := os.Lstat(recorded.Socket); !observe && errors.Is(socketErr, os.ErrNotExist) {
+		// A missing or refusing socket, with the recorded server process
+		// gone, proves loss. Preserve other tmux failures (a denied socket,
+		// a server that does not answer) so inaccessible evidence never
+		// retires a row.
+		if !observe && socketServerGone(ctx, recorded.Socket) {
 			if dead := absentRecordedServer(ctx, recorded); dead.State == core.EndpointProbeDead {
 				return dead, details, nil
 			}
@@ -282,6 +285,35 @@ func ProbeFailureIsUnknown(ctx context.Context, socket string, err error) bool {
 		}
 	}
 	return true
+}
+
+// socketServerGone reports a socket with no server behind it: the path is
+// missing, or it is a socket that refuses connections, as one left behind by
+// a server that exited without removing it. Any other answer (a denied or
+// unreadable path, a dial that times out) is not evidence of loss.
+func socketServerGone(ctx context.Context, socket string) bool {
+	var dialer net.Dialer
+	return socketServerGoneWithDial(ctx, socket, dialer.DialContext)
+}
+
+func socketServerGoneWithDial(ctx context.Context, socket string,
+	dial func(context.Context, string, string) (net.Conn, error),
+) bool {
+	info, err := os.Lstat(socket)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || info.Mode()&os.ModeSocket == 0 || ctx.Err() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	conn, err := dial(ctx, "unix", socket)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return sys.SocketConnectionRefused(err)
 }
 
 func absentRecordedServer(ctx context.Context, recorded core.ServerEvidence) core.EndpointProbe {

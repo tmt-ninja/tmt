@@ -3057,12 +3057,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   answer and the recovery inside status are not applied there.
   (3) A dead server whose socket file is still there: native's probe is
   Dead on ESRCH for the recorded PID alone (tmux/mod.rs probe_death), so
-  status says Gone and the talk is queued offline; Go's
-  absentRecordedServer also needs the socket file gone, so its listing
+  status says Gone and the talk is queued offline. Go's
+  absentRecordedServer also needs the socket gone or refusing
+  connections (`socketServerGone`, #7841), which a server that exited
+  leaves; with that, Go answers Dead like native. Only a socket that
+  still accepts connections while the recorded PID is gone differs: Go
   returns the command's error and talk refuses at preparation with
   RECONCILIATION_FAILED and the Restore access suggestion, nothing
-  stored. Before this item it refused at send time. Ben decides
-  absentRecordedServer's extra condition at the gap review.
+  stored. Ben decides that remaining condition at the gap review.
   tmux call count for a named talk (owner: core-opus; native's counts
   bind, Ben 12-05). Observed in run 47811977815
   (`TestNamedTalkPreparationMatchesNative`, a member bound with `add`,
