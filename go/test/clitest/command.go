@@ -76,6 +76,31 @@ func LinkBuild(ctx context.Context, dst, pkg string, flags ...string) error {
 	return os.Link(path, dst)
 }
 
+// LinkScript hard-links an executable script with this content into dst.
+// The script is written once under the guarded process roots, so no world
+// ever opens an executed inode for writing while other tests fork (#7731).
+func LinkScript(dst, script string) error {
+	if buildRoot == "" {
+		return errors.New("script outside guarded process roots")
+	}
+	write := sync.OnceValues(func() (string, error) {
+		dir, err := os.MkdirTemp(buildRoot, "script-")
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(dir, "script")
+		return path, os.WriteFile(path, []byte(script), 0700)
+	})
+	entry, _ := scripts.LoadOrStore(script, write)
+	path, err := entry.(func() (string, error))()
+	if err != nil {
+		return err
+	}
+	return os.Link(path, dst)
+}
+
+var scripts sync.Map
+
 // CopyBuild gives each world its own executable inode.
 func CopyBuild(ctx context.Context, dst, pkg string, flags ...string) error {
 	path, err := CachedBuild(ctx, pkg, flags...)
@@ -604,6 +629,7 @@ func BeginProcessRoots() (func() error, error) {
 	cleanup := func() error {
 		buildRoot = ""
 		builds.Clear()
+		scripts.Clear()
 		return os.RemoveAll(dir)
 	}
 	fixtureHome := filepath.Join(dir, "home")
