@@ -20,6 +20,12 @@ const executableStub = "#!/bin/sh\n. \"$0.sh\"\n"
 // beside it is only read.
 func writeExecutable(t *testing.T, path, body string) {
 	t.Helper()
+	writeRawExecutable(t, path, boardReadsAsCommands+body)
+}
+
+// writeRawExecutable is a fake that sees every request as sent.
+func writeRawExecutable(t *testing.T, path, body string) {
+	t.Helper()
 	if err := os.WriteFile(path+".sh", []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +41,26 @@ func fakeTMT(t *testing.T, script string) *Core {
 	writeExecutable(t, path, script+"\n")
 	return &Core{executable: path}
 }
+
+// boardReadsAsCommands lets a fake Core written for commands answer the
+// board API reads Core serves from the same documents (contracts/
+// extension-api.md): board.rooms is `room list --json` and board.inbox is
+// `inbox --identity <id> --limit <n> --json`. Any other request reaches the
+// script unchanged. A fake that must see the request itself (to prove no
+// process starts) uses writeRawExecutable.
+const boardReadsAsCommands = `if [ "$1" = api ] && [ $# -eq 1 ] && [ -z "$TMT_FAKE_API" ]; then
+  request=$(cat)
+  case "$request" in
+  *'"operation":"board.rooms"'*) TMT_FAKE_API=1 exec "$0" room list --json ;;
+  *'"operation":"board.inbox"'*)
+    id=$(printf '%s' "$request" | sed -E 's/.*"identityId":"([^"]*)".*/\1/')
+    limit=$(printf '%s' "$request" | sed -E 's/.*"limit":([0-9]+).*/\1/')
+    TMT_FAKE_API=1 exec "$0" inbox --identity "$id" --limit "$limit" --json ;;
+  esac
+  printf '%s\n' "$request" | TMT_FAKE_API=1 "$0" "$@"
+  exit $?
+fi
+`
 
 func TestDiscoveryUsesAnAbsoluteSuppliedPathOrPath(t *testing.T) {
 	if _, err := discoverCoreWith("relative/tmt", true, ""); err == nil || err.Message != "TMT_EXECUTABLE must be an absolute path." {

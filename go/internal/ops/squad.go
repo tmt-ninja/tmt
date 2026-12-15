@@ -146,9 +146,10 @@ func namedRoom(name string, shown any, err *SquadError) (*Squad, *SquadError) {
 	return nil, err
 }
 
-// ListSquads lists squad rooms in Core's order.
+// ListSquads lists squad rooms in Core's order (board.rooms: the
+// `room list` document, read on the API session without a process).
 func ListSquads(core *Core) ([]Squad, *SquadError) {
-	listed, err := core.JSON("room", "list")
+	listed, err := core.API("board.rooms", Obj())
 	if err != nil {
 		return nil, err
 	}
