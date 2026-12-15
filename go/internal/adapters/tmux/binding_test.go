@@ -626,3 +626,56 @@ func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
 		t.Fatalf("%d sets, %d refused: the race did not happen", sets, refused)
 	}
 }
+
+// Only a missing socket or one that refuses connections proves its server
+// gone; a denied, unanswered, live or non-socket path stays unknown (#7841).
+func TestSocketServerGoneOnlyOnMissingOrRefusingSocket(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("/tmp", "tmt-gone-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	stale := filepath.Join(dir, "stale")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: stale, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(dir, "live")
+	liveListener, err := net.ListenUnix("unix", &net.UnixAddr{Name: live, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = liveListener.Close() })
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var dialer net.Dialer
+	failing := func(err error) func(context.Context, string, string) (net.Conn, error) {
+		return func(context.Context, string, string) (net.Conn, error) { return nil, err }
+	}
+	for _, tc := range []struct {
+		name   string
+		socket string
+		dial   func(context.Context, string, string) (net.Conn, error)
+		want   bool
+	}{
+		{name: "missing", socket: filepath.Join(dir, "missing"), dial: dialer.DialContext, want: true},
+		{name: "refusing", socket: stale, dial: dialer.DialContext, want: true},
+		{name: "live", socket: live, dial: dialer.DialContext},
+		{name: "not a socket", socket: file, dial: dialer.DialContext},
+		{name: "permission denied", socket: stale, dial: failing(os.ErrPermission)},
+		{name: "timed out", socket: stale, dial: failing(context.DeadlineExceeded)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := socketServerGoneWithDial(t.Context(), tc.socket, tc.dial); got != tc.want {
+				t.Fatalf("socketServerGone(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}

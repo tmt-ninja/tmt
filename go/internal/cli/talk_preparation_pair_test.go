@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,18 +35,15 @@ import (
 //   - pane gone: the request is queued for the inbox.
 //   - server unreachable: its socket is hidden while its process lives.
 //     recipient_failure (target.rs :171-197), and nothing is stored.
-//   - dead server, stale socket file: a recorded divergence (PORTING, talk
-//     preparation status (3)). Native's probe is Dead on ESRCH alone and the
-//     talk is queued like a gone pane; Go's listing keeps the tmux error
-//     while the socket file exists and refuses, storing nothing. A change to
-//     absentRecordedServer turns this row equal.
+//   - dead server, stale socket: the server is gone and its socket refuses
+//     connections. Both arms queue the talk like a gone pane (#7841).
 //
 // Three more rows are about order (native settles the recipient before the
 // sender and before room membership): an unknown sender or a room the
 // recipient is not in, each with the unreachable server, and an unknown
 // sender with a healthy recipient, whose row also carries what was written.
 //
-// The documents of every case but the dead server are compared across the arms. The
+// The documents of every case are compared across the arms. The
 // tmux command lists are logged for each arm and held to the three read-only
 // commands; their exact per-arm lists follow this run (PORTING: named talk
 // tmux calls).
@@ -442,11 +440,16 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				found, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
 				return err == nil && found.State == runtime.Gone, nil
 			})
-			// The stale file is the socket inode tmux leaves behind when
-			// its server is killed (observed on Linux, run 47811977815); a
-			// plain file stands in only where tmux removed it.
+			// The stale socket is the inode tmux leaves behind when its
+			// server is killed (observed on Linux, run 47811977815); a
+			// socket without a listener stands in only where tmux removed it.
 			if _, err := os.Lstat(dead.Socket); os.IsNotExist(err) {
-				if err := os.WriteFile(dead.Socket, nil, 0600); err != nil {
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: dead.Socket, Net: "unix"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				listener.SetUnlinkOnClose(false)
+				if err := listener.Close(); err != nil {
 					t.Fatal(err)
 				}
 			} else if err != nil {
@@ -455,18 +458,10 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			before = attempts()
 			rows["dead server, stale socket"] = talk("dead server, stale socket", "Rook", "stale row", "--detach", "--json")
 			stored := attempts() != before
-			if native {
-				// Queued exactly like a gone pane.
-				want := strings.NewReplacer("Quill", "Rook", "quill", "rook", "<remote>", "<dead>").Replace(rows["pane gone"])
-				if rows["dead server, stale socket"] != want || !stored {
-					t.Errorf("native dead server (stored %t):\n%s\nwant its gone-pane document:\n%s", stored, rows["dead server, stale socket"], want)
-				}
-			} else {
-				want := `status=1 stdout={"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (tmux exit 1).",` +
-					`"suggestion":"Restore access to the tmux server at '<dead>' and retry this command."}}` + "\n stderr="
-				if rows["dead server, stale socket"] != want || stored {
-					t.Errorf("Go dead server (stored %t):\n%s\nwant\n%s", stored, rows["dead server, stale socket"], want)
-				}
+			// Queued exactly like a gone pane.
+			want := strings.NewReplacer("Quill", "Rook", "quill", "rook", "<remote>", "<dead>").Replace(rows["pane gone"])
+			if rows["dead server, stale socket"] != want || !stored {
+				t.Errorf("%s dead server (stored %t):\n%s\nwant its gone-pane document:\n%s", implementation.name, stored, rows["dead server, stale socket"], want)
 			}
 			for _, row := range []string{"ready", "ready, recorded runtime", "marker unset", "another binding's marker", "pane gone", "server unreachable", "unknown sender, server unreachable",
 				"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
@@ -475,8 +470,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 		})
 	}
 	// The reads of each row, by server. Native's are the oracle and both
-	// arms are held to them, except the dead server's row, whose answers
-	// differ (PORTING, absent recorded server).
+	// arms are held to them.
 	const callerReads = " caller:display-message caller:show-options caller:pane caller:capture"
 	wantReads := map[string]string{
 		"ready":                                 "recipient:pane recipient:pane recipient:pane" + callerReads,
@@ -486,10 +480,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 		"unknown sender, server unreachable":    "recipient:pane recipient:pane caller:capture",
 		"not a room member, server unreachable": "recipient:pane recipient:pane caller:capture",
 		"unknown sender, healthy recipient":     "recipient:pane recipient:pane recipient:pane caller:capture",
-	}
-	deadReads := map[string]string{
-		"Rust": "dead:pane" + callerReads,
-		"Go":   "dead:pane dead:pane caller:capture",
+		"dead server, stale socket":             "dead:pane" + callerReads,
 	}
 	for arm, rows := range lists {
 		for row, want := range wantReads {
@@ -497,16 +488,13 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				t.Errorf("%s %s read\n%s\nwant\n%s", arm, row, rows[row], want)
 			}
 		}
-		if row := "dead server, stale socket"; rows[row] != deadReads[arm] {
-			t.Errorf("%s %s read\n%s\nwant\n%s", arm, row, rows[row], deadReads[arm])
-		}
 	}
 	oracle, ok := documents["Rust"]
 	if !ok {
 		return
 	}
 	for _, row := range []string{"ready", "ready, recorded runtime", "marker unset", "another binding's marker", "pane gone", "server unreachable", "unknown sender, server unreachable",
-		"not a room member, server unreachable", "unknown sender, healthy recipient"} {
+		"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
 		if documents["Go"][row] != oracle[row] {
 			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])
 		}

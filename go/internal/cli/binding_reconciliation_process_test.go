@@ -4,6 +4,9 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -612,6 +617,63 @@ func TestBindingReconciliationProcess(t *testing.T) {
 				if row["retired_at_ms"] == nil {
 					t.Fatal("an identity was not retired")
 				}
+			}
+		})
+	})
+
+	// A bare kill-server can leave its socket behind. A socket that refuses
+	// connections, with the recorded server process gone, is conclusive
+	// foreign loss like a missing socket (#7841).
+	t.Run("foreign loss behind a refusing socket", func(t *testing.T) {
+		t.Parallel()
+		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			observer, _ := w.paneCaller()
+			temporary, server := w.paneCaller()
+			bob := temporary.jsonCommand("name", "Bob")
+			saved := *temporary
+			saved.env = maps.Clone(temporary.env)
+			saved.env["TMUX_PANE"] = strings.TrimSpace(server.Run("split-window", "-d", "-P", "-F", "#{pane_id}"))
+			carol := saved.jsonCommand("name", "Carol", "-s")
+			pid, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "#{pid}")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Killing this server is allowed only because this test started
+			// it, on a private socket tmuxtest asserted is not the host's.
+			server.Run("kill-server")
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				found, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
+				return err == nil && found.State == runtime.Gone, nil
+			})
+			// tmux may unlink its socket on a clean exit; leave one behind
+			// as an abrupt exit does, without a listener.
+			if _, err := os.Lstat(server.Socket); errors.Is(err, os.ErrNotExist) {
+				listener, err := net.Listen("unix", server.Socket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				listener.(*net.UnixListener).SetUnlinkOnClose(false)
+				if err := listener.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if info, err := os.Lstat(server.Socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+				t.Fatalf("stale socket %v %v", info, err)
+			}
+			if conn, err := net.Dial("unix", server.Socket); err == nil || !strings.Contains(err.Error(), "connection refused") {
+				if conn != nil {
+					_ = conn.Close()
+				}
+				t.Fatalf("stale socket does not refuse: %v", err)
+			}
+			requireJSONEqual(t, "list after foreign loss", listedIdentities(t, observer),
+				[]map[string]any{offlineRow(carol["id"].(string), "Carol", "saved")})
+			retired := map[any]bool{}
+			for _, row := range w.rows("SELECT id, retired_at_ms FROM identities") {
+				retired[row["id"]] = row["retired_at_ms"] != nil
+			}
+			if len(retired) != 2 || !retired[bob["id"]] || retired[carol["id"]] {
+				t.Fatalf("retired %v", retired)
 			}
 		})
 	})
