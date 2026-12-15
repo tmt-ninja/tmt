@@ -39,6 +39,11 @@ func TestChangeCursorProcessLiveHost(t *testing.T) {
 		}
 		// A bound pane that the reads below reconcile every time.
 		caller.jsonCommand("name", "Ada")
+		// Seed the remembered session before the foreground owner can write.
+		const sessionID = "12345678-1234-4234-8234-123456789abc"
+		w.createdIdentity("Bob")
+		w.mutate(`INSERT INTO identity_session_preferences (identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id)
+			SELECT id, 'claude', 'claude', 'default', ` + sqlText(sessionID) + ` FROM identities WHERE name = 'Bob'`)
 		// A second pane with a running foreground session.
 		shell := scenario.shell()
 		scenario.typeCommand(shell, scenario.paneEnv(filepath.Join(w.sandbox, "cursor home")), filepath.Join(w.sandbox, "runner.log"),
@@ -69,10 +74,12 @@ func TestChangeCursorProcessLiveHost(t *testing.T) {
 			return rows[0]["runtime_state"]
 		}
 		wait("running admission", func() bool { return runtime() == "running" })
-		// A remembered session for the running identity.
-		w.mutate(`INSERT OR REPLACE INTO identity_session_preferences (identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id)
-			SELECT id, 'claude', 'claude', 'default', '12345678-1234-4234-8234-123456789abc' FROM identities WHERE name = 'Bob'`)
 
+		rows := w.rows(`SELECT provider_session_id FROM identity_session_preferences
+			JOIN identities ON identity_id = identities.id WHERE name = 'Bob'`)
+		if len(rows) != 1 || rows[0]["provider_session_id"] != sessionID {
+			t.Fatalf("running Bob lost remembered session: %v", rows)
+		}
 		settled := cursor()
 		for round := range 3 {
 			for _, args := range [][]string{{"ls"}, {"ls", "--here"}, {"inbox", "--identity", "Ada"}, {"inbox", "--identity", "Bob"}} {
