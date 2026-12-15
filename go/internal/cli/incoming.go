@@ -233,9 +233,17 @@ func readParty(records core.IdentityReader, id core.IdentityID) (*partyDocument,
 }
 
 func (app application) inbox(ctx context.Context, me, from *core.Identity, limit uint64) output.Report {
-	page, err := app.requests.Inbox(ctx, core.InboxQuery{Recipient: me.ID, Originator: identityID(from), Limit: limit})
+	report, err := app.readInbox(ctx, me, from, limit)
 	if err != nil {
 		return incomingFailure(err)
+	}
+	return report
+}
+
+func (app application) readInbox(ctx context.Context, me, from *core.Identity, limit uint64) (inboxReport, error) {
+	page, err := app.requests.Inbox(ctx, core.InboxQuery{Recipient: me.ID, Originator: identityID(from), Limit: limit})
+	if err != nil {
+		return inboxReport{}, err
 	}
 	items := make([]inboxItemDocument, 0, len(page.Items))
 	parties := make(map[core.IdentityID]*partyDocument)
@@ -265,9 +273,9 @@ func (app application) inbox(ctx context.Context, me, from *core.Identity, limit
 		}
 		return nil
 	}); err != nil {
-		return incomingFailure(err)
+		return inboxReport{}, err
 	}
-	return inboxReport{Identity: identityJSON(me), Items: items, More: page.More}
+	return inboxReport{Identity: identityJSON(me), Items: items, More: page.More}, nil
 }
 
 func (app application) answer(ctx context.Context, root home.Root, me, from *core.Identity, id *core.RequestID, body string) output.Report {

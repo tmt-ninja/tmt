@@ -756,11 +756,13 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 	})
 }
 
+const absentRecipientInput = `{"identityId":"00000000-0000-4000-8000-000000000000"}`
+
 // admissionInputs are the probe's input shapes, sent to every operation.
 // Native refuses every non-object input at admission (3f2e157862, #7163),
 // so arrays, including one that serde could bind by position, pair too.
 var admissionInputs = []string{"{}", "null", "[]", `["x"]`, "1", `"x"`, `{"unknown":1}`,
-	`{"identityId":"not-a-uuid"}`, `{"identityId":"00000000-0000-4000-8000-000000000000"}`}
+	`{"identityId":"not-a-uuid"}`, absentRecipientInput}
 
 var (
 	observedAtMs = regexp.MustCompile(`"observedAtMs":\d+`)
@@ -769,10 +771,10 @@ var (
 )
 
 // Both runtimes get the same admission inputs for every advertised operation.
-// Digest requires fields absent from every probe. The Go board reads accept
-// only {} among these probes. All shared answers must match byte for byte
-// (stdout, stderr and status). The
-// normalizer masks only what differs by construction: observedAtMs values,
+// Digest rejects all probes. The inbox admits a canonical but absent recipient
+// through validation. The other Go board reads accept only {} among the probes.
+// Shared answers must match byte for byte (stdout, stderr and status).
+// The normalizer masks only what differs by construction: observedAtMs values,
 // the path-derived skills rootsStamp, the sandbox root, the identity this
 // test creates, and the user identity's generated id in user.* answers.
 func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
@@ -815,7 +817,10 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 				}
 				continue
 			}
-			const refusal = `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}` + "\n||1"
+			refusal := `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}` + "\n||1"
+			if op == "board.inbox" && input == absentRecipientInput {
+				refusal = `{"error":{"code":"IDENTITY_NOT_FOUND","message":"The inbox identity was not found."}}` + "\n||1"
+			}
 			if got != refusal {
 				t.Errorf("%s %s: got %q, want %q", op, input, got, refusal)
 			}
@@ -825,7 +830,7 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 		checkGoOnly(op, "")
 	}
 	expected = append(expected, operations["native"]...)
-	fields := map[string]string{"board.flow": "cursor", "board.members": "identities", "board.config": "resolved"}
+	fields := map[string]string{"board.flow": "cursor", "board.members": "identities", "board.config": "resolved", "board.rooms": "rooms"}
 	for _, op := range parity.BoardOperations() {
 		checkGoOnly(op, fields[op])
 	}

@@ -5,7 +5,9 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func (app application) boardReads(root home.Root) api.BoardReads {
@@ -14,6 +16,19 @@ func (app application) boardReads(root home.Root) api.BoardReads {
 			b := newBindingCLI(store, app.caller.lookup)
 			b.root = root
 			return b.boardMembers(ctx)
+		},
+		Rooms: func(ctx context.Context, store *storage.Storage) (any, error) {
+			var report roomReport
+			err := store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				report.rooms, err = tx.Rooms().ListActive()
+				return err
+			})
+			return report.JSON(), err
+		},
+		Inbox: func(ctx context.Context, store *storage.Storage, recipient *core.Identity, limit uint64) (any, error) {
+			reader := application{store: store, requests: storage.NewRequestService(store, wallClock{})}
+			return reader.readInbox(ctx, recipient, nil, limit)
 		},
 		Config: func(ctx context.Context) (any, error) {
 			files, err := configFiles(root)

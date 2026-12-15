@@ -259,7 +259,7 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 	// A session gets a fresh budget for each frame. Never time out a mutation
 	// on account of a preceding read.
 	switch request.Operation {
-	case boardFlow, boardMembers, boardConfig, opsRoomsRoster, opsRequestsList, opsRequestsShow, opsChangesCursor,
+	case boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsRoomsRoster, opsRequestsList, opsRequestsShow, opsChangesCursor,
 		opsReferencesResolve, opsIdentitiesStatus, opsResponsesRecent, opsResponsesTimeline:
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, storage.ReadTimeout)
@@ -414,7 +414,7 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = limits
-	case boardFlow, boardMembers, boardConfig:
+	case boardFlow, boardMembers, boardConfig, boardRooms, boardInbox:
 		result, fault := s.respondBoard(ctx, request, now)
 		if fault != nil {
 			return encodeFault(fault)
@@ -840,7 +840,7 @@ var nativeOperationOrder = []string{
 	"references.resolve", "identities.status", "identity.meta.apply", "identity.rename", "identity.stop",
 	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
-	boardFlow, boardMembers, boardConfig,
+	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox,
 }
 
 func supportedOperations() []string {

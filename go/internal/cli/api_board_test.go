@@ -6,6 +6,62 @@ import (
 	"testing"
 )
 
+func TestBoardRoomsAndInboxMatchCLIWithoutAcknowledging(t *testing.T) {
+	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
+		recipient := w.createdIdentity("Recipient")["id"].(string)
+		w.createdIdentity("Sender")
+		for _, populated := range []bool{false, true} {
+			wantRooms, wantItems := 0, 0
+			if populated {
+				wantRooms, wantItems = 1, 2
+				w.jsonCommand("room", "create", "squad-test")
+				w.jsonCommand("room", "join", "squad-test", "--identity", recipient)
+				for _, message := range []string{"one", "two"} {
+					w.jsonCommand("talk", "Recipient", message, "--detach", "--identity", "Sender")
+				}
+			}
+			rooms := w.jsonCommand("room", "list")
+			inbox := w.jsonCommand("inbox", "--identity", recipient)
+			page := w.jsonCommand("inbox", "--identity", recipient, "--limit", "1")
+			if page["more"] != populated || len(rooms["rooms"].([]any)) != wantRooms || len(inbox["items"].([]any)) != wantItems {
+				t.Fatalf("unexpected fixture: %v %v", rooms, page)
+			}
+			before := w.everyTable()
+			var requests strings.Builder
+			var want []map[string]any
+			for _, tc := range []struct {
+				op    string
+				input map[string]any
+				doc   map[string]any
+			}{
+				{"board.rooms", map[string]any{}, rooms},
+				{"board.inbox", map[string]any{"identityId": recipient}, inbox},
+				{"board.inbox", map[string]any{"identityId": recipient, "limit": 1}, page},
+				{"board.inbox", map[string]any{"identityId": recipient, "limit": 200}, inbox},
+			} {
+				got := w.api(tc.op, tc.input, "")
+				if got.status != 0 || !reflect.DeepEqual(got.body, tc.doc) {
+					t.Fatalf("%s: %+v want %+v", tc.op, got, tc.doc)
+				}
+				requests.WriteString(apiLine(tc.op, tc.input) + "\n")
+				want = append(want, tc.doc)
+			}
+			result := w.must(w.start(w.sandbox, nil, []byte(requests.String()), "api", "--session"))
+			if got := ndjsonFrames(t, result.Stdout); result.ExitCode != 0 || len(result.Stderr) != 0 || !reflect.DeepEqual(got, want) {
+				t.Fatalf("session %+v want %+v, stderr %q", got, want, result.Stderr)
+			}
+			missing := w.api("board.inbox", map[string]any{"identityId": newUUID()}, "")
+			if missing.status != 1 || field(missing.body, "error.code") != "IDENTITY_NOT_FOUND" {
+				t.Fatalf("missing recipient: %+v", missing)
+			}
+			if !reflect.DeepEqual(before, w.everyTable()) {
+				t.Fatal("board read changed stored rows")
+			}
+		}
+		w.requireNoTmux()
+	})
+}
+
 // The board operations postdate the frozen native CLI. Use the ordinary
 // commands of the same executable as the independent wire oracle.
 func TestBoardSessionMatchesCLIWithoutChangingRecords(t *testing.T) {

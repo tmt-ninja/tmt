@@ -17,7 +17,7 @@ func DigestOperations() []string {
 
 // BoardOperations is the ordered suffix added by the Go board reads.
 func BoardOperations() []string {
-	return []string{"board.flow", "board.members", "board.config"}
+	return []string{"board.flow", "board.members", "board.config", "board.rooms", "board.inbox"}
 }
 
 // WantCapabilities preserves every byte outside the added operation names.
