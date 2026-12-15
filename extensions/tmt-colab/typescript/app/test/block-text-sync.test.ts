@@ -1,7 +1,7 @@
 import { textMerge } from '@tmt/colab-client';
 import { describe, expect, it } from 'vite-plus/test';
 import vectors from '../../../contracts/vectors/block-text-merge-v1.json';
-import { BlockTextSync, caretThrough } from '../src/block-text-sync.js';
+import { BlockTextSync, caretThrough, textRedraw } from '../src/block-text-sync.js';
 
 describe('the editor uses the one text merge', () => {
   it('runs the shared vectors through the merge it imports', () => {
@@ -19,6 +19,16 @@ describe('the editor uses the one text merge', () => {
 });
 
 describe('a focused block while the page changes', () => {
+  it('keeps a late key through both the held view and the settling batch (#7710)', () => {
+    const base = 'Ship the stack.X';
+    const typed = base + 'Y';
+    const held = textRedraw(new Set([base, typed]), typed, base, base);
+    expect(held.shown).toBe(typed);
+    const settled = textRedraw(held.texts, held.shown, base, base);
+    expect(settled.shown).toBe(typed);
+    const merged = textRedraw(settled.texts, settled.shown, typed, 'SHIP the stack.XY');
+    expect(merged.shown).toBe('SHIP the stack.XY');
+  });
   it('sends typing as one whole-text op with the text it started from', () => {
     const sync = new BlockTextSync('b', 'Ship the stack');
     sync.typed('Ship the stack today');

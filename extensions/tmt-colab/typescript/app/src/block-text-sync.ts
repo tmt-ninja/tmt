@@ -9,6 +9,23 @@ export const TEXT_MAX_WAIT_MS = 1000;
 /** A character no block text holds, marking the caret while a merge moves it. */
 const CARET = '﷐';
 
+/** Reconcile a page redraw with keys typed since it was prepared. A newly mounted
+ * editor has no seen text, so its initial empty value never counts as typing. */
+export function textRedraw(
+  seen: ReadonlySet<string>,
+  now: string,
+  from: string | undefined,
+  text: string,
+) {
+  const late = from !== undefined && now !== from && seen.has(from);
+  const shown = late ? textMerge.merge(from, text, now, 'both').text : text;
+  const texts = new Set([shown, now]);
+  // A held view and the batch settling can both redraw from the same base.
+  // If the first kept the editor unchanged, the second still needs that base (#7710).
+  if (late && shown === now) texts.add(from);
+  return { late, shown, texts };
+}
+
 /** What the editor shows after the page's text changed. */
 export interface Shown {
   readonly text: string;
