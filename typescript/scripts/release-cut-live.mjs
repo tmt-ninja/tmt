@@ -188,6 +188,7 @@ export async function runReleaseCuts({
   client,
   git,
   live = false,
+  deferred = false,
   date,
   product,
   version,
@@ -211,7 +212,12 @@ export async function runReleaseCuts({
       observe?.({ kind: 'git', operation: args[0], elapsedMs: Date.now() - started });
     }
   };
-  const cut = await timed('capture-main', () => client.main());
+  // A deferred checkout already captured main. A second read could pair
+  // these scripts with a newer component map that they cannot interpret.
+  const cut = await timed('capture-main', () =>
+    deferred ? git(['rev-parse', '--verify', 'HEAD^{commit}']) : client.main()
+  );
+  if (!SHA.test(cut)) throw new Error('Expected an exact main commit for the release cut.');
   git(['fetch', '--quiet', 'origin', 'main', '--tags']);
   git(['merge-base', '--is-ancestor', cut, 'refs/remotes/origin/main']);
   const { map, workspace } = await timed('source', () =>
@@ -386,6 +392,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       git,
       observe,
       live: process.env.LIVE === 'true',
+      deferred: process.env.DEFERRED === 'true',
       product: process.env.PRODUCT || undefined,
       version: process.env.VERSION || undefined,
     });

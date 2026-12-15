@@ -53,6 +53,7 @@ export function runReleaseCuts(input: {
   client: CutClient;
   git: (args: string[]) => string;
   live?: boolean;
+  deferred?: boolean;
   date?: string;
   product?: string;
   version?: string;
