@@ -30,7 +30,14 @@ type wireCursor struct {
 	Seq       string               `json:"seq"`
 	Hash      string               `json:"envelopeHash"`
 }
+type saveHunk struct {
+	OldStart uint32  `json:"oldStart"`
+	Old      string  `json:"old"`
+	New      *string `json:"new"`
+}
+
 type frame struct {
+	Hunks []saveHunk `json:"hunks"`
 	scope
 	Version    int             `json:"version"`
 	Type       string          `json:"type"`
@@ -77,6 +84,17 @@ func parseFrame(raw []byte) (frame, error) {
 		return f, colabstore.ErrInvalid
 	}
 	keys := strings.Fields(names)
+	if _, present := fields["hunks"]; present {
+		if f.Type != "save" || len(f.Hunks) == 0 || len(f.Hunks) > 64 {
+			return f, colabstore.ErrInvalid
+		}
+		for _, h := range f.Hunks {
+			if h.OldStart == 0 || h.Old == "" || h.New == nil {
+				return f, colabstore.ErrInvalid
+			}
+		}
+		keys = append(keys, "hunks")
+	}
 	if len(fields) != len(keys)+5 {
 		return f, colabstore.ErrInvalid
 	}

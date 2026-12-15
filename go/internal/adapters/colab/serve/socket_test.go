@@ -1027,3 +1027,73 @@ func TestBatchRacingResyncNeedsFreshSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorSaveHunksAndConflicts(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	save := func(n int, base, draft string, hunks ...object) object {
+		t.Helper()
+		f.send(t, c, "save", object{"operationId": id(n), "baseSha256": digest([]byte(base)), "sourceSha256": digest([]byte(draft)), "source": encode([]byte(draft)), "hunks": hunks})
+		return receive(t, c, "saveresult")
+	}
+	first := save(81, "first", "other\nfirst\nend", object{"oldStart": 1, "old": "first", "new": "other\nfirst\nend"})
+	if first["state"] != "committed" || first["merged"] != nil {
+		t.Fatal(first)
+	}
+	merged := save(82, "first", "second", object{"oldStart": 1, "old": "first", "new": "second"})
+	want := "other\nsecond\nend"
+	if merged["state"] != "committed" || merged["merged"] != true || merged["sourceSha256"] != digest([]byte(want)) {
+		t.Fatal(merged)
+	}
+	conflict := save(83, "first", "third", object{"oldStart": 1, "old": "first", "new": "third"}, object{"oldStart": 3, "old": "end", "new": ""})
+	if conflict["state"] != "rejected" || conflict["code"] != "COLAB_PATCH_CONFLICT" {
+		t.Fatal(conflict)
+	}
+	if ids := conflict["conflicts"].([]any); len(ids) != 1 || ids[0] != float64(0) {
+		t.Fatal(conflict)
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != want || v.Revision != merged["revision"] {
+		t.Fatal("partial write on conflict")
+	}
+}
+
+func TestEditorSaveHunkPlacement(t *testing.T) {
+	replacement, empty := "changed", ""
+	source := "α\nα\nβ\n"
+	got, conflicts := mergeHunks(source, []saveHunk{{3, "β\n", &empty}, {2, "α", &replacement}})
+	if got != "α\nchanged\n" || len(conflicts) != 0 {
+		t.Fatal(got, conflicts)
+	}
+	got, conflicts = mergeHunks(source, []saveHunk{{3, "α", &empty}, {2, "α\nβ", &empty}, {3, "β", &empty}})
+	if got != "" || len(conflicts) != 2 || conflicts[0] != 0 || conflicts[1] != 2 {
+		t.Fatal(got, conflicts)
+	}
+	if (saveHunk{1, "α", &empty}).place("xα") != -1 {
+		t.Fatal("matched a partial line")
+	}
+}
+
+func TestEditorSaveHunkValidation(t *testing.T) {
+	f := start(t)
+	msg := object{"type": "save", "version": 1, "space": f.Space(), "page": id(1), "epoch": "1", "operationId": id(2), "baseSha256": digest([]byte("a")), "sourceSha256": digest(nil), "source": ""}
+	valid := object{"oldStart": 1, "old": "a", "new": ""}
+	msg["hunks"] = []object{valid}
+	_, err := parseFrame(wire(t, msg))
+	must(t, err)
+	many := make([]object, 65)
+	for i := range many {
+		many[i] = valid
+	}
+	for i, bad := range []any{nil, []object{}, many, []object{{"oldStart": 0, "old": "a", "new": ""}}, []object{{"oldStart": 1, "old": "", "new": "x"}}, []object{{"oldStart": 1, "old": "a"}}, []object{{"oldStart": 1, "old": "a", "new": nil}}} {
+		msg["hunks"] = bad
+		if _, err := parseFrame(wire(t, msg)); err == nil {
+			t.Fatalf("accepted invalid hunks %d", i)
+		}
+	}
+}

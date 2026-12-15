@@ -10,6 +10,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -79,6 +81,9 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 }
 
 func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
+	if base, ok := colabmodel.Binary(f.BaseHash, sha256.Size); !ok || len(base) != sha256.Size {
+		return colabstore.ErrInvalid
+	}
 	if !utf8.Valid(raw) || len(raw) > 2<<20 || digest(raw) != f.SourceHash {
 		return colabstore.ErrInvalid
 	}
@@ -156,10 +161,24 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 			return reject("COLAB_INVALID")
 		}
 	}
+	merged := false
 	if f.Type == "save" {
 		source, ok := view.Content["html"].(string)
-		if !ok || digest([]byte(source)) != f.BaseHash {
+		if !ok {
 			return reject("COLAB_STALE_BASE")
+		}
+		if digest([]byte(source)) != f.BaseHash {
+			if len(f.Hunks) == 0 {
+				return reject("COLAB_STALE_BASE")
+			}
+			next, conflicts := mergeHunks(source, f.Hunks)
+			if len(conflicts) > 0 {
+				return reply(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_PATCH_CONFLICT", "conflicts": conflicts})
+			}
+			if len(next) > 2<<20 {
+				return reject("COLAB_INVALID")
+			}
+			edit.Source, merged = next, true
 		}
 	} else {
 		if f.Type == "metadata" && f.Expected != view.Revision {
@@ -222,6 +241,9 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 		return colabstore.ErrInvalid
 	}
 	result := p.saveResult(f, &out)
+	if merged && out.Status == "committed" {
+		result["merged"], result["sourceSha256"] = true, digest([]byte(edit.Source))
+	}
 	if edit.Receipt != nil && out.Status == "committed" {
 		result["receipt"] = edit.Receipt
 	}
@@ -265,4 +287,65 @@ func (s *Server) disconnect(page string) {
 			p.conn.CloseNow()
 		}
 	}
+}
+
+// An exact line anchor can move. Repeated anchors require the original line.
+func (h saveHunk) place(source string) int {
+	at, match, count := 0, -1, 0
+	line := uint32(1)
+	for row := range strings.Lines(source) {
+		if strings.HasPrefix(source[at:], h.Old) {
+			if line == h.OldStart {
+				return at
+			}
+			match = at
+			count++
+		}
+		at += len(row)
+		line++
+	}
+	if count == 1 {
+		return match
+	}
+	return -1
+}
+
+// Resolve every anchor against the same revision before applying any edit.
+func mergeHunks(source string, hunks []saveHunk) (string, []int) {
+	type placement struct{ from, to, index int }
+	var placed []placement
+	var conflicts []int
+	for i, h := range hunks {
+		at := h.place(source)
+		if at < 0 {
+			conflicts = append(conflicts, i)
+			continue
+		}
+		placed = append(placed, placement{at, at + len(h.Old), i})
+	}
+	sort.SliceStable(placed, func(i, j int) bool {
+		a, b := placed[i], placed[j]
+		if a.from == b.from {
+			return a.to < b.to
+		}
+		return a.from < b.from
+	})
+	for i, p := range placed {
+		if i > 0 && placed[i-1].to > p.from {
+			conflicts = append(conflicts, p.index)
+		}
+	}
+	if len(conflicts) > 0 {
+		sort.Ints(conflicts)
+		return "", conflicts
+	}
+	var out strings.Builder
+	cursor := 0
+	for _, p := range placed {
+		out.WriteString(source[cursor:p.from])
+		out.WriteString(*hunks[p.index].New)
+		cursor = p.to
+	}
+	out.WriteString(source[cursor:])
+	return out.String(), nil
 }
