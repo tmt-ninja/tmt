@@ -89,92 +89,15 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 	}
 	if remove != "" {
 		grant, ok := a.Principal("link", remove)
-		if !ok {
-			return nil, ErrInvalid
-		}
-		if grant.Revoked {
+		if ok && add != nil && (keys.SigningPublic() == grant.Sign || keys.Recipient().PublicKey() == grant.Enc) {
 			return nil, ErrDenied
-		}
-		if add != nil && (keys.SigningPublic() == grant.Sign || keys.Recipient().PublicKey() == grant.Enc) {
-			return nil, ErrDenied
-		}
-		devices, err := linkDevices(ctx, tx, remove)
-		if err != nil {
-			return nil, err
 		}
 		var active []string
-		cuts := []colabmodel.StatementCut{}
-		for _, page := range grant.Pages {
-			log, err := readLog(ctx, tx, key, page)
-			if err != nil {
-				return nil, err
-			}
-			if !log.Policy.Writable() {
-				continue
-			}
-			active = append(active, page)
-			p, err := snapshot(ctx, tx, key, page)
-			if err != nil {
-				return nil, err
-			}
-			for _, cut := range p.Cuts {
-				if !slices.Contains(devices, cut.StreamID) {
-					continue
-				}
-				if len(cuts) >= 512 {
-					return nil, ErrCapacity
-				}
-				wire, err := cut.Encode()
-				if err != nil {
-					return nil, err
-				}
-				cuts = append(cuts, colabmodel.StatementCut{PageID: page, Epoch: strconv.FormatUint(log.Policy.Epoch, 10), Namespace: cut.Namespace, Cut: b64(wire)})
-			}
-		}
-		body, err := json.Marshal(map[string]any{"linkId": remove, "cuts": cuts})
-		if err != nil {
+		if statements, active, err = s.revokeLinkIn(ctx, tx, key, a, remove, statements); err != nil {
 			return nil, err
 		}
-		if statements, err = s.appendOwner(ctx, tx, key, a, "link.remove", body, statements); err != nil {
+		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, active, rotate, statements, wrapLists); err != nil {
 			return nil, err
-		}
-		for _, id := range devices {
-			if _, err = tx.ExecContext(ctx, `UPDATE devices SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE id=?`, id); err != nil {
-				return nil, err
-			}
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE recipients SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE kind='link' AND id=?`, remove); err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM link_admissions WHERE link=?", remove); err != nil {
-			return nil, err
-		}
-		for _, page := range active {
-			p, err := snapshot(ctx, tx, key, page)
-			if err != nil {
-				return nil, err
-			}
-			var outcome []byte
-			err = rotate(p, func(st *colabmodel.StatementEnvelope, change *EpochChange) ([]byte, error) {
-				if outcome != nil || change == nil {
-					return nil, ErrInvalid
-				}
-				data, e := s.applyTransition(ctx, tx, key, p, st, change)
-				outcome = data
-				return data, e
-			})
-			if err != nil {
-				return nil, err
-			}
-			var applied struct {
-				Statements []json.RawMessage `json:"statements"`
-				WrapLists  [][]json.RawMessage
-			}
-			if outcome == nil || json.Unmarshal(outcome, &applied) != nil {
-				return nil, ErrInvalid
-			}
-			statements = append(statements, applied.Statements...)
-			wrapLists = append(wrapLists, applied.WrapLists...)
 		}
 	}
 	if add != nil {
@@ -238,6 +161,104 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 		return nil, err
 	}
 	return outcome, tx.Commit()
+}
+
+// revokeLinkIn removes one live link: it cuts its devices' streams on the
+// pages it reaches, revokes those devices and the link, and answers the
+// writable pages it reached, which the caller rotates.
+func (s *Store) revokeLinkIn(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.Authority, remove string, statements []json.RawMessage) ([]json.RawMessage, []string, error) {
+	grant, ok := a.Principal("link", remove)
+	if !ok {
+		return nil, nil, ErrInvalid
+	}
+	if grant.Revoked {
+		return nil, nil, ErrDenied
+	}
+	devices, err := linkDevices(ctx, tx, remove)
+	if err != nil {
+		return nil, nil, err
+	}
+	var active []string
+	cuts := []colabmodel.StatementCut{}
+	for _, page := range grant.Pages {
+		log, err := readLog(ctx, tx, key, page)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !log.Policy.Writable() {
+			continue
+		}
+		active = append(active, page)
+		p, err := snapshot(ctx, tx, key, page)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, cut := range p.Cuts {
+			if !slices.Contains(devices, cut.StreamID) {
+				continue
+			}
+			if len(cuts) >= 512 {
+				return nil, nil, ErrCapacity
+			}
+			wire, err := cut.Encode()
+			if err != nil {
+				return nil, nil, err
+			}
+			cuts = append(cuts, colabmodel.StatementCut{PageID: page, Epoch: strconv.FormatUint(log.Policy.Epoch, 10), Namespace: cut.Namespace, Cut: b64(wire)})
+		}
+	}
+	body, err := json.Marshal(map[string]any{"linkId": remove, "cuts": cuts})
+	if err != nil {
+		return nil, nil, err
+	}
+	if statements, err = s.appendOwner(ctx, tx, key, a, "link.remove", body, statements); err != nil {
+		return nil, nil, err
+	}
+	for _, id := range devices {
+		if _, err = tx.ExecContext(ctx, `UPDATE devices SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE id=?`, id); err != nil {
+			return nil, nil, err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE recipients SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE kind='link' AND id=?`, remove); err != nil {
+		return nil, nil, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM link_admissions WHERE link=?", remove); err != nil {
+		return nil, nil, err
+	}
+	return statements, active, nil
+}
+
+// rotateIn advances each page's epoch in the caller's transaction; rotate
+// signs one page's advance and commits it through the callback.
+func (s *Store) rotateIn(ctx context.Context, tx *sql.Tx, key *Keyring, pages []string, rotate func(*PageSnapshot, CommitRotation) error, statements []json.RawMessage, wrapLists [][]json.RawMessage) ([]json.RawMessage, [][]json.RawMessage, error) {
+	for _, page := range pages {
+		p, err := snapshot(ctx, tx, key, page)
+		if err != nil {
+			return nil, nil, err
+		}
+		var outcome []byte
+		err = rotate(p, func(st *colabmodel.StatementEnvelope, change *EpochChange) ([]byte, error) {
+			if outcome != nil || change == nil {
+				return nil, ErrInvalid
+			}
+			data, e := s.applyTransition(ctx, tx, key, p, st, change)
+			outcome = data
+			return data, e
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		var applied struct {
+			Statements []json.RawMessage `json:"statements"`
+			WrapLists  [][]json.RawMessage
+		}
+		if outcome == nil || json.Unmarshal(outcome, &applied) != nil {
+			return nil, nil, ErrInvalid
+		}
+		statements = append(statements, applied.Statements...)
+		wrapLists = append(wrapLists, applied.WrapLists...)
+	}
+	return statements, wrapLists, nil
 }
 
 // appendOwner signs one space statement on the current head.

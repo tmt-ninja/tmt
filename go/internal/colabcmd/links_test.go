@@ -104,4 +104,21 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	if err := c.local(t.Context(), []string{"share", "link", "remove", id, next}); err == nil {
 		t.Fatal("removed a link twice")
 	}
+	// Narrowing to private revokes every live link on the page and advances
+	// its epoch in the same change; widening again keeps the epoch.
+	third, _ := reader(run("share", "link", "add", id, "--yes"))
+	a = snapshot()
+	if _, _, err := a.LinkReader(third, now); err != nil {
+		t.Fatal("new link does not read", err)
+	}
+	run("share", "mode", id, "private", "--yes")
+	a = snapshot()
+	if a.Policy.Epoch != epoch+3 || a.Policy.Link {
+		t.Fatal("narrowing kept the epoch", a.Policy.Epoch, epoch)
+	}
+	run("share", "mode", id, "link", "--yes")
+	a = snapshot()
+	if _, _, err := a.LinkReader(third, now); err == nil || a.Policy.Epoch != epoch+3 {
+		t.Fatal("a narrowed link reads again or widening rotated", err, a.Policy.Epoch)
+	}
 }

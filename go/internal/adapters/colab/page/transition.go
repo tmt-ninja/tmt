@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"maps"
 	"slices"
+	"time"
 )
 
 func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object) ([]byte, error) {
@@ -19,7 +20,15 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 		if len(body) != 1 {
 			return nil, ErrInvalid
 		}
-		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]))
+		now := uint64(time.Now().UnixMilli())
+		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]), func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+			v, err := o.foldSnapshot(ctx, p)
+			if err != nil {
+				return err
+			}
+			_, err = o.rotate(ctx, v, now, commit)
+			return err
+		})
 	}
 	switch action {
 	case "page.archive", "page.unarchive", "page.delete", "page.history", "retention.set":

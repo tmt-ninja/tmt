@@ -436,23 +436,118 @@ func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode st
 }
 
 // ChangeShare derives public keys from retained epochs, never caller input.
-func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string) ([]byte, error) {
+// ChangeShare sets a page's sharing mode in one owner transaction. Going
+// public or narrowing advances the page's epoch, as the native owner does;
+// narrowing also revokes every live link that reads the page and advances
+// each writable page those links reach, so no exposed key opens anything new.
+// rotate signs one page's epoch advance and commits it.
+func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
 	a := base.Authority
-	if !a.Policy.Writable() {
+	if !a.Policy.Writable() || !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
+	defer tx.Rollback()
 	statement, err := shareStatement(ctx, tx, key, a.Page, mode, a.Policy.Epoch, a.Policy.CurrentHistory, &a.Head)
-	if rollback := tx.Rollback(); rollback != nil {
-		return nil, rollback
-	}
 	if err != nil {
 		return nil, err
 	}
-	return s.Transition(ctx, key, base, statement, nil, operation)
+	digest, err := statement.TransitionDigest(key.space, operation, a.Head.Revision, a.Page)
+	if err != nil {
+		return nil, err
+	}
+	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
+		return saved, err
+	}
+	current, err := snapshot(ctx, tx, key, a.Page)
+	if err != nil {
+		return nil, err
+	}
+	if !current.same(base) {
+		return nil, ErrConflict
+	}
+	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil)
+	if err != nil {
+		return nil, err
+	}
+	var applied struct {
+		Statements []json.RawMessage `json:"statements"`
+		WrapLists  [][]json.RawMessage
+	}
+	if json.Unmarshal(shared, &applied) != nil {
+		return nil, ErrInvalid
+	}
+	statements, wrapLists := applied.Statements, applied.WrapLists
+	narrowing := a.Policy.Link && !a.Policy.Public && mode == "private" || a.Policy.Public && mode != "public"
+	rotations := []string{}
+	if mode == "public" || narrowing {
+		rotations = append(rotations, a.Page)
+	}
+	if narrowing {
+		space, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+		if err != nil {
+			return nil, err
+		}
+		links, err := pageLinks(ctx, tx, space, a.Page)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			if space, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err != nil {
+				return nil, err
+			}
+			var active []string
+			if statements, active, err = s.revokeLinkIn(ctx, tx, key, space, link, statements); err != nil {
+				return nil, err
+			}
+			for _, page := range active {
+				if !slices.Contains(rotations, page) {
+					rotations = append(rotations, page)
+				}
+			}
+		}
+	}
+	if len(rotations) > 256 {
+		return nil, ErrCapacity
+	}
+	if len(rotations) > 0 {
+		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, rotations, rotate, statements, wrapLists); err != nil {
+			return nil, err
+		}
+	}
+	outcome := shared
+	if len(statements) != len(applied.Statements) {
+		if outcome, err = json.Marshal(map[string]any{"statements": statements, "wrapLists": wrapLists}); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+// pageLinks lists the live links that read a page, in ID order.
+func pageLinks(ctx context.Context, tx *sql.Tx, space *colabmodel.Authority, page string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM recipients WHERE kind='link' ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if grant, ok := space.Principal("link", id); ok && !grant.Revoked && slices.Contains(grant.Pages, page) {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
 }
 
 func recordedTransition(ctx context.Context, tx *sql.Tx, operation string, digest [32]byte) ([]byte, error) {

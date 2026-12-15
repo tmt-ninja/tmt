@@ -94,7 +94,8 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
 	before, valid := colabmodel.Decimal(m.Revision, false)
 	after, next := colabmodel.Decimal(ack.MembershipHead.Revision, false)
-	if !ok || len(hash) != 32 || !valid || !next || after != before+1 {
+	// One statement, or more when a narrowing revokes links and advances epochs.
+	if !ok || len(hash) != 32 || !valid || !next || after != before+1 && (m.Operation != "page.share" || after <= before) {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
 	if !c.json {
