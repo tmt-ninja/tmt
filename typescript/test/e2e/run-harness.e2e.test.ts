@@ -571,64 +571,7 @@ exec /opt/tmt-tests/claude "$@"
     });
   });
 
-  it('cleans up a failed temporary automatic spawn but retains an explicitly saved identity', async () => {
-    await withE2EFixture(async (fixture) => {
-      const pane = fixture.createShellPane('auto-spawn-failure').pane;
-      const fake = path.join(fixture.wrapperDir, 'claude');
-      writeExecutable(fake, '#!/nonexistent-tmt-fixture-interpreter\n', 0o700);
-      const failed = await fixture.runCli(['run', 'claude'], { pane });
-      expect(failed.code).toBe(1);
-      expect(failed.stderr).toContain('Could not start');
-      expect(
-        failed.stderr.split('\n').filter((line) => line.startsWith('tmt: Temporary name:'))
-      ).toHaveLength(1);
-      const db = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
-      try {
-        expect(
-          db.prepare('SELECT lifetime, retired_at_ms FROM identities WHERE auto_named = 1').all()
-        ).toEqual([{ lifetime: 'temporary', retired_at_ms: expect.any(Number) }]);
-        expect(db.prepare('SELECT * FROM bindings WHERE pane_id = ?').all(pane)).toEqual([]);
-        const saved = await fixture.runCli(['run', '--save', 'claude'], { pane });
-        expect(saved.code).toBe(1);
-        const row = db
-          .prepare(
-            'SELECT id, name, lifetime FROM identities WHERE auto_named = 1 AND retired_at_ms IS NULL'
-          )
-          .get() as { id: string; name: string; lifetime: string };
-        expect(row).toMatchObject({
-          lifetime: 'saved',
-          name: expect.stringMatching(/^claude-[0-9a-f]{12}$/),
-        });
-        const named = expectJsonResult(
-          await fixture.runJsonCli<{ id: string; lifetime: string }>(['this', 'Saved'], { pane })
-        );
-        expect(named).toMatchObject({ id: row.id, lifetime: 'saved' });
-      } finally {
-        db.close();
-      }
-    });
-  });
-
-  it('refuses runtime-name collisions and accepts the explicit identity-command form', async () => {
-    await withE2EFixture(async (fixture) => {
-      const pane = fixture.createShellPane('auto-collision').pane;
-      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'claude']));
-      const fake = path.join(fixture.wrapperDir, 'claude');
-      writeExecutable(fake, '#!/bin/sh\nexit 17\n', 0o700);
-      for (const [label, args, code] of [
-        ['bare', ['run', 'claude'], '5'],
-        ['flags', ['run', 'claude', '--model', 'anything'], '5'],
-        ['explicit', ['run', 'claude', 'claude'], '17'],
-      ] as const) {
-        const status = path.join(fixture.root, `${label}.status`);
-        submit(fixture, pane, [...args], status);
-        expect(await waitForFileContent(status, { description: label })).toBe(code);
-      }
-      const text = fixture.tmux(['capture-pane', '-p', '-t', pane]);
-      expect(text).toContain('tmt run claude claude');
-      expect(text).toContain('tmt run <new-name> claude');
-    });
-  });
+  // The failed-spawn and runtime-name-collision cases moved to Go: TestRunHarnessProcess in go/internal/cli (#7706, rule 1).
 
   it('resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale', async () => {
     await withE2EFixture(async (fixture) => {

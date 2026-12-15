@@ -258,7 +258,7 @@ func TestPaneBadgeProcess(t *testing.T) {
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 			b := w.newBadgeWorld(false)
 			format := "left " + b.badgeFragment() + " right"
-			pane, steps := w.runLoopPane(b.caller, b.server, "run", "State", "/bin/sleep", "300")
+			pane, steps := w.runLoopPane(b.caller, b.server, nil)
 			b.server.Run("set-option", "-w", "-t", pane, "pane-border-format", format)
 			w.jsonCommand("config", "set", "ui.paneBadge", "on", "--global")
 			b.caller.jsonCommand("add", pane, "State", "-s")
@@ -273,7 +273,7 @@ func TestPaneBadgeProcess(t *testing.T) {
 				}
 			})
 			for _, disable := range []bool{false, true} {
-				step := steps.start()
+				step := steps.start("run", "State", "/bin/sleep", "300")
 				waitForPrivateFake(t, t.Context(), func() (bool, error) {
 					if code, ended := step.ended(); ended {
 						t.Fatalf("run ended with %q before the running badge", code)
@@ -514,22 +514,26 @@ type runStep struct {
 	exit string
 }
 
-// runLoopPane opens a window whose shell runs the CLI with args, on its
-// terminal and with the caller's private environment, each time start is
-// called.
-func (w *cliProcessWorld) runLoopPane(caller *cliProcessWorld, server *tmuxtest.Server, args ...string) (string, *runLoop) {
+// runLoopPane opens a window whose shell runs the CLI, on its terminal and
+// with the caller's private environment plus extra, each time start is
+// called with arguments.
+func (w *cliProcessWorld) runLoopPane(caller *cliProcessWorld, server *tmuxtest.Server, extra map[string]string) (string, *runLoop) {
 	w.t.Helper()
 	dir := w.t.TempDir()
 	env := maps.Clone(caller.env)
 	delete(env, "TMUX")
 	delete(env, "TMUX_PANE")
-	var private []string
+	maps.Copy(env, extra)
+	launcher := []string{"exec", "/usr/bin/env", "-i"}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		private = append(private, key+"="+env[key])
+		launcher = append(launcher, shellWord(key+"="+env[key]))
 	}
+	launcher = append(launcher, `"TMUX=$TMUX"`, `"TMUX_PANE=$TMUX_PANE"`, shellWord(w.executable), `"$@"`)
+	linkFixtureScript(w.t, filepath.Join(dir, "run-cli"), "#!/bin/sh\n"+strings.Join(launcher, " ")+"\n")
 	// set -m: each run is its own foreground job and process group, as from
 	// the e2e's interactive shell, so a signal to the CLI's group never
-	// ends this loop, and the terminal's C-c reaches the CLI.
+	// ends this loop, and the terminal's C-c reaches the CLI. Each go.N file
+	// holds that run's arguments, one per line.
 	const script = `set -m
 n=1
 while :; do
@@ -538,20 +542,24 @@ while :; do
 		waited=$((waited + 1)); [ "$waited" -le 6000 ] || exit 124
 		/bin/sleep 0.01
 	done
-	/usr/bin/env -i "TMUX=$TMUX" "TMUX_PANE=$TMUX_PANE" "$@"
+	set --
+	while IFS= read -r arg; do set -- "$@" "$arg"; done < "go.$n"
+	./run-cli "$@"
 	printf '%s' "$?" > exit.tmp && mv exit.tmp "exit.$n"
 	n=$((n + 1))
 done`
-	command := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", dir, "/bin/sh", "-c", script, "run-loop"}
-	command = append(append(append(command, private...), w.executable), args...)
-	pane := strings.TrimSpace(server.Run(command...))
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", dir, "/bin/sh", "-c", script))
 	return pane, &runLoop{t: w.t, dir: dir}
 }
 
-func (l *runLoop) start() runStep {
+// start runs the CLI with args in the loop pane.
+func (l *runLoop) start(args ...string) runStep {
 	l.t.Helper()
 	l.n++
-	writeFixture(l.t, filepath.Join(l.dir, "go."+strconv.Itoa(l.n)), "")
+	writeFixture(l.t, filepath.Join(l.dir, "go.tmp"), strings.Join(args, "\n")+"\n")
+	if err := os.Rename(filepath.Join(l.dir, "go.tmp"), filepath.Join(l.dir, "go."+strconv.Itoa(l.n))); err != nil {
+		l.t.Fatal(err)
+	}
 	return runStep{t: l.t, exit: filepath.Join(l.dir, "exit."+strconv.Itoa(l.n))}
 }
 
