@@ -44,10 +44,6 @@ const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
         "rust/crates/tmt-job-calendar/Cargo.toml",
     ),
     (
-        "tmt-release-tool",
-        "rust/crates/tmt-release-tool/Cargo.toml",
-    ),
-    (
         "tmt-test-support",
         "rust/crates/tmt-test-support/Cargo.toml",
     ),
@@ -187,7 +183,6 @@ fn workspace_obeys_native_architecture() {
         violations.extend(manifest_location_violation(package, repository));
         violations.extend(policy::dependency_violations(package));
         violations.extend(policy::test_support_package_violations(package));
-        violations.extend(policy::release_tool_package_violations(package));
         violations.extend(unsafe_boundary::check(package, repository));
         for target in package["targets"].as_array().expect("Cargo targets") {
             let kind = target["kind"].as_array().expect("Cargo target kinds");

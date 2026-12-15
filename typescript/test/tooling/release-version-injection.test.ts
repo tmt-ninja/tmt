@@ -195,7 +195,7 @@ describe('mechanical version injection', () => {
     syncBuiltinESMExports();
     injectVersion(f.root, f.snapshot);
     expect(spawn).toHaveBeenCalledWith(
-      expect.stringMatching(/\/debug\/release-version$/),
+      expect.stringMatching(/\/go\/bin\/release-version$/),
       ['edit', 'package', f.snapshot.oldVersion, f.snapshot.version],
       expect.objectContaining({ stdio: [expect.any(Number), 'pipe', 'pipe'], timeout: 60_000 })
     );
@@ -291,7 +291,7 @@ describe('mechanical version injection', () => {
       });
       syncBuiltinESMExports();
       expect(() => injectVersion(f.root, f.snapshot)).toThrow(
-        failure === 'timeout' ? error : 'Rust TOML helper failed: helper rejected the edit'
+        failure === 'timeout' ? error : 'Go TOML helper failed: helper rejected the edit'
       );
       expect(readFileSync(join(f.root, f.snapshot.manifest), 'utf8')).toBe(f.snapshot.source);
     }
@@ -479,7 +479,7 @@ describe('mechanical version injection', () => {
       'version = "0.1.0-dev"\nversion = "0.1.0-dev"'
     );
     writeFileSync(join(f.root, f.snapshot.manifest), f.snapshot.source);
-    expect(() => injectVersion(f.root, f.snapshot)).toThrow('duplicate key');
+    expect(() => injectVersion(f.root, f.snapshot)).toThrow('toml: key version is already defined');
   });
 });
 

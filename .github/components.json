@@ -36,8 +36,7 @@
         "rust/crates/tmt-extension-serve",
         "rust/crates/tmt-extension-objects",
         "rust/crates/tmt-test-support",
-        "drivers/herdr",
-        "rust/crates/tmt-release-tool"
+        "drivers/herdr"
       ],
       "migrations": ["rust/crates/tmt-adapters/src/storage/migrations.rs"],
       "neverShippedPaths": [
@@ -230,9 +229,9 @@
       "bootstrapSha": "6ed7f3f9f0070076d4ca78e9fcc2f4de4457fbbd",
       "initialVersion": "0.1.0-alpha.1"
     },
-    "tmt-release-tool": {
+    "release-version": {
       "releaseStatus": "never",
-      "owns": ["rust/crates/tmt-release-tool"],
+      "owns": ["go/cmd/release-version"],
       "release": false
     }
   },

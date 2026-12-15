@@ -313,8 +313,8 @@ func TestLayerRules(t *testing.T) {
 					fail("adapters never import the application layer")
 				}
 			case under(f.pkg, "cmd/release-version"):
-				if internal {
-					fail("the private release-version helper imports no product packages")
+				if !stdlib(imp) && imp != "github.com/pelletier/go-toml/v2" && imp != "github.com/pelletier/go-toml/v2/unstable" {
+					fail("the private release-version helper imports only the standard library and its TOML parser")
 				}
 			case under(f.pkg, "cmd/tmt"):
 				if internal && target != "internal/cli" {

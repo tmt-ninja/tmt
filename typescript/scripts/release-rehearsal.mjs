@@ -31,6 +31,7 @@ const SHARED_INPUTS = new Set([
   '.github/workflows/release-rehearsal.yml',
 ]);
 const SHARED_PATTERNS = [
+  /^go\/cmd\/release-version\//,
   /^rust\/licenses\//,
   /^rust\/(?:crates\/)?[^/]+\/Cargo\.toml$/,
   /^\.github\/actions\/(?:inject-release-version|setup-tooling|apt-install|warm-xcrun)\//,

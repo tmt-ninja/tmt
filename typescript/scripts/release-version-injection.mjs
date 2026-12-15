@@ -50,11 +50,8 @@ const hash = (root, file) =>
     )
     .digest('hex');
 const read = (root, file) => readFileSync(resolve(root, file), 'utf8');
-const TOOL = resolve(
-  process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL('../../rust/target', import.meta.url)),
-  'debug/release-version'
-);
-// The private Rust release tool owns TOML parsing and formatting-preserving edits.
+const TOOL = fileURLToPath(new URL('../../go/bin/release-version', import.meta.url));
+// The private Go release tool owns TOML parsing and formatting-preserving edits.
 function tomlCommand(args, source) {
   const started = Date.now();
   // Stdin is a file descriptor, not a pipe write: on macOS runners the pipe transfer of an input
@@ -84,7 +81,7 @@ function tomlCommand(args, source) {
   );
   if (result.error) throw result.error;
   if (result.status !== 0 || result.signal)
-    throw new Error(`Rust TOML helper failed: ${result.stderr}`);
+    throw new Error(`Go TOML helper failed: ${result.stderr}`);
   return result.stdout;
 }
 const parse = (text) => JSON.parse(tomlCommand(['parse'], text));
@@ -170,7 +167,7 @@ function captureGoVersionState({ product, root, files, tag, cut, declaration }) 
   };
 }
 
-/** toml_edit preserves surrounding formatting and rejects invalid/ambiguous TOML. */
+/** The helper preserves surrounding formatting and rejects invalid/ambiguous TOML. */
 function versionEditedSource(snapshot) {
   if (snapshot.oldVersion === snapshot.version) return snapshot.source;
   if (isGoSnapshot(snapshot)) return `${snapshot.version}\n`;

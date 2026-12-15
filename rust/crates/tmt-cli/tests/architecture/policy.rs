@@ -151,8 +151,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
         "tmt-extension-objects" => &["base64", "serde", "serde_json", "httparse", "nix"],
         // Case-2 publication reuses the neutral bounded process owner only.
         "tmt-test-support" => &["tmt-invoke"],
-        // Private release tooling owns only TOML edits and their JSON transport.
-        "tmt-release-tool" => &["serde_json", "toml_edit"],
         "tmt-colab" => &[
             "ureq", // Owner-confirmed design-system library intake only (#7450).
             "tungstenite",
@@ -242,9 +240,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             if core_owner && (browser_path || ["@tmt/browser-ui", "tmt-browser-ui", "browser-ui"].contains(&dependency)) {
                 return Some(format!("{name}: Core/CLI must neither depend on nor embed browser-ui"));
             }
-            if dependency == "tmt-release-tool" {
-                return Some(format!("{name}: release tooling ({dependency}) cannot be a product dependency"));
-            }
             if d["kind"] == "dev"
                 && !["tmt-invoke", "tmt-extension-state", "tmt-extension-objects"]
                     .contains(&name) {
@@ -288,7 +283,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
                 || carrier_only
                 || leaf_consumer_only
                 || !d["rename"].is_null()
-                || (["tmt-test-support", "tmt-release-tool"].contains(&name)
+                || (name == "tmt-test-support"
                     && !d["kind"].is_null() && d["kind"] != "normal");
             unreviewed.then(|| {
                 format!(
@@ -311,21 +306,6 @@ pub fn test_support_package_violations(package: &Value) -> Vec<String> {
     }
     if package["metadata"]["dist"]["dist"] != false {
         violations.push("tmt-test-support: dist must be false".into());
-    }
-    violations
-}
-
-/// Release tooling is build infrastructure, never a published or distributed product.
-pub fn release_tool_package_violations(package: &Value) -> Vec<String> {
-    if package["name"] != "tmt-release-tool" {
-        return Vec::new();
-    }
-    let mut violations = Vec::new();
-    if package["publish"] != serde_json::json!([]) {
-        violations.push("tmt-release-tool: publish must be false".into());
-    }
-    if package["metadata"]["dist"]["dist"] != false {
-        violations.push("tmt-release-tool: dist must be false".into());
     }
     violations
 }

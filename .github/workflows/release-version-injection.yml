@@ -13,7 +13,7 @@ on:
       - 'typescript/scripts/release-version-injection.*'
       - 'typescript/scripts/release-declaration.*'
       - 'typescript/test/tooling/release-version-injection.test.ts'
-      - 'rust/crates/tmt-release-tool/**'
+      - 'go/cmd/release-version/**'
       - 'scripts/retry-command.sh'
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
@@ -30,7 +30,7 @@ on:
       - 'typescript/scripts/release-version-injection.*'
       - 'typescript/scripts/release-declaration.*'
       - 'typescript/test/tooling/release-version-injection.test.ts'
-      - 'rust/crates/tmt-release-tool/**'
+      - 'go/cmd/release-version/**'
       - 'scripts/retry-command.sh'
       - 'go/internal/ops/VERSION'
       - 'go/internal/remotecmd/VERSION'
@@ -134,8 +134,7 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: |
           sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 cargo fetch --locked --manifest-path rust/Cargo.toml
-          cargo build --offline --locked -p tmt-release-tool --bin release-version --manifest-path rust/Cargo.toml
-          cargo test --offline --locked -p tmt-release-tool --bin release-version --manifest-path rust/Cargo.toml
+          (cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version && go test -mod=readonly ./cmd/release-version)
           (cd typescript && pnpm exec vp test run --config vitest.config.ts test/tooling/release-cut.test.ts test/tooling/release-version-injection.test.ts)
       - name: Exercise the production injection and stale-lock gate
         id: version

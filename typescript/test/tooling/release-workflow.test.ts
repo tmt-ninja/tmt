@@ -428,9 +428,23 @@ describe('release version gate workflow boundaries', () => {
       'if [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; then'
     );
     const injection = read('.github/actions/inject-release-version/action.yml');
-    expect(injection).toMatch(
-      /if \[ "\$PRODUCT" != cli \]; then[\s\S]*?cargo \+1\.97\.0 build[\s\S]*?fi\n\s+snapshot=/
+    expect(injection).toContain('[ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ]');
+    expect(injection).toContain(
+      '[ "$PRODUCT" != ops ] || [ ! -f "$SOURCE_ROOT/go/internal/ops/VERSION" ]'
     );
+    expect(injection).toContain("if: steps.phase.outputs.cargo == 'true'");
+    expect(injection).toContain('CARGO_MANIFEST: ${{ steps.phase.outputs.cargo }}');
+    expect(injection).toMatch(
+      /if \[ "\$CARGO_MANIFEST" = true \]; then[\s\S]*?go build[\s\S]*?fi\n\s+snapshot=/
+    );
+    expect(injection).toContain('go-version-file: ${{ inputs.tooling-root }}/go/go.mod');
+    expect(injection).toContain(
+      'cd "$tooling_checkout/go" && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
+    );
+    expect(injection).toContain(
+      'fetch --locked --manifest-path "$source_checkout/rust/Cargo.toml"'
+    );
+    expect(injection).not.toContain('cargo +1.97.0 build');
     expect(job(read('.github/workflows/go.yml'), 'release-build')).not.toMatch(
       /rustup|cargo|musl-tools/
     );
@@ -491,7 +505,7 @@ describe('release version gate workflow boundaries', () => {
     const quality = job(read('.github/workflows/ci.yml'), 'code-quality');
     const preparation = quality
       .split(/\n      - /)
-      .find((step) => step.startsWith('name: Build the Rust TOML helper'))!;
+      .find((step) => step.startsWith('name: Build the Go TOML helper'))!;
     expect(preparation).toBeDefined();
     expect(quality).toContain('name: Code quality');
     expect(quality).toContain('timeout-minutes: 10');
@@ -499,7 +513,7 @@ describe('release version gate workflow boundaries', () => {
     const toolchain = preparation.indexOf('rustup toolchain install 1.97.0 --profile minimal');
     const fetch = preparation.indexOf('cargo fetch --locked --manifest-path rust/Cargo.toml');
     const build = preparation.indexOf(
-      'cargo build --locked -p tmt-release-tool --bin release-version --manifest-path rust/Cargo.toml'
+      'go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
     );
     expect(toolchain).toBeGreaterThan(0);
     expect(fetch).toBeGreaterThan(toolchain);
@@ -511,25 +525,26 @@ describe('release version gate workflow boundaries', () => {
         .filter((line) => line.startsWith('cargo fetch'))
     ).toEqual(['cargo fetch --locked --manifest-path rust/Cargo.toml']);
     expect(preparation).not.toMatch(/continue-on-error|retry-command/);
-    expect(quality.indexOf('name: Build the Rust TOML helper')).toBeLessThan(
+    expect(quality.indexOf('name: Build the Go TOML helper')).toBeLessThan(
       quality.indexOf('name: Run code quality checks')
     );
     expect(quality).toContain('test/tooling/ci-scope.test.ts');
   });
-  it('builds and transfers the Rust TOML helper before ordinary tooling injection fixtures', () => {
+  it('builds and transfers the Go TOML helper before ordinary tooling injection fixtures', () => {
     const ci = read('.github/workflows/ci.yml');
     const build = job(ci, 'native-runtime-build');
     const tests = job(ci, 'unit-tooling');
     expect(tests).toContain('needs: [changes, native-runtime-build]');
-    expect(build).toContain('cargo build --locked -p tmt-release-tool --bin release-version');
+    expect(build).toContain(
+      'go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
+    );
     expect(build).toContain("if: matrix.target == 'x86_64-unknown-linux-musl'");
     expect(build).toContain('name: release-version-fixture');
-    expect(build).toContain('path: rust/target/debug/release-version');
+    expect(build).toContain('path: go/bin/release-version');
     expect(build).toContain('if-no-files-found: error');
-    expect(tests).toContain('name: release-version-fixture');
-    expect(tests).toContain('path: rust/target/debug');
-    expect(tests).toContain('chmod +x rust/target/debug/release-version');
-    expect(tests.indexOf('chmod +x rust/target/debug/release-version')).toBeLessThan(
+    expect(tests).toContain('name: release-version-fixture\n          path: go/bin');
+    expect(tests).toContain('chmod +x go/bin/release-version');
+    expect(tests.indexOf('chmod +x go/bin/release-version')).toBeLessThan(
       tests.indexOf('pnpm test:run')
     );
   });
@@ -647,11 +662,9 @@ describe('release version gate workflow boundaries', () => {
     expect(action).toContain('Injected version incorrectly accepted a stale lockfile.');
     expect(action).toContain('metadata --offline --locked');
     expect(injection).toContain(
-      'cargo build --offline --locked -p tmt-release-tool --bin release-version'
+      'go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
     );
-    expect(injection).toContain(
-      'cargo test --offline --locked -p tmt-release-tool --bin release-version'
-    );
+    expect(injection).toContain('go test -mod=readonly ./cmd/release-version');
     expect(injection).toContain('release-version-injection.mjs artifact');
     expect(injection).not.toMatch(/contents: write|actions: write|secrets\.|workflow_dispatch/);
   });
