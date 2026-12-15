@@ -148,3 +148,62 @@ func TestReadConfirmationValidatesResponseHead(t *testing.T) {
 	}
 	want(t, confirmed(io.MultiReader(strings.NewReader("HTTP/1.1 20"), strings.NewReader("4 No Content\r\n\r\n"))), true)
 }
+
+// Both devices request the same newly published preview. Hold the author's
+// disclosure to force overlap, then reload only the viewer.
+func TestPairedViewerReadsPreviewWhileAuthorDisclosureIsPending(t *testing.T) {
+	p := running(t)
+	owner := func() *OwnerBinding {
+		return &OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}
+	}
+	author, viewer := owner(), owner()
+	first := p.tab(author)
+	data := bytes.Repeat([]byte("png"), 157)
+	b := begin(5, data)
+	p.upload(b, data)
+	mint := wire.MintReadInput{Object: wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes, Policy: b.Policy}}
+	p.send(mint)
+	id := p.id
+	acquire := p.next().(*wire.Admit)
+	want(t, acquire.Boundary, wire.CheckpointAcquire)
+	p.answer(acquire, wire.DecisionAllow)
+	held := p.next().(*wire.Admit)
+	want(t, held.Boundary, wire.CheckpointDisclose)
+	want(t, held.Context.DeviceID, author.DeviceID)
+	want(t, held.Context.OriginID, first.ID())
+
+	readPreview := func(tab *Ticket) wire.MintedRead {
+		t.Helper()
+		r := p.request(mint, func(a *wire.Admit) wire.Decision {
+			want(t, a.Context.DeviceID, viewer.DeviceID)
+			want(t, a.Context.OriginID, tab.ID())
+			return wire.DecisionAllow
+		})
+		if r.Failure != nil {
+			t.Fatalf("viewer mint: %+v", r.Failure)
+		}
+		m := r.Success.(wire.MintedRead)
+		rec, err := p.fetch(m, http.Header{"Tmt-Object-Proof": {m.Proof.String()}}, 1, false)
+		check(t, err)
+		want(t, rec.Code, 200)
+		want(t, rec.Header().Get("Content-Length"), "471")
+		want(t, rec.Header().Get("ETag"), "\""+b.PayloadSHA256.String()+"\"")
+		want(t, bytes.Equal(rec.Body.Bytes(), data), true)
+		return m
+	}
+	second := p.tab(viewer)
+	preview := readPreview(second)
+	p.answer(held, wire.DecisionAllow)
+	result := p.next().(*wire.ResultFrame)
+	want(t, result.RequestID, id)
+	original := result.Success.(wire.MintedRead)
+	want(t, original.ID != preview.ID, true)
+	second.Close()
+	p.notice(second, wire.OriginClosed)
+	stale, err := p.fetch(preview, http.Header{"Tmt-Object-Proof": {preview.Proof.String()}}, 0, false)
+	check(t, err)
+	want(t, stale.Code, 404)
+	reloaded := p.tab(viewer)
+	fresh := readPreview(reloaded)
+	want(t, fresh.ID != preview.ID, true)
+}
