@@ -265,6 +265,46 @@ describe('public Colab acceptance evidence', () => {
     });
   });
 
+  describe('temporary #7830 viewer preview diagnostic', () => {
+    const row = { load: 'reload', visibility: 'visible', mint: 'minted', http: 200 };
+    const preview = (value: unknown) => ({ ...attachment(value), name: 'colab-viewer-preview' });
+
+    it.each([row, { load: 'first', visibility: 'absent', mint: 'none', http: 'none' }])(
+      'retains only the four closed fields on failure: %j',
+      (value) => {
+        const { report } = runReport((result) => {
+          result.attachments.push(preview(value));
+        });
+        expect(report.tests[0].results[0].viewerPreview).toEqual(value);
+      }
+    );
+
+    it('drops unrecognized fields, private values and invalid statuses', () => {
+      const { report } = runReport((result) => {
+        for (const change of [
+          { load: secret },
+          { visibility: secret },
+          { mint: secret },
+          { http: secret },
+          { http: 99 },
+          { http: 600 },
+          { http: 200.5 },
+          { url: secret },
+        ])
+          result.attachments.push(preview({ ...row, ...change }));
+      });
+      expect(report.tests[0].results[0]).not.toHaveProperty('viewerPreview');
+    });
+
+    it('emits nothing for a passing case', () => {
+      const { report } = runReport((result) => {
+        result.status = 'passed';
+        result.attachments.push(preview(row));
+      });
+      expect(report.tests[0].results[0]).not.toHaveProperty('viewerPreview');
+    });
+  });
+
   describe('Live-status diagnostic', () => {
     const live = { state: 'opening', frame: true, visibility: 'hidden', ended: 'session' };
     const liveAttachment = (value: unknown) => ({ ...attachment(value), name: 'colab-live-state' });

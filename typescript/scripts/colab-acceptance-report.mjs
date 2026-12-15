@@ -161,6 +161,25 @@ function blockFileFailure(attachment) {
   return { phase: row.phase, code: row.code, elapsedMs: row.elapsedMs };
 }
 
+// Temporary #7830. Only these four scalar fields may leave the private run.
+function viewerPreview(attachment) {
+  const row = attachedRow(attachment, 'colab-viewer-preview');
+  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 4)
+    return;
+  const { load, visibility, mint, http } = row;
+  if (
+    !['first', 'reload'].includes(load) ||
+    !['absent', 'hidden', 'visible', 'unknown'].includes(visibility) ||
+    !['none', 'pending', 'minted', 'unavailable', 'refused', 'other'].includes(mint) ||
+    !(
+      ['none', 'pending', 'failed'].includes(http) ||
+      (Number.isInteger(http) && http >= 100 && http <= 599)
+    )
+  )
+    return;
+  return { load, visibility, mint, http };
+}
+
 // Public diagnostics identify the checked-out assertion, never its private values.
 function outcome(spec, result) {
   const value = { status: result.status, duration: result.duration };
@@ -184,6 +203,8 @@ function outcome(spec, result) {
     if (states.length) value.liveStates = states;
     const blockFile = attachments.slice(0, 64).map(blockFileFailure).find(Boolean);
     if (blockFile) value.blockFileFailure = blockFile;
+    const preview = attachments.slice(0, 64).map(viewerPreview).find(Boolean);
+    if (preview) value.viewerPreview = preview;
   }
   const name = path.basename(spec.file ?? '');
   const location = result.errorLocation;
