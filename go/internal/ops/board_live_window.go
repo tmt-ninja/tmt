@@ -70,7 +70,7 @@ func (a *boardApp) persistedWindow() ActivityWindow {
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.LiveWindow
 	}
-	return ActivityMinute
+	return ActivityHour
 }
 func (a *boardApp) liveWindowChoice() ActivityWindow {
 	if a.chart != nil {

@@ -13,6 +13,8 @@ func liveScene(t *testing.T, state string, look Look) *boardApp {
 	t.Helper()
 	a := metered(t, look, meteredNow)
 	a.snapshot().Preferences.LiveBoardOff = false
+	// Exercise a saved short range regardless of the cold-start default.
+	a.snapshot().Preferences.LiveWindow = ActivityMinute
 	a.syncChartRange()
 	a.localZone = time.UTC
 	a.orch = newOrchState(meteredNow)

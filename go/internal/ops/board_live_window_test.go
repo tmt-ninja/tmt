@@ -13,14 +13,14 @@ import (
 func TestActivityLiveWindow(t *testing.T) {
 	path, c := viewFixture(t, "# preserve me\n[board]\nlive_board=true\n")
 	a := sceneBoard(t, boardLooks()[0].look)
-	for i, label := range []string{"60s", "5m", "10m", "30m", "1h", "60s"} {
+	for i, label := range []string{"1h", "60s", "5m", "10m", "30m", "1h", "60s"} {
 		prefs, err := c.WorkspacePreferences()
 		if err != nil {
 			t.Fatal(err)
 		}
 		a.snapshot().setPreferences(prefs)
 		a.syncChartRange()
-		if a.liveWindowLabel() != label || a.liveWindow() != []TokenWindow{60000, 300000, 600000, 1800000, 3600000, 60000}[i] {
+		if a.liveWindowLabel() != label || a.liveWindow() != []TokenWindow{3600000, 60000, 300000, 600000, 1800000, 3600000, 60000}[i] {
 			t.Fatalf("window %d = %s, %d", i, a.liveWindowLabel(), a.liveWindow())
 		}
 		if _, err := c.saveLiveSetting(prefs, "board.live_window", prefs.LiveWindow.Next()); err != nil {
@@ -77,7 +77,7 @@ func TestActivityLiveWindowKey(t *testing.T) {
 }
 
 func TestPulseDropdownAndRapidKeys(t *testing.T) {
-	path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+	path, _ := viewFixture(t, "[board]\nlive_board=true\nlive_window='60s'\n")
 	core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
 printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
 	a := liveScene(t, "live-flow", boardLooks()[0].look)
@@ -138,7 +138,7 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 func TestActivityLiveWindowWalk(t *testing.T) {
 	for _, width := range []uint16{160, 100, 80, 60} {
 		t.Run(strconv.Itoa(int(width)), func(t *testing.T) {
-			path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+			path, _ := viewFixture(t, "[board]\nlive_board=true\nlive_window='60s'\n")
 			core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
 printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
 			a := liveScene(t, "live-flow", boardLooks()[0].look)
@@ -334,5 +334,36 @@ func TestGlobalRangeThroughBoardFlow(t *testing.T) {
 			t.Fatalf("Activity %s %.900s", tc.label, s)
 		}
 		b.Input(tui.KeyInputEvent(tui.CharKey('1'), 0))
+	}
+}
+
+func TestFreshBoardUsesHourUntilSavedRange(t *testing.T) {
+	for _, tc := range []struct{ config, label string }{{"", "1h"}, {"[board]\nlive_window='60s'\n", "60s"}, {"[board]\nlive_window='7d'\n", "7d"}} {
+		_, c := viewFixture(t, tc.config)
+		prefs, err := c.WorkspacePreferences()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := sceneBoard(t, boardLooks()[0].look)
+		a.snapshot().setPreferences(prefs)
+		a.syncChartRange()
+		b := &BoardSession{app: a}
+		for _, tab := range "123" {
+			b.Input(tui.KeyInputEvent(tui.CharKey(tab), 0))
+			lines, _ := encodeFrame(b.Draw(160, 36))
+			s := strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
+			if !strings.Contains(s, "TOK / "+tc.label+" ▾") {
+				t.Fatalf("tab %c header: %.200s", tab, s)
+			}
+			if tab == '1' && (!strings.Contains(s, "ACTIVITY "+tc.label+" TOK "+tc.label) || !strings.Contains(s, "Usage · last "+tc.label)) {
+				t.Fatalf("Agents: %.1200s", s)
+			}
+			if tab == '2' && !strings.Contains(s, "Range "+tc.label+" ▾") {
+				t.Fatalf("Activity: %.800s", s)
+			}
+			if tab == '3' && !strings.Contains(s, "MESSAGES / "+a.flowLabel()) {
+				t.Fatalf("Flow: %.200s", s)
+			}
+		}
 	}
 }

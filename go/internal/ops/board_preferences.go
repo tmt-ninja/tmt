@@ -483,7 +483,7 @@ type OpsPreferences struct {
 }
 
 func defaultPreferences() OpsPreferences {
-	return OpsPreferences{Hidden: map[string]bool{}, TokRange: TokHour, ActivityWindow: ActivityHour, Labels: defaultLabels()}
+	return OpsPreferences{Hidden: map[string]bool{}, TokRange: TokHour, ActivityWindow: ActivityHour, LiveWindow: ActivityHour, Labels: defaultLabels()}
 }
 
 func (p OpsPreferences) overviewPanels() Panels {

@@ -7,7 +7,7 @@ Read when you use the Home dashboard, the Activity tab, Digest time or its owner
 Unicode terminals offer Flow by default. At 88 columns and 26 rows or more,
 Agents, Activity and Flow share a usage panel. Click **Range** in Usage or Activity, or the arrow
 by TOK or BURN. The same range applies across all tabs and named views.
-Choose 60s (default), 5m, 10m, 30m, 1h, 3h, 6h, 1d, 7d or 30d. Unbound
+Choose 60s, 5m, 10m, 30m, 1h (default), 3h, 6h, 1d, 7d or 30d. Unbound
 `W` cycles the five short ranges through 1h. The board saves the choice
 in `board.live_window`. Older activity fades as it approaches the cutoff.
 Click Providers or Agents or press `4` to switch rankings. Provider quota
