@@ -1075,6 +1075,10 @@ test.describe('the door serving the TMT app', () => {
         const inner = target.frameLocator('.colab-route iframe');
         await expect(inner.locator('[data-colab-thread]')).toHaveCount(1);
         await expect(inner.getByText('Inserted while away.')).toBeVisible();
+        // The kept page knows its projects from All pages. A fresh link loads them
+        // separately. Its Add label button changes the title height and therefore
+        // the frame height even when the marker inside the frame is already still.
+        await expect(target.getByRole('button', { name: 'Add label', exact: true })).toBeVisible();
         // The frame places the marker after the text shows (#7337): read it once its box is drawn
         // and holds still across two frames. A marker that is never placed still fails below.
         const read = () =>

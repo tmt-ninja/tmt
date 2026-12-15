@@ -17,8 +17,8 @@ import { addVisibilityListener, removeVisibilityListener } from '../page-visibil
 export const ConversationOwnWriter = createContext<string | undefined>(undefined);
 
 const bottomThreshold = 24;
-function atBottom(node: HTMLElement) {
-  return node.scrollHeight - node.clientHeight - node.scrollTop <= bottomThreshold;
+function atBottom(position: ReturnType<typeof scrollPosition>, range = position) {
+  return range.contentHeight - range.height - position.top <= bottomThreshold;
 }
 function scrollPosition(node: HTMLElement) {
   return { top: node.scrollTop, height: node.clientHeight, contentHeight: node.scrollHeight };
@@ -125,39 +125,47 @@ export function ConversationWindow({
     const scroller = scrollerOf(node);
     scroller.scrollTop += record.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     position.current = scrollPosition(scroller);
-    following.current = atBottom(scroller);
+    following.current = atBottom(position.current);
     if (following.current) clearPending();
     node.focus({ preventScroll: true });
     reportReading();
     notificationRef.current.revealed?.(request.id);
   }, [clearPending, reportReading]);
-  const scrolled = useCallback(() => {
-    const node = history.current && scrollerOf(history.current);
-    if (!node) return;
-    const previousPosition = position.current;
-    const currentPosition = scrollPosition(node);
-    position.current = currentPosition;
-    // A queued scroll may reflect a layout clamp before size observation.
-    // Only ignore the offset that the shrinking range can clamp to, using
-    // either content/viewport ordering. A reader's different offset still
-    // detaches even when a resize is pending; size observation owns following.
-    if (
-      !previousPosition ||
-      currentPosition.top ===
-        Math.min(
-          previousPosition.top,
-          Math.max(
-            0,
-            Math.min(previousPosition.contentHeight, currentPosition.contentHeight) -
-              Math.max(previousPosition.height, currentPosition.height),
-          ),
-        )
-    )
-      return;
-    following.current = atBottom(node);
-    if (following.current) clearPending();
-    reportReading();
-  }, [clearPending, reportReading]);
+  const sampleScroll = useCallback(
+    (source: 'scroll' | 'arrival') => {
+      const node = history.current && scrollerOf(history.current);
+      if (!node) return;
+      const previousPosition = position.current;
+      const currentPosition = scrollPosition(node);
+      position.current = currentPosition;
+      // A queued scroll may reflect a layout clamp before size observation.
+      // Only ignore the offset that the shrinking range can clamp to, using
+      // either content/viewport ordering. A reader's different offset still
+      // detaches even when a resize is pending; size observation owns following.
+      if (
+        !previousPosition ||
+        currentPosition.top ===
+          Math.min(
+            previousPosition.top,
+            Math.max(
+              0,
+              Math.min(previousPosition.contentHeight, currentPosition.contentHeight) -
+                Math.max(previousPosition.height, currentPosition.height),
+            ),
+          )
+      )
+        return;
+      // The DOM already contains the incoming row, but the reader scrolled in the old range.
+      following.current = atBottom(
+        currentPosition,
+        source === 'arrival' ? previousPosition : currentPosition,
+      );
+      if (following.current) clearPending();
+      reportReading();
+    },
+    [clearPending, reportReading],
+  );
+  const scrolled = useCallback(() => sampleScroll('scroll'), [sampleScroll]);
   const requestReveal = useCallback(() => {
     if (!notificationRef.current.reveal || revealFrame.current !== undefined) return;
     // Native Drawer promotion/focus runs in its parent's layout effect. Reveal
@@ -216,6 +224,8 @@ export function ConversationWindow({
       (!!ownWriter &&
         (id.startsWith(`comment:${ownWriter}:`) || id.startsWith(`ask:${ownWriter}:`)));
     const own = added.some((id) => mine(id) && (!landing || id.startsWith('echo:')));
+    // The browser can defer the scroll event until after this commit (#7736).
+    if (!opened && !own && added.length) sampleScroll('arrival');
     // Animate only a new turn at the live edge. A history batch, an echo being
     // adopted, and an open all preserve their measured height from the first paint.
     const chat = typing !== undefined;
@@ -245,7 +255,7 @@ export function ConversationWindow({
     previous.current = ids;
     if (opened || own || (added.length && following.current)) latest();
     else if (added.some((id) => !landing || !mine(id))) setPending(true);
-  }, [messageIds, ownWriter, latest, typing]);
+  }, [messageIds, ownWriter, latest, typing, sampleScroll]);
   useLayoutEffect(() => {
     requestReveal();
     return () => {
@@ -258,7 +268,7 @@ export function ConversationWindow({
       // Chat keeps its drawer mounted while closed. A hidden history has no
       // reading position to retain; its next visible size opens at latest.
       const node = history.current && scrollerOf(history.current);
-      if (node && (!node.clientHeight || atBottom(node))) following.current = true;
+      if (node && (!node.clientHeight || atBottom(scrollPosition(node)))) following.current = true;
       if (following.current) latest();
       else if (node) position.current = scrollPosition(node);
       requestReveal();

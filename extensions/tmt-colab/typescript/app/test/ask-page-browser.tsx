@@ -3,6 +3,7 @@ import { pendingVectorData, type PendingVector } from './pending-vector.js';
 /** Deterministic app data/Remote double. Never imported by production. */
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { StrictMode, type ReactNode } from 'react';
 import { RouterProvider } from '@tanstack/react-router';
@@ -2592,6 +2593,11 @@ export function scrollArrival(kind: 'comment' | 'reply' = 'comment') {
     };
   }
   emit();
+}
+
+/** Commit the incoming turn before the browser dispatches a queued scroll (#7736). */
+export function immediateArrival() {
+  flushSync(() => scrollArrival());
 }
 
 /** Content growth is an edit, never a message identity arrival. */
