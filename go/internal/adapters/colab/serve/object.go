@@ -254,7 +254,7 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 	var revision, sourceDigest string
 	return func(ctx context.Context, method objects.Method, d colabmodel.AttachmentDescriptor, base string) ([32]byte, error) {
 		var zero [32]byte
-		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, sc.Page, epoch) != nil {
+		if p.admit(ctx, sc) != nil {
 			return zero, objectchannel.ErrDenied
 		}
 		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
@@ -262,11 +262,16 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 			return zero, err
 		}
 		a := snap.Authority
-		if a.Policy.Epoch != epoch || snap.Revoked[p.device.ID] || snap.Devices[p.device.ID] == nil {
+		reader := p.reader != ""
+		if a.Policy.Epoch != epoch || !reader && (snap.Revoked[p.device.ID] || snap.Devices[p.device.ID] == nil) {
 			return zero, objectchannel.ErrDenied
 		}
 		if method == objects.MethodConfig {
 			return a.Head.Hash, nil
+		}
+		// A reader configures its channel and reads; it writes nothing.
+		if reader {
+			return zero, objectchannel.ErrDenied
 		}
 		if !a.Policy.Writable() || snap.Frozen || d.Epoch != sc.Epoch || d.MembershipRevision != number(a.Head.Revision) {
 			return zero, objectchannel.ErrDenied
