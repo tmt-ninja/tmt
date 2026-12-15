@@ -15,58 +15,9 @@ async function open(page: Page, missing: number) {
   await expect(page.locator('#state')).toHaveText(`${missing} missing`);
 }
 const reads = (page: Page) => page.evaluate(() => window.fillReads);
-// One 2 s step at a time: the next read is scheduled by the render the previous one causes.
-async function readTimes(page: Page, from: number, count: number) {
-  for (let read = from + 1; read <= from + count; read += 1) {
-    await page.clock.runFor(2000);
-    await expect.poll(() => reads(page)).toBe(read);
-  }
-}
-const setVisibility = (page: Page, state: 'visible' | 'hidden') =>
-  page.evaluate((value) => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, state);
 
-test('reads every 2 s while pages are missing and stops when they are all in', async ({ page }) => {
-  await open(page, 3);
-  await expect(page.locator('#state')).toHaveAttribute('data-reading', 'true');
-  await page.clock.runFor(1999);
-  expect(await reads(page)).toBe(0);
-  await page.clock.runFor(1);
-  expect(await reads(page)).toBe(1);
-  // The fold finishes before the second read.
-  await page.evaluate(() => {
-    window.fillMissing = 0;
-  });
-  await page.clock.runFor(2000);
-  expect(await reads(page)).toBe(2);
-  await expect(page.locator('#state')).toHaveText('0 missing');
-  await expect(page.locator('#state')).toHaveAttribute('data-reading', 'false');
-  await page.clock.runFor(60_000);
-  expect(await reads(page)).toBe(2);
-});
-
-test('gives up after 15 reads and says it is no longer reading', async ({ page }) => {
-  await open(page, 2);
-  await readTimes(page, 0, 15);
-  await expect(page.locator('#state')).toHaveAttribute('data-reading', 'false');
-  await page.clock.runFor(60_000);
-  expect(await reads(page)).toBe(15);
-});
-
-test('a hidden tab does not read and a visible one picks up again', async ({ page }) => {
-  await open(page, 2);
-  await page.clock.runFor(2000);
-  expect(await reads(page)).toBe(1);
-  await setVisibility(page, 'hidden');
-  await page.clock.runFor(30_000);
-  expect(await reads(page)).toBe(1);
-  await setVisibility(page, 'visible');
-  await page.clock.runFor(2000);
-  expect(await reads(page)).toBe(2);
-});
-
+// Keep the Leave button and the visible replacement in Chromium. Timer-only cases
+// exercise the same reader under the Vitest clock in home-fill.test.ts.
 test('leaving the list stops the reads', async ({ page }) => {
   await open(page, 2);
   await page.clock.runFor(2000);
@@ -75,24 +26,6 @@ test('leaving the list stops the reads', async ({ page }) => {
   await expect(page.locator('#left')).toBeVisible();
   await page.clock.runFor(60_000);
   expect(await reads(page)).toBe(1);
-});
-
-test('a page that loses its summary later gets a fresh set of tries', async ({ page }) => {
-  await open(page, 1);
-  await readTimes(page, 0, 15);
-  // Everything arrives, then a page is edited and is missing again.
-  await page.evaluate(() => {
-    window.fillMissing = 0;
-  });
-  await page.getByRole('button', { name: 'Sync' }).click();
-  await expect(page.locator('#state')).toHaveText('0 missing');
-  await page.evaluate(() => {
-    window.fillMissing = 1;
-  });
-  await page.getByRole('button', { name: 'Sync' }).click();
-  await expect(page.locator('#state')).toHaveAttribute('data-reading', 'true');
-  await page.clock.runFor(2000);
-  expect(await reads(page)).toBe(16);
 });
 
 // The router scrolls the window to the top when a load renders; a re-read must not move a reader

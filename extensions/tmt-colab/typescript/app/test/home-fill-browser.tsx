@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The list's re-read: counts the reads and shows the pages missing at that moment. */
-function Fixture() {
+export function Fixture() {
   const [missing, setMissing] = useState(window.fillMissing);
   const [mounted, setMounted] = useState(true);
   return (
