@@ -29,8 +29,33 @@ async function run(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
+/** Pages of tests whose cases run as steps, each case with one load. */
+const stepped = new WeakSet<Page>();
+/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
+ * fixture mount. */
+async function load(page: Page) {
+  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
+}
 async function mount(page: Page) {
-  await page.goto('/');
+  await load(page);
   await run(page, 'mount');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   const toggle = await pageAction(page.locator('#ask-page-fixture'), 'Chat');
@@ -321,87 +346,91 @@ test('mobile Chat preserves an open autocomplete inside its dialog across keyboa
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
 
-for (const selected of [false, true]) {
-  test(`Chat keeps focused ${selected ? 'selected text' : 'mid-text caret'} across both drawer breakpoints`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 900 });
-    await mount(page);
-    const drawer = page.locator(
-      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
-    );
-    const input = drawer.getByRole('combobox', { name: 'Message', exact: true });
-    const draft = 'Before draft after';
-    await input.fill(draft);
-    await expect(input).toHaveText(draft, { useInnerText: true });
-    const editorId = await input.getAttribute('id');
-    const selection = () =>
-      input.evaluate((node) => {
-        const range = node.ownerDocument.getSelection()!;
-        return {
-          anchor: range.anchorNode?.textContent,
-          anchorOffset: range.anchorOffset,
-          focus: range.focusNode?.textContent,
-          focusOffset: range.focusOffset,
-          inside: node.contains(range.anchorNode) && node.contains(range.focusNode),
-        };
+test('Chat keeps focused selected text or a mid-text caret across both drawer breakpoints', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const selected of [false, true]) {
+    await test.step(`${selected ? 'selected text' : 'mid-text caret'}`, async () => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await mount(page);
+      const drawer = page.locator(
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+      );
+      const input = drawer.getByRole('combobox', { name: 'Message', exact: true });
+      const draft = 'Before draft after';
+      await input.fill(draft);
+      await expect(input).toHaveText(draft, { useInnerText: true });
+      const editorId = await input.getAttribute('id');
+      const selection = () =>
+        input.evaluate((node) => {
+          const range = node.ownerDocument.getSelection()!;
+          return {
+            anchor: range.anchorNode?.textContent,
+            anchorOffset: range.anchorOffset,
+            focus: range.focusNode?.textContent,
+            focusOffset: range.focusOffset,
+            inside: node.contains(range.anchorNode) && node.contains(range.focusNode),
+          };
+        });
+      for (const width of [1440, 390]) {
+        await input.focus();
+        await input.evaluate((node, selected) => {
+          const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          const text = walker.nextNode()!;
+          const range = node.ownerDocument.createRange();
+          range.setStart(text, 7);
+          range.setEnd(text, selected ? 12 : 7);
+          const selection = node.ownerDocument.getSelection()!;
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }, selected);
+        const before = await selection();
+        expect(before).toEqual({
+          anchor: draft,
+          anchorOffset: 7,
+          focus: draft,
+          focusOffset: selected ? 12 : 7,
+          inside: true,
+        });
+        await page.setViewportSize({ width, height: 900 });
+        await page.evaluate((width) => {
+          document.documentElement.dataset.theme = width === 390 ? 'dark' : 'light';
+        }, width);
+        // The same panel stays mounted across the geometry change.
+        await expect.poll(() => drawer.evaluate((node) => node.matches(':modal'))).toBe(false);
+        await expect(input).toBeFocused();
+        await expect(input).toHaveAttribute('id', editorId!);
+        await expect(input).toHaveText(draft, { useInnerText: true });
+        expect(await selection()).toEqual(before);
+      }
+      await page.keyboard.type('kept');
+      await expect(input).toHaveText(selected ? 'Before kept after' : 'Before keptdraft after', {
+        useInnerText: true,
       });
-    for (const width of [1440, 390]) {
-      await input.focus();
-      await input.evaluate((node, selected) => {
-        const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        const text = walker.nextNode()!;
+      expect((await run(page, 'proof')).sends).toEqual([]);
+      expect(await run(page, 'discussionProof')).toEqual([]);
+      await input.evaluate((node) => {
         const range = node.ownerDocument.createRange();
-        range.setStart(text, 7);
-        range.setEnd(text, selected ? 12 : 7);
+        range.selectNodeContents(node);
+        range.collapse(false);
         const selection = node.ownerDocument.getSelection()!;
         selection.removeAllRanges();
         selection.addRange(range);
-      }, selected);
-      const before = await selection();
-      expect(before).toEqual({
-        anchor: draft,
-        anchorOffset: 7,
-        focus: draft,
-        focusOffset: selected ? 12 : 7,
-        inside: true,
       });
-      await page.setViewportSize({ width, height: 900 });
-      await page.evaluate((width) => {
-        document.documentElement.dataset.theme = width === 390 ? 'dark' : 'light';
-      }, width);
-      // The same panel stays mounted across the geometry change.
-      await expect.poll(() => drawer.evaluate((node) => node.matches(':modal'))).toBe(false);
-      await expect(input).toBeFocused();
-      await expect(input).toHaveAttribute('id', editorId!);
-      await expect(input).toHaveText(draft, { useInnerText: true });
-      expect(await selection()).toEqual(before);
-    }
-    await page.keyboard.type('kept');
-    await expect(input).toHaveText(selected ? 'Before kept after' : 'Before keptdraft after', {
-      useInnerText: true,
+      await input.pressSequentially(' @');
+      await page.getByRole('listbox', { name: 'Message' }).getByRole('option').first().click();
+      await input.press('Enter');
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+      expect((await run(page, 'proof')).sends[0].message).toContain(
+        selected ? 'Before kept after' : 'Before keptdraft after',
+      );
+      await expect(input).toHaveText('', { useInnerText: true });
+      expect((await run(page, 'proof')).sends).toHaveLength(1);
     });
-    expect((await run(page, 'proof')).sends).toEqual([]);
-    expect(await run(page, 'discussionProof')).toEqual([]);
-    await input.evaluate((node) => {
-      const range = node.ownerDocument.createRange();
-      range.selectNodeContents(node);
-      range.collapse(false);
-      const selection = node.ownerDocument.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-    });
-    await input.pressSequentially(' @');
-    await page.getByRole('listbox', { name: 'Message' }).getByRole('option').first().click();
-    await input.press('Enter');
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-    expect((await run(page, 'proof')).sends[0].message).toContain(
-      selected ? 'Before kept after' : 'Before keptdraft after',
-    );
-    await expect(input).toHaveText('', { useInnerText: true });
-    expect((await run(page, 'proof')).sends).toHaveLength(1);
-  });
-}
+  }
+});
 
 for (const theme of ['light', 'dark'] as const)
   test(`390px ${theme}: Annotate waits for drag release; C opens without sending and stays out of the composing field`, async ({
@@ -493,89 +522,93 @@ for (const theme of ['light', 'dark'] as const)
     await client.detach();
   });
 
-for (const width of [1440, 390]) {
-  test(`Chat at the end suppresses own and foreign replies across reopen and page changes ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await mount(page);
-    const live = page.locator('.tmt-ui-notification-status');
-    const legacy = page.locator('.reply-announcement');
-    await expect(live).toHaveCount(1);
-    await expect(live).toHaveAttribute('role', 'status');
-    await expect(live).toHaveAttribute('aria-live', 'polite');
-    await expect(
-      page.locator(
-        'dialog:modal .tmt-ui-notification-status, .tmt-side-panel .tmt-ui-notification-status',
-      ),
-    ).toHaveCount(0);
-    await expect(legacy).toHaveCount(0);
-    await page.evaluate(() => {
-      const events: string[] = [];
-      Object.assign(window, { replyAnnouncements: events });
-      new MutationObserver((records) => {
-        for (const record of records) {
-          const target =
-            record.target instanceof Element ? record.target : record.target.parentElement;
-          const live = target?.closest('.tmt-ui-notification-status, .reply-announcement');
-          if (live?.textContent) events.push(live.textContent);
-        }
-      }).observe(document.body, { subtree: true, childList: true, characterData: true });
-    });
-    const events = () =>
-      page.evaluate(
-        () => (window as unknown as { replyAnnouncements: string[] }).replyAnnouncements,
-      );
-    const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
-    await input.focus();
-    await run(page, 'syncRecords', 'uncertain');
-    await expect(live).toHaveText(''); // Another writer's completed Ask is not this device's reply.
-    await run(page, 'syncRecords', 'accepted');
-    await expect(
-      page
-        .locator(`[data-testid=ask-entry][data-operation-id="${id(21)}"]`)
-        .getByTestId('ask-reply'),
-    ).toHaveText('<img src=x onerror=alert(1)>');
-    await expect(live).toHaveText('');
-    await expect(legacy).toHaveCount(0);
-    await expect(input).toBeFocused();
-    await expect.poll(events).toEqual([]);
-    await page
-      .locator('.tmt-side-panel[aria-label="Page panel"]')
-      .getByRole('button', { name: 'Close (Esc)', exact: true })
-      .press('Enter');
-    await (await pageAction(page, 'Chat')).click();
-    await expect(live).toHaveCount(1);
-    await expect(live).toHaveText(''); // Reading at the end suppresses the event before the drawer closes.
-    await run(page, 'syncRecords', 'accepted');
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+test('Chat at the end suppresses own and foreign replies across reopen and page changes at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390]) {
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page);
+      const live = page.locator('.tmt-ui-notification-status');
+      const legacy = page.locator('.reply-announcement');
+      await expect(live).toHaveCount(1);
+      await expect(live).toHaveAttribute('role', 'status');
+      await expect(live).toHaveAttribute('aria-live', 'polite');
+      await expect(
+        page.locator(
+          'dialog:modal .tmt-ui-notification-status, .tmt-side-panel .tmt-ui-notification-status',
         ),
-    );
-    expect(await events()).toEqual([]);
-    await page.evaluate(() => {
-      location.hash = '/pages/notes';
+      ).toHaveCount(0);
+      await expect(legacy).toHaveCount(0);
+      await page.evaluate(() => {
+        const events: string[] = [];
+        Object.assign(window, { replyAnnouncements: events });
+        new MutationObserver((records) => {
+          for (const record of records) {
+            const target =
+              record.target instanceof Element ? record.target : record.target.parentElement;
+            const live = target?.closest('.tmt-ui-notification-status, .reply-announcement');
+            if (live?.textContent) events.push(live.textContent);
+          }
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      const events = () =>
+        page.evaluate(
+          () => (window as unknown as { replyAnnouncements: string[] }).replyAnnouncements,
+        );
+      const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+      await input.focus();
+      await run(page, 'syncRecords', 'uncertain');
+      await expect(live).toHaveText(''); // Another writer's completed Ask is not this device's reply.
+      await run(page, 'syncRecords', 'accepted');
+      await expect(
+        page
+          .locator(`[data-testid=ask-entry][data-operation-id="${id(21)}"]`)
+          .getByTestId('ask-reply'),
+      ).toHaveText('<img src=x onerror=alert(1)>');
+      await expect(live).toHaveText('');
+      await expect(legacy).toHaveCount(0);
+      await expect(input).toBeFocused();
+      await expect.poll(events).toEqual([]);
+      await page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .press('Enter');
+      await (await pageAction(page, 'Chat')).click();
+      await expect(live).toHaveCount(1);
+      await expect(live).toHaveText(''); // Reading at the end suppresses the event before the drawer closes.
+      await run(page, 'syncRecords', 'accepted');
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      expect(await events()).toEqual([]);
+      await page.evaluate(() => {
+        location.hash = '/pages/notes';
+      });
+      await expect(page.getByRole('heading', { name: 'Another fixture page' })).toBeVisible();
+      await expect(live).toHaveCount(1);
+      await expect(live).toHaveText('');
+      await page.evaluate(() => {
+        location.hash = '/pages/welcome';
+      });
+      await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      await expect(live).toHaveCount(1);
+      await expect(live).toHaveText('');
+      expect(await events()).toEqual([]);
+      await test.info().attach('reply-live-region-events.json', {
+        body: JSON.stringify(await events(), null, 2),
+        contentType: 'application/json',
+      });
+      expect((await run(page, 'proof')).sends).toEqual([]);
+      expect(await run(page, 'seenProof')).toBe(0);
     });
-    await expect(page.getByRole('heading', { name: 'Another fixture page' })).toBeVisible();
-    await expect(live).toHaveCount(1);
-    await expect(live).toHaveText('');
-    await page.evaluate(() => {
-      location.hash = '/pages/welcome';
-    });
-    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-    await expect(live).toHaveCount(1);
-    await expect(live).toHaveText('');
-    expect(await events()).toEqual([]);
-    await test.info().attach('reply-live-region-events.json', {
-      body: JSON.stringify(await events(), null, 2),
-      contentType: 'application/json',
-    });
-    expect((await run(page, 'proof')).sends).toEqual([]);
-    expect(await run(page, 'seenProof')).toBe(0);
-  });
-}
+  }
+});
 
 test('initial admitted reply history stays silent after loading and reopening', async ({
   page,
@@ -746,206 +779,220 @@ for (const width of [1440, 390])
     });
   }
 
-for (const selectionMode of [false, true])
-  test(`reselecting text keeps the drag active until release in selection mode ${selectionMode}`, async ({
-    page,
-  }) => {
-    await page.goto('/');
-    await run(page, 'mount');
-    await run(
-      page,
-      'change',
-      '<p id="first" style="display:inline-block">First selected passage.</p><p id="second" style="display:inline-block">Another selected passage.</p>',
-    );
-    const frame = page.frameLocator('#ask-page-fixture iframe');
-    const first = frame.locator('#first');
-    const second = frame.locator('#second');
-    if (selectionMode)
-      await page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Selection mode', exact: true })
-        .click();
-    await first.evaluate((node) => {
-      const range = node.ownerDocument.createRange();
-      range.selectNodeContents(node);
-      node.ownerDocument.getSelection()?.removeAllRanges();
-      node.ownerDocument.getSelection()?.addRange(range);
+test('reselecting text keeps the drag active until release, with and without selection mode', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const selectionMode of [false, true])
+    await test.step(`selection mode ${selectionMode}`, async () => {
+      await load(page);
+      await run(page, 'mount');
+      await run(
+        page,
+        'change',
+        '<p id="first" style="display:inline-block">First selected passage.</p><p id="second" style="display:inline-block">Another selected passage.</p>',
+      );
+      const frame = page.frameLocator('#ask-page-fixture iframe');
+      const first = frame.locator('#first');
+      const second = frame.locator('#second');
+      if (selectionMode)
+        await page
+          .locator('.tmt-side-rail')
+          .getByRole('button', { name: 'Selection mode', exact: true })
+          .click();
+      await first.evaluate((node) => {
+        const range = node.ownerDocument.createRange();
+        range.selectNodeContents(node);
+        node.ownerDocument.getSelection()?.removeAllRanges();
+        node.ownerDocument.getSelection()?.addRange(range);
+      });
+      const painted = () =>
+        second.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+      await painted();
+      const box = (await second.boundingBox())!;
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      try {
+        // The new press collapses the old range before the pointer starts extending it.
+        expect(
+          await second.evaluate((node) => node.ownerDocument.getSelection()?.isCollapsed),
+        ).toBe(true);
+        await painted();
+        await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
+        await painted();
+        expect(
+          await second.evaluate((node) => node.ownerDocument.getSelection()?.toString()),
+        ).not.toBe('');
+        if (!selectionMode) await expect(page.getByTestId('selection-ask')).toBeHidden();
+      } finally {
+        await page.mouse.up();
+      }
+      if (selectionMode)
+        await expect(
+          page
+            .getByRole('dialog', { name: 'Annotate selection' })
+            .getByRole('combobox', { name: 'Message' }),
+        ).toBeFocused();
+      else await expect(page.getByTestId('selection-ask')).toBeVisible();
+      expect((await run(page, 'proof')).sends).toEqual([]);
     });
-    const painted = () =>
-      second.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
-    await painted();
-    const box = (await second.boundingBox())!;
-    await page.mouse.move(box.x + 1, box.y + box.height / 2);
-    await page.mouse.down();
-    try {
-      // The new press collapses the old range before the pointer starts extending it.
-      expect(await second.evaluate((node) => node.ownerDocument.getSelection()?.isCollapsed)).toBe(
-        true,
-      );
-      await painted();
-      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
-      await painted();
-      expect(
-        await second.evaluate((node) => node.ownerDocument.getSelection()?.toString()),
-      ).not.toBe('');
-      if (!selectionMode) await expect(page.getByTestId('selection-ask')).toBeHidden();
-    } finally {
-      await page.mouse.up();
-    }
-    if (selectionMode)
-      await expect(
-        page
-          .getByRole('dialog', { name: 'Annotate selection' })
-          .getByRole('combobox', { name: 'Message' }),
-      ).toBeFocused();
-    else await expect(page.getByTestId('selection-ask')).toBeVisible();
-    expect((await run(page, 'proof')).sends).toEqual([]);
-  });
+});
 
-for (const gesture of ['drag', 'completed selection C'] as const)
-  test(`selection mode stays as it was after ${gesture} opens a comment, until a second Escape`, async ({
-    page,
-  }) => {
-    await page.goto('/');
-    await run(page, 'mount');
-    const mode = page.locator('.tmt-side-rail').getByRole('button', {
-      name: 'Selection mode',
-      exact: true,
-    });
-    const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
-    await expect(target).toBeVisible();
-    if (gesture === 'drag') await mode.click();
-    const box = (await target.boundingBox())!;
-    await page.mouse.move(box.x + 1, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
-    await page.mouse.up();
-    if (gesture === 'completed selection C') await page.keyboard.press('c');
-    const input = page
-      .getByRole('dialog', { name: 'Annotate selection' })
-      .getByRole('combobox', { name: 'Message' });
-    await expect(input).toBeFocused();
-    // Opening a comment leaves the mode as it was (#6725): annotating block after block needs no
-    // toggle each time.
-    const pressed = gesture === 'drag' ? 'true' : 'false';
-    await expect(mode).toHaveAttribute('aria-pressed', pressed);
-    await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
-    await input.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-    await expect(mode).toHaveAttribute('aria-pressed', pressed);
-    if (gesture === 'drag') {
-      // The mode still annotates the next click, and that window stays. Escape then steps back one
-      // layer at a time: the window, the Comments it opened, then the mode.
+test('selection mode stays as it was after a drag or a completed selection opens a comment, until a second Escape', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const gesture of ['drag', 'completed selection C'] as const)
+    await test.step(`${gesture}`, async () => {
+      await load(page);
+      await run(page, 'mount');
+      const mode = page.locator('.tmt-side-rail').getByRole('button', {
+        name: 'Selection mode',
+        exact: true,
+      });
+      const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
+      await expect(target).toBeVisible();
+      if (gesture === 'drag') await mode.click();
+      const box = (await target.boundingBox())!;
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
+      await page.mouse.up();
+      if (gesture === 'completed selection C') await page.keyboard.press('c');
+      const input = page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('combobox', { name: 'Message' });
+      await expect(input).toBeFocused();
+      // Opening a comment leaves the mode as it was (#6725): annotating block after block needs no
+      // toggle each time.
+      const pressed = gesture === 'drag' ? 'true' : 'false';
+      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
+      await input.press('Escape');
+      await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
+      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      if (gesture === 'drag') {
+        // The mode still annotates the next click, and that window stays. Escape then steps back one
+        // layer at a time: the window, the Comments it opened, then the mode.
+        await target.click();
+        const window = page.getByRole('dialog', { name: 'Annotate selection' });
+        await expect(window).toHaveCount(1);
+        await page.keyboard.press('Escape');
+        await expect(window).toHaveCount(0);
+        await expect(commentsRegion(page)).toBeVisible();
+        await expect(mode).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Escape');
+        await expect(commentsRegion(page)).toHaveCount(0);
+        await expect(mode).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Escape');
+        await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      }
       await target.click();
-      const window = page.getByRole('dialog', { name: 'Annotate selection' });
-      await expect(window).toHaveCount(1);
-      await page.keyboard.press('Escape');
-      await expect(window).toHaveCount(0);
-      await expect(commentsRegion(page)).toBeVisible();
-      await expect(mode).toHaveAttribute('aria-pressed', 'true');
-      await page.keyboard.press('Escape');
-      await expect(commentsRegion(page)).toHaveCount(0);
-      await expect(mode).toHaveAttribute('aria-pressed', 'true');
-      await page.keyboard.press('Escape');
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
-    }
-    await target.click();
-    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-    expect((await run(page, 'proof')).sends).toEqual([]);
-  });
+      await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
+      expect((await run(page, 'proof')).sends).toEqual([]);
+    });
+});
 
 // A page with no heading draws no outline but keeps the strip's lane (#6951), so its centred column
 // stays put too.
 // A wide screen's side menu is always the collapsed rail (#6997).
-for (const [width, theme, headings] of [
-  [1280, 'light', true],
-  [1440, 'light', true],
-  [1280, 'light', false],
-  [1440, 'dark', true],
-  [390, 'light', true],
-  [390, 'dark', true],
-  [2200, 'light', true],
-] as const)
-  test(`an open Discussion leaves the low block comment reachable at ${width} ${theme}${headings ? '' : ' and no heading'}`, async ({
-    page,
-  }) => {
-    const collapsed = width > 900;
-    await page.setViewportSize({ width, height: 900 });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
-    if (collapsed) await page.mouse.move(width / 2, 450);
-    await run(page, 'mount', {
-      structuredOutline: true,
-      commentOnly: true,
-      headingless: !headings,
-    });
-    await run(page, 'seedStructuredDiscussion');
-    const stage = page.locator('.structured-page-stage');
-    const first = stage.getByRole('button', { name: 'Open comment 1', exact: true });
-    const low = stage.getByRole('button', { name: 'Open comment 2', exact: true });
-    const discussion = page.locator(
-      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"])',
-    );
-    await expect(first).toBeVisible();
-    const strip = page.locator('.page-outline[data-strip] .page-outline-strip');
-    if (collapsed) {
-      await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
-      await expect(strip).toHaveCount(headings ? 1 : 0);
-    }
-    const before = (await stage.boundingBox())!;
-    await first.click();
-    await expect(discussion.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
-    const card = (await discussion.boundingBox())!;
-    if (width === 390) {
-      // The phone's sheet lies over the page: the stage keeps its place and width.
-      const after = (await stage.boundingBox())!;
-      expect(after.x).toBeCloseTo(before.x, 0);
-      expect(after.width).toBeCloseTo(before.width, 0);
-    }
-    if (collapsed) {
-      // From 1280px the panel pushes the page: the stage, its marker lane and the outline strip all
-      // end before the panel (#7026).
-      const after = (await stage.boundingBox())!;
-      expect(after.x + after.width).toBeLessThanOrEqual(card.x + 0.5);
-      if (headings) {
-        const outlineStrip = (await strip.boundingBox())!;
-        expect(outlineStrip.x + outlineStrip.width).toBeLessThanOrEqual(card.x + 0.5);
-      }
-    }
-    // On desktop the marker stays vertically alongside the card. A phone's Comments sheet covers all
-    // but the bar's strip of the page, so the reader closes it and scrolls the marker into view (#7026).
-    if (width === 390) await commentsClose(page, 'discussion').click();
-    const target = width === 390 ? 450 : card.y + card.height / 2;
-    await low.evaluate((button, y) => {
-      const box = button.getBoundingClientRect();
-      window.scrollBy({ top: box.top + box.height / 2 - y, behavior: 'instant' });
-    }, target);
-    await expect(low).toBeInViewport();
-    if ((width === 1440 || width === 390) && headings) {
-      await page.screenshot({
-        path: capturePath(`6832-discussion-${width}-${theme}${collapsed ? '-collapsed' : ''}.png`),
+test('an open Discussion leaves the low block comment reachable at each width, theme and heading', async ({
+  page,
+}) => {
+  test.setTimeout(7 * 30_000);
+  stepped.add(page);
+  for (const [width, theme, headings] of [
+    [1280, 'light', true],
+    [1440, 'light', true],
+    [1280, 'light', false],
+    [1440, 'dark', true],
+    [390, 'light', true],
+    [390, 'dark', true],
+    [2200, 'light', true],
+  ] as const)
+    await test.step(`${width} ${theme}${headings ? '' : ' and no heading'}`, async () => {
+      const collapsed = width > 900;
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await load(page);
+      if (collapsed) await page.mouse.move(width / 2, 450);
+      await run(page, 'mount', {
+        structuredOutline: true,
+        commentOnly: true,
+        headingless: !headings,
       });
-    }
-    const hit = await low.evaluate((button) => {
-      const box = button.getBoundingClientRect();
-      const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return {
-        marker: target === button,
-        target: target?.closest('button, a, [role], [class]')?.outerHTML.slice(0, 160),
-        at: box.toJSON(),
-        stage: button.closest('.structured-page-stage')?.getBoundingClientRect().toJSON(),
-      };
+      await run(page, 'seedStructuredDiscussion');
+      const stage = page.locator('.structured-page-stage');
+      const first = stage.getByRole('button', { name: 'Open comment 1', exact: true });
+      const low = stage.getByRole('button', { name: 'Open comment 2', exact: true });
+      const discussion = page.locator(
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"])',
+      );
+      await expect(first).toBeVisible();
+      const strip = page.locator('.page-outline[data-strip] .page-outline-strip');
+      if (collapsed) {
+        await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
+        await expect(strip).toHaveCount(headings ? 1 : 0);
+      }
+      const before = (await stage.boundingBox())!;
+      await first.click();
+      await expect(discussion.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
+      const card = (await discussion.boundingBox())!;
+      if (width === 390) {
+        // The phone's sheet lies over the page: the stage keeps its place and width.
+        const after = (await stage.boundingBox())!;
+        expect(after.x).toBeCloseTo(before.x, 0);
+        expect(after.width).toBeCloseTo(before.width, 0);
+      }
+      if (collapsed) {
+        // From 1280px the panel pushes the page: the stage, its marker lane and the outline strip all
+        // end before the panel (#7026).
+        const after = (await stage.boundingBox())!;
+        expect(after.x + after.width).toBeLessThanOrEqual(card.x + 0.5);
+        if (headings) {
+          const outlineStrip = (await strip.boundingBox())!;
+          expect(outlineStrip.x + outlineStrip.width).toBeLessThanOrEqual(card.x + 0.5);
+        }
+      }
+      // On desktop the marker stays vertically alongside the card. A phone's Comments sheet covers all
+      // but the bar's strip of the page, so the reader closes it and scrolls the marker into view (#7026).
+      if (width === 390) await commentsClose(page, 'discussion').click();
+      const target = width === 390 ? 450 : card.y + card.height / 2;
+      await low.evaluate((button, y) => {
+        const box = button.getBoundingClientRect();
+        window.scrollBy({ top: box.top + box.height / 2 - y, behavior: 'instant' });
+      }, target);
+      await expect(low).toBeInViewport();
+      if ((width === 1440 || width === 390) && headings) {
+        await page.screenshot({
+          path: capturePath(
+            `6832-discussion-${width}-${theme}${collapsed ? '-collapsed' : ''}.png`,
+          ),
+        });
+      }
+      const hit = await low.evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return {
+          marker: target === button,
+          target: target?.closest('button, a, [role], [class]')?.outerHTML.slice(0, 160),
+          at: box.toJSON(),
+          stage: button.closest('.structured-page-stage')?.getBoundingClientRect().toJSON(),
+        };
+      });
+      expect(hit.marker, JSON.stringify({ ...hit, card })).toBe(true);
+      if (collapsed) expect(hit.at.right).toBeLessThan(card.x);
+      await low.click();
+      await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
     });
-    expect(hit.marker, JSON.stringify({ ...hit, card })).toBe(true);
-    if (collapsed) expect(hit.at.right).toBeLessThan(card.x);
-    await low.click();
-    await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
-  });
+});
 
 for (const width of [1440, 1280, 1024, 390]) {
   test(`structured rows share a stable comment measure at ${width}px`, async ({ page }) => {
@@ -1068,143 +1115,149 @@ for (const width of [1440, 1280, 1024, 390]) {
 
 // The column outline with its toggle lives below the wide breakpoint: from 901px the always-collapsed
 // side menu (#6997) turns it into the strip.
-for (const width of [900, 390])
-  test(`structured page outline navigates headings and remembers collapse at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await run(page, 'mount', { structuredOutline: true });
-    const outline = page.getByRole('navigation', { name: 'Page outline' });
-    await expect(outline).toBeVisible();
-    const toggle = outline.locator('.page-outline-toggle');
-    if (width === 900) {
-      await page.setViewportSize({ width: 390, height: 900 });
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await page.setViewportSize({ width: 900, height: 900 });
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      const stage = page.locator('.structured-page-stage');
-      const expanded = (await stage.boundingBox())!;
-      const control = (await toggle.boundingBox())!;
-      // The outline starts level with the page title row, not with the first block (#6470).
-      const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
-      // Sections are progress (#6619): each counted heading keeps its mark and count; total count
-      // and page meter are removed (#7108).
-      await expect(toggle.locator('.page-outline-progress')).toHaveCount(0);
-      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
-      // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
-      // when it says more; the waiting section keeps its real count beside its "? 1".
-      await expect(outline.locator('.page-outline-section-count')).toHaveText([
-        '3/4, In progress',
-        '2/2, Done',
-        '0/1, Needs you',
-      ]);
-      await expect(outline.locator('.page-outline-list .tmt-ui-progress-bar')).toHaveCount(3);
-      await expect(outline.locator('.page-outline-list .page-outline-questions')).toHaveCount(1);
-      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
-      await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
-      expect(Math.abs(control.y - title.y)).toBeLessThanOrEqual(4);
-      expect(control.x + control.width).toBeLessThanOrEqual(title.x);
-      // The page counts its sections from its own blocks (#6687): a to-do checked and a heading
-      // marked done elsewhere show at once, while the serve's facts still say 3/4.
-      const change = (block: number, props: Record<string, unknown>) =>
-        run(page, 'setStructuredProps', { block, props });
-      await change(901, { checked: true });
-      // Progress is mechanical (#6997): every to-do checked says 4/4 and names Done in words.
-      await expect(outline.locator('.page-outline-section-count').first()).toHaveText('4/4, Done');
-      // A heading an older page marked done by hand counts nothing (#6997): progress is counted.
-      await change(105, { progress: 'done' });
-      await expect(outline.locator('.page-outline-section-count').last()).toHaveText(
-        '0/1, Needs you',
-      );
-      await change(901, { checked: false });
-      await change(105, { progress: null });
-      await expect(outline.locator('.page-outline-section-count').first()).toHaveText(
-        '3/4, In progress',
-      );
-      // A long section title keeps two lines in the outline, then an ellipsis; the row names it whole.
-      const long = 'Decisions on the hosted reader, the pairing door and every rollout step';
-      await run(page, 'setStructuredProps', { block: 105, props: {}, text: long });
-      const longRow = outline.getByRole('button', { name: new RegExp(`^${long}`) });
-      await expect(longRow).toHaveAttribute('title', long);
-      const lines = await longRow
-        .locator('.page-outline-title')
-        .evaluate(
-          (node) =>
-            node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight),
+test('structured page outline navigates headings and remembers collapse at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [900, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await run(page, 'mount', { structuredOutline: true });
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(outline).toBeVisible();
+      const toggle = outline.locator('.page-outline-toggle');
+      if (width === 900) {
+        await page.setViewportSize({ width: 390, height: 900 });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await page.setViewportSize({ width: 900, height: 900 });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        const stage = page.locator('.structured-page-stage');
+        const expanded = (await stage.boundingBox())!;
+        const control = (await toggle.boundingBox())!;
+        // The outline starts level with the page title row, not with the first block (#6470).
+        const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
+        // Sections are progress (#6619): each counted heading keeps its mark and count; total count
+        // and page meter are removed (#7108).
+        await expect(toggle.locator('.page-outline-progress')).toHaveCount(0);
+        await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+        // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
+        // when it says more; the waiting section keeps its real count beside its "? 1".
+        await expect(outline.locator('.page-outline-section-count')).toHaveText([
+          '3/4, In progress',
+          '2/2, Done',
+          '0/1, Needs you',
+        ]);
+        await expect(outline.locator('.page-outline-list .tmt-ui-progress-bar')).toHaveCount(3);
+        await expect(outline.locator('.page-outline-list .page-outline-questions')).toHaveCount(1);
+        await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+        await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
+        expect(Math.abs(control.y - title.y)).toBeLessThanOrEqual(4);
+        expect(control.x + control.width).toBeLessThanOrEqual(title.x);
+        // The page counts its sections from its own blocks (#6687): a to-do checked and a heading
+        // marked done elsewhere show at once, while the serve's facts still say 3/4.
+        const change = (block: number, props: Record<string, unknown>) =>
+          run(page, 'setStructuredProps', { block, props });
+        await change(901, { checked: true });
+        // Progress is mechanical (#6997): every to-do checked says 4/4 and names Done in words.
+        await expect(outline.locator('.page-outline-section-count').first()).toHaveText(
+          '4/4, Done',
         );
-      expect(lines).toBeLessThanOrEqual(2.05);
-      await toggle.click();
+        // A heading an older page marked done by hand counts nothing (#6997): progress is counted.
+        await change(105, { progress: 'done' });
+        await expect(outline.locator('.page-outline-section-count').last()).toHaveText(
+          '0/1, Needs you',
+        );
+        await change(901, { checked: false });
+        await change(105, { progress: null });
+        await expect(outline.locator('.page-outline-section-count').first()).toHaveText(
+          '3/4, In progress',
+        );
+        // A long section title keeps two lines in the outline, then an ellipsis; the row names it whole.
+        const long = 'Decisions on the hosted reader, the pairing door and every rollout step';
+        await run(page, 'setStructuredProps', { block: 105, props: {}, text: long });
+        const longRow = outline.getByRole('button', { name: new RegExp(`^${long}`) });
+        await expect(longRow).toHaveAttribute('title', long);
+        const lines = await longRow
+          .locator('.page-outline-title')
+          .evaluate(
+            (node) =>
+              node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight),
+          );
+        expect(lines).toBeLessThanOrEqual(2.05);
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        // The 34px outline leaves a wider track. Center the stage in that track, up to 960px,
+        // while the toggle stays in place and the title follows the stage's starting edge.
+        const closed = (await toggle.boundingBox())!;
+        expect([closed.x, closed.y, closed.width]).toEqual([control.x, control.y, 34]);
+        const grid = await stage.locator('..').evaluate((node) => ({
+          width: node.getBoundingClientRect().width,
+          left: node.getBoundingClientRect().left,
+          gap: parseFloat(getComputedStyle(node).columnGap),
+        }));
+        const inset = closed.width + grid.gap;
+        const trackWidth = grid.width - inset;
+        const columnWidth = Math.min(960, trackWidth);
+        const columnStart = grid.left + inset + (trackWidth - columnWidth) / 2;
+        await expect.poll(async () => (await stage.boundingBox())!.x).toBeCloseTo(columnStart, 0);
+        expect((await stage.boundingBox())!.width).toBeCloseTo(columnWidth, 0);
+        await expect(toggle).toHaveAccessibleName(/^Outline( · |$)/);
+        const titleX = (await page.locator('.page-mobile-title h1').boundingBox())!.x;
+        expect(titleX - columnStart).toBeCloseTo(title.x - expanded.x, 0);
+        // A click draws no focus frame, even after a key press such as a shortcut's modifier.
+        await page.keyboard.press('Shift');
+        await expect(toggle).toHaveCSS('outline-style', 'none');
+        await page.evaluate(() => window.scrollTo(0, 500));
+        await expect(toggle).toBeInViewport();
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect.poll(async () => (await stage.boundingBox())!.width).toBe(expanded.width);
+      }
+      if (width === 390) await toggle.click();
+      await expect(outline.getByRole('button', { name: 'Details' })).toBeVisible();
+      await outline.getByRole('button', { name: 'Details' }).click();
+      if (width === 390) {
+        await expect(toggle).toContainText('Details');
+        // The phone bar shows the current section's progress (#6953): Details has both to-dos done.
+        await expect(toggle.locator('.page-outline-count')).toHaveText('2/2');
+        await expect(toggle.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
+        const heading = page
+          .locator('.structured-page-stage')
+          .getByRole('heading', { name: 'Details' });
+        await expect(heading).toBeInViewport();
+        const headingBox = (await heading.boundingBox())!;
+        const outlineBox = (await outline.boundingBox())!;
+        expect(headingBox.y).toBeGreaterThanOrEqual(outlineBox.y + outlineBox.height - 1);
+      } else
+        await expect(outline.getByRole('button', { name: 'Details' })).toHaveAttribute(
+          'aria-current',
+          'location',
+        );
+      if (width !== 390) await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      // The 34px outline leaves a wider track. Center the stage in that track, up to 960px,
-      // while the toggle stays in place and the title follows the stage's starting edge.
-      const closed = (await toggle.boundingBox())!;
-      expect([closed.x, closed.y, closed.width]).toEqual([control.x, control.y, 34]);
-      const grid = await stage.locator('..').evaluate((node) => ({
-        width: node.getBoundingClientRect().width,
-        left: node.getBoundingClientRect().left,
-        gap: parseFloat(getComputedStyle(node).columnGap),
-      }));
-      const inset = closed.width + grid.gap;
-      const trackWidth = grid.width - inset;
-      const columnWidth = Math.min(960, trackWidth);
-      const columnStart = grid.left + inset + (trackWidth - columnWidth) / 2;
-      await expect.poll(async () => (await stage.boundingBox())!.x).toBeCloseTo(columnStart, 0);
-      expect((await stage.boundingBox())!.width).toBeCloseTo(columnWidth, 0);
-      await expect(toggle).toHaveAccessibleName(/^Outline( · |$)/);
-      const titleX = (await page.locator('.page-mobile-title h1').boundingBox())!.x;
-      expect(titleX - columnStart).toBeCloseTo(title.x - expanded.x, 0);
-      // A click draws no focus frame, even after a key press such as a shortcut's modifier.
-      await page.keyboard.press('Shift');
-      await expect(toggle).toHaveCSS('outline-style', 'none');
-      await page.evaluate(() => window.scrollTo(0, 500));
-      await expect(toggle).toBeInViewport();
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect.poll(async () => (await stage.boundingBox())!.width).toBe(expanded.width);
-    }
-    if (width === 390) await toggle.click();
-    await expect(outline.getByRole('button', { name: 'Details' })).toBeVisible();
-    await outline.getByRole('button', { name: 'Details' }).click();
-    if (width === 390) {
-      await expect(toggle).toContainText('Details');
-      // The phone bar shows the current section's progress (#6953): Details has both to-dos done.
-      await expect(toggle.locator('.page-outline-count')).toHaveText('2/2');
-      await expect(toggle.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
-      const heading = page
-        .locator('.structured-page-stage')
-        .getByRole('heading', { name: 'Details' });
-      await expect(heading).toBeInViewport();
-      const headingBox = (await heading.boundingBox())!;
-      const outlineBox = (await outline.boundingBox())!;
-      expect(headingBox.y).toBeGreaterThanOrEqual(outlineBox.y + outlineBox.height - 1);
-    } else
-      await expect(outline.getByRole('button', { name: 'Details' })).toHaveAttribute(
-        'aria-current',
-        'location',
-      );
-    if (width !== 390) await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await run(page, 'mount', { structuredOutline: true });
-    await expect(
-      page.getByRole('navigation', { name: 'Page outline' }).locator('.page-outline-toggle'),
-    ).toHaveAttribute('aria-expanded', 'false');
-    if (width === 900) {
-      // A list longer than the window scrolls inside the outline, which ends at the window's
-      // bottom edge, and fades out while more of it is below.
-      await run(page, 'mount', { structuredOutline: true, outlineSections: 30 });
-      await toggle.click();
-      const list = outline.locator('.page-outline-list');
-      expect(
-        (await outline.boundingBox())!.y + (await outline.boundingBox())!.height,
-      ).toBeLessThanOrEqual(900);
-      await expect(list).toHaveAttribute('data-more', 'true');
-      await list.evaluate((node) => node.scrollTo(0, node.scrollHeight));
-      await expect(list).not.toHaveAttribute('data-more');
-    }
-    await run(page, 'mount', { structured: true });
-    await expect(page.getByRole('navigation', { name: 'Page outline' })).toHaveCount(0);
-  });
+      await run(page, 'mount', { structuredOutline: true });
+      await expect(
+        page.getByRole('navigation', { name: 'Page outline' }).locator('.page-outline-toggle'),
+      ).toHaveAttribute('aria-expanded', 'false');
+      if (width === 900) {
+        // A list longer than the window scrolls inside the outline, which ends at the window's
+        // bottom edge, and fades out while more of it is below.
+        await run(page, 'mount', { structuredOutline: true, outlineSections: 30 });
+        await toggle.click();
+        const list = outline.locator('.page-outline-list');
+        expect(
+          (await outline.boundingBox())!.y + (await outline.boundingBox())!.height,
+        ).toBeLessThanOrEqual(900);
+        await expect(list).toHaveAttribute('data-more', 'true');
+        await list.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+        await expect(list).not.toHaveAttribute('data-more');
+      }
+      await run(page, 'mount', { structured: true });
+      await expect(page.getByRole('navigation', { name: 'Page outline' })).toHaveCount(0);
+    });
+});
 
 // #7419. A jump from the outline is one scroll, and blocks above the heading can still change their
 // height after it: a mockup that draws late grows, a question that is handled or answered shrinks.
@@ -1246,192 +1299,208 @@ async function expectCurrent(page: Page, width: number, title: string, index: nu
       String(index),
     );
 }
-for (const width of [1440, 390])
-  test(`an outline jump holds its heading while the blocks above change height at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
-    // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
-    await chooseInOutline(page, width, /^Section 6/);
-    await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
-    // The pointer leaves the outline for the page, as it does to read.
-    await page.mouse.move(width - 5, 880);
-    await drawn(page);
-    const landed = await blockTop(page, 111);
-    // The heading is at the top of the view, under the bar, and the block above ends in view.
-    expect(landed).toBeGreaterThan(0);
-    expect((await blockTop(page, 110)) + (await blockHeight(page, 110))).toBeGreaterThan(0);
-    // Section 6 is the sixth heading, and the current one.
-    await expectCurrent(page, width, 'Section 6', 5);
-    const height = await blockHeight(page, 110);
-    await run(page, 'setStructuredProps', {
-      block: 110,
-      props: {},
-      text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+test('an outline jump holds its heading while the blocks above change height at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
+      // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
+      await chooseInOutline(page, width, /^Section 6/);
+      await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
+      // The pointer leaves the outline for the page, as it does to read.
+      await page.mouse.move(width - 5, 880);
+      await drawn(page);
+      const landed = await blockTop(page, 111);
+      // The heading is at the top of the view, under the bar, and the block above ends in view.
+      expect(landed).toBeGreaterThan(0);
+      expect((await blockTop(page, 110)) + (await blockHeight(page, 110))).toBeGreaterThan(0);
+      // Section 6 is the sixth heading, and the current one.
+      await expectCurrent(page, width, 'Section 6', 5);
+      const height = await blockHeight(page, 110);
+      await run(page, 'setStructuredProps', {
+        block: 110,
+        props: {},
+        text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+      });
+      await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+      // The heading the person chose is still the current one, not the section whose block grew.
+      await expectCurrent(page, width, 'Section 6', 5);
+      await run(page, 'setStructuredProps', { block: 110, props: {}, text: 'Short.' });
+      await expect.poll(() => blockHeight(page, 110)).toBeLessThan(height - 100);
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+      await expectCurrent(page, width, 'Section 6', 5);
+      // Two blocks above (section 5's heading, block 109, out of view) the browser itself keeps the
+      // view still by scrolling the window. The hold follows that and adds nothing to it.
+      const anchored = await page.evaluate(() => scrollY);
+      const title = await blockHeight(page, 109);
+      await run(page, 'setStructuredProps', {
+        block: 109,
+        props: {},
+        text: 'Section 5 with a long title. '.repeat(60),
+      });
+      await expect.poll(() => blockHeight(page, 109)).toBeGreaterThan(title + 100);
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+      const grown = (await blockHeight(page, 109)) - title;
+      expect(Math.abs((await page.evaluate(() => scrollY)) - anchored - grown)).toBeLessThanOrEqual(
+        1,
+      );
+      // The hold is still there after it: the block just above grows again.
+      await run(page, 'setStructuredProps', {
+        block: 110,
+        props: {},
+        text: 'A late block grows again. '.repeat(200),
+      });
+      await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(200);
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+      await expectCurrent(page, width, 'Section 6', 5);
+      // The person's own scroll ends the hold: the heading goes with the page from then on.
+      await page.mouse.move(width / 2, 450);
+      await page.mouse.wheel(0, 300);
+      await expect.poll(() => blockTop(page, 111)).toBeLessThan(landed - 250);
+      const scrolled = await page.evaluate(() => scrollY);
+      await run(page, 'setStructuredProps', {
+        block: 102,
+        props: {},
+        text: 'A block far above grows. '.repeat(400),
+      });
+      await drawn(page);
+      expect(await blockTop(page, 111)).toBeLessThan(landed - 250);
+      expect(await page.evaluate(() => scrollY)).toBeGreaterThanOrEqual(scrolled);
+      // So does a scroll with no wheel, touch or key (the scrollbar), after a new jump.
+      await chooseInOutline(page, width, /^Section 6/);
+      await expect.poll(async () => Math.abs((await blockTop(page, 111)) - landed)).toBeLessThan(2);
+      await drawn(page);
+      await page.evaluate(() => scrollBy({ top: -120, behavior: 'instant' }));
+      await expect.poll(() => blockTop(page, 111)).toBeGreaterThan(landed + 100);
+      await drawn(page);
+      const dragged = await blockTop(page, 111);
+      const before = await blockHeight(page, 110);
+      await run(page, 'setStructuredProps', {
+        block: 110,
+        props: {},
+        text: 'After the scrollbar, the block above grows. '.repeat(300),
+      });
+      await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(before + 200);
+      await drawn(page);
+      expect(await blockTop(page, 111)).toBeGreaterThan(dragged + 200);
     });
-    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
-    // The heading the person chose is still the current one, not the section whose block grew.
-    await expectCurrent(page, width, 'Section 6', 5);
-    await run(page, 'setStructuredProps', { block: 110, props: {}, text: 'Short.' });
-    await expect.poll(() => blockHeight(page, 110)).toBeLessThan(height - 100);
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
-    await expectCurrent(page, width, 'Section 6', 5);
-    // Two blocks above (section 5's heading, block 109, out of view) the browser itself keeps the
-    // view still by scrolling the window. The hold follows that and adds nothing to it.
-    const anchored = await page.evaluate(() => scrollY);
-    const title = await blockHeight(page, 109);
-    await run(page, 'setStructuredProps', {
-      block: 109,
-      props: {},
-      text: 'Section 5 with a long title. '.repeat(60),
-    });
-    await expect.poll(() => blockHeight(page, 109)).toBeGreaterThan(title + 100);
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
-    const grown = (await blockHeight(page, 109)) - title;
-    expect(Math.abs((await page.evaluate(() => scrollY)) - anchored - grown)).toBeLessThanOrEqual(
-      1,
-    );
-    // The hold is still there after it: the block just above grows again.
-    await run(page, 'setStructuredProps', {
-      block: 110,
-      props: {},
-      text: 'A late block grows again. '.repeat(200),
-    });
-    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(200);
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
-    await expectCurrent(page, width, 'Section 6', 5);
-    // The person's own scroll ends the hold: the heading goes with the page from then on.
-    await page.mouse.move(width / 2, 450);
-    await page.mouse.wheel(0, 300);
-    await expect.poll(() => blockTop(page, 111)).toBeLessThan(landed - 250);
-    const scrolled = await page.evaluate(() => scrollY);
-    await run(page, 'setStructuredProps', {
-      block: 102,
-      props: {},
-      text: 'A block far above grows. '.repeat(400),
-    });
-    await drawn(page);
-    expect(await blockTop(page, 111)).toBeLessThan(landed - 250);
-    expect(await page.evaluate(() => scrollY)).toBeGreaterThanOrEqual(scrolled);
-    // So does a scroll with no wheel, touch or key (the scrollbar), after a new jump.
-    await chooseInOutline(page, width, /^Section 6/);
-    await expect.poll(async () => Math.abs((await blockTop(page, 111)) - landed)).toBeLessThan(2);
-    await drawn(page);
-    await page.evaluate(() => scrollBy({ top: -120, behavior: 'instant' }));
-    await expect.poll(() => blockTop(page, 111)).toBeGreaterThan(landed + 100);
-    await drawn(page);
-    const dragged = await blockTop(page, 111);
-    const before = await blockHeight(page, 110);
-    await run(page, 'setStructuredProps', {
-      block: 110,
-      props: {},
-      text: 'After the scrollbar, the block above grows. '.repeat(300),
-    });
-    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(before + 200);
-    await drawn(page);
-    expect(await blockTop(page, 111)).toBeGreaterThan(dragged + 200);
-  });
+});
 
-for (const width of [1440, 390])
-  test(`an outline jump holds its heading when the question above it is handled at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
-    // Section 4's heading is block 107; the waiting question, block 921, ends the section above it.
-    await chooseInOutline(page, width, /^Section 4/);
-    await expect.poll(() => blockTop(page, 107)).toBeLessThan(200);
-    await drawn(page);
-    const landed = await blockTop(page, 107);
-    const height = await blockHeight(page, 921);
-    await run(page, 'handleQuestions');
-    await expect.poll(() => blockHeight(page, 921)).toBeLessThan(height - 20);
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 107)) - landed)).toBeLessThanOrEqual(1);
-    // Section 4 is the fourth heading.
-    await expectCurrent(page, width, 'Section 4', 3);
-  });
+test('an outline jump holds its heading when the question above it is handled at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
+      // Section 4's heading is block 107; the waiting question, block 921, ends the section above it.
+      await chooseInOutline(page, width, /^Section 4/);
+      await expect.poll(() => blockTop(page, 107)).toBeLessThan(200);
+      await drawn(page);
+      const landed = await blockTop(page, 107);
+      const height = await blockHeight(page, 921);
+      await run(page, 'handleQuestions');
+      await expect.poll(() => blockHeight(page, 921)).toBeLessThan(height - 20);
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 107)) - landed)).toBeLessThanOrEqual(1);
+      // Section 4 is the fourth heading.
+      await expectCurrent(page, width, 'Section 4', 3);
+    });
+});
 
 // #7419. Answering a question takes its focused control away, and the redraw that follows gives
 // focus back to the selected block, which can be far away: that focus must not scroll the page.
-for (const width of [1440, 390])
-  test(`answering a question keeps it in place while a far block is selected at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await run(page, 'mount', {
-      structuredOutline: true,
-      outlineSections: 8,
-      selectOutlineBlocks: true,
-      creator: true,
+test('answering a question keeps it in place while a far block is selected at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await run(page, 'mount', {
+        structuredOutline: true,
+        outlineSections: 8,
+        selectOutlineBlocks: true,
+        creator: true,
+      });
+      // A keyboard choice in the outline focuses Section 8's heading (block 115), which selects it.
+      await chooseInOutline(page, width, /^Section 8/, true);
+      const selected = page.locator(`.structured-page-stage [data-block-id="${id(115)}"]`);
+      await expect(selected).toHaveAttribute('data-selected', '');
+      const question = page.locator(`.structured-page-stage [data-block-id="${id(921)}"]`);
+      await question.evaluate((node) =>
+        node.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      );
+      await expect(question).toBeInViewport();
+      const field = question.getByRole('textbox', { name: 'Your answer', exact: true });
+      await field.click();
+      await field.fill('Yes, this week.');
+      await drawn(page);
+      const before = await blockTop(page, 921);
+      const at = await page.evaluate(() => scrollY);
+      await question.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(question.locator('.tmt-block-question-answered')).toBeVisible();
+      await drawn(page);
+      expect(Math.abs((await blockTop(page, 921)) - before)).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => scrollY)).toBe(at);
+      await expect(selected).not.toBeInViewport();
+      // Focus stays on the question: its answered strip, where the next key starts.
+      await expect(question.locator('.tmt-block-question-answered')).toBeFocused();
     });
-    // A keyboard choice in the outline focuses Section 8's heading (block 115), which selects it.
-    await chooseInOutline(page, width, /^Section 8/, true);
-    const selected = page.locator(`.structured-page-stage [data-block-id="${id(115)}"]`);
-    await expect(selected).toHaveAttribute('data-selected', '');
-    const question = page.locator(`.structured-page-stage [data-block-id="${id(921)}"]`);
-    await question.evaluate((node) =>
-      node.scrollIntoView({ block: 'center', behavior: 'instant' }),
-    );
-    await expect(question).toBeInViewport();
-    const field = question.getByRole('textbox', { name: 'Your answer', exact: true });
-    await field.click();
-    await field.fill('Yes, this week.');
-    await drawn(page);
-    const before = await blockTop(page, 921);
-    const at = await page.evaluate(() => scrollY);
-    await question.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(question.locator('.tmt-block-question-answered')).toBeVisible();
-    await drawn(page);
-    expect(Math.abs((await blockTop(page, 921)) - before)).toBeLessThanOrEqual(1);
-    expect(await page.evaluate(() => scrollY)).toBe(at);
-    await expect(selected).not.toBeInViewport();
-    // Focus stays on the question: its answered strip, where the next key starts.
-    await expect(question.locator('.tmt-block-question-answered')).toBeFocused();
-  });
+});
 
 // #7419. While the person types in a block, the page is theirs: a held jump lets go instead of
 // scrolling the page under the caret.
-for (const width of [1440, 390])
-  test(`an outline jump lets go while the person types in a block at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await run(page, 'mount', { structuredOutline: true, outlineSections: 10, creator: true });
-    // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
-    await chooseInOutline(page, width, /^Section 6/);
-    await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
-    await drawn(page);
-    const landed = await blockTop(page, 111);
-    // The person's caret is in a block's field (the question's answer, block 921), put there
-    // without a key or a scroll.
-    const field = page
-      .locator(`.structured-page-stage [data-block-id="${id(921)}"]`)
-      .getByRole('textbox', { name: 'Your answer', exact: true });
-    await field.evaluate((node: HTMLElement) => node.focus({ preventScroll: true }));
-    await expect(field).toBeFocused();
-    const at = await page.evaluate(() => scrollY);
-    const height = await blockHeight(page, 110);
-    await run(page, 'setStructuredProps', {
-      block: 110,
-      props: {},
-      text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+test('an outline jump lets go while the person types in a block at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await run(page, 'mount', { structuredOutline: true, outlineSections: 10, creator: true });
+      // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
+      await chooseInOutline(page, width, /^Section 6/);
+      await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
+      await drawn(page);
+      const landed = await blockTop(page, 111);
+      // The person's caret is in a block's field (the question's answer, block 921), put there
+      // without a key or a scroll.
+      const field = page
+        .locator(`.structured-page-stage [data-block-id="${id(921)}"]`)
+        .getByRole('textbox', { name: 'Your answer', exact: true });
+      await field.evaluate((node: HTMLElement) => node.focus({ preventScroll: true }));
+      await expect(field).toBeFocused();
+      const at = await page.evaluate(() => scrollY);
+      const height = await blockHeight(page, 110);
+      await run(page, 'setStructuredProps', {
+        block: 110,
+        props: {},
+        text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+      });
+      await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
+      await drawn(page);
+      expect(await page.evaluate(() => scrollY)).toBe(at);
+      expect(await blockTop(page, 111)).toBeGreaterThan(landed + 500);
     });
-    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
-    await drawn(page);
-    expect(await page.evaluate(() => scrollY)).toBe(at);
-    expect(await blockTop(page, 111)).toBeGreaterThan(landed + 500);
-  });
+});
 
 // A page of blocks keeps its outline's place (#6951): one heading shows the outline, and a page with
 // no heading keeps the place empty, so the block column and the title start where they do on a page
@@ -2026,102 +2095,106 @@ test('the outline dims only off-screen tick ink and restores it on hover and key
 // Topics (#7243): in the strip a topic and its sub-headings are one tinted group with a longer,
 // thicker topic tick; in the outline's list a topic row sits on the same tint with the Topic chip;
 // and the page draws the topic, up to the next H2, as one surface with the chip before its heading.
-for (const width of [1440, 390])
-  test(`a topic groups its headings in the outline and draws one surface on the page at ${width} (#7243)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    await page.mouse.move(width / 2, 450);
-    await run(page, 'mount', { structuredOutline: true, outlineTopic: true });
-    const stage = page.locator('.structured-page-stage');
-    const block = (name: string) =>
-      stage
-        .locator('[data-block-id]')
-        .filter({ has: page.getByRole('heading', { name, exact: true }) });
-    const colour = (locator: import('@playwright/test').Locator) =>
-      locator.evaluate((node) => getComputedStyle(node).backgroundColor);
-    // The page: the group says topic, the chip stands before the heading, and one surface runs from
-    // Overview's heading past the Details section and ends above Decisions.
-    await expect(stage.getByRole('group', { name: /^topic: Overview/ })).toHaveCount(1);
-    const topicChip = block('Overview').locator('.structured-topic-chip');
-    await expect(topicChip.locator('.tmt-ui-chip-label')).toHaveText(/^T-[A-F0-9]{4,32}$/);
-    const code = await topicChip.locator('.tmt-ui-chip-label').innerText();
-    await expect(
-      topicChip.getByRole('button', { name: `Copy reference for ${code}`, exact: true }),
-    ).toBeVisible();
-    await expect(block('Decisions').locator('.structured-topic-chip')).toHaveCount(0);
-    const surface = stage.locator('.structured-topic-surface');
-    await expect(surface).toHaveCount(1);
-    const area = (await surface.boundingBox())!;
-    const overview = (await block('Overview').boundingBox())!;
-    const details = (await stage
-      .locator('[data-block-id]', { hasText: /^Details section\./ })
-      .boundingBox())!;
-    const decisions = (await block('Decisions').boundingBox())!;
-    expect(area.y).toBeLessThan(overview.y);
-    expect(area.y + area.height).toBeGreaterThan(details.y + details.height);
-    expect(area.y + area.height).toBeLessThan(decisions.y);
-    const tint = await colour(surface);
-    expect(tint).not.toBe('rgba(0, 0, 0, 0)');
-    const outline = page.getByRole('navigation', { name: 'Page outline' });
-    if (width === 390) {
-      // The phone list: the topic row carries the chip on the topic tint; the others neither.
-      const phoneBar = outline.locator('.page-outline-toggle');
-      if ((await phoneBar.getAttribute('aria-expanded')) === 'false') await phoneBar.click();
-      const row = outline.getByRole('button', { name: /^Topic\s*Overview/ });
+test('a topic groups its headings in the outline and draws one surface on the page at each width (#7243)', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await load(page);
+      await page.mouse.move(width / 2, 450);
+      await run(page, 'mount', { structuredOutline: true, outlineTopic: true });
+      const stage = page.locator('.structured-page-stage');
+      const block = (name: string) =>
+        stage
+          .locator('[data-block-id]')
+          .filter({ has: page.getByRole('heading', { name, exact: true }) });
+      const colour = (locator: import('@playwright/test').Locator) =>
+        locator.evaluate((node) => getComputedStyle(node).backgroundColor);
+      // The page: the group says topic, the chip stands before the heading, and one surface runs from
+      // Overview's heading past the Details section and ends above Decisions.
+      await expect(stage.getByRole('group', { name: /^topic: Overview/ })).toHaveCount(1);
+      const topicChip = block('Overview').locator('.structured-topic-chip');
+      await expect(topicChip.locator('.tmt-ui-chip-label')).toHaveText(/^T-[A-F0-9]{4,32}$/);
+      const code = await topicChip.locator('.tmt-ui-chip-label').innerText();
+      await expect(
+        topicChip.getByRole('button', { name: `Copy reference for ${code}`, exact: true }),
+      ).toBeVisible();
+      await expect(block('Decisions').locator('.structured-topic-chip')).toHaveCount(0);
+      const surface = stage.locator('.structured-topic-surface');
+      await expect(surface).toHaveCount(1);
+      const area = (await surface.boundingBox())!;
+      const overview = (await block('Overview').boundingBox())!;
+      const details = (await stage
+        .locator('[data-block-id]', { hasText: /^Details section\./ })
+        .boundingBox())!;
+      const decisions = (await block('Decisions').boundingBox())!;
+      expect(area.y).toBeLessThan(overview.y);
+      expect(area.y + area.height).toBeGreaterThan(details.y + details.height);
+      expect(area.y + area.height).toBeLessThan(decisions.y);
+      const tint = await colour(surface);
+      expect(tint).not.toBe('rgba(0, 0, 0, 0)');
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      if (width === 390) {
+        // The phone list: the topic row carries the chip on the topic tint; the others neither.
+        const phoneBar = outline.locator('.page-outline-toggle');
+        if ((await phoneBar.getAttribute('aria-expanded')) === 'false') await phoneBar.click();
+        const row = outline.getByRole('button', { name: /^Topic\s*Overview/ });
+        await expect(row.locator('.page-outline-topic-chip')).toHaveText('Topic');
+        expect(await colour(row)).toBe(tint);
+        await expect(
+          outline.getByRole('button', { name: /^Decisions/ }).locator('.page-outline-topic-chip'),
+        ).toHaveCount(0);
+        return;
+      }
+      // The strip: Overview's and Details' ticks share one tinted group; Decisions' stands alone.
+      const strip = outline.getByRole('button', { name: 'Outline', exact: true });
+      const group = strip.locator('.page-outline-topic');
+      await expect(group).toHaveCount(1);
+      await expect(group.locator('.page-outline-bar')).toHaveCount(2);
+      await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
+      expect(await colour(group)).toBe(tint);
+      // What shows is what the ticks box does not clip (#7330): the whole group, and a topic tick
+      // longer and thicker than a plain one.
+      const shown = await strip.evaluate((node) => {
+        const clip = node.querySelector('.page-outline-strip-ticks')!.getBoundingClientRect();
+        const visible = (selector: string) => {
+          const box = node.querySelector(selector)!.getBoundingClientRect();
+          return {
+            width: Math.min(box.right, clip.right) - Math.max(box.left, clip.left),
+            height: box.height,
+            whole: box.left >= clip.left && box.right <= clip.right,
+          };
+        };
+        return {
+          group: visible('.page-outline-topic'),
+          topic: visible('.page-outline-bar[data-topic]'),
+          plain: visible('.page-outline-strip-ticks > .page-outline-bar'),
+        };
+      });
+      expect(shown.group.whole).toBe(true);
+      expect(shown.topic.whole).toBe(true);
+      expect(shown.topic.width).toBeGreaterThan(shown.plain.width);
+      expect(shown.topic.height).toBeGreaterThan(shown.plain.height);
+      // The float: Overview's row carries the chip and, once another row is current, the tint.
+      await strip.hover();
+      const float = outline.locator('.page-outline-float');
+      await expect(float).toBeVisible();
+      await float.getByRole('button', { name: /^Details/ }).click();
+      await expect(float.getByRole('button', { name: /^Details/ })).toHaveAttribute(
+        'aria-current',
+        'location',
+      );
+      const row = float.getByRole('button', { name: /^Topic\s*Overview/ });
       await expect(row.locator('.page-outline-topic-chip')).toHaveText('Topic');
       expect(await colour(row)).toBe(tint);
-      await expect(
-        outline.getByRole('button', { name: /^Decisions/ }).locator('.page-outline-topic-chip'),
-      ).toHaveCount(0);
-      return;
-    }
-    // The strip: Overview's and Details' ticks share one tinted group; Decisions' stands alone.
-    const strip = outline.getByRole('button', { name: 'Outline', exact: true });
-    const group = strip.locator('.page-outline-topic');
-    await expect(group).toHaveCount(1);
-    await expect(group.locator('.page-outline-bar')).toHaveCount(2);
-    await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
-    expect(await colour(group)).toBe(tint);
-    // What shows is what the ticks box does not clip (#7330): the whole group, and a topic tick
-    // longer and thicker than a plain one.
-    const shown = await strip.evaluate((node) => {
-      const clip = node.querySelector('.page-outline-strip-ticks')!.getBoundingClientRect();
-      const visible = (selector: string) => {
-        const box = node.querySelector(selector)!.getBoundingClientRect();
-        return {
-          width: Math.min(box.right, clip.right) - Math.max(box.left, clip.left),
-          height: box.height,
-          whole: box.left >= clip.left && box.right <= clip.right,
-        };
-      };
-      return {
-        group: visible('.page-outline-topic'),
-        topic: visible('.page-outline-bar[data-topic]'),
-        plain: visible('.page-outline-strip-ticks > .page-outline-bar'),
-      };
+      const decisionsRow = float.getByRole('button', { name: /^Decisions/ });
+      await expect(decisionsRow.locator('.page-outline-topic-chip')).toHaveCount(0);
+      expect(await colour(decisionsRow)).toBe('rgba(0, 0, 0, 0)');
     });
-    expect(shown.group.whole).toBe(true);
-    expect(shown.topic.whole).toBe(true);
-    expect(shown.topic.width).toBeGreaterThan(shown.plain.width);
-    expect(shown.topic.height).toBeGreaterThan(shown.plain.height);
-    // The float: Overview's row carries the chip and, once another row is current, the tint.
-    await strip.hover();
-    const float = outline.locator('.page-outline-float');
-    await expect(float).toBeVisible();
-    await float.getByRole('button', { name: /^Details/ }).click();
-    await expect(float.getByRole('button', { name: /^Details/ })).toHaveAttribute(
-      'aria-current',
-      'location',
-    );
-    const row = float.getByRole('button', { name: /^Topic\s*Overview/ });
-    await expect(row.locator('.page-outline-topic-chip')).toHaveText('Topic');
-    expect(await colour(row)).toBe(tint);
-    const decisionsRow = float.getByRole('button', { name: /^Decisions/ });
-    await expect(decisionsRow.locator('.page-outline-topic-chip')).toHaveCount(0);
-    expect(await colour(decisionsRow)).toBe('rgba(0, 0, 0, 0)');
-  });
+});
 
 for (const theme of ['light', 'dark'] as const)
   for (const topics of [true, false])
@@ -2724,105 +2797,109 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
   await expect(page.locator('html')).not.toHaveAttribute('data-fixture-resize-observer-loop');
 });
 
-for (const kind of ['blocks', 'html'] as const) {
-  test(`the pinned ${kind} outline keeps its left edge and restores its pin beside Chat and Comments`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto('/');
-    if (kind === 'blocks') {
-      await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
-    } else {
-      await run(page, 'mount');
-      await run(page, 'setLayout', { layout: 'column' });
-      await run(
-        page,
-        'authored',
-        '<h2>Overview</h2><p>Leave room for the outline and the panel.</p><h2>Decisions</h2><h2>Next steps</h2>',
-      );
-    }
-    const frame = page.frameLocator('#ask-page-fixture iframe');
-    const outline = page.getByRole('navigation', { name: 'Page outline' });
-    const strip = outline.locator('.page-outline-strip');
-    const rail = page.locator('.tmt-side-rail');
-    const panel = page.locator('.tmt-side-panel:not([hidden])');
-    const contentBox = async () => {
-      if (kind === 'html') {
-        const box = (await frame
-          .getByRole('heading', { name: 'Overview', exact: true })
-          .boundingBox())!;
-        return { left: box.x, right: box.x + box.width, width: box.width };
-      }
-      return page.locator('.structured-page-stage .tmt-block-doc-body').evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        const css = getComputedStyle(node);
-        const left = box.left + parseFloat(css.paddingLeft);
-        const right = box.right - parseFloat(css.paddingRight);
-        return { left, right, width: right - left };
-      });
-    };
-    await strip.hover();
-    await outline.getByRole('button', { name: 'Pin outline', exact: true }).click();
-    await expect(outline).toHaveAttribute('data-inline-pinned', '');
-    await rail.getByRole('button', { name: /^Chat/ }).click();
-    await expect(page.getByTestId('chat-panel')).toBeVisible();
-
-    const check = async (width: number, pinned: boolean, expectedWidth?: number) => {
-      await page.setViewportSize({ width, height: 900 });
-      await expect(panel).toBeVisible();
-      await expect(outline).toHaveAttribute('data-pinned', '');
-      if (pinned) await expect(outline).toHaveAttribute('data-inline-pinned', '');
-      else {
-        await expect(outline).not.toHaveAttribute('data-inline-pinned');
-        await expect(strip).toBeVisible();
-      }
-      const left = (await (pinned ? outline : strip).boundingBox())!;
-      const right = (await panel.boundingBox())!;
-      expect(left.x).toBe(16);
-      expect(left.width).toBe(pinned ? 240 : kind === 'blocks' ? 40 : 36);
-      // A 384px sheet ends 10px before the 56px rail lane.
-      expect(right.x).toBe(width - 450);
-      const reading = await contentBox();
-      expect(reading.left - (left.x + left.width)).toBeGreaterThanOrEqual(16);
-      expect(right.x - reading.right).toBeGreaterThanOrEqual(16);
-      expect(reading.width).toBeGreaterThanOrEqual(560);
-      if (expectedWidth !== undefined) expect(reading.width).toBe(expectedWidth);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      if (kind === 'html') {
-        expect(await frame.locator('html').evaluate((node) => node.scrollWidth)).toBe(
-          await frame.locator('html').evaluate((node) => node.clientWidth),
+test('the pinned blocks and html outlines keep their left edge and restore their pin beside Chat and Comments', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const kind of ['blocks', 'html'] as const) {
+    await test.step(`${kind}`, async () => {
+      await page.setViewportSize({ width: 1920, height: 900 });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await load(page);
+      if (kind === 'blocks') {
+        await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+      } else {
+        await run(page, 'mount');
+        await run(page, 'setLayout', { layout: 'column' });
+        await run(
+          page,
+          'authored',
+          '<h2>Overview</h2><p>Leave room for the outline and the panel.</p><h2>Decisions</h2><h2>Next steps</h2>',
         );
       }
-      expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe(
-        'pinned',
-      );
-      if (
-        process.env.COLAB_CAPTURE_DIR &&
-        [1280, 1440, 1920].includes(width) &&
-        (await page.getByTestId('chat-panel').isVisible())
-      ) {
-        await page.screenshot({
-          path: `${process.env.COLAB_CAPTURE_DIR}/pin-chat-${kind}-${width}.png`,
+      const frame = page.frameLocator('#ask-page-fixture iframe');
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      const strip = outline.locator('.page-outline-strip');
+      const rail = page.locator('.tmt-side-rail');
+      const panel = page.locator('.tmt-side-panel:not([hidden])');
+      const contentBox = async () => {
+        if (kind === 'html') {
+          const box = (await frame
+            .getByRole('heading', { name: 'Overview', exact: true })
+            .boundingBox())!;
+          return { left: box.x, right: box.x + box.width, width: box.width };
+        }
+        return page.locator('.structured-page-stage .tmt-block-doc-body').evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const css = getComputedStyle(node);
+          const left = box.left + parseFloat(css.paddingLeft);
+          const right = box.right - parseFloat(css.paddingRight);
+          return { left, right, width: right - left };
         });
+      };
+      await strip.hover();
+      await outline.getByRole('button', { name: 'Pin outline', exact: true }).click();
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
+      await rail.getByRole('button', { name: /^Chat/ }).click();
+      await expect(page.getByTestId('chat-panel')).toBeVisible();
+
+      const check = async (width: number, pinned: boolean, expectedWidth?: number) => {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(panel).toBeVisible();
+        await expect(outline).toHaveAttribute('data-pinned', '');
+        if (pinned) await expect(outline).toHaveAttribute('data-inline-pinned', '');
+        else {
+          await expect(outline).not.toHaveAttribute('data-inline-pinned');
+          await expect(strip).toBeVisible();
+        }
+        const left = (await (pinned ? outline : strip).boundingBox())!;
+        const right = (await panel.boundingBox())!;
+        expect(left.x).toBe(16);
+        expect(left.width).toBe(pinned ? 240 : kind === 'blocks' ? 40 : 36);
+        // A 384px sheet ends 10px before the 56px rail lane.
+        expect(right.x).toBe(width - 450);
+        const reading = await contentBox();
+        expect(reading.left - (left.x + left.width)).toBeGreaterThanOrEqual(16);
+        expect(right.x - reading.right).toBeGreaterThanOrEqual(16);
+        expect(reading.width).toBeGreaterThanOrEqual(560);
+        if (expectedWidth !== undefined) expect(reading.width).toBe(expectedWidth);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (kind === 'html') {
+          expect(await frame.locator('html').evaluate((node) => node.scrollWidth)).toBe(
+            await frame.locator('html').evaluate((node) => node.clientWidth),
+          );
+        }
+        expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe(
+          'pinned',
+        );
+        if (
+          process.env.COLAB_CAPTURE_DIR &&
+          [1280, 1440, 1920].includes(width) &&
+          (await page.getByTestId('chat-panel').isVisible())
+        ) {
+          await page.screenshot({
+            path: `${process.env.COLAB_CAPTURE_DIR}/pin-chat-${kind}-${width}.png`,
+          });
+        }
+      };
+      await check(1920, true, kind === 'blocks' ? 876 : 1154);
+      await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
+      if (kind === 'html') {
+        await check(1326, true, 560);
+        await check(1325, false);
       }
-    };
-    await check(1920, true, kind === 'blocks' ? 876 : 1154);
-    await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
-    if (kind === 'html') {
-      await check(1326, true, 560);
-      await check(1325, false);
-    }
-    await check(1280, false);
-    await check(1920, true, kind === 'blocks' ? 876 : 1154);
-    await rail.getByRole('button', { name: /^Comments/ }).click();
-    await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
-  });
-}
+      await check(1280, false);
+      await check(1920, true, kind === 'blocks' ? 876 : 1154);
+      await rail.getByRole('button', { name: /^Comments/ }).click();
+      await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
+    });
+  }
+});
 
 // A wide HTML column leaves a gutter for the outline. A full page uses the compact trigger.
 test('HTML outline uses the strip beside a column page and takes no width from a full page', async ({
@@ -2977,66 +3054,76 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   await expect(list).toBeHidden();
 });
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`a comment-only reader can comment on a whole block at 390 ${theme}`, async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 900 });
-    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    await page.goto('/');
-    await run(page, 'mount', { structured: true, commentOnly: true });
-    const document = page.locator('.tmt-block-doc[data-comment-lane]');
-    const block = document.locator(`[data-block-id="${id(98)}"]`);
-    await expect(block).toHaveAttribute('data-readonly', '');
-    await expect(block.getByText('Exact selected text', { exact: true })).toBeVisible();
-    await expect(
-      document.locator('[data-slot="block-handle"], [contenteditable="true"]'),
-    ).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
-    const comment = block.getByRole('button', { name: 'Comment on block', exact: true });
-    await expect(comment).toBeVisible();
-    await expect(comment).toBeInViewport({ ratio: 1 });
-    await expect(block.locator('.structured-comment-action')).toHaveCSS('opacity', '1');
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`comment-only-block-lane-390-${theme}.png`) });
-    await comment.click();
-    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
-    const input = annotation.getByRole('combobox', { name: 'Message' });
-    await expect(input).toBeFocused();
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`comment-only-block-composer-390-${theme}.png`) });
-    // The card quotes its passage, titled with it (m3, #7089).
-    await expect(annotation.locator('.annotation-quote')).toHaveAttribute(
-      'title',
-      'Exact selected text',
-    );
-    await expect(
-      annotation.getByText('This text changed on the page', { exact: false }),
-    ).toHaveCount(0);
-    await input.fill('Review this block');
-    await annotation
-      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
-      .click();
-    await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
-    expect((await run(page, 'discussionProof'))[0].anchor).toEqual({
-      block: id(98),
-      quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
+test('a comment-only reader can comment on a whole block at 390 in each theme', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await test.step(`${theme}`, async () => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await load(page);
+      await run(page, 'mount', { structured: true, commentOnly: true });
+      const document = page.locator('.tmt-block-doc[data-comment-lane]');
+      const block = document.locator(`[data-block-id="${id(98)}"]`);
+      await expect(block).toHaveAttribute('data-readonly', '');
+      await expect(block.getByText('Exact selected text', { exact: true })).toBeVisible();
+      await expect(
+        document.locator('[data-slot="block-handle"], [contenteditable="true"]'),
+      ).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(
+        0,
+      );
+      const comment = block.getByRole('button', { name: 'Comment on block', exact: true });
+      await expect(comment).toBeVisible();
+      await expect(comment).toBeInViewport({ ratio: 1 });
+      await expect(block.locator('.structured-comment-action')).toHaveCSS('opacity', '1');
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`comment-only-block-lane-390-${theme}.png`) });
+      await comment.click();
+      const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
+      const input = annotation.getByRole('combobox', { name: 'Message' });
+      await expect(input).toBeFocused();
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({
+          path: capturePath(`comment-only-block-composer-390-${theme}.png`),
+        });
+      // The card quotes its passage, titled with it (m3, #7089).
+      await expect(annotation.locator('.annotation-quote')).toHaveAttribute(
+        'title',
+        'Exact selected text',
+      );
+      await expect(
+        annotation.getByText('This text changed on the page', { exact: false }),
+      ).toHaveCount(0);
+      await input.fill('Review this block');
+      await annotation
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
+      await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
+      expect((await run(page, 'discussionProof'))[0].anchor).toEqual({
+        block: id(98),
+        quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
+      });
+      await backToComments(page).click();
+      await expect(
+        commentsRegion(page).getByRole('button', {
+          name: 'Exact selected text You Review this block 1 message',
+          exact: true,
+        }),
+      ).toBeVisible();
+      await commentsClose(page, 'empty').click();
+      await expect(commentsRegion(page)).toBeHidden();
+      const marker = block.getByRole('button', { name: 'Open comment 1', exact: true });
+      await expect(marker).toBeInViewport();
+      const markerBox = (await marker.boundingBox())!;
+      expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(390);
+      await marker.click();
+      await expect(page.getByText('Review this block', { exact: true })).toBeVisible();
     });
-    await backToComments(page).click();
-    await expect(
-      commentsRegion(page).getByRole('button', {
-        name: 'Exact selected text You Review this block 1 message',
-        exact: true,
-      }),
-    ).toBeVisible();
-    await commentsClose(page, 'empty').click();
-    await expect(commentsRegion(page)).toBeHidden();
-    const marker = block.getByRole('button', { name: 'Open comment 1', exact: true });
-    await expect(marker).toBeInViewport();
-    const markerBox = (await marker.boundingBox())!;
-    expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(390);
-    await marker.click();
-    await expect(page.getByText('Review this block', { exact: true })).toBeVisible();
-  });
-}
+  }
+});
 
 test('a structured text selection can ask an agent with the selected quote', async ({ page }) => {
   await page.goto('/');
@@ -3073,37 +3160,41 @@ test('a structured text selection can ask an agent with the selected quote', asy
 // A full-screen viewer paints above the open side panel (#7193), focus stays in it, and closing it
 // returns focus to its opener with the panel as it was. The mockup's full-screen view stands for
 // every block viewer: each one portals through its block's UiTheme.
-for (const width of [1440, 390])
-  test(`a full-screen mockup view paints above the open side panel at ${width} (#7193)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    await page.goto('/');
-    await run(page, 'mount', { structured: true, structuredKind: 'mockup', creator: true });
-    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-    await page
-      .locator('.tmt-side-rail')
-      .getByRole('button', { name: 'Tidy to-dos', exact: true })
-      .click();
-    const tab = page
-      .getByRole('complementary', { name: 'Page panel', exact: true })
-      .getByRole('tab', { name: 'To-dos', exact: true });
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
-    // At 390px the panel lies over the page, so the opener is reached by keyboard.
-    const opener = page.getByRole('button', { name: 'Full screen', exact: true });
-    await opener.press('Enter');
-    const viewer = page.getByRole('dialog');
-    await expect(viewer).toBeVisible();
-    expect(await viewer.evaluate(topmostAtViewerCorner)).toBe('viewer');
-    for (let press = 0; press < 8; press += 1) {
-      await page.keyboard.press('Tab');
-      expect(await viewer.evaluate((node) => node.contains(document.activeElement))).toBe(true);
-    }
-    await page.keyboard.press('Escape');
-    await expect(viewer).toHaveCount(0);
-    await expect(opener).toBeFocused();
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
-  });
+test('a full-screen mockup view paints above the open side panel at each width (#7193)', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await load(page);
+      await run(page, 'mount', { structured: true, structuredKind: 'mockup', creator: true });
+      await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      await page
+        .locator('.tmt-side-rail')
+        .getByRole('button', { name: 'Tidy to-dos', exact: true })
+        .click();
+      const tab = page
+        .getByRole('complementary', { name: 'Page panel', exact: true })
+        .getByRole('tab', { name: 'To-dos', exact: true });
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      // At 390px the panel lies over the page, so the opener is reached by keyboard.
+      const opener = page.getByRole('button', { name: 'Full screen', exact: true });
+      await opener.press('Enter');
+      const viewer = page.getByRole('dialog');
+      await expect(viewer).toBeVisible();
+      expect(await viewer.evaluate(topmostAtViewerCorner)).toBe('viewer');
+      for (let press = 0; press < 8; press += 1) {
+        await page.keyboard.press('Tab');
+        expect(await viewer.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(viewer).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    });
+});
 
 for (const kind of ['duplicate', 'image', 'mockup'] as const)
   test(`a ${kind} block comment stays on the chosen block`, async ({ page }) => {
@@ -3457,53 +3548,57 @@ for (const [width, height, theme] of [
   });
 }
 
-for (const width of [1440, 390]) {
-  test(`Escape closes Chat after suggestions, keeps its draft and keeps a busy send running ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await mount(page);
-    const chat = page.getByTestId('chat-panel');
-    const input = chat.getByRole('combobox', { name: 'Message' });
-    await input.fill('Chat draft @');
-    await expect(page.getByRole('option').first()).toBeVisible();
-    await input.press('Escape');
-    await expect(page.getByRole('option')).toHaveCount(0);
-    await expect(chat).toBeVisible();
-    const close = page
-      .locator('.tmt-side-panel[aria-label="Page panel"]')
-      .getByRole('button', { name: 'Close (Esc)', exact: true });
-    await close.focus();
-    for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
-      await page.keyboard.press(key);
-    await expect(chat).toBeVisible();
-    await input.press('Escape');
-    await expect(chat).toBeHidden();
-    await expect(openPanel(page)).toHaveCount(0);
-    await expect(chatAction(page)).toBeFocused();
-    await (await pageAction(page, 'Chat')).click();
-    await expect(input).toHaveText('Chat draft @');
-    expect((await run(page, 'proof')).sends).toEqual([]);
-    await compose(page);
-    await run(page, 'pausePrepare');
-    await input.press('Enter');
-    await expect(
-      chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
-    await page
-      .locator('.tmt-side-panel[aria-label="Page panel"]')
-      .getByRole('button', { name: 'Close (Esc)', exact: true })
-      .focus();
-    // #5870: Escape closes Chat during the send, which keeps running in its hidden composer.
-    await page.keyboard.press('Escape');
-    await expect(chat).toBeHidden();
-    expect((await run(page, 'proof')).sends).toEqual([]);
-    await run(page, 'resumePrepare');
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-    await (await pageAction(page, 'Chat')).click();
-    await expect(chat).toBeVisible();
-  });
-}
+test('Escape closes Chat after suggestions, keeps its draft and keeps a busy send running at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390]) {
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page);
+      const chat = page.getByTestId('chat-panel');
+      const input = chat.getByRole('combobox', { name: 'Message' });
+      await input.fill('Chat draft @');
+      await expect(page.getByRole('option').first()).toBeVisible();
+      await input.press('Escape');
+      await expect(page.getByRole('option')).toHaveCount(0);
+      await expect(chat).toBeVisible();
+      const close = page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true });
+      await close.focus();
+      for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
+        await page.keyboard.press(key);
+      await expect(chat).toBeVisible();
+      await input.press('Escape');
+      await expect(chat).toBeHidden();
+      await expect(openPanel(page)).toHaveCount(0);
+      await expect(chatAction(page)).toBeFocused();
+      await (await pageAction(page, 'Chat')).click();
+      await expect(input).toHaveText('Chat draft @');
+      expect((await run(page, 'proof')).sends).toEqual([]);
+      await compose(page);
+      await run(page, 'pausePrepare');
+      await input.press('Enter');
+      await expect(
+        chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+      ).toBeDisabled();
+      await page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .focus();
+      // #5870: Escape closes Chat during the send, which keeps running in its hidden composer.
+      await page.keyboard.press('Escape');
+      await expect(chat).toBeHidden();
+      expect((await run(page, 'proof')).sends).toEqual([]);
+      await run(page, 'resumePrepare');
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+      await (await pageAction(page, 'Chat')).click();
+      await expect(chat).toBeVisible();
+    });
+  }
+});
 
 test('Escape does not close the Discussion view during its explicit send', async ({ page }) => {
   await page.goto('/');
@@ -3663,33 +3758,37 @@ for (const [width, theme] of [
   });
 }
 
-for (const closeEarly of [false, true]) {
-  test(`@ waits for restored drafts and cancels on close: ${closeEarly}`, async ({ page }) => {
-    await page.goto('/');
-    await run(page, 'mount', { drafts: 'session', holdDraftRead: true });
-    await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
-    await page.keyboard.press('Shift+@');
-    const chat = page.getByTestId('chat-panel');
-    const input = chat.getByRole('combobox', { name: 'Message' });
-    await expect(chat).toBeVisible();
-    await expect(input).toHaveText('');
-    if (closeEarly)
-      await page
-        .locator('.tmt-side-panel[aria-label="Page panel"]')
-        .getByRole('button', { name: 'Close (Esc)', exact: true })
-        .click();
-    await run(page, 'finishDraftRead');
-    if (closeEarly) {
-      await expect(chat).toBeHidden();
-      await (await pageAction(page, 'Chat')).click();
+test('@ waits for restored drafts and cancels on close, closed early or not', async ({ page }) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const closeEarly of [false, true]) {
+    await test.step(`close early ${closeEarly}`, async () => {
+      await load(page);
+      await run(page, 'mount', { drafts: 'session', holdDraftRead: true });
+      await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
+      await page.keyboard.press('Shift+@');
+      const chat = page.getByTestId('chat-panel');
+      const input = chat.getByRole('combobox', { name: 'Message' });
+      await expect(chat).toBeVisible();
       await expect(input).toHaveText('');
-    } else {
-      await expect(input).toBeFocused();
-      await expect(input).toHaveText('@');
-    }
-    expect((await run(page, 'proof')).sends).toEqual([]);
-  });
-}
+      if (closeEarly)
+        await page
+          .locator('.tmt-side-panel[aria-label="Page panel"]')
+          .getByRole('button', { name: 'Close (Esc)', exact: true })
+          .click();
+      await run(page, 'finishDraftRead');
+      if (closeEarly) {
+        await expect(chat).toBeHidden();
+        await (await pageAction(page, 'Chat')).click();
+        await expect(input).toHaveText('');
+      } else {
+        await expect(input).toBeFocused();
+        await expect(input).toHaveText('@');
+      }
+      expect((await run(page, 'proof')).sends).toEqual([]);
+    });
+  }
+});
 
 for (const width of [1440, 390])
   test(`@ refuses a live archived page ${width}`, async ({ page }) => {
@@ -3731,84 +3830,90 @@ test('on a phone the annotation window leaves its quote in view (#6731)', async 
   expect((await quote.boundingBox())!.y).toBeLessThan(field.y);
 });
 
-for (const ending of [
-  'Escape',
-  'blur',
-  'keyboard blur',
-  'empty click',
-  'scroll away',
-  'release outside',
-  'source update',
-] as const)
-  test(`selection affordance clears after ${ending}`, async ({ page }) => {
-    await page.goto('/');
-    await run(page, 'mount');
-    await run(
-      page,
-      'change',
-      '<p id="selected" style="display:inline-block">Exact selected text</p><div style="height:2000px"></div>',
-    );
-    const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
-    await expect(target).toHaveText('Exact selected text');
-    const action = page.getByTestId('selection-ask');
-    const select = async () => {
-      const box = (await target.boundingBox())!;
-      await page.mouse.move(box.x + 1, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
-      return box;
-    };
-    await select();
-    await page.mouse.up();
-    await expect(action).toBeVisible();
-    const renderId = await page.locator('#ask-page-fixture iframe').getAttribute('data-render-id');
-    if (ending === 'Escape') {
-      await page.keyboard.press('Escape');
-    } else if (ending === 'empty click') {
-      await page
-        .frameLocator('#ask-page-fixture iframe')
-        .locator('body')
-        .click({ position: { x: 300, y: 150 } });
-    } else if (ending === 'scroll away') {
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    } else if (ending === 'source update') {
-      await run(page, 'change', '<p id="selected" style="display:none">Exact selected text</p>');
-      await expect(target).toBeHidden();
-      await expect(page.locator('#ask-page-fixture iframe')).toHaveAttribute(
-        'data-render-id',
-        renderId!,
+test('selection affordance clears after each ending', async ({ page }) => {
+  test.setTimeout(7 * 30_000);
+  stepped.add(page);
+  for (const ending of [
+    'Escape',
+    'blur',
+    'keyboard blur',
+    'empty click',
+    'scroll away',
+    'release outside',
+    'source update',
+  ] as const)
+    await test.step(`${ending}`, async () => {
+      await load(page);
+      await run(page, 'mount');
+      await run(
+        page,
+        'change',
+        '<p id="selected" style="display:inline-block">Exact selected text</p><div style="height:2000px"></div>',
       );
-    } else {
-      if (ending === 'keyboard blur') {
-        await page.keyboard.down('Shift');
-        await page.keyboard.down('ArrowLeft');
-        await page.locator('.tmt-ui-topbar:visible').getByRole('button').first().focus();
-        await page.keyboard.up('ArrowLeft');
-        await page.keyboard.up('Shift');
-      } else await select();
-      if (ending === 'release outside') {
-        await page.mouse.move(4, 4, { steps: 4 });
-        await page.mouse.up();
-      } else {
-        await page.locator('.tmt-ui-topbar:visible').getByRole('button').first().focus();
-        await page.mouse.up();
-      }
-      // Simulate the page clearing its selection after the gesture lost its iframe endpoint.
-      await target.evaluate((node) => node.ownerDocument.getSelection()?.removeAllRanges());
-    }
-    await expect(action).toBeHidden();
-    // A later completed selection must still publish, without select-and-cancel recovery.
-    if (ending !== 'source update' && ending !== 'scroll away') {
-      await target.evaluate((node) => {
-        const range = node.ownerDocument.createRange();
-        range.selectNodeContents(node);
-        node.ownerDocument.getSelection()?.removeAllRanges();
-        node.ownerDocument.getSelection()?.addRange(range);
-      });
+      const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
+      await expect(target).toHaveText('Exact selected text');
+      const action = page.getByTestId('selection-ask');
+      const select = async () => {
+        const box = (await target.boundingBox())!;
+        await page.mouse.move(box.x + 1, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
+        return box;
+      };
+      await select();
+      await page.mouse.up();
       await expect(action).toBeVisible();
-    }
-    expect((await run(page, 'proof')).sends).toEqual([]);
-  });
+      const renderId = await page
+        .locator('#ask-page-fixture iframe')
+        .getAttribute('data-render-id');
+      if (ending === 'Escape') {
+        await page.keyboard.press('Escape');
+      } else if (ending === 'empty click') {
+        await page
+          .frameLocator('#ask-page-fixture iframe')
+          .locator('body')
+          .click({ position: { x: 300, y: 150 } });
+      } else if (ending === 'scroll away') {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      } else if (ending === 'source update') {
+        await run(page, 'change', '<p id="selected" style="display:none">Exact selected text</p>');
+        await expect(target).toBeHidden();
+        await expect(page.locator('#ask-page-fixture iframe')).toHaveAttribute(
+          'data-render-id',
+          renderId!,
+        );
+      } else {
+        if (ending === 'keyboard blur') {
+          await page.keyboard.down('Shift');
+          await page.keyboard.down('ArrowLeft');
+          await page.locator('.tmt-ui-topbar:visible').getByRole('button').first().focus();
+          await page.keyboard.up('ArrowLeft');
+          await page.keyboard.up('Shift');
+        } else await select();
+        if (ending === 'release outside') {
+          await page.mouse.move(4, 4, { steps: 4 });
+          await page.mouse.up();
+        } else {
+          await page.locator('.tmt-ui-topbar:visible').getByRole('button').first().focus();
+          await page.mouse.up();
+        }
+        // Simulate the page clearing its selection after the gesture lost its iframe endpoint.
+        await target.evaluate((node) => node.ownerDocument.getSelection()?.removeAllRanges());
+      }
+      await expect(action).toBeHidden();
+      // A later completed selection must still publish, without select-and-cancel recovery.
+      if (ending !== 'source update' && ending !== 'scroll away') {
+        await target.evaluate((node) => {
+          const range = node.ownerDocument.createRange();
+          range.selectNodeContents(node);
+          node.ownerDocument.getSelection()?.removeAllRanges();
+          node.ownerDocument.getSelection()?.addRange(range);
+        });
+        await expect(action).toBeVisible();
+      }
+      expect((await run(page, 'proof')).sends).toEqual([]);
+    });
+});
 
 for (const width of [1440, 390])
   for (const colorScheme of ['light', 'dark'] as const)
@@ -4038,72 +4143,78 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
   );
 });
 
-for (const [width, theme] of [
-  [1440, 'light'],
-  [1440, 'dark'],
-  [390, 'light'],
-  [390, 'dark'],
-] as const) {
-  test(`Resources preserves conversation drafts and the To-dos view at ${width} ${theme}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
-    await run(page, 'mount', { structuredOutline: true, creator: true });
-    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-    await run(page, 'seedThread', 'An existing discussion');
-    const rail = page.locator('.tmt-side-rail');
-    const chat = rail.getByRole('button', { name: /^Chat/ });
-    const comments = rail.getByRole('button', { name: /^Comments/ });
-    const resources = rail.getByRole('button', { name: /^Resources/ });
-    const tidy = rail.getByRole('button', { name: 'Tidy to-dos', exact: true });
-    const resourcePanel = page.getByRole('complementary', { name: 'Resources', exact: true });
-    await expect(rail.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`resources-block-rail-${width}-${theme}.png`) });
-    await chat.click();
-    const chatInput = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
-    await chatInput.fill('Keep this Chat draft');
-    if (width === 390) {
-      const sheet = (await page
-        .getByRole('complementary', { name: 'Page panel', exact: true })
-        .boundingBox())!;
-      const bar = (await rail.boundingBox())!;
-      expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+test('Resources preserves conversation drafts and the To-dos view at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const [width, theme] of [
+    [1440, 'light'],
+    [1440, 'dark'],
+    [390, 'light'],
+    [390, 'dark'],
+  ] as const) {
+    await test.step(`${width} ${theme}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await load(page);
+      await run(page, 'mount', { structuredOutline: true, creator: true });
+      await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      await run(page, 'seedThread', 'An existing discussion');
+      const rail = page.locator('.tmt-side-rail');
+      const chat = rail.getByRole('button', { name: /^Chat/ });
+      const comments = rail.getByRole('button', { name: /^Comments/ });
+      const resources = rail.getByRole('button', { name: /^Resources/ });
+      const tidy = rail.getByRole('button', { name: 'Tidy to-dos', exact: true });
+      const resourcePanel = page.getByRole('complementary', { name: 'Resources', exact: true });
+      await expect(rail.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(
+        0,
+      );
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`resources-switch-chat-390-${theme}.png`) });
-    }
-    await resources.click();
-    await expect(resourcePanel).toBeVisible();
-    if (process.env.COLAB_CAPTURE_DIR)
-      await page.screenshot({ path: capturePath(`resources-block-open-${width}-${theme}.png`) });
-    await expect(chatInput).toBeHidden();
-    await chat.click();
-    await expect(chatInput).toHaveText('Keep this Chat draft');
-    await comments.click();
-    await openCard(page);
-    const commentInput = page
-      .getByTestId('comments-panel')
-      .getByRole('combobox', { name: 'Message' });
-    await commentInput.fill('Keep this Comments draft');
-    await resources.click();
-    await expect(resourcePanel).toBeVisible();
-    await expect(commentInput).toBeHidden();
-    await comments.click();
-    await expect(commentInput).toHaveText('Keep this Comments draft');
-    await tidy.click();
-    const todoTab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
-    await expect(todoTab).toBeVisible();
-    const todoView = await todoTab.elementHandle();
-    await resources.click();
-    await expect(resourcePanel).toBeVisible();
-    await tidy.click();
-    await expect(todoTab).toBeVisible();
-    expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
-    expect((await run(page, 'proof')).sends).toEqual([]);
-  });
-}
+        await page.screenshot({ path: capturePath(`resources-block-rail-${width}-${theme}.png`) });
+      await chat.click();
+      const chatInput = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+      await chatInput.fill('Keep this Chat draft');
+      if (width === 390) {
+        const sheet = (await page
+          .getByRole('complementary', { name: 'Page panel', exact: true })
+          .boundingBox())!;
+        const bar = (await rail.boundingBox())!;
+        expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`resources-switch-chat-390-${theme}.png`) });
+      }
+      await resources.click();
+      await expect(resourcePanel).toBeVisible();
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`resources-block-open-${width}-${theme}.png`) });
+      await expect(chatInput).toBeHidden();
+      await chat.click();
+      await expect(chatInput).toHaveText('Keep this Chat draft');
+      await comments.click();
+      await openCard(page);
+      const commentInput = page
+        .getByTestId('comments-panel')
+        .getByRole('combobox', { name: 'Message' });
+      await commentInput.fill('Keep this Comments draft');
+      await resources.click();
+      await expect(resourcePanel).toBeVisible();
+      await expect(commentInput).toBeHidden();
+      await comments.click();
+      await expect(commentInput).toHaveText('Keep this Comments draft');
+      await tidy.click();
+      const todoTab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
+      await expect(todoTab).toBeVisible();
+      const todoView = await todoTab.elementHandle();
+      await resources.click();
+      await expect(resourcePanel).toBeVisible();
+      await tidy.click();
+      await expect(todoTab).toBeVisible();
+      expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
+      expect((await run(page, 'proof')).sends).toEqual([]);
+    });
+  }
+});
 
 test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator agent works (#7157)', async ({
   page,
