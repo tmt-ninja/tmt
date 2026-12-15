@@ -2571,9 +2571,19 @@
               // As in resolveQuestions: no text walk when there is nothing to match.
               const map = batch.length || quiet || unsent.length ? collect() : null,
                 deadline = performance.now() + 20;
-              for (const item of batch) {
+              // The first range measurement can lay out the whole page (#7744). Finish
+              // every quote under one matching deadline before reading any geometry.
+              const match = (item) => {
                 if (performance.now() > deadline) throw new Error('match budget');
-                const range = quoteRange(map, item.selector, deadline);
+                return quoteRange(map, item.selector, deadline);
+              };
+              const matches = batch.map(match);
+              const quietRange =
+                quiet && !batch.some((item) => item.id === quiet.id) && match(quiet);
+              const unsentRanges = unsent.map(match);
+              const lines = [];
+              for (const [index, item] of batch.entries()) {
+                const range = matches[index];
                 if (!range) continue;
                 resolved.push(item.id);
                 // Empty ID is the unsaved composer's quote: resolve without drawing a marker.
@@ -2581,30 +2591,32 @@
                 ranges.push(range);
                 anchorRanges.set(item.id, { range, length: [...item.selector.exact].length });
                 const box = range.getBoundingClientRect();
+                const tail = [...range.getClientRects()]
+                  .filter((rect) => rect.width && rect.height)
+                  .at(-1);
                 // Inactive questions stay resolved in canonical text, without an origin marker.
+                if (!tail) continue;
+                const middle = tail.top + tail.height / 2;
+                if (Number.isFinite(middle)) lines.push({ item, middle });
                 if (!box.width || !box.height) continue;
                 const top = Math.max(0, box.top + scrollY);
                 if (Number.isFinite(top) && top <= 1000000) {
-                  const tail = [...range.getClientRects()]
-                    .filter((rect) => rect.width && rect.height)
-                    .at(-1);
-                  if (tail)
-                    positions.push({
-                      id: item.id,
-                      top,
-                      rect: {
-                        x: tail.left + scrollX,
-                        y: tail.top + scrollY,
-                        width: tail.width,
-                        height: tail.height,
-                      },
-                    });
+                  positions.push({
+                    id: item.id,
+                    top,
+                    rect: {
+                      x: tail.left + scrollX,
+                      y: tail.top + scrollY,
+                      width: tail.width,
+                      height: tail.height,
+                    },
+                  });
                 }
               }
-              if (quiet && !batch.some((item) => item.id === quiet.id)) {
-                const range = quoteRange(map, quiet.selector, deadline);
-                const box = range?.getBoundingClientRect();
-                if (range && box.width && box.height) {
+              if (quietRange) {
+                const range = quietRange;
+                const box = range.getBoundingClientRect();
+                if (box.width && box.height) {
                   quietEntry = { id: quiet.id, range };
                   resolved.push(quiet.id);
                   const top = Math.max(0, box.top + scrollY);
@@ -2686,17 +2698,7 @@
                   const column = framedColumn(document.body.getBoundingClientRect());
                   left = column.left + column.width + 4;
                 }
-                const lines = batch
-                  .filter((item) => item.id && anchorRanges.has(item.id))
-                  .map((item) => {
-                    const rects = [...anchorRanges.get(item.id).range.getClientRects()].filter(
-                      (rect) => rect.width && rect.height,
-                    );
-                    const tail = rects.at(-1);
-                    return { item, middle: tail ? tail.top + tail.height / 2 : NaN };
-                  })
-                  .filter(({ middle }) => Number.isFinite(middle))
-                  .sort((a, b) => a.middle - b.middle || a.item.ordinal - b.item.ordinal);
+                lines.sort((a, b) => a.middle - b.middle || a.item.ordinal - b.item.ordinal);
                 const groups = [];
                 for (const { item, middle } of lines) {
                   const group = groups.at(-1);
@@ -2738,17 +2740,20 @@
                     marker,
                     items.map((item) => item.id),
                   );
-                  // A pill is as wide as its label: it never runs past the frame's right edge.
-                  marker.style.left = `${Math.min(left, viewport - 2 - marker.offsetWidth) - origin.left}px`;
+                }
+                // Measure all labels together before positioning any of them.
+                const pills = [...markers.children];
+                const widths = pills.map((marker) => marker.offsetWidth);
+                for (const [index, marker] of pills.entries()) {
+                  marker.style.left = `${Math.min(left, viewport - 2 - widths[index]) - origin.left}px`;
                 }
               }
               // Unsent first comments are paint only: never add them to anchorRanges, marker
               // hit tests, selected passages, resolved IDs or position feedback.
               const pending = { sending: [], failed: [] };
               let rectangles = 0;
-              for (const item of unsent) {
-                if (performance.now() > deadline) throw new Error('match budget');
-                const range = quoteRange(map, item.selector, deadline);
+              for (const [index, item] of unsent.entries()) {
+                const range = unsentRanges[index];
                 if (!range) continue;
                 if (typeof Highlight === 'function' && CSS.highlights) {
                   pending[item.state].push(range);
