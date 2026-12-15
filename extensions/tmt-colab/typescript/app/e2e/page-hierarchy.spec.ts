@@ -7,13 +7,33 @@ import { capturePath } from './captures.js';
 const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const PAGE = { remote: id(1), launch: id(53), elsewhere: id(54) };
 
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 async function mount(
   page: Page,
   scenario: 'tree' | 'empty' | 'filled' | 'work-fields' = 'tree',
   owner = true,
   tall = false,
 ) {
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   await page.evaluate(
     async ([owner, scenario, tall]) => {
       const path = '/test/work-page-browser.tsx';
@@ -28,50 +48,54 @@ async function mount(
   return bar;
 }
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`Work owner assignment and clear under the title at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await mount(page, 'work-fields');
-      const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
-      const panel = page.getByRole('dialog', { name: 'Change owner' });
-      const done = panel.getByRole('button', { name: 'Done', exact: true });
-      const calls = () => page.evaluate(() => window.__workPage!.calls);
-      await expect(owner).toHaveText('Owner gui-3');
-      await owner.click();
-      const search = panel.getByRole('searchbox');
-      await search.fill('agy');
-      await panel.getByRole('button', { name: 'gui-agy', exact: true }).click();
-      await search.clear();
-      await expect(panel.getByRole('button', { name: 'gui-agy', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      expect(await calls()).toEqual([]);
-      await expect(search).toBeInViewport({ ratio: 1 });
-      await expect(done).toBeInViewport({ ratio: 1 });
-      if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`meta-owner-${width}-${theme}.png`) });
-      await done.click();
-      await expect(owner).toHaveText('Owner gui-agy');
-      await expect(owner).toBeFocused();
-      if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`meta-done-${width}-${theme}.png`) });
-      await owner.click();
-      await panel.getByRole('button', { name: 'Unassigned' }).click();
-      await done.click();
-      await expect(owner).toHaveText('Owner Unassigned');
-      expect(await calls()).toEqual([
-        { page: 'notes', action: 'page.set', body: { owner: id(89) } },
-        { page: 'notes', action: 'page.set', body: { owner: null } },
-      ]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-    });
+test('Work owner assignment and clear under the title at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await mount(page, 'work-fields');
+        const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
+        const panel = page.getByRole('dialog', { name: 'Change owner' });
+        const done = panel.getByRole('button', { name: 'Done', exact: true });
+        const calls = () => page.evaluate(() => window.__workPage!.calls);
+        await expect(owner).toHaveText('Owner gui-3');
+        await owner.click();
+        const search = panel.getByRole('searchbox');
+        await search.fill('agy');
+        await panel.getByRole('button', { name: 'gui-agy', exact: true }).click();
+        await search.clear();
+        await expect(panel.getByRole('button', { name: 'gui-agy', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        expect(await calls()).toEqual([]);
+        await expect(search).toBeInViewport({ ratio: 1 });
+        await expect(done).toBeInViewport({ ratio: 1 });
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`meta-owner-${width}-${theme}.png`) });
+        await done.click();
+        await expect(owner).toHaveText('Owner gui-agy');
+        await expect(owner).toBeFocused();
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`meta-done-${width}-${theme}.png`) });
+        await owner.click();
+        await panel.getByRole('button', { name: 'Unassigned' }).click();
+        await done.click();
+        await expect(owner).toHaveText('Owner Unassigned');
+        expect(await calls()).toEqual([
+          { page: 'notes', action: 'page.set', body: { owner: id(89) } },
+          { page: 'notes', action: 'page.set', body: { owner: null } },
+        ]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      });
+});
 
 test('an owner change on another device refuses the stale choice', async ({ page }) => {
   await mount(page, 'work-fields');
@@ -736,167 +760,171 @@ for (const width of [1440, 390])
       }
     });
 
-for (const width of [1440, 390])
-  for (const colorScheme of ['light', 'dark'] as const)
-    test(`the scrolled page title joins the shell pill at ${width}px ${colorScheme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme });
-      const bar = await mount(page, 'work-fields', true, true);
-      const h1 = page.locator('.page-mobile-title:visible h1');
-      const pill = bar.locator('.tmt-ui-shell-open');
-      const capsule = pill.locator('.tmt-ui-shell-pill-identity');
-      const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
-      await page.locator('.page-mobile-title .page-icon-tile').click();
-      await page
-        .getByRole('dialog', { name: 'Page icon', exact: true })
-        .getByRole('grid', { name: 'Suggested', exact: true })
-        .getByRole('button', { name: '🚀 rocket', exact: true })
-        .click();
-      await expect(page.locator('.page-mobile-title .page-icon-tile')).toHaveText('🚀');
-      const frame = (state: string) =>
-        page.screenshot({
-          path: capturePath(`7112-${state}-${width}-${colorScheme}.png`),
-          animations: 'disabled',
-        });
+test('the scrolled page title joins the shell pill at each width and color scheme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const colorScheme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${colorScheme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        const bar = await mount(page, 'work-fields', true, true);
+        const h1 = page.locator('.page-mobile-title:visible h1');
+        const pill = bar.locator('.tmt-ui-shell-open');
+        const capsule = pill.locator('.tmt-ui-shell-pill-identity');
+        const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
+        await page.locator('.page-mobile-title .page-icon-tile').click();
+        await page
+          .getByRole('dialog', { name: 'Page icon', exact: true })
+          .getByRole('grid', { name: 'Suggested', exact: true })
+          .getByRole('button', { name: '🚀 rocket', exact: true })
+          .click();
+        await expect(page.locator('.page-mobile-title .page-icon-tile')).toHaveText('🚀');
+        const frame = (state: string) =>
+          page.screenshot({
+            path: capturePath(`7112-${state}-${width}-${colorScheme}.png`),
+            animations: 'disabled',
+          });
 
-      await expect(capsule).toHaveCount(0);
-      await expect(crumb).toHaveCount(0);
-      await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await frame('top');
-
-      const shell = page.locator('.tmt-ui-shell').filter({ has: bar });
-      const shellBar = shell.locator('.tmt-ui-shell-bar').filter({ has: bar });
-      const phoneRow = shell.locator('.structured-layout > .page-outline');
-      const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
-      expect(paper).toMatch(/^rgb\(/u);
-      // Scrolled, the bar reserves no background (Ben, 12-02): the page passes under the bare bar
-      // area, and only the pill keeps its own fill. The phone's outline row stays opaque (#7134).
-      const expectBareChrome = async () => {
+        await expect(capsule).toHaveCount(0);
+        await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await expect(bar).toHaveCSS('box-shadow', 'none');
-        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
-          'none',
-        );
-        await expect(pill).toHaveCSS('background-color', /^rgb\(/u);
-        if (width !== 390) return;
-        await expect(phoneRow).toBeVisible();
-        await expect(phoneRow).toHaveCSS('background-color', paper);
-        await expect(phoneRow).toHaveCSS('box-shadow', 'none');
-        // Text can scroll behind the opaque outline row. Check whether any intersecting text shows.
-        const exposed = await shell.evaluate((root) => {
-          const surface = root.querySelector('.structured-layout > .page-outline')!;
-          const bounds = surface.getBoundingClientRect();
-          const range = document.createRange();
-          const exposed = [];
-          for (const content of root.querySelectorAll(
-            '.page-mobile-title, .structured-page-stage',
-          )) {
-            const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-            for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-              if (!text.textContent?.trim() || !text.parentElement) continue;
-              range.selectNodeContents(text);
-              for (const line of range.getClientRects()) {
-                const left = Math.max(0, line.left, bounds.left);
-                const right = Math.min(innerWidth, line.right, bounds.right);
-                const top = Math.max(0, line.top, bounds.top);
-                const bottom = Math.min(innerHeight, line.bottom, bounds.bottom);
-                if (left >= right || top >= bottom) continue;
-                const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-                if (hit && content.contains(hit)) exposed.push(text.textContent);
+        await frame('top');
+
+        const shell = page.locator('.tmt-ui-shell').filter({ has: bar });
+        const shellBar = shell.locator('.tmt-ui-shell-bar').filter({ has: bar });
+        const phoneRow = shell.locator('.structured-layout > .page-outline');
+        const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
+        expect(paper).toMatch(/^rgb\(/u);
+        // Scrolled, the bar reserves no background (Ben, 12-02): the page passes under the bare bar
+        // area, and only the pill keeps its own fill. The phone's outline row stays opaque (#7134).
+        const expectBareChrome = async () => {
+          await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(bar).toHaveCSS('box-shadow', 'none');
+          expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+            'none',
+          );
+          await expect(pill).toHaveCSS('background-color', /^rgb\(/u);
+          if (width !== 390) return;
+          await expect(phoneRow).toBeVisible();
+          await expect(phoneRow).toHaveCSS('background-color', paper);
+          await expect(phoneRow).toHaveCSS('box-shadow', 'none');
+          // Text can scroll behind the opaque outline row. Check whether any intersecting text shows.
+          const exposed = await shell.evaluate((root) => {
+            const surface = root.querySelector('.structured-layout > .page-outline')!;
+            const bounds = surface.getBoundingClientRect();
+            const range = document.createRange();
+            const exposed = [];
+            for (const content of root.querySelectorAll(
+              '.page-mobile-title, .structured-page-stage',
+            )) {
+              const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+              for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+                if (!text.textContent?.trim() || !text.parentElement) continue;
+                range.selectNodeContents(text);
+                for (const line of range.getClientRects()) {
+                  const left = Math.max(0, line.left, bounds.left);
+                  const right = Math.min(innerWidth, line.right, bounds.right);
+                  const top = Math.max(0, line.top, bounds.top);
+                  const bottom = Math.min(innerHeight, line.bottom, bounds.bottom);
+                  if (left >= right || top >= bottom) continue;
+                  const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+                  if (hit && content.contains(hit)) exposed.push(text.textContent);
+                }
               }
             }
-          }
-          return exposed;
+            return exposed;
+          });
+          expect(exposed).toEqual([]);
+        };
+        await page.evaluate(() => window.scrollTo(0, 1));
+        await expectBareChrome();
+        await expect(capsule).toHaveCount(0);
+
+        const mid = await h1.evaluate((node) => {
+          const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
+          const titleBottom = window.scrollY + node.getBoundingClientRect().bottom;
+          const barBottom = bar?.getBoundingClientRect().bottom ?? 0;
+          return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
         });
-        expect(exposed).toEqual([]);
-      };
-      await page.evaluate(() => window.scrollTo(0, 1));
-      await expectBareChrome();
-      await expect(capsule).toHaveCount(0);
+        await page.evaluate((y) => window.scrollTo(0, y), mid);
+        await expect(capsule).toHaveCount(0);
+        await expectBareChrome();
+        await frame('mid');
 
-      const mid = await h1.evaluate((node) => {
-        const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
-        const titleBottom = window.scrollY + node.getBoundingClientRect().bottom;
-        const barBottom = bar?.getBoundingClientRect().bottom ?? 0;
-        return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
-      });
-      await page.evaluate((y) => window.scrollTo(0, y), mid);
-      await expect(capsule).toHaveCount(0);
-      await expectBareChrome();
-      await frame('mid');
-
-      // The same focused pill owns the module at rest and the page identity after it joins.
-      await pill.focus();
-      await expect(pill).toBeFocused();
-      await page.evaluate(() => window.scrollTo(0, 600));
-      const label = capsule.locator('.tmt-ui-shell-pill-title');
-      await expect(label).toHaveText('Release plan');
-      await expect(capsule.locator('.tmt-ui-shell-pill-ticket')).toHaveText('COLAB-128');
-      await expect(capsule.locator('.tmt-ui-shell-pill-icon')).toHaveText('🚀');
-      const state = capsule.locator('.tmt-ui-shell-pill-status');
-      const count = capsule.locator('.tmt-ui-shell-pill-count');
-      const meter = capsule.locator('.tmt-ui-shell-pill-meter');
-      await expect(capsule.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', 'blocked');
-      await expect(count).toHaveText('2/4');
-      await expect(count).toBeVisible();
-      await expect(state).toHaveText('Blocked');
-      if (width === 390) {
-        await expect(state).toBeHidden();
-        await expect(meter).toBeHidden();
-      } else {
-        await expect(state).toBeVisible();
-        await expect(meter).toBeVisible();
-        expect(
-          await meter.evaluate(
-            (element) =>
-              element.firstElementChild!.getBoundingClientRect().width /
-              element.getBoundingClientRect().width,
-          ),
-        ).toBeCloseTo(0.5);
-      }
-
-      await expect(crumb).toHaveCount(0);
-      await expect(bar.locator('.tmt-ui-topbar-title')).toBeHidden();
-      await expectBareChrome();
-      const fill = await pill.evaluate((node) => getComputedStyle(node).backgroundColor);
-      expect(fill).not.toBe('rgba(0, 0, 0, 0)');
-      const bounds = (await pill.boundingBox())!;
-      const text = (await label.boundingBox())!;
-      expect(text.width).toBeGreaterThan(0);
-      expect(text.x).toBeGreaterThan(bounds.x);
-      expect(text.x + text.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-      expect(text.y).toBeGreaterThan(bounds.y);
-      expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
-      await frame('scrolled');
-      await expect(pill).toBeFocused();
-
-      await pill.press('Enter');
-      await expect(pill).toHaveAttribute('aria-expanded', 'true');
-      await page.keyboard.press('Escape');
-      await expect(pill).toHaveAttribute('aria-expanded', 'false');
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(capsule).toHaveCount(0);
-      await expect(crumb).toHaveCount(0);
-      await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      if (width === 1440 && colorScheme === 'light') {
-        await page.evaluate(async () => {
-          const path = '/test/work-page-browser.tsx';
-          (await import(path)).mountWorkPage(true, 'work-fields', true, undefined, 'long');
-        });
-        await expect(h1).toBeVisible();
+        // The same focused pill owns the module at rest and the page identity after it joins.
+        await pill.focus();
+        await expect(pill).toBeFocused();
         await page.evaluate(() => window.scrollTo(0, 600));
-        await expect(label).toBeVisible();
-        expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-        await expect(label).toHaveCSS('text-overflow', 'ellipsis');
-        await expect(state).toBeVisible();
+        const label = capsule.locator('.tmt-ui-shell-pill-title');
+        await expect(label).toHaveText('Release plan');
+        await expect(capsule.locator('.tmt-ui-shell-pill-ticket')).toHaveText('COLAB-128');
+        await expect(capsule.locator('.tmt-ui-shell-pill-icon')).toHaveText('🚀');
+        const state = capsule.locator('.tmt-ui-shell-pill-status');
+        const count = capsule.locator('.tmt-ui-shell-pill-count');
+        const meter = capsule.locator('.tmt-ui-shell-pill-meter');
+        await expect(capsule.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', 'blocked');
         await expect(count).toHaveText('2/4');
-        await expect(meter).toBeVisible();
-        await frame('long-title');
-      }
-    });
+        await expect(count).toBeVisible();
+        await expect(state).toHaveText('Blocked');
+        if (width === 390) {
+          await expect(state).toBeHidden();
+          await expect(meter).toBeHidden();
+        } else {
+          await expect(state).toBeVisible();
+          await expect(meter).toBeVisible();
+          expect(
+            await meter.evaluate(
+              (element) =>
+                element.firstElementChild!.getBoundingClientRect().width /
+                element.getBoundingClientRect().width,
+            ),
+          ).toBeCloseTo(0.5);
+        }
+
+        await expect(crumb).toHaveCount(0);
+        await expect(bar.locator('.tmt-ui-topbar-title')).toBeHidden();
+        await expectBareChrome();
+        const fill = await pill.evaluate((node) => getComputedStyle(node).backgroundColor);
+        expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+        const bounds = (await pill.boundingBox())!;
+        const text = (await label.boundingBox())!;
+        expect(text.width).toBeGreaterThan(0);
+        expect(text.x).toBeGreaterThan(bounds.x);
+        expect(text.x + text.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        expect(text.y).toBeGreaterThan(bounds.y);
+        expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+        await frame('scrolled');
+        await expect(pill).toBeFocused();
+
+        await pill.press('Enter');
+        await expect(pill).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Escape');
+        await expect(pill).toHaveAttribute('aria-expanded', 'false');
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(capsule).toHaveCount(0);
+        await expect(crumb).toHaveCount(0);
+        await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        if (width === 1440 && colorScheme === 'light') {
+          await page.evaluate(async () => {
+            const path = '/test/work-page-browser.tsx';
+            (await import(path)).mountWorkPage(true, 'work-fields', true, undefined, 'long');
+          });
+          await expect(h1).toBeVisible();
+          await page.evaluate(() => window.scrollTo(0, 600));
+          await expect(label).toBeVisible();
+          expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+          await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+          await expect(state).toBeVisible();
+          await expect(count).toHaveText('2/4');
+          await expect(meter).toBeVisible();
+          await frame('long-title');
+        }
+      });
+});
 
 test('a reader has no page icon picker entry point', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -927,64 +955,68 @@ test('a phone keeps the status under the title and projects in More', async ({ p
   );
 });
 
-for (const width of [1440, 901, 390])
-  test(`#7570 Related keeps its ordered full list and keyboard navigation at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await mount(page, 'tree', true, true);
-    const bar = page.getByRole('region', { name: 'Related' });
-    const count = width === 390 ? 2 : 4;
-    const titles = [
-      'Remote pages v2',
-      'Invites tab',
-      'Machines list',
-      'Release notes draft',
-      'Remote launch',
-    ];
-    await expect(bar.getByRole('heading')).toContainText('5 pages');
-    await expect(bar.locator('.page-hierarchy-title')).toHaveText(titles.slice(0, count));
-    const more = bar.getByRole('button', { name: 'All 5 related pages' });
-    await expect(more).toHaveText('+' + (5 - count));
-    const menu = page.locator('.related-menu');
-    for (const theme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: theme });
-      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-      await page.screenshot({ path: capturePath(`7570-bar-${width}-${theme}.png`) });
-      await more.focus();
-      await page.keyboard.press('Enter');
-      await expect(menu.locator('.page-hierarchy-title')).toHaveText(titles);
-      await expect(menu.locator('.related-kind')).toHaveText([
-        'Sub-page',
-        'Sub-page',
-        'Sub-page',
-        'Sub-page',
-        'Parent',
-      ]);
-      expect(
-        await menu.evaluate(
-          (node) =>
-            node.getBoundingClientRect().right <= innerWidth &&
-            node.getBoundingClientRect().left >= 0,
-        ),
-      ).toBe(true);
-      await page.screenshot({ path: capturePath(`7570-list-${width}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
-    }
-    const original = page.url();
-    await page.evaluate(() => window.scrollTo(0, 48));
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
-    await bar.getByRole('link').first().click();
-    await expect(page).toHaveURL(new RegExp(PAGE.remote));
-    await page.goBack();
-    await expect(page).toHaveURL(original);
-    await expect(bar.getByRole('heading')).toContainText('5 pages');
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
-    await more.click();
-    await menu.getByRole('menuitem').last().click();
-    await expect(page).toHaveURL(new RegExp(PAGE.launch));
-  });
+test('#7570 Related keeps its ordered full list and keyboard navigation at each width', async ({
+  page,
+}) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 901, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page, 'tree', true, true);
+      const bar = page.getByRole('region', { name: 'Related' });
+      const count = width === 390 ? 2 : 4;
+      const titles = [
+        'Remote pages v2',
+        'Invites tab',
+        'Machines list',
+        'Release notes draft',
+        'Remote launch',
+      ];
+      await expect(bar.getByRole('heading')).toContainText('5 pages');
+      await expect(bar.locator('.page-hierarchy-title')).toHaveText(titles.slice(0, count));
+      const more = bar.getByRole('button', { name: 'All 5 related pages' });
+      await expect(more).toHaveText('+' + (5 - count));
+      const menu = page.locator('.related-menu');
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7570-bar-${width}-${theme}.png`) });
+        await more.focus();
+        await page.keyboard.press('Enter');
+        await expect(menu.locator('.page-hierarchy-title')).toHaveText(titles);
+        await expect(menu.locator('.related-kind')).toHaveText([
+          'Sub-page',
+          'Sub-page',
+          'Sub-page',
+          'Sub-page',
+          'Parent',
+        ]);
+        expect(
+          await menu.evaluate(
+            (node) =>
+              node.getBoundingClientRect().right <= innerWidth &&
+              node.getBoundingClientRect().left >= 0,
+          ),
+        ).toBe(true);
+        await page.screenshot({ path: capturePath(`7570-list-${width}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+        await expect(more).toBeFocused();
+      }
+      const original = page.url();
+      await page.evaluate(() => window.scrollTo(0, 48));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
+      await bar.getByRole('link').first().click();
+      await expect(page).toHaveURL(new RegExp(PAGE.remote));
+      await page.goBack();
+      await expect(page).toHaveURL(original);
+      await expect(bar.getByRole('heading')).toContainText('5 pages');
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(48);
+      await more.click();
+      await menu.getByRole('menuitem').last().click();
+      await expect(page).toHaveURL(new RegExp(PAGE.launch));
+    });
+});
 
 test('#7570 Related truncates long titles, skips archived pages and leaves no empty bar', async ({
   page,

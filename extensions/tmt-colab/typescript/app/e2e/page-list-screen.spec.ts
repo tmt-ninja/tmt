@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 /** Home is the one vertical viewport for the website hero, controls and windowed rows. */
 async function mount(
   page: Page,
@@ -10,7 +12,25 @@ async function mount(
 ) {
   await page.setViewportSize({ width, height: width < 480 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(
     async ({ theme, holdSearchNavigation }) => {
@@ -72,142 +92,147 @@ const grid = (page: Page) => app(page).locator('.page-list-table [role="grid"]')
 const rowAt = (page: Page, rowIndex: number) =>
   app(page).locator(`.page-list-table [role="row"][aria-rowindex="${rowIndex}"]`);
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`one page viewport with a scrolling hero and lazy rows at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await mount(page, width, theme);
-      // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
-      await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-      const stages = app(page).getByRole('tablist', { name: 'Page views' });
-      await expect(stages.getByRole('tab')).toHaveCount(6);
-      for (const name of [
-        'All, 75',
-        '◆ Needs you, 1 · waiting',
-        'Discussion, 25',
-        'In progress, 25',
-        'Done, 25',
-        'Archived, 1',
-      ])
-        await expect(app(page).getByRole('tab', { name, exact: true })).toBeVisible();
-      await expect(app(page).getByRole('tab', { name: 'All, 75' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
-      await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
-      await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
-      // All 75 pages count; only the rows near the viewport are drawn.
-      await expect(grid(page)).toHaveAttribute('aria-rowcount', '76');
-      const drawn = await rows(page).count();
-      expect(drawn).toBeGreaterThan(width === 390 ? 5 : 10);
-      expect(drawn).toBeLessThan(40);
-      await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
+test('one page viewport with a scrolling hero and lazy rows at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await mount(page, width, theme);
+        // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
+        await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+        const stages = app(page).getByRole('tablist', { name: 'Page views' });
+        await expect(stages.getByRole('tab')).toHaveCount(6);
+        for (const name of [
+          'All, 75',
+          '◆ Needs you, 1 · waiting',
+          'Discussion, 25',
+          'In progress, 25',
+          'Done, 25',
+          'Archived, 1',
+        ])
+          await expect(app(page).getByRole('tab', { name, exact: true })).toBeVisible();
+        await expect(app(page).getByRole('tab', { name: 'All, 75' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
+        await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
+        // All 75 pages count; only the rows near the viewport are drawn.
+        await expect(grid(page)).toHaveAttribute('aria-rowcount', '76');
+        const drawn = await rows(page).count();
+        expect(drawn).toBeGreaterThan(width === 390 ? 5 : 10);
+        expect(drawn).toBeLessThan(40);
+        await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
 
-      const top = async () => {
-        const box = (selector: string) =>
-          app(page)
-            .locator(selector)
-            .first()
-            .boundingBox()
-            .then((value) => value!);
-        const [search, tabs, list] = await Promise.all([
-          box('.page-list-search'),
-          box('.page-stage-tabs [role="tablist"]'),
-          box('.page-list-scroll'),
-        ]);
-        return { search, tabs, list };
-      };
-      const before = await top();
-      // Stage tabs and Filter share one row on wide viewports; Filter wraps below on narrow ones (#7113).
-      const tabsRow = (await app(page).locator('.tmt-page-list-tabs-row').first().boundingBox())!;
-      if (width >= 900) {
-        expect(Math.abs(before.search.y - before.tabs.y)).toBeLessThanOrEqual(12);
-        expect(before.search.x).toBeGreaterThanOrEqual(tabsRow.x + tabsRow.width - 1);
-        // Empty search placeholder stays on one line with ellipsis at 1440 and 1024 (#7113).
-        for (const checkWidth of [width, 1024]) {
-          if (checkWidth !== width) await page.setViewportSize({ width: checkWidth, height: 900 });
-          const placeholder = await app(page)
-            .locator('.page-list-search .tmt-rich-input[data-empty] .tmt-rich-input-text')
-            .evaluate((node) => {
-              const style = getComputedStyle(node, '::before');
-              return {
-                whiteSpace: style.whiteSpace,
-                overflow: style.overflow,
-                textOverflow: style.textOverflow,
-                height: parseFloat(style.height),
-                lineHeight: parseFloat(style.lineHeight),
-              };
+        const top = async () => {
+          const box = (selector: string) =>
+            app(page)
+              .locator(selector)
+              .first()
+              .boundingBox()
+              .then((value) => value!);
+          const [search, tabs, list] = await Promise.all([
+            box('.page-list-search'),
+            box('.page-stage-tabs [role="tablist"]'),
+            box('.page-list-scroll'),
+          ]);
+          return { search, tabs, list };
+        };
+        const before = await top();
+        // Stage tabs and Filter share one row on wide viewports; Filter wraps below on narrow ones (#7113).
+        const tabsRow = (await app(page).locator('.tmt-page-list-tabs-row').first().boundingBox())!;
+        if (width >= 900) {
+          expect(Math.abs(before.search.y - before.tabs.y)).toBeLessThanOrEqual(12);
+          expect(before.search.x).toBeGreaterThanOrEqual(tabsRow.x + tabsRow.width - 1);
+          // Empty search placeholder stays on one line with ellipsis at 1440 and 1024 (#7113).
+          for (const checkWidth of [width, 1024]) {
+            if (checkWidth !== width)
+              await page.setViewportSize({ width: checkWidth, height: 900 });
+            const placeholder = await app(page)
+              .locator('.page-list-search .tmt-rich-input[data-empty] .tmt-rich-input-text')
+              .evaluate((node) => {
+                const style = getComputedStyle(node, '::before');
+                return {
+                  whiteSpace: style.whiteSpace,
+                  overflow: style.overflow,
+                  textOverflow: style.textOverflow,
+                  height: parseFloat(style.height),
+                  lineHeight: parseFloat(style.lineHeight),
+                };
+              });
+            expect(placeholder.whiteSpace, `width ${checkWidth}`).toBe('nowrap');
+            expect(placeholder.overflow, `width ${checkWidth}`).toBe('hidden');
+            expect(placeholder.textOverflow, `width ${checkWidth}`).toBe('ellipsis');
+            expect(placeholder.height, `width ${checkWidth}`).toBeLessThanOrEqual(
+              placeholder.lineHeight * 1.25,
+            );
+            // At both 1440 and 1024, stage tabs + search + Filter + Sort stay on one non-overlapping
+            // row with no horizontal page overflow (tabs scroll inside their scroller if needed).
+            const row = await app(page)
+              .locator('.page-stage-tabs')
+              .evaluate((node) => {
+                const tabsBox = node
+                  .querySelector('.tmt-page-list-tabs-row')!
+                  .getBoundingClientRect();
+                const controlsBox = node
+                  .querySelector('.page-list-controls')!
+                  .getBoundingClientRect();
+                return {
+                  sameRow: Math.abs(tabsBox.y - controlsBox.y) <= 12,
+                  clear: controlsBox.left >= tabsBox.right - 1,
+                  controlsInside: controlsBox.right <= document.documentElement.clientWidth + 0.5,
+                  docOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+                };
+              });
+            expect(row, `width ${checkWidth}`).toEqual({
+              sameRow: true,
+              clear: true,
+              controlsInside: true,
+              docOverflow: true,
             });
-          expect(placeholder.whiteSpace, `width ${checkWidth}`).toBe('nowrap');
-          expect(placeholder.overflow, `width ${checkWidth}`).toBe('hidden');
-          expect(placeholder.textOverflow, `width ${checkWidth}`).toBe('ellipsis');
-          expect(placeholder.height, `width ${checkWidth}`).toBeLessThanOrEqual(
-            placeholder.lineHeight * 1.25,
-          );
-          // At both 1440 and 1024, stage tabs + search + Filter + Sort stay on one non-overlapping
-          // row with no horizontal page overflow (tabs scroll inside their scroller if needed).
-          const row = await app(page)
-            .locator('.page-stage-tabs')
-            .evaluate((node) => {
-              const tabsBox = node
-                .querySelector('.tmt-page-list-tabs-row')!
-                .getBoundingClientRect();
-              const controlsBox = node
-                .querySelector('.page-list-controls')!
-                .getBoundingClientRect();
-              return {
-                sameRow: Math.abs(tabsBox.y - controlsBox.y) <= 12,
-                clear: controlsBox.left >= tabsBox.right - 1,
-                controlsInside: controlsBox.right <= document.documentElement.clientWidth + 0.5,
-                docOverflow: document.documentElement.scrollWidth <= window.innerWidth,
-              };
-            });
-          expect(row, `width ${checkWidth}`).toEqual({
-            sameRow: true,
-            clear: true,
-            controlsInside: true,
-            docOverflow: true,
-          });
+          }
+          await page.setViewportSize({ width, height: 900 });
+        } else {
+          expect(before.search.y).toBeGreaterThanOrEqual(before.tabs.y + before.tabs.height - 1);
         }
-        await page.setViewportSize({ width, height: 900 });
-      } else {
-        expect(before.search.y).toBeGreaterThanOrEqual(before.tabs.y + before.tabs.height - 1);
-      }
-      expect(before.list.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
-      expect(before.list.y).toBeGreaterThanOrEqual(before.search.y + before.search.height);
-      expect(before.search.height).toBeGreaterThan(0);
+        expect(before.list.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
+        expect(before.list.y).toBeGreaterThanOrEqual(before.search.y + before.search.height);
+        expect(before.search.height).toBeGreaterThan(0);
 
-      if (width < 480) {
-        const tops = await stages
-          .getByRole('tab')
-          .evaluateAll((tabs) => tabs.map((tab) => tab.getBoundingClientRect().top));
-        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+        if (width < 480) {
+          const tops = await stages
+            .getByRole('tab')
+            .evaluateAll((tabs) => tabs.map((tab) => tab.getBoundingClientRect().top));
+          expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+          expect(
+            await app(page)
+              .locator('.page-stage-tabs [data-slot=tabs-bar-scroller]')
+              .evaluate((node) => node.scrollWidth > node.clientWidth),
+          ).toBe(true);
+        }
+        await page.screenshot({ path: await capturePath(`4273-list-${width}-${theme}.png`) });
+
+        const list = app(page).locator('[data-page-list]');
+        await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+        await expect(rowAt(page, 76)).toBeVisible();
+        await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
+        expect((await top()).search.y).toBeLessThan(before.search.y);
         expect(
           await app(page)
-            .locator('.page-stage-tabs [data-slot=tabs-bar-scroller]')
-            .evaluate((node) => node.scrollWidth > node.clientWidth),
-        ).toBe(true);
-      }
-      await page.screenshot({ path: await capturePath(`4273-list-${width}-${theme}.png`) });
-
-      const list = app(page).locator('[data-page-list]');
-      await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-      await expect(rowAt(page, 76)).toBeVisible();
-      await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
-      expect((await top()).search.y).toBeLessThan(before.search.y);
-      expect(
-        await app(page)
-          .locator('.page-list-scroll')
-          .evaluate((node) => node.scrollTop),
-      ).toBe(0);
-      expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(
-        false,
-      );
-      await page.screenshot({
-        path: await capturePath(`4273-list-${width}-${theme}-scrolled.png`),
+            .locator('.page-list-scroll')
+            .evaluate((node) => node.scrollTop),
+        ).toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(
+          false,
+        );
+        await page.screenshot({
+          path: await capturePath(`4273-list-${width}-${theme}-scrolled.png`),
+        });
       });
-    });
+});
 
 test('a phone held sideways gives the list the whole height below the bar (#6731)', async ({
   page,
@@ -446,94 +471,104 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   expect(plain.template).toBe('report');
 });
 
-for (const width of [1586, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`website page dialogs remain contained at ${width} ${theme}`, async ({ page }) => {
-      await mount(page, width, theme);
-      await page.setViewportSize({ width, height: 992 });
-      const opener = app(page).getByRole('button', { name: 'New page', exact: true });
-      await opener.click();
-      const create = app(page).getByRole('dialog', { name: 'New page', exact: true });
-      await expect(
-        create.locator('footer').getByRole('button', { name: 'Cancel', exact: true }),
-      ).toBeVisible();
-      await create.getByText('Choose a template', { exact: true }).click();
-      await expect(create.getByRole('option').first()).toBeVisible();
-      await create.getByText('Or create from a terminal').click();
-      await expect(
-        create
-          .getByRole('button', { name: 'Copy', exact: true })
-          .locator('svg[aria-hidden="true"]'),
-      ).toHaveCount(1);
-      expect(await create.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await page.screenshot({ path: await capturePath(`new-page-${width}-${theme}.png`) });
-      await create.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(opener).toBeFocused();
-      const menu = rows(page)
-        .first()
-        .getByRole('button', { name: /^More for/ });
-      await menu.click();
-      await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-      const archive = app(page).getByRole('dialog');
-      await expect(archive).toContainText(
-        'An archived page stays readable, but nobody can edit it.',
-      );
-      await expect(archive.locator('footer')).toHaveCSS('border-top-width', '1px');
-      const cancel = archive.locator('footer').getByRole('button', { name: 'Cancel', exact: true });
-      await expect(cancel).toHaveCSS('border-top-width', '1px');
-      expect(await archive.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await page.screenshot({ path: await capturePath(`archive-${width}-${theme}.png`) });
-      await cancel.click();
-      await expect(archive).toHaveCount(0);
-      await expect(menu).toBeFocused();
-      expect(await page.evaluate(() => window.__pageOperations)).toEqual([]);
-    });
+test('website page dialogs remain contained at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1586, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await mount(page, width, theme);
+        await page.setViewportSize({ width, height: 992 });
+        const opener = app(page).getByRole('button', { name: 'New page', exact: true });
+        await opener.click();
+        const create = app(page).getByRole('dialog', { name: 'New page', exact: true });
+        await expect(
+          create.locator('footer').getByRole('button', { name: 'Cancel', exact: true }),
+        ).toBeVisible();
+        await create.getByText('Choose a template', { exact: true }).click();
+        await expect(create.getByRole('option').first()).toBeVisible();
+        await create.getByText('Or create from a terminal').click();
+        await expect(
+          create
+            .getByRole('button', { name: 'Copy', exact: true })
+            .locator('svg[aria-hidden="true"]'),
+        ).toHaveCount(1);
+        expect(await create.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await page.screenshot({ path: await capturePath(`new-page-${width}-${theme}.png`) });
+        await create.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(opener).toBeFocused();
+        const menu = rows(page)
+          .first()
+          .getByRole('button', { name: /^More for/ });
+        await menu.click();
+        await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+        const archive = app(page).getByRole('dialog');
+        await expect(archive).toContainText(
+          'An archived page stays readable, but nobody can edit it.',
+        );
+        await expect(archive.locator('footer')).toHaveCSS('border-top-width', '1px');
+        const cancel = archive
+          .locator('footer')
+          .getByRole('button', { name: 'Cancel', exact: true });
+        await expect(cancel).toHaveCSS('border-top-width', '1px');
+        expect(await archive.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.screenshot({ path: await capturePath(`archive-${width}-${theme}.png`) });
+        await cancel.click();
+        await expect(archive).toHaveCount(0);
+        await expect(menu).toBeFocused();
+        expect(await page.evaluate(() => window.__pageOperations)).toEqual([]);
+      });
+});
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`website list density and truthful metadata at ${width} ${theme}`, async ({ page }) => {
-      await mount(page, width, theme);
-      const home = app(page).locator('[data-page-list]');
-      await expect(home).toHaveClass(/tmt-ui-page/);
-      expect((await home.boundingBox())!.width).toBe(width);
-      const gutter = width === 1440 ? 240 : 16;
-      await expect(home).toHaveCSS('padding-left', `${gutter}px`);
-      const column = (await home.locator('.colab-catalog-head').boundingBox())!;
-      expect(column.x).toBe(gutter);
-      expect(column.width).toBe(width - 2 * gutter);
-      await expect(rows(page).first().locator('progress')).toHaveCount(0);
-      await expect(rows(page).first().locator('.page-comments')).toHaveCount(0);
-      const sort = app(page).getByRole('button', { name: 'Sort: Recently updated' });
-      if (width === 390) {
-        await expect(sort).toHaveAccessibleName('Sort: Recently updated');
-        await expect(sort.locator('svg.lucide-arrow-down-up')).toHaveCount(1);
-      } else await expect(sort).toHaveText('Sort');
-      const search = app(page).getByRole('combobox', { name: 'Search pages' });
-      await expect(search).toHaveCSS('font-size', '14px');
-      expect((await search.boundingBox())!.height).toBe(33);
-      // Sub-pages are the Progress column, not a second line; Needs you is its own column (#7113).
-      await expect(
-        rows(page)
-          .getByRole('img', { name: /^\d+ of \d+ sub-pages done$/ })
-          .first(),
-      ).toBeVisible();
-      await expect(
-        rows(page).locator('.tmt-data-table-sub').filter({ hasText: 'sub-pages' }),
-      ).toHaveCount(0);
-      await expect(rows(page).locator('.tmt-page-list-stage')).toHaveCount(0);
-      await expect(rows(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
-      expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      if (width === 390) {
-        const first = rows(page).first();
-        const title = (await first.locator('[data-role=primary]').boundingBox())!;
-        const detail = (await first.locator('[data-role=chips]').boundingBox())!;
-        expect(detail.y).toBeGreaterThanOrEqual(title.y);
-      }
-      await expect(rows(page).locator('.tmt-page-list-project').first()).toBeVisible();
-    });
+test('website list density and truthful metadata at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await mount(page, width, theme);
+        const home = app(page).locator('[data-page-list]');
+        await expect(home).toHaveClass(/tmt-ui-page/);
+        expect((await home.boundingBox())!.width).toBe(width);
+        const gutter = width === 1440 ? 240 : 16;
+        await expect(home).toHaveCSS('padding-left', `${gutter}px`);
+        const column = (await home.locator('.colab-catalog-head').boundingBox())!;
+        expect(column.x).toBe(gutter);
+        expect(column.width).toBe(width - 2 * gutter);
+        await expect(rows(page).first().locator('progress')).toHaveCount(0);
+        await expect(rows(page).first().locator('.page-comments')).toHaveCount(0);
+        const sort = app(page).getByRole('button', { name: 'Sort: Recently updated' });
+        if (width === 390) {
+          await expect(sort).toHaveAccessibleName('Sort: Recently updated');
+          await expect(sort.locator('svg.lucide-arrow-down-up')).toHaveCount(1);
+        } else await expect(sort).toHaveText('Sort');
+        const search = app(page).getByRole('combobox', { name: 'Search pages' });
+        await expect(search).toHaveCSS('font-size', '14px');
+        expect((await search.boundingBox())!.height).toBe(33);
+        // Sub-pages are the Progress column, not a second line; Needs you is its own column (#7113).
+        await expect(
+          rows(page)
+            .getByRole('img', { name: /^\d+ of \d+ sub-pages done$/ })
+            .first(),
+        ).toBeVisible();
+        await expect(
+          rows(page).locator('.tmt-data-table-sub').filter({ hasText: 'sub-pages' }),
+        ).toHaveCount(0);
+        await expect(rows(page).locator('.tmt-page-list-stage')).toHaveCount(0);
+        await expect(rows(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
+        expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        if (width === 390) {
+          const first = rows(page).first();
+          const title = (await first.locator('[data-role=primary]').boundingBox())!;
+          const detail = (await first.locator('[data-role=chips]').boundingBox())!;
+          expect(detail.y).toBeGreaterThanOrEqual(title.y);
+        }
+        await expect(rows(page).locator('.tmt-page-list-project').first()).toBeVisible();
+      });
+});
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
@@ -654,37 +689,41 @@ for (const width of [1440, 390])
     });
   }
 
-for (const width of [1440, 390])
-  test(`row Projects menu and tag-area plus share the picker at ${width}`, async ({ page }) => {
-    await mount(page, width, 'light');
-    const row = rows(page)
-      .filter({ has: page.locator('.tmt-page-list-project') })
-      .first();
-    const entry = row.locator('.tmt-page-list-project-picker');
-    await expect(entry).toBeVisible();
-    await row.hover();
-    await expect(entry).toBeVisible();
-    const add = row.locator('[data-role=chips]').getByRole('button', { name: /^Projects for/ });
-    await expect(add).toBeVisible();
-    await add.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
-    expect(await page.evaluate(() => window.__projectRequests)).toEqual([]);
-    await page.keyboard.press('Escape');
-    await expect(add).toBeFocused();
-    await row.getByRole('button', { name: /^More for/ }).click();
-    await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
-    await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
-    await expect(page.locator('[role="menu"]:visible')).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await expect(add).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    const box = (await add.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
-  });
+test('row Projects menu and tag-area plus share the picker at each width', async ({ page }) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await mount(page, width, 'light');
+      const row = rows(page)
+        .filter({ has: page.locator('.tmt-page-list-project') })
+        .first();
+      const entry = row.locator('.tmt-page-list-project-picker');
+      await expect(entry).toBeVisible();
+      await row.hover();
+      await expect(entry).toBeVisible();
+      const add = row.locator('[data-role=chips]').getByRole('button', { name: /^Projects for/ });
+      await expect(add).toBeVisible();
+      await add.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
+      expect(await page.evaluate(() => window.__projectRequests)).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(add).toBeFocused();
+      await row.getByRole('button', { name: /^More for/ }).click();
+      await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
+      await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
+      await expect(page.locator('[role="menu"]:visible')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(add).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      const box = (await add.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    });
+});
 
 // Locator.click can scroll the sticky toolbar across the compact boundary (#7307).
 async function clickCompactCreate(page: Page, home: Locator) {
@@ -706,82 +745,86 @@ async function clickCompactCreate(page: Page, home: Locator) {
   expect(await home.evaluate((node) => node.scrollTop)).toBe(520);
 }
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`sticky controls retain search and commands at ${width} ${theme}`, async ({ page }) => {
-      await mount(page, width, theme);
-      const home = app(page).locator('[data-page-list]');
-      const controls = home.locator('.page-list-controls');
-      const search = home.getByRole('combobox', { name: 'Search pages' });
-      // The list follows the typed draft (#6688): a draft that still matches enough pages to scroll.
-      await search.fill('e');
-      const editor = await search.elementHandle();
-      await home.evaluate((node) => (node.scrollTop = 520));
-      await expect(home).toHaveAttribute('data-compact', '');
-      await expect(search).toHaveText('e');
-      expect(await search.evaluate((node, previous) => node === previous, editor)).toBe(true);
-      const geometry = await controls.evaluate((node) => {
-        const root = node.closest('[data-page-list]')!;
-        const box = node.getBoundingClientRect();
-        const search = node.querySelector('.page-list-search')!.getBoundingClientRect();
-        const action = node.querySelector('.page-list-compact-create')!.getBoundingClientRect();
-        return {
-          top: box.top,
-          expectedTop:
-            root
-              .closest('.tmt-ui-shell')
-              ?.querySelector('.tmt-ui-shell-open')
-              ?.getBoundingClientRect().top ?? root.getBoundingClientRect().top,
-          height: box.height,
-          searchTop: search.top,
-          searchBottom: search.bottom,
-          actionTop: action.top,
-          actionBottom: action.bottom,
-          overflow: root.scrollWidth > root.clientWidth,
-        };
+test('sticky controls retain search and commands at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await mount(page, width, theme);
+        const home = app(page).locator('[data-page-list]');
+        const controls = home.locator('.page-list-controls');
+        const search = home.getByRole('combobox', { name: 'Search pages' });
+        // The list follows the typed draft (#6688): a draft that still matches enough pages to scroll.
+        await search.fill('e');
+        const editor = await search.elementHandle();
+        await home.evaluate((node) => (node.scrollTop = 520));
+        await expect(home).toHaveAttribute('data-compact', '');
+        await expect(search).toHaveText('e');
+        expect(await search.evaluate((node, previous) => node === previous, editor)).toBe(true);
+        const geometry = await controls.evaluate((node) => {
+          const root = node.closest('[data-page-list]')!;
+          const box = node.getBoundingClientRect();
+          const search = node.querySelector('.page-list-search')!.getBoundingClientRect();
+          const action = node.querySelector('.page-list-compact-create')!.getBoundingClientRect();
+          return {
+            top: box.top,
+            expectedTop:
+              root
+                .closest('.tmt-ui-shell')
+                ?.querySelector('.tmt-ui-shell-open')
+                ?.getBoundingClientRect().top ?? root.getBoundingClientRect().top,
+            height: box.height,
+            searchTop: search.top,
+            searchBottom: search.bottom,
+            actionTop: action.top,
+            actionBottom: action.bottom,
+            overflow: root.scrollWidth > root.clientWidth,
+          };
+        });
+        expect(geometry.top).toBe(geometry.expectedTop);
+        expect(geometry.height).toBe(53);
+        expect(geometry.searchTop).toBeLessThan(geometry.actionBottom);
+        expect(geometry.actionTop).toBeLessThan(geometry.searchBottom);
+        expect(geometry.overflow).toBe(false);
+        await expect(controls.locator('.page-scope-filters')).toHaveCount(0);
+        await expect(controls.locator('.page-list-sort')).toBeVisible();
+        const heights = await controls.evaluate((node) =>
+          [
+            '.page-list-search-box',
+            '.page-list-filter-menu button',
+            '.page-list-sort button',
+            '.page-list-compact-create button',
+          ].map((selector) => node.querySelector(selector)!.getBoundingClientRect().height),
+        );
+        expect(heights).toEqual([36, 36, 36, 36]);
+        await page.screenshot({ path: await capturePath(`5818-sticky-${width}-${theme}.png`) });
+        await search.focus();
+        await expect(search).toBeFocused();
+        const create = home.getByRole('button', { name: 'New page', exact: true });
+        await clickCompactCreate(page, home);
+        const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(create).toBeFocused();
+        await home.evaluate((node) => (node.scrollTop = 0));
+        await expect(home).not.toHaveAttribute('data-compact');
+        await expect(search).toHaveText('e');
+        expect(await search.evaluate((node, previous) => node === previous, editor)).toBe(true);
+        await expect(home.getByRole('button', { name: 'New page', exact: true })).toBeFocused();
+        expect(
+          await page.evaluate(() => ({
+            projects: window.__projectRequests,
+            manage: window.__projectManage,
+            pins: window.__pinRequests,
+            operations: window.__pageOperations,
+          })),
+        ).toEqual({ projects: [], manage: [], pins: [], operations: [] });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
       });
-      expect(geometry.top).toBe(geometry.expectedTop);
-      expect(geometry.height).toBe(53);
-      expect(geometry.searchTop).toBeLessThan(geometry.actionBottom);
-      expect(geometry.actionTop).toBeLessThan(geometry.searchBottom);
-      expect(geometry.overflow).toBe(false);
-      await expect(controls.locator('.page-scope-filters')).toHaveCount(0);
-      await expect(controls.locator('.page-list-sort')).toBeVisible();
-      const heights = await controls.evaluate((node) =>
-        [
-          '.page-list-search-box',
-          '.page-list-filter-menu button',
-          '.page-list-sort button',
-          '.page-list-compact-create button',
-        ].map((selector) => node.querySelector(selector)!.getBoundingClientRect().height),
-      );
-      expect(heights).toEqual([36, 36, 36, 36]);
-      await page.screenshot({ path: await capturePath(`5818-sticky-${width}-${theme}.png`) });
-      await search.focus();
-      await expect(search).toBeFocused();
-      const create = home.getByRole('button', { name: 'New page', exact: true });
-      await clickCompactCreate(page, home);
-      const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(create).toBeFocused();
-      await home.evaluate((node) => (node.scrollTop = 0));
-      await expect(home).not.toHaveAttribute('data-compact');
-      await expect(search).toHaveText('e');
-      expect(await search.evaluate((node, previous) => node === previous, editor)).toBe(true);
-      await expect(home.getByRole('button', { name: 'New page', exact: true })).toBeFocused();
-      expect(
-        await page.evaluate(() => ({
-          projects: window.__projectRequests,
-          manage: window.__projectManage,
-          pins: window.__pinRequests,
-          operations: window.__pageOperations,
-        })),
-      ).toEqual({ projects: [], manage: [], pins: [], operations: [] });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-    });
+});
 
 test('compact project condition preserves draft and focus across viewport changes', async ({
   page,
@@ -1019,34 +1062,40 @@ test('a scroll transition never steals dialog focus and dismissal returns to the
   await expect(create).toBeFocused();
 });
 
-for (const width of [1440, 390])
-  test(`sticky mode stays stable just across its boundary at ${width}`, async ({ page }) => {
-    await mount(page, width, 'light');
-    const home = app(page).locator('[data-page-list]');
-    const transitions = await home.evaluate(async (node) => {
-      const events: boolean[] = [];
-      const observer = new MutationObserver(() => events.push(node.hasAttribute('data-compact')));
-      observer.observe(node, { attributes: true, attributeFilter: ['data-compact'] });
-      const boundary = node.querySelector('.page-list-controls-boundary')!;
-      const threshold =
-        boundary.getBoundingClientRect().bottom - node.getBoundingClientRect().top + node.scrollTop;
-      node.scrollTop = threshold + 2;
-      // Frames let the real IntersectionObserver and scroll anchoring settle. No timer advances state.
-      for (let frame = 0; frame < 30; frame++) await new Promise(requestAnimationFrame);
-      observer.disconnect();
-      return {
-        events,
-        compact: node.hasAttribute('data-compact'),
-        scroll: node.scrollTop,
-        threshold,
-      };
+test('sticky mode stays stable just across its boundary at each width', async ({ page }) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await mount(page, width, 'light');
+      const home = app(page).locator('[data-page-list]');
+      const transitions = await home.evaluate(async (node) => {
+        const events: boolean[] = [];
+        const observer = new MutationObserver(() => events.push(node.hasAttribute('data-compact')));
+        observer.observe(node, { attributes: true, attributeFilter: ['data-compact'] });
+        const boundary = node.querySelector('.page-list-controls-boundary')!;
+        const threshold =
+          boundary.getBoundingClientRect().bottom -
+          node.getBoundingClientRect().top +
+          node.scrollTop;
+        node.scrollTop = threshold + 2;
+        // Frames let the real IntersectionObserver and scroll anchoring settle. No timer advances state.
+        for (let frame = 0; frame < 30; frame++) await new Promise(requestAnimationFrame);
+        observer.disconnect();
+        return {
+          events,
+          compact: node.hasAttribute('data-compact'),
+          scroll: node.scrollTop,
+          threshold,
+        };
+      });
+      expect(transitions.events).toEqual([true]);
+      expect(transitions.compact).toBe(true);
+      expect(Math.abs(transitions.scroll - transitions.threshold - 2)).toBeLessThan(1);
+      await home.evaluate((node) => (node.scrollTop = 0));
+      await expect(home).not.toHaveAttribute('data-compact');
     });
-    expect(transitions.events).toEqual([true]);
-    expect(transitions.compact).toBe(true);
-    expect(Math.abs(transitions.scroll - transitions.threshold - 2)).toBeLessThan(1);
-    await home.evaluate((node) => (node.scrollTop = 0));
-    await expect(home).not.toHaveAttribute('data-compact');
-  });
+});
 
 test('motion preferences control both directions of the compact transition', async ({ page }) => {
   await mount(page, 1440, 'light');
@@ -1067,128 +1116,136 @@ test('motion preferences control both directions of the compact transition', asy
   await expect(controls).toHaveCSS('animation-name', 'none');
 });
 
-for (const width of [1440, 390])
-  test(`instant scroll and short viewport geometry restore the full header at ${width}`, async ({
-    page,
-  }) => {
-    await mount(page, width, 'light');
-    // Pinned cards put the boundary below a very short viewport, as in a populated list.
-    await page.evaluate(async () => {
-      const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList('work-pinned');
-    });
-    const home = app(page).locator('[data-page-list]');
-    // Shorten the viewport until the boundary sits just below the list's own viewport.
-    const below = await home.evaluate(
-      (node) =>
-        node.querySelector('.page-list-controls-boundary')!.getBoundingClientRect().top -
-        node.getBoundingClientRect().bottom,
-    );
-    const height = width < 480 ? 844 : 900;
-    await page.setViewportSize({ width, height: Math.min(180, Math.floor(height + below) - 8) });
-    const outside = await home.evaluate(
-      (node) =>
-        node.querySelector('.page-list-controls-boundary')!.getBoundingClientRect().top >
-        node.getBoundingClientRect().bottom,
-    );
-    expect(outside).toBe(true);
-    await home.evaluate((node) => (node.scrollTop = 520));
-    await expect(home).toHaveAttribute('data-compact', '');
-    await home.evaluate((node) => (node.scrollTop = 0));
-    await expect(home).not.toHaveAttribute('data-compact');
-    await home.evaluate((node) => (node.scrollTop = 520));
-    await expect(home).toHaveAttribute('data-compact', '');
-    if (width === 1440) {
-      await home.getByRole('button', { name: 'Filter', exact: true }).click();
-      await page.getByRole('menuitemcheckbox', { name: 'blog' }).click();
-      await expect(home).not.toHaveAttribute('data-compact');
-      expect(await home.evaluate((node) => node.scrollTop)).toBe(0);
-    }
-    await page.setViewportSize({ width, height: 1000 });
-    await home.evaluate((node) => (node.scrollTop = 0));
-    await expect(home).not.toHaveAttribute('data-compact');
-    expect(await page.evaluate(() => window.__pageOperations)).toEqual([]);
-  });
-
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`row project groups keep zero, one and four memberships at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await mount(page, width, theme);
+test('instant scroll and short viewport geometry restore the full header at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await mount(page, width, 'light');
+      // Pinned cards put the boundary below a very short viewport, as in a populated list.
       await page.evaluate(async () => {
-        const fixture = '/test/page-list-browser.tsx';
-        await (await import(fixture)).mountPageList('groups');
+        const path = '/test/page-list-browser.tsx';
+        await (await import(path)).mountPageList('work-pinned');
       });
-      const alpha = rows(page).filter({ hasText: 'Alpha plan' });
-      const beta = rows(page).filter({ hasText: 'Beta review' });
-      const gamma = rows(page).filter({ hasText: 'Gamma notes' });
-      await expect(
-        alpha.locator('.tmt-page-list-project, .tmt-page-list-project-overflow'),
-      ).toHaveText(['design', '+3']);
-      expect(
-        await alpha
-          .locator('.tmt-page-list-project > span')
-          .first()
-          .evaluate((node) => {
-            const range = document.createRange();
-            range.selectNodeContents(node);
-            return range.getBoundingClientRect().width <= node.getBoundingClientRect().width;
-          }),
-      ).toBe(true);
-
-      await expect(beta.locator('.tmt-page-list-project')).toHaveText(['design']);
-      await expect(gamma.locator('.tmt-page-list-project')).toHaveCount(0);
-      await expect(gamma.locator('.tmt-page-list-project-picker')).toHaveAccessibleName(
-        'Projects for Gamma notes',
+      const home = app(page).locator('[data-page-list]');
+      // Shorten the viewport until the boundary sits just below the list's own viewport.
+      const below = await home.evaluate(
+        (node) =>
+          node.querySelector('.page-list-controls-boundary')!.getBoundingClientRect().top -
+          node.getBoundingClientRect().bottom,
       );
-      await expect(alpha.locator('.tmt-page-list-project-picker')).toHaveAccessibleName(
-        'Projects for Alpha plan: design, q4 plan, research, ops',
+      const height = width < 480 ? 844 : 900;
+      await page.setViewportSize({ width, height: Math.min(180, Math.floor(height + below) - 8) });
+      const outside = await home.evaluate(
+        (node) =>
+          node.querySelector('.page-list-controls-boundary')!.getBoundingClientRect().top >
+          node.getBoundingClientRect().bottom,
       );
-      for (const row of [alpha, beta, gamma]) {
-        const group = row.locator('.tmt-page-list-project-picker');
-        if (width === 390 && row === gamma) {
-          await row.getByRole('button', { name: /^More for/ }).click();
-          await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
-          await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
-          await page.keyboard.press('Escape');
-        } else {
-          await group.focus();
-          await expect(group).toHaveCSS('opacity', '1');
-          await group.press('Space');
-          await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
-          await page.keyboard.press('Escape');
-          await expect(group).toBeFocused();
-        }
+      expect(outside).toBe(true);
+      await home.evaluate((node) => (node.scrollTop = 520));
+      await expect(home).toHaveAttribute('data-compact', '');
+      await home.evaluate((node) => (node.scrollTop = 0));
+      await expect(home).not.toHaveAttribute('data-compact');
+      await home.evaluate((node) => (node.scrollTop = 520));
+      await expect(home).toHaveAttribute('data-compact', '');
+      if (width === 1440) {
+        await home.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'blog' }).click();
+        await expect(home).not.toHaveAttribute('data-compact');
+        expect(await home.evaluate((node) => node.scrollTop)).toBe(0);
       }
-      const metrics = await alpha
-        .locator('.tmt-page-list-project')
-        .first()
-        .evaluate((node) => {
-          const style = getComputedStyle(node);
-          return {
-            height: node.getBoundingClientRect().height,
-            font: style.fontSize,
-            weight: style.fontWeight,
-            start: style.paddingLeft,
-            end: style.paddingRight,
-          };
+      await page.setViewportSize({ width, height: 1000 });
+      await home.evaluate((node) => (node.scrollTop = 0));
+      await expect(home).not.toHaveAttribute('data-compact');
+      expect(await page.evaluate(() => window.__pageOperations)).toEqual([]);
+    });
+});
+
+test('row project groups keep zero, one and four memberships at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await mount(page, width, theme);
+        await page.evaluate(async () => {
+          const fixture = '/test/page-list-browser.tsx';
+          await (await import(fixture)).mountPageList('groups');
         });
-      expect(metrics.height).toBeGreaterThan(0);
-      expect(metrics.height).toBeLessThanOrEqual(32);
-      // The column holds its group whole; it takes no more than that, the title the rest (#6665).
-      if (width === 1440)
+        const alpha = rows(page).filter({ hasText: 'Alpha plan' });
+        const beta = rows(page).filter({ hasText: 'Beta review' });
+        const gamma = rows(page).filter({ hasText: 'Gamma notes' });
+        await expect(
+          alpha.locator('.tmt-page-list-project, .tmt-page-list-project-overflow'),
+        ).toHaveText(['design', '+3']);
         expect(
           await alpha
-            .locator('[data-role=chips]')
-            .evaluate((node) => node.scrollWidth <= node.clientWidth),
+            .locator('.tmt-page-list-project > span')
+            .first()
+            .evaluate((node) => {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              return range.getBoundingClientRect().width <= node.getBoundingClientRect().width;
+            }),
         ).toBe(true);
-      await expect(rows(page)).toHaveCount(4);
-      expect(await page.evaluate(() => window.__projectRequests)).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-    });
+
+        await expect(beta.locator('.tmt-page-list-project')).toHaveText(['design']);
+        await expect(gamma.locator('.tmt-page-list-project')).toHaveCount(0);
+        await expect(gamma.locator('.tmt-page-list-project-picker')).toHaveAccessibleName(
+          'Projects for Gamma notes',
+        );
+        await expect(alpha.locator('.tmt-page-list-project-picker')).toHaveAccessibleName(
+          'Projects for Alpha plan: design, q4 plan, research, ops',
+        );
+        for (const row of [alpha, beta, gamma]) {
+          const group = row.locator('.tmt-page-list-project-picker');
+          if (width === 390 && row === gamma) {
+            await row.getByRole('button', { name: /^More for/ }).click();
+            await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
+            await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
+            await page.keyboard.press('Escape');
+          } else {
+            await group.focus();
+            await expect(group).toHaveCSS('opacity', '1');
+            await group.press('Space');
+            await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(group).toBeFocused();
+          }
+        }
+        const metrics = await alpha
+          .locator('.tmt-page-list-project')
+          .first()
+          .evaluate((node) => {
+            const style = getComputedStyle(node);
+            return {
+              height: node.getBoundingClientRect().height,
+              font: style.fontSize,
+              weight: style.fontWeight,
+              start: style.paddingLeft,
+              end: style.paddingRight,
+            };
+          });
+        expect(metrics.height).toBeGreaterThan(0);
+        expect(metrics.height).toBeLessThanOrEqual(32);
+        // The column holds its group whole; it takes no more than that, the title the rest (#6665).
+        if (width === 1440)
+          expect(
+            await alpha
+              .locator('[data-role=chips]')
+              .evaluate((node) => node.scrollWidth <= node.clientWidth),
+          ).toBe(true);
+        await expect(rows(page)).toHaveCount(4);
+        expect(await page.evaluate(() => window.__projectRequests)).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      });
+});
 
 // The phone card's meta line starts at the same place on every row (#7113): a page with no
 // project or nothing waiting leaves that value out rather than an empty slot.

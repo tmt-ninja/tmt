@@ -12,8 +12,28 @@ async function run(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 async function mount(page: Page, question = {}, options = {}) {
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   await run(page, 'mount', options);
   await run(page, 'question', question);
   await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');
@@ -106,68 +126,76 @@ test('the placement fixture makes a coordinate reopen miss without changing the 
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
 });
 
-for (const kind of ['single', 'multiple', 'short', 'long']) {
-  test(`${kind} creates a normal quote thread and changing answers appends`, async ({ page }) => {
-    const card = await mount(page, { kind, other: kind === 'single' || kind === 'multiple' });
-    await expect(card.locator('.question-line')).toContainText('Waiting for your answer');
-    if (kind === 'single' || kind === 'multiple') {
-      await card.getByLabel('Change it', { exact: true }).check();
-      if (kind === 'multiple') await card.getByLabel('Keep it', { exact: true }).check();
-    } else await card.getByLabel('Your answer', { exact: true }).fill('Use a clearer heading.');
-    // Synthetic activation has no send/publication authority.
-    await card
-      .getByRole('button', { name: /^Send answer/ })
-      .evaluate((node) => (node as HTMLButtonElement).click());
-    expect(await run(page, 'discussionProof')).toHaveLength(0);
-    expect((await run(page, 'proof')).sends).toHaveLength(0);
-    await send(page);
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-    const initial = await run(page, 'discussionProof');
-    expect(initial).toHaveLength(1);
-    expect(initial[0].anchor.exact).toBe('Which heading should we use?');
-    expect(initial[0].anchor.exact).not.toContain('tmt-question:');
-    expect(initial[0].comments[0].body).toBe(
-      `Answer to “Which heading should we use?”: ${kind === 'single' ? 'Change it' : kind === 'multiple' ? 'Keep it; Change it' : 'Use a clearer heading.'}\nPage: Live shared page\n@Agent 1`,
-    );
-    await run(page, 'questionAsk', 'replied');
-    await expect(card.getByTestId('ask-reply')).toContainText('I read your answer in this thread.');
-    await card.getByRole('button', { name: 'Change answer', exact: true }).press('Enter');
-    // Change answer starts from the answer it changes (#6400).
-    if (kind === 'single' || kind === 'multiple') {
-      await expect(card.getByLabel('Change it', { exact: true })).toBeChecked();
-      if (kind === 'multiple')
-        await expect(card.getByLabel('Keep it', { exact: true })).toBeChecked();
-      await card.getByLabel('Other', { exact: true }).check();
-      const field = card.getByLabel('Your other answer', { exact: true });
-      await field.fill('Try another heading.');
-      if (kind === 'single') {
-        // Shift+Enter is a new line; Enter in the one-line Other field sends (#6400).
-        await field.press('Shift+Enter');
-        await expect(field).toHaveValue('Try another heading.\n');
-        await field.press('Backspace');
-        await field.press('Enter');
-        const line = card.locator('.question-line');
-        await expect(line).toHaveAttribute('aria-label', /Answered:/);
-        await openAnsweredQuestion(line);
-      } else await send(page);
-    } else {
-      const field = card.getByLabel('Your answer', { exact: true });
-      await expect(field).toHaveValue('Use a clearer heading.');
-      await field.fill('My changed answer.');
+test('each question kind creates a normal quote thread and changing answers appends', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const kind of ['single', 'multiple', 'short', 'long']) {
+    await test.step(`${kind}`, async () => {
+      const card = await mount(page, { kind, other: kind === 'single' || kind === 'multiple' });
+      await expect(card.locator('.question-line')).toContainText('Waiting for your answer');
+      if (kind === 'single' || kind === 'multiple') {
+        await card.getByLabel('Change it', { exact: true }).check();
+        if (kind === 'multiple') await card.getByLabel('Keep it', { exact: true }).check();
+      } else await card.getByLabel('Your answer', { exact: true }).fill('Use a clearer heading.');
+      // Synthetic activation has no send/publication authority.
+      await card
+        .getByRole('button', { name: /^Send answer/ })
+        .evaluate((node) => (node as HTMLButtonElement).click());
+      expect(await run(page, 'discussionProof')).toHaveLength(0);
+      expect((await run(page, 'proof')).sends).toHaveLength(0);
       await send(page);
-    }
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(2);
-    const changed = await run(page, 'discussionProof');
-    expect(changed).toHaveLength(1);
-    expect(changed[0].ref).toEqual(initial[0].ref);
-    expect(changed[0].comments).toHaveLength(2);
-    expect(changed[0].comments[1].body).toContain(
-      kind === 'single' || kind === 'multiple'
-        ? 'Other: Try another heading.'
-        : 'My changed answer.',
-    );
-  });
-}
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+      const initial = await run(page, 'discussionProof');
+      expect(initial).toHaveLength(1);
+      expect(initial[0].anchor.exact).toBe('Which heading should we use?');
+      expect(initial[0].anchor.exact).not.toContain('tmt-question:');
+      expect(initial[0].comments[0].body).toBe(
+        `Answer to “Which heading should we use?”: ${kind === 'single' ? 'Change it' : kind === 'multiple' ? 'Keep it; Change it' : 'Use a clearer heading.'}\nPage: Live shared page\n@Agent 1`,
+      );
+      await run(page, 'questionAsk', 'replied');
+      await expect(card.getByTestId('ask-reply')).toContainText(
+        'I read your answer in this thread.',
+      );
+      await card.getByRole('button', { name: 'Change answer', exact: true }).press('Enter');
+      // Change answer starts from the answer it changes (#6400).
+      if (kind === 'single' || kind === 'multiple') {
+        await expect(card.getByLabel('Change it', { exact: true })).toBeChecked();
+        if (kind === 'multiple')
+          await expect(card.getByLabel('Keep it', { exact: true })).toBeChecked();
+        await card.getByLabel('Other', { exact: true }).check();
+        const field = card.getByLabel('Your other answer', { exact: true });
+        await field.fill('Try another heading.');
+        if (kind === 'single') {
+          // Shift+Enter is a new line; Enter in the one-line Other field sends (#6400).
+          await field.press('Shift+Enter');
+          await expect(field).toHaveValue('Try another heading.\n');
+          await field.press('Backspace');
+          await field.press('Enter');
+          const line = card.locator('.question-line');
+          await expect(line).toHaveAttribute('aria-label', /Answered:/);
+          await openAnsweredQuestion(line);
+        } else await send(page);
+      } else {
+        const field = card.getByLabel('Your answer', { exact: true });
+        await expect(field).toHaveValue('Use a clearer heading.');
+        await field.fill('My changed answer.');
+        await send(page);
+      }
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(2);
+      const changed = await run(page, 'discussionProof');
+      expect(changed).toHaveLength(1);
+      expect(changed[0].ref).toEqual(initial[0].ref);
+      expect(changed[0].comments).toHaveLength(2);
+      expect(changed[0].comments[1].body).toContain(
+        kind === 'single' || kind === 'multiple'
+          ? 'Other: Try another heading.'
+          : 'My changed answer.',
+      );
+    });
+  }
+});
 
 test('a saved question answer renders Markdown and keeps its authored text when edited', async ({
   page,
@@ -205,23 +233,27 @@ test('the answered strip keeps inline Markdown in a single button', async ({ pag
   await expect(strip).toHaveAttribute('aria-expanded', 'true');
 });
 
-for (const width of [1440, 390])
-  test(`the collapsed answer keeps its keyboard focus ring inside the rounded strip at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const card = await mount(page, { kind: 'long' });
-    await card.getByLabel('Your answer', { exact: true }).fill('Keep the current heading.');
-    await card.getByRole('button', { name: /^Send answer/ }).press('Enter');
-    const strip = card.locator('.answered-strip');
-    await expect(strip).toHaveAttribute('aria-expanded', 'false');
-    await strip.focus();
-    await expect(strip).toBeFocused();
-    await expect(strip).toHaveCSS('outline-style', 'solid');
-    await expect(strip).toHaveCSS('outline-width', '1px');
-    await expect(strip).toHaveCSS('outline-offset', '-2px');
-    await expect(strip).toHaveCSS('border-radius', '14px');
-  });
+test('the collapsed answer keeps its keyboard focus ring inside the rounded strip at each width', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      const card = await mount(page, { kind: 'long' });
+      await card.getByLabel('Your answer', { exact: true }).fill('Keep the current heading.');
+      await card.getByRole('button', { name: /^Send answer/ }).press('Enter');
+      const strip = card.locator('.answered-strip');
+      await expect(strip).toHaveAttribute('aria-expanded', 'false');
+      await strip.focus();
+      await expect(strip).toBeFocused();
+      await expect(strip).toHaveCSS('outline-style', 'solid');
+      await expect(strip).toHaveCSS('outline-width', '1px');
+      await expect(strip).toHaveCSS('outline-offset', '-2px');
+      await expect(strip).toHaveCSS('border-radius', '14px');
+    });
+});
 
 test('question/choice mentions never add destinations; unknown asking agent uses the recipient field', async ({
   page,
@@ -416,38 +448,42 @@ test('a failed answer re-opens its folded card on the error row, Retry focused, 
   await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
 });
 
-for (const change of [false, true]) {
-  test(`a verified answer before Ask completion releases its recorded draft (Change answer ${change})`, async ({
-    page,
-  }) => {
-    const card = await mount(page);
-    await card.getByLabel('Keep it', { exact: true }).check();
-    if (change) {
-      await send(page);
-      await card.getByRole('button', { name: 'Change answer', exact: true }).click();
-      await card.getByLabel('Change it', { exact: true }).check();
-    }
-    await run(page, 'pausePrepare');
-    await card.getByRole('button', { name: /^Send answer/ }).click();
-    // The answer stands on its folded line at once; no step is spelled out.
-    const line = card.locator('.question-line');
-    await expectAnswered(line, `${change ? 'Change it' : 'Keep it'}`);
-    await expect(line).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByText('Sending…', { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/waiting for the verified view/)).toHaveCount(0);
-    const recorded = await run(page, 'discussionProof');
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].comments).toHaveLength(change ? 2 : 1);
-    expect((await run(page, 'proof')).sends).toHaveLength(change ? 1 : 0);
-    await run(page, 'resumePrepare');
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(change ? 2 : 1);
-    await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
-    await card.locator('.question-line').click();
-    await expect(card.getByRole('button', { name: 'Change answer', exact: true })).toBeEnabled();
-    expect(await run(page, 'discussionProof')).toEqual(recorded);
-    await expect(card.getByRole('button', { name: /^Send answer/ })).toHaveCount(0);
-  });
-}
+test('a verified answer before Ask completion releases its recorded draft, with and without Change answer', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const change of [false, true]) {
+    await test.step(`Change answer ${change}`, async () => {
+      const card = await mount(page);
+      await card.getByLabel('Keep it', { exact: true }).check();
+      if (change) {
+        await send(page);
+        await card.getByRole('button', { name: 'Change answer', exact: true }).click();
+        await card.getByLabel('Change it', { exact: true }).check();
+      }
+      await run(page, 'pausePrepare');
+      await card.getByRole('button', { name: /^Send answer/ }).click();
+      // The answer stands on its folded line at once; no step is spelled out.
+      const line = card.locator('.question-line');
+      await expectAnswered(line, `${change ? 'Change it' : 'Keep it'}`);
+      await expect(line).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByText('Sending…', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/waiting for the verified view/)).toHaveCount(0);
+      const recorded = await run(page, 'discussionProof');
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0].comments).toHaveLength(change ? 2 : 1);
+      expect((await run(page, 'proof')).sends).toHaveLength(change ? 1 : 0);
+      await run(page, 'resumePrepare');
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(change ? 2 : 1);
+      await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
+      await card.locator('.question-line').click();
+      await expect(card.getByRole('button', { name: 'Change answer', exact: true })).toBeEnabled();
+      expect(await run(page, 'discussionProof')).toEqual(recorded);
+      await expect(card.getByRole('button', { name: /^Send answer/ })).toHaveCount(0);
+    });
+  }
+});
 
 test('the answer entry omits raw Page and mention metadata without changing its record', async ({
   page,
@@ -593,106 +629,114 @@ test('removed markup leaves a normal annotation accessible in Comments', async (
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'])
-    for (const darkPage of [false, true]) {
-      test(`question slot and presentation ${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async ({
-        page,
-      }) => {
-        await page.setViewportSize({ width, height: 900 });
-        const card = await mount(page, { other: true, darkPage });
-        if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
-        const frame = page.frameLocator('#ask-page-fixture iframe');
-        await expect(frame.locator('html')).toHaveAttribute('data-theme', theme);
-        // The cards take the scheme the page paints, whatever the app theme (#4081).
-        const scheme = darkPage ? 'dark' : 'light';
-        await expect(
-          page.locator('.page-cards', { has: page.locator('.question-group-card') }),
-        ).toHaveAttribute('data-theme', scheme);
-        const question = card.locator('.question-compact-block');
-        // The sheet of the scheme the page paints (#3959, #4068, #4081).
-        await expect(question).toHaveCSS(
-          'background-color',
-          rgb(tokens.browser.surface.sheet[scheme]),
-        );
-        await expect(question).toHaveCSS('color', rgb(tokens.browser.color.text[scheme]));
-        // Compact questions stay flat while text and controls follow the painted scheme.
-        for (const surface of [
-          card.locator('.question-controls'),
-          card.locator('.question-group-footer'),
-        ]) {
-          await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-          await expect(surface).toHaveCSS('color', rgb(tokens.browser.color.text[scheme]));
-          await expect(surface).toHaveCSS('color-scheme', scheme);
-          await expect(surface).toHaveCSS('box-shadow', 'none');
-        }
-        // Compact disclosure text stays neutral; only its mark carries attention.
-        await expect(card.locator('.question-line')).toHaveCSS(
-          'color',
-          rgb(tokens.browser.color.text[scheme]),
-        );
-        // The waiting card uses one sheet without an extra footer divider.
-        await expect(card.locator('.question-group-footer')).toHaveCSS('border-top-width', '0px');
-        await expect(card.getByRole('button', { name: /^Send answer/ })).toHaveCSS(
-          'color',
-          rgb(tokens.browser.color['disabled-text'][scheme]),
-        );
-        const after = page.frameLocator('#ask-page-fixture iframe').locator('#after-question');
-        await expect
-          .poll(async () => {
-            const box = await card.locator('.question-compact-block').boundingBox(),
-              below = await after.boundingBox();
-            return !!box && !!below && below.y >= box.y + box.height - 1;
-          })
-          .toBe(true);
-        const captures = process.env.COLAB_QUESTION_CAPTURE_DIR;
-        if (captures) {
-          mkdirSync(captures, { recursive: true });
-          await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');
-          await page.screenshot({
-            fullPage: false,
-            path: `${captures}/question-open-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
-          });
-        }
-        await card.getByLabel('Other', { exact: true }).check();
-        await card.getByLabel('Your other answer', { exact: true }).fill('Try a clearer heading.');
-        const sendButton = card.getByRole('button', { name: /^Send answer/ });
-        await expect(sendButton).toBeEnabled();
-        // Send is the card's one primary action: the accent fill, not an underlined link.
-        await expect(sendButton).toHaveAttribute('data-variant', 'primary');
-        await expect(sendButton).toHaveCSS(
-          'background-color',
-          rgb(tokens.browser.color['accent-fill'][scheme]),
-        );
-        await expect(sendButton).toHaveCSS('text-decoration-line', 'none');
-        await sendButton.press('Tab');
-        await page.keyboard.press('Shift+Tab');
-        await expect(sendButton).toBeFocused();
-        await expect(sendButton).toHaveCSS('outline-style', 'solid');
-        await expect(sendButton).toHaveCSS(
-          'outline-color',
-          rgb(tokens.browser.color.focus[scheme]),
-        );
-        await expect(sendButton).toHaveCSS('outline-width', '2px');
-        await expect(sendButton).toHaveCSS('outline-offset', '2px');
-        await expect(sendButton).toHaveCSS('box-shadow', 'none');
-        await send(page);
-        await expect(card.locator('.question-controls')).toHaveCSS(
-          'background-color',
-          'rgba(0, 0, 0, 0)',
-        );
-        // Focus moved to the folded line's action; its resting colour is the text role.
-        const change = card.getByRole('button', { name: 'Change answer', exact: true });
-        await expect(change).toBeVisible();
-        if (captures) {
-          await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');
-          await page.screenshot({
-            fullPage: false,
-            path: `${captures}/question-answered-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
-          });
-        }
-      });
-    }
+test('question slot and presentation at each width, theme and page theme', async ({ page }) => {
+  test.setTimeout(8 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'])
+      for (const darkPage of [false, true]) {
+        await test.step(`${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async () => {
+          await page.setViewportSize({ width, height: 900 });
+          const card = await mount(page, { other: true, darkPage });
+          if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
+          const frame = page.frameLocator('#ask-page-fixture iframe');
+          await expect(frame.locator('html')).toHaveAttribute('data-theme', theme);
+          // The cards take the scheme the page paints, whatever the app theme (#4081).
+          const scheme = darkPage ? 'dark' : 'light';
+          await expect(
+            page.locator('.page-cards', { has: page.locator('.question-group-card') }),
+          ).toHaveAttribute('data-theme', scheme);
+          const question = card.locator('.question-compact-block');
+          // The sheet of the scheme the page paints (#3959, #4068, #4081).
+          await expect(question).toHaveCSS(
+            'background-color',
+            rgb(tokens.browser.surface.sheet[scheme]),
+          );
+          await expect(question).toHaveCSS('color', rgb(tokens.browser.color.text[scheme]));
+          // Compact questions stay flat while text and controls follow the painted scheme.
+          for (const surface of [
+            card.locator('.question-controls'),
+            card.locator('.question-group-footer'),
+          ]) {
+            await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            await expect(surface).toHaveCSS('color', rgb(tokens.browser.color.text[scheme]));
+            await expect(surface).toHaveCSS('color-scheme', scheme);
+            await expect(surface).toHaveCSS('box-shadow', 'none');
+          }
+          // Compact disclosure text stays neutral; only its mark carries attention.
+          await expect(card.locator('.question-line')).toHaveCSS(
+            'color',
+            rgb(tokens.browser.color.text[scheme]),
+          );
+          // The waiting card uses one sheet without an extra footer divider.
+          await expect(card.locator('.question-group-footer')).toHaveCSS('border-top-width', '0px');
+          await expect(card.getByRole('button', { name: /^Send answer/ })).toHaveCSS(
+            'color',
+            rgb(tokens.browser.color['disabled-text'][scheme]),
+          );
+          const after = page.frameLocator('#ask-page-fixture iframe').locator('#after-question');
+          await expect
+            .poll(async () => {
+              const box = await card.locator('.question-compact-block').boundingBox(),
+                below = await after.boundingBox();
+              return !!box && !!below && below.y >= box.y + box.height - 1;
+            })
+            .toBe(true);
+          const captures = process.env.COLAB_QUESTION_CAPTURE_DIR;
+          if (captures) {
+            mkdirSync(captures, { recursive: true });
+            await expect(page.locator('[data-inline-question]')).not.toHaveAttribute(
+              'data-detached',
+            );
+            await page.screenshot({
+              fullPage: false,
+              path: `${captures}/question-open-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
+            });
+          }
+          await card.getByLabel('Other', { exact: true }).check();
+          await card
+            .getByLabel('Your other answer', { exact: true })
+            .fill('Try a clearer heading.');
+          const sendButton = card.getByRole('button', { name: /^Send answer/ });
+          await expect(sendButton).toBeEnabled();
+          // Send is the card's one primary action: the accent fill, not an underlined link.
+          await expect(sendButton).toHaveAttribute('data-variant', 'primary');
+          await expect(sendButton).toHaveCSS(
+            'background-color',
+            rgb(tokens.browser.color['accent-fill'][scheme]),
+          );
+          await expect(sendButton).toHaveCSS('text-decoration-line', 'none');
+          await sendButton.press('Tab');
+          await page.keyboard.press('Shift+Tab');
+          await expect(sendButton).toBeFocused();
+          await expect(sendButton).toHaveCSS('outline-style', 'solid');
+          await expect(sendButton).toHaveCSS(
+            'outline-color',
+            rgb(tokens.browser.color.focus[scheme]),
+          );
+          await expect(sendButton).toHaveCSS('outline-width', '2px');
+          await expect(sendButton).toHaveCSS('outline-offset', '2px');
+          await expect(sendButton).toHaveCSS('box-shadow', 'none');
+          await send(page);
+          await expect(card.locator('.question-controls')).toHaveCSS(
+            'background-color',
+            'rgba(0, 0, 0, 0)',
+          );
+          // Focus moved to the folded line's action; its resting colour is the text role.
+          const change = card.getByRole('button', { name: 'Change answer', exact: true });
+          await expect(change).toBeVisible();
+          if (captures) {
+            await expect(page.locator('[data-inline-question]')).not.toHaveAttribute(
+              'data-detached',
+            );
+            await page.screenshot({
+              fullPage: false,
+              path: `${captures}/question-answered-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
+            });
+          }
+        });
+      }
+});
 
 test('cosmetic frame claims cannot supply an answer or send authority', async ({ page }) => {
   const card = await mount(page);

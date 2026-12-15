@@ -20,13 +20,33 @@ async function closeMenu(page: Page) {
   await page.keyboard.press('Escape');
   await expect(pill).toHaveAttribute('aria-expanded', 'false');
 }
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 /** Automatic pins by default: only explicit pins become shortcuts, so the record starts empty. */
 async function mount(
   page: Page,
   size: 'stages' | 'work' = 'stages',
   pinned: 'automatic' | string[] = 'automatic',
 ) {
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   await page.evaluate(
     async ({ size, pinned }) => {
       const path = '/test/page-list-browser.tsx';
@@ -123,34 +143,38 @@ for (const width of [390, 1440])
         await page.screenshot({ path: capturePath(`menu-${state}-${width}-${theme}.png`) });
       });
 
-for (const width of [390, 1440])
-  for (const theme of ['light', 'dark'] as const)
-    test(`side-menu empty and dashboards capture ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
-      await expect(railShortcuts(page)).toHaveCount(0);
-      await expect(rail(page)).not.toContainText('Dashboards');
-      await page.screenshot({ path: capturePath(`menu-rail-empty-${width}-${theme}.png`) });
-      await page.evaluate(async () => {
-        const path = '/test/page-list-browser.tsx';
-        await (await import(path)).mountPageList('shells', '/work/list', 'automatic');
+test('side-menu empty and dashboards capture at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+        await expect(railShortcuts(page)).toHaveCount(0);
+        await expect(rail(page)).not.toContainText('Dashboards');
+        await page.screenshot({ path: capturePath(`menu-rail-empty-${width}-${theme}.png`) });
+        await page.evaluate(async () => {
+          const path = '/test/page-list-browser.tsx';
+          await (await import(path)).mountPageList('shells', '/work/list', 'automatic');
+        });
+        await openWideMenu(page);
+        if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+        await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
+          'Shortcuts',
+          'Dashboards',
+        ]);
+        const dashboard = rail(page).getByRole('link', { name: 'Reading shell' });
+        await expect(dashboard).toBeVisible();
+        await expect(dashboard.locator('svg rect')).toHaveCount(4);
+        await page.screenshot({ path: capturePath(`menu-dashboards-${width}-${theme}.png`) });
       });
-      await openWideMenu(page);
-      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
-      await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
-        'Shortcuts',
-        'Dashboards',
-      ]);
-      const dashboard = rail(page).getByRole('link', { name: 'Reading shell' });
-      await expect(dashboard).toBeVisible();
-      await expect(dashboard.locator('svg rect')).toHaveCount(4);
-      await page.screenshot({ path: capturePath(`menu-dashboards-${width}-${theme}.png`) });
-    });
+});
 
 test('shortcut actions live in Manage and the editor returns to its opener', async ({ page }) => {
   await mount(page);
@@ -314,49 +338,54 @@ test('saved shortcuts survive remount, propagate same-page changes and keep lega
   await expect(manage.getByRole('button', { name: 'Another tab', exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__projectManage)).toEqual([]);
 });
-for (const width of [390, 1440])
-  for (const theme of ['light', 'dark'] as const) {
-    test(`shortcut surfaces ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await expect(
-        page.getByRole('button', { name: 'Save as shortcut', exact: true }),
-      ).toBeVisible();
-      await page.mouse.move(width - 1, 899);
-      await page.screenshot({ path: capturePath(`shortcuts-hero-${width}-${theme}.png`) });
-      await closeMenu(page);
-      await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
-      const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
-      await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Design reviews');
-      await expect(save).toBeVisible();
-      await page.mouse.move(width - 1, 899);
-      await page.screenshot({ path: capturePath(`shortcuts-save-${width}-${theme}.png`) });
-      await save.getByRole('button', { name: 'Save', exact: true }).click();
-      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
-      await openWideMenu(page);
-      await manageShortcuts(page).click();
-      const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
-      await manage.getByRole('button', { name: 'Design reviews', exact: true }).click();
-      await expect(manage.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-        'Design reviews',
-      );
-      await page.mouse.move(width - 1, 899);
-      await page.screenshot({ path: capturePath(`shortcuts-manage-${width}-${theme}.png`) });
-      expect(await manage.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-        true,
-      );
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await manage.getByRole('button', { name: 'Back to shortcuts' }).click();
-      await manage.getByRole('button', { name: 'Done', exact: true }).click();
-      if (width === 390) await expect(page.getByRole('button', { name: /^tmt · / })).toBeFocused();
-      else await expect(menuOpener(page)).toBeFocused();
-    });
-  }
+test('shortcut surfaces at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const) {
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await expect(
+          page.getByRole('button', { name: 'Save as shortcut', exact: true }),
+        ).toBeVisible();
+        await page.mouse.move(width - 1, 899);
+        await page.screenshot({ path: capturePath(`shortcuts-hero-${width}-${theme}.png`) });
+        await closeMenu(page);
+        await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
+        const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
+        await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Design reviews');
+        await expect(save).toBeVisible();
+        await page.mouse.move(width - 1, 899);
+        await page.screenshot({ path: capturePath(`shortcuts-save-${width}-${theme}.png`) });
+        await save.getByRole('button', { name: 'Save', exact: true }).click();
+        if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+        await openWideMenu(page);
+        await manageShortcuts(page).click();
+        const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
+        await manage.getByRole('button', { name: 'Design reviews', exact: true }).click();
+        await expect(manage.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+          'Design reviews',
+        );
+        await page.mouse.move(width - 1, 899);
+        await page.screenshot({ path: capturePath(`shortcuts-manage-${width}-${theme}.png`) });
+        expect(await manage.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await manage.getByRole('button', { name: 'Back to shortcuts' }).click();
+        await manage.getByRole('button', { name: 'Done', exact: true }).click();
+        if (width === 390)
+          await expect(page.getByRole('button', { name: /^tmt · / })).toBeFocused();
+        else await expect(menuOpener(page)).toBeFocused();
+      });
+    }
+});
 
 test('Clear filters also clears manual state and include archived', async ({ page }) => {
   await mount(page);
@@ -660,25 +689,32 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
 
 // With many saved shortcuts the menu stays inside the window and scrolls inside, wide and on a
 // phone (#7026); its last row is still reached and acts.
-for (const width of [1440, 901, 390])
-  test(`the menu stays inside the window with 20 shortcuts at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 700 });
-    const names = Array.from({ length: 20 }, (_, n) => `Project ${String(n + 1).padStart(2, '0')}`);
-    await mount(page, 'stages', names);
-    await openModuleNavigation(page);
-    await expect(railShortcuts(page)).toHaveCount(20);
-    const surface = page.locator('#list-fixture nav.tmt-ui-rail');
-    const box = (await surface.boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.y + box.height).toBeLessThanOrEqual(700);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
-    expect(await surface.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-    const last = rail(page).getByRole('link', { name: 'Work settings', exact: true });
-    await last.scrollIntoViewIfNeeded();
-    await last.click();
-    await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
-  });
+test('the menu stays inside the window with 20 shortcuts at each width', async ({ page }) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 901, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 700 });
+      const names = Array.from(
+        { length: 20 },
+        (_, n) => `Project ${String(n + 1).padStart(2, '0')}`,
+      );
+      await mount(page, 'stages', names);
+      await openModuleNavigation(page);
+      await expect(railShortcuts(page)).toHaveCount(20);
+      const surface = page.locator('#list-fixture nav.tmt-ui-rail');
+      const box = (await surface.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(700);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(await surface.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+      const last = rail(page).getByRole('link', { name: 'Work settings', exact: true });
+      await last.scrollIntoViewIfNeeded();
+      await last.click();
+      await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
+    });
+});
 
 test('sidebar shortcut exposes honest counts; its commands live in Manage without navigation', async ({
   page,
@@ -958,158 +994,172 @@ test('Manage shortcut rows, project and Also chips, and preview follow the mock'
   expect((await record(page)).items).toHaveLength(0);
 });
 
-for (const width of [390, 1440])
-  for (const theme of ['light', 'dark'] as const)
-    test(`approved page list actions and filter chips ${width} ${theme}`, async ({
-      page,
-    }, info) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      const hero = page.locator('.page-list-actions:visible');
-      await expect(hero.getByRole('heading')).toHaveCount(0);
-      await expect(hero).not.toContainText('Pages, decisions and conversations');
-      await expect(
-        hero.getByRole('button', { name: 'Save as shortcut', exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.locator('.colab-catalog-head').getByRole('button', { name: 'New page', exact: true }),
-      ).toBeVisible();
-      const filter = page.getByRole('button', { name: 'Filter', exact: true });
-      if (width === 390) {
-        await expect(page.locator('#list-fixture [data-slot="tabs-list"]')).toHaveCSS(
-          'flex-wrap',
-          'nowrap',
-        );
-        const sort = page.getByRole('button', { name: 'Sort: Recently updated', exact: true });
-        await expect(sort).toBeVisible();
-        const sortBox = (await sort.boundingBox())!;
-        const box = (await filter.boundingBox())!;
-        expect(Math.abs(sortBox.y - box.y)).toBeLessThanOrEqual(1);
-        await expect(page.getByRole('combobox', { name: 'Search pages' })).toHaveAttribute(
-          'data-placeholder',
-          'Search pages, or type project:',
-        );
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-          width,
-        );
-      }
-      await closeMenu(page);
-      await filter.click();
-      await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
-      await filter.click();
-      await page.getByRole('menuitemcheckbox', { name: 'Done', exact: true }).click();
-      // Picked conditions are tokens inside the field, the same element a typed one is.
-      const field = page.locator('#list-fixture .page-list-search-box .tmt-rich-input');
-      await expect(field.locator('[data-kind=state]')).toHaveText(['state:To do', 'state:Done']);
-      await expect(page.locator('#list-fixture .page-list-condition-chips')).toHaveCount(0);
-      const tokenBoxes = await field.evaluate((host) => {
-        const boundary = host.getBoundingClientRect();
-        return [...host.querySelectorAll<HTMLElement>('[data-kind]')].map((chip) => {
-          const box = chip.getBoundingClientRect();
-          return { left: box.left - boundary.left, right: boundary.right - box.right };
+test('approved page list actions and filter chips at each width and theme', async ({
+  page,
+}, info) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        const hero = page.locator('.page-list-actions:visible');
+        await expect(hero.getByRole('heading')).toHaveCount(0);
+        await expect(hero).not.toContainText('Pages, decisions and conversations');
+        await expect(
+          hero.getByRole('button', { name: 'Save as shortcut', exact: true }),
+        ).toBeVisible();
+        await expect(
+          page
+            .locator('.colab-catalog-head')
+            .getByRole('button', { name: 'New page', exact: true }),
+        ).toBeVisible();
+        const filter = page.getByRole('button', { name: 'Filter', exact: true });
+        if (width === 390) {
+          await expect(page.locator('#list-fixture [data-slot="tabs-list"]')).toHaveCSS(
+            'flex-wrap',
+            'nowrap',
+          );
+          const sort = page.getByRole('button', { name: 'Sort: Recently updated', exact: true });
+          await expect(sort).toBeVisible();
+          const sortBox = (await sort.boundingBox())!;
+          const box = (await filter.boundingBox())!;
+          expect(Math.abs(sortBox.y - box.y)).toBeLessThanOrEqual(1);
+          await expect(page.getByRole('combobox', { name: 'Search pages' })).toHaveAttribute(
+            'data-placeholder',
+            'Search pages, or type project:',
+          );
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+          ).toBeLessThanOrEqual(width);
+        }
+        await closeMenu(page);
+        await filter.click();
+        await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
+        await filter.click();
+        await page.getByRole('menuitemcheckbox', { name: 'Done', exact: true }).click();
+        // Picked conditions are tokens inside the field, the same element a typed one is.
+        const field = page.locator('#list-fixture .page-list-search-box .tmt-rich-input');
+        await expect(field.locator('[data-kind=state]')).toHaveText(['state:To do', 'state:Done']);
+        await expect(page.locator('#list-fixture .page-list-condition-chips')).toHaveCount(0);
+        const tokenBoxes = await field.evaluate((host) => {
+          const boundary = host.getBoundingClientRect();
+          return [...host.querySelectorAll<HTMLElement>('[data-kind]')].map((chip) => {
+            const box = chip.getBoundingClientRect();
+            return { left: box.left - boundary.left, right: boundary.right - box.right };
+          });
         });
+        expect(
+          tokenBoxes.length === 2 && tokenBoxes.every((box) => box.left >= 0 && box.right >= 0),
+          JSON.stringify(tokenBoxes),
+        ).toBe(true);
+        // Filter stays on the field's first line.
+        const fieldTop = (await field.boundingBox())!.y;
+        expect(Math.abs((await filter.boundingBox())!.y - fieldTop)).toBeLessThanOrEqual(1);
+        if (width === 1440) {
+          const searchBox = (await page
+            .locator('#list-fixture .page-list-search-box')
+            .boundingBox())!;
+          const tabsBox = (await page
+            .locator('#list-fixture .page-stage-tabs [role="tablist"]')
+            .boundingBox())!;
+          // Search shares the row with stage tabs at 1440 (#7113).
+          expect(searchBox.width).toBeGreaterThanOrEqual(136);
+          expect(Math.abs(searchBox.y - tabsBox.y)).toBeLessThanOrEqual(12);
+        }
+        await page.screenshot({ path: info.outputPath('list-filter.png') });
+        // Its x removes the condition at once: the menu and the field read the same set.
+        await page.getByRole('button', { name: 'Remove state:To do' }).click();
+        await expect(field.locator('[data-kind=state]')).toHaveText(['state:Done']);
+        await filter.click();
+        await expect(
+          page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }),
+        ).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
       });
-      expect(
-        tokenBoxes.length === 2 && tokenBoxes.every((box) => box.left >= 0 && box.right >= 0),
-        JSON.stringify(tokenBoxes),
-      ).toBe(true);
-      // Filter stays on the field's first line.
-      const fieldTop = (await field.boundingBox())!.y;
-      expect(Math.abs((await filter.boundingBox())!.y - fieldTop)).toBeLessThanOrEqual(1);
-      if (width === 1440) {
-        const searchBox = (await page
-          .locator('#list-fixture .page-list-search-box')
-          .boundingBox())!;
-        const tabsBox = (await page
-          .locator('#list-fixture .page-stage-tabs [role="tablist"]')
-          .boundingBox())!;
-        // Search shares the row with stage tabs at 1440 (#7113).
-        expect(searchBox.width).toBeGreaterThanOrEqual(136);
-        expect(Math.abs(searchBox.y - tabsBox.y)).toBeLessThanOrEqual(12);
-      }
-      await page.screenshot({ path: info.outputPath('list-filter.png') });
-      // Its x removes the condition at once: the menu and the field read the same set.
-      await page.getByRole('button', { name: 'Remove state:To do' }).click();
-      await expect(field.locator('[data-kind=state]')).toHaveText(['state:Done']);
-      await filter.click();
-      await expect(
-        page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }),
-      ).toHaveAttribute('aria-checked', 'false');
-      await page.keyboard.press('Escape');
-    });
+});
 
-for (const theme of ['light', 'dark'] as const)
-  test(`phone Manage opens the list, then an editor with a back action and fixed footer ${theme}`, async ({
-    page,
-  }, info) => {
-    await page.setViewportSize({ width: 390, height: 900 });
-    await page.emulateMedia({ colorScheme: theme });
-    await mount(page);
-    await closeMenu(page);
-    await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
-    const save = page.getByRole('dialog', { name: 'Save as shortcut' });
-    await save.getByRole('textbox', { name: 'Name' }).fill('My shortcut');
-    await save.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByRole('button', { name: /^tmt · / }).click();
-    await openWideMenu(page);
-    await manageShortcuts(page).click();
-    const dialog = page.getByRole('dialog', { name: 'Manage shortcuts' });
-    await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeHidden();
-    await page.screenshot({ path: info.outputPath('manage-list.png') });
-    await dialog.getByRole('button', { name: 'My shortcut', exact: true }).click();
-    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-    await page.screenshot({ path: info.outputPath('manage-editor.png') });
-    await dialog.getByRole('button', { name: 'Back to shortcuts' }).click();
-    await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeFocused();
-  });
-
-for (const width of [390, 1440])
+test('phone Manage opens the list, then an editor with a back action and fixed footer in each theme', async ({
+  page,
+}, info) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
   for (const theme of ['light', 'dark'] as const)
-    test(`shortcut filter, empty and storage-error review states ${width} ${theme}`, async ({
-      page,
-    }, info) => {
-      await page.setViewportSize({ width, height: 900 });
+    await test.step(`${theme}`, async () => {
+      await page.setViewportSize({ width: 390, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await mount(page);
-      await closeMenu(page);
-      await page.getByRole('button', { name: 'Filter', exact: true }).click();
-      await expect(
-        page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }),
-      ).toBeVisible();
-      for (const name of ['Page state', 'Project', 'Also'])
-        await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
-      const projects = page.getByRole('group', { name: 'Project', exact: true });
-      await expect(
-        projects.getByRole('menuitemcheckbox', { name: 'design', exact: true }),
-      ).toBeVisible();
-      await expect(
-        projects.getByRole('menuitem', { name: 'Manage projects…', exact: true }),
-      ).toBeVisible();
-      await page.screenshot({ path: info.outputPath('filter-open.png') });
-      await page.keyboard.press('Escape');
-      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
-      await openWideMenu(page);
-      await manageShortcuts(page).click();
-      const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
-      await expect(manage.getByText('No shortcuts yet.')).toBeVisible();
-      await page.screenshot({ path: capturePath(`menu-empty-${width}-${theme}.png`) });
-      await manage.getByRole('button', { name: 'Done', exact: true }).click();
       await closeMenu(page);
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
-      const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
-      await save.getByRole('textbox', { name: 'Name' }).fill('Retained draft');
-      await page.evaluate(() => {
-        Storage.prototype.setItem = () => {
-          throw new Error('quota');
-        };
-      });
+      const save = page.getByRole('dialog', { name: 'Save as shortcut' });
+      await save.getByRole('textbox', { name: 'Name' }).fill('My shortcut');
       await save.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(save.getByRole('alert')).toContainText('could not');
-      await expect(save.getByRole('textbox', { name: 'Name' })).toHaveValue('Retained draft');
-      await page.screenshot({ path: info.outputPath('save-error.png') });
+      await page.getByRole('button', { name: /^tmt · / }).click();
+      await openWideMenu(page);
+      await manageShortcuts(page).click();
+      const dialog = page.getByRole('dialog', { name: 'Manage shortcuts' });
+      await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeVisible();
+      await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeHidden();
+      await page.screenshot({ path: info.outputPath('manage-list.png') });
+      await dialog.getByRole('button', { name: 'My shortcut', exact: true }).click();
+      await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+      await page.screenshot({ path: info.outputPath('manage-editor.png') });
+      await dialog.getByRole('button', { name: 'Back to shortcuts' }).click();
+      await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeFocused();
     });
+});
+
+test('shortcut filter, empty and storage-error review states at each width and theme', async ({
+  page,
+}, info) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await closeMenu(page);
+        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await expect(
+          page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }),
+        ).toBeVisible();
+        for (const name of ['Page state', 'Project', 'Also'])
+          await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
+        const projects = page.getByRole('group', { name: 'Project', exact: true });
+        await expect(
+          projects.getByRole('menuitemcheckbox', { name: 'design', exact: true }),
+        ).toBeVisible();
+        await expect(
+          projects.getByRole('menuitem', { name: 'Manage projects…', exact: true }),
+        ).toBeVisible();
+        await page.screenshot({ path: info.outputPath('filter-open.png') });
+        await page.keyboard.press('Escape');
+        if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+        await openWideMenu(page);
+        await manageShortcuts(page).click();
+        const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
+        await expect(manage.getByText('No shortcuts yet.')).toBeVisible();
+        await page.screenshot({ path: capturePath(`menu-empty-${width}-${theme}.png`) });
+        await manage.getByRole('button', { name: 'Done', exact: true }).click();
+        await closeMenu(page);
+        await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
+        const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
+        await save.getByRole('textbox', { name: 'Name' }).fill('Retained draft');
+        await page.evaluate(() => {
+          Storage.prototype.setItem = () => {
+            throw new Error('quota');
+          };
+        });
+        await save.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(save.getByRole('alert')).toContainText('could not');
+        await expect(save.getByRole('textbox', { name: 'Name' })).toHaveValue('Retained draft');
+        await page.screenshot({ path: info.outputPath('save-error.png') });
+      });
+});
