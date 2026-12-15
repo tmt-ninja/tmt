@@ -22,6 +22,18 @@ func blockSummary(v *page.View, ids []string, numbers map[string]string) json.Ra
 			return nil
 		}
 	}
+	raw, err := json.Marshal(blockActivity(v, ids, numbers, 0))
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// blockActivity is a block page's display row, with the questions still
+// waiting for the reader counted by the caller from verified states.
+func blockActivity(v *page.View, ids []string, numbers map[string]string, needsYou int) object {
+	meta, _ := v.Content["meta"].(object)
+	blocks, _ := v.Content["blocks"].(object)
 	discussion := v.Conversations()
 	comments := 0
 	for _, thread := range discussion.Threads {
@@ -34,7 +46,7 @@ func blockSummary(v *page.View, ids []string, numbers map[string]string) json.Ra
 			}
 		}
 	}
-	row := object{"comments": comments, "waiting": false, "needsYou": 0}
+	row := object{"comments": comments, "waiting": needsYou > 0, "needsYou": needsYou}
 	creator, _ := meta["creator"].(object)
 	agent, _ := creator["agent"].(object)
 	if name, ok := agent["name"].(string); ok {
@@ -94,11 +106,7 @@ func blockSummary(v *page.View, ids []string, numbers map[string]string) json.Ra
 		row["todoCount"] = object{"done": done, "total": total}
 		row["todos"] = todos
 	}
-	raw, err := json.Marshal(row)
-	if err != nil {
-		return nil
-	}
-	return raw
+	return row
 }
 
 // ListSummary is the page list's display row for a verified block page, as a

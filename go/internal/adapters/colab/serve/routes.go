@@ -266,6 +266,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.hold(ctx, w, after)
 		return
 	}
+	if id, bindings, ok := summaryDetailsPage(name); ok && r.Method == "GET" {
+		data, err := s.summaryDetails(ctx, id, bindings)
+		result(w, data, err)
+		return
+	}
 	if name == "/api/pages" && r.Method == "GET" {
 		data, err := s.listed(ctx)
 		result(w, data, err)
