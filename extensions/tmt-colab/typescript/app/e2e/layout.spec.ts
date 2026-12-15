@@ -308,157 +308,169 @@ for (const width of [1440, 390])
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`Comments panel edge ${width}px ${theme}: its mode keeps header and page geometry`, async ({
-      page,
-    }) => {
+    // One load per width and theme: the export case mounts the fixture again in place.
+    test(`Comments panel edge and export rows ${width}px ${theme}`, async ({ page }) => {
+      // Two former cases, each with the default 30 s budget.
+      test.setTimeout(2 * 30_000);
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
       await page.goto('/');
-      await page.evaluate(async () => {
-        const path = '/test/ask-page-browser.tsx';
-        const fixture = await import(path);
-        await fixture.mount();
-        fixture.conversation({
-          surface: 'thread',
-          state: 'replied',
-          message: 'Review this point.',
+      await test.step('Comments panel edge: its mode keeps header and page geometry', async () => {
+        await page.evaluate(async () => {
+          const path = '/test/ask-page-browser.tsx';
+          const fixture = await import(path);
+          await fixture.mount();
+          fixture.conversation({
+            surface: 'thread',
+            state: 'replied',
+            message: 'Review this point.',
+          });
         });
+        const frame = page.locator('#ask-page-fixture iframe');
+        const marker = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]');
+        await expect(marker).toBeVisible();
+        // The page starts under the status band, which stays pinned under the bar: give it room and
+        // keep it at the top, so the marker stays clear of both.
+        const rowHeight = 0;
+        await page.evaluate((top) => {
+          document.querySelector<HTMLElement>('#ask-page-fixture .canvas')!.style.minHeight =
+            '3000px';
+          window.scrollTo(0, top);
+        }, rowHeight);
+        await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(rowHeight);
+        const before = await frame.boundingBox();
+        const scroll = await page.evaluate(() => window.scrollY);
+        await (await pageAction(page, 'Comments')).click();
+        const panel = commentsRegion(page);
+        await expect(panel).toBeVisible();
+        // After close, the original page marker is reachable again.
+        const frameAt = async () => {
+          const box = await marker.boundingBox();
+          return (
+            !!box &&
+            page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName === 'IFRAME', {
+              x: box.x + box.width - 2,
+              y: box.y + box.height / 2,
+            })
+          );
+        };
+        await expectSidePanel(page, frame, before!);
+        await expect(page.locator('.frame-host:visible')).toHaveCSS('clip-path', 'none');
+        const capture = process.env.COLAB_DRAWER_CAPTURE_DIR;
+        if (capture) {
+          mkdirSync(capture, { recursive: true });
+          await page.screenshot({ path: `${capture}/comments-${width}-${theme}.png` });
+        }
+        expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+        await commentsClose(page, 'discussion').click();
+        await expect(panel).not.toBeVisible();
+        await expect.poll(frameAt).toBe(true);
+        expect((await frame.boundingBox())?.width).toBe(before?.width);
+        await marker.click();
+        await expect(page.getByTestId('comment-thread')).toBeVisible();
       });
-      const frame = page.locator('#ask-page-fixture iframe');
-      const marker = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]');
-      await expect(marker).toBeVisible();
-      // The page starts under the status band, which stays pinned under the bar: give it room and
-      // keep it at the top, so the marker stays clear of both.
-      const rowHeight = 0;
-      await page.evaluate((top) => {
-        document.querySelector<HTMLElement>('#ask-page-fixture .canvas')!.style.minHeight =
-          '3000px';
-        window.scrollTo(0, top);
-      }, rowHeight);
-      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(rowHeight);
-      const before = await frame.boundingBox();
-      const scroll = await page.evaluate(() => window.scrollY);
-      await (await pageAction(page, 'Comments')).click();
-      const panel = commentsRegion(page);
-      await expect(panel).toBeVisible();
-      // After close, the original page marker is reachable again.
-      const frameAt = async () => {
-        const box = await marker.boundingBox();
-        return (
-          !!box &&
-          page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName === 'IFRAME', {
-            x: box.x + box.width - 2,
-            y: box.y + box.height / 2,
-          })
+      await test.step('export rows: named downloads and one close', async () => {
+        // A new tab's storage and scroll: the Comments case left its panel record and scrolled.
+        await page.evaluate(() => {
+          localStorage.clear();
+          sessionStorage.clear();
+          window.scrollTo(0, 0);
+        });
+        const attachmentName = `LongExportAttachment${'x'.repeat(140)}.txt`;
+        await page.evaluate(async (exportAttachmentName) => {
+          const path = '/test/ask-page-browser.tsx';
+          await (await import(path)).mount({ exportAttachments: true, exportAttachmentName });
+        }, attachmentName);
+        await (await pageAction(page, 'Export page')).click();
+        const drawer = page.locator('.tmt-ui-drawer[data-panel=export][open]');
+        await expect(drawer).toBeVisible();
+        for (const name of [
+          'page.html',
+          'conversations.json',
+          'conversations.md',
+          'manifest.json',
+        ]) {
+          const action = drawer.getByRole('button', { name: `Download ${name}`, exact: true });
+          await expect(action).toBeEnabled();
+          await expect(action).toHaveClass(/tmt-ui-action/);
+          await expect(action).toHaveText('Download');
+          await expect(action).toHaveAttribute('data-variant', 'secondary');
+          const row = drawer
+            .getByRole('list', { name: 'Page files', exact: true })
+            .getByRole('listitem')
+            .filter({ hasText: name });
+          await expect(row).toContainText(name);
+          await expect(row.locator('svg').first()).toHaveAttribute('aria-hidden', 'true');
+          await expect(row.getByRole('button')).toHaveCount(1);
+          await expect(action).toHaveCSS('border-top-width', '1px');
+        }
+        await expect(drawer.getByRole('button', { name: /^Close/ })).toHaveCount(1);
+        await expect(
+          drawer.getByRole('heading', { name: 'Page files', exact: true }),
+        ).toBeVisible();
+        await expect(drawer.getByRole('region', { name: 'Page files', exact: true })).toHaveCount(
+          0,
         );
-      };
-      await expectSidePanel(page, frame, before!);
-      await expect(page.locator('.frame-host:visible')).toHaveCSS('clip-path', 'none');
-      const capture = process.env.COLAB_DRAWER_CAPTURE_DIR;
-      if (capture) {
-        mkdirSync(capture, { recursive: true });
-        await page.screenshot({ path: `${capture}/comments-${width}-${theme}.png` });
-      }
-      expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
-      await commentsClose(page, 'discussion').click();
-      await expect(panel).not.toBeVisible();
-      await expect.poll(frameAt).toBe(true);
-      expect((await frame.boundingBox())?.width).toBe(before?.width);
-      await marker.click();
-      await expect(page.getByTestId('comment-thread')).toBeVisible();
-    });
-    test(`export rows ${width}px ${theme}: named downloads and one close`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await page.addInitScript((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await page.goto('/');
-      const attachmentName = `LongExportAttachment${'x'.repeat(140)}.txt`;
-      await page.evaluate(async (exportAttachmentName) => {
-        const path = '/test/ask-page-browser.tsx';
-        await (await import(path)).mount({ exportAttachments: true, exportAttachmentName });
-      }, attachmentName);
-      await (await pageAction(page, 'Export page')).click();
-      const drawer = page.locator('.tmt-ui-drawer[data-panel=export][open]');
-      await expect(drawer).toBeVisible();
-      for (const name of ['page.html', 'conversations.json', 'conversations.md', 'manifest.json']) {
-        const action = drawer.getByRole('button', { name: `Download ${name}`, exact: true });
-        await expect(action).toBeEnabled();
-        await expect(action).toHaveClass(/tmt-ui-action/);
-        await expect(action).toHaveText('Download');
-        await expect(action).toHaveAttribute('data-variant', 'secondary');
-        const row = drawer
-          .getByRole('list', { name: 'Page files', exact: true })
-          .getByRole('listitem')
-          .filter({ hasText: name });
-        await expect(row).toContainText(name);
-        await expect(row.locator('svg').first()).toHaveAttribute('aria-hidden', 'true');
-        await expect(row.getByRole('button')).toHaveCount(1);
-        await expect(action).toHaveCSS('border-top-width', '1px');
-      }
-      await expect(drawer.getByRole('button', { name: /^Close/ })).toHaveCount(1);
-      await expect(drawer.getByRole('heading', { name: 'Page files', exact: true })).toBeVisible();
-      await expect(drawer.getByRole('region', { name: 'Page files', exact: true })).toHaveCount(0);
-      await expect(
-        drawer.getByRole('list', { name: 'Page files', exact: true }).getByRole('listitem'),
-      ).toHaveCount(4);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await test.info().attach(`export-rows-${width}-${theme}`, {
-        body: await page.screenshot(),
-        contentType: 'image/png',
+        await expect(
+          drawer.getByRole('list', { name: 'Page files', exact: true }).getByRole('listitem'),
+        ).toHaveCount(4);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await test.info().attach(`export-rows-${width}-${theme}`, {
+          body: await page.screenshot(),
+          contentType: 'image/png',
+        });
+        const attachments = drawer.getByRole('list', { name: 'Attachments', exact: true });
+        await attachments.scrollIntoViewIfNeeded();
+        await expect(attachments.getByRole('listitem')).toHaveCount(4);
+        for (const name of [attachmentName, 'gone.bin', 'revoked.bin', 'huge.bin']) {
+          const row = attachments.getByRole('listitem').filter({ hasText: name });
+          await expect(row.locator('.tmt-ui-list-label')).toHaveText(name);
+          await expect(row.locator('.tmt-ui-list-description')).not.toBeEmpty();
+          expect(
+            await row.evaluate((node) => {
+              const title = node.querySelector('.tmt-ui-list-title')!;
+              const description = node.querySelector('.tmt-ui-list-description')!;
+              const action = node.querySelector('button');
+              const bounds = node.getBoundingClientRect();
+              const box = title.getBoundingClientRect();
+              return (
+                title.scrollWidth <= title.clientWidth + 1 &&
+                description.scrollWidth <= description.clientWidth + 1 &&
+                box.left >= bounds.left &&
+                box.right <= bounds.right &&
+                (!action || box.right < action.getBoundingClientRect().left)
+              );
+            }),
+            name,
+          ).toBe(true);
+          await expect(row.getByRole('button')).toHaveCount(name === attachmentName ? 1 : 0);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await test.info().attach(`export-attachments-${width}-${theme}`, {
+          body: await page.screenshot(),
+          contentType: 'image/png',
+        });
+        const pending = page.waitForEvent('download');
+        await drawer.getByRole('button', { name: 'Download page.html', exact: true }).click();
+        expect((await pending).suggestedFilename()).toBe('page.html');
+        await expect(drawer.getByRole('status').first()).toContainText('Some files requested');
+        await expect(
+          drawer
+            .getByRole('list', { name: 'Page files', exact: true })
+            .getByRole('listitem')
+            .first()
+            .locator('.export-download > svg'),
+        ).toHaveCount(1);
+        await drawer.getByRole('button', { name: 'Close Export page', exact: true }).click();
+        await expect(drawer).not.toBeVisible();
       });
-      const attachments = drawer.getByRole('list', { name: 'Attachments', exact: true });
-      await attachments.scrollIntoViewIfNeeded();
-      await expect(attachments.getByRole('listitem')).toHaveCount(4);
-      for (const name of [attachmentName, 'gone.bin', 'revoked.bin', 'huge.bin']) {
-        const row = attachments.getByRole('listitem').filter({ hasText: name });
-        await expect(row.locator('.tmt-ui-list-label')).toHaveText(name);
-        await expect(row.locator('.tmt-ui-list-description')).not.toBeEmpty();
-        expect(
-          await row.evaluate((node) => {
-            const title = node.querySelector('.tmt-ui-list-title')!;
-            const description = node.querySelector('.tmt-ui-list-description')!;
-            const action = node.querySelector('button');
-            const bounds = node.getBoundingClientRect();
-            const box = title.getBoundingClientRect();
-            return (
-              title.scrollWidth <= title.clientWidth + 1 &&
-              description.scrollWidth <= description.clientWidth + 1 &&
-              box.left >= bounds.left &&
-              box.right <= bounds.right &&
-              (!action || box.right < action.getBoundingClientRect().left)
-            );
-          }),
-          name,
-        ).toBe(true);
-        await expect(row.getByRole('button')).toHaveCount(name === attachmentName ? 1 : 0);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await test.info().attach(`export-attachments-${width}-${theme}`, {
-        body: await page.screenshot(),
-        contentType: 'image/png',
-      });
-      const pending = page.waitForEvent('download');
-      await drawer.getByRole('button', { name: 'Download page.html', exact: true }).click();
-      expect((await pending).suggestedFilename()).toBe('page.html');
-      await expect(drawer.getByRole('status').first()).toContainText('Some files requested');
-      await expect(
-        drawer
-          .getByRole('list', { name: 'Page files', exact: true })
-          .getByRole('listitem')
-          .first()
-          .locator('.export-download > svg'),
-      ).toHaveCount(1);
-      await drawer.getByRole('button', { name: 'Close Export page', exact: true }).click();
-      await expect(drawer).not.toBeVisible();
     });
   }
 

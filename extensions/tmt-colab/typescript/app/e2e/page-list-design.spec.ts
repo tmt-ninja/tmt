@@ -87,7 +87,14 @@ async function mount(
 ) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto('/');
+  // One load per test: each later mount replaces the fixture's root, router and shell in place,
+  // with the storage a new tab would have.
+  if (page.url() === 'about:blank') await page.goto('/');
+  else
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(
     async ({ theme, size, hash }) => {

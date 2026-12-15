@@ -87,26 +87,6 @@ for (const width of [1440, 800])
         }
       });
 
-for (const width of [1440, 800])
-  for (const block of ['two', 'nested'] as const)
-    test(`at ${width}px the ${block} block's handle is on the screen and inside the page`, async ({
-      page,
-    }) => {
-      await mountShell(page, width);
-      const target = page.locator(`.structured-page-stage [data-block-id="${block}"]`);
-      const text = (await target.boundingBox())!;
-      await page.mouse.move(text.x + 60, text.y + 12);
-      const handle = target.locator(':scope > [data-slot="block-handle"]');
-      await expect(handle).toBeVisible();
-      const box = (await handle.boundingBox())!;
-      // Both buttons are inside the window; the closed menu floats and takes no room (#7026).
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      await expect(page.locator('.tmt-ui-rail')).toBeHidden();
-      // And inside the page root, so a pointer on the way to them has not left the page.
-      const root = (await page.locator('.structured-page-stage .tmt-block-doc').boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(root.x);
-    });
-
 /** The left edge of an element's text, not of its box. */
 const textEdge = (page: Page, selector: string) =>
   page
@@ -118,21 +98,69 @@ const textEdge = (page: Page, selector: string) =>
       return Math.round(range.getBoundingClientRect().left);
     });
 
-for (const width of [1440, 800, 390])
-  test(`at ${width}px the blocks' text lines up with the page bar's text`, async ({ page }) => {
-    await mountShell(page, width);
-    const text = await textEdge(page, '.structured-page-stage [data-block-id="one"]');
-    // No work row under the title any more (#6652): the blocks start right under it.
-    await expect(page.locator('.page-mobile-title .work-band')).toHaveCount(0);
-    if (width > 900) {
-      expect(await textEdge(page, '.page-mobile-title h1')).toBe(text);
-    }
-  });
+async function textLinesUp(page: Page, width: number) {
+  const text = await textEdge(page, '.structured-page-stage [data-block-id="one"]');
+  // No work row under the title any more (#6652): the blocks start right under it.
+  await expect(page.locator('.page-mobile-title .work-band')).toHaveCount(0);
+  if (width > 900) {
+    expect(await textEdge(page, '.page-mobile-title h1')).toBe(text);
+  }
+}
 
-test('at 390px the handle sits at its block’s end, inside the window, as the design system says', async ({
-  page,
-}) => {
-  await mountShell(page, 390);
+async function calloutKeepsHeight(page: Page) {
+  const stage = page.locator('.structured-page-stage');
+  const callout = stage.locator('[data-block-id="callout"]');
+  await expect(callout).toContainText('先做這個，再做下一個。');
+  const notice = (await callout.locator('.tmt-ui-notice').boundingBox())!;
+  const block = (await callout.boundingBox())!;
+  const next = (await stage.locator('[data-block-id="after"]').boundingBox())!;
+  // The callout's notice is inside its block, which holds its height, and the block after it
+  // starts below it rather than under it.
+  expect(block.height).toBeGreaterThan(20);
+  expect(notice.y).toBeGreaterThanOrEqual(block.y - 1);
+  expect(notice.y + notice.height).toBeLessThanOrEqual(block.y + block.height + 1);
+  expect(next.y).toBeGreaterThanOrEqual(notice.y + notice.height);
+}
+
+async function longWordWraps(page: Page, width: number) {
+  const stage = page.locator('.structured-page-stage');
+  const column = (await stage.locator('[data-block-id="after"]').boundingBox())!;
+  for (const id of ['long-list', 'long-callout']) {
+    const block = stage.locator(`[data-block-id="${id}"]`);
+    await expect(block).toContainText('end');
+    // The word breaks inside the block, which ends at the column's edge like the paragraph above.
+    const text = (await block.locator('.tmt-block-list-text, .tmt-ui-notice-body').boundingBox())!;
+    expect(text.x + text.width).toBeLessThanOrEqual(column.x + column.width + 1);
+    expect(
+      await block.evaluate((node) =>
+        [...node.querySelectorAll('*')].every(
+          (child) => child.scrollWidth <= child.clientWidth + 1,
+        ),
+      ),
+    ).toBe(true);
+  }
+  // Nothing widens the page.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    width,
+  );
+}
+
+async function handleInsidePage(page: Page, block: 'two' | 'nested') {
+  const target = page.locator(`.structured-page-stage [data-block-id="${block}"]`);
+  const text = (await target.boundingBox())!;
+  await page.mouse.move(text.x + 60, text.y + 12);
+  const handle = target.locator(':scope > [data-slot="block-handle"]');
+  await expect(handle).toBeVisible();
+  const box = (await handle.boundingBox())!;
+  // Both buttons are inside the window; the closed menu floats and takes no room (#7026).
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  await expect(page.locator('.tmt-ui-rail')).toBeHidden();
+  // And inside the page root, so a pointer on the way to them has not left the page.
+  const root = (await page.locator('.structured-page-stage .tmt-block-doc').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(root.x);
+}
+
+async function phoneHandleAtBlockEnd(page: Page) {
   const target = page.locator('.structured-page-stage [data-block-id="two"]');
   const box = (await target.boundingBox())!;
   await page.mouse.move(box.x + 30, box.y + 12);
@@ -146,52 +174,30 @@ test('at 390px the handle sits at its block’s end, inside the window, as the d
   // Nothing of the page reaches past the window.
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(at.x + at.width).toBeLessThanOrEqual(390);
-});
+}
 
-for (const width of [1440, 390])
-  test(`at ${width}px a callout keeps its height in the page's flow (#6280)`, async ({ page }) => {
+// The shell's read-only measurements share one mounted page per width. The pointer-free ones come
+// first; the handle checks then hover a block each, as a hand going down the page does.
+for (const width of [1440, 800, 390])
+  test(`at ${width}px the blocks' layout and handles hold in the shell`, async ({ page }) => {
+    // Up to five former cases (1440 px), each with the default 30 s budget.
+    test.setTimeout(5 * 30_000);
     await mountShell(page, width);
-    const stage = page.locator('.structured-page-stage');
-    const callout = stage.locator('[data-block-id="callout"]');
-    await expect(callout).toContainText('先做這個，再做下一個。');
-    const notice = (await callout.locator('.tmt-ui-notice').boundingBox())!;
-    const block = (await callout.boundingBox())!;
-    const next = (await stage.locator('[data-block-id="after"]').boundingBox())!;
-    // The callout's notice is inside its block, which holds its height, and the block after it
-    // starts below it rather than under it.
-    expect(block.height).toBeGreaterThan(20);
-    expect(notice.y).toBeGreaterThanOrEqual(block.y - 1);
-    expect(notice.y + notice.height).toBeLessThanOrEqual(block.y + block.height + 1);
-    expect(next.y).toBeGreaterThanOrEqual(notice.y + notice.height);
-  });
-
-for (const width of [1440, 390])
-  test(`at ${width}px a long unbroken word in a list item or a callout wraps in the column (#6749)`, async ({
-    page,
-  }) => {
-    await mountShell(page, width);
-    const stage = page.locator('.structured-page-stage');
-    const column = (await stage.locator('[data-block-id="after"]').boundingBox())!;
-    for (const id of ['long-list', 'long-callout']) {
-      const block = stage.locator(`[data-block-id="${id}"]`);
-      await expect(block).toContainText('end');
-      // The word breaks inside the block, which ends at the column's edge like the paragraph above.
-      const text = (await block
-        .locator('.tmt-block-list-text, .tmt-ui-notice-body')
-        .boundingBox())!;
-      expect(text.x + text.width).toBeLessThanOrEqual(column.x + column.width + 1);
-      expect(
-        await block.evaluate((node) =>
-          [...node.querySelectorAll('*')].every(
-            (child) => child.scrollWidth <= child.clientWidth + 1,
-          ),
-        ),
-      ).toBe(true);
+    await test.step("the blocks' text lines up with the page bar's text", () =>
+      textLinesUp(page, width));
+    if (width !== 800) {
+      await test.step("a callout keeps its height in the page's flow (#6280)", () =>
+        calloutKeepsHeight(page));
+      await test.step('a long unbroken word in a list item or a callout wraps in the column (#6749)', () =>
+        longWordWraps(page, width));
     }
-    // Nothing widens the page.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      width,
-    );
+    if (width === 390)
+      await test.step('the handle sits at its block’s end, inside the window, as the design system says', () =>
+        phoneHandleAtBlockEnd(page));
+    else
+      for (const block of ['two', 'nested'] as const)
+        await test.step(`the ${block} block's handle is on the screen and inside the page`, () =>
+          handleInsidePage(page, block));
   });
 
 test('a code block reads as code in the design system’s code box, at rest and while typing (#6749)', async ({
