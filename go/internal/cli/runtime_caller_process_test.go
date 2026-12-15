@@ -22,14 +22,9 @@ func underCodexRuntime(t *testing.T, w *cliProcessWorld, mode string) *cliProces
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(codex); os.IsNotExist(err) {
-		buildPrivateFixture(t, w.ctx, codex, "../../test/fixtures/runtime-caller-fixture")
-	}
+	buildPrivateFixture(t, w.ctx, codex, "../../test/fixtures/runtime-caller-fixture")
 	wrapper := filepath.Join(dir, "tmt-under-codex"+strings.TrimLeft(mode, "-"))
-	writeFixture(t, wrapper, "#!/bin/sh\nexec "+shellWord(codex)+" "+shellWord(mode)+" "+shellWord(w.executable)+" \"$@\"\n")
-	if err := os.Chmod(wrapper, 0700); err != nil {
-		t.Fatal(err)
-	}
+	linkFixtureScript(t, wrapper, "#!/bin/sh\nexec "+shellWord(codex)+" "+shellWord(mode)+" "+shellWord(w.executable)+" \"$@\"\n")
 	under := *w
 	under.executable = wrapper
 	return &under
@@ -85,10 +80,7 @@ func TestRuntimeCallerProcessManagedCodexEmbedded(t *testing.T) {
 		bin := filepath.Join(w.sandbox, "managed-bin")
 		calls := filepath.Join(w.sandbox, "managed-calls")
 		fake := filepath.Join(bin, "codex")
-		writeFixture(t, fake, "#!/bin/sh\n{ for a; do printf '%s\\0' \"$a\"; done; printf '\\036'; } >> "+shellWord(calls)+"\n")
-		if err := os.Chmod(fake, 0700); err != nil {
-			t.Fatal(err)
-		}
+		linkFixtureScript(t, fake, "#!/bin/sh\n{ for a; do printf '%s\\0' \"$a\"; done; printf '\\036'; } >> "+shellWord(calls)+"\n")
 		home := filepath.Join(w.sandbox, "managed home")
 		if err := os.Mkdir(home, 0700); err != nil {
 			t.Fatal(err)
@@ -165,13 +157,11 @@ func TestRuntimeCallerProcessSharedServerRefusal(t *testing.T) {
 	t.Parallel()
 	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		program := filepath.Base(w.executable)
-		paneCaller, server := w.paneCaller()
-		host := paneCaller.env["TMUX_PANE"]
-		client := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"))
-		// Every command runs under the fake codex app-server, as the e2e
-		// fixture's executableEnv selects for all of its CLI calls.
-		caller := underCodexRuntime(t, paneCaller, "app-server")
+		// Both environments use the same app-server wrapper in this sandbox.
 		detached := underCodexRuntime(t, w, "app-server")
+		caller, server := detached.paneCaller()
+		host := caller.env["TMUX_PANE"]
+		client := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"))
 		hostIdentity := caller.jsonCommand("add", host, "Host", "-s")["id"].(string)
 		alice := caller.jsonCommand("add", client, "Alice", "-s")["id"].(string)
 		if hostIdentity == alice {

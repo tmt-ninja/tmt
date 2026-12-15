@@ -174,11 +174,8 @@ func TestCodexHooksProcessIndependentThenShared(t *testing.T) {
 		bin := filepath.Join(w.sandbox, "client-bin")
 		resumed := filepath.Join(w.sandbox, "resumed-client")
 		release := filepath.Join(w.sandbox, "release-client")
-		writeFixture(t, filepath.Join(bin, "codex"), "#!/bin/sh\nfor a; do printf '%s\\0' \"$a\"; done > "+shellWord(resumed+".tmp")+
+		linkFixtureScript(t, filepath.Join(bin, "codex"), "#!/bin/sh\nfor a; do printf '%s\\0' \"$a\"; done > "+shellWord(resumed+".tmp")+
 			" && mv "+shellWord(resumed+".tmp")+" "+shellWord(resumed)+"\nwhile [ ! -e "+shellWord(release)+" ]; do sleep 0.02; done\n")
-		if err := os.Chmod(filepath.Join(bin, "codex"), 0700); err != nil {
-			t.Fatal(err)
-		}
 		env := scenario.paneEnv(home)
 		env["PATH"] = bin + string(os.PathListSeparator) + env["PATH"]
 		clientLog := filepath.Join(w.sandbox, "client.log")
@@ -248,10 +245,7 @@ for word; do
 done
 exec ` + shellWord(real) + ` "$@"
 `
-	writeFixture(t, filepath.Join(dir, "tmux"), script)
-	if err := os.Chmod(filepath.Join(dir, "tmux"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	linkFixtureScript(t, filepath.Join(dir, "tmux"), script)
 	traced := *caller
 	traced.env = maps.Clone(caller.env)
 	traced.env["PATH"] = dir + string(os.PathListSeparator) + caller.env["PATH"]

@@ -19,10 +19,7 @@ func TestPaneScreenProcessLiveHost(t *testing.T) {
 		scenario := w.providerScenario()
 		bin := filepath.Join(w.sandbox, "screen-bin")
 		reader := filepath.Join(bin, "tmt-screen")
-		writeFixture(t, reader, "#!/bin/sh\nexec \"$TMT_EXECUTABLE\" api < \"$1\"\n")
-		if err := os.Chmod(reader, 0700); err != nil {
-			t.Fatal(err)
-		}
+		linkFixtureScript(t, reader, "#!/bin/sh\nexec \"$TMT_EXECUTABLE\" api < \"$1\"\n")
 		caller := scenario.owner()
 		caller.env["PATH"] = bin + string(os.PathListSeparator) + caller.env["PATH"]
 		sequence := 0

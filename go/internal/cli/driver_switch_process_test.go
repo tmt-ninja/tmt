@@ -32,11 +32,8 @@ func TestDriverSwitchProcessRetainsExactSession(t *testing.T) {
 					// The wrapper records each launch's argv (NUL-separated, one record
 					// per launch) and runs the provider-named lifecycle peer.
 					wrapper := filepath.Join(bin, provider)
-					writeFixture(t, wrapper, "#!/bin/sh\n{ for a; do printf '%s\\0' \"$a\"; done; printf '\\036'; } >> "+shellWord(calls[provider])+
+					linkFixtureScript(t, wrapper, "#!/bin/sh\n{ for a; do printf '%s\\0' \"$a\"; done; printf '\\036'; } >> "+shellWord(calls[provider])+
 						"\nexec "+shellWord(scenario.runtime[provider])+" "+shellWord(w.executable)+" "+shellWord(steps)+" "+shellWord(report)+"\n")
-					if err := os.Chmod(wrapper, 0700); err != nil {
-						t.Fatal(err)
-					}
 				}
 				launches := func(provider string) [][]string {
 					data, err := os.ReadFile(calls[provider])

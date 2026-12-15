@@ -30,15 +30,12 @@ fi
 exit 2
 `
 
-// installContextExtension writes tmt-ctxfix into its own directory and
+// installContextExtension links tmt-ctxfix into its own directory and
 // returns that directory and a function that sets its reply.
 func installContextExtension(t *testing.T, w *cliProcessWorld) (string, func(any)) {
 	t.Helper()
 	dir := filepath.Join(w.sandbox, "ctxfix-bin")
-	writeFixture(t, filepath.Join(dir, "tmt-ctxfix"), contextExtension)
-	if err := os.Chmod(filepath.Join(dir, "tmt-ctxfix"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	linkFixtureScript(t, filepath.Join(dir, "tmt-ctxfix"), contextExtension)
 	if err := os.Symlink("/bin/sleep", filepath.Join(dir, "ctxfix-sleep")); err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,16 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+func linkFixtureScript(t *testing.T, path, script string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := clitest.LinkScript(path, script); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // cliProcessWorld is one private sandbox like cli-process.ts withSandbox plus
 // tmux-tripwire.ts installTmuxTripwire: a task-owned tmux ahead of the
 // provider blocker records every call into the test's temp dir and exits 97.
