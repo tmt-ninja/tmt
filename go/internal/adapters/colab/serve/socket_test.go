@@ -841,9 +841,11 @@ func TestSubpageCreationAndReplay(t *testing.T) {
 	if invalid["state"] != "rejected" || len(catalog.Pages) != 1 {
 		t.Fatal(invalid, catalog)
 	}
+	f.hello(t, c, 4)
 	created := work(81, "create", object{"title": " A & B ", "format": "html"})
+	receive(t, c, "broadcast")
 	child := childID(f.Space(), id(81))
-	if created["state"] != "committed" || created["childPage"] != child || read(child).Content["html"] != "<h1>A &amp; B</h1>\n" {
+	if created["state"] != "committed" || created["childPage"] != child || read(child).Content["meta"].(object)["layout"] != "column" || read(child).Content["html"] != "<h1>A &amp; B</h1>\n" {
 		t.Fatal(created)
 	}
 	f.send(t, c, "savestatus", object{"operationId": id(81)})
@@ -853,9 +855,11 @@ func TestSubpageCreationAndReplay(t *testing.T) {
 	if detached := work(82, "detach", object{"pageId": child}); detached["state"] != "committed" {
 		t.Fatal(detached)
 	}
+	receive(t, c, "broadcast")
 	if replay := work(81, "create", object{"title": "Again"}); replay["childPage"] != child || replay["revision"] != created["revision"] {
 		t.Fatal(replay)
 	}
+	c = f.dial(t, 4)
 	for range 2 {
 		batch := work(83, "createBatch", object{"titles": []string{"One", "Two"}})
 		if batch["state"] != "committed" || batch["nextIndex"] != float64(2) {

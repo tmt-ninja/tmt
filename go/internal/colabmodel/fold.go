@@ -225,11 +225,12 @@ func (a *Authority) PublicationHead() PublicationHead {
 }
 func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 	epoch := strconv.FormatUint(a.Policy.Epoch, 10)
+	// The client and Rust hash these JSON bytes in insertion order.
 	type item struct {
-		Cut       string `json:"cut"`
+		Page      string `json:"pageId"`
 		Epoch     string `json:"epoch"`
 		Namespace string `json:"namespace"`
-		Page      string `json:"pageId"`
+		Cut       string `json:"cut"`
 	}
 	list := make([]item, 0, len(cuts))
 	for _, cut := range cuts {
@@ -237,7 +238,7 @@ func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		list = append(list, item{binaryEncoding.EncodeToString(raw), epoch, cut.Namespace, a.Page})
+		list = append(list, item{Page: a.Page, Epoch: epoch, Namespace: cut.Namespace, Cut: binaryEncoding.EncodeToString(raw)})
 	}
 	raw, err := json.Marshal(list)
 	if err != nil {
