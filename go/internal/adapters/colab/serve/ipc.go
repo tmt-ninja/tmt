@@ -247,6 +247,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}
 	if accepted == colabstore.New && out.Status == "committed" {
 		s.announce(ctx, m)
+		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
 }
@@ -350,4 +351,12 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	}
 	ack["statements"] = len(receipt.Statements)
 	return ack, nil
+}
+
+// combineOwnTail is best effort: the write is already durable, and the next
+// write tries again.
+func (s *Server) combineOwnTail(ctx context.Context, page string) {
+	if v, err := s.owner.Read(ctx, page); err == nil {
+		_, _ = s.owner.CombineOwnTail(ctx, v, s.local)
+	}
 }

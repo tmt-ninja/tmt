@@ -28,12 +28,14 @@ type CatalogPage struct {
 	Revision        string          `json:"revision,omitempty"`
 	ContentRevision string          `json:"contentRevision,omitempty"`
 
-	Expires    *int64   `json:"expiresAtMs"`
-	Warnings   []string `json:"warnings"`
-	Projects   []string `json:"projects"`
-	Title      string   `json:"title,omitempty"`
-	Pinned     bool     `json:"pinned,omitempty"`
-	WorkNumber string   `json:"workNumber,omitempty"`
+	Expires  *int64   `json:"expiresAtMs"`
+	Warnings []string `json:"warnings"`
+	Projects []string `json:"projects"`
+	Title    string   `json:"title,omitempty"`
+	Pinned   bool     `json:"pinned,omitempty"`
+	// Reclaimed is when the owner last discarded this page's content history.
+	Reclaimed  *int64 `json:"historyReclaimedAtMs,omitempty"`
+	WorkNumber string `json:"workNumber,omitempty"`
 
 	ID        string  `json:"pageId"`
 	Epoch     string  `json:"epoch"`
@@ -96,7 +98,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 	now := s.now().UnixMilli()
 	pins := map[string]int64{}
 	recent := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,'')
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
 FROM pages p LEFT JOIN cloud_page_rows cloud ON p.page=cloud.page AND p.epoch=cloud.epoch
 LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
@@ -109,7 +111,7 @@ ORDER BY p.page LIMIT 1001`)
 		p := CatalogPage{Warnings: []string{}}
 		var pin *int64
 		var title, at string
-		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber, &at, &title); err != nil {
+		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
 			return nil, err
 		}
 		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {

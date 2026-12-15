@@ -108,6 +108,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 				return c.print(result)
 			case "convert", "title", "icon", "set", "state":
 				return c.metadata(ctx, args[0], args[1], args[2:])
+			case "reclaim":
+				return c.reclaim(ctx, args[1], args[2:])
 			}
 		}
 	}

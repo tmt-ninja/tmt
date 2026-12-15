@@ -41,6 +41,9 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		return err
 	}
 	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
+	if out.Reclaimed > 0 {
+		receipt["historyReclaimedAtMs"] = out.Reclaimed
+	}
 	if blocksReceipt != nil {
 		receipt["ops"], receipt["droppedHunks"] = blocksReceipt.Ops, blocksReceipt.Dropped
 	}

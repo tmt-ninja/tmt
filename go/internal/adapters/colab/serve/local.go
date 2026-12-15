@@ -174,9 +174,29 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	}
 	if s != nil {
 		defer s.release()
-		err = prepare(s.owner)
-	} else {
-		err = ReadLocal(ctx, root, exe, prepare)
+	}
+	run := func() error {
+		if s != nil {
+			return prepare(s.owner)
+		}
+		return ReadLocal(ctx, root, exe, prepare)
+	}
+	// A write past the page's compressed limit discards the content history
+	// behind the current page, as the native owner does, and is prepared
+	// once more. A full recent tail stays a refusal.
+	err = run()
+	if errors.Is(err, page.ErrCompressedCapacity) {
+		var report HistoryRecovery
+		if s != nil {
+			report, err = s.reclaim(ctx, id)
+		} else {
+			report, err = Reclaim(ctx, root, exe, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.Reclaimed = report.At
+		err = run()
 	}
 	if err != nil {
 		return nil, err
@@ -186,7 +206,11 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	}
 	var data []byte
 	if s != nil {
-		data, _, err = s.owner.Commit(ctx, publication)
+		var accepted colabstore.Accepted
+		data, accepted, err = s.owner.Commit(ctx, publication)
+		if err == nil && accepted == colabstore.New {
+			s.combineOwnTail(ctx, id)
+		}
 	} else {
 		raw, e := publication.LocalWrite()
 		if e != nil {
@@ -214,12 +238,14 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		return nil, err
 	}
 	expected := colabstore.JobKey{OperationID: m.OperationID, JobDigest: digest, SpaceID: m.SpaceID, PageID: m.PageID, OriginalEpoch: m.Epoch, StreamID: m.StreamID}
+	reclaimed := out.Reclaimed
 	if strict(data, &out) != nil || out.Key != expected {
 		return nil, ErrUnavailable
 	}
 	if out.Status != "committed" {
 		return nil, colabstore.ErrConflict
 	}
+	out.Reclaimed = reclaimed
 	return &out, nil
 }
 

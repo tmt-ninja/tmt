@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -292,3 +293,34 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 }
 
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+
+// reclaim discards a page's content history: the current page is kept and
+// the edits and deleted text behind it can no longer be recovered.
+func (c *command) reclaim(ctx context.Context, selector string, args []string) error {
+	discard, yes := slices.Contains(args, "--discard-content-history"), slices.Contains(args, "--yes")
+	if len(args) != 2 || !discard || !yes {
+		if discard && !yes && len(args) == 1 {
+			return errors.New("COLAB_CONFIRMATION_REQUIRED")
+		}
+		return errors.New("invalid Colab command")
+	}
+	var id string
+	if err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err == nil {
+			id, err = resolvePage(catalog, selector)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	report, err := serve.Reclaim(ctx, c.root, c.exe, id)
+	if err != nil {
+		return err
+	}
+	if !c.json {
+		_, err = fmt.Fprintf(c.out, "Discarded the content history of %s; freed %d compressed bytes.\n", id, report.Freed)
+		return err
+	}
+	return c.print(report)
+}

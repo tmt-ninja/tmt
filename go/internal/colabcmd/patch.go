@@ -207,5 +207,9 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.print(object{"operationId": operation, "pageId": id, "revision": out.Revision, "changed": out.Status == "committed"})
+	receipt := object{"operationId": operation, "pageId": id, "revision": out.Revision, "changed": out.Status == "committed"}
+	if out.Reclaimed > 0 {
+		receipt["historyReclaimedAtMs"] = out.Reclaimed
+	}
+	return c.print(receipt)
 }

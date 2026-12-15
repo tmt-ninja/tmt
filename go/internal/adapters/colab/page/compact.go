@@ -89,3 +89,29 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 	}
 	return count, o.Store.CheckpointPair(ctx, o.Key, p, pair, signer)
 }
+
+// Combining a writer's own tail starts past these, as the native owner does.
+const (
+	combineUpdates = 50
+	combineBytes   = 1 << 20
+)
+
+// CombineOwnTail merges this writer's own updates into a checkpoint once
+// its tail passes the trigger. It reports whether it combined.
+func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, error) {
+	updates, bytes := 0, 0
+	for ns, parts := range v.streams[w.ID] {
+		if _, ok := v.snapshot.Streams[w.ID].Checkpoints[ns]; ok && len(parts) > 0 {
+			parts = parts[1:]
+		}
+		updates += len(parts)
+		for _, part := range parts {
+			bytes += len(part)
+		}
+	}
+	if updates < combineUpdates && bytes < combineBytes {
+		return false, nil
+	}
+	n, err := o.Compact(ctx, v, w, w.ID)
+	return n > 0, err
+}

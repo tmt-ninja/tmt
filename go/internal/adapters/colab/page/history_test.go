@@ -1,0 +1,92 @@
+package page
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+)
+
+func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	// Content another writer wrote cannot be rebuilt away.
+	if err := f.DiscardHistory(ctx, f.read(t), f.local, 1); err == nil {
+		t.Fatal("discarded another writer's content")
+	}
+	page := id(5)
+	check(t, f.Create(ctx, page, f.local, Object{"html": "first", "meta": Object{"title": "Mine"}}))
+	read := func() *View {
+		v, err := f.Read(ctx, page)
+		check(t, err)
+		return v
+	}
+	for i := range 6 {
+		job, err := f.PrepareContent(ctx, read(), f.local, id(100+i), colabdecoder.ContentEdit{Source: strings.Repeat(string(rune('a'+i)), 40_000)})
+		check(t, err)
+		f.commit(t, job, colabstore.New)
+	}
+	before := read()
+	used, err := before.Usage(f.local.ID)
+	check(t, err)
+	check(t, f.DiscardHistory(ctx, before, f.local, 1_700_000_000_000))
+	after := read()
+	if after.Content["html"] != before.Content["html"] || !equalMeta(after, before) {
+		t.Fatal("content changed")
+	}
+	freed, err := after.Usage(f.local.ID)
+	check(t, err)
+	if freed.Updates != 0 || freed.StateBytes >= used.StateBytes {
+		t.Fatalf("history kept: before %+v after %+v", used, freed)
+	}
+	c, err := f.Store.Catalog(ctx, f.Key)
+	check(t, err)
+	for _, p := range c.Pages {
+		if p.ID == page && (p.Reclaimed == nil || *p.Reclaimed != 1_700_000_000_000) {
+			t.Fatal("no audit", p.Reclaimed)
+		}
+	}
+	// The next edit lands on the rebuilt checkpoint.
+	job, err := f.PrepareContent(ctx, after, f.local, id(120), colabdecoder.ContentEdit{Source: "after"})
+	check(t, err)
+	f.commit(t, job, colabstore.New)
+	if read().Content["html"] != "after" {
+		t.Fatal("edit after discard")
+	}
+	// A stale view is refused.
+	if err := f.DiscardHistory(ctx, after, f.local, 1); err == nil {
+		t.Fatal("discarded from a stale view")
+	}
+}
+
+func equalMeta(a, b *View) bool {
+	return object(a.Content["meta"])["title"] == object(b.Content["meta"])["title"]
+}
+
+func TestDiscardHistoryKeepsAPageOfBlocks(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	page := id(6)
+	check(t, f.Create(ctx, page, f.local, Object{"html": "", "meta": Object{"title": "Blocks", "pageType": "blocks"}, "blocks": Object{}}))
+	read := func() *View {
+		v, err := f.Read(ctx, page)
+		check(t, err)
+		return v
+	}
+	for i := range 4 {
+		edit := colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1700000000000")}, "body": Object{"ops": []any{
+			Object{"op": "insert", "id": id(200 + i), "type": "paragraph", "text": strings.Repeat("x", 9000+i)},
+		}}}}
+		job, err := f.PrepareContent(ctx, read(), f.local, id(150+i), edit)
+		check(t, err)
+		f.commit(t, job, colabstore.New)
+	}
+	before := read()
+	check(t, f.DiscardHistory(ctx, before, f.local, 1))
+	after := read()
+	if len(object(after.Content["blocks"])) != 4 || after.Revision == before.Revision {
+		t.Fatal("blocks changed or revision kept", len(object(after.Content["blocks"])))
+	}
+}

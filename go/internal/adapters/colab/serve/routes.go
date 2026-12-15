@@ -308,6 +308,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + AttachReadPath:
 		data, err := s.attachRead(ctx, body)
 		result(w, data, err)
+	case "POST " + reclaimPath:
+		var req struct {
+			Version int    `json:"version"`
+			Page    string `json:"page"`
+		}
+		if strict(body, &req) != nil || req.Version != 1 {
+			deny(w, 400)
+			return
+		}
+		report, err := s.reclaim(ctx, req.Page)
+		result(w, report, err)
 	case "POST " + local + "page-compact":
 		var req struct {
 			Version int    `json:"version"`

@@ -30,6 +30,9 @@ type Outcome struct {
 	Revision string                     `json:"committedRevision,omitzero"`
 	Evidence *colabmodel.NativeEvidence `json:"nativeEvidence,omitzero"`
 	Code     string                     `json:"code,omitzero"`
+	// Reclaimed is when the owner discarded the page's content history to
+	// admit this write.
+	Reclaimed uint64 `json:"historyReclaimedAtMs,omitzero"`
 }
 
 func publicationKey(m colabmodel.Manifest) (JobKey, error) {

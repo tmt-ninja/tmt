@@ -248,9 +248,16 @@ func (v *View) admit(updates [][]byte) error {
 	if u.StateBytes+added <= gzipLimit {
 		return nil
 	}
-	_, err := v.compressed(updates, gzipLimit)
-	return err
+	if _, err := v.compressed(updates, gzipLimit); errors.Is(err, colabstore.ErrCapacity) {
+		return ErrCompressedCapacity
+	} else {
+		return err
+	}
 }
+
+// ErrCompressedCapacity reports a write past the page's compressed limit,
+// which only discarding the page's content history can make room for.
+var ErrCompressedCapacity = fmt.Errorf("%w: the page's stored history is past its compressed limit", colabstore.ErrCapacity)
 
 func (v *View) compressed(updates [][]byte, limit int) (int, error) {
 	parts := [][]byte{v.batch.Baseline}
