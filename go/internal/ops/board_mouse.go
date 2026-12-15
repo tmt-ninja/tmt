@@ -167,10 +167,23 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.memberLinkMouse(event) {
 		return
 	}
+	// A press outside the open message keeps its draft, closes it and gives
+	// the keys back to the list (app.rs mouse), so choosing another agent
+	// never leaves the first one's composer taking the keys (#7776).
+	if left(event, tui.MouseDown) && a.input != nil && a.input.compose == composeTalk && a.input.draftKey != nil &&
+		(a.inputBand == nil || !a.inputBand.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+		a.rememberDraft()
+		a.input = nil
+		a.updateMentions()
+		a.focus = 0
+	}
 	if !a.modalOpen() && a.selectionMouse(event, time.Now()) {
 		return
 	}
 	if a.unreadCountMouse(event) || a.composerUnreadMouse(event) {
+		return
+	}
+	if a.composerPress(event) {
 		return
 	}
 	if !a.loading && a.keptRepliesMouse(event) {
@@ -221,6 +234,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		if hit.kind != hitRow || !hit.area.Contains(at) {
 			continue
 		}
+		// A click on a row puts focus on the list first (focus_at), so the
+		// chat's composer stops taking keys once another agent is chosen.
+		a.focus = 0
 		a.notice = nil
 		a.workspaceSelect(hit.row)
 		double := a.lastClick != nil && a.lastClick.row == hit.row && a.nowMS-a.lastClick.atMS <= doubleClickMS
@@ -469,6 +485,31 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		return true
 	}
 	return false
+}
+
+// composerPress: a press on the painted composer focuses it, opening the
+// selected conversation's draft, and puts the caret under the pointer
+// (app.rs mouse, #7786).
+func (a *boardApp) composerPress(event tui.MouseEvent) bool {
+	at := tui.Position{X: event.Column, Y: event.Row}
+	if !left(event, tui.MouseDown) || a.modalOpen() || a.inputBand == nil || !a.inputBand.Contains(at) {
+		return false
+	}
+	if a.input == nil {
+		if a.composerProjection() == nil {
+			return false
+		}
+		a.focusComposer()
+	}
+	input := a.input
+	if input == nil || input.compose != composeTalk || input.draftKey == nil {
+		return false
+	}
+	if area := a.inputViewport; area != nil && area.Contains(at) {
+		skip := input.text.Layout(area.Width).Reveal(0, area.Height)
+		input.text.Place(area.Width, skip+int(at.Y-area.Y), int(at.X-area.X), false)
+	}
+	return true
 }
 
 func (a *boardApp) outsideInput(event tui.MouseEvent) bool {
