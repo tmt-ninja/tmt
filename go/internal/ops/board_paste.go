@@ -50,6 +50,9 @@ func (a *boardApp) paste(text string) {
 	case a.modalOpen():
 	case a.searching && a.input == nil:
 		a.searchPaste(text)
+	// A dropped file goes to the selected conversation's composer whatever
+	// has focus, opening it with its draft (app.rs paste drop_files, #7781).
+	case a.input == nil && a.dropFiles(text):
 	case a.input != nil && a.input.compose == composeTalk:
 		a.talkPaste(text)
 	case a.input != nil:
