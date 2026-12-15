@@ -820,8 +820,13 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
 test('trusted home manages retention, archive and verified or awaiting deletion', async ({
   page,
 }, testInfo) => {
-  await page.clock.install();
-  const f = await fixture(page),
+  // Drive automatic list refreshes only in the last-page race below. Otherwise the missing
+  // summaries can start a list read that uses the same surviving page as delete verification.
+  const start = Date.UTC(2026, 9, 4, 12, 34, 56, 789);
+  await page.clock.install({ time: start - 60_000 });
+  await page.clock.pauseAt(start);
+  // Registration must issue the mock certificate on the paused browser's timeline.
+  const f = await fixture(page, false, false, () => start),
     other = '00000000-0000-4000-8000-000000000103',
     log = [f.genesis, f.shared];
   let head = f.head.head;
@@ -847,7 +852,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   );
   const contexts: string[] = [];
   const management: { operation: string; pageId: string }[] = [];
-  let withheld = false,
+  let withholdNextVerification = false,
     requests = 0;
   let holdNextListContext = false;
   let closeStaleListContext: (() => void) | undefined;
@@ -874,7 +879,12 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
         closeStaleListContext = () => socket.close({ code: 1008, reason: 'DENIED' });
         return;
       }
-      if (!states.has(hello.page) || withheld) {
+      if (hello.page === other && withholdNextVerification) {
+        withholdNextVerification = false;
+        socket.close({ code: 1008, reason: 'DENIED' });
+        return;
+      }
+      if (!states.has(hello.page)) {
         socket.close({ code: 1008, reason: 'DENIED' });
         return;
       }
@@ -920,8 +930,8 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     if (operation === 'page.archive') states.get(selected.pageId)!.archived = true;
     if (operation === 'page.delete') {
       states.delete(selected.pageId);
-      // A temporarily unavailable other page must not turn an acknowledgment into success.
-      withheld = states.size > 0;
+      // Refuse the first delete's verification through the one surviving page.
+      withholdNextVerification = selected.pageId === pageId;
     }
     await route.fulfill({
       json: {
@@ -972,6 +982,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   expect(ring.drawn).toEqual(['solid', ring.width, `-${ring.width}`, ring.focus]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await page.clock.runFor(17);
   await expect(row(pageId).getByRole('button', { name: /^More for/ })).toBeFocused();
   await row(pageId)
     .getByRole('button', { name: /^More for/ })
@@ -981,6 +992,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(close).toBeEnabled();
   await close.click();
   await expect(dialog).toHaveCount(0);
+  await page.clock.runFor(17);
   await expect(row(pageId).getByRole('button', { name: /^More for/ })).toBeFocused();
   await row(pageId)
     .getByRole('button', { name: /^More for/ })
@@ -1059,7 +1071,6 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog).not.toContainText('This device is not allowed to manage this page');
   expect(management.find((request) => request.operation === 'page.delete')?.pageId).toBe(pageId);
   expect(contexts.slice(contextsBeforeDelete)).toContain(other);
-  withheld = false;
   await dialog.getByRole('button', { name: 'Check again' }).click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
