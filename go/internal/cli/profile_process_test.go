@@ -213,8 +213,11 @@ func TestConcurrentRoleProcess(t *testing.T) {
 			for i, letter := range []string{"A", "B", "C", "D"} {
 				t.Run(letter, func(t *testing.T) {
 					t.Parallel()
+					// A parallel subtest may wait for a slot past the world's
+					// setup budget (w.ctx) on a busy shard; each command keeps
+					// its own 10 s bound.
 					writer := *w
-					writer.t = t
+					writer.t, writer.ctx = t, t.Context()
 					content := strings.Repeat(letter, 4096) + "\n" + letter
 					doc := writer.jsonCommand("role", "set", content, "--identity", "Concurrent")
 					if doc["role"].(map[string]any)["content"] != content {

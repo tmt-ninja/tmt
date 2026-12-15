@@ -39,7 +39,6 @@ const ALLOWED: Record<string, string> = {
   'typescript/scripts/host-tmux-guard.mjs': HOOK,
   'typescript/test/tooling/host-tmux-guard.test.ts': HOOK,
   'typescript/test/e2e/harness/fixture.ts': FIXTURE,
-  'typescript/test/e2e/multi-server.e2e.test.ts': FIXTURE,
   'typescript/test/e2e/workspace-snapshot.e2e.test.ts': FIXTURE,
   'go/internal/adapters/api/testdata/native_dispatch_wire.py': GO_API_FIXTURE,
   'go/internal/adapters/api/testdata/native_forms_wire.py': GO_API_FIXTURE,

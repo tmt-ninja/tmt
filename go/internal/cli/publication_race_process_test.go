@@ -3,8 +3,12 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func (w *cliProcessWorld) durableCounts() map[string]int64 {
@@ -115,7 +119,11 @@ func TestPublicationRaceProcess(t *testing.T) {
 			caller, self, _ := w.agentWorld(nil)
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrier(t, traced)
-			binder := traced.startCLI("--json", "name", "Published")
+			// The held binder outlasts the 1 s tmux budget while list runs;
+			// its go build raises that budget (tmuxbudgetfixture).
+			held := *traced
+			held.executable = budgetFixture(t, w)
+			binder := held.startCLI("--json", "name", "Published")
 			barrier.entered()
 			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 0})
 			if w.pendingReservations("published") != 1 || w.writerIsLocked() {
@@ -282,4 +290,22 @@ func TestPublicationRaceProcess(t *testing.T) {
 			assertPublished(t, caller, self, "NewIdentity")
 		})
 	})
+}
+
+// budgetFixture is the go arm's tmt built with the tmuxbudgetfixture tag;
+// the native arm keeps its own executable.
+func budgetFixture(t *testing.T, w *cliProcessWorld) string {
+	t.Helper()
+	if strings.HasSuffix(t.Name(), "/native") {
+		return w.executable
+	}
+	tags := "-tags=tmuxbudgetfixture"
+	if flavor.NativeCompatible {
+		tags = "-tags=nativecompat,tmuxbudgetfixture"
+	}
+	binary := filepath.Join(t.TempDir(), flavor.Binary)
+	if err := clitest.LinkBuild(t.Context(), binary, "../../cmd/tmt", tags); err != nil {
+		t.Fatalf("link tmux-budget fixture: %v", err)
+	}
+	return binary
 }
