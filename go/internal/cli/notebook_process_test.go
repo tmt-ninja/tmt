@@ -84,8 +84,11 @@ func TestConcurrentNotebookProcess(t *testing.T) {
 				for i := range results {
 					t.Run(fmt.Sprint(i), func(t *testing.T) {
 						t.Parallel()
+						// A parallel subtest may wait for a slot past the world's
+						// setup budget (w.ctx) on a busy shard; each command keeps
+						// its own 10 s bound.
 						reader := *w
-						reader.t = t
+						reader.t, reader.ctx = t, t.Context()
 						results[i] = reader.jsonCommand("notes", "path", "--identity", "Concurrent")
 					})
 				}
