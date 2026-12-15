@@ -18,10 +18,7 @@ test('the chunks provide exactly the runtime 4 UI parts and runtime 3 shared par
 test("each chunk's entry registers exactly the names the vector gives it", () => {
   for (const chunk of built.filter(
     // The base and React publish the registry and `window.tmt`; they register no parts (#6077).
-    (entry) =>
-      entry.name !== 'base' &&
-      entry.name !== 'react' &&
-      !('kind' in entry && entry.kind === 'wasm'),
+    (entry) => entry.name !== 'base' && entry.name !== 'react',
   )) {
     const source = readFileSync(new URL(`../${chunk.entry}`, import.meta.url), 'utf8');
     const call = /registerChunk\('([^']+)', \{([\s\S]*?)\}\);/.exec(source);
@@ -71,7 +68,7 @@ test('the parent picks a page’s chunks from the verified components it writes'
   ]);
 });
 
-test('only verified components using TerminalFrame select its wasm', () => {
+test('verified TerminalFrame components use only the ordinary UI dependencies', () => {
   const demands: ChunkDemand[] = [{ tag: 'acme-frame', uiParts: ['TerminalFrame'] }];
   expect(runtimeChunkNames(demands, 'acme', new Set())).toEqual(['base', 'react']);
   expect(runtimeChunkNames([], 'acme', new Set(['acme-frame']))).toEqual(['base', 'react']);
@@ -79,7 +76,6 @@ test('only verified components using TerminalFrame select its wasm', () => {
     'base',
     'react',
     'ui',
-    'terminal-frame',
   ]);
 });
 

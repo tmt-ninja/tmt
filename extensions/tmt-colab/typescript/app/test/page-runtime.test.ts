@@ -4,7 +4,6 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 // A pin over known texts, so the test controls which bytes match (#6085).
 const texts = {
   'assets/colab-runtime.css': '@theme { --color-paper: #fff; }',
-  'assets/colab-runtime-terminal-3333333333333333.wasm': 'wasm-test-bytes',
   'assets/colab-runtime-base-0000000000000000.js': 'window.base = 1;',
   'assets/colab-runtime-react-4444444444444444.js': 'window.react = 1;',
   'assets/colab-runtime-ui-1111111111111111.js': 'window.ui = 1;',
@@ -22,11 +21,6 @@ vi.mock('../runtime-pin.json', () => ({
       { name: 'react', ...pinned('assets/colab-runtime-react-4444444444444444.js') },
       { name: 'ui', ...pinned('assets/colab-runtime-ui-1111111111111111.js') },
       { name: 'docs', ...pinned('assets/colab-runtime-docs-2222222222222222.js') },
-      {
-        name: 'terminal-frame',
-        kind: 'wasm',
-        ...pinned('assets/colab-runtime-terminal-3333333333333333.wasm'),
-      },
     ],
     theme: pinned('assets/colab-runtime.css'),
   },
@@ -112,28 +106,25 @@ test('a base, theme or asked-for React that fails to load or verify fails the ru
   expect(fetched).toEqual(['assets/colab-runtime-base-0000000000000000.js']);
 });
 
-test('the optional renderer is fetched only on demand, verified and reused without transferring the cache', async () => {
+test('the UI script is reused and needs no renderer download', async () => {
   const fetched = serve();
   const base = 'http://127.0.0.1:4179/r/eeeeeeeeeeeeeeee/x/colab/';
-  expect((await loadRuntime(base)).wasm).toBeUndefined();
-  expect(fetched).not.toContain('assets/colab-runtime-terminal-3333333333333333.wasm');
-  const runtime = await loadRuntime(base, ['terminal-frame']);
-  expect(new TextDecoder().decode(runtime.wasm!.bytes)).toBe('wasm-test-bytes');
-  expect(runtime.wasm!.mime).toBe('application/wasm');
-  const again = await loadRuntime(base, ['terminal-frame']);
-  expect(again.wasm!.bytes).toBe(runtime.wasm!.bytes);
-  expect(fetched.filter((path) => path.endsWith('.wasm'))).toHaveLength(1);
+  const first = await loadRuntime(base, ['ui']);
+  expect(first.scripts).toContain('window.ui = 1;');
+  expect(await loadRuntime(base, ['ui'])).toEqual(first);
+  expect(fetched.filter((path) => path.endsWith('.wasm'))).toHaveLength(0);
+  expect(fetched.filter((path) => path.includes('runtime-ui-'))).toHaveLength(1);
 });
 
-test('renderer bytes that exceed or differ from the pin are omitted and never cached', async () => {
-  const path = 'assets/colab-runtime-terminal-3333333333333333.wasm';
+test('changed or oversized UI scripts are omitted and never cached', async () => {
+  const path = 'assets/colab-runtime-ui-1111111111111111.js';
   const base = 'http://127.0.0.1:4179/r/ffffffffffffffff/x/colab/';
-  serve({ [path]: 'wasm-test-bytEs' });
-  expect((await loadRuntime(base, ['terminal-frame'])).wasm).toBeUndefined();
-  serve({ [path]: 'wasm-test-bytes too long' });
-  expect((await loadRuntime(base, ['terminal-frame'])).wasm).toBeUndefined();
+  for (const altered of ['window.ui = 2;', 'window.ui = 1; too long']) {
+    serve({ [path]: altered });
+    expect((await loadRuntime(base, ['ui'])).scripts).toEqual(['window.base = 1;']);
+  }
   serve();
-  expect((await loadRuntime(base, ['terminal-frame'])).wasm).toBeDefined();
+  expect((await loadRuntime(base, ['ui'])).scripts).toContain(texts[path]);
 });
 
 test('a page may use utilities when it has a class token outside the design system, or a script', () => {

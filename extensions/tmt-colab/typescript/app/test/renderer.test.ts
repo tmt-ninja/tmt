@@ -199,7 +199,7 @@ test('a bind may carry the bundled runtime, written into the trusted head before
     ]);
   }
 });
-test('a bind accepts only one bounded wasm buffer with the renderer MIME', () => {
+test('a bind rejects any binary runtime field, including the old renderer envelope', () => {
   const invalid = [
     null,
     { mime: 'text/plain', bytes: new ArrayBuffer(4) },
@@ -216,11 +216,7 @@ test('a bind accepts only one bounded wasm buffer with the renderer MIME', () =>
   const frame = bootstrap();
   const bytes = new ArrayBuffer(8);
   bound(frame, { runtime: { ...runtime, wasm: { mime: 'application/wasm', bytes } } });
-  expect(frame.writes).toHaveLength(1);
-  const take = (
-    frame.window as typeof frame.window & { __colabTakeTerminalBytes: () => ArrayBuffer }
-  ).__colabTakeTerminalBytes;
-  expect(take()).toBe(bytes);
+  expect(frame.writes).toEqual([]);
   expect('__colabTakeTerminalBytes' in frame.window).toBe(false);
 });
 

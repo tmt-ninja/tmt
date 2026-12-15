@@ -1920,12 +1920,6 @@ export async function mountRenderer(
       settleTimer = undefined;
       settled = false;
     }
-    // Transfer a per-bind copy; transferring the cached verified buffer would detach it.
-    const terminalBytes = bundle?.wasm?.bytes.slice(0);
-    const boundRuntime =
-      bundle && terminalBytes
-        ? { ...bundle, wasm: { mime: 'application/wasm' as const, bytes: terminalBytes } }
-        : bundle;
     frame.contentWindow?.postMessage(
       {
         type: 'colab.render.bind',
@@ -1935,11 +1929,11 @@ export async function mountRenderer(
         ...(options.layout ? { layout: options.layout } : {}),
         ...(options.inlinePreview ? { inlinePreview: true } : {}),
         ...(fitting ? { mockupFit: true } : {}),
-        ...(boundRuntime ? { runtime: boundRuntime } : {}),
+        ...(bundle ? { runtime: bundle } : {}),
         ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
       },
       '*',
-      terminalBytes ? [channel.port2, terminalBytes] : [channel.port2],
+      [channel.port2],
     );
   };
   frame.src = rendererUrl(base);

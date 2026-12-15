@@ -58,7 +58,7 @@ static RUNTIME_CHUNKS: LazyLock<Vec<String>> = LazyLock::new(|| {
         .as_array()
         .expect("the vector lists chunks")
         .iter()
-        .filter(|chunk| chunk["reserved"] != true && chunk["kind"] != "wasm")
+        .filter(|chunk| chunk["reserved"] != true)
         .map(|chunk| {
             chunk["name"]
                 .as_str()
@@ -88,7 +88,7 @@ fn runtime_chunk(path: &str) -> Option<&'static str> {
 /// Whether a path is a runtime chunk. Its name carries its content hash, so it never changes.
 #[must_use]
 pub fn is_runtime_chunk(path: &str) -> bool {
-    runtime_chunk(path).is_some() || app_inventory::is_terminal_wasm(path)
+    runtime_chunk(path).is_some()
 }
 
 /// The seal the renderer runs after the chunks; a copy that inlines them runs it the same way.
@@ -377,16 +377,10 @@ impl App {
                 Some((name.as_str(), pinned(file)?))
             })
             .collect::<Option<Vec<_>>>()?;
-        // The terminal renderer is optional: a copy without it still draws everything else.
-        let terminal = pin["chunks"]
-            .as_array()
-            .and_then(|chunks| chunks.iter().find(|chunk| chunk["kind"] == "wasm"))
-            .and_then(pinned_bytes);
         Some(StandaloneRuntime {
             theme: pinned(&pin["theme"])?,
             binder: pinned(&pin["binder"])?,
             chunks,
-            terminal,
         })
     }
 }
@@ -396,8 +390,6 @@ pub struct StandaloneRuntime<'a> {
     pub theme: &'a str,
     pub binder: &'a str,
     pub chunks: Vec<(&'static str, &'a str)>,
-    /// The pinned terminal renderer (#6157), when the build carries it unchanged.
-    pub terminal: Option<&'a [u8]>,
 }
 
 /// The reviewed runtime pin this executable was built with (`scripts/verify-runtime.mjs`).
