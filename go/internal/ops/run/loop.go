@@ -62,8 +62,10 @@ type boardLoop struct {
 	// returns whether to run again. Tests use it to queue the next event.
 	afterIdle func() bool
 
-	// draws and pulses count painted frames for the timing trace.
+	// draws and pulses count painted frames for the timing trace; causes
+	// counts each full frame by what made it due.
 	draws, pulses int
+	causes        map[string]int
 }
 
 type loopWake struct {
@@ -189,6 +191,8 @@ func (l *boardLoop) run() int {
 	}
 	var deferred *tui.Event
 	idle := l.afterIdle != nil
+	cause := "start"
+	l.causes = map[string]int{}
 	for {
 		if l.submitActions != nil {
 			l.submitActions(board.TakeJobs()...)
@@ -232,6 +236,7 @@ func (l *boardLoop) run() int {
 				return 1
 			}
 			l.draws++
+			l.causes[cause]++
 			dirty = false
 			schedule()
 		}
@@ -279,10 +284,10 @@ func (l *boardLoop) run() int {
 			if next, ok := l.coalesce(wake.input); ok {
 				deferred = &next
 			}
-			dirty = true
+			dirty, cause = true, "input"
 		case wakeLane:
-			if board.Apply(wake.event) {
-				dirty = true
+			if board.Apply(wake.event) && !dirty {
+				dirty, cause = true, "lane"
 			}
 		case wakeSignal:
 			if wake.signal == sys.TerminalSuspendSignal() {
@@ -302,8 +307,8 @@ func (l *boardLoop) run() int {
 				renewMouse = true
 				l.reload()
 			}
-			if board.Tick(wake.at) {
-				dirty = true
+			if board.Tick(wake.at) && !dirty {
+				dirty, cause = true, "tick"
 			}
 		}
 	}

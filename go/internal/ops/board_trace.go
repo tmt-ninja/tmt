@@ -148,11 +148,11 @@ func (t *BoardTrace) timingEvent(event, stage string, duration time.Duration, st
 
 // Loop records how many full frames and pulse frames the session painted,
 // the idle-redraw measure of #7784.
-func (t *BoardTrace) Loop(draws, pulses int) {
+func (t *BoardTrace) Loop(draws, pulses int, causes map[string]int) {
 	if t.timing == nil {
 		return
 	}
-	t.record(&t.timing, map[string]any{"event": "loop", "draws": draws, "pulses": pulses, "elapsed_us": time.Since(t.start).Microseconds()})
+	t.record(&t.timing, map[string]any{"event": "loop", "draws": draws, "pulses": pulses, "causes": causes, "elapsed_us": time.Since(t.start).Microseconds()})
 }
 
 // Reload times acquisition on the read lane. Only the main loop writes the

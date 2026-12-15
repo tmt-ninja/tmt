@@ -289,7 +289,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		invalidate: func() { output.previous = nil },
 	}
 	status := loop.run()
-	trace.Loop(loop.draws, loop.pulses)
+	trace.Loop(loop.draws, loop.pulses, loop.causes)
 	return status
 }
 
