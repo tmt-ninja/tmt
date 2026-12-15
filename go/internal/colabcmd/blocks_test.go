@@ -477,3 +477,22 @@ func TestSubpageListAndShowReadCommittedChildren(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestBlockPropsTakeRepeatedPairs(t *testing.T) {
+	var c command
+	block := "10000000-0000-4000-8000-000000000001"
+	ops, err := c.blockOps("props", []string{block, "--set", "checked=true", "--set", "label=Ship it", "--set", "progress=", "--unset", "color"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(ops)
+	if want := `[{"id":"` + block + `","op":"props","set":{"checked":true,"label":"Ship it"},"unset":["progress","color"]}]`; string(got) != want {
+		t.Fatalf("%s", got)
+	}
+	if _, err = c.blockOps("props", []string{block, "--set", "checked"}); err == nil {
+		t.Fatal("accepted --set without a value")
+	}
+	if ops, err = c.blockOps("props", []string{block, "--set", `{"checked":false}`}); err != nil || ops[0].(object)["set"].(object)["checked"] != false {
+		t.Fatal("JSON --set no longer accepted", err)
+	}
+}

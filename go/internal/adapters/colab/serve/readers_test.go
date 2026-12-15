@@ -124,8 +124,10 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 		fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), epoch, kind
 		must(t, c.Write(t.Context(), websocket.MessageText, wire(t, fields)))
 	}
+	opened := 0
 	catchup := func(c *websocket.Conn, principal any) bool {
 		t.Helper()
+		opened = 0
 		send(c, "hello", object{"device": principal, "membershipRevision": "0", "cursors": []any{}})
 		linked := false
 		for range 15 {
@@ -137,6 +139,14 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 				must(t, err)
 				h, err := wrap.Header()
 				must(t, err)
+				if h.RecipientKind == "link" && h.RecipientID == link && h.Epoch == epoch {
+					keys, err := colabmodel.DeriveLinkKeys(seed, f.Space(), link)
+					must(t, err)
+					if _, err = wrap.Open(h, keys.Recipient(), f.owner.Key.OwnerPublic()); err != nil {
+						t.Fatal("link wrap does not open", err)
+					}
+					opened++
+				}
 				linked = linked || h.RecipientKind == "link" && h.RecipientID == link
 			}
 			send(c, "ack", object{"cursors": []any{}})
@@ -154,6 +164,30 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	send(c, "savestatus", object{"operationId": id(70)})
 	if got := receive(t, c, "error"); got["code"] != "DENIED" {
 		t.Fatal(got)
+	}
+	// Reset: the old link ends and the replacement reads the advanced epoch.
+	old := r
+	seed[0] = 6
+	ack := f.manage(t, "link.remove", object{"linkId": link, "pages": []string{id(1)}, "replacement": object{"linkId": id(51), "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])}})
+	f.session(t, old, 403)
+	head := ack["membershipHead"].(object)
+	hash, _ := colabmodel.Binary(head["statementHash"].(string), 32)
+	link = id(51)
+	chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+	must(t, err)
+	rawChain, err := chain.JSON()
+	must(t, err)
+	_, signSeed, err := colabmodel.LinkDevice(seed, f.Space(), link, colabmodel.LinkDoor)
+	must(t, err)
+	r = linkReader{rawChain, ed25519.NewKeyFromSeed(signSeed[:])}
+	fresh := f.session(t, r, 200)
+	if fresh["epoch"] == epoch {
+		t.Fatal("reset did not advance the epoch")
+	}
+	epoch = fresh["epoch"].(string)
+	c3 := f.dialReader(t, fresh["token"].(string))
+	if !catchup(c3, fresh["principal"]) || opened != 1 {
+		t.Fatal("the replacement link cannot open the current epoch", opened)
 	}
 	second := f.session(t, r, 200)
 	c2 := f.dialReader(t, second["token"].(string))

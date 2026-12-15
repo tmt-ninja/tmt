@@ -278,3 +278,53 @@ func (p *Publication) LocalWrite() ([]byte, error) {
 	}
 	return json.Marshal(Object{"version": 2, "action": "write", "signedJob": p.job, "chain": binary(chain), "packet": binary(p.packet)})
 }
+
+// NativeAttachment is what a root-local attach reads from one verified view:
+// the current epoch key, the listed document attachments and the writer's own
+// authenticated publication proofs.
+type NativeAttachment struct {
+	Epoch, Head string
+	Secret      [32]byte
+	Source      [32]byte
+	Blocks      bool
+	Listed      []colabmodel.AttachmentDescriptor
+	Proofs      []colabmodel.AttachmentPublication
+	Sequence    uint64
+}
+
+func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
+	p := v.snapshot
+	a := p.Authority
+	if !a.Policy.Writable() || p.Frozen {
+		return NativeAttachment{}, ErrInvalid
+	}
+	meta := object(v.Content["meta"])
+	n := NativeAttachment{Epoch: number(a.Policy.Epoch), Head: number(a.Head.Revision), Secret: p.Secret, Source: sha256.Sum256([]byte(str(v.Content["html"]))), Blocks: meta["pageType"] == "blocks"}
+	if listed, ok := meta["attachments"]; ok {
+		raw, err := json.Marshal(listed)
+		if err != nil {
+			return NativeAttachment{}, err
+		}
+		if n.Listed, err = colabmodel.ParseDocumentAttachments(raw); err != nil {
+			return NativeAttachment{}, err
+		}
+	}
+	for _, value := range object(v.Own[writer]["intents"]) {
+		if object(value)["kind"] != "attachment-publication" {
+			continue
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return NativeAttachment{}, err
+		}
+		proof, err := colabmodel.ParseAttachmentPublication(raw)
+		if err != nil || proof.SenderDevice != writer {
+			continue
+		}
+		n.Proofs = append(n.Proofs, proof)
+	}
+	if st := p.Streams[writer]; st != nil {
+		n.Sequence = st.Last
+	}
+	return n, nil
+}

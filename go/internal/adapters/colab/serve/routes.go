@@ -175,6 +175,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		max = 4 << 20
 	case local + "page-publish":
 		max = 9 << 20
+	case AttachStagePath:
+		max = 12 << 20
 	}
 	if r.ContentLength > max {
 		deny(w, 413)
@@ -271,6 +273,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + name {
+	case "POST " + BrowserManagementPath:
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		s.browserManage(ctx, w, device, body)
 	case "POST /api/work-activity":
 		data, err := s.workActivity(ctx, device, body)
 		result(w, data, err)
@@ -284,6 +292,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)
+		result(w, data, err)
+	case "POST " + AttachStagePath:
+		data, err := s.attachStage(ctx, body)
+		result(w, data, err)
+	case "POST " + AttachPath:
+		data, err := s.attachRun(ctx, body)
 		result(w, data, err)
 	case "POST " + local + "page-compact":
 		var req struct {

@@ -1,0 +1,123 @@
+package colabcmd
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+// attachment runs `attachment attach <page> <file>` or
+// `attachment attach <page> --resume <slot>` through the running serve,
+// which seals, uploads, proves and lists the file.
+func (c *command) attachment(ctx context.Context, args []string) error {
+	if len(args) < 3 || args[0] != "attach" {
+		return errors.New("invalid Colab command")
+	}
+	selector, rest := args[1], args[2:]
+	var file, slot string
+	switch {
+	case len(rest) == 2 && rest[0] == "--resume":
+		slot = rest[1]
+	case len(rest) == 1:
+		file = rest[0]
+	default:
+		return colabstore.ErrInvalid
+	}
+	var id string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err = resolvePage(catalog, selector)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	request := map[string]any{"version": 1, "page": id}
+	if file != "" {
+		name := filepath.Base(file)
+		if !colabmodel.ValidAttachmentLabels(name, "application/octet-stream") {
+			return fmt.Errorf("%w: %s is not an attachable file name", colabstore.ErrInvalid, name)
+		}
+		source, err := readAttachable(file)
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(source)
+		staged := serve.Staged{}
+		err = c.post(ctx, serve.AttachStagePath, map[string]any{"version": 1, "page": id, "filename": name, "source": base64.RawURLEncoding.EncodeToString(source)}, &staged)
+		clear(source)
+		if err != nil {
+			return err
+		}
+		slot = staged.Slot
+		fmt.Fprintf(os.Stderr, "slot %s (if this is interrupted: tmt colab attachment attach %s --resume %s)\n", slot, id, slot)
+		request["sha256"] = hex.EncodeToString(digest[:])
+	}
+	request["slot"] = slot
+	var attached serve.AttachedFile
+	if err := c.post(ctx, serve.AttachPath, request, &attached); err != nil {
+		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)
+		return err
+	}
+	if !c.json {
+		_, err := fmt.Fprintf(c.out, "%s attached %s (%s, %d bytes)\n", id, attached.AttachmentID, attached.Filename, attached.PlaintextBytes)
+		return err
+	}
+	return c.print(object{"pageId": id, "slot": slot, "attachment": attached})
+}
+
+func readAttachable(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", colabstore.ErrInvalid, path)
+	}
+	if info.Size() > colabmodel.AttachmentPlaintextBytes {
+		return nil, fmt.Errorf("%w: %s is over the 8 MiB attachment limit", colabstore.ErrCapacity, path)
+	}
+	source, err := io.ReadAll(io.LimitReader(f, colabmodel.AttachmentPlaintextBytes+1))
+	if err == nil && len(source) > colabmodel.AttachmentPlaintextBytes {
+		err = fmt.Errorf("%w: %s is over the 8 MiB attachment limit", colabstore.ErrCapacity, path)
+	}
+	return source, err
+}
+
+// post sends one private local request to the running serve.
+func (c *command) post(ctx context.Context, path string, request, reply any) error {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	code, raw, err := serve.Post(ctx, c.root, path, body)
+	if err != nil {
+		return err
+	}
+	if code != 200 {
+		var failure struct{ Code, Message string }
+		json.Unmarshal(raw, &failure)
+		return fmt.Errorf("COLAB_ATTACHMENT_REFUSED: %d %s %s", code, failure.Code, failure.Message)
+	}
+	return json.Unmarshal(raw, reply)
+}

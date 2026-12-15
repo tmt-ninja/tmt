@@ -212,3 +212,18 @@ func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.
 	}
 	return result, nil
 }
+
+// ManagementSigner returns the registered signing key of an admitted owner
+// device, the only key a browser management request may be signed with.
+func (s *Store) ManagementSigner(ctx context.Context, key *Keyring, c DeviceContext) ([32]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer tx.Rollback()
+	_, b, err := s.admitDevice(ctx, tx, key, c, colabmodel.SpaceScopePage, 0)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return b.Signing, tx.Commit()
+}

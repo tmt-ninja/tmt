@@ -34,6 +34,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) >= 3 && (args[0] == "subpage" && args[1] != "ls" && args[1] != "list" || args[0] == "summary") {
 		return c.work(ctx, args[0], args[1], args[2], args[3:])
 	}
+	if len(args) > 0 && args[0] == "attachment" {
+		return c.attachment(ctx, args[1:])
+	}
 	if len(args) >= 3 && args[0] == "question" {
 		return c.question(ctx, args[1], args[2], args[3:])
 	}

@@ -46,6 +46,7 @@ type Server struct {
 	hub          sync.Mutex
 	peers        map[*peer]bool
 	readers      readerSessions
+	attach       attachSlots
 	tunnels      sync.WaitGroup
 	gate         sync.Mutex
 	draining     bool

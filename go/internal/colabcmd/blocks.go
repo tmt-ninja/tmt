@@ -68,10 +68,39 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 			return nil, colabstore.ErrInvalid
 		}
 		key, ok := strings.CutPrefix(args[0], "--")
+		value := args[1]
+		// Props take repeated --set KEY=VALUE and --unset KEY, as the native CLI does.
+		if ok && verb == "props" && (key == "set" || key == "unset") && !strings.HasPrefix(strings.TrimSpace(value), "{") && !strings.HasPrefix(strings.TrimSpace(value), "[") {
+			args = args[2:]
+			if key == "unset" {
+				list, _ := op["unset"].([]any)
+				op["unset"] = append(list, value)
+				continue
+			}
+			name, raw, found := strings.Cut(value, "=")
+			if !found || name == "" {
+				return nil, fmt.Errorf("%w: --set takes KEY=VALUE, not %s", colabstore.ErrInvalid, value)
+			}
+			set, _ := op["set"].(object)
+			if set == nil {
+				set = object{}
+				op["set"] = set
+			}
+			if name == "progress" && raw == "" {
+				list, _ := op["unset"].([]any)
+				op["unset"] = append(list, name)
+				continue
+			}
+			parsed, err := decodeInput(raw)
+			if err != nil {
+				parsed = raw
+			}
+			set[name] = parsed
+			continue
+		}
 		if _, dup := op[key]; !ok || dup {
 			return nil, colabstore.ErrInvalid
 		}
-		value := args[1]
 		args = args[2:]
 		switch key {
 		case "id", "type", "text", "parent", "after", "cell", "find", "replace":
