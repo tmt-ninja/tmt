@@ -173,6 +173,107 @@ async function attachOwnPublications(context: BrowserContext): Promise<void> {
   }
 }
 
+// Temporary #7830 diagnostic. Only the viewer has this single automatic message
+// thumbnail. Keep correlation local to one navigation and never attach a frame.
+function observePreview(world: AcceptanceWorld, page: Page) {
+  const start = (load: 'first' | 'reload') => ({
+    load,
+    mint: 'none',
+    http: 'none' as number | string,
+    object: '',
+  });
+  let current = start('first');
+  let navigated = false;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      if (navigated) current = start('reload');
+      navigated = true;
+      return;
+    }
+    const attempt = current;
+    if (!attempt.object || !request.url().endsWith('/objects/read/' + attempt.object)) return;
+    attempt.http = 'pending';
+    void request.response().then(
+      (response) => {
+        attempt.http = response?.status() ?? 'failed';
+      },
+      () => {
+        attempt.http = 'failed';
+      },
+    );
+  });
+  page.on('websocket', (socket) => {
+    const load = current.load;
+    let id: string | undefined;
+    let attempt = current;
+    socket.on('framesent', ({ payload }) => {
+      if (load !== current.load || typeof payload !== 'string' || !payload.includes('"httpread"'))
+        return;
+      try {
+        const frame = JSON.parse(payload);
+        if (
+          frame.type !== 'object' ||
+          frame.request?.method !== 'httpread' ||
+          frame.request.selector?.kind !== 'message' ||
+          typeof frame.requestId !== 'string'
+        )
+          return;
+        id = frame.requestId;
+        current = attempt = start(load);
+        attempt.mint = 'pending';
+      } catch {
+        /* Unrecognized frames carry no evidence. */
+      }
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (!id || typeof payload !== 'string' || !payload.includes('"object-result"')) return;
+      try {
+        const frame = JSON.parse(payload);
+        if (frame.type !== 'object-result' || frame.requestId !== id) return;
+        id = undefined;
+        const ok = frame.result?.ok;
+        if (ok?.result === 'minted-read' && typeof ok.id === 'string') {
+          attempt.object = ok.id;
+          attempt.mint = 'minted';
+        } else {
+          attempt.mint =
+            ok?.result === 'http-unavailable'
+              ? 'unavailable'
+              : frame.result?.error
+                ? 'refused'
+                : 'other';
+        }
+      } catch {
+        /* Never include unparsed input. */
+      }
+    });
+  });
+  world.onFailure(async () => {
+    const { load, mint, http } = current;
+    const visible = await page
+      .getByTestId('chat-panel')
+      .locator('.message-image .attachment-thumbnail')
+      .evaluateAll(([tile]) => {
+        if (!tile) return 'absent';
+        if (document.hidden || getComputedStyle(tile).visibility !== 'visible') return 'hidden';
+        return new Promise<string>((resolve) => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            const rect = entry.intersectionRect;
+            resolve(rect.width > 0 && rect.height > 0 ? 'visible' : 'hidden');
+          });
+          observer.observe(tile);
+        });
+      })
+      .catch(() => 'unknown');
+    const visibility = ['visible', 'hidden', 'absent'].includes(visible) ? visible : 'unknown';
+    await test.info().attach('colab-viewer-preview', {
+      body: JSON.stringify({ load, visibility, mint, http }),
+      contentType: 'application/json',
+    });
+  });
+}
+
 /**
  * Pair a fresh Chromium profile as a device through the real door: the owner
  * side runs `pair --json` for page access (`--talk` explicitly enables sending),
@@ -219,6 +320,7 @@ export async function pairBrowser(
     expect(machine).toBeDefined();
     expect(machine!.sendingScope).toBe(false);
   }
+  if (name === 'attach-viewer') context.once('page', (viewer) => observePreview(world, viewer));
   return { name, context, page, profile };
 }
 
