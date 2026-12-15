@@ -246,6 +246,18 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 	defer terminal.stop()
 	overlay := board.OverlayOpen()
 	renewMouse := false
+	var animate <-chan time.Time
+	paint := func(frame *tui.Buffer) error {
+		animate = nil
+		if delay := board.AnimationDelay(); delay > 0 {
+			animate = time.After(delay)
+		}
+		if text := output.paint(board, frame); text != "" {
+			_, err := out.WriteString(beginFrame + text + endFrame)
+			return err
+		}
+		return nil
+	}
 	for {
 		actions.Submit(board.TakeJobs()...)
 		runs.Submit(board.RunJobs()...)
@@ -276,16 +288,24 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		if err == nil && width > 0 && height > 0 {
 			frame := board.Draw(uint16(min(width, 0xffff)), uint16(min(height, 0xffff)))
 			terminal.sync(board.SyncTerminal())
-			if text := output.paint(board, frame); text != "" {
-				if _, err := out.WriteString(beginFrame + text + endFrame); err != nil {
-					return 1
-				}
+			if paint(frame) != nil {
+				return 1
 			}
 			trace.Drawn(board)
 			// The painted frame decides the selected conversation's read.
 			reads.Submit(board.ReadJobs()...)
 		}
+	waitEvent:
 		select {
+		case <-animate:
+			if frame := board.Animate(uint64(time.Now().UnixMilli())); frame != nil {
+				if paint(frame) != nil {
+					return 1
+				}
+			} else {
+				animate = nil
+			}
+			goto waitEvent
 		case <-report:
 			keyboard.enhanced = true
 			if _, err := out.WriteString(keyboard.enable()); err != nil {

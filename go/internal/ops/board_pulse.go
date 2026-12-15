@@ -1,0 +1,425 @@
+package ops
+
+import (
+	"math"
+	"math/bits"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// Each content frame supplies its own geometry. Replay always starts from
+// untouched cells, so overlays, resize and expired trails leave no residue.
+type boardPulse struct {
+	numbers [3]pulseNumber
+	rail    pulseRail
+	base    *tui.Buffer
+	bars    []pulseBar
+	routes  []pulseRoute
+}
+
+// Keep the exact target in the base frame. Sample from the number currently
+// on screen when another reading arrives in the middle of a count.
+type pulseNumber struct {
+	area    tui.Rect
+	title   string
+	target  *uint64
+	compact bool
+	style   tui.Style
+	tween   counterAnimation
+}
+
+func (n pulseNumber) running(now uint64) bool {
+	return n.tween.duration > 0 && satSub64(now, n.tween.start) < n.tween.duration
+}
+
+func (n pulseNumber) value(now uint64) uint64 {
+	if n.running(now) {
+		return uint64(math.Round(n.tween.value(now)))
+	}
+	return *n.target
+}
+
+func (n *pulseNumber) sample(area tui.Rect, title string, target *uint64, compact bool, style tui.Style, now uint64, motion bool) {
+	old := *n
+	*n = pulseNumber{area: area, title: title, target: target, compact: compact, style: style}
+	if !motion || old.target == nil || target == nil || old.area != area || old.title != title {
+		return
+	}
+	if *old.target == *target {
+		n.tween = old.tween
+		return
+	}
+	start := old.value(now)
+	delta := max(start, *target) - min(start, *target)
+	if delta > 0 {
+		duration := uint64(180 + 18*min(20, bits.Len64(delta)-1))
+		n.tween = counterAnimation{from: float64(start), to: float64(*target), start: now, duration: duration}
+	}
+}
+
+func (n pulseNumber) paint(b *tui.Buffer, value *uint64) {
+	label := "-"
+	if value != nil {
+		label = strconv.FormatUint(*value, 10)
+		if n.compact {
+			label = liveCompact(*value)
+		}
+	}
+	paintLiveNumber(b, n.area, label, n.style)
+}
+
+type pulseBar struct {
+	area tui.Rect
+	at   uint64
+}
+
+type pulseRoute struct {
+	path                   []int
+	volume, sample, flight uint64
+}
+
+// One pass per measured token gain. Preserve the original speed curve
+// and skip junctions and labels along the separator.
+type pulseRail struct {
+	start, duration uint64
+	area            tui.Rect
+}
+
+func newPulseRail(now, gained uint64) pulseRail {
+	return pulseRail{start: now, duration: uint64(1200 - 70*min(12, bits.Len64(gained)-1))}
+}
+
+func (r pulseRail) running(now uint64) bool {
+	return !r.area.IsEmpty() && satSub64(now, r.start) < r.duration
+}
+
+func (r pulseRail) paint(b *tui.Buffer, now uint64, head, tail tui.Style) {
+	if !r.running(now) {
+		return
+	}
+	x := r.area.X + uint16(uint64(r.area.Width)*satSub64(now, r.start)/r.duration)
+	for i := max(r.area.X, satSub16(x, 7)); i <= x; i++ {
+		c := b.At(i, r.area.Y)
+		if c.Symbol != "─" && c.Symbol != " " {
+			continue
+		}
+		c.Modifier &^= tui.ModifierDim
+		if i == x {
+			c.Symbol = "▸"
+			c.SetStyle(head)
+		} else {
+			c.Symbol = "━"
+			c.SetStyle(tail)
+		}
+	}
+}
+
+const (
+	sweepMS   = 6000
+	burnCueMS = 30_000
+)
+
+func (a *boardApp) addSweep(b *tui.Buffer, area tui.Rect, at uint64) {
+	if at == 0 || satSub64(a.nowMS, at) >= sweepMS {
+		return
+	}
+	area = area.Intersect(b.Area)
+	if area.IsEmpty() {
+		return
+	}
+	// Short bars should get the same travel time as long ones. Skip the
+	// empty track, without changing the horizontal scale of sparse trends.
+	for area.Width > 0 && !filledBar(b.At(area.Right()-1, area.Y).Symbol) {
+		area.Width--
+	}
+	for area.Width > 0 && !filledBar(b.At(area.X, area.Y).Symbol) {
+		area.X++
+		area.Width--
+	}
+	if !area.IsEmpty() {
+		a.pulse.bars = append(a.pulse.bars, pulseBar{area: area, at: at})
+	}
+}
+
+// A session can be working long before its provider reports a completed
+// turn. Keep the highlight alive only as long as observations stay fresh.
+func (a *boardApp) activityAt(ids ...string) uint64 {
+	var at uint64
+	for _, id := range ids {
+		at = max(at, a.burnTime(id), a.flow.recent[id])
+		m := a.snapshot().Roster.Members[id]
+		if m == nil || a.activityStale() || a.err != nil {
+			continue
+		}
+		if last := valueOrZero(m.Activity.LastMS); last <= a.nowMS {
+			at = max(at, last)
+		}
+		if m.Activity.Phase == PhaseWorking && a.history.meter != nil {
+			at = max(at, valueOrZero(a.history.meter.rate.lastSuccess))
+		}
+	}
+	return at
+}
+
+func (a *boardApp) memberBar(b *tui.Buffer, area tui.Rect, id string, selected bool) {
+	if !a.liveBoard() {
+		return
+	}
+	at := a.activityAt(id)
+	a.addSweep(b, area, at)
+	if selected {
+		return
+	}
+	ink := a.barInk(id)
+	if !ink.HasFg {
+		return
+	}
+	// A recent sample leaves a soft glow on the newest measured bars.
+	// Use normal board ticks only. Once it settles, keep the time gradient.
+	age := satSub64(a.nowMS, at)
+	gradient, glow := 1.0, 0.0
+	if at != 0 && age < burnCueMS && a.motionEnabled() {
+		// Leave the sweep's ink alone, then ease into the resting colors.
+		const settleMS = sweepMS + 2000
+		gradient = min(1, float64(satSub64(age, sweepMS))/2000)
+		elapsed := float64(satSub64(age, settleMS))
+		glow = gradient * (0.31 + 0.13*math.Cos(elapsed*2*math.Pi/8000)) * (1 - elapsed/(burnCueMS-settleMS))
+	}
+	light := a.look.Theme.Base == clistyle.ThemeLight
+	for x := area.X; x < area.Right(); x++ {
+		c := b.At(x, area.Y)
+		if !filledBar(c.Symbol) {
+			continue
+		}
+		c.Fg = ink.Fg
+		c.Modifier &^= tui.ModifierDim
+		recent := float64(x-area.X+1) / float64(area.Width)
+		if c.Fg.Kind == tui.ColorRGB {
+			base := 0.0
+			if light {
+				base = 255
+			}
+			shade := func(v uint8) uint8 {
+				return uint8(math.Round(float64(v) + (base-float64(v))*0.34*(1-recent)*gradient))
+			}
+			c.Fg = tui.RGBColor(shade(c.Fg.R), shade(c.Fg.G), shade(c.Fg.B))
+			c.Fg = highlightInk(c.Fg, glow*recent*recent, light)
+		} else if gradient == 1 && recent <= 0.33 {
+			c.Modifier |= tui.ModifierDim
+		}
+	}
+}
+
+func (a *boardApp) barInk(id string) tui.Style {
+	return a.role(memberChipRole(a.references.agents[id].hue, clistyle.RoleText))
+}
+
+func (a *boardApp) burnTime(id string) uint64 {
+	return satSub64(a.burn[id], burnCueMS)
+}
+
+func filledBar(s string) bool {
+	return s != "" && strings.Contains("░▒▓▰▁▂▃▄▅▆▇█▀", s)
+}
+
+func (bar pulseBar) paint(b *tui.Buffer, now uint64, lightTheme bool) {
+	age := satSub64(now, bar.at)
+	if age >= sweepMS {
+		return
+	}
+	// A shared clock keeps the sweep moving across fresh samples. Offset
+	// adjacent rows and let the tail travel past the end of short charts.
+	const period = 1320
+	r := bar.area
+	phase := float64((now+uint64(r.Y)*503)%period) / period
+	head := phase * (float64(r.Width) + 2)
+	fade := min(1.0, float64(sweepMS-age)/1000)
+	for i := max(0, int(head)-2); i <= int(head) && i < int(r.Width); i++ {
+		cell := b.At(r.X+uint16(i), r.Y)
+		if !filledBar(cell.Symbol) {
+			continue
+		}
+		// Only the ink changes. In particular, reverse video makes a
+		// foreground change visible as a background change on selection.
+		if i == int(head) {
+			cell.Modifier &^= tui.ModifierDim
+			cell.Modifier |= tui.ModifierBold
+		}
+		if cell.Modifier.Contains(tui.ModifierReversed) {
+			continue
+		}
+		strength := min(1.0, (3-head+float64(i))/2.5) * fade
+		cell.Fg = highlightInk(cell.Fg, strength, lightTheme)
+	}
+}
+
+// Scale all channels together to preserve hue, then lift saturated colors
+// toward white. Keep enough contrast against a light terminal background.
+func highlightInk(c tui.Color, strength float64, lightTheme bool) tui.Color {
+	switch {
+	case c.Kind == tui.ColorRGB:
+		peak := float64(max(c.R, c.G, c.B))
+		scale, lift := 255/max(1, peak), 0.46
+		if lightTheme {
+			scale, lift = min(scale, 1.5), 0.06
+		}
+		channel := func(v uint8) uint8 {
+			target := float64(v)*scale*(1-lift) + 255*lift
+			return uint8(math.Round(float64(v) + (target-float64(v))*strength))
+		}
+		return tui.RGBColor(channel(c.R), channel(c.G), channel(c.B))
+	case strength > 0.65 && c.Kind >= tui.ColorBlack && c.Kind <= tui.ColorGray:
+		c.Kind += tui.ColorDarkGray - tui.ColorBlack
+	case strength > 0.65 && c.Kind == tui.ColorIndexed && c.Index < 8:
+		c.Index += 8
+	}
+	return c
+}
+
+// Fade only the measured ink. Keep labels, selection and totals readable.
+func (a *boardApp) ageInk(ink tui.Style, latest uint64) tui.Style {
+	if latest == 0 {
+		return ink
+	}
+	t := min(1.0, float64(satSub64(a.nowMS, latest))/float64(a.liveWindow()))
+	dim := a.role(clistyle.RoleDim)
+	if ink.HasFg && dim.HasFg && ink.Fg.Kind == tui.ColorRGB && dim.Fg.Kind == tui.ColorRGB {
+		mix := func(x, y uint8) uint8 { return uint8(math.Round(float64(x)*(1-t) + float64(y)*t)) }
+		return ink.WithFg(tui.RGBColor(mix(ink.Fg.R, dim.Fg.R), mix(ink.Fg.G, dim.Fg.G), mix(ink.Fg.B, dim.Fg.B)))
+	}
+	if t >= 0.8 {
+		return dim
+	}
+	if t >= 0.45 {
+		return ink.WithModifier(tui.ModifierDim)
+	}
+	return ink
+}
+
+func (a *boardApp) motionEnabled() bool {
+	return a.liveBoard() && !a.snapshot().Preferences.MotionOff && !a.modalOpen() && !a.isFramed() && !a.searching && a.input == nil && (a.flow.open || a.tab == TabActivity || !a.conversation.screenMode)
+}
+
+// AnimationDelay returns zero when nothing visible needs another frame.
+func (b *BoardSession) AnimationDelay() time.Duration {
+	a := b.app
+	if !a.motionEnabled() {
+		return 0
+	}
+	now := a.nowMS
+	var wait uint64
+	if a.pulse.rail.running(now) {
+		wait = 60
+	}
+	for _, n := range a.pulse.numbers {
+		if n.running(now) {
+			return 33 * time.Millisecond
+		}
+	}
+	for _, r := range a.pulse.routes {
+		if r.flight != 0 && satSub64(now, r.flight) < 600 {
+			return 33 * time.Millisecond
+		}
+		if satSub64(now, r.sample) < 5000 {
+			wait = 60
+		}
+	}
+	for _, bar := range a.pulse.bars {
+		if satSub64(now, bar.at) < sweepMS {
+			wait = 60
+			break
+		}
+	}
+	for _, f := range a.counters.fields {
+		if f.visible && f.animation != nil {
+			delay := max(1, satSub64(f.animation.next, now))
+			if wait == 0 || delay < wait {
+				wait = delay
+			}
+		}
+	}
+	return time.Duration(wait) * time.Millisecond
+}
+
+func (b *BoardSession) capturePulse(frame *tui.Buffer) *tui.Buffer {
+	if b.AnimationDelay() == 0 {
+		return frame
+	}
+	b.app.pulse.base = frame
+	return b.app.replayPulse()
+}
+
+// Animate only uses held data. Counters change less often than moving
+// lights and require relayout of the aggregate digits.
+func (b *BoardSession) Animate(now uint64) *tui.Buffer {
+	a := b.app
+	base := a.pulse.base
+	if base == nil {
+		return nil
+	}
+	a.nowMS = now
+	for _, f := range a.counters.fields {
+		if f.visible && f.animation != nil && now >= f.animation.next {
+			frame := tui.EmptyBuffer(base.Area)
+			a.renderFrame(frame)
+			return b.capturePulse(frame)
+		}
+	}
+	return a.replayPulse()
+}
+
+func (a *boardApp) replayPulse() *tui.Buffer {
+	p := &a.pulse
+	out := *p.base
+	out.Content = slices.Clone(out.Content)
+	for _, n := range p.numbers {
+		if n.running(a.nowMS) {
+			n.paint(&out, ptr(n.value(a.nowMS)))
+		}
+	}
+	bright := a.role(clistyle.RoleText).WithoutModifier(tui.ModifierDim).WithModifier(tui.ModifierBold)
+	accent := a.role(clistyle.RoleAccent).WithoutModifier(tui.ModifierDim).WithModifier(tui.ModifierBold)
+	p.rail.paint(&out, a.nowMS, bright, a.role(clistyle.RoleWorking))
+	for _, bar := range p.bars {
+		bar.paint(&out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
+	}
+	for _, r := range p.routes {
+		if satSub64(a.nowMS, r.sample) >= 5000 {
+			continue
+		}
+		level := min(8, bits.Len64(r.volume)-1)
+		period := uint64(5200 - 450*level)
+		n := len(r.path)
+		count := min(1+level/2, max(1, n/14))
+		phase := int((a.nowMS+uint64(r.path[0])*13)%period) * n / int(period)
+		for i := range count {
+			head := (phase + i*n/count) % n
+			for _, at := range r.path[max(0, head-4-level):head] {
+				out.Content[at].Modifier |= tui.ModifierBold
+			}
+			c := &out.Content[r.path[head]]
+			c.Symbol = "›"
+			c.Modifier |= tui.ModifierBold
+		}
+	}
+	// New observations travel above the volume currents, including at crossings.
+	for _, r := range p.routes {
+		age := satSub64(a.nowMS, r.flight)
+		if r.flight == 0 || age >= 600 {
+			continue
+		}
+		head := min(len(r.path)-1, int(age)*len(r.path)/567)
+		for _, at := range r.path[max(0, head-6):head] {
+			out.Content[at].SetStyle(accent)
+		}
+		c := &out.Content[r.path[head]]
+		c.Symbol = "●"
+		c.SetStyle(bright)
+	}
+	return &out
+}

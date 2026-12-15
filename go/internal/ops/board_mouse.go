@@ -52,6 +52,14 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
+	if left(event, tui.MouseDown) && !a.modalOpen() && !a.searching && a.input == nil {
+		for _, area := range a.leaderboard.window {
+			if area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+				a.openLiveWindow(area)
+				return
+			}
+		}
+	}
 	if a.flow.open {
 		if a.overlayMouse(event) || a.leaderboard.mouse(event) {
 			return
@@ -79,6 +87,11 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	}
 	// Only the visible lift owns the pointer.
 	if a.moving != nil {
+		return
+	}
+	// The jump button covers transcript links, selections and keep controls.
+	if hit := a.conversation.jumpHit; hit != nil && !a.loading && !a.modalOpen() && left(event, tui.MouseDown) && hit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		a.scrollPane(PaneReplies, scrollStep{bottom: true})
 		return
 	}
 	if a.keepClick(event) {
@@ -111,6 +124,24 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
+		return
+	}
+	if event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown {
+		if !a.modalOpen() {
+			lines := 3
+			if event.Kind == tui.MouseScrollUp {
+				lines = -lines
+			}
+			for pane, drawn := range a.scrollFrame.drawn {
+				if drawn.area.Contains(tui.Position{X: event.Column, Y: event.Row}) && !a.collapsedPanes()[pane] {
+					a.scrollPane(pane, scrollStep{lines: lines})
+					if pane == PaneRows {
+						a.follow = false
+					}
+					break
+				}
+			}
+		}
 		return
 	}
 	if a.panelMouse(event) {

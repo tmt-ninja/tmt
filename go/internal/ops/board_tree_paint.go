@@ -520,6 +520,16 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				if paintActivityCells(buffer, cell, values, selected, look) && selected {
 					a.ink = append(a.ink, cell)
 				}
+				if row.Target.Kind == TargetMember {
+					a.memberBar(buffer, cell, row.Target.Identity, selected)
+				} else if a.liveBoard() {
+					for _, squad := range snapshot.Roster.Squads {
+						if squad.RoomID == row.Target.Room {
+							a.addSweep(buffer, cell, a.activityAt(squad.Members...))
+							break
+						}
+					}
+				}
 			}
 			for _, rect := range []*tui.Rect{painted.state, painted.task} {
 				if rect != nil {

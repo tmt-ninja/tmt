@@ -10,6 +10,8 @@ import (
 )
 
 type burnPanel struct {
+	pending     *ActivityWindow
+	window      []tui.Rect
 	area        tui.Rect
 	agents      bool
 	page, pages int
@@ -25,6 +27,13 @@ func (a *boardApp) groupStyle(driver string) tui.Style {
 	if driver == "" {
 		return tui.NewStyle()
 	}
+	return providerStyle(a.look, a.groupHue(driver))
+}
+
+func (a *boardApp) groupHue(driver string) string {
+	if driver == "" {
+		return ""
+	}
 	// Pick the first published hue in identity order without sorting on each paint.
 	var first, hue string
 	for id, member := range a.references.agents {
@@ -32,7 +41,7 @@ func (a *boardApp) groupStyle(driver string) tui.Style {
 			first, hue = id, member.hue
 		}
 	}
-	return providerStyle(a.look, hue)
+	return hue
 }
 
 func (p *burnPanel) toggle() { p.agents = !p.agents; p.page = 0 }
@@ -120,11 +129,10 @@ func paintLiveNumber(b *tui.Buffer, r tui.Rect, label string, style tui.Style) {
 }
 
 func (a *boardApp) instruments(screen tui.Rect) bool {
-	return screen.Width >= 88 && screen.Height >= 35 && a.liveBoard() && !a.flow.open
+	return screen.Width >= 88 && screen.Height >= 26 && a.liveBoard() && !a.isFramed()
 }
 
-func (a *boardApp) paintInstruments(b *tui.Buffer, r tui.Rect, u liveUsage, messages *uint64) {
-	muted := a.role(clistyle.RoleMuted)
+func (a *boardApp) paintCompactUsage(b *tui.Buffer, r tui.Rect, u liveUsage) {
 	mark := ""
 	if u.partial {
 		mark = "~"
@@ -135,40 +143,56 @@ func (a *boardApp) paintInstruments(b *tui.Buffer, r tui.Rect, u liveUsage, mess
 		agents = strconv.Itoa(len(u.leaders))
 	}
 	label := a.liveWindowLabel()
-	if r.Width < 88 || r.Height < 5 || a.flow.open && r.Height < 22 {
-		if r.Height >= 6 {
-			b.SetString(r.X, r.Y, strings.TrimRight(fit(" "+mark+total+" TOK / "+label+"   "+agents+" consuming", int(r.Width)), " "), a.role(clistyle.RoleWorking))
-		}
-		return
+	a.leaderboard.window = append(a.leaderboard.window, tui.NewRect(r.X, r.Y, min(r.Width, uint16(len(mark+total+label)+10)), 1))
+	b.SetString(r.X, r.Y, strings.TrimRight(fit(" "+mark+total+" TOK / "+label+" ▾   "+agents+" consuming", int(r.Width)), " "), a.role(clistyle.RoleWorking))
+}
+
+func (a *boardApp) paintInstruments(b *tui.Buffer, r tui.Rect, u liveUsage) {
+	muted := a.role(clistyle.RoleMuted)
+	label := a.liveWindowLabel()
+	mark := ""
+	if u.partial {
+		mark = "~"
 	}
-	third, value := "ONLINE", "-"
+	var total, agents, value *uint64
+	if len(u.rows) > 0 {
+		total, agents = &u.total, ptr(uint64(len(u.leaders)))
+	}
+	third := "ONLINE"
 	s := a.snapshot()
 	switch {
 	case a.flow.open:
 		third = "MESSAGES  /  1h"
-		if messages != nil {
-			value = liveCompact(*messages)
+		if a.flow.traffic != nil && !a.flow.failed {
+			value = ptr(a.flow.total)
 		}
 	case a.tab == TabActivity:
 		third = "PEAK TOK  /  " + label
 		if len(u.rows) > 0 {
-			value = liveCompact(u.peak)
+			value = &u.peak
 		}
 	case s != nil && s.ShellCounts.Complete && s.Roster.complete() && a.err == nil:
-		value = strconv.Itoa(s.ShellCounts.Online)
+		value = ptr(uint64(s.ShellCounts.Online))
 	}
 	col := min(max(r.Width/6, 17), 30)
 	first := max(min(2*col-15, 20), col)
 	x := r.X
-	for _, metric := range []struct {
-		title, value string
-		width        uint16
-		role         clistyle.Role
+	for index, metric := range []struct {
+		title string
+		value *uint64
+		width uint16
+		role  clistyle.Role
 	}{
-		{mark + "TOK  /  " + label, total, first, clistyle.RoleLink}, {"AGENTS  /  " + label, agents, 2*col - first, clistyle.RoleText}, {third, value, col, clistyle.RoleReview},
+		{mark + "TOK  /  " + label + " ▾", total, first, clistyle.RoleLink}, {"AGENTS  /  " + label, agents, 2*col - first, clistyle.RoleText}, {third, value, col, clistyle.RoleReview},
 	} {
+		if x == r.X {
+			a.leaderboard.window = append(a.leaderboard.window, tui.NewRect(x, r.Y, metric.width, 1))
+		}
 		b.SetString(x, r.Y, strings.TrimRight(fit(metric.title, int(metric.width)), " "), muted)
-		paintLiveNumber(b, tui.NewRect(x, r.Y+1, metric.width, 3), metric.value, a.role(metric.role).WithModifier(tui.ModifierBold))
+		area := tui.NewRect(x, r.Y+1, metric.width, 3)
+		number := &a.pulse.numbers[index]
+		number.sample(area, metric.title, metric.value, index == 0 || index == 2 && third != "ONLINE", a.role(metric.role).WithModifier(tui.ModifierBold), a.nowMS, a.motionEnabled())
+		number.paint(b, metric.value)
 		x += metric.width
 	}
 	names := map[string]bool{}
@@ -231,16 +255,17 @@ func (a *boardApp) paintBurn(b *tui.Buffer, r tui.Rect, u liveUsage) {
 	b.SetString(r.X+11, r.Y, " Agents ", right)
 	x := min(r.X+5, r.Right()-31)
 	w := int(r.Right() - 12 - x)
-	label := fmt.Sprintf("BURN / %s   %d/%d reporting", a.liveWindowLabel(), len(u.rows), u.expected)
+	label := fmt.Sprintf("BURN / %s ▾ %d/%d reporting", a.liveWindowLabel(), len(u.rows), u.expected)
 	switch {
 	case w >= 45 && !p.agents:
 		label += "  ·  5h/7d left"
 	case w >= 46 && p.pages > 1:
 		label += "  ·  4 switch"
 	case w < 30:
-		label = fmt.Sprintf("BURN / %s  %d/%d", a.liveWindowLabel(), len(u.rows), u.expected)
+		label = fmt.Sprintf("BURN / %s ▾ %d/%d", a.liveWindowLabel(), len(u.rows), u.expected)
 	}
 	b.SetString(x, r.Y+4, strings.TrimRight(fit(label, w), " "), muted)
+	p.window = append(p.window, tui.NewRect(x, r.Y+4, min(uint16(w), uint16(9+len(a.liveWindowLabel()))), 1))
 	if p.pages > 1 {
 		b.SetString(r.Right()-12, r.Y+4, fmt.Sprintf(" ‹ %s/%s › ", clistyle.Fit(strconv.Itoa(p.page+1), 3, clistyle.AlignCenter, clistyle.TruncateEnd), clistyle.Fit(strconv.Itoa(p.pages), 3, clistyle.AlignCenter, clistyle.TruncateEnd)), a.role(clistyle.RoleLink))
 	} else {

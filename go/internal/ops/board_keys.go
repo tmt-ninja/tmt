@@ -354,7 +354,7 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if a.input == nil && !a.modalOpen() && !a.searching && key.Code == tui.CharKey('W') && !key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) && a.bindings()["W"] == nil {
-		a.changeLiveSetting("board.live_window")
+		a.chooseLiveWindow(a.liveWindowChoice().Next())
 		return
 	}
 	if a.flowKey(key) {

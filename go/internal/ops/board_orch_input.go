@@ -109,6 +109,7 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		a.matrixAllow()
 	case name == "ReleaseHeld" && focus == sectionMatrix && (state.failure != nil || state.unavailable || state.snapshot() == nil || state.snapshot().sending.routes == nil):
 		// A failed route read: r reads again.
+		state.requested = nil
 		a.refreshWanted, a.work.explicit = true, true
 	case name == "AllowOnce" || name == "FocusHour" || name == "EndFocus" || name == "ReleaseHeld" && focus == sectionMatrix || name == "PlanToggle" && rules:
 		a.orchRequest(name)

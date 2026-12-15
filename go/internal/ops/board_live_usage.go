@@ -50,14 +50,16 @@ func (t liveTrend) spark(width int) string {
 }
 
 type liveProvider struct {
-	id      string
-	tokens  uint64
-	members int
-	trend   liveTrend
-	limit   *limitStanding
+	latest, burn uint64
+	id           string
+	tokens       uint64
+	members      int
+	trend        liveTrend
+	limit        *limitStanding
 }
 
 type liveUsage struct {
+	latest      map[string]uint64
 	rows        map[string]rateReading
 	trends      map[string]liveTrend
 	leaders     []string
@@ -70,7 +72,7 @@ type liveUsage struct {
 // liveUsageAt uses the same window for ranking, distinct consumers, coverage,
 // attribution and trend cells. Driver changes within a cell keep both portions.
 func (a *boardApp) liveUsageAt(now uint64) liveUsage {
-	u := liveUsage{rows: map[string]rateReading{}, trends: map[string]liveTrend{}}
+	u := liveUsage{rows: map[string]rateReading{}, trends: map[string]liveTrend{}, latest: map[string]uint64{}}
 	if a.snapshot() == nil {
 		return u
 	}
@@ -131,6 +133,8 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 			if b.tokens == 0 {
 				continue
 			}
+			at := *b.slot * rateSlotMS
+			u.latest[id] = max(u.latest[id], at)
 			if exact {
 				trend[cell] = ptr(b.tokens + valueOrZero(trend[cell]))
 			}
@@ -139,6 +143,10 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 					return
 				}
 				g := group(name)
+				g.latest = max(g.latest, at)
+				if m.lastBurn/rateSlotMS == *b.slot {
+					g.burn = max(g.burn, m.lastBurn)
+				}
 				if !seen[name] {
 					g.members++
 					seen[name] = true

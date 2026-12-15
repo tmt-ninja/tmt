@@ -11,7 +11,7 @@ import (
 
 // Agents usage projections for the tree (agents_live.rs): each member's
 // activity cells over the activity window and squad sums. The burn cue,
-// row flashes and count-up ease are motion; they join with the run loop.
+// row flashes and count-up ease use the board's frame clock.
 
 func (w ActivityWindow) tokenWindow() TokenWindow {
 	return [...]TokenWindow{60_000, 300_000, 600_000, 1_800_000, 3_600_000}[w]
@@ -202,7 +202,7 @@ func (a *boardApp) observeBurn(observations map[string]*bool, now uint64) {
 		case update == nil:
 			delete(a.burn, id)
 		case *update:
-			a.burn[id] = now + 30_000
+			a.burn[id] = now + burnCueMS
 		}
 	}
 }

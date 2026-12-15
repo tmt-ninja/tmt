@@ -4,14 +4,37 @@ Read when you use the Home dashboard, the Activity tab, Digest time or its owner
 
 ## Live board
 
-Unicode terminals show Flow by default. At 88 columns and 35 rows or more,
-Agents and Activity also show a 60-second usage panel. Click Providers or Agents
-or press `4` to switch rankings. Provider quota and exhaustion estimates depend
-on available readings. A missing reading does not mean zero.
+Unicode terminals offer Flow by default. At 88 columns and 26 rows or more,
+Agents, Activity and Flow share a usage panel. Click the arrow by TOK or BURN
+to select 60s (default), 5m, 10m, 30m or 1h. Unbound `W` cycles these choices.
+The board saves the window in `board.live_window`. The panel and live Flow
+share it. Older activity fades as it approaches the end of the window.
+Click Providers or Agents or press `4` to switch rankings. Provider quota
+and exhaustion estimates depend on available readings. A missing reading
+does not mean zero.
 
-Press `3` to open Flow when the key is unbound. The live view shows observed
-increases over two minutes. Press `H` for the past hour, use ←/→ to page,
-and press Esc to return. Use [Settings](keys.md) for the classic layout.
+A fresh token gain sends `━━▸` across the divider. Its right side shows
+message history even when no new messages have arrived. `MSG ~1h` uses
+Core's half-hour buckets, oldest first. The first starts at the half hour
+at or before the hour cutoff and the last is still filling. `OBS` shows
+increases observed over the selected window while the panel or Flow is
+visible. At 120 columns or more both fit. On smaller panels OBS takes
+the place of history when there are new messages. Their counts overlap.
+
+The large digits count toward each new reading. On Agents and Activity,
+a highlight sweeps across the small bars when the board observes work,
+recent session activity, incoming or outgoing messages, or new token use.
+It brightens the existing bars without changing their height or background.
+The sweep stops six seconds after the last observation. On truecolor terminals
+the newest bars glow gently until 30 seconds have passed. At rest, older
+bars stay dimmer than newer ones.
+
+Press `3` to open Flow when the key is unbound. It shows the past hour while
+the first 30 seconds of live observations accumulate. In live mode, only
+observed increases in the selected window contribute to routes. A moving dot
+marks a new increase and chevrons show volume. Press `H` to toggle hourly
+history, use ←/→ to page and press Esc to return. Use [Settings](keys.md)
+for the classic layout or to turn off motion.
 
 ## Home dashboard
 
@@ -100,6 +123,10 @@ and opens only the focused one. Tab moves Chart → Agents → matrix → deck,
 Shift+Tab goes back, and both reach only areas drawn at the current size. The
 focused area's heading is lit. In every area ↑↓, Home and End move the selection
 and stop at the first and last row; the Range control selects 1d, 7d or 30d.
+
+In **Agents by TOK**, a leading `≥` marks a lower bound when some usage or
+savings data is missing. The `all` row shows a positive HELD total only when
+every agent has a current count. A blank HELD cell can mean zero or unknown.
 
 The context panel is never focused. For the selected agent it says why the agent
 behaves as it does: only settings a rule or person changed, each with the rule that

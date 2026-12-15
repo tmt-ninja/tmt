@@ -21,14 +21,14 @@ func TestActivityLiveWindow(t *testing.T) {
 		if a.liveWindowLabel() != label || a.liveWindow() != []TokenWindow{60000, 300000, 600000, 1800000, 3600000, 60000}[i] {
 			t.Fatalf("window %d = %s, %d", i, a.liveWindowLabel(), a.liveWindow())
 		}
-		if _, err := c.saveLiveSetting(prefs, "board.live_window"); err != nil {
+		if _, err := c.saveLiveSetting(prefs, "board.live_window", prefs.LiveWindow.Next()); err != nil {
 			t.Fatal(err)
 		}
 		c, err = ReadConfig(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.saveLiveSetting(prefs, "board.live_window"); err == nil {
+		if _, err := c.saveLiveSetting(prefs, "board.live_window", prefs.LiveWindow.Next()); err == nil {
 			t.Fatal("accepted stale save")
 		}
 	}
@@ -39,7 +39,7 @@ func TestActivityLiveWindow(t *testing.T) {
 		t.Fatal("invalid range accepted")
 	}
 	prefs, _ := c.WorkspacePreferences()
-	if _, err := c.saveLiveSetting(prefs, "board.live_board"); err != nil {
+	if _, err := c.saveLiveSetting(prefs, "board.live_board", prefs.LiveWindow); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)
@@ -70,6 +70,65 @@ func TestActivityLiveWindowKey(t *testing.T) {
 		if len(a.jobs) != 1 {
 			t.Fatal("consumed typed text")
 		}
+	}
+}
+
+func TestPulseDropdownAndRapidKeys(t *testing.T) {
+	path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+	core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
+printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	draw := func() string {
+		frame := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+		a.renderFrame(frame)
+		lines, _ := encodeFrame(frame)
+		return strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
+	}
+	click := func(r tui.Rect) {
+		b.Input(tui.MouseInputEvent(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: r.Right() - 1, Row: r.Y}))
+	}
+	choose := func(index int, want string) {
+		t.Helper()
+		draw()
+		click(a.leaderboard.window[1])
+		if s := draw(); !strings.Contains(s, liveWindowMenu) || !strings.Contains(s, "30m") {
+			t.Fatal(s)
+		}
+		list := a.menu.surface.state.frame.List
+		click(list.Geometry[index].Visible)
+		if s := draw(); a.menu != nil || !strings.Contains(s, "TOK / "+want+" ▾") || !strings.Contains(s, "BURN / "+want+" ▾") {
+			t.Fatal(s)
+		}
+	}
+	flush := func() {
+		t.Helper()
+		if len(a.jobs) != 1 {
+			t.Fatalf("expected one pending save, got %d", len(a.jobs))
+		}
+		job := a.jobs[0]
+		a.jobs = nil
+		job.work(core)(a)
+	}
+	choose(4, "1h")
+	choose(0, "60s")
+	flush()
+	flush()
+	for _, label := range []string{"5m", "10m", "30m", "1h", "60s"} {
+		b.Input(tui.KeyInputEvent(tui.CharKey('W'), 0))
+		if !strings.Contains(draw(), "TOK / "+label+" ▾") {
+			t.Fatal(label)
+		}
+	}
+	flush()
+	flush()
+	c, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := c.WorkspacePreferences()
+	if err != nil || prefs.LiveWindow != ActivityMinute || len(a.jobs) != 0 || a.leaderboard.pending != nil {
+		t.Fatalf("saved window %v err %v", prefs.LiveWindow, err)
 	}
 }
 

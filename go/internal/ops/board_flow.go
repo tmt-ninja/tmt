@@ -11,19 +11,32 @@ type flowGain struct{ at, n uint64 }
 type liveFlow struct {
 	open, history, failed, reading bool
 	traffic                        *exchangeTraffic
+	halfHours                      []uint64
+	total                          uint64
 	next                           time.Time
 	first                          uint64
+	sampled                        uint64
+	flights                        map[flowRoute]uint64
+	recent                         map[string]uint64
 	gains                          map[flowRoute][]flowGain
 	page, pages                    int
 	heat                           flowHeat
 }
 
-func readFlow(doc any) *exchangeTraffic {
+const flowBucketMS = 30 * 60 * 1000
+
+func readFlow(doc any) (*exchangeTraffic, []uint64) {
 	since, ok := U64(Path(doc, "sinceMs"))
 	at, valid := U64(Path(doc, "observedAtMs"))
 	rows, listed := Arr(Path(doc, "rows"))
 	if !ok || !valid || !listed || at < since {
-		return nil
+		return nil, nil
+	}
+	// Core rounds the start down to a UTC half-hour boundary. Keep each
+	// bucket (including the current partial one) at its actual resolution.
+	var halfHours []uint64
+	if step, ok := U64(Path(doc, "bucketMs")); ok && step == flowBucketMS && at-since < liveHourMS+step {
+		halfHours = make([]uint64, (at-since)/step+1)
 	}
 	var pairs []trafficFlow
 	participant := func(v any) (*string, bool) {
@@ -40,20 +53,33 @@ func readFlow(doc any) *exchangeTraffic {
 		kind, k := Str(Path(row, "kind"))
 		count, c := U64(Path(row, "count"))
 		if !ok || start < since || start > at || !f || !t || !k || !c {
-			return nil
+			return nil, nil
 		}
 		if kind == "talk" || kind == "reply" {
+			if len(halfHours) > 0 {
+				bin := (start - since) / flowBucketMS
+				if (start-since)%flowBucketMS != 0 || count+halfHours[bin] < count {
+					return nil, nil
+				}
+				halfHours[bin] += count
+			}
 			pairs = append(pairs, trafficFlow{from, to, count})
 		}
 	}
 	traffic, err := newExchangeTraffic(since, at, pairs)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return traffic
+	return traffic, halfHours
 }
 
 func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
+	f.flights = nil
+	for id, at := range f.recent {
+		if satSub64(now, at) >= burnCueMS {
+			delete(f.recent, id)
+		}
+	}
 	if next == nil {
 		f.failed = true
 		return false
@@ -64,7 +90,7 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 	}
 	changed := false
 	for route, bins := range f.gains {
-		for len(bins) > 0 && satSub64(now, bins[0].at) >= 120000 {
+		for len(bins) > 0 && satSub64(now, bins[0].at) >= liveHourMS {
 			bins = bins[1:]
 		}
 		if len(bins) == 0 {
@@ -73,7 +99,10 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 			f.gains[route] = bins
 		}
 	}
-	if f.traffic != nil && !f.failed {
+	// A slow read can still establish a gain. Only fresh comparisons
+	// animate a delivery. Never bridge a failed read or a long absence.
+	elapsed := satSub64(now, f.sampled)
+	if f.traffic != nil && !f.failed && elapsed < 60_000 {
 		for _, edge := range next.flows {
 			if edge.sender == nil || edge.recipient == nil {
 				continue
@@ -84,9 +113,20 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 				continue
 			}
 			changed = true
+			if elapsed < 5000 {
+				if f.flights == nil {
+					f.flights = map[flowRoute]uint64{}
+				}
+				f.flights[key] = now
+				if f.recent == nil {
+					f.recent = map[string]uint64{}
+				}
+				f.recent[key.from], f.recent[key.to] = now, now
+			}
 			bins := f.gains[key]
 			if len(bins) > 0 && bins[len(bins)-1].at/5000 == now/5000 {
 				bins[len(bins)-1].n += edge.count - old
+				bins[len(bins)-1].at = now
 			} else {
 				bins = append(bins, flowGain{now, edge.count - old})
 			}
@@ -94,28 +134,41 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 		}
 	}
 	f.traffic, f.failed = next, false
+	f.total = 0
+	for _, edge := range next.flows {
+		f.total += edge.count
+	}
+	f.sampled = now
 	return changed
+}
+
+func (a *boardApp) showsTraffic() bool {
+	return !a.isFramed() && (a.flow.open || a.instruments(a.screen))
 }
 
 func (a *boardApp) flowJob(now time.Time) (LaneJob, bool) {
 	f := &a.flow
-	if !f.open || f.reading || now.Before(f.next) {
+	if !a.showsTraffic() || f.reading || now.Before(f.next) {
 		return LaneJob{}, false
 	}
 	f.reading = true
 	return LaneJob{work: func(core *Core) func(*boardApp) {
 		start := time.Now()
-		doc, err := core.JSONWithin([]string{"x", "flow", "--since", "1h", "--bucket", "1h"}, 2*time.Second)
+		doc, err := core.JSONWithin([]string{"x", "flow", "--since", "1h", "--bucket", "30m"}, 2*time.Second)
 		var result *exchangeTraffic
+		var halfHours []uint64
 		if err == nil {
-			result = readFlow(doc)
+			result, halfHours = readFlow(doc)
 		}
 		elapsed := time.Since(start)
 		return func(a *boardApp) {
 			f := &a.flow
 			f.reading = false
-			if !f.open {
+			if !a.showsTraffic() {
 				return
+			}
+			if result != nil {
+				f.halfHours = halfHours
 			}
 			delay := time.Second
 			if f.apply(result, nowMS()) {

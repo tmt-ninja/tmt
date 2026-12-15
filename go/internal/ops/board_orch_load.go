@@ -247,7 +247,7 @@ func (r orchRead) equal(o orchRead) bool {
 // orchReadJob is the Activity tab's read on the read lane (app.rs
 // selected_read): asked again when the read changes or a view arrives.
 func (a *boardApp) orchReadJob(now time.Time) (LaneJob, bool) {
-	if a.tab != TabActivity || a.unreadOverlay != nil {
+	if a.tab != TabActivity || a.flow.open || a.snapshot() == nil || a.unreadOverlay != nil {
 		return LaneJob{}, false
 	}
 	a.orch.tick(uint64(now.UnixMilli()))
@@ -259,9 +259,16 @@ func (a *boardApp) orchReadJob(now time.Time) (LaneJob, bool) {
 	return LaneJob{work: func(core *Core) func(a *boardApp) {
 		observation := read.complete(core)
 		return func(a *boardApp) {
-			if a.tab == TabActivity && a.orch.read().equal(read) {
-				a.orch.apply(read, observation)
+			// The user may have switched tabs while the read was running.
+			// Keep the current result, but never supersede a newer request.
+			if a.orch.requested != &read {
+				return
 			}
+			if !a.orch.read().equal(read) {
+				a.orch.requested = nil
+				return
+			}
+			a.orch.apply(read, observation)
 		}
 	}}, true
 }

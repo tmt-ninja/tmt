@@ -1,6 +1,26 @@
 package ops
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+const liveWindowMenu = "Pulse window"
+
+func (a *boardApp) openLiveWindow(anchor tui.Rect) {
+	current := a.liveWindowChoice()
+	menu := &boardMenu{title: liveWindowMenu, anchor: &anchor, selected: int(current)}
+	for i := range activityWindowArguments {
+		w := ActivityWindow(i)
+		label := w.liveLabel()
+		if w == current {
+			label += "  ✓"
+		}
+		menu.entries = append(menu.entries, boardMenuEntry{label: label, window: &w})
+	}
+	a.menu = menu
+}
 
 const liveWindowError = "Use 60s, 5m, 10m, 30m or 1h for board.live_window."
 
@@ -20,6 +40,9 @@ func (w ActivityWindow) liveLabel() string {
 }
 
 func (a *boardApp) liveWindowChoice() ActivityWindow {
+	if pending := a.leaderboard.pending; pending != nil {
+		return *pending
+	}
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.LiveWindow
 	}
@@ -34,7 +57,7 @@ func (a *boardApp) liveBoard() bool {
 
 // Compare the displayed values before using the settings writer. Its
 // byte-level check covers races between this read and publication.
-func (c *Config) saveLiveSetting(expected OpsPreferences, key string) (OpsPreferences, *SquadError) {
+func (c *Config) saveLiveSetting(expected OpsPreferences, key string, window ActivityWindow) (OpsPreferences, *SquadError) {
 	current, err := c.WorkspacePreferences()
 	if err != nil {
 		return current, err
@@ -48,7 +71,7 @@ func (c *Config) saveLiveSetting(expected OpsPreferences, key string) (OpsPrefer
 		current.LiveBoardOff = !current.LiveBoardOff
 		value = strconv.FormatBool(!current.LiveBoardOff)
 	case "board.live_window":
-		current.LiveWindow = current.LiveWindow.Next()
+		current.LiveWindow = window
 		value = current.LiveWindow.liveLabel()
 	default:
 		return current, invalidConfig("Unknown live board setting.")
@@ -57,31 +80,54 @@ func (c *Config) saveLiveSetting(expected OpsPreferences, key string) (OpsPrefer
 	return current, err
 }
 
+// While a write is on the lane, preview the latest choice immediately.
+func (a *boardApp) chooseLiveWindow(window ActivityWindow) {
+	if a.snapshot() == nil || window == a.liveWindowChoice() {
+		return
+	}
+	waiting := a.leaderboard.pending != nil
+	a.leaderboard.pending = &window
+	a.leaderboard.page, a.flow.page = 0, 0
+	if !waiting {
+		a.changeLiveSetting("board.live_window")
+	}
+}
+
 func (a *boardApp) changeLiveSetting(key string) {
 	snapshot := a.snapshot()
 	if snapshot == nil {
 		return
 	}
 	expected := snapshot.Preferences
+	window := a.liveWindowChoice()
 	a.submit("Saving live board settings…", func(core *Core) func(*boardApp) {
 		c, err := LoadConfig(core)
 		var saved OpsPreferences
 		if err == nil {
-			saved, err = c.saveLiveSetting(expected, key)
+			saved, err = c.saveLiveSetting(expected, key, window)
 		}
 		return func(a *boardApp) {
+			requested := a.liveWindowChoice()
+			if key == "board.live_window" {
+				a.leaderboard.pending = nil
+			}
 			if err != nil {
 				a.say(err.Message)
+				a.refreshWanted = true
 				return
 			}
 			if snap := a.snapshot(); snap != nil {
 				snap.Preferences.LiveWindow = saved.LiveWindow
 				snap.Preferences.LiveBoardOff = saved.LiveBoardOff
 			}
-			a.refreshWanted = true
 			if key == "board.live_window" {
-				a.say("Live window: " + saved.LiveWindow.liveLabel() + " · W change")
+				if requested != saved.LiveWindow {
+					a.chooseLiveWindow(requested)
+					return
+				}
+				a.say("Live window: " + saved.LiveWindow.liveLabel())
 			} else {
+				a.refreshWanted = true
 				a.say("Live board setting saved.")
 			}
 		}

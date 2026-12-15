@@ -125,6 +125,10 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 
 // menuChoose runs one entry (App::choose for the menus this board builds).
 func (a *boardApp) menuChoose(entry boardMenuEntry) {
+	if entry.window != nil {
+		a.chooseLiveWindow(*entry.window)
+		return
+	}
 	if entry.rowAction != nil {
 		a.chooseRowAction(entry)
 		return

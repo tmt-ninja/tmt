@@ -128,6 +128,7 @@ type rateAttribution struct {
 }
 
 type rateMember struct {
+	lastBurn       uint64 // Positive live delta only. History is never a new event.
 	previous       *rateCounter
 	blocked        bool
 	reporter       bool
@@ -455,8 +456,9 @@ func (r *boardRate) seed(input rateInput, seeds map[string]*historySeed, now uin
 	}
 }
 
-// sample takes one receipt-time reading of every member's counters.
-func (r *boardRate) sample(input rateInput, now uint64) {
+// sample returns only positive deltas between comparable live counters.
+func (r *boardRate) sample(input rateInput, now uint64) uint64 {
+	var gained uint64
 	r.lastSuccess = ptr(now)
 	r.retain(input)
 	for _, id := range sortedKeys(input.resumes) {
@@ -496,6 +498,10 @@ func (r *boardRate) sample(input rateInput, now uint64) {
 		if continuous {
 			evidence, gap = previous.complete && next.complete, !previous.complete || !next.complete
 			tokens = next.input - previous.input + next.output - previous.output
+			if tokens > 0 {
+				gained += tokens
+				state.lastBurn = now
+			}
 		}
 		if state.began == nil {
 			state.began = ptr(now)
@@ -504,6 +510,7 @@ func (r *boardRate) sample(input rateInput, now uint64) {
 		state.previous, state.blocked = &next, false
 		state.interval(state.sampled, now, evidence, gap, tokens, provider, r.slots)
 	}
+	return gained
 }
 
 func (r *boardRate) retain(input rateInput) {

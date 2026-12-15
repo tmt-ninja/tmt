@@ -725,3 +725,56 @@ func oneTurnCase(t *testing.T, scene string, look Look) *boardApp {
 	drawTall(app)
 	return app
 }
+
+func TestChatScrollAndJumpInput(t *testing.T) {
+	a := conversationFixture(t, boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	var trace BoardTrace
+	draw := func() string {
+		frame := b.Draw(160, 36)
+		lines, _ := encodeFrame(frame)
+		return strings.Join(lines, "\n")
+	}
+	send := func(raw string) string {
+		e, n, ok := tui.DecodeInputEvent([]byte(raw))
+		if !ok || n != len(raw) {
+			t.Fatalf("decode %q", raw)
+		}
+		trace.Input(b, e)
+		return draw()
+	}
+	tail := draw()
+	body := a.scrollFrame.drawn[PaneReplies].area
+	end := a.scrollOffset(PaneReplies)
+	if end < 10 || !strings.Contains(tail, "worker line 089") {
+		t.Fatal(tail)
+	}
+	wheel := func(code int) string { return send(fmt.Sprintf("\x1b[<%d;%d;%dM", code, body.X+2, body.Y+2)) }
+	earlier := wheel(64)
+	if earlier == tail || a.scrollOffset(PaneReplies) != end-3 || !strings.Contains(earlier, "Jump to latest") || a.focused() != PaneRows {
+		t.Fatal(earlier)
+	}
+	if frame := wheel(65); !strings.Contains(frame, "worker line 089") || a.conversation.jumpHit != nil {
+		t.Fatal(frame)
+	}
+	wheel(64)
+	hit := a.conversation.jumpHit
+	if frame := send(fmt.Sprintf("\x1b[<0;%d;%dM", hit.X+1, hit.Y+1)); !strings.Contains(frame, "worker line 089") || a.conversation.jumpHit != nil {
+		t.Fatal(frame)
+	}
+	prev := send("\t")
+	if a.focused() != PaneReplies {
+		t.Fatal(prev)
+	}
+	page := a.pageLines(PaneReplies)
+	for _, tc := range []struct {
+		key    string
+		offset int
+	}{{"A", end - 1}, {"B", end}, {"5~", end - page}, {"6~", end}, {"H", 0}, {"F", end}} {
+		frame := send("\x1b[" + tc.key)
+		if frame == prev || a.scrollOffset(PaneReplies) != tc.offset || (a.conversation.jumpHit == nil) != (tc.offset == end) {
+			t.Fatalf("key %s offset %d want %d\n%s", tc.key, a.scrollOffset(PaneReplies), tc.offset, frame)
+		}
+		prev = frame
+	}
+}
