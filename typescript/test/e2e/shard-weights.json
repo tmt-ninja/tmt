@@ -21,7 +21,6 @@
     "executable-selection.e2e.test.ts": 11,
     "extension-api.e2e.test.ts": 3,
     "extension-upgrade-notice.e2e.test.ts": 13,
-    "grouped-session.e2e.test.ts": 4,
     "hand-resume.e2e.test.ts": 43,
     "identity-lifecycle.e2e.test.ts": 15,
     "large-session.e2e.test.ts": 17,
