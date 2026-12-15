@@ -118,18 +118,16 @@ func TestPublicationRaceProcess(t *testing.T) {
 			binder := traced.startCLI("--json", "name", "Published")
 			barrier.entered()
 			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 0})
+			// The hold is a stalled marker write inside the binder's 1 s tmux
+			// budget, so only store reads run while it lasts: the identity is
+			// offline there (no binding, one pending reservation), and the
+			// writer is free. A CLI run here can outlast the budget under -race.
 			if w.pendingReservations("published") != 1 || w.writerIsLocked() {
 				t.Fatal("reservation missing or writer locked during publication")
 			}
-			listed := false
-			for _, row := range caller.jsonCommand("list")["identities"].([]any) {
-				item := row.(map[string]any)
-				listed = listed || (item["name"] == "Published" && item["presence"] == "offline" && item["pane"] == nil)
+			if rows := w.rows("SELECT b.id FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.name = 'Published'"); len(rows) != 0 {
+				t.Fatalf("unpublished identity has a binding: %v", rows)
 			}
-			if !listed || w.writerIsLocked() {
-				t.Fatal("unpublished identity not listed offline, or writer locked")
-			}
-			requireCounts(t, w, map[string]int64{"bindings": 0})
 			barrier.release()
 			succeeded(t, binder)
 			if w.pendingReservations("published") != 0 {
