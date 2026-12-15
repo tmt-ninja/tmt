@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"strconv"
-	"strings"
-
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -278,50 +275,41 @@ func (b *Buffer) SetString(x, y uint16, s string, style Style) {
 	}
 }
 
-// ScreenStyle resolves a clistyle.Role through theme and depth into a Style.
+// ScreenStyle resolves a clistyle.Role through theme and depth into a Style:
+// the cell form of what theme.Paint writes.
 func ScreenStyle(theme clistyle.Theme, role clistyle.Role, depth clistyle.Depth) Style {
-	painted := theme.Paint(role, depth, "x")
-	if painted == "x" || !strings.HasPrefix(painted, "\x1b[") {
-		return NewStyle()
-	}
-	end := strings.IndexByte(painted, 'm')
-	if end < 0 {
-		return NewStyle()
-	}
-	params := strings.Split(painted[2:end], ";")
-	nums := make([]int, 0, len(params))
-	for _, p := range params {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return NewStyle()
+	ink := theme.Ink(role, depth)
+	switch ink.Kind {
+	case clistyle.InkRGB:
+		color := RGBColor(uint8(ink.RGB>>16), uint8(ink.RGB>>8), uint8(ink.RGB))
+		if ink.Background {
+			return NewStyle().WithBg(color)
 		}
-		nums = append(nums, n)
+		return NewStyle().WithFg(color)
+	case clistyle.InkSGR:
+		return sgrStyle(int(ink.SGR))
 	}
+	return NewStyle()
+}
+
+// sgrStyle is one SGR code as a cell style.
+func sgrStyle(code int) Style {
 	st := NewStyle()
-	for i := 0; i < len(nums); i++ {
-		code := nums[i]
-		switch {
-		case code == 1:
-			st = st.WithModifier(ModifierBold)
-		case code == 2:
-			st = st.WithModifier(ModifierDim)
-		case code == 7:
-			st = st.WithModifier(ModifierReversed)
-		case code >= 30 && code <= 37:
-			st = st.WithFg(ansiColor(code - 30))
-		case code >= 90 && code <= 97:
-			st = st.WithFg(ansiColor(code - 90 + 8))
-		case code >= 40 && code <= 47:
-			st = st.WithBg(ansiColor(code - 40))
-		case code >= 100 && code <= 107:
-			st = st.WithBg(ansiColor(code - 100 + 8))
-		case code == 38 && i+4 < len(nums) && nums[i+1] == 2:
-			st = st.WithFg(RGBColor(uint8(nums[i+2]), uint8(nums[i+3]), uint8(nums[i+4])))
-			i += 4
-		case code == 48 && i+4 < len(nums) && nums[i+1] == 2:
-			st = st.WithBg(RGBColor(uint8(nums[i+2]), uint8(nums[i+3]), uint8(nums[i+4])))
-			i += 4
-		}
+	switch {
+	case code == 1:
+		st = st.WithModifier(ModifierBold)
+	case code == 2:
+		st = st.WithModifier(ModifierDim)
+	case code == 7:
+		st = st.WithModifier(ModifierReversed)
+	case code >= 30 && code <= 37:
+		st = st.WithFg(ansiColor(code - 30))
+	case code >= 90 && code <= 97:
+		st = st.WithFg(ansiColor(code - 90 + 8))
+	case code >= 40 && code <= 47:
+		st = st.WithBg(ansiColor(code - 40))
+	case code >= 100 && code <= 107:
+		st = st.WithBg(ansiColor(code - 100 + 8))
 	}
 	return st
 }

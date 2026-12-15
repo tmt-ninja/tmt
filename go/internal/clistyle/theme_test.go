@@ -112,7 +112,7 @@ func TestThemeAndMarkRegistryMatchDesignTokens(t *testing.T) {
 		if parsePaint(token.Dark) != (paint{paintHex, style.dark}) || parsePaint(token.Light) != (paint{paintHex, style.light}) {
 			t.Errorf("RGB role %s differs from the design", style.name)
 		}
-		terminal := parsePaint(token.Terminal).apply(style.background, ANSI16, "x")
+		terminal := parsePaint(token.Terminal).ink(style.background, ANSI16).Paint("x")
 		if terminal != (Theme{Base: ThemeTerminal}).Paint(Role(id), ANSI16, "x") {
 			t.Errorf("terminal role %s differs from the design", style.name)
 		}
