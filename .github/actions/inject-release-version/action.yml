@@ -35,12 +35,25 @@ runs:
   using: composite
   steps:
     - name: Validate injection phase
+      id: phase
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
         PHASE: ${{ inputs.phase }}
+        PRODUCT: ${{ inputs.product }}
+        SOURCE_ROOT: ${{ inputs.source-root }}
       run: |
         case "$PHASE" in prepare|verify) ;; *) echo 'Unknown version-injection phase.' >&2; exit 1 ;; esac
+        # Historical Ops cuts without a Go version file still use Cargo.
+        if [ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ] && { [ "$PRODUCT" != ops ] || [ ! -f "$SOURCE_ROOT/go/internal/ops/VERSION" ]; }; then
+          echo 'cargo=true' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Set up Go for the reviewed Cargo manifest editor
+      if: steps.phase.outputs.cargo == 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ inputs.tooling-root }}/go/go.mod
+        cache: false
     # The caller owns pinned Node setup for the verification host.
     - name: Build the reviewed TOML helper and inject the draft version
       id: inject
@@ -53,16 +66,14 @@ runs:
         RELEASE_TAG: ${{ inputs.tag }}
         SOURCE_ROOT: ${{ inputs.source-root }}
         TOOLING_ROOT: ${{ inputs.tooling-root }}
+        CARGO_MANIFEST: ${{ steps.phase.outputs.cargo }}
         TMT_RELEASE_DECLARATION: ${{ inputs.declaration }}
       run: |
         set -euo pipefail
         source_checkout=$(cd "$SOURCE_ROOT" && pwd)
         tooling_checkout=$(cd "$TOOLING_ROOT" && pwd)
-        if [ "$PRODUCT" != cli ]; then
-          # Helper and release builds share this job's Cargo target; the helper is tooling only.
-          export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$tooling_checkout/rust/target}"
-          sh "$tooling_checkout/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --locked --manifest-path "$tooling_checkout/rust/Cargo.toml"
-          cargo +1.97.0 build --offline --locked -p tmt-release-tool --bin release-version --manifest-path "$tooling_checkout/rust/Cargo.toml"
+        if [ "$CARGO_MANIFEST" = true ]; then
+          (cd "$tooling_checkout/go" && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version)
           sh "$tooling_checkout/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --locked --manifest-path "$source_checkout/rust/Cargo.toml"
         fi
         snapshot="$RUNNER_TEMP/release-version-state.json"
@@ -92,5 +103,4 @@ runs:
         set -euo pipefail
         source_checkout=$(cd "$SOURCE_ROOT" && pwd)
         tooling_checkout=$(cd "$TOOLING_ROOT" && pwd)
-        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$tooling_checkout/rust/target}"
         node "$tooling_checkout/typescript/scripts/release-version-injection.mjs" verify "$source_checkout" "$RUNNER_TEMP/release-version-state.json" | tee "$RUNNER_TEMP/version-gate-verify.json"

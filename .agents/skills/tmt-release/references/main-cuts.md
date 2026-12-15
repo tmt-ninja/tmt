@@ -107,7 +107,7 @@ secrets or publication privileges enter PR jobs. The runtime producer transfers
 the private TOML binary separately for ordinary tooling fixtures.
 
 ```bash
-(cd rust && cargo build --locked -p tmt-release-tool --bin release-version && cargo test --locked -p tmt-release-tool --bin release-version)
+(cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version && go test -mod=readonly ./cmd/release-version)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/release-mode.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-version-injection.test.ts test/tooling/ci-scope.test.ts test/tooling/release-workflow.test.ts test/tooling/repository-layout.test.ts)
 (cd typescript && corepack pnpm check:tooling)
 actionlint .github/workflows/release.yml .github/workflows/release-version-injection.yml .github/workflows/native-release.yml .github/workflows/native-release-bundle.yml .github/workflows/native-release-prepare.yml .github/workflows/release-rehearsal.yml .github/workflows/native-release-upgrade.yml
@@ -119,8 +119,8 @@ release PR parent cuts for CLI alpha.44→45/45→46 and Squad alpha.12→13; pr
 never maps tags through those parents.
 
 For authorized local proof, follow the shared-host build/disk rules and use one
-Cargo target. Build `tmt-release-tool` first; Node finds its `release-version`
-binary at that target's `debug/` (or default `rust/target/debug/`).
+Cargo target. Build the private Go helper first. Node reads `go/bin/release-version`
+from the reviewed tooling checkout, independently of the Cargo target.
 The TOML helper uses the module's 60-second process bound to allow cold process
 startup; timeout, signal and nonzero-exit failures still fail the source gate.
 Run
@@ -169,8 +169,8 @@ bounded read/write timeouts, including Darwin. Only Colab loads the app proof,
 keeping the minimal CLI verifier image independent. Preserve complete readiness JSON
 publication and fixture-owned GitHub output/summary destinations.
 
-For wiring changes, build the nativecompat Go CLI and build Herdr,
-`tmt-release-tool` and the `colab-runtime-fixture` example in the worktree's
+For wiring changes, build the nativecompat Go CLI and the Go helper above.
+Build Herdr and the `colab-runtime-fixture` example in the worktree's
 Cargo target. Set absolute
 `TMT_TEST_COLAB_FIXTURE` when the target differs from `rust/target`. Then run:
 
@@ -260,8 +260,8 @@ closure and component ownership, including private-leaf consumers. Historical cu
 with Cargo companions, extension checks and all-product reads still use Cargo.
 Its `--quiet` invocation suppresses informational package-cache lock waits;
 command failures and unexpected diagnostics still reject incomplete evidence.
-The private infra-owned `tmt-release-tool` owns TOML parsing and
-format-preserving version edits (`serde_json`/`toml_edit` only); it is neither
+The private Infra command `go/cmd/release-version` owns TOML parsing and
+format-preserving version edits with `go-toml/v2`. It is neither
 published nor distributed, and no product may depend on it in any dependency
 kind. Runtime fixture producers transfer it separately.
 
@@ -383,7 +383,7 @@ CARGO_TARGET_DIR=<worktree-target> corepack pnpm exec vp test run --config vites
 corepack pnpm check:tooling
 ```
 
-Build `tmt-release-tool --bin release-version` in that target first for the
+Build `go/bin/release-version` as shown above for the
 source-gate fixtures. These tests exercise scope-skip evidence and durable hold
 markers without dispatching a release workflow; they grant no recovery authorization.
 

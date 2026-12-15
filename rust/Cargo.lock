@@ -2632,14 +2632,6 @@ name = "tmt-pty-protocol"
 version = "5.0.0-dev"
 
 [[package]]
-name = "tmt-release-tool"
-version = "5.0.0-dev"
-dependencies = [
- "serde_json",
- "toml_edit",
-]
-
-[[package]]
 name = "tmt-remote"
 version = "0.1.0-dev"
 dependencies = [

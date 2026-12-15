@@ -160,14 +160,19 @@ jobs:
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
-      - name: Build the Rust TOML helper for cut and source-gate fixtures
+      - name: Set up Go for the private release helper
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build the Go TOML helper for cut and source-gate fixtures
         env:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: |
           rustup toolchain install 1.97.0 --profile minimal
-          # Offline metadata tests require every locked workspace dependency, not only the helper.
+          # Offline metadata tests require every locked workspace dependency.
           cargo fetch --locked --manifest-path rust/Cargo.toml
-          cargo build --locked -p tmt-release-tool --bin release-version --manifest-path rust/Cargo.toml
+          (cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version)
       - name: Check portable CLI style on WebAssembly
         working-directory: rust
         run: |
@@ -917,14 +922,14 @@ jobs:
         with:
           name: runtime-x86_64-unknown-linux-musl
           path: rust/target/debug
-      - name: Download the Rust TOML helper for injection fixtures
+      - name: Download the Go TOML helper for injection fixtures
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
         with:
           name: release-version-fixture
-          path: rust/target/debug
-      - name: Make the Rust TOML helper executable
-        run: chmod +x rust/target/debug/release-version
+          path: go/bin
+      - name: Make the Go TOML helper executable
+        run: chmod +x go/bin/release-version
       - name: Download the native caller launcher for tooling tests
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1420,16 +1425,16 @@ jobs:
           sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"
           (cd go && CGO_ENABLED=0 GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -trimpath -tags nativecompat -o "bin/$TARGET/tmt-driver-herdr" ./cmd/tmt-driver-herdr)
           echo "Built native runtime in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the Rust TOML helper for tooling fixtures
+      - name: Build the Go TOML helper for tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
-        working-directory: rust
-        run: cargo build --locked -p tmt-release-tool --bin release-version
-      - name: Share the Rust TOML helper with tooling tests
+        working-directory: go
+        run: go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
+      - name: Share the Go TOML helper with tooling tests
         if: matrix.target == 'x86_64-unknown-linux-musl'
         uses: actions/upload-artifact@v4
         with:
           name: release-version-fixture
-          path: rust/target/debug/release-version
+          path: go/bin/release-version
           if-no-files-found: error
           retention-days: 1
       - name: Build the native caller launcher for tooling tests

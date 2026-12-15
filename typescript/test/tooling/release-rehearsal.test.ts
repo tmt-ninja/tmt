@@ -64,6 +64,7 @@ describe('release rehearsal selection', () => {
     ).toEqual([]);
   });
   it.each([
+    'go/cmd/release-version/main.go',
     'rust/Cargo.lock',
     'rust/Cargo.toml',
     'rust/rust-toolchain.toml',
