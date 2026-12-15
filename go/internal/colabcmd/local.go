@@ -177,12 +177,13 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	} else if reason != "" || kind != "" || file != "" {
 		return invalid
 	}
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	req.ObserveCaller(c.core, door, c.stop.Load)
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
 	m := serve.Management{ID: newID(), Page: req.Page, Operation: "page.create", Payload: base64.RawURLEncoding.EncodeToString(payload)}
-	door := serve.CreationDoor(c.core, c.stop.Load)
 	space, reply, err := serve.Manage(ctx, c.root, c.exe, m)
 	if err != nil {
 		return err

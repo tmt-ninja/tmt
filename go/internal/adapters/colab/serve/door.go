@@ -16,6 +16,7 @@ import (
 type Door struct {
 	State   string
 	Origin  string
+	Machine string
 	Devices *int
 }
 
@@ -188,12 +189,12 @@ func (r remote) walk(member string, visit func(map[string]json.RawMessage) bool)
 // CreationDoor observes a link without starting a door or reading Remote state.
 func CreationDoor(core string, stop func() bool) Door {
 	r := remote{core, stop, time.Now().Add(5 * time.Second)}
-	origin, _, _ := r.machine()
+	origin, _, machine := r.machine()
 	if origin == "" {
 		return Door{}
 	}
 	r.deadline = time.Now().Add(5 * time.Second)
-	return Door{State: "attached", Origin: origin, Devices: r.pairing()}
+	return Door{State: "attached", Origin: origin, Machine: machine, Devices: r.pairing()}
 }
 
 func (r remote) machine() (string, string, string) {

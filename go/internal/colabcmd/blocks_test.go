@@ -249,3 +249,61 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		}
 	}
 }
+
+func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "cp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	core := filepath.Join(root, "core")
+	const agent = "10000000-0000-4000-8000-000000000001"
+	const machine = "40000000-0000-4000-8000-000000000001"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: root, exe: exe, core: core, out: &buf, json: true}
+	run := func(args ...string) object {
+		t.Helper()
+		buf.Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var result object
+		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, id := range []string{agent, "invalid"} {
+		script := `#!/bin/sh
+case "$*" in
+"identity show --json") echo '{"identity":{"name":"Reviewer","id":"` + id + `"}}' ;;
+"remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
+*) exit 1 ;;
+esac
+`
+		if err := os.WriteFile(core, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		c.stdin = strings.NewReader("<p>Read this</p>")
+		got := run("page", "create", "--title", "Review", "--html", "--file", "-", "--layout", "column", "--reason", "Review notes", "--no-open")
+		meta := run("page", "read", got["pageId"].(string))["meta"].(object)
+		if meta["publisherAgent"] != "Reviewer" || meta["originalAuthor"] != "Reviewer" {
+			t.Fatal(meta)
+		}
+		if id != agent {
+			if meta["creator"] != nil || meta["creationRecipient"] != nil {
+				t.Fatal(meta)
+			}
+			continue
+		}
+		target := meta["creationRecipient"].(object)
+		creator := meta["creator"].(object)
+		if target["machineId"] != machine || target["agentId"] != agent || creator["machineId"] != machine || creator["agent"].(object)["id"] != agent || creator["attribution"].(object)["writerId"] == nil {
+			t.Fatal(meta)
+		}
+	}
+}

@@ -118,22 +118,65 @@ func validSelector(value any) bool {
 // LookupIdentity requires a positive Core observation. Only the local CLI
 // can choose a fallback for an unavailable directory.
 func LookupIdentity(core, selector string, stop func() bool) (object, error) {
-	out, failure := invoke.Run(invoke.Request{Program: core, Args: []string{"identity", "show", "--json", "--", selector}, Deadline: time.Now().Add(time.Second), MaxStreamBytes: 64 << 10}, stop)
+	if selector == "" {
+		return nil, errIdentityUnverified
+	}
+	id, name, err := observeIdentity(core, selector, stop)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" || colabmodel.ValidCoreID(selector) && selector != id {
+		return nil, errIdentityUnverified
+	}
+	return object{"id": id, "name": name}, nil
+}
+
+func observeIdentity(core, selector string, stop func() bool) (string, string, error) {
+	args := []string{"identity", "show", "--json"}
+	if selector != "" {
+		args = append(args, "--", selector)
+	}
+	out, failure := invoke.Run(invoke.Request{Program: core, Args: args, Deadline: time.Now().Add(time.Second), MaxStreamBytes: 64 << 10}, stop)
 	var result struct {
 		Identity struct{ ID, Name string }
 		Error    struct{ Code string }
 	}
 	if failure == nil && json.Unmarshal(out.Stdout, &result) == nil {
-		id, name := result.Identity.ID, result.Identity.Name
 		if out.Status.Success() {
-			if colabmodel.ValidCoreID(id) && name != "" && len(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl) && (!colabmodel.ValidCoreID(selector) || selector == id) {
-				return object{"id": id, "name": name}, nil
+			id, name := result.Identity.ID, result.Identity.Name
+			if !colabmodel.ValidCoreID(id) {
+				id = ""
+			}
+			if name != "" && len(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl) {
+				return id, name, nil
 			}
 		} else if result.Error.Code == "NAME_NOT_FOUND" || result.Error.Code == "IDENTITY_NOT_FOUND" {
-			return nil, ErrIdentityUnknown
+			return "", "", ErrIdentityUnknown
 		}
 	}
-	return nil, errIdentityUnverified
+	return "", "", errIdentityUnverified
+}
+
+// ObserveCaller records optional display provenance. A name alone is never
+// a routing target and a machine comes only from Remote's public status.
+func (c *Create) ObserveCaller(core string, door Door, stop func() bool) {
+	id, name, err := observeIdentity(core, "", stop)
+	if err != nil {
+		return
+	}
+	c.Publisher = name
+	if id == "" {
+		return
+	}
+	if door.Machine != "" {
+		c.Recipient = object{"agentId": id, "machineId": door.Machine}
+	}
+	if c.PageType == "" {
+		c.Creator = object{"agent": object{"id": id, "name": name}}
+		if door.Machine != "" {
+			c.Creator["machineId"] = door.Machine
+		}
+	}
 }
 
 // Resolve only new operations after checking the durable outcome and revision.
