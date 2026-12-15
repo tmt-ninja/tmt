@@ -34,7 +34,8 @@ import (
 //	              second body) or wrong-id (reply to <id>-wrong only)
 //
 // Files: input (every line read), events (one "<event> <id>" line each),
-// <id>.message, <id>.receipt, <id>.command (the frame's reply line), <id>.body,
+// <id>.message, <id>.receipt, <id>.frame (its opening line), <id>.command
+// (the frame's reply line), <id>.body,
 // <id>.guidance, <id>.reply[.err] and <id>.<after>[.err] (reply output).
 const mockAgentScript = `#!/bin/sh
 d=$MOCK_DIR
@@ -68,6 +69,7 @@ answer() { # answer <request> <receipt>, after <id>.message exists
 	if ! reply "$id.reply" "$target" "$2" "$d/$id.body"; then event failure "$id"; return; fi
 	[ "${MOCK_HOLD-}" = 1 ] && { event committed "$id"; await "$d/$id.closed"; }
 	event submitted "$id"
+	printf 'mock-agent summary: %s\n' "$(cat "$d/$id.message")"
 	case "${MOCK_AFTER-}" in
 	retry) reply "$id.retry" "$id" "$2" "$d/$id.body" && event retry "$id" ;;
 	conflict)
@@ -86,19 +88,21 @@ while IFS= read -r line; do
 	fi
 	if [ -n "$frame" ]; then
 		[ "$line" = '</tmt-reply>' ] || { command=$line; continue; }
+		opening=$frame
 		frame=
 		set -f; set -- $command; set +f
 		if [ "$#" -ne 7 ] || [ "$2" != reply ] || [ "$4" != --receipt ]; then event failure frame; continue; fi
 		printf '%s' "$message" > "$d/$3.message"
 		printf '%s' "$5" > "$d/$3.receipt"
 		printf '%s' "$command" > "$d/$3.command"
+		printf '%s' "$opening" > "$d/$3.frame"
 		message=
 		guidance=$3
 		answer "$3" "$5" &
 		continue
 	fi
 	case "$line" in
-	'<tmt-reply from="'*'">') frame=1; command= ;;
+	'<tmt-reply from="'*'">') frame=$line; command= ;;
 	'▚ '*|'[tmt] '*|'  ✓ '*) event notice - ;;
 	'') ;;
 	*) message=${message:+$message
@@ -121,6 +125,12 @@ type mockAgent struct {
 // TMUX and TMUX_PANE.
 func (w *cliProcessWorld) mockAgent(caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
 	w.t.Helper()
+	return w.mockAgentIn(w.sandbox, caller, server, settings)
+}
+
+// mockAgentIn is mockAgent with the pane started in dir.
+func (w *cliProcessWorld) mockAgentIn(cwd string, caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
+	w.t.Helper()
 	dir := filepath.Join(w.t.TempDir(), "mock-agent")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		w.t.Fatal(err)
@@ -132,7 +142,7 @@ func (w *cliProcessWorld) mockAgent(caller *cliProcessWorld, server *tmuxtest.Se
 	delete(env, "TMUX_PANE")
 	maps.Copy(env, settings)
 	env["MOCK_DIR"], env["MOCK_TMT"] = dir, w.executable
-	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}
+	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", cwd}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		args = append(args, "-e", key+"="+env[key])
 	}

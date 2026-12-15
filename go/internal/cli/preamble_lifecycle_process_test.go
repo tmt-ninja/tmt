@@ -13,7 +13,8 @@ import (
 
 func (w *cliProcessWorld) canonicalID(name string) string {
 	w.t.Helper()
-	rows := w.rows("SELECT id FROM identities WHERE canonical_name = '" + strings.ToLower(name) + "'")
+	quoted := strings.ReplaceAll(strings.ToLower(name), "'", "''")
+	rows := w.rows("SELECT id FROM identities WHERE canonical_name = '" + quoted + "'")
 	if len(rows) != 1 {
 		w.t.Fatalf("identity %s: %v", name, rows)
 	}

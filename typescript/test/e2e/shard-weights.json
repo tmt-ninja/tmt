@@ -40,7 +40,6 @@
     "remote-recovery.e2e.test.ts": 5,
     "reply-batching.e2e.test.ts": 40,
     "reply-child-lifecycle.e2e.test.ts": 2,
-    "request-context.e2e.test.ts": 9,
     "response-integrity.e2e.test.ts": 2,
     "routing.e2e.test.ts": 4,
     "run-harness.e2e.test.ts": 10,
