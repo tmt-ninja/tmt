@@ -105,7 +105,9 @@ goroutine owners from `concurrentPackages` and targeted CLI, storage and Remote
 tests to one `Go race` job with CGO enabled. The three `Go tests` shards run the
 complement with CGO disabled, including `internal/archtest`. The rest shard
 isolates the workspace budget tests at `-p 1`. The required Unit tests
-gate checks both modes. Narrow scopes skip both.
+gate checks both modes on full scope and on any change under `go/`, including
+Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
+skip both modes.
 
 Linux `go.yml` dispatches use the same split with nativecompat coverage for
 standalone skips and tag-only tests. The Rust-oracle pairs stay on dispatch.

@@ -2467,6 +2467,7 @@ describe('CI diff and command integration', () => {
         colab_chrome: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
+        go_tests: 'false',
         wire_contracts: 'false',
         native_notices: 'false',
         remote_runtime_proof: 'false',
@@ -3011,6 +3012,7 @@ describe('CI diff and command integration', () => {
       expect(docsRun.outputs).toMatchObject({
         native: 'false',
         native_scope: 'none',
+        go_tests: 'false',
         e2e_shard_1: '',
         e2e_shard_2: '',
         e2e_shard_3: '',
@@ -3024,6 +3026,7 @@ describe('CI diff and command integration', () => {
       expect(opsRun.outputs).toMatchObject({
         native: 'true',
         native_scope: 'ops',
+        go_tests: 'false',
         e2e_shard_2: '',
         e2e_shard_3: '',
       });
@@ -3033,6 +3036,7 @@ describe('CI diff and command integration', () => {
       expect(opsRun.outputs).toEqual(select([base, ops]).outputs);
       const shared = commit('unknown-input', 'shared');
       const full = select(['seed']).outputs;
+      expect(full.go_tests).toBe('true');
       expect(select(['full']).outputs).toMatchObject({});
       const office = commit('extensions/tmt-office/rust/tmt-office/src/main.rs', '// Office');
       expect(select([shared, office]).outputs).toMatchObject({});
@@ -3160,6 +3164,21 @@ describe('CI diff and command integration', () => {
       });
       expect(absentTarget.evidence).toContain('diff unreadable; using full verification');
       git(['update-ref', 'refs/remotes/origin/main', base]);
+      // Each Go-only PR and its merge group retain the Ops inventory and require Go tests.
+      for (const dir of ['ops', 'tui']) {
+        git(['checkout', '--quiet', '--detach', base]);
+        const tip = commit(`go/internal/${dir}/fixture.go`, `package ${dir}\n`);
+        for (const args of [
+          [base, tip],
+          ['merge-group', tip],
+        ]) {
+          expect(select(args).outputs).toMatchObject({
+            native_scope: 'ops',
+            scoped_unit_tests: 'true',
+            go_tests: 'true',
+          });
+        }
+      }
       // Divergent target/head histories use their common ancestor, excluding target-only work.
       git(['checkout', '--quiet', '--detach', base]);
       const core = commit('rust/fixture.rs', '// core');
@@ -3810,21 +3829,49 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(gate).toContain(
       'needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]'
     );
-    // All full-scope events use the same disjoint package split.
+    expect(job('changes')).toContain(
+      'go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}'
+    );
     for (const [variable, expression] of [
+      ['GO_SELECTED', 'needs.changes.outputs.go_tests'],
       ['GO_CHECKS', 'needs.go-checks.result'],
       ['GO_TESTS', 'needs.go-tests.result'],
       ['GO_RACE', 'needs.go-race.result'],
     ])
       expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
-    expect(gate).toContain(
-      'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
-    );
-    expect(gate).toContain('test "$GO_RACE" = "$expected"');
+    const script = gate
+      .split('Require the selected Go suites')[1]!
+      .split('run: |')[1]!
+      .split('\n      - ')[0]!;
+    const passes = (
+      scope: string,
+      selected: string,
+      checks: string,
+      ordinary: string,
+      race: string
+    ) =>
+      spawnSync('bash', ['-ec', script], {
+        env: {
+          SCOPE: scope,
+          GO_SELECTED: selected,
+          GO_CHECKS: checks,
+          GO_TESTS: ordinary,
+          GO_RACE: race,
+        },
+      }).status === 0;
+    expect(passes('full', 'true', 'success', 'success', 'success')).toBe(true);
+    expect(passes('full', 'false', 'success', 'skipped', 'skipped')).toBe(false);
+    expect(passes('ops', 'false', 'skipped', 'skipped', 'skipped')).toBe(true);
+    expect(passes('ops', 'true', 'skipped', 'success', 'success')).toBe(true);
+    expect(passes('ops', '', 'skipped', 'skipped', 'skipped')).toBe(false);
+    for (const result of ['skipped', 'failure', 'cancelled']) {
+      expect(passes('ops', 'true', 'skipped', result, 'success')).toBe(false);
+      expect(passes('ops', 'true', 'skipped', 'success', result)).toBe(false);
+    }
     for (const name of ['go-tests', 'go-race']) {
       const worker = job(name);
       expect(worker.match(/^    if: (.*)$/m)?.[1]).toBe(
-        "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+        "needs.changes.outputs.verify == 'true' && needs.changes.outputs.go_tests == 'true'"
       );
     }
     for (const [variable, expression] of [
