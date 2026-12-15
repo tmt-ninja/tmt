@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -323,9 +322,7 @@ func TestSessionRoutingProcess(t *testing.T) {
 				t.Fatalf("observer %q group %q", args, group)
 			}
 			// The observer leads its own group, which this test started.
-			if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
-				t.Fatal(err)
-			}
+			w.signal(-int64(pid), "KILL")
 			w.waitObserverGone(pid)
 			// A crashed observer never reaches cleanup; its log remains.
 			if !strings.Contains(string(mustRead(t, w.observerLog(id))), "observer_pid=") {

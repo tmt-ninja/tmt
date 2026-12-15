@@ -17,7 +17,6 @@
     "extension-api.e2e.test.ts": 3,
     "extension-upgrade-notice.e2e.test.ts": 13,
     "hand-resume.e2e.test.ts": 41,
-    "large-session.e2e.test.ts": 13,
     "multi-server.e2e.test.ts": 16,
     "ops-reminder.e2e.test.ts": 4,
     "ops.e2e.test.ts": 109,

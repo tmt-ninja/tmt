@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -173,10 +172,8 @@ func TestMultiServerProcess(t *testing.T) {
 					}
 					restore = func() { _ = os.Rename(hidden, b.server.Socket) }
 				} else {
-					if err := syscall.Kill(b.pid, syscall.SIGSTOP); err != nil {
-						t.Fatal(err)
-					}
-					restore = func() { _ = syscall.Kill(b.pid, syscall.SIGCONT) }
+					w.signal(int64(b.pid), "STOP")
+					restore = func() { w.signal(int64(b.pid), "CONT") }
 				}
 				func() {
 					defer restore()
