@@ -1,8 +1,12 @@
 package page
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	wire "encoding/binary"
+	"encoding/json"
+	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -361,4 +365,74 @@ func (c Conversations) questionRows(registry []any, devices map[string]bool, cur
 		out = append(out, q)
 	}
 	return out, pending, nil
+}
+
+// ErrThreadNotFound reports a status change naming no live thread on the page.
+var (
+	ErrThreadNotFound = errors.New("COLAB_THREAD_NOT_FOUND")
+	ErrThreadInactive = errors.New("COLAB_THREAD_INACTIVE")
+)
+
+// StatusEdit is one local-device Resolve or Reopen of an annotation thread.
+type StatusEdit struct {
+	Thread, ActionID, At string
+	Resolved             bool
+	AgentName            *string
+}
+
+// PrepareStatus freezes one immutable thread-status action from the local
+// writer. An unchanged status returns no publication. Labels grant no authority.
+func (o *Owner) PrepareStatus(ctx context.Context, v *View, w Writer, op string, e StatusEdit) (*Publication, Object, error) {
+	if !colabmodel.ValidGeneratedID(e.Thread) || !colabmodel.ValidGeneratedID(e.ActionID) {
+		return nil, nil, ErrInvalid
+	}
+	c := v.Conversations()
+	var target *Thread
+	for i := range c.Threads {
+		if c.Threads[i].Id != e.Thread {
+			continue
+		}
+		if target != nil {
+			return nil, nil, ErrInvalid
+		}
+		target = &c.Threads[i]
+	}
+	if target == nil {
+		return nil, nil, ErrThreadNotFound
+	}
+	if target.Deleted || target.Id == target.Writer && target.Anchor == nil {
+		return nil, nil, ErrThreadInactive
+	}
+	if target.Resolved == e.Resolved {
+		return nil, nil, nil
+	}
+	var previous any
+	if r, ok := target.Status["ref"].(Reference); ok {
+		previous = r
+	}
+	var agent any
+	if e.AgentName != nil {
+		agent = *e.AgentName
+	}
+	action := Object{"version": 1, "kind": "thread-status", "spaceId": c.SpaceID, "pageId": c.PageID, "epoch": c.Epoch,
+		"senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Local CLI", "at": e.At, "actionId": e.ActionID,
+		"thread": Reference{target.Writer, target.Id}, "previous": previous, "resolved": e.Resolved, "actor": "agent",
+		"agentName": agent, "recipients": []any{}}
+	// Validate the stored JSON shape, as the projection reads it.
+	raw, err := json.Marshal(action)
+	if err != nil {
+		return nil, nil, err
+	}
+	var stored Object
+	key := e.ActionID + ":thread-status"
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err = d.Decode(&stored); err != nil || colabschema.ValidateOwnRecord("messages", key, stored) != nil {
+		return nil, nil, ErrInvalid
+	}
+	p, err := o.PrepareOwn(ctx, v, w, op, []Record{{Root: "messages", Key: key, Value: stored}})
+	if err != nil || p == nil {
+		return nil, nil, cmp.Or(err, ErrInvalid)
+	}
+	return p, stored, nil
 }

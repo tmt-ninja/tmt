@@ -115,9 +115,39 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 	return m.Space, data, nil
 }
 
-// Edit signs an admitted snapshot in the caller. A live owner rechecks the
-// snapshot and signature before publication, then broadcasts the commit.
+// ErrLinkRefused reports a sub-page link that would give a page a second
+// parent, close a loop or join a conflicting hierarchy.
+var ErrLinkRefused = errors.New("COLAB_LINK_REFUSED")
+
+// Edit signs an admitted content edit in the caller through Publish.
 func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+	return Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		edit, e := change(v)
+		if e != nil {
+			return nil, e
+		}
+		if edit.Structured != nil {
+			// A local attach meets the same link admission as a served one.
+			if edit.Structured["kind"] == "work" && edit.Structured["action"] == "subpage.attach" {
+				child, _ := edit.Structured["body"].(object)["pageId"].(string)
+				ok, e := CanAttach(ctx, o, id, child, false)
+				if e != nil {
+					return nil, e
+				}
+				if !ok {
+					return nil, ErrLinkRefused
+				}
+			}
+			attribute(edit.Structured, w.ID)
+		}
+		return o.PrepareContent(ctx, v, w, operation, edit)
+	})
+}
+
+// Publish signs an admitted snapshot in the caller. A live owner rechecks the
+// snapshot and signature before publication, then broadcasts the commit. A nil
+// publication leaves the page unchanged.
+func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner, *page.View, page.Writer) (*page.Publication, error)) (*colabstore.Outcome, error) {
 	s, err := openOwner(ctx, root, exe, false)
 	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
 		return nil, err
@@ -129,20 +159,13 @@ func Edit(ctx context.Context, root, exe, id, operation string, change func(*pag
 		if e != nil {
 			return e
 		}
-		edit, e := change(v)
-		if e != nil {
-			return e
-		}
 		var w page.Writer
 		w.ID, w.Seed, e = o.Store.LocalWriter(ctx, o.Key)
 		if e != nil {
 			return e
 		}
 		defer clear(w.Seed[:])
-		if edit.Structured != nil {
-			attribute(edit.Structured, w.ID)
-		}
-		publication, e = o.PrepareContent(ctx, v, w, operation, edit)
+		publication, e = freeze(o, v, w)
 		if e == nil && publication == nil {
 			out.Status = "unchanged"
 			out.Revision = v.Revision

@@ -28,6 +28,12 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
+	if len(args) == 4 && args[0] == "threads" && (args[1] == "resolve" || args[1] == "reopen") {
+		return c.threadStatus(ctx, args[1], args[2], args[3])
+	}
+	if len(args) >= 3 && (args[0] == "subpage" && args[1] != "ls" && args[1] != "list" || args[0] == "summary") {
+		return c.work(ctx, args[0], args[1], args[2], args[3:])
+	}
 	if len(args) >= 3 && args[0] == "question" {
 		return c.question(ctx, args[1], args[2], args[3:])
 	}
@@ -95,7 +101,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		return errors.New("missing page command")
 	}
 	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
-	subpages := len(args) == 3 && args[0] == "subpage" && args[1] == "ls"
+	subpages := len(args) == 3 && args[0] == "subpage" && (args[1] == "ls" || args[1] == "list")
 	if subpages || dashboard {
 		args = args[1:]
 	}
@@ -236,16 +242,25 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	} else if reason != "" || kind != "" || file != "" {
 		return invalid
 	}
+	out, err := c.commitCreation(ctx, req)
+	if err != nil {
+		return err
+	}
+	return c.print(out)
+}
+
+// commitCreation creates one page through the owner and reports its link.
+func (c *command) commitCreation(ctx context.Context, req serve.Create) (object, error) {
 	door := serve.CreationDoor(c.core, c.stop.Load)
 	req.ObserveCaller(c.core, door, c.stop.Load)
 	payload, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m := serve.Management{ID: newID(), Page: req.Page, Operation: "page.create", Payload: base64.RawURLEncoding.EncodeToString(payload)}
 	space, reply, err := serve.Manage(ctx, c.root, c.exe, m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var ack struct {
 		OperationID    string
@@ -255,11 +270,11 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		}
 	}
 	if json.Unmarshal(reply, &ack) != nil || ack.OperationID != m.ID {
-		return errors.New("invalid creation acknowledgment")
+		return nil, errors.New("invalid creation acknowledgment")
 	}
 	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
 	if _, valid := colabmodel.Decimal(ack.MembershipHead.Revision, false); !valid || !ok || len(hash) != 32 {
-		return errors.New("invalid creation head")
+		return nil, errors.New("invalid creation head")
 	}
 
 	id := req.Page
@@ -284,10 +299,11 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		}
 	}
 	if req.Layout != nil {
+		kind, _ := req.Layout["kind"].(string)
 		out["layout"] = kind
-		if kind == "canvas" {
+		if reason, ok := req.Layout["reason"]; ok {
 			out["layoutReason"] = reason
 		}
 	}
-	return c.print(out)
+	return out, nil
 }

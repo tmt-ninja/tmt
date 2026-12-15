@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -36,13 +37,34 @@ func (s *Server) workGraph(ctx context.Context) (workGraph, error) {
 	if err != nil {
 		return nil, err
 	}
+	g, err := readWorkGraph(ctx, s.owner, c, s.links)
+	if err == nil {
+		s.links = g
+	}
+	return g, err
+}
+
+// CanAttach applies the served attach admission to a caller's own snapshot.
+func CanAttach(ctx context.Context, o *page.Owner, parent, child string, create bool) (bool, error) {
+	c, err := o.Store.Catalog(ctx, o.Key)
+	if err != nil {
+		return false, err
+	}
+	g, err := readWorkGraph(ctx, o, c, nil)
+	if err != nil {
+		return false, err
+	}
+	return g.canAttach(parent, child, create), nil
+}
+
+func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph) (workGraph, error) {
 	g := make(workGraph, len(c.Pages))
 	for _, row := range c.Pages {
-		if known, ok := s.links[row.ID]; ok && row.ContentRevision != "" && known.revision == row.ContentRevision {
+		if known, ok := cache[row.ID]; ok && row.ContentRevision != "" && known.revision == row.ContentRevision {
 			g[row.ID] = known
 			continue
 		}
-		v, err := s.owner.Read(ctx, row.ID)
+		v, err := o.Read(ctx, row.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +82,6 @@ func (s *Server) workGraph(ctx context.Context) (workGraph, error) {
 		}
 		g[row.ID] = link
 	}
-	s.links = g
 	return g, nil
 }
 

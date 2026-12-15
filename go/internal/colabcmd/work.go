@@ -1,9 +1,13 @@
 package colabcmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
@@ -155,3 +159,136 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 	}
 	return c.print(out)
 }
+
+// work changes a page's sub-pages or summary. Create makes the page first, so a
+// refused attach leaves it and says how to finish.
+func (c *command) work(ctx context.Context, group, verb, selector string, args []string) error {
+	flags := map[string]string{}
+	var positional []string
+	for len(args) > 0 {
+		name := args[0]
+		args = args[1:]
+		if name == "--html" {
+			flags[name] = "true"
+			continue
+		}
+		if !strings.HasPrefix(name, "--") {
+			positional = append(positional, name)
+			continue
+		}
+		if _, duplicate := flags[name]; duplicate || len(args) == 0 {
+			return colabstore.ErrInvalid
+		}
+		flags[name], args = args[0], args[1:]
+	}
+	allowed := map[string][]string{
+		"subpage attach": {"--before", "--expected-revision"}, "subpage move": {"--before", "--expected-revision"},
+		"subpage detach": {"--expected-revision"}, "subpage create": {"--title", "--html"},
+		"summary set": {"--line1", "--line2", "--expected-revision"}, "summary clear": {"--expected-revision"},
+	}[group+" "+verb]
+	children := 1
+	if group == "summary" || verb == "create" {
+		children = 0
+	}
+	if allowed == nil || len(positional) != children {
+		return colabstore.ErrInvalid
+	}
+	for name := range flags {
+		if !slices.Contains(allowed, name) {
+			return colabstore.ErrInvalid
+		}
+	}
+	var id string
+	resolved := map[string]string{}
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		if id, err = resolvePage(catalog, selector); err != nil {
+			return err
+		}
+		for _, name := range []string{"child", "--before"} {
+			named := flags[name]
+			if name == "child" && len(positional) == 1 {
+				named = positional[0]
+			}
+			if named == "" {
+				continue
+			}
+			full, err := resolvePage(catalog, named)
+			if err != nil {
+				return fmt.Errorf("%w: %s is not a page of this space, or cannot be read now", serve.ErrLinkRefused, named)
+			}
+			resolved[name] = full
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	body := object{}
+	action := group + "." + verb
+	switch action {
+	case "summary.set":
+		if flags["--line1"] == "" && flags["--line2"] == "" {
+			return colabstore.ErrInvalid
+		}
+		body["line1"], body["line2"] = flags["--line1"], flags["--line2"]
+	case "summary.clear":
+	case "subpage.create":
+		return c.createSubpage(ctx, id, flags["--title"], flags["--html"] != "")
+	default:
+		body["pageId"] = resolved["child"]
+		if before, ok := resolved["--before"]; ok {
+			body["before"] = before
+		}
+	}
+	return c.structured(ctx, id, flags["--expected-revision"], "work", action, body, object{})
+}
+
+func (c *command) createSubpage(ctx context.Context, parent, title string, html bool) error {
+	title = strings.TrimSpace(title)
+	if title == "" || strings.ContainsAny(title, "\r\n") || !utf8.ValidString(title) || len(title) > 256<<10 {
+		return colabstore.ErrInvalid
+	}
+	// Refuse what the attach would refuse before a page exists.
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		ok, err := serve.CanAttach(ctx, o, parent, newID(), true)
+		if err == nil && !ok {
+			err = serve.ErrLinkRefused
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	req := serve.Create{Page: newID(), Title: title, PageType: "blocks"}
+	if html {
+		req.PageType, req.Layout = "", object{"kind": "column"}
+		req.Source = "<h1>" + htmlEscaper.Replace(title) + "</h1>\n"
+	}
+	created, err := c.commitCreation(ctx, req)
+	if err != nil {
+		return err
+	}
+	var receipt bytes.Buffer
+	out := c.out
+	c.out = &receipt
+	err = c.structured(ctx, parent, "", "work", "subpage.attach", object{"pageId": req.Page}, object{})
+	c.out = out
+	if err != nil {
+		return fmt.Errorf("%w The page %s was created; finish with: tmt colab subpage attach %s %s", err, req.Page, parent, req.Page)
+	}
+	result := object{}
+	if err := json.Unmarshal(receipt.Bytes(), &result); err != nil {
+		return err
+	}
+	result["childPage"], result["title"] = req.Page, title
+	for _, key := range []string{"path", "link", "shortLink", "paired", "next"} {
+		result[key] = created[key]
+	}
+	return c.print(result)
+}
+
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
