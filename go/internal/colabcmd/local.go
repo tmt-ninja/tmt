@@ -28,6 +28,9 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
+	if len(args) > 0 && args[0] == "share" {
+		return c.share(ctx, args[1:])
+	}
 	if len(args) > 0 && args[0] == "template" {
 		return c.template(ctx, args[1:])
 	}

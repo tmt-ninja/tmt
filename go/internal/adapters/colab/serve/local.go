@@ -44,6 +44,11 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 		if e != nil {
 			return e
 		}
+		// An audience confirmation is bound to the space and revision the
+		// caller inspected. Never refresh it onto a different policy.
+		if (m.Space != "" && m.Space != catalog.Space) || (m.Revision != "" && m.Revision != catalog.Revision) {
+			return colabstore.ErrConflict
+		}
 		m.Space, m.Revision = catalog.Space, catalog.Revision
 		return nil
 	}

@@ -185,6 +185,27 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 	}
 	if err == nil {
 		s.disconnect(m.Page)
+		if m.Operation == "page.share" || m.Operation == "page.history" {
+			// The store retains the signed transition. Only its public head
+			// belongs in a management acknowledgment.
+			var receipt struct{ Statements []json.RawMessage }
+			if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) != 1 {
+				return nil, colabstore.ErrInvalid
+			}
+			stmt, e := colabmodel.ParseStatementJSON(receipt.Statements[0])
+			if e != nil {
+				return nil, e
+			}
+			revision, e := stmt.Revision()
+			if e != nil {
+				return nil, e
+			}
+			hash, e := stmt.Hash()
+			if e != nil {
+				return nil, e
+			}
+			return object{"operationId": m.ID, "membershipHead": colabmodel.PublicationHead{Revision: number(revision), StatementHash: encode(hash[:])}}, nil
+		}
 	}
 	return json.RawMessage(data), err
 }

@@ -40,7 +40,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return 0
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: serve, stop, settings, spaces, open, page, block, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: serve, stop, settings, spaces, open, page, dashboard, block, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
@@ -51,7 +51,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			code = msg
 		}
 		switch msg {
-		case "COLAB_NOT_STRUCTURED", "COLAB_BLOCK_NOT_FOUND", "COLAB_PAGE_NOT_FOUND", "COLAB_PAGE_AMBIGUOUS":
+		case "COLAB_CONFIRMATION_REQUIRED", "COLAB_OUTCOME_UNKNOWN", "COLAB_NOT_STRUCTURED", "COLAB_BLOCK_NOT_FOUND", "COLAB_PAGE_NOT_FOUND", "COLAB_PAGE_AMBIGUOUS":
 			code = msg
 		}
 		var start *extserve.StartupError
