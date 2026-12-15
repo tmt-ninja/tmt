@@ -183,6 +183,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.unreadCountMouse(event) || a.composerUnreadMouse(event) {
 		return
 	}
+	if a.composerPress(event) {
+		return
+	}
 	if !a.loading && a.keptRepliesMouse(event) {
 		return
 	}
@@ -482,6 +485,31 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		return true
 	}
 	return false
+}
+
+// composerPress: a press on the painted composer focuses it, opening the
+// selected conversation's draft, and puts the caret under the pointer
+// (app.rs mouse, #7786).
+func (a *boardApp) composerPress(event tui.MouseEvent) bool {
+	at := tui.Position{X: event.Column, Y: event.Row}
+	if !left(event, tui.MouseDown) || a.modalOpen() || a.inputBand == nil || !a.inputBand.Contains(at) {
+		return false
+	}
+	if a.input == nil {
+		if a.composerProjection() == nil {
+			return false
+		}
+		a.focusComposer()
+	}
+	input := a.input
+	if input == nil || input.compose != composeTalk || input.draftKey == nil {
+		return false
+	}
+	if area := a.inputViewport; area != nil && area.Contains(at) {
+		skip := input.text.Layout(area.Width).Reveal(0, area.Height)
+		input.text.Place(area.Width, skip+int(at.Y-area.Y), int(at.X-area.X), false)
+	}
+	return true
 }
 
 func (a *boardApp) outsideInput(event tui.MouseEvent) bool {
