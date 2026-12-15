@@ -65,6 +65,7 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 	if reset > 0 {
 		b.SetString(forecast+13, y, "  RESET", muted)
 	}
+	spent := a.providerSpent(a.nowMS)
 	for i := first; i < min(first+3, len(u.providers)); i++ {
 		g := u.providers[i]
 		row := y + 1 + uint16(i-first)
@@ -113,7 +114,7 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 		// ("Out Mo 14:05") and the reset clock fit their 12 and 9 cells.
 		outlook, projected, resets := muted, "—", ""
 		if week != nil && g.limit != nil {
-			if weekly := g.limit.weeklyForecast(a.nowMS); weekly != nil {
+			if weekly := g.limit.weeklyForecast(a.nowMS, spent); weekly != nil {
 				resets = a.providerClock(weekly.resetsAtMs)
 				switch weekly.worst.kind {
 				case outcomeRunsOut:

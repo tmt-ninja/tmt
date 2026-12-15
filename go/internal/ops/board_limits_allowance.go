@@ -1,6 +1,9 @@
 package ops
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // How fast a weekly window empties over several spans, and what each rate
 // leaves at the reset (board/limits/allowance.rs). Pure; the clock is a
@@ -108,6 +111,96 @@ func worstOutcome(lines []limitOutcome) limitOutcome {
 	return worst
 }
 
+// limitSpent is the tokens (input + output) a driver's members spent over
+// the last 3 h and the last 24 h, from complete hourly cells only.
+type limitSpent struct{ last3h, day uint64 }
+
+// tokens is percent per hour the last 3 h of tokens would burn at the
+// points per token the last 24 h cost: none without a 24 h rate or tokens.
+func (r limitRates) tokens(spent *limitSpent) *float64 {
+	if spent == nil || spent.day == 0 || r.hours24 == nil {
+		return nil
+	}
+	perToken := *r.hours24 * 24 / float64(spent.day)
+	return ptr(float64(spent.last3h) / 3 * perToken)
+}
+
+// seatSpent is one seat's tokens over the last 3 h and 24 h, only from a
+// fresh day series of 24 complete hourly cells.
+func seatSpent(points []historySlice, now uint64) *limitSpent {
+	if len(points) != 24 || now-min(now, points[0].fromMS+24*limitHourMS) >= 2*limitHourMS {
+		return nil
+	}
+	var spent limitSpent
+	for i, point := range points {
+		if !point.complete {
+			return nil
+		}
+		tokens := point.inputTokens + point.outputTokens
+		spent.day += tokens
+		if i >= 21 {
+			spent.last3h += tokens
+		}
+	}
+	return &spent
+}
+
+// providerSpent is each driver's spend from the day series the Activity tab
+// holds, a seat counted for the driver its member is on now
+// (digest_dashboard/allowance.rs spent). Nothing is read for this; a missing
+// day series, a seat with no known driver or an incomplete cell leaves the
+// driver out, never as zero.
+func (a *boardApp) providerSpent(now uint64) map[string]limitSpent {
+	data := a.activityData
+	if a.view == nil || data.window != DigestDay || data.rows == nil {
+		return nil
+	}
+	drivers := map[string]string{}
+	names := make([]string, 0, len(a.view.homeRate))
+	for name, rate := range a.view.homeRate {
+		if rate.settings.Enabled {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		meter := a.homeMeter(name)
+		if meter == nil {
+			continue
+		}
+		for id := range data.rows {
+			if driver, ok := meter.rate.currentDriverOf(id); ok {
+				drivers[id] = driver
+			}
+		}
+	}
+	// A driver with any seat lacking a usable series has no honest total.
+	totals := map[string]*limitSpent{}
+	for id, points := range data.rows {
+		driver, ok := drivers[id]
+		if !ok {
+			continue
+		}
+		total, held := totals[driver]
+		if !held {
+			total = &limitSpent{}
+		}
+		if seat := seatSpent(points, now); total != nil && seat != nil {
+			total = &limitSpent{total.last3h + seat.last3h, total.day + seat.day}
+		} else {
+			total = nil
+		}
+		totals[driver] = total
+	}
+	spent := map[string]limitSpent{}
+	for driver, total := range totals {
+		if total != nil {
+			spent[driver] = *total
+		}
+	}
+	return spent
+}
+
 // limitWeekly is a weekly window as of now with its worst projection.
 type limitWeekly struct {
 	left       float64
@@ -116,9 +209,9 @@ type limitWeekly struct {
 }
 
 // weeklyForecast is allowance.rs weekly for a sampled standing: none while
-// no usable reading stands. The token line needs per-provider spend, which
-// the held standings do not carry, so it projects nothing here.
-func (s limitStanding) weeklyForecast(now uint64) *limitWeekly {
+// no usable reading stands. Spend is per driver, never per account, so a
+// standing that names an account has no token line.
+func (s limitStanding) weeklyForecast(now uint64, spent map[string]limitSpent) *limitWeekly {
 	if s.latest == nil {
 		return nil
 	}
@@ -127,8 +220,12 @@ func (s limitStanding) weeklyForecast(now uint64) *limitWeekly {
 		return nil
 	}
 	left := known.weekly
-	lines := make([]limitOutcome, 0, 4)
-	for _, rate := range []*float64{s.rates.hours3, s.rates.hours6, s.rates.hours24, s.rates.sinceReset} {
+	var driverSpent *limitSpent
+	if held, ok := spent[s.provider.driver]; ok && !s.provider.namesAccount() {
+		driverSpent = &held
+	}
+	lines := make([]limitOutcome, 0, 5)
+	for _, rate := range []*float64{s.rates.hours3, s.rates.hours6, s.rates.hours24, s.rates.tokens(driverSpent), s.rates.sinceReset} {
 		lines = append(lines, projectLimit(left.percent, left.resetsInMS, now, rate))
 	}
 	return &limitWeekly{left: left.percent, resetsAtMs: now + left.resetsInMS, worst: worstOutcome(lines)}
