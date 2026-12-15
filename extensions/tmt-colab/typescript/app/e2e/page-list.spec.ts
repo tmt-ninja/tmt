@@ -2,6 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { openModuleNavigation, workTabs } from '../test/home-list.js';
 
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 async function mount(
   page: Page,
   size:
@@ -17,7 +19,25 @@ async function mount(
   hash = '/work/list',
   remembered?: string,
 ) {
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   if (remembered !== undefined)
     await page.evaluate(async (name) => {
       const path = '/test/page-list-browser.tsx';
@@ -136,90 +156,94 @@ test("a writer's project group opens the picker while search retains project fil
   await expect(titles(page)).toHaveText(['Alpha plan']);
 });
 
-for (const width of [390, 1440])
-  for (const theme of ['light', 'dark'] as const)
-    test(`search filter chips keep their own size beside large controls at ${width}px ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'bulk');
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await filterProject(page, 'old');
-      await search(page).blur();
-      const home = app(page).locator('.home[data-page-list]');
-      for (const mode of ['normal', 'sticky'] as const) {
-        if (mode === 'sticky') {
-          await home.evaluate((node) => {
-            const boundary = node.querySelector('.page-list-controls-boundary')!;
-            node.scrollTop +=
-              boundary.getBoundingClientRect().bottom - node.getBoundingClientRect().top + 1;
-          });
-          await expect(home).toHaveAttribute('data-compact', '');
-        } else await expect(home).not.toHaveAttribute('data-compact');
-        const metrics = await home.evaluate((node) => {
-          const chip = node.querySelector('.tmt-rich-input-chip[data-kind=project]')!;
-          // The same leaf markup outside the control row is an independent size/style control.
-          const reference = chip.cloneNode(true) as HTMLElement;
-          const referenceOwner = document.createElement('div');
-          referenceOwner.className = 'tmt-rich-input';
-          referenceOwner.style.cssText = 'position:fixed;left:-10000px;top:0';
-          referenceOwner.append(reference);
-          chip.closest('[data-tmt-ui]')!.append(referenceOwner);
-          const measure = (target: Element) => {
-            const box = target.getBoundingClientRect();
-            const style = getComputedStyle(target);
-            return {
-              height: box.height,
-              width: box.width,
-              border: style.borderTopColor,
-              radius: style.borderTopLeftRadius,
+test('search filter chips keep their own size beside large controls at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page, 'bulk');
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await filterProject(page, 'old');
+        await search(page).blur();
+        const home = app(page).locator('.home[data-page-list]');
+        for (const mode of ['normal', 'sticky'] as const) {
+          if (mode === 'sticky') {
+            await home.evaluate((node) => {
+              const boundary = node.querySelector('.page-list-controls-boundary')!;
+              node.scrollTop +=
+                boundary.getBoundingClientRect().bottom - node.getBoundingClientRect().top + 1;
+            });
+            await expect(home).toHaveAttribute('data-compact', '');
+          } else await expect(home).not.toHaveAttribute('data-compact');
+          const metrics = await home.evaluate((node) => {
+            const chip = node.querySelector('.tmt-rich-input-chip[data-kind=project]')!;
+            // The same leaf markup outside the control row is an independent size/style control.
+            const reference = chip.cloneNode(true) as HTMLElement;
+            const referenceOwner = document.createElement('div');
+            referenceOwner.className = 'tmt-rich-input';
+            referenceOwner.style.cssText = 'position:fixed;left:-10000px;top:0';
+            referenceOwner.append(reference);
+            chip.closest('[data-tmt-ui]')!.append(referenceOwner);
+            const measure = (target: Element) => {
+              const box = target.getBoundingClientRect();
+              const style = getComputedStyle(target);
+              return {
+                height: box.height,
+                width: box.width,
+                border: style.borderTopColor,
+                radius: style.borderTopLeftRadius,
+              };
             };
-          };
-          const actual = {
-            chip: measure(chip),
-            remove: measure(chip.querySelector('button')!),
-          };
-          const expected = {
-            chip: measure(reference),
-            remove: measure(reference.querySelector('button')!),
-          };
-          referenceOwner.remove();
-          const searchBox = node.querySelector('.page-list-search-box')!;
-          const large = Number.parseFloat(
-            getComputedStyle(searchBox).getPropertyValue('--tmt-ui-control-size-l'),
-          );
-          return {
-            actual,
-            expected,
-            large,
-            filter: measure(node.querySelector('.page-list-filter-menu button')!),
-            sort: measure(node.querySelector('.page-list-sort button')!),
-            searchActionSize: getComputedStyle(searchBox)
-              .getPropertyValue('--tmt-ui-host-action-min-height')
-              .trim(),
-            searchIconSize: getComputedStyle(searchBox)
-              .getPropertyValue('--tmt-ui-host-icon-action-size')
-              .trim(),
-          };
-        });
-        expect(metrics.actual).toEqual(metrics.expected);
-        expect(metrics.actual.chip.height).toBeLessThan(metrics.large);
-        expect(metrics.actual.remove.height).toBeLessThan(metrics.large);
-        expect(metrics.filter.height).toBe(metrics.large);
-        expect(metrics.sort.height).toBe(metrics.large);
-        expect(Number.parseFloat(metrics.searchActionSize)).not.toBe(metrics.large);
-        expect(Number.parseFloat(metrics.searchIconSize)).not.toBe(metrics.large);
-        const name = `5857-search-project-${width}-${theme}-${mode}.png`;
-        const image = await page.screenshot({ path: await capturePath(name) });
-        await test.info().attach(name, { body: image, contentType: 'image/png' });
-      }
-      await app(page).getByRole('button', { name: 'Remove project filter old' }).click();
-      await expect(app(page).locator('[data-kind=project]')).toHaveCount(0);
-      await expect(search(page)).toBeFocused();
-    });
+            const actual = {
+              chip: measure(chip),
+              remove: measure(chip.querySelector('button')!),
+            };
+            const expected = {
+              chip: measure(reference),
+              remove: measure(reference.querySelector('button')!),
+            };
+            referenceOwner.remove();
+            const searchBox = node.querySelector('.page-list-search-box')!;
+            const large = Number.parseFloat(
+              getComputedStyle(searchBox).getPropertyValue('--tmt-ui-control-size-l'),
+            );
+            return {
+              actual,
+              expected,
+              large,
+              filter: measure(node.querySelector('.page-list-filter-menu button')!),
+              sort: measure(node.querySelector('.page-list-sort button')!),
+              searchActionSize: getComputedStyle(searchBox)
+                .getPropertyValue('--tmt-ui-host-action-min-height')
+                .trim(),
+              searchIconSize: getComputedStyle(searchBox)
+                .getPropertyValue('--tmt-ui-host-icon-action-size')
+                .trim(),
+            };
+          });
+          expect(metrics.actual).toEqual(metrics.expected);
+          expect(metrics.actual.chip.height).toBeLessThan(metrics.large);
+          expect(metrics.actual.remove.height).toBeLessThan(metrics.large);
+          expect(metrics.filter.height).toBe(metrics.large);
+          expect(metrics.sort.height).toBe(metrics.large);
+          expect(Number.parseFloat(metrics.searchActionSize)).not.toBe(metrics.large);
+          expect(Number.parseFloat(metrics.searchIconSize)).not.toBe(metrics.large);
+          const name = `5857-search-project-${width}-${theme}-${mode}.png`;
+          const image = await page.screenshot({ path: await capturePath(name) });
+          await test.info().attach(name, { body: image, contentType: 'image/png' });
+        }
+        await app(page).getByRole('button', { name: 'Remove project filter old' }).click();
+        await expect(app(page).locator('[data-kind=project]')).toHaveCount(0);
+        await expect(search(page)).toBeFocused();
+      });
+});
 
 test('nothing takes focus on load, so the search field idles on its rule border', async ({
   page,
@@ -361,38 +385,46 @@ test('a pin leads the list in pin order, an unpin puts the page back, and a refu
   await expect(pin(first, 'Pin')).toHaveAttribute('aria-pressed', 'false');
 });
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`pinned rows lead the list and stay in one scroll axis at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      async function pinRow(title: string) {
-        const row = rows(page).filter({ hasText: title });
-        if (width < 480) {
-          await row.getByRole('button', { name: `More for ${title}` }).click();
-          await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
-        } else await row.getByRole('button', { name: `Pin ${title}` }).click();
-      }
-      for (const title of ['Gamma notes', 'Beta review']) await pinRow(title);
-      await expect(titles(page).first()).toHaveText('Gamma notes');
-      await expect(rows(page).nth(1)).toContainText('Beta review');
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        ),
-      ).toBe(true);
-      await page.screenshot({ path: await capturePath(`4356-pinned-list-${width}-${theme}.png`) });
-      await page.evaluate(() => (window.__pinRefusal = 'CAPACITY'));
-      await pinRow('Alpha plan');
-      await expect(app(page).getByRole('alert')).toContainText('Unpin one first');
-      await page.screenshot({ path: await capturePath(`4356-pin-refused-${width}-${theme}.png`) });
-    });
+test('pinned rows lead the list and stay in one scroll axis at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        async function pinRow(title: string) {
+          const row = rows(page).filter({ hasText: title });
+          if (width < 480) {
+            await row.getByRole('button', { name: `More for ${title}` }).click();
+            await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+          } else await row.getByRole('button', { name: `Pin ${title}` }).click();
+        }
+        for (const title of ['Gamma notes', 'Beta review']) await pinRow(title);
+        await expect(titles(page).first()).toHaveText('Gamma notes');
+        await expect(rows(page).nth(1)).toContainText('Beta review');
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          ),
+        ).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`4356-pinned-list-${width}-${theme}.png`),
+        });
+        await page.evaluate(() => (window.__pinRefusal = 'CAPACITY'));
+        await pinRow('Alpha plan');
+        await expect(app(page).getByRole('alert')).toContainText('Unpin one first');
+        await page.screenshot({
+          path: await capturePath(`4356-pin-refused-${width}-${theme}.png`),
+        });
+      });
+});
 
 test('a row shows the real creator and waiting count without a repeated comments line', async ({
   page,
@@ -765,42 +797,46 @@ test('an archived row offers Restore and Delete while keeping archive unavailabl
   await expect(app(page).getByRole('tab', { name: 'Archived, 0' })).toBeVisible();
 });
 
-for (const width of [1440, 390]) {
-  for (const theme of ['light', 'dark'] as const) {
-    test(`a change your machine accepted but has not confirmed says so in plain words at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await page.evaluate(() => {
-        window.__operationMode = 'unverified';
+test('a change your machine accepted but has not confirmed says so in plain words at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await page.evaluate(() => {
+          window.__operationMode = 'unverified';
+        });
+        await rows(page)
+          .filter({ hasText: 'Gamma notes' })
+          .getByRole('button', { name: 'More for Gamma notes' })
+          .click();
+        await page.getByRole('menuitem', { name: 'Archive' }).click();
+        await confirmDialog(page, 'Archive “Gamma notes”?')
+          .getByRole('button', { name: 'Archive page' })
+          .click();
+        await expect(status(page)).toHaveText(
+          '“Gamma notes”: your machine accepted the change, but it is not confirmed yet. Open Manage page to check again.',
+        );
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          ),
+        ).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`4171-not-confirmed-${width}-${theme}.png`),
+        });
       });
-      await rows(page)
-        .filter({ hasText: 'Gamma notes' })
-        .getByRole('button', { name: 'More for Gamma notes' })
-        .click();
-      await page.getByRole('menuitem', { name: 'Archive' }).click();
-      await confirmDialog(page, 'Archive “Gamma notes”?')
-        .getByRole('button', { name: 'Archive page' })
-        .click();
-      await expect(status(page)).toHaveText(
-        '“Gamma notes”: your machine accepted the change, but it is not confirmed yet. Open Manage page to check again.',
-      );
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        ),
-      ).toBe(true);
-      await page.screenshot({
-        path: await capturePath(`4171-not-confirmed-${width}-${theme}.png`),
-      });
-    });
+    }
   }
-}
+});
 
 test('a refused statement changes nothing and says why; an unverified one is not called done', async ({
   page,
@@ -1224,96 +1260,100 @@ test('the module menu opens Work settings read-only and selects only its row', a
   await expect(moduleMenu(page).locator('[aria-current="page"]')).toHaveCount(1);
 });
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`the scope menu keeps a muted total and attention dot readable through selection in ${theme}`, async ({
-    page,
-  }) => {
-    await page.emulateMedia({ colorScheme: theme });
-    await mount(page);
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
-    }, theme);
-    await page.evaluate(async () => {
-      const storePath = '/src/shortcut-store.ts';
-      const fixturePath = '/test/page-list-browser.tsx';
-      const { ShortcutStore } = await import(storePath);
-      const { pageListSpace } = await import(fixturePath);
-      const store = new ShortcutStore(pageListSpace);
-      store.save({ name: 'All work', search: {} });
-      store.save({
-        name: 'Design work',
-        search: { project: ['design'] },
+test('the scope menu keeps a muted total and attention dot readable through selection in each theme', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await test.step(`${theme}`, async () => {
+      await page.emulateMedia({ colorScheme: theme });
+      await mount(page);
+      await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+      }, theme);
+      await page.evaluate(async () => {
+        const storePath = '/src/shortcut-store.ts';
+        const fixturePath = '/test/page-list-browser.tsx';
+        const { ShortcutStore } = await import(storePath);
+        const { pageListSpace } = await import(fixturePath);
+        const store = new ShortcutStore(pageListSpace);
+        store.save({ name: 'All work', search: {} });
+        store.save({
+          name: 'Design work',
+          search: { project: ['design'] },
+        });
       });
+      await openModuleNavigation(page);
+      const all = moduleMenu(page).getByRole('link', { name: 'All work · 4 total', exact: true });
+      await expect(all).toBeVisible();
+      await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
+      await expect(all.locator('.tmt-ui-attention-dot')).toHaveCount(0);
+      const row = moduleMenu(page).getByRole('link', {
+        name: 'Design work · 2 total, 1 needs you',
+        exact: true,
+      });
+      await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('Design work');
+      await expect(row.locator('.tmt-ui-shell-count')).toHaveText('2');
+      await expect(row.locator('.tmt-ui-attention-dot')).toHaveCount(1);
+      // At rest: open settings so the shortcut is not the selected row.
+      await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
+      // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
+      // the menu's inner edge.
+      await openModuleNavigation(page);
+      const menuBox = (await app(page).locator('nav.tmt-ui-rail').boundingBox())!;
+      await page.mouse.move(menuBox.x + menuBox.width - 4, menuBox.y + 8);
+      await expect(row).not.toHaveAttribute('aria-current', 'page');
+      // #5826: the shared attention dot replaces the former rail-specific indicator.
+      const colors = await row.evaluate((element) => {
+        const color = (target: Element) => getComputedStyle(target).color;
+        const role = (name: string) => {
+          const probe = document.createElement('span');
+          probe.style.color = `var(--tmt-ui-color-${name})`;
+          element.append(probe);
+          const value = color(probe);
+          probe.remove();
+          return value;
+        };
+        return {
+          total: color(element.querySelector('.tmt-ui-shell-count:not([data-kind])')!),
+          attention: getComputedStyle(element.querySelector('.tmt-ui-attention-dot')!)
+            .backgroundColor,
+          name: color(element.querySelector('.tmt-ui-module-menu-label')!),
+          primary: role('text'),
+          secondary: role('secondary'),
+          waiting: role('waiting'),
+        };
+      });
+      await expect(row).toHaveAccessibleName('Design work · 2 total, 1 needs you');
+      expect(colors.total).toBe(colors.secondary);
+      expect(colors.name).toBe(colors.secondary);
+      expect(colors.total).toBe(colors.name);
+      expect(colors.attention).toBe(colors.waiting);
+      expect(colors.attention).not.toBe(colors.total);
+      const paint = () =>
+        row.locator('.tmt-ui-shell-count').evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const css = getComputedStyle(node);
+            return {
+              color: css.color,
+              fill: css.backgroundColor,
+              font: css.fontFamily,
+              padding: css.padding,
+            };
+          }),
+        );
+      const before = await paint();
+      expect(before).toHaveLength(1);
+      expect(before[0]!.fill).toBe('rgba(0, 0, 0, 0)');
+      await row.click();
+      await openModuleNavigation(page);
+      await expect(row).toHaveAttribute('aria-current', 'page');
+      expect(await paint()).toEqual(before);
+      await page.screenshot({ path: await capturePath(`3952-scope-menu-${theme}.png`) });
     });
-    await openModuleNavigation(page);
-    const all = moduleMenu(page).getByRole('link', { name: 'All work · 4 total', exact: true });
-    await expect(all).toBeVisible();
-    await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
-    await expect(all.locator('.tmt-ui-attention-dot')).toHaveCount(0);
-    const row = moduleMenu(page).getByRole('link', {
-      name: 'Design work · 2 total, 1 needs you',
-      exact: true,
-    });
-    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('Design work');
-    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('2');
-    await expect(row.locator('.tmt-ui-attention-dot')).toHaveCount(1);
-    // At rest: open settings so the shortcut is not the selected row.
-    await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
-    // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
-    // the menu's inner edge.
-    await openModuleNavigation(page);
-    const menuBox = (await app(page).locator('nav.tmt-ui-rail').boundingBox())!;
-    await page.mouse.move(menuBox.x + menuBox.width - 4, menuBox.y + 8);
-    await expect(row).not.toHaveAttribute('aria-current', 'page');
-    // #5826: the shared attention dot replaces the former rail-specific indicator.
-    const colors = await row.evaluate((element) => {
-      const color = (target: Element) => getComputedStyle(target).color;
-      const role = (name: string) => {
-        const probe = document.createElement('span');
-        probe.style.color = `var(--tmt-ui-color-${name})`;
-        element.append(probe);
-        const value = color(probe);
-        probe.remove();
-        return value;
-      };
-      return {
-        total: color(element.querySelector('.tmt-ui-shell-count:not([data-kind])')!),
-        attention: getComputedStyle(element.querySelector('.tmt-ui-attention-dot')!)
-          .backgroundColor,
-        name: color(element.querySelector('.tmt-ui-module-menu-label')!),
-        primary: role('text'),
-        secondary: role('secondary'),
-        waiting: role('waiting'),
-      };
-    });
-    await expect(row).toHaveAccessibleName('Design work · 2 total, 1 needs you');
-    expect(colors.total).toBe(colors.secondary);
-    expect(colors.name).toBe(colors.secondary);
-    expect(colors.total).toBe(colors.name);
-    expect(colors.attention).toBe(colors.waiting);
-    expect(colors.attention).not.toBe(colors.total);
-    const paint = () =>
-      row.locator('.tmt-ui-shell-count').evaluateAll((nodes) =>
-        nodes.map((node) => {
-          const css = getComputedStyle(node);
-          return {
-            color: css.color,
-            fill: css.backgroundColor,
-            font: css.fontFamily,
-            padding: css.padding,
-          };
-        }),
-      );
-    const before = await paint();
-    expect(before).toHaveLength(1);
-    expect(before[0]!.fill).toBe('rgba(0, 0, 0, 0)');
-    await row.click();
-    await openModuleNavigation(page);
-    await expect(row).toHaveAttribute('aria-current', 'page');
-    expect(await paint()).toEqual(before);
-    await page.screenshot({ path: await capturePath(`3952-scope-menu-${theme}.png`) });
-  });
-}
+  }
+});
 
 /** The project conditions the address holds, decoded. */
 const addressProjects = (page: Page) =>
@@ -1358,58 +1398,62 @@ test('a project picked from Filter is the typed token and scopes the list, sugge
   expect(addressProjects(page)).toBe('');
 });
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`a typed and a picked condition are one token inside the field at ${width} ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      const field = app(page).locator('.page-list-search-box .tmt-rich-input');
-      const token = field.locator('[data-kind=project]');
-      // Typed: project:design from the suggestions.
-      await filterProject(page, 'design');
-      const typed = await token.evaluate((node) => node.outerHTML);
-      await scopeTo(page, 'All pages');
-      await expect(token).toHaveCount(0);
-      // Picked from Filter: the same element in the same place, and the menu reads it back.
-      await scopeTo(page, 'design');
-      expect(await token.evaluate((node) => node.outerHTML)).toBe(typed);
-      await openFilter(page);
-      await expect(menuProject(page, 'design')).toHaveAttribute('aria-checked', 'true');
-      await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
-      await openFilter(page);
-      await page.getByRole('menuitemcheckbox', { name: 'In progress', exact: true }).click();
-      await openFilter(page);
-      await page.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true }).click();
-      // Fixed order, all inside the field; nothing sits outside it.
-      await expect(field.locator('[data-kind]')).toHaveText([
-        'project:design',
-        'state:To do',
-        'state:In progress',
-        'Include archived',
-      ]);
-      const box = (await field.boundingBox())!;
-      for (const chip of await field.locator('[data-kind]').all()) {
-        const inner = (await chip.boundingBox())!;
-        expect(inner.x).toBeGreaterThanOrEqual(box.x);
-        expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-      }
-      const filter = app(page).getByRole('button', { name: 'Filter', exact: true });
-      expect(Math.abs((await filter.boundingBox())!.y - box.y)).toBeLessThanOrEqual(1);
-      // Focus from the keyboard lands after the tokens: typing goes on after them.
-      await search(page).focus();
-      await page.keyboard.type('draft');
-      await expect(search(page)).toHaveText(/Include archived\s*draft$/);
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
-      await page.screenshot({
-        path: await capturePath(`6049-tokens-${width}-${theme}.png`),
-        clip: { x: 0, y: Math.max(0, box.y - 120), width, height: Math.min(420, 900) },
+test('a typed and a picked condition are one token inside the field at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        const field = app(page).locator('.page-list-search-box .tmt-rich-input');
+        const token = field.locator('[data-kind=project]');
+        // Typed: project:design from the suggestions.
+        await filterProject(page, 'design');
+        const typed = await token.evaluate((node) => node.outerHTML);
+        await scopeTo(page, 'All pages');
+        await expect(token).toHaveCount(0);
+        // Picked from Filter: the same element in the same place, and the menu reads it back.
+        await scopeTo(page, 'design');
+        expect(await token.evaluate((node) => node.outerHTML)).toBe(typed);
+        await openFilter(page);
+        await expect(menuProject(page, 'design')).toHaveAttribute('aria-checked', 'true');
+        await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
+        await openFilter(page);
+        await page.getByRole('menuitemcheckbox', { name: 'In progress', exact: true }).click();
+        await openFilter(page);
+        await page.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true }).click();
+        // Fixed order, all inside the field; nothing sits outside it.
+        await expect(field.locator('[data-kind]')).toHaveText([
+          'project:design',
+          'state:To do',
+          'state:In progress',
+          'Include archived',
+        ]);
+        const box = (await field.boundingBox())!;
+        for (const chip of await field.locator('[data-kind]').all()) {
+          const inner = (await chip.boundingBox())!;
+          expect(inner.x).toBeGreaterThanOrEqual(box.x);
+          expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        }
+        const filter = app(page).getByRole('button', { name: 'Filter', exact: true });
+        expect(Math.abs((await filter.boundingBox())!.y - box.y)).toBeLessThanOrEqual(1);
+        // Focus from the keyboard lands after the tokens: typing goes on after them.
+        await search(page).focus();
+        await page.keyboard.type('draft');
+        await expect(search(page)).toHaveText(/Include archived\s*draft$/);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`6049-tokens-${width}-${theme}.png`),
+          clip: { x: 0, y: Math.max(0, box.y - 120), width, height: Math.min(420, 900) },
+        });
       });
-    });
+});
 
 test('a picked project is not remembered; an older scope link or preference opens as the same token', async ({
   page,
@@ -1725,152 +1769,170 @@ test('delete removes the project in one request and keeps the pages', async ({ p
   expect(await requests(page)).toEqual([]);
 });
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`the list v2 keeps one scroll axis and captures its states: ${width}px ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      const flat = () =>
-        page.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        );
-      await expect(titles(page)).toHaveCount(4);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`2588-list-${width}-${theme}.png`) });
-      const beta = rows(page).filter({ hasText: 'Beta review' });
-      await beta.hover();
-      await page.screenshot({ path: await capturePath(`3746-row-actions-${width}-${theme}.png`) });
-      await beta.getByRole('button', { name: 'More for Beta review' }).click();
-      await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
-      await page.screenshot({ path: await capturePath(`3746-row-menu-${width}-${theme}.png`) });
-      await page.getByRole('menuitem', { name: 'Delete' }).click();
-      const confirm = confirmDialog(page, 'Delete “Beta review”?');
-      await expect(confirm).toBeVisible();
-      expect(await flat()).toBe(true);
-      await page.screenshot({
-        path: await capturePath(`3746-delete-confirm-${width}-${theme}.png`),
+test('the list v2 keeps one scroll axis and captures its states at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        const flat = () =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          );
+        await expect(titles(page)).toHaveCount(4);
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`2588-list-${width}-${theme}.png`) });
+        const beta = rows(page).filter({ hasText: 'Beta review' });
+        await beta.hover();
+        await page.screenshot({
+          path: await capturePath(`3746-row-actions-${width}-${theme}.png`),
+        });
+        await beta.getByRole('button', { name: 'More for Beta review' }).click();
+        await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+        await page.screenshot({ path: await capturePath(`3746-row-menu-${width}-${theme}.png`) });
+        await page.getByRole('menuitem', { name: 'Delete' }).click();
+        const confirm = confirmDialog(page, 'Delete “Beta review”?');
+        await expect(confirm).toBeVisible();
+        expect(await flat()).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`3746-delete-confirm-${width}-${theme}.png`),
+        });
+        await confirm.getByRole('button', { name: 'Cancel' }).click();
+        await scopeTo(page, 'design');
+        await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
+        expect(await flat()).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`3747-scoped-list-${width}-${theme}.png`),
+        });
+        await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
+        // The bar names no project (Ben, 12-02); the page's title row names the page.
+        await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+        await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`3747-page-crumb-${width}-${theme}.png`) });
+        await page.goBack();
+        await showAll(page);
+        await scopeTo(page, 'All pages');
+        await expect(titles(page)).toHaveCount(4);
+        await app(page)
+          .getByRole('tab', { name: /Needs you, 1/ })
+          .click();
+        await expect(titles(page)).toHaveCount(1);
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`3647-needs-${width}-${theme}.png`) });
+        await showAll(page);
+        await expect(titles(page)).toHaveCount(4);
+        // The search keeps focus after Enter applies the token; a phone's field is narrow enough that
+        // a click on it would land on the token, so typing goes on from the caret.
+        await filterProject(page, 'design');
+        await expect(search(page)).toBeFocused();
+        await page.keyboard.type('by:');
+        await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`2588-search-${width}-${theme}.png`) });
+        // Typed text after the token keeps the field's inset from its end edge: a word that would
+        // reach the edge starts the next line.
+        expect(
+          await page.evaluate(() => {
+            const text = document.activeElement!;
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const end = Math.max(...[...range.getClientRects()].map((rect) => rect.right));
+            return text.closest('.page-list-search-box')!.getBoundingClientRect().right - end;
+          }),
+        ).toBeGreaterThanOrEqual(12);
+        await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`2588-search-by-${width}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+        await rows(page)
+          .filter({ hasText: 'Alpha plan' })
+          .locator('.tmt-page-list-project-picker')
+          .click();
+        await expect(page.getByRole('menuitemcheckbox', { name: 'design' })).toBeVisible();
+        await page.screenshot({
+          path: await capturePath(`2588-projects-menu-${width}-${theme}.png`),
+        });
+        await page.keyboard.press('Escape');
+        await fromScopeMenu(page, 'New project…');
+        await app(page).getByRole('textbox', { name: 'Project name' }).fill('review');
+        await page.screenshot({
+          path: await capturePath(`2588-new-project-${width}-${theme}.png`),
+        });
+        await page.keyboard.press('Escape');
+        await app(page)
+          .getByRole('tab', { name: /^Archived/ })
+          .click();
+        await expect(titles(page)).toHaveText(['Archived spec']);
+        expect(await flat()).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`3746-archived-tab-${width}-${theme}.png`),
+        });
+        await app(page)
+          .getByRole('tab', { name: /^All, \d+\+?$/ })
+          .click();
+        await page.screenshot({ path: await capturePath(`3747-scope-menu-${width}-${theme}.png`) });
+        await fromScopeMenu(page, 'All projects…');
+        await expect(app(page).getByRole('dialog', { name: 'Manage projects' })).toBeVisible();
+        await page.screenshot({ path: await capturePath(`2588-manage-${width}-${theme}.png`) });
+        // Renaming onto an existing project says the two merge.
+        const manager = app(page).getByRole('dialog');
+        await manager.getByRole('button', { name: 'Rename ops' }).click();
+        await manager.getByRole('textbox', { name: 'Project name' }).fill('design');
+        await expect(manager).toContainText('A project named design already exists.');
+        await page.screenshot({ path: await capturePath(`2588-merge-${width}-${theme}.png`) });
       });
-      await confirm.getByRole('button', { name: 'Cancel' }).click();
-      await scopeTo(page, 'design');
-      await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3747-scoped-list-${width}-${theme}.png`) });
-      await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-      // The bar names no project (Ben, 12-02); the page's title row names the page.
-      await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
-      await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3747-page-crumb-${width}-${theme}.png`) });
-      await page.goBack();
-      await showAll(page);
-      await scopeTo(page, 'All pages');
-      await expect(titles(page)).toHaveCount(4);
-      await app(page)
-        .getByRole('tab', { name: /Needs you, 1/ })
-        .click();
-      await expect(titles(page)).toHaveCount(1);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3647-needs-${width}-${theme}.png`) });
-      await showAll(page);
-      await expect(titles(page)).toHaveCount(4);
-      // The search keeps focus after Enter applies the token; a phone's field is narrow enough that
-      // a click on it would land on the token, so typing goes on from the caret.
-      await filterProject(page, 'design');
-      await expect(search(page)).toBeFocused();
-      await page.keyboard.type('by:');
-      await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`2588-search-${width}-${theme}.png`) });
-      // Typed text after the token keeps the field's inset from its end edge: a word that would
-      // reach the edge starts the next line.
-      expect(
-        await page.evaluate(() => {
-          const text = document.activeElement!;
-          const range = document.createRange();
-          range.selectNodeContents(text);
-          const end = Math.max(...[...range.getClientRects()].map((rect) => rect.right));
-          return text.closest('.page-list-search-box')!.getBoundingClientRect().right - end;
-        }),
-      ).toBeGreaterThanOrEqual(12);
-      await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`2588-search-by-${width}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await rows(page)
-        .filter({ hasText: 'Alpha plan' })
-        .locator('.tmt-page-list-project-picker')
-        .click();
-      await expect(page.getByRole('menuitemcheckbox', { name: 'design' })).toBeVisible();
-      await page.screenshot({
-        path: await capturePath(`2588-projects-menu-${width}-${theme}.png`),
-      });
-      await page.keyboard.press('Escape');
-      await fromScopeMenu(page, 'New project…');
-      await app(page).getByRole('textbox', { name: 'Project name' }).fill('review');
-      await page.screenshot({ path: await capturePath(`2588-new-project-${width}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await app(page)
-        .getByRole('tab', { name: /^Archived/ })
-        .click();
-      await expect(titles(page)).toHaveText(['Archived spec']);
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3746-archived-tab-${width}-${theme}.png`) });
-      await app(page)
-        .getByRole('tab', { name: /^All, \d+\+?$/ })
-        .click();
-      await page.screenshot({ path: await capturePath(`3747-scope-menu-${width}-${theme}.png`) });
-      await fromScopeMenu(page, 'All projects…');
-      await expect(app(page).getByRole('dialog', { name: 'Manage projects' })).toBeVisible();
-      await page.screenshot({ path: await capturePath(`2588-manage-${width}-${theme}.png`) });
-      // Renaming onto an existing project says the two merge.
-      const manager = app(page).getByRole('dialog');
-      await manager.getByRole('button', { name: 'Rename ops' }).click();
-      await manager.getByRole('textbox', { name: 'Project name' }).fill('design');
-      await expect(manager).toContainText('A project named design already exists.');
-      await page.screenshot({ path: await capturePath(`2588-merge-${width}-${theme}.png`) });
-    });
+});
 
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    test(`the bulk bar, its menu and its confirmation stay inside ${width}px ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      const flat = () =>
-        page.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        );
-      await selectRow(page, 'Alpha plan').check();
-      await selectRow(page, 'Beta review').check();
-      await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3746-bulk-bar-${width}-${theme}.png`) });
-      await bulkBar(page).getByRole('button', { name: 'Projects…' }).click();
-      await expect(page.getByRole('menuitemcheckbox')).toHaveText(['design', 'ops', 'q4 plan']);
-      await expect(page.getByRole('menuitem', { name: 'New project…' })).toBeVisible();
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3746-bulk-menu-${width}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await bulkBar(page).getByRole('button', { name: 'More', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-      const confirm = confirmDialog(page, 'Delete 2 pages?');
-      await expect(confirm).toBeVisible();
-      expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`3746-bulk-delete-${width}-${theme}.png`) });
-      await confirm.getByRole('button', { name: 'Cancel' }).click();
-      await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
-    });
+test('the bulk bar, its menu and its confirmation stay inside each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(6 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390, 320])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        const flat = () =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          );
+        await selectRow(page, 'Alpha plan').check();
+        await selectRow(page, 'Beta review').check();
+        await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`3746-bulk-bar-${width}-${theme}.png`) });
+        await bulkBar(page).getByRole('button', { name: 'Projects…' }).click();
+        await expect(page.getByRole('menuitemcheckbox')).toHaveText(['design', 'ops', 'q4 plan']);
+        await expect(page.getByRole('menuitem', { name: 'New project…' })).toBeVisible();
+        expect(await flat()).toBe(true);
+        await page.screenshot({ path: await capturePath(`3746-bulk-menu-${width}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+        await bulkBar(page).getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+        const confirm = confirmDialog(page, 'Delete 2 pages?');
+        await expect(confirm).toBeVisible();
+        expect(await flat()).toBe(true);
+        await page.screenshot({
+          path: await capturePath(`3746-bulk-delete-${width}-${theme}.png`),
+        });
+        await confirm.getByRole('button', { name: 'Cancel' }).click();
+        await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
+      });
+});
 
 /**
  * Nothing on the page reaches past the viewport, and the filter rows stay inside their column. The
@@ -1909,114 +1971,122 @@ async function insideViewport(page: Page) {
   expect(report).toEqual({ outside: [], rows: 0, scroll: 0 });
 }
 
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    test(`the search field, its tokens and the row projects stay inside ${width}px ${theme} with the longest names`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'long');
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await expect(titles(page)).toHaveCount(5);
-      // The group keeps both full names accessible while its first visible pill truncates.
-      const longGroup = rows(page)
-        .filter({ hasText: 'Long names' })
-        .locator('.tmt-page-list-project-picker');
-      await expect(longGroup).toHaveAccessibleName(
-        `Projects for Long names: ${'漢'.repeat(32)}, ${'W'.repeat(32)}`,
-      );
-      await expect(
-        longGroup.locator('.tmt-page-list-project, .tmt-page-list-project-overflow'),
-      ).toHaveText(['漢'.repeat(32), '+1']);
-      await expect(
-        longGroup.locator('.tmt-page-list-project, .tmt-page-list-project-overflow').first(),
-      ).toBeVisible();
-      await insideViewport(page);
-      await search(page).click();
-      for (const [typed, option] of [
-        ['by:W', 'W'.repeat(120)],
-        ['project:W', 'W'.repeat(32)],
-        ['project:漢', '漢'.repeat(32)],
-      ] as const) {
-        await page.keyboard.type(typed);
-        await expect(page.getByRole('option').filter({ hasText: option })).toBeVisible();
+test('the search field, its tokens and the row projects stay inside each width and theme with the longest names', async ({
+  page,
+}) => {
+  test.setTimeout(6 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390, 320])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page, 'long');
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await expect(titles(page)).toHaveCount(5);
+        // The group keeps both full names accessible while its first visible pill truncates.
+        const longGroup = rows(page)
+          .filter({ hasText: 'Long names' })
+          .locator('.tmt-page-list-project-picker');
+        await expect(longGroup).toHaveAccessibleName(
+          `Projects for Long names: ${'漢'.repeat(32)}, ${'W'.repeat(32)}`,
+        );
+        await expect(
+          longGroup.locator('.tmt-page-list-project, .tmt-page-list-project-overflow'),
+        ).toHaveText(['漢'.repeat(32), '+1']);
+        await expect(
+          longGroup.locator('.tmt-page-list-project, .tmt-page-list-project-overflow').first(),
+        ).toBeVisible();
         await insideViewport(page);
-        await page.keyboard.press('Enter');
-      }
-      await page.keyboard.type(` ${'z'.repeat(120)}`);
-      await expect(app(page).locator('[data-kind=project]')).toHaveCount(2);
-      await insideViewport(page);
-      await page.screenshot({ path: await capturePath(`3745-search-${width}-${theme}.png`) });
-    });
+        await search(page).click();
+        for (const [typed, option] of [
+          ['by:W', 'W'.repeat(120)],
+          ['project:W', 'W'.repeat(32)],
+          ['project:漢', '漢'.repeat(32)],
+        ] as const) {
+          await page.keyboard.type(typed);
+          await expect(page.getByRole('option').filter({ hasText: option })).toBeVisible();
+          await insideViewport(page);
+          await page.keyboard.press('Enter');
+        }
+        await page.keyboard.type(` ${'z'.repeat(120)}`);
+        await expect(app(page).locator('[data-kind=project]')).toHaveCount(2);
+        await insideViewport(page);
+        await page.screenshot({ path: await capturePath(`3745-search-${width}-${theme}.png`) });
+      });
+});
 
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    test(`the project filter, its menu and a page opened from it stay inside ${width}px ${theme} with the longest names`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'long');
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      const inside = () =>
-        page.evaluate(() => {
-          const viewport = document.documentElement.clientWidth;
-          const current = document.querySelector(
-            '#list-fixture .page-list-search-box [data-kind=project]',
-          )!;
-          const crumb = current.getBoundingClientRect();
-          const rail = current.closest<HTMLElement>('.tmt-ui-rail');
-          const bounds = rail?.getBoundingClientRect();
-          return {
-            scroll: document.documentElement.scrollWidth - viewport,
-            crumbInside:
-              crumb.left >= Math.max(0, bounds?.left ?? 0) - 0.5 &&
-              crumb.right <= Math.min(viewport, bounds?.right ?? viewport) + 0.5,
-            railOverflow: rail ? rail.scrollWidth - rail.clientWidth : 0,
-          };
-        });
-      for (const long of ['W'.repeat(32), '漢'.repeat(32)]) {
-        await openFilter(page);
-        const row = menuProject(page, long);
-        await expect(row).toBeVisible();
-        if (long.startsWith('W'))
-          await page.screenshot({
-            path: await capturePath(`3747-scope-long-${width}-${theme}.png`),
+test('the project filter, its menu and a page opened from it stay inside each width and theme with the longest names', async ({
+  page,
+}) => {
+  test.setTimeout(6 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390, 320])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page, 'long');
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        const inside = () =>
+          page.evaluate(() => {
+            const viewport = document.documentElement.clientWidth;
+            const current = document.querySelector(
+              '#list-fixture .page-list-search-box [data-kind=project]',
+            )!;
+            const crumb = current.getBoundingClientRect();
+            const rail = current.closest<HTMLElement>('.tmt-ui-rail');
+            const bounds = rail?.getBoundingClientRect();
+            return {
+              scroll: document.documentElement.scrollWidth - viewport,
+              crumbInside:
+                crumb.left >= Math.max(0, bounds?.left ?? 0) - 0.5 &&
+                crumb.right <= Math.min(viewport, bounds?.right ?? viewport) + 0.5,
+              railOverflow: rail ? rail.scrollWidth - rail.clientWidth : 0,
+            };
           });
-        // A long project filter ellipsizes within the viewport.
-        await row.scrollIntoViewIfNeeded();
-        const box = await row.boundingBox();
-        expect(box!.x + box!.width).toBeLessThanOrEqual(width + 0.5);
-        await row.click();
-        await expect(scopeTrigger(page, long)).toBeVisible();
-        expect(await inside()).toEqual({ scroll: 0, crumbInside: true, railOverflow: 0 });
-        await rows(page).first().getByRole('link', { name: 'Long names' }).click();
-        // The bar names no project (Ben, 12-02), however long its name.
-        await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
-        const pageTitle = app(page).locator('.page-mobile-title h1');
-        await expect(pageTitle).toBeVisible();
-        await expect(pageTitle).toHaveText('Long names');
-        expect(
-          await page.evaluate(
-            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          ),
-        ).toBe(0);
-        if (long.startsWith('W'))
-          await page.screenshot({
-            path: await capturePath(`3747-page-crumb-long-${width}-${theme}.png`),
-          });
-        await page.goBack();
-        await showAll(page);
-        await expect(scopeTrigger(page, long)).toBeVisible();
-        // Projects add up; the next name is checked on its own.
-        await scopeTo(page, 'All pages');
-      }
-    });
+        for (const long of ['W'.repeat(32), '漢'.repeat(32)]) {
+          await openFilter(page);
+          const row = menuProject(page, long);
+          await expect(row).toBeVisible();
+          if (long.startsWith('W'))
+            await page.screenshot({
+              path: await capturePath(`3747-scope-long-${width}-${theme}.png`),
+            });
+          // A long project filter ellipsizes within the viewport.
+          await row.scrollIntoViewIfNeeded();
+          const box = await row.boundingBox();
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width + 0.5);
+          await row.click();
+          await expect(scopeTrigger(page, long)).toBeVisible();
+          expect(await inside()).toEqual({ scroll: 0, crumbInside: true, railOverflow: 0 });
+          await rows(page).first().getByRole('link', { name: 'Long names' }).click();
+          // The bar names no project (Ben, 12-02), however long its name.
+          await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+          const pageTitle = app(page).locator('.page-mobile-title h1');
+          await expect(pageTitle).toBeVisible();
+          await expect(pageTitle).toHaveText('Long names');
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ),
+          ).toBe(0);
+          if (long.startsWith('W'))
+            await page.screenshot({
+              path: await capturePath(`3747-page-crumb-long-${width}-${theme}.png`),
+            });
+          await page.goBack();
+          await showAll(page);
+          await expect(scopeTrigger(page, long)).toBeVisible();
+          // Projects add up; the next name is checked on its own.
+          await scopeTo(page, 'All pages');
+        }
+      });
+});
 
 test('restoring an Archived row confirms and returns it to the active list after verification', async ({
   page,
@@ -2047,28 +2117,34 @@ test('restoring an Archived row confirms and returns it to the active list after
   await expect(titles(page).filter({ hasText: 'Archived spec' })).toBeVisible();
 });
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'])
-    test(`restore confirmation stays readable at ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await app(page).getByRole('tab', { name: 'Archived, 1' }).click();
-      const row = rows(page).filter({ hasText: 'Archived spec' });
-      await row.getByRole('button', { name: 'More for Archived spec' }).click();
-      await page.getByRole('menuitem', { name: 'Restore', exact: true }).click();
-      const dialog = confirmDialog(page, 'Restore “Archived spec”?');
-      await expect(dialog.getByRole('button', { name: 'Restore page', exact: true })).toBeVisible();
-      expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await page.screenshot({ path: await capturePath(`3833-restore-${width}-${theme}.png`) });
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      expect(await operations(page)).toEqual([]);
-    });
+test('restore confirmation stays readable at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'])
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await mount(page);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await app(page).getByRole('tab', { name: 'Archived, 1' }).click();
+        const row = rows(page).filter({ hasText: 'Archived spec' });
+        await row.getByRole('button', { name: 'More for Archived spec' }).click();
+        await page.getByRole('menuitem', { name: 'Restore', exact: true }).click();
+        const dialog = confirmDialog(page, 'Restore “Archived spec”?');
+        await expect(
+          dialog.getByRole('button', { name: 'Restore page', exact: true }),
+        ).toBeVisible();
+        expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.screenshot({ path: await capturePath(`3833-restore-${width}-${theme}.png`) });
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        expect(await operations(page)).toEqual([]);
+      });
+});
 
 test('every focusable in the shell list shows its one focus frame (#3998 tab walk)', async ({
   page,
@@ -2147,159 +2223,172 @@ test('viewer project tags keep filtering without a picker or empty labelled list
   expect(await requests(page)).toEqual([]);
 });
 
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    test(`a long creator is a whole fact in the row menu at ${width}px ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'long');
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      const long = rows(page).filter({ hasText: 'Long names' });
-      // The creator is looked up for one page, so it is in the row menu at every width (#7113).
-      await expect(long.locator('[data-role=person]')).toHaveCount(0);
-      await long.getByRole('button', { name: /^More for/ }).click();
-      await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
-      await insideViewport(page);
-      await page.screenshot({ path: await capturePath(`5144-author-${width}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-    });
-
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    for (const [kind, name] of [
-      ['Latin', 'W'.repeat(32)],
-      ['CJK', '漢'.repeat(32)],
-    ] as const)
-      test(`a ${kind} project name fits in Work List chrome and New page stays in view at ${width}px ${theme}`, async ({
-        page,
-      }) => {
+test('a long creator is a whole fact in the row menu at each width and theme', async ({ page }) => {
+  test.setTimeout(6 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390, 320])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme: theme });
         await mount(page, 'long');
         await page.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
         }, theme);
-        await openFilter(page);
-        const entry = menuProject(page, name);
-        await entry.scrollIntoViewIfNeeded();
-        await entry.click();
-        // Work List is a top view: no top-bar crumb (#7113); the removable filter names the scope.
-        await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-        await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText(name);
-        await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
+        const long = rows(page).filter({ hasText: 'Long names' });
+        // The creator is looked up for one page, so it is in the row menu at every width (#7113).
+        await expect(long.locator('[data-role=person]')).toHaveCount(0);
+        await long.getByRole('button', { name: /^More for/ }).click();
+        await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
+        await insideViewport(page);
+        await page.screenshot({ path: await capturePath(`5144-author-${width}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+      });
+});
+
+test('Latin and CJK project names fit in Work List chrome and New page stays in view at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(12 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390, 320])
+    for (const theme of ['light', 'dark'] as const)
+      for (const [kind, name] of [
+        ['Latin', 'W'.repeat(32)],
+        ['CJK', '漢'.repeat(32)],
+      ] as const)
+        await test.step(`${kind} ${width}px ${theme}`, async () => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: theme });
+          await mount(page, 'long');
+          await page.evaluate((theme) => {
+            document.documentElement.dataset.theme = theme;
+          }, theme);
+          await openFilter(page);
+          const entry = menuProject(page, name);
+          await entry.scrollIntoViewIfNeeded();
+          await entry.click();
+          // Work List is a top view: no top-bar crumb (#7113); the removable filter names the scope.
+          await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+          await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText(name);
+          await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
+          await expect(
+            app(page).getByRole('button', { name: `Remove project filter ${name}`, exact: true }),
+          ).toBeVisible();
+          const create = app(page)
+            .locator('.page-list-create')
+            .getByRole('button', { name: 'New page' });
+          await expect(create).toBeVisible();
+          const bar = await page.evaluate(() => {
+            const button = document.querySelector(
+              '#list-fixture .page-list-create button',
+            ) as HTMLElement;
+            const action = button.getBoundingClientRect();
+            return {
+              actionInside:
+                action.left >= 0 && action.right <= document.documentElement.clientWidth,
+            };
+          });
+          expect(bar).toMatchObject({ actionInside: true });
+          await insideViewport(page);
+          await page.screenshot({
+            path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),
+          });
+        });
+});
+
+test('Work heading actions and catalog controls fit without overflow at each width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [390, 1440])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width}px ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await mount(page, 'bulk');
+        await filterProject(page, 'old');
+        await search(page).blur();
+        await expect(app(page).locator('.page-list-hero')).toHaveCount(0);
+        const header = app(page).locator('.colab-catalog-head');
+        const stage = app(page).locator('.tmt-page-list-tabs-row');
+        const tabs = stage.getByRole('tablist');
+        const actions = header.locator('.work-landing-actions');
+        const catalogActions = app(page).locator('.page-list-actions');
         await expect(
-          app(page).getByRole('button', { name: `Remove project filter ${name}`, exact: true }),
+          catalogActions.getByRole('button', { name: 'Save as shortcut', exact: true }),
         ).toBeVisible();
-        const create = app(page)
-          .locator('.page-list-create')
-          .getByRole('button', { name: 'New page' });
-        await expect(create).toBeVisible();
-        const bar = await page.evaluate(() => {
-          const button = document.querySelector(
-            '#list-fixture .page-list-create button',
-          ) as HTMLElement;
-          const action = button.getBoundingClientRect();
+        await expect(actions.getByRole('button', { name: 'New page', exact: true })).toBeVisible();
+        const saveEdge = await catalogActions
+          .getByRole('button', { name: 'Save as shortcut', exact: true })
+          .evaluate((node) => getComputedStyle(node).borderTopColor);
+        await expect(app(page).getByRole('button', { name: 'Filter', exact: true })).toHaveCSS(
+          'border-top-color',
+          saveEdge,
+        );
+        await expect(tabs.getByRole('tab').first()).toContainText('99+');
+        const geometry = await header.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const title = node.querySelector('h1')!.getBoundingClientRect();
+          const actions = node.querySelector('.work-landing-actions')!.getBoundingClientRect();
           return {
-            actionInside: action.left >= 0 && action.right <= document.documentElement.clientWidth,
+            titleCenter: (title.top + title.bottom) / 2,
+            titleRight: title.right,
+            titleBottom: title.bottom,
+            actionCenter: (actions.top + actions.bottom) / 2,
+            actionLeft: actions.left,
+            actionTop: actions.top,
+            actionRight: actions.right,
+            actionBottom: actions.bottom,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            viewport: document.documentElement.clientWidth,
           };
         });
-        expect(bar).toMatchObject({ actionInside: true });
+        expect(
+          geometry.titleRight <= geometry.actionLeft || geometry.titleBottom <= geometry.actionTop,
+        ).toBe(true);
+        expect(geometry.actionLeft).toBeGreaterThanOrEqual(geometry.left);
+        expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.top);
+        expect(geometry.actionRight).toBeLessThanOrEqual(geometry.right);
+        expect(geometry.actionBottom).toBeLessThanOrEqual(geometry.bottom);
+        expect(Math.abs(geometry.titleCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry.right - geometry.actionRight)).toBeLessThanOrEqual(1);
+        const stageBox = (await stage.boundingBox())!;
+        expect(stageBox.y).toBeGreaterThan(geometry.bottom);
+        expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
+        expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
+        const saveBox = await catalogActions
+          .getByRole('button', { name: 'Save as shortcut', exact: true })
+          .boundingBox();
+        const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
+        expect(saveBox).not.toBeNull();
+        expect(createBox).not.toBeNull();
+        const searchBox = (await actions
+          .getByRole('button', { name: 'Search pages', exact: true })
+          .boundingBox())!;
+        expect(createBox!.x - (searchBox.x + searchBox.width)).toBe(8);
+        expect(saveBox!.x).toBeGreaterThanOrEqual(geometry.left);
+        expect(saveBox!.x + saveBox!.width).toBeLessThanOrEqual(geometry.right);
+        expect(saveBox!.y).toBeGreaterThan(geometry.bottom);
+        expect(geometry.left).toBeGreaterThanOrEqual(0);
+        expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
         await insideViewport(page);
-        await page.screenshot({
-          path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),
-        });
+        const name = `5860-list-stage-actions-${width}-${theme}.png`;
+        const image = await page.screenshot({ path: await capturePath(name) });
+        await test.info().attach(name, { body: image, contentType: 'image/png' });
+        // Moving the controls keeps their existing actions and focus return.
+        await actions.getByRole('button', { name: 'New page', exact: true }).click();
+        await expect(
+          app(page).getByRole('dialog', { name: 'New page', exact: true }),
+        ).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(actions.getByRole('button', { name: 'New page', exact: true })).toBeFocused();
       });
-
-for (const width of [390, 1440])
-  for (const theme of ['light', 'dark'] as const)
-    test(`Work heading actions and catalog controls fit without overflow at ${width}px ${theme}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await mount(page, 'bulk');
-      await filterProject(page, 'old');
-      await search(page).blur();
-      await expect(app(page).locator('.page-list-hero')).toHaveCount(0);
-      const header = app(page).locator('.colab-catalog-head');
-      const stage = app(page).locator('.tmt-page-list-tabs-row');
-      const tabs = stage.getByRole('tablist');
-      const actions = header.locator('.work-landing-actions');
-      const catalogActions = app(page).locator('.page-list-actions');
-      await expect(
-        catalogActions.getByRole('button', { name: 'Save as shortcut', exact: true }),
-      ).toBeVisible();
-      await expect(actions.getByRole('button', { name: 'New page', exact: true })).toBeVisible();
-      const saveEdge = await catalogActions
-        .getByRole('button', { name: 'Save as shortcut', exact: true })
-        .evaluate((node) => getComputedStyle(node).borderTopColor);
-      await expect(app(page).getByRole('button', { name: 'Filter', exact: true })).toHaveCSS(
-        'border-top-color',
-        saveEdge,
-      );
-      await expect(tabs.getByRole('tab').first()).toContainText('99+');
-      const geometry = await header.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        const title = node.querySelector('h1')!.getBoundingClientRect();
-        const actions = node.querySelector('.work-landing-actions')!.getBoundingClientRect();
-        return {
-          titleCenter: (title.top + title.bottom) / 2,
-          titleRight: title.right,
-          titleBottom: title.bottom,
-          actionCenter: (actions.top + actions.bottom) / 2,
-          actionLeft: actions.left,
-          actionTop: actions.top,
-          actionRight: actions.right,
-          actionBottom: actions.bottom,
-          top: box.top,
-          bottom: box.bottom,
-          left: box.left,
-          right: box.right,
-          viewport: document.documentElement.clientWidth,
-        };
-      });
-      expect(
-        geometry.titleRight <= geometry.actionLeft || geometry.titleBottom <= geometry.actionTop,
-      ).toBe(true);
-      expect(geometry.actionLeft).toBeGreaterThanOrEqual(geometry.left);
-      expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.top);
-      expect(geometry.actionRight).toBeLessThanOrEqual(geometry.right);
-      expect(geometry.actionBottom).toBeLessThanOrEqual(geometry.bottom);
-      expect(Math.abs(geometry.titleCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
-      expect(Math.abs(geometry.right - geometry.actionRight)).toBeLessThanOrEqual(1);
-      const stageBox = (await stage.boundingBox())!;
-      expect(stageBox.y).toBeGreaterThan(geometry.bottom);
-      expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
-      expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
-      const saveBox = await catalogActions
-        .getByRole('button', { name: 'Save as shortcut', exact: true })
-        .boundingBox();
-      const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
-      expect(saveBox).not.toBeNull();
-      expect(createBox).not.toBeNull();
-      const searchBox = (await actions
-        .getByRole('button', { name: 'Search pages', exact: true })
-        .boundingBox())!;
-      expect(createBox!.x - (searchBox.x + searchBox.width)).toBe(8);
-      expect(saveBox!.x).toBeGreaterThanOrEqual(geometry.left);
-      expect(saveBox!.x + saveBox!.width).toBeLessThanOrEqual(geometry.right);
-      expect(saveBox!.y).toBeGreaterThan(geometry.bottom);
-      expect(geometry.left).toBeGreaterThanOrEqual(0);
-      expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
-      await insideViewport(page);
-      const name = `5860-list-stage-actions-${width}-${theme}.png`;
-      const image = await page.screenshot({ path: await capturePath(name) });
-      await test.info().attach(name, { body: image, contentType: 'image/png' });
-      // Moving the controls keeps their existing actions and focus return.
-      await actions.getByRole('button', { name: 'New page', exact: true }).click();
-      await expect(app(page).getByRole('dialog', { name: 'New page', exact: true })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(actions.getByRole('button', { name: 'New page', exact: true })).toBeFocused();
-    });
+});
 
 test('a project prefix is a design-system field that names its rule (#6688)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2371,34 +2460,40 @@ test('a row checkbox shows on hover or focus, and on every row once one is chose
 
 // The checkbox has no column of its own (#7113): the page icon starts at the card's padding, the
 // checkbox sits over it, and the icon steps aside only while the checkbox shows.
-for (const width of [1440, 390])
-  test(`a row's checkbox takes the page icon's place at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await mount(page);
-    await page.mouse.move(0, 0);
-    const row = rows(page).filter({ hasText: 'Gamma notes' });
-    const place = () =>
-      row.evaluate((node) => {
-        const primary = node.querySelector<HTMLElement>("[data-role='primary']")!;
-        const lead = primary.querySelector<HTMLElement>('.tmt-data-table-lead')!;
-        const box = node.querySelector<HTMLElement>("[data-role='select'] [data-slot='checkbox']")!;
-        const start = node.getBoundingClientRect().left;
-        const icon = lead.getBoundingClientRect();
-        const check = box.getBoundingClientRect();
-        return {
-          iconStart: Math.round(icon.left - start),
-          pad: Math.round(parseFloat(getComputedStyle(primary).paddingInlineStart)),
-          over: check.left >= icon.left - 1 && check.right <= icon.right + 1,
-          icon: getComputedStyle(lead).visibility,
-        };
-      });
-    const rest = await place();
-    expect(rest.iconStart).toBe(rest.pad);
-    expect(rest.over).toBe(true);
-    expect(rest.icon).toBe('visible');
-    await row.hover();
-    expect((await place()).icon).toBe('hidden');
-  });
+test("a row's checkbox takes the page icon's place at each width", async ({ page }) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    await test.step(`${width}px`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page);
+      await page.mouse.move(0, 0);
+      const row = rows(page).filter({ hasText: 'Gamma notes' });
+      const place = () =>
+        row.evaluate((node) => {
+          const primary = node.querySelector<HTMLElement>("[data-role='primary']")!;
+          const lead = primary.querySelector<HTMLElement>('.tmt-data-table-lead')!;
+          const box = node.querySelector<HTMLElement>(
+            "[data-role='select'] [data-slot='checkbox']",
+          )!;
+          const start = node.getBoundingClientRect().left;
+          const icon = lead.getBoundingClientRect();
+          const check = box.getBoundingClientRect();
+          return {
+            iconStart: Math.round(icon.left - start),
+            pad: Math.round(parseFloat(getComputedStyle(primary).paddingInlineStart)),
+            over: check.left >= icon.left - 1 && check.right <= icon.right + 1,
+            icon: getComputedStyle(lead).visibility,
+          };
+        });
+      const rest = await place();
+      expect(rest.iconStart).toBe(rest.pad);
+      expect(rest.over).toBe(true);
+      expect(rest.icon).toBe('visible');
+      await row.hover();
+      expect((await place()).icon).toBe('hidden');
+    });
+});
 
 test('a phone card leaves out a value with nothing to report', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });

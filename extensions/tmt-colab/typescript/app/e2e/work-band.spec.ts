@@ -17,13 +17,33 @@ const PAGE = {
   made: id(99),
 };
 
+/** Pages of tests whose cases run as steps, each case with one mount. */
+const stepped = new WeakSet<Page>();
 async function mount(
   page: Page,
   owner = true,
   scenario: 'tree' | 'empty' | 'many' = 'tree',
   tall = false,
 ) {
-  await page.goto('/');
+  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
   await page.evaluate(
     async ([owner, scenario, tall]) => {
       const path = '/test/work-page-browser.tsx';
@@ -185,32 +205,36 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`page header moves under another page at ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await mount(page);
-      await page.keyboard.press('Escape');
-      await page.getByRole('button', { name: 'More', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Put under a page…' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Put “Release plan” under a page' });
-      await expect(dialog.getByText('Now under: All pages / Remote launch')).toBeVisible();
-      await expect(dialog.getByRole('option', { name: /Remote pages v2/ })).toHaveCount(0);
-      const target = dialog.getByRole('option', { name: /Remote data plan design/ });
-      await expect(target).toContainText('pm');
-      await expect(dialog.getByRole('option', { name: /Remote copy deck/ })).toContainText(
-        'All pages / Remote launch',
-      );
-      if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`6058-parent-${width}-${theme}.png`) });
-      await target.click();
-      await expect(dialog).toHaveCount(0);
-      expect(await calls(page)).toEqual([
-        { page: id(53), action: 'subpage.detach', body: { pageId: 'notes' } },
-        { page: id(51), action: 'subpage.attach', body: { pageId: 'notes' } },
-      ]);
-    });
+test('page header moves under another page at each width and theme', async ({ page }) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const)
+      await test.step(`${width} ${theme}`, async () => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await mount(page);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Put under a page…' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Put “Release plan” under a page' });
+        await expect(dialog.getByText('Now under: All pages / Remote launch')).toBeVisible();
+        await expect(dialog.getByRole('option', { name: /Remote pages v2/ })).toHaveCount(0);
+        const target = dialog.getByRole('option', { name: /Remote data plan design/ });
+        await expect(target).toContainText('pm');
+        await expect(dialog.getByRole('option', { name: /Remote copy deck/ })).toContainText(
+          'All pages / Remote launch',
+        );
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`6058-parent-${width}-${theme}.png`) });
+        await target.click();
+        await expect(dialog).toHaveCount(0);
+        expect(await calls(page)).toEqual([
+          { page: id(53), action: 'subpage.detach', body: { pageId: 'notes' } },
+          { page: id(51), action: 'subpage.attach', body: { pageId: 'notes' } },
+        ]);
+      });
+});
 
 test('the bar status opens the details with the sub-page count, and Escape returns to it', async ({
   page,
@@ -370,20 +394,24 @@ test('on a phone the readable title and full work labels scroll together', async
   await expect.poll(async () => (await title.boundingBox())!.y).toBeLessThan(before);
 });
 
-for (const width of [1440, 800, 390])
-  test(`the sub-page list opens within the page column at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const band = await mount(page);
-    await expand(band);
-    const list = band.locator('.work-body-transition');
-    await expect(list).toBeVisible();
-    const box = (await list.boundingBox())!;
-    const column = (await page.locator('#work-page-fixture .tmt-ui-shell-main').boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(column.x - 1);
-    expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
-    expect(box.width).toBeGreaterThan(280);
-    await expect(band.getByRole('link', { name: 'Remote pages v2', exact: true })).toBeVisible();
-  });
+test('the sub-page list opens within the page column at each width', async ({ page }) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const width of [1440, 800, 390])
+    await test.step(`${width}`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      const band = await mount(page);
+      await expand(band);
+      const list = band.locator('.work-body-transition');
+      await expect(list).toBeVisible();
+      const box = (await list.boundingBox())!;
+      const column = (await page.locator('#work-page-fixture .tmt-ui-shell-main').boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(column.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      expect(box.width).toBeGreaterThan(280);
+      await expect(band.getByRole('link', { name: 'Remote pages v2', exact: true })).toBeVisible();
+    });
+});
 
 test('a page without sub-pages offers Add in its page menu', async ({ page }) => {
   const band = await mount(page, true, 'empty');
@@ -470,32 +498,36 @@ test('Mock 5: Add attaches a chosen page and filters unavailable pages', async (
 const addField = (dialog: Locator) => dialog.getByRole('combobox', { name: 'Search pages' });
 const results = (dialog: Locator) =>
   dialog.getByRole('option').filter({ hasNot: dialog.page().getByText(/^Create /) });
-for (const [kind, typed, option, chip] of [
-  ['project', 'project:pm', /^pm \(2\)$/, 'Remove project filter pm'],
-  ['by', 'by:atl', /^Atlas \(1\)$/, 'Remove author filter Atlas'],
-] as const)
-  test(`Add: a ${kind}: chip narrows the pages as on the list, and its × brings them back`, async ({
-    page,
-  }) => {
-    const band = await mount(page);
-    await expand(band);
-    const dialog = await openAdd(page, band);
-    const all = await results(dialog).count();
-    await addField(dialog).focus();
-    await page.keyboard.type(typed);
-    await expect(dialog).toBeVisible();
-    await page.getByRole('option', { name: option }).click();
-    const chosen =
-      kind === 'project'
-        ? ['Remote data plan design', 'Remote admin prototype']
-        : ['Remote data plan design'];
-    await expect(results(dialog)).toHaveCount(chosen.length);
-    for (const title of chosen)
-      await expect(results(dialog).filter({ hasText: title })).toHaveCount(1);
-    await dialog.getByRole('button', { name: chip }).click();
-    await expect(results(dialog)).toHaveCount(all);
-    expect(await calls(page)).toEqual([]);
-  });
+test('Add: a project or by: chip narrows the pages as on the list, and its × brings them back', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const [kind, typed, option, chip] of [
+    ['project', 'project:pm', /^pm \(2\)$/, 'Remove project filter pm'],
+    ['by', 'by:atl', /^Atlas \(1\)$/, 'Remove author filter Atlas'],
+  ] as const)
+    await test.step(`${kind}`, async () => {
+      const band = await mount(page);
+      await expand(band);
+      const dialog = await openAdd(page, band);
+      const all = await results(dialog).count();
+      await addField(dialog).focus();
+      await page.keyboard.type(typed);
+      await expect(dialog).toBeVisible();
+      await page.getByRole('option', { name: option }).click();
+      const chosen =
+        kind === 'project'
+          ? ['Remote data plan design', 'Remote admin prototype']
+          : ['Remote data plan design'];
+      await expect(results(dialog)).toHaveCount(chosen.length);
+      for (const title of chosen)
+        await expect(results(dialog).filter({ hasText: title })).toHaveCount(1);
+      await dialog.getByRole('button', { name: chip }).click();
+      await expect(results(dialog)).toHaveCount(all);
+      expect(await calls(page)).toEqual([]);
+    });
+});
 
 test('Add: Create takes only the free text beside a chip; Backspace on an empty field drops the chip', async ({
   page,
