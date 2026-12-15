@@ -67,8 +67,9 @@ func (s *Server) rekeyPass(ctx context.Context) bool {
 		return true
 	}
 	waiting := false
-	for _, row := range catalog.All {
-		if row.Deleted || ctx.Err() != nil {
+	for _, row := range catalog.Pages {
+		// A page still at its first epoch has no earlier-epoch file to re-seal.
+		if row.Epoch == "1" || ctx.Err() != nil {
 			continue
 		}
 		if !s.admit() {
