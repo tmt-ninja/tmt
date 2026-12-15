@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +133,38 @@ func (c *command) selectAgent(selector string) (object, bool, error) {
 }
 
 func (c *command) question(ctx context.Context, verb, selector string, args []string) error {
+	if (verb == "ls" || verb == "list") && len(args) == 0 {
+		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			catalog, err := o.Store.Catalog(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			id, err := resolvePage(catalog, selector)
+			if err != nil {
+				return err
+			}
+			v, err := o.Read(ctx, id)
+			if err != nil {
+				return err
+			}
+			rows := v.QuestionStates()
+			if c.json {
+				return c.print(object{"pageId": id, "revision": v.Revision, "questions": rows})
+			}
+			for _, row := range rows {
+				q := row.(object)
+				agent, _ := q["agent"].(object)
+				name, _ := agent["name"].(string)
+				if name == "" {
+					name = "On this page"
+				}
+				if _, err := fmt.Fprintf(c.out, "%s  %s · %s · %s\n", q["id"], q["state"], name, q["title"]); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
 	if !slices.Contains([]string{"add", "handle", "reopen"}, verb) {
 		return colabstore.ErrInvalid
 	}

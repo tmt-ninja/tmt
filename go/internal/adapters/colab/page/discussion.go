@@ -292,6 +292,14 @@ func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask 
 	return a
 }
 
+// QuestionStates uses the same verified owner writers as thread status.
+func (v *View) QuestionStates() []any {
+	registry, _ := object(v.Content["meta"])["questions"].([]any)
+	c, owners := v.conversations()
+	rows, _ := c.Questions(registry, owners)
+	return rows
+}
+
 func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any, []string) {
 	latest := map[string]Comment{}
 	for _, thread := range c.Threads {

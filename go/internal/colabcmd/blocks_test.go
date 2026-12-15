@@ -60,8 +60,12 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
 		t.Fatalf("source refusal: %v", err)
 	}
-	if len(run("", "ls")["pages"].([]any)) != 1 {
+	rows := run("", "ls")["pages"].([]any)
+	if len(rows) != 1 {
 		t.Fatal("oversized create added a page")
+	}
+	if row := rows[0].(object); row["title"] != "Limit" || row["pageId"] != id || row["revision"] != before["revision"] {
+		t.Fatal("list lost the unchanged page title or revision", row)
 	}
 }
 
@@ -263,13 +267,19 @@ func TestQuestionTransitions(t *testing.T) {
 	}
 	check := func(state, title string) {
 		t.Helper()
-		list := run("page", "read", id)["meta"].(object)["questions"].([]any)
+		read := run("page", "read", id)
+		list := read["meta"].(object)["questions"].([]any)
 		if len(list) != 1 {
 			t.Fatal(list)
 		}
 		entry := list[0].(object)
 		if entry["id"] != q || entry["title"] != title || entry["state"] != state || entry["agent"].(object)["id"] != agent {
 			t.Fatal(entry)
+		}
+		got := run("question", "ls", id[:8])
+		rows := got["questions"].([]any)
+		if got["pageId"] != id || got["revision"] != read["revision"] || len(rows) != 1 || rows[0].(object)["state"] != state || rows[0].(object)["title"] != title {
+			t.Fatal(got)
 		}
 	}
 	check("open", "Ready?")

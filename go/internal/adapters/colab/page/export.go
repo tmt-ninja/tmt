@@ -75,6 +75,11 @@ type ExportAssets struct {
 }
 
 func (v *View) Conversations() Conversations {
+	c, _ := v.conversations()
+	return c
+}
+
+func (v *View) conversations() (Conversations, map[string]bool) {
 	a := v.snapshot.Authority
 	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead()}
 	keys := map[string][32]byte{}
@@ -90,7 +95,7 @@ func (v *View) Conversations() Conversations {
 		}
 	}
 	c.project(v.Own, keys, owners)
-	return c
+	return c, owners
 }
 func (v *View) Export(at uint64, assets ExportAssets) (Bundle, error) {
 	if !v.snapshot.Authority.Policy.Writable() {

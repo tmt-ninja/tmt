@@ -105,6 +105,28 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return err
 		}
 		if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
+			// The public list may already have cached a verified title.
+			// For a cold CLI read, never mix a later fold into an older row.
+			for i := range catalog.Pages {
+				row := &catalog.Pages[i]
+				if row.Archived {
+					row.Warnings = append(row.Warnings, "title-unavailable")
+					continue
+				}
+				if row.Title != "" {
+					continue
+				}
+				v, err := o.Read(ctx, row.ID)
+				if err != nil {
+					return err
+				}
+				if v.Revision != row.Revision {
+					return colabstore.ErrConflict
+				}
+				meta, _ := v.Content["meta"].(object)
+				title, _ := meta["title"].(string)
+				row.Title = colabstore.DisplayTitle(title)
+			}
 			return c.print(catalog)
 		}
 		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
