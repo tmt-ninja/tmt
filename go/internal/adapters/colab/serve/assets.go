@@ -211,7 +211,11 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	if m := versioned.FindStringSubmatch(name); m != nil {
 		if m[2] == "renderer.html" {
 			name = "/renderer.html"
-		} else if m[1] == a.version && owner {
+		} else if !owner {
+			// Like the raw route, a versioned app file is owner-only.
+			deny(w, 403)
+			return
+		} else if m[1] == a.version {
 			name = "/assets/" + m[2]
 		} else {
 			deny(w, 404)
