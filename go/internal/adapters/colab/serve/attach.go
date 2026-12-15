@@ -306,14 +306,18 @@ type codedError struct {
 func (e codedError) Error() string { return e.code }
 func (e codedError) Unwrap() error { return e.err }
 
+// AttachReadRequest names one attachment to read: by ID prefix, or by the
+// exact reference an export took from the page.
+type AttachReadRequest struct {
+	Version    int             `json:"version"`
+	Page       string          `json:"page"`
+	Attachment string          `json:"attachment,omitempty"`
+	Reference  json.RawMessage `json:"reference,omitempty"`
+}
+
 func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 	// A read names an attachment by ID prefix, or an export names its exact reference.
-	var req struct {
-		Version    int             `json:"version"`
-		Page       string          `json:"page"`
-		Attachment string          `json:"attachment,omitempty"`
-		Reference  json.RawMessage `json:"reference,omitempty"`
-	}
+	var req AttachReadRequest
 	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) || (req.Attachment == "") == (req.Reference == nil) || len(req.Attachment) > 36 {
 		return nil, colabstore.ErrInvalid
 	}

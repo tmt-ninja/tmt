@@ -193,11 +193,7 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 		return err
 	}
 	var read serve.AttachmentRead
-	request := map[string]any{"version": 1, "page": id, "attachment": attachment}
-	if reference != nil {
-		request = map[string]any{"version": 1, "page": id, "reference": reference}
-	}
-	if err := c.post(ctx, serve.AttachReadPath, request, &read); err != nil {
+	if err := c.post(ctx, serve.AttachReadPath, serve.AttachReadRequest{Version: 1, Page: id, Attachment: attachment, Reference: reference}, &read); err != nil {
 		return err
 	}
 	data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
