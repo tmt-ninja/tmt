@@ -145,6 +145,9 @@ remain independent of storage access.
 | `digest.receiving.sync`  | `expectedRevision`, `enabled`, `defaultReceiving`, `members`                                                                                                                  | [Orchestration v1](orchestration-v1.md#commands-and-api): typed configured Digest input, CAS publication and current resolved projection; additive at API version 1                                                                                                                    |
 | `storage.root`           | `{}`                                                                                                                                                                          | `dataRoot`: absolute selected TMT data directory; no directory creation or storage/config reads                                                                                                                                                                                        |
 | `changes.cursor`         | `{}`                                                                                                                                                                          | `cursor`: an opaque non-negative integer that changes whenever core's durable records change; `usage`: the same kind of integer for the usage sampler's records (see below)                                                                                                            |
+| `board.flow`             | Optional `window` and `cursor`                                                                                                                                                | [Board reads](#board-reads) with bucketed exchange counts and explicit kind coverage                                                                                                                                                                                                   |
+| `board.members`          | `{}`                                                                                                                                                                          | `identities` from the read-only member listing                                                                                                                                                                                                                                         |
+| `board.config`           | `{}`                                                                                                                                                                          | Global config path, resolved theme and user name, name source and theme diagnostic                                                                                                                                                                                                     |
 | `requests.list`          | `recipientId` and/or `roomId` (`roomId` alone: `since`), or `originatorId` + `view:"results"`/`"answers"`, or `view:"conversation"` + `memberId` (`since`); `limit`, `before` | `items`, `nextBefore` (room and conversation: also `changePosition`, `changedSince`; conversation: `viewerId`, `member`)                                                                                                                                                               |
 | `requests.show`          | `requestId`                                                                                                                                                                   | Request detail including retained prompt/final state; a passthrough adds its turn-output capture ([Passthrough](request-response-v1.md#passthrough))                                                                                                                                   |
 | `keptReplies.list`       | Optional `memberId`, `limit`, `before`                                                                                                                                        | `items`, `nextBefore` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                  |
@@ -206,6 +209,54 @@ rather than infer configuration paths, and keep their files under
 subtree, with 0700 directories and 0600 secret/state files; it MUST NOT open or
 modify core's database/configuration or provider settings. Discovery does not
 create the root or read its files. `capabilities` remains a constant document.
+
+## Board reads
+
+These v1 reads take no identity or originator. Check `capabilities.operations`
+before use. Each operation works on its own or in a persistent session.
+
+### Flow
+
+`board.flow` accepts an optional `window` from the table and an optional
+`cursor`. Omit `window` for the same rows as `x flow --since 1h --bucket 30m --json`.
+Explicit `1h` requests a rolling hour with minute resolution.
+
+| Window                        | Bucket | Kinds                    |
+| ----------------------------- | ------ | ------------------------ |
+| omitted                       | 30m    | talk, reply, result, ack |
+| `60s`                         | 1s     | talk, reply              |
+| `5m`                          | 5s     | talk, reply              |
+| `10m`                         | 10s    | talk, reply              |
+| `30m`                         | 30s    | talk, reply              |
+| `1h`                          | 60s    | talk, reply              |
+| `3h`, `6h`, `1d`, `7d`, `30d` | 30m    | talk, reply, result, ack |
+
+Every answer includes `cursor`, `unchanged`, `observedAtMs`, `sinceMs`,
+`bucketMs` and `kinds` (the covered kinds as an array of strings).
+`sinceMs` labels the first UTC bucket. Fine windows count preparations and
+first accepted finals strictly after the rolling cutoff through `observedAtMs`,
+including partial edge buckets. They use timestamps and byte lengths from
+retained metadata. The 30-minute resolution uses the complete intersecting
+[flow buckets](request-response-v1.md#content-free-exchange-flow).
+
+A full answer has `unchanged: false` and a `rows` array with nullable
+`senderIdentityId` and `recipientIdentityId`, `kind`, `bucketStartMs`,
+`count` and `bytes`. An empty array clears the view. Return the last opaque
+cursor (a nonblank string up to 256 bytes) in the same session and window
+to reuse those rows. With `unchanged: true`, `rows` is absent. Keep the
+previous rows and update the observation time. A new session, window
+switch, stale cursor, bucket rollover or event expiry returns a full answer.
+Other Core writes can also invalidate a cursor.
+
+### Members and settings
+
+- `board.members` returns the `ls --json` identity projection, including
+  `presence`, `session`, `pane`, host `driver` and optional `runningDriver`
+  and `hue`. Core observes hosts without touching or detaching bindings or
+  retiring identities. The normal CLI remains responsible for reconciliation.
+- `board.config` reads the current `config show --json` fields `paths.global`,
+  `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
+  (null or an object with `key` and `message`). Ops owns its separate settings.
 
 ## Recent agent responses
 

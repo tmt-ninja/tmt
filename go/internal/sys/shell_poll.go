@@ -10,42 +10,54 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// NonblockingPipe enables single-attempt transfers on an owned pipe end.
+func NonblockingPipe(file *os.File) error {
+	return controlFile(file, func(fd int) error { return unix.SetNonblock(fd, true) })
+}
+
+// PipeReadiness reports which child pipes can make progress, including EOF.
+type PipeReadiness struct {
+	Stdin, Stdout, Stderr bool
+}
+
+// PollChildPipes waits once for all active pipes. Pass nil for a closed end
+// or stdin with no pending input. Keep each descriptor pinned through Poll.
+func PollChildPipes(stdin, stdout, stderr *os.File, timeout time.Duration) (PipeReadiness, error) {
+	files := [...]*os.File{stdin, stdout, stderr}
+	fds := [...]unix.PollFd{{Fd: -1, Events: unix.POLLOUT}, {Fd: -1, Events: unix.POLLIN}, {Fd: -1, Events: unix.POLLIN}}
+	var poll func(int) error
+	poll = func(i int) error {
+		if i == len(files) {
+			ms := int((timeout + time.Millisecond - 1) / time.Millisecond)
+			_, err := unix.Poll(fds[:], ms)
+			return err
+		}
+		if files[i] == nil {
+			return poll(i + 1)
+		}
+		return controlFile(files[i], func(fd int) error {
+			fds[i].Fd = int32(fd)
+			return poll(i + 1)
+		})
+	}
+	if err := poll(0); err != nil {
+		return PipeReadiness{}, err
+	}
+	for i, fd := range fds {
+		// A reader closing stdin reports POLLERR. Let write return EPIPE
+		// so capture and framed exchanges can apply their own policies.
+		if fd.Revents&unix.POLLNVAL != 0 || i != 0 && fd.Revents&unix.POLLERR != 0 {
+			return PipeReadiness{}, errors.New("child pipe descriptor failed")
+		}
+	}
+	return PipeReadiness{Stdin: fds[0].Revents != 0, Stdout: fds[1].Revents != 0, Stderr: fds[2].Revents != 0}, nil
+}
+
 // ShellOutputReady polls the shell's owned output pipes together. A nil pipe
 // has already reached EOF. EINTR is returned for a retry under the deadline.
 func ShellOutputReady(stdout, stderr *os.File, timeout time.Duration) ([2]bool, error) {
-	fds := [2]unix.PollFd{{Fd: -1, Events: unix.POLLIN}, {Fd: -1, Events: unix.POLLIN}}
-	var ready [2]bool
-	poll := func() error {
-		ms := int((timeout + time.Millisecond - 1) / time.Millisecond)
-		if _, err := unix.Poll(fds[:], ms); err != nil {
-			return err
-		}
-		for i, fd := range fds {
-			if fd.Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
-				return errors.New("shell output descriptor failed")
-			}
-			ready[i] = fd.Revents&(unix.POLLIN|unix.POLLHUP) != 0
-		}
-		return nil
-	}
-	stderrPoll := func() error {
-		if stderr == nil {
-			return poll()
-		}
-		return controlFile(stderr, func(fd int) error {
-			fds[1].Fd = int32(fd)
-			return poll()
-		})
-	}
-	if stdout == nil {
-		err := stderrPoll()
-		return ready, err
-	}
-	err := controlFile(stdout, func(fd int) error {
-		fds[0].Fd = int32(fd)
-		return stderrPoll()
-	})
-	return ready, err
+	ready, err := PollChildPipes(nil, stdout, stderr, timeout)
+	return [2]bool{ready.Stdout, ready.Stderr}, err
 }
 
 // ShellLifelineClosed observes pipe or socket disconnect without consuming

@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
-	"os"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -65,39 +63,30 @@ func (l *LineChannel) ExchangeDrain(payload []byte, deadline time.Time, stop fun
 func (l *LineChannel) frames(payload []byte, deadline time.Time, stopped func() bool, frame func([]byte) (bool, error), drain **time.Time) ([]byte, *Error) {
 	c := l.child
 	input := append(append([]byte{}, payload...), '\n')
-	written := 0
+
 	var output []byte
 	buffer := make([]byte, readChunk)
 	for {
 		stop := stopped()
-		if *drain == nil && stop && written == len(input) {
+		if *drain == nil && stop && len(input) == 0 {
 			until := time.Now().Add(lifelineGrace)
 			*drain = &until
 			_ = c.stdin.Close()
 			c.stdin = nil
 		}
-		var err *Error
+		until := deadline
 		if *drain != nil {
-			_, err = budget(**drain, false)
-		} else {
-			_, err = budget(deadline, stop)
+			until = **drain
+			stop = false
 		}
+		left, err := budget(until, stop)
 		if err != nil {
 			return nil, err
 		}
-		if err := l.readStderr(buffer); err != nil {
+		n, err := l.transfer(&input, buffer, left)
+		if err != nil {
 			return nil, err
 		}
-		if written < len(input) {
-			_ = c.stdin.SetWriteDeadline(time.Now().Add(slice))
-			n, writeErr := c.stdin.Write(input[written:])
-			written += n
-			if writeErr != nil && !errors.Is(writeErr, os.ErrDeadlineExceeded) {
-				return nil, ioFailure(writeErr)
-			}
-		}
-		_ = c.stdout.SetReadDeadline(time.Now().Add(slice))
-		n, readErr := c.stdout.Read(buffer)
 		chunk := buffer[:n]
 		for len(chunk) > 0 {
 			newline := bytes.IndexByte(chunk, '\n')
@@ -113,7 +102,7 @@ func (l *LineChannel) frames(payload []byte, deadline time.Time, stopped func() 
 				break
 			}
 			chunk = chunk[newline+1:]
-			if written != len(input) {
+			if len(input) != 0 {
 				return nil, ioFailure(errUnexpectedResponse)
 			}
 			final, frameErr := frame(output)
@@ -127,12 +116,6 @@ func (l *LineChannel) frames(payload []byte, deadline time.Time, stopped func() 
 				return output, nil
 			}
 			output = nil
-		}
-		switch {
-		case readErr == io.EOF:
-			return nil, ioFailure(io.ErrUnexpectedEOF)
-		case readErr != nil && !errors.Is(readErr, os.ErrDeadlineExceeded):
-			return nil, ioFailure(readErr)
 		}
 	}
 }

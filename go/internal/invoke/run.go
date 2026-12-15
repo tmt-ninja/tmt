@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -276,10 +275,10 @@ func startChild(program string, args []string, launch LaunchOptions) (*child, *E
 			parent, childEnds = append(parent, r), append(childEnds, w)
 		}
 	}
-	// The bounds rest on pipe deadlines: a pipe without them is refused
-	// before the child starts rather than read past the deadline.
+	// A writable pipe may have room for only part of a request. Never
+	// block inside a transfer while the other pipes need draining.
 	for _, f := range parent {
-		if err := f.SetDeadline(time.Time{}); err != nil {
+		if err := sys.NonblockingPipe(f); err != nil {
 			closeAll(parent)
 			closeAll(childEnds)
 			return nil, &Error{Kind: FailureIO, Phase: PhaseOpenPipes, Cause: err}
@@ -295,8 +294,15 @@ func startChild(program string, args []string, launch LaunchOptions) (*child, *E
 	return &child{cmd: cmd, stdin: parent[0], stdout: parent[1], stderr: parent[2], group: launch.Group}, nil
 }
 
-// slice bounds one readiness wait on a stream within a pulse.
-const slice = 5 * time.Millisecond
+// waitPipes bounds only the time to recheck cancellation. A ready pipe
+// wakes the caller immediately, even when all other streams are quiet.
+func waitPipes(stdin, stdout, stderr *os.File, left time.Duration) (sys.PipeReadiness, *Error) {
+	ready, err := sys.PollChildPipes(stdin, stdout, stderr, min(left, pulse))
+	if err != nil && !errors.Is(err, sys.ErrStdioInterrupted) {
+		return ready, ioFailure(err)
+	}
+	return ready, nil
+}
 
 // capped is one stream's bounded capture.
 type capped struct {
@@ -304,32 +310,27 @@ type capped struct {
 	bytes    []byte
 	limit    int
 	exceeded bool
-	done     bool
 	err      error
 }
 
-// poll reads what the stream has within one slice; a chunk past the limit
-// fails it.
-func (c *capped) poll(buffer []byte) {
-	if c.done || c.file == nil {
-		c.done = true
+// read drains one ready chunk so neither busy output starves the other.
+func (c *capped) read(buffer []byte) {
+	n, retry, err := sys.StdioRead(c.file, buffer)
+	if retry {
 		return
 	}
-	_ = c.file.SetReadDeadline(time.Now().Add(slice))
-	n, err := c.file.Read(buffer)
 	if n > 0 {
 		if n > c.limit-len(c.bytes) {
-			c.exceeded, c.done = true, true
+			c.exceeded = true
 			return
 		}
 		c.bytes = append(c.bytes, buffer[:n]...)
 	}
 	switch {
-	case err == nil, errors.Is(err, os.ErrDeadlineExceeded):
-	case err == io.EOF:
-		c.done = true
-	default:
-		c.err, c.done = err, true
+	case err != nil:
+		c.err, c.file = err, nil
+	case n == 0:
+		c.file = nil
 	}
 }
 
@@ -339,23 +340,35 @@ func (c *child) observe(input []byte, deadline time.Time, limit int, stopped fun
 	out := &capped{file: c.stdout, limit: limit}
 	errs := &capped{file: c.stderr, limit: limit}
 	buffer := make([]byte, 64*1024)
-	pending, writing := input, c.stdin != nil
-	for writing || !out.done || !errs.done {
-		if _, err := budget(deadline, stopped()); err != nil {
+	stdin := c.stdin
+	if stdin != nil && len(input) == 0 {
+		_ = stdin.Close()
+		stdin = nil
+	}
+	for stdin != nil || out.file != nil || errs.file != nil {
+		left, err := budget(deadline, stopped())
+		if err != nil {
 			return nil, err
 		}
-		if writing {
-			_ = c.stdin.SetWriteDeadline(time.Now().Add(slice))
-			n, err := c.stdin.Write(pending)
-			pending = pending[n:]
+		ready, err := waitPipes(stdin, out.file, errs.file, left)
+		if err != nil {
+			return nil, err
+		}
+		if ready.Stdin {
+			n, _, writeErr := sys.StdioWrite(stdin, input)
+			input = input[n:]
 			// A child that stops reading is not an error: the write ends with it.
-			if len(pending) == 0 || err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-				_ = c.stdin.Close()
-				writing = false
+			if writeErr != nil || len(input) == 0 {
+				_ = stdin.Close()
+				stdin = nil
 			}
 		}
-		out.poll(buffer)
-		errs.poll(buffer)
+		if ready.Stdout {
+			out.read(buffer)
+		}
+		if ready.Stderr {
+			errs.read(buffer)
+		}
 		if out.exceeded || errs.exceeded {
 			stream := Stdout
 			if !out.exceeded {
