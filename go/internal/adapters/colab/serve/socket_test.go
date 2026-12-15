@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -949,5 +950,24 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	reopened := f.dial(t, 4)
 	if got := f.hello(t, reopened, 4); len(got) != 10 {
 		t.Fatal("incomplete catchup", len(got))
+	}
+}
+
+func TestPublicRuntimeUsesCurrentJavaScriptChunks(t *testing.T) {
+	body := []byte("runtime")
+	hash := sha256.Sum256(body)
+	route := func(name, ext string) string {
+		return fmt.Sprintf("/assets/colab-runtime-%s-%x.%s", name, hash[:8], ext)
+	}
+	if !publicAsset(route("ui", "js"), body) || publicAsset(route("ui", "js"), []byte("different")) {
+		t.Fatal("UI chunk digest mismatch")
+	}
+	for _, path := range []string{route("ui", "wasm"), route("terminal", "js"), route("terminal", "wasm")} {
+		if publicAsset(path, body) {
+			t.Fatal("unexpected public runtime asset", path)
+		}
+	}
+	if types[".wasm"] != "" {
+		t.Fatal("unexpected WASM content type")
 	}
 }

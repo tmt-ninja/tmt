@@ -26,15 +26,13 @@ var (
 	mountPath   = regexp.MustCompile(`^/r/[a-z2-7]{16}/x/colab/$`)
 	publicLink  = regexp.MustCompile(`^/(p|read)/[a-zA-Z0-9_-]{4,64}$`)
 	versioned   = regexp.MustCompile(`^/assets/([a-f0-9]{64})/([^/]+)$`)
-	runtimeFile = regexp.MustCompile(`^/assets/colab-runtime-(base|react|dates|ui|browser|blocks|rich-input|docs|terminal)-([a-f0-9]{16})\.(js|wasm)$`)
+	runtimeFile = regexp.MustCompile(`^/assets/colab-runtime-(base|react|dates|ui|browser|blocks|rich-input|docs)-([a-f0-9]{16})\.js$`)
 	errAssets   = errors.New("invalid Colab app inventory")
 )
 
-const wasmHash = "a6c09de9acd9bdddcffd67fa677339d0189bf4b901dcd7028983b7123c7cc353"
-
 var types = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".json": "application/json; charset=utf-8", ".css": "text/css; charset=utf-8",
-	".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".wasm": "application/wasm",
+	".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon",
 }
 
 // App holds an immutable snapshot. Requests can never name a filesystem path.
@@ -125,12 +123,6 @@ func ReadApp(tree fs.FS) (*App, error) {
 			return errAssets
 		}
 		remaining -= int64(len(data))
-		if ext == ".wasm" {
-			sum := sha256.Sum256(data)
-			if name != "assets/colab-runtime-terminal-"+wasmHash[:16]+".wasm" || hex.EncodeToString(sum[:]) != wasmHash {
-				return errAssets
-			}
-		}
 		a.files["/"+name] = data
 		js = js || ext == ".js"
 		css = css || ext == ".css"
