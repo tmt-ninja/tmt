@@ -312,6 +312,10 @@ func TestLayerRules(t *testing.T) {
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
 					fail("adapters never import the application layer")
 				}
+			case under(f.pkg, "cmd/release-version"):
+				if internal {
+					fail("the private release-version helper imports no product packages")
+				}
 			case under(f.pkg, "cmd/tmt"):
 				if internal && target != "internal/cli" {
 					fail("the entry point imports only internal/cli")

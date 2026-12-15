@@ -8,6 +8,19 @@ import (
 	"testing"
 )
 
+func TestReleaseVersionIsPrivate(t *testing.T) {
+	root := moduleRoot(t)
+	for _, name := range []string{"go-native-artifact.sh", "install-local.sh"} {
+		source, err := os.ReadFile(filepath.Join(root, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(source), "release-version") {
+			t.Errorf("%s must not ship the private release-version helper", name)
+		}
+	}
+}
+
 // The shipped tmt is the nativecompat build of cmd/tmt in the native
 // tmt-cli-<target> archive; the isolated tmt-go is a development build that
 // no script packs or installs from a release (Ben, 2026-12-11, #6938).
