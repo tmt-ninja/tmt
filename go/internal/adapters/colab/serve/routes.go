@@ -25,6 +25,13 @@ const ListPath = local + "page-list"
 const ManagementPath = "/.tmt/colab/management"
 const protocol = "colab-sync-v2"
 
+// mintBatchProtocol is offered by a browser that takes several read mints
+// in one request, each answered as an indexed object result.
+const mintBatchProtocol = "colab-sync-v2-mint-batch"
+
+// mintBatch is how many reads one batch may mint.
+const mintBatch = 16
+
 func strict(raw []byte, target any) error {
 	return jsonv2.Unmarshal(raw, target, jsonv2.RejectUnknownMembers(true))
 }

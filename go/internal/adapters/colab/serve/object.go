@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -151,7 +152,18 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 		}
 		m.peer, m.client, m.bound = peer, client, sc
 	}
+	if batch, isBatch, err := mintSelectors(f.Request); isBatch {
+		if err != nil || !p.mintBatch {
+			return fail("invalid")
+		}
+		return p.mintEach(ctx, f, batch, reply)
+	}
 	ok, err := m.peer.UploadRequest(ctx, f.Request)
+	return replyOutcome(reply, fail, ok, err)
+}
+
+// replyOutcome answers one object request's outcome or its refusal code.
+func replyOutcome(reply func(object) error, fail func(string) error, ok json.RawMessage, err error) error {
 	switch {
 	case err == nil:
 		return reply(object{"ok": ok})
@@ -168,6 +180,62 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	default:
 		return fail("unavailable")
 	}
+}
+
+// mintSelectors reads an httpreadbatch request's selectors, one to
+// mintBatch of them.
+func mintSelectors(raw []byte) ([]json.RawMessage, bool, error) {
+	var req struct {
+		Method    string            `json:"method"`
+		Selectors []json.RawMessage `json:"selectors"`
+	}
+	if json.Unmarshal(raw, &req) != nil || req.Method != "httpreadbatch" {
+		return nil, false, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || len(req.Selectors) == 0 || len(req.Selectors) > mintBatch {
+		return nil, true, colabstore.ErrInvalid
+	}
+	return req.Selectors, true, nil
+}
+
+// mintEach mints every selected read as one indexed result, in order, then
+// ends the batch. A read the peer cannot mint ends the whole batch before
+// its first result, as one that cannot mint over HTTP at all.
+func (p *peer) mintEach(ctx context.Context, f frame, selectors []json.RawMessage, reply func(object) error) error {
+	for i, selector := range selectors {
+		request, err := json.Marshal(object{"method": "httpread", "selector": selector})
+		if err != nil {
+			return err
+		}
+		ok, err := p.objects.peer.UploadRequest(ctx, request)
+		if i == 0 && err == nil && strings.Contains(string(ok), `"http-unavailable"`) {
+			return reply(object{"ok": ok})
+		}
+		item := object{"requestId": f.RequestID, "index": i}
+		if err == nil {
+			item["result"] = object{"ok": ok}
+		} else {
+			code := "unavailable"
+			switch {
+			case errors.Is(err, objectchannel.ErrUnknown):
+				code = "unknown"
+			case errors.Is(err, objectchannel.ErrDenied):
+				code = "denied"
+			case errors.Is(err, objectchannel.ErrInvalid):
+				code = "invalid"
+			case errors.Is(err, objectchannel.ErrFull):
+				code = "capacity"
+			case errors.Is(err, objectchannel.ErrStale):
+				code = "conflict"
+			}
+			item["result"] = object{"error": object{"code": code}}
+		}
+		if err := p.send(f.scope, "object-result", item); err != nil {
+			return err
+		}
+	}
+	return reply(object{"ok": object{"result": "mint-end"}})
 }
 
 func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, colabmodel.AttachmentDescriptor, string) ([32]byte, error) {

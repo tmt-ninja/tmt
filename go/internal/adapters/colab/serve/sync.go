@@ -127,6 +127,7 @@ type transfer struct {
 }
 type peer struct {
 	objects        mountedObjects
+	mintBatch      bool
 	server         *Server
 	conn           *websocket.Conn
 	device         colabstore.DeviceContext
@@ -177,12 +178,12 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		deny(w, 503)
 		return
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{mintBatchProtocol, protocol}})
 	if err != nil {
 		s.hub.Unlock()
 		return
 	}
-	p := &peer{server: s, conn: conn, device: device, reader: reader, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}}
+	p := &peer{server: s, conn: conn, device: device, reader: reader, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}, mintBatch: conn.Subprotocol() == mintBatchProtocol}
 	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
 			p.commitPosition = true
