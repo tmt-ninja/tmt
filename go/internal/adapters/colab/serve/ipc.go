@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -168,6 +169,9 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 		head := snap.Authority.Head
 		return object{"operationId": m.ID, "membershipHead": object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}}, nil
 	}
+	if m.Operation == "link.add" || m.Operation == "link.remove" {
+		return s.changeLink(ctx, m, payload)
+	}
 	var fields object
 	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {
 		return nil, colabstore.ErrInvalid
@@ -268,4 +272,81 @@ func transitionAck(operation string, data []byte) (object, error) {
 		return nil, e
 	}
 	return object{"operationId": operation, "membershipHead": colabmodel.PublicationHead{Revision: number(revision), StatementHash: encode(hash[:])}}, nil
+}
+
+// linkPayload is a management link: its seed is borrowed only to derive keys.
+type linkPayload struct {
+	LinkID string   `json:"linkId"`
+	Role   string   `json:"role"`
+	Pages  []string `json:"pages"`
+	Seed   string   `json:"seed"`
+}
+
+func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
+	seed, ok := colabmodel.Binary(l.Seed, 32)
+	if !ok || len(seed) != 32 || !slices.Contains(l.Pages, page) {
+		return nil, colabstore.ErrInvalid
+	}
+	spec := &colabstore.LinkSpec{ID: l.LinkID, Role: l.Role, Pages: l.Pages, Seed: [32]byte(seed)}
+	clear(seed)
+	return spec, nil
+}
+
+// changeLink applies link.add or link.remove (with an optional replacement)
+// under the held writer and hub locks, then drops sessions on changed pages.
+func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+	expected, ok := colabmodel.Decimal(m.Revision, false)
+	if !ok || len(payload) > 64<<10 {
+		return nil, colabstore.ErrInvalid
+	}
+	var remove string
+	var add *colabstore.LinkSpec
+	var pages []string
+	var err error
+	if m.Operation == "link.add" {
+		var l linkPayload
+		if strict(payload, &l) != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		if add, err = l.spec(m.Page); err != nil {
+			return nil, err
+		}
+		pages = l.Pages
+	} else {
+		var r struct {
+			LinkID      string       `json:"linkId"`
+			Pages       []string     `json:"pages"`
+			Replacement *linkPayload `json:"replacement"`
+		}
+		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
+			return nil, colabstore.ErrInvalid
+		}
+		remove, pages = r.LinkID, r.Pages
+		if r.Replacement != nil {
+			if add, err = r.Replacement.spec(m.Page); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if add != nil {
+		defer clear(add.Seed[:])
+	}
+	data, err := s.owner.ChangeLink(ctx, m.ID, expected, remove, add, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, err
+	}
+	for _, page := range pages {
+		s.disconnect(page)
+	}
+	var receipt struct{ Statements []json.RawMessage }
+	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
+		return nil, colabstore.ErrInvalid
+	}
+	last := receipt.Statements[len(receipt.Statements)-1]
+	ack, err := transitionAck(m.ID, []byte(`{"statements":[`+string(last)+`]}`))
+	if err != nil {
+		return nil, err
+	}
+	ack["statements"] = len(receipt.Statements)
+	return ack, nil
 }

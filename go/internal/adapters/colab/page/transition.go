@@ -59,6 +59,19 @@ func (o *Owner) RevokeRemote(ctx context.Context, id string, grant, now uint64) 
 	})
 }
 
+// ChangeLink adds, removes or resets a link principal. A removal advances
+// every page the link could read under the same owner transaction.
+func (o *Owner) ChangeLink(ctx context.Context, operation string, expected uint64, remove string, add *colabstore.LinkSpec, now uint64) ([]byte, error) {
+	return o.Store.ChangeLink(ctx, o.Key, operation, expected, remove, add, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
 func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabstore.CommitRotation) ([]byte, error) {
 	p := v.snapshot
 	a := p.Authority

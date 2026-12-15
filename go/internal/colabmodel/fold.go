@@ -416,3 +416,42 @@ func (a *Authority) PagePrincipals(kind string) []PagePrincipal {
 	slices.SortFunc(out, func(a, b PagePrincipal) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
+
+// Principal is one grant's current state in the verified owner log.
+type Principal struct {
+	Revision        uint64
+	Hash, Sign, Enc [32]byte
+	Pages           []string
+	Role            string
+	Revoked         bool
+}
+
+// Principal returns the grant enrolled as kind and ID, with its introducing
+// statement revision and hash.
+func (a *Authority) Principal(kind, id string) (Principal, bool) {
+	history := a.issuers[[2]string{kind, id}]
+	if len(history) == 0 {
+		return Principal{}, false
+	}
+	g := history[len(history)-1]
+	return Principal{history[0].revision, history[0].hash, g.sign, g.enc, slices.Clone(g.pages), g.role, g.revoked}, true
+}
+
+// LinkReader verifies a link device chain for reading this page now: the link
+// is live and lists the page, the page is shared by link or publicly, and the
+// chain is the link's certification at its introducing statement.
+func (a *Authority) LinkReader(chain *CertificateChain, now uint64) (Certificate, Principal, error) {
+	if chain == nil || a.Policy.Deleted || !a.Policy.Link && !a.Policy.Public {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	cert, err := chain.Certificate()
+	if err != nil || cert.Space != a.Space || cert.IssuerKind != "link" || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(cert.DeviceID) {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	p, ok := a.Principal("link", cert.IssuerID)
+	issued, valid := Decimal(cert.MembershipRevision, false)
+	if !ok || !valid || p.Revoked || issued != p.Revision || !slices.Contains(p.Pages, a.Page) || chain.Verify(p.Hash, cert, p.Sign) != nil {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	return cert, p, nil
+}

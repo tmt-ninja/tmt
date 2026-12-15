@@ -2,6 +2,7 @@ package colabcmd
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,9 @@ func (c *command) share(ctx context.Context, args []string) error {
 	yes := slices.Index(args, "--yes")
 	if yes >= 0 {
 		args = slices.Delete(args, yes, yes+1)
+	}
+	if len(args) > 0 && args[0] == "link" {
+		return c.shareLink(ctx, args[1:], yes >= 0)
 	}
 	if len(args) != 3 {
 		return colabstore.ErrInvalid
@@ -176,4 +180,133 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 		return c.print(unchanged)
 	}
 	return c.submitTransition(ctx, m, verb)
+}
+
+// shareLink adds, removes or resets one reader link. Only an add or reset
+// prints the new seed, inside the reader link's fragment.
+func (c *command) shareLink(ctx context.Context, args []string, yes bool) error {
+	if len(args) < 2 {
+		return colabstore.ErrInvalid
+	}
+	verb, selector, args := args[0], args[1], args[2:]
+	var link, role, linkID string
+	if verb == "remove" || verb == "reset" {
+		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) {
+			return colabstore.ErrInvalid
+		}
+		link, args = args[0], args[1:]
+	} else if verb != "add" {
+		return colabstore.ErrInvalid
+	}
+	for len(args) > 0 {
+		if len(args) < 2 || verb != "add" {
+			return colabstore.ErrInvalid
+		}
+		switch {
+		case args[0] == "--role" && role == "" && slices.Contains([]string{"viewer", "commenter", "editor"}, args[1]):
+			role = args[1]
+		case args[0] == "--link-id" && linkID == "" && colabmodel.ValidGeneratedID(args[1]):
+			linkID = args[1]
+		default:
+			return colabstore.ErrInvalid
+		}
+		args = args[2:]
+	}
+	var m serve.Management
+	var created object
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err := resolvePage(catalog, selector)
+		if err != nil {
+			return err
+		}
+		snap, err := o.Store.Snapshot(ctx, o.Key, id)
+		if err != nil {
+			return err
+		}
+		pages := []string{id}
+		if link != "" {
+			old, ok := snap.Authority.Principal("link", link)
+			if !ok || old.Revoked {
+				return fmt.Errorf("%w: link %s is not a live link of page %s", colabstore.ErrInvalid, link, id)
+			}
+			pages, role = old.Pages, old.Role
+		}
+		if role == "" {
+			role = "viewer"
+		}
+		if verb != "remove" {
+			if linkID == "" {
+				linkID = newID()
+			}
+			var seed [32]byte
+			rand.Read(seed[:])
+			created = object{"linkId": linkID, "role": role, "pages": pages, "seed": base64.RawURLEncoding.EncodeToString(seed[:])}
+			clear(seed[:])
+			if !yes {
+				return errors.New("COLAB_CONFIRMATION_REQUIRED")
+			}
+		}
+		var payload object
+		switch verb {
+		case "add":
+			payload, m.Operation = created, "link.add"
+		default:
+			payload, m.Operation = object{"linkId": link, "pages": pages, "replacement": created}, "link.remove"
+			if created == nil {
+				payload["replacement"] = nil
+			}
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		m.Space, m.Page, m.Revision, m.ID, m.Payload = catalog.Space, id, catalog.Revision, newID(), base64.RawURLEncoding.EncodeToString(raw)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_, raw, err := serve.Manage(ctx, c.root, c.exe, m)
+	if err != nil {
+		return err
+	}
+	var ack struct {
+		OperationID    string
+		MembershipHead colabmodel.PublicationHead
+	}
+	if json.Unmarshal(raw, &ack) != nil || ack.OperationID != m.ID {
+		return errors.New("COLAB_OUTCOME_UNKNOWN")
+	}
+	out := object{"pageId": m.Page, "operationId": m.ID, "expectedRevision": m.Revision, "membershipHead": ack.MembershipHead}
+	if link != "" {
+		out["linkId"] = link
+	}
+	if created != nil {
+		out["linkId"] = created["linkId"]
+		owner, err := c.ownerKey(ctx)
+		if err != nil {
+			return err
+		}
+		out["readerPath"] = fmt.Sprintf("/read/%s#v=1&space=%s&page=%s&link=%s&rev=%s&st=%s&seed=%s&root=%s&role=%s",
+			created["linkId"], m.Space, m.Page, created["linkId"], ack.MembershipHead.Revision, ack.MembershipHead.StatementHash, created["seed"], owner, created["role"])
+	}
+	if !c.json {
+		_, err = fmt.Fprintln(c.out, m.Page, "link", verb, out["linkId"])
+		return err
+	}
+	return c.print(out)
+}
+
+func (c *command) ownerKey(ctx context.Context) (string, error) {
+	var owner string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		key := o.Key.OwnerPublic()
+		owner = base64.RawURLEncoding.EncodeToString(key[:])
+		return nil
+	})
+	return owner, err
 }

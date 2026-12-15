@@ -1,0 +1,92 @@
+package colabcmd
+
+import (
+	"bytes"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+func TestShareLinkAddResetAndRemove(t *testing.T) {
+	c, run := testLocalCommand(t)
+	buf := c.out.(*bytes.Buffer)
+	id := run("page", "create", "--title", "Shared", "--no-open")["pageId"].(string)
+	run("share", "mode", id, "link", "--yes")
+	buf.Reset()
+	if err := c.local(t.Context(), []string{"share", "link", "add", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" || buf.Len() != 0 {
+		t.Fatal("add without --yes", err)
+	}
+	snapshot := func() *colabmodel.Authority {
+		t.Helper()
+		var a *colabmodel.Authority
+		if err := serve.ReadLocal(t.Context(), c.root, c.exe, func(o *page.Owner) error {
+			snap, err := o.Store.Snapshot(t.Context(), o.Key, id)
+			if snap != nil {
+				a = snap.Authority
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	// The reader link's fragment carries everything a reader derives its device from.
+	reader := func(out object) (*colabmodel.CertificateChain, string) {
+		t.Helper()
+		path := out["readerPath"].(string)
+		link := out["linkId"].(string)
+		if !strings.HasPrefix(path, "/read/"+link+"#") {
+			t.Fatal(path)
+		}
+		f, err := url.ParseQuery(path[strings.Index(path, "#")+1:])
+		if err != nil || f.Get("page") != id || f.Get("link") != link || f.Get("role") != "viewer" || f.Get("rev") != out["membershipHead"].(object)["revision"] {
+			t.Fatal(path, err)
+		}
+		seed, ok := colabmodel.Binary(f.Get("seed"), 32)
+		hash, valid := colabmodel.Binary(f.Get("st"), 32)
+		if !ok || !valid {
+			t.Fatal(path)
+		}
+		chain, err := colabmodel.LinkDeviceChain([32]byte(seed), f.Get("space"), link, f.Get("rev"), [32]byte(hash), colabmodel.LinkDoor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chain, link
+	}
+	now := uint64(time.Now().UnixMilli())
+	added := run("share", "link", "add", id[:8], "--yes")
+	first, link := reader(added)
+	a := snapshot()
+	if _, _, err := a.LinkReader(first, now); err != nil {
+		t.Fatal("added link does not admit its reader", err)
+	}
+	epoch := a.Policy.Epoch
+	reset := run("share", "link", "reset", id, link, "--yes")
+	second, next := reader(reset)
+	a = snapshot()
+	if next == link || a.Policy.Epoch != epoch+1 {
+		t.Fatal("reset kept the link or the epoch", reset)
+	}
+	if _, _, err := a.LinkReader(first, now); err == nil {
+		t.Fatal("reset link still reads")
+	}
+	if _, _, err := a.LinkReader(second, now); err != nil {
+		t.Fatal("replacement does not read", err)
+	}
+	removed := run("share", "link", "remove", id, next, "--yes")
+	if removed["readerPath"] != nil || removed["linkId"] != next {
+		t.Fatal(removed)
+	}
+	a = snapshot()
+	if _, _, err := a.LinkReader(second, now); err == nil || a.Policy.Epoch != epoch+2 {
+		t.Fatal("removed link still reads", err)
+	}
+	if err := c.local(t.Context(), []string{"share", "link", "remove", id, next}); err == nil {
+		t.Fatal("removed a link twice")
+	}
+}
