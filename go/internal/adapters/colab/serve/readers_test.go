@@ -160,6 +160,12 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	if !catchup(c, granted["principal"]) {
 		t.Fatal("catch-up carried no link wrap")
 	}
+	// It reads page files over its own object channel: the request reaches
+	// the channel (none is mounted here), not a denial.
+	send(c, "object", object{"requestId": id(71), "request": object{}})
+	if got := receive(t, c, "object-result"); got["result"].(object)["error"].(object)["code"] != "no-object-channel" {
+		t.Fatal(got)
+	}
 	// A reader stores nothing.
 	send(c, "savestatus", object{"operationId": id(70)})
 	if got := receive(t, c, "error"); got["code"] != "DENIED" {

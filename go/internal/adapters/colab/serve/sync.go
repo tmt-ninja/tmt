@@ -270,7 +270,11 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return err
 	}
 	if p.reader != "" {
-		// A reader session reads. It never stores, saves or publishes.
+		// A reader session reads. It never stores, saves or publishes; its
+		// object requests bind a reader context the channel refuses writes for.
+		if f.Type == "object" {
+			return p.objectRequest(ctx, f)
+		}
 		switch f.Type {
 		case "hello", "subscribe", "ack":
 			if f.Type == "hello" && f.Device != p.reader {
@@ -278,7 +282,11 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 			}
 			s.hub.Lock()
 			defer s.hub.Unlock()
-			return p.catchup(ctx, f, epoch)
+			err := p.catchup(ctx, f, epoch)
+			if err == nil && f.Type == "hello" {
+				p.objects.hello = f.scope
+			}
+			return err
 		}
 		return colabstore.ErrDenied
 	}
