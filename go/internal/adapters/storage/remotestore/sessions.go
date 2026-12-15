@@ -162,6 +162,18 @@ func (s *Store) EndSession(ctx context.Context, client, session, reason string, 
 	return nil
 }
 
+// EndWindow records all remaining stop notices in one bounded write. Preserve
+// earlier end reasons and never change another serving window's sessions.
+func (s *Store) EndWindow(ctx context.Context, window, reason string, now uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET ended_reason=?2,ended_at_ms=?3,ended_limit=NULL
+ WHERE window_id=?1 AND ended_reason IS NULL`, window, reason, int64(now)); err != nil {
+		return remoteprotocol.StateUnavailable(err)
+	}
+	return nil
+}
+
 // EndedReason returns the recorded end code and session cap of a session on
 // this window, if one was recorded.
 func (s *Store) EndedReason(ctx context.Context, client, session, window string) (string, *int, bool, error) {

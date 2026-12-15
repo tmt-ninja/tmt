@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,29 +214,76 @@ func TestOpenEvictsOldestDetachedOnly(t *testing.T) {
 }
 func TestPermanentPairingCountsSessionsSeparatelyFromTunnels(t *testing.T) {
 	for _, limit := range []int{1, 4, 8, 16, 0} {
-		h := loopback(t, "browser", limit)
-		var peers []net.Conn
-		for range max(limit, 1) {
-			a := h.tab()
-			peers = append(peers, h.attach(a))
-		}
-		if limit == 0 {
-			for range 9 {
-				peers = append(peers, h.attach(h.tab()))
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			h := loopback(t, "browser", limit)
+			var peers []net.Conn
+			var tabs []tab
+			n := limit
+			if n == 0 {
+				n = 10
 			}
-		} else {
-			got, set := h.exchange(h.opening(), h.origin, "", 200)
-			if path(got, "error", "limit") != float64(limit) || set != "" {
-				t.Fatal(got)
+			for range n {
+				a := h.tab()
+				tabs = append(tabs, a)
+				peers = append(peers, h.attach(a))
 			}
+			if limit != 0 {
+				got, set := h.exchange(h.opening(), h.origin, "", 200)
+				if path(got, "error", "limit") != float64(limit) || set != "" {
+					t.Fatal(got)
+				}
+			}
+			if h.count("SELECT count(*) FROM grants") != 1 {
+				t.Fatal("repaired")
+			}
+			if got := h.count("SELECT count(*) FROM sessions WHERE ended_reason IS NULL"); got != n {
+				t.Fatalf("live sessions = %d, want %d", got, n)
+			}
+			for i, peer := range peers {
+				echoTunnel(t, peer)
+				detach(t, tabs[i], peer)
+			}
+			if got := h.count("SELECT count(*) FROM sessions WHERE ended_reason IS NULL"); got != n {
+				t.Fatalf("sessions after disconnect = %d, want %d", got, n)
+			}
+		})
+	}
+}
+
+func TestWindowShutdownEndsTransportsEvenWhenStopNoticesRollBack(t *testing.T) {
+	h := loopback(t, "browser", 0)
+	a, b := h.tab(), h.tab()
+	c, d := h.attach(a), h.attach(b)
+	// Fail on the second row regardless of iteration order. A per-session
+	// commit would leave the first notice behind.
+	h.oracle(`CREATE TRIGGER interrupt_stop BEFORE UPDATE OF ended_reason ON sessions
+ WHEN NEW.ended_reason='REMOTE_SERVE_STOPPED' AND EXISTS(SELECT 1 FROM sessions WHERE ended_reason='REMOTE_SERVE_STOPPED')
+ BEGIN SELECT RAISE(ABORT,'interrupted stop'); END`)
+	// Keep storage unavailable until both independent transports are closed.
+	stopped := make(chan struct{})
+	if err := h.sessions.WithStoreOnly(func(*remotestore.Store) error {
+		go func() { defer close(stopped); h.sessions.Shutdown(t.Context()) }()
+		requireClosed(t, c)
+		requireClosed(t, d)
+		if !a.state.Ended() || !b.state.Ended() {
+			t.Fatal("live session during shutdown")
 		}
-		if h.count("SELECT count(*) FROM grants") != 1 {
-			t.Fatal("repaired")
-		}
-		for _, peer := range peers {
-			echoTunnel(t, peer)
-			peer.Close()
-		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not finish after store release")
+	}
+	if got := h.count("SELECT count(*) FROM sessions WHERE ended_reason IS NOT NULL"); got != 0 {
+		t.Fatalf("partial stop notice count = %d", got)
+	}
+	h.oracle("DROP TRIGGER interrupt_stop")
+	h.sessions.Shutdown(t.Context())
+	if got := h.count("SELECT count(*) FROM sessions WHERE ended_reason='REMOTE_SERVE_STOPPED'"); got != 2 {
+		t.Fatalf("retry committed %d notices", got)
 	}
 }
 

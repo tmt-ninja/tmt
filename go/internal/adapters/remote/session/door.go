@@ -708,14 +708,18 @@ func (s *Sessions) Shutdown(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live.stopped = true
+	// End every transport before waiting for storage. A slow durable stop
+	// must not leave later sessions live or pay one commit per session.
+	for _, session := range s.live.bySession {
+		session.state.End()
+	}
+	clear(s.live.bySession)
 	s.storeMu.Lock()
 	if now, ok := wallNow(); ok {
 		_ = s.cfg.Store.CancelPendingHolds(ctx, nil, now)
+		_ = s.cfg.Store.EndWindow(ctx, s.cfg.WindowID, string(endServeStopped), now)
 	}
 	s.storeMu.Unlock()
-	for id := range s.live.bySession {
-		_ = s.remove(ctx, id, endServeStopped, nil)
-	}
 	clear(s.live.byToken)
 	clear(s.live.latestToken)
 	s.signal()
