@@ -218,8 +218,8 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (!['cli', 'ops', 'tmt-remote'].includes(name))
-    throw new Error('Supported Go producers are only the CLI, Ops and Remote.');
+  if (!['cli', 'ops', 'digest', 'tmt-remote'].includes(name))
+    throw new Error('Supported Go producers are only the CLI, Ops, Remote and Digest.');
   if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
       `${label} accepts only platforms, files, commands, cargoCompanions and closureOnly.`
@@ -236,7 +236,9 @@ function parseGo(name, go, historical) {
     (name !== 'cli'
       ? commands.length !== 1 || commands[0] !== extensionCommand
       : !commands.includes('./cmd/tmt') ||
-        commands.some((command) => ['./cmd/tmt-ops', './cmd/tmt-remote'].includes(command))) ||
+        commands.some((command) =>
+          ['./cmd/tmt-ops', './cmd/tmt-remote', './cmd/tmt-digest'].includes(command)
+        )) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
     throw new Error(

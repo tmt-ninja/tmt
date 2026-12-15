@@ -19,23 +19,19 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// Set TMT_GO_E2E_RUST_DIGEST to an absolute path to a built Rust tmt-digest.
-func TestRustDigestCompanionIsolation(t *testing.T) {
-	digest := os.Getenv("TMT_GO_E2E_RUST_DIGEST")
-	if digest == "" {
-		t.Skip("requires the Rust tmt-digest binary")
-	}
-	if !filepath.IsAbs(digest) {
-		t.Fatal("TMT_GO_E2E_RUST_DIGEST must name an absolute executable")
-	}
+func TestDigestCompanionIsolation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	work := t.TempDir()
 	userHome := filepath.Join(work, "home")
 	native := filepath.Join(userHome, ".config", "tmt")
+	if !flavor.NativeCompatible {
+		// The isolated CLI receives an explicit, independent native root.
+		native = filepath.Join(work, "native state")
+	}
 	goHome := filepath.Join(work, "go state")
 	bin := filepath.Join(work, "bin")
-	for _, path := range []string{native, goHome, bin} {
+	for _, path := range []string{userHome, native, goHome, bin} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +41,7 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build tmt-go: %v\n%s", err, output)
 	}
-	if err := os.Symlink(digest, filepath.Join(bin, "tmt-digest")); err != nil {
+	if err := clitest.LinkBuild(ctx, filepath.Join(bin, "tmt-digest"), "../../cmd/tmt-digest", "-tags", "nativecompat"); err != nil {
 		t.Fatal(err)
 	}
 	const sentinel = "fixture native store, never opened or modified"
@@ -103,7 +99,7 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 	if err := json.Unmarshal(result, &doc); err != nil || doc.Version != 1 || len(doc.Decisions) != 1 ||
 		doc.Decisions[0].IdentityID != created.Identity.ID || doc.Decisions[0].Name != "PrivateWorker" ||
 		doc.Decisions[0].AtMs != at || doc.Decisions[0].Rule != "not_due" {
-		t.Fatalf("Rust Digest did not read only the Go root and callback through tmt-go: %s, %v", result, err)
+		t.Fatalf("Digest did not read only the Go root and callback through tmt-go: %s, %v", result, err)
 	}
 	for path, old := range before {
 		body, err := os.ReadFile(path)

@@ -1,4 +1,4 @@
-//go:build nativecompat && digestparity
+//go:build nativecompat
 
 package digestcmd
 
@@ -8,58 +8,61 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 )
 
-func TestDigestUsageExecutableMatchesNative(t *testing.T) {
-	var previous struct {
-		Document map[string]any
-		CSV      [3]executableResult
+func TestDigestUsageExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root := usageExecutableFixture(t)
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+	fixtureBefore := usageFixtureBytes(t, root)
+	before := time.Now().UnixMilli()
+	got := runDigestExecutable(t, root, env, binary, "usage", "report", "--json")
+	if got.code != 0 || got.stderr != "" {
+		t.Fatalf("usage report = %+v", got)
 	}
-	for arm, binary := range []string{os.Getenv("TMT_GO_PARITY_DIGEST_NATIVE"), os.Getenv("TMT_GO_PARITY_DIGEST_GO")} {
-		if !filepath.IsAbs(binary) {
-			t.Fatal("Digest parity requires both verified absolute executable paths")
-		}
-		root := usageExecutableFixture(t)
-		env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
-			"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
-		fixtureBefore := usageFixtureBytes(t, root)
-		before := time.Now().UnixMilli()
-		got := runDigestExecutable(t, root, env, binary, "usage", "report", "--json")
-		if got.code != 0 || got.stderr != "" {
-			t.Fatalf("arm %d usage report = %+v", arm, got)
-		}
-		var document map[string]any
-		if err := json.Unmarshal([]byte(got.stdout), &document); err != nil {
-			t.Fatal(err)
-		}
-		stamp, ok := document["observedAtMs"].(float64)
-		if !ok || int64(stamp) < before || int64(stamp) > time.Now().UnixMilli() {
-			t.Fatalf("arm %d usage report clock = %v", arm, document["observedAtMs"])
-		}
-		delete(document, "observedAtMs")
-		var tables [3]executableResult
-		for i, mode := range []string{"usage", "credits", "exchange"} {
-			tables[i] = runDigestExecutable(t, root, env, binary, "usage", "report", "--csv", mode)
-			if tables[i].code != 0 || tables[i].stderr != "" {
-				t.Fatalf("arm %d, %s report = %+v", arm, mode, tables[i])
-			}
-		}
-		if after := usageFixtureBytes(t, root); !reflect.DeepEqual(fixtureBefore, after) {
-			t.Fatalf("arm %d usage report changed the fixture", arm)
-		}
-		if arm == 0 {
-			previous.Document, previous.CSV = document, tables
-			continue
-		}
-		assertUsageJSON(t, document, mustFixtureJSON(t, previous.Document))
-		if previous.CSV != tables {
-			t.Fatalf("Go CSV = %+v, native = %+v", tables, previous.CSV)
+	var document map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &document); err != nil {
+		t.Fatal(err)
+	}
+	stamp, ok := document["observedAtMs"].(float64)
+	if !ok || int64(stamp) < before || int64(stamp) > time.Now().UnixMilli() {
+		t.Fatalf("usage report clock = %v", document["observedAtMs"])
+	}
+	delete(document, "observedAtMs")
+	var tables [3]executableResult
+	for i, mode := range []string{"usage", "credits", "exchange"} {
+		tables[i] = runDigestExecutable(t, root, env, binary, "usage", "report", "--csv", mode)
+		if tables[i].code != 0 || tables[i].stderr != "" {
+			t.Fatalf("%s report = %+v", mode, tables[i])
 		}
 	}
+	if after := usageFixtureBytes(t, root); !reflect.DeepEqual(fixtureBefore, after) {
+		t.Fatalf("usage report changed the fixture")
+	}
+	assertUsageJSON(t, document, digestFixture(t, "usage"))
+	want := [3]executableResult{
+		{stdout: "id,name,retired,line,model,input,output,cached,coveredMs,windowMs,startsAtMs,complete,unavailable,cause\n10000000-0000-4000-8000-000000000001,claude-seat,false,unattributed,,40,4,10,7200000,86400000,1799913600000,false,,\n,other sessions,,,,,,,,,,,no_source,\n"},
+		{stdout: "fromMs,toMs,balance,observedAtMs,hasCredits,unlimited,serviceTiers\n"},
+		{stdout: "senderId,sender,recipientId,recipient,kind,count,bytes\n"},
+	}
+	if tables != want {
+		t.Fatalf("CSV = %+v, want %+v", tables, want)
+	}
+}
+
+func digestFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func usageExecutableFixture(t *testing.T) string {
@@ -140,79 +143,80 @@ func usageFixtureBytes(t *testing.T, root string) map[string]string {
 	return files
 }
 
-func TestDigestStoredDecisionsExecutableMatchesNative(t *testing.T) {
+func TestDigestStoredDecisionsExecutable(t *testing.T) {
 	const member = "10000000-0000-4000-8000-000000000001"
-	var native []map[string]any
+	binary := digestExecutable(t)
 	stamp := uint64(time.Now().UnixMilli()) - 20_000
-	for arm, binary := range []string{os.Getenv("TMT_GO_PARITY_DIGEST_NATIVE"), os.Getenv("TMT_GO_PARITY_DIGEST_GO")} {
-		if !filepath.IsAbs(binary) {
-			t.Fatal("Digest parity requires both verified absolute executable paths")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedExecutableDecision(t, root, member, stamp)
+	database := filepath.Join(root, "digest", "history", "history.sqlite")
+	before, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "core")
+	code := "#!/bin/sh\ncase \"$*\" in\n" +
+		"  'identity ls --json') printf '%s\\n' '{\"identities\":[{\"id\":\"" + member + "\",\"name\":\"worker\"}]}' ;;\n" +
+		"  'config show --json') printf '%s\\n' '{\"paths\":{\"global\":" + strconv.Quote(filepath.Join(root, "config.json")) + "}}' ;;\n" +
+		"  api) read -r request || :; case \"$request\" in\n" +
+		"    *'\"operation\":\"storage.root\"'*) printf '%s\\n' '{\"dataRoot\":" + strconv.Quote(root) + "}' ;;\n" +
+		"    *'\"operation\":\"digest.wakeTurns\"'*) printf '%s\\n' '{\"turns\":[],\"more\":false}' ;;\n" +
+		"    *) exit 9;; esac;;\n  *) exit 9;;\nesac\n"
+	if err := os.WriteFile(path, []byte(code), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + path, "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+	var rows []map[string]any
+	for _, args := range [][]string{
+		{"decisions", "--json"},
+		{"decisions", "--report", "--recompute", "15m", "--flush-count", "2", "--json"},
+	} {
+		start := time.Now().UnixMilli()
+		run := runDigestExecutable(t, root, env, binary, args...)
+		if run.code != 0 || run.stderr != "" {
+			t.Fatalf("%q = %+v", args, run)
 		}
-		root, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
+		var document map[string]any
+		if err := json.Unmarshal([]byte(run.stdout), &document); err != nil {
 			t.Fatal(err)
 		}
-		seedExecutableDecision(t, root, member, stamp)
-		database := filepath.Join(root, "digest", "history", "history.sqlite")
-		before, err := os.ReadFile(database)
-		if err != nil {
-			t.Fatal(err)
+		from, fromOK := document["fromMs"].(float64)
+		through, throughOK := document["throughMs"].(float64)
+		if !fromOK || !throughOK || int64(through)-int64(from) != 86_400_000 ||
+			int64(through) < start || int64(through) > time.Now().UnixMilli() {
+			t.Fatalf("%q: report bounds %v .. %v", args, from, through)
 		}
-		path := filepath.Join(root, "core")
-		code := "#!/bin/sh\ncase \"$*\" in\n" +
-			"  'identity ls --json') printf '%s\\n' '{\"identities\":[{\"id\":\"" + member + "\",\"name\":\"worker\"}]}' ;;\n" +
-			"  'config show --json') printf '%s\\n' '{\"paths\":{\"global\":" + strconv.Quote(filepath.Join(root, "config.json")) + "}}' ;;\n" +
-			"  api) read -r request || :; case \"$request\" in\n" +
-			"    *'\"operation\":\"storage.root\"'*) printf '%s\\n' '{\"dataRoot\":" + strconv.Quote(root) + "}' ;;\n" +
-			"    *'\"operation\":\"digest.wakeTurns\"'*) printf '%s\\n' '{\"turns\":[],\"more\":false}' ;;\n" +
-			"    *) exit 9;; esac;;\n  *) exit 9;;\nesac\n"
-		if err := os.WriteFile(path, []byte(code), 0700); err != nil {
-			t.Fatal(err)
-		}
-		env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
-			"TMT_EXECUTABLE=" + path, "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
-		var rows []map[string]any
-		for _, args := range [][]string{
-			{"decisions", "--json"},
-			{"decisions", "--report", "--recompute", "15m", "--flush-count", "2", "--json"},
-		} {
-			start := time.Now().UnixMilli()
-			run := runDigestExecutable(t, root, env, binary, args...)
-			if run.code != 0 || run.stderr != "" {
-				t.Fatalf("arm %d, %q = %+v", arm, args, run)
-			}
-			var document map[string]any
-			if err := json.Unmarshal([]byte(run.stdout), &document); err != nil {
-				t.Fatal(err)
-			}
-			from, fromOK := document["fromMs"].(float64)
-			through, throughOK := document["throughMs"].(float64)
-			if !fromOK || !throughOK || int64(through)-int64(from) != 86_400_000 ||
-				int64(through) < start || int64(through) > time.Now().UnixMilli() {
-				t.Fatalf("arm %d, %q: report bounds %v .. %v", arm, args, from, through)
-			}
-			delete(document, "fromMs")
-			delete(document, "throughMs")
-			rows = append(rows, document)
-		}
-		decisions, ok := rows[0]["decisions"].([]any)
-		if !ok || len(decisions) != 1 {
-			t.Fatalf("arm %d: seeded decision missing: %+v", arm, rows[0])
-		}
-		members, ok := rows[1]["members"].([]any)
-		if !ok || len(members) != 1 || members[0].(map[string]any)["turnsSaved"] != float64(1) {
-			t.Fatalf("arm %d: seeded checklist missing: %+v", arm, rows[1])
-		}
-		if after, err := os.ReadFile(database); err != nil || string(before) != string(after) {
-			t.Fatalf("arm %d: reporting changed history: %v", arm, err)
-		}
-		if arm == 0 {
-			native = rows
-		} else {
-			for i, row := range rows {
-				assertUsageJSON(t, row, mustFixtureJSON(t, native[i]))
-			}
-		}
+		delete(document, "fromMs")
+		delete(document, "throughMs")
+		rows = append(rows, document)
+	}
+	decisions, ok := rows[0]["decisions"].([]any)
+	if !ok || len(decisions) != 1 {
+		t.Fatalf("seeded decision missing: %+v", rows[0])
+	}
+	members, ok := rows[1]["members"].([]any)
+	if !ok || len(members) != 1 || members[0].(map[string]any)["turnsSaved"] != float64(1) {
+		t.Fatalf("seeded checklist missing: %+v", rows[1])
+	}
+	if after, err := os.ReadFile(database); err != nil || string(before) != string(after) {
+		t.Fatalf("reporting changed history: %v", err)
+	}
+	// The released fixture was seeded at this millisecond. Rebase its three
+	// absolute timestamps onto this run's settlement and coverage boundaries.
+	want := string(digestFixture(t, "decisions"))
+	for _, offset := range []uint64{0, 80, 100} {
+		want = strings.ReplaceAll(want, strconv.FormatUint(1797300299602+offset, 10), strconv.FormatUint(stamp+offset, 10))
+	}
+	var expected []json.RawMessage
+	if err := json.Unmarshal([]byte(want), &expected); err != nil || len(expected) != len(rows) {
+		t.Fatalf("decision fixture: %d rows, %v", len(expected), err)
+	}
+	for i, row := range rows {
+		assertUsageJSON(t, row, expected[i])
 	}
 }
 

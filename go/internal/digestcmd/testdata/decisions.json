@@ -1,0 +1,207 @@
+[
+  {
+    "decisions": [
+      {
+        "atMs": 1797300299682,
+        "flushCount": 5,
+        "heldCount": 2,
+        "identityId": "10000000-0000-4000-8000-000000000001",
+        "intervalMs": 1800000,
+        "mode": "interval",
+        "name": "worker",
+        "oldestHeldAgeMs": 1050,
+        "outcome": "delivered",
+        "rule": "interval_deadline"
+      }
+    ],
+    "since": "24h",
+    "version": 1
+  },
+  {
+    "baseline": "each message delivered on its own; turnsSaved is an upper bound, because a busy agent may combine queued messages anyway",
+    "delayBasis": "settled minus arrival",
+    "members": [
+      {
+        "actual": {
+          "byRule": {
+            "interval_deadline": 1
+          },
+          "delayMs": {
+            "max": 1050,
+            "median": 50,
+            "p90": 1050
+          },
+          "deliveries": 1
+        },
+        "arrivals": {
+          "idle": 1,
+          "unknown": 0,
+          "waiting": 0,
+          "working": 1
+        },
+        "avoidedCost": {
+          "estimate": true,
+          "reason": "no_measured_turn",
+          "unpricedModels": [],
+          "usdMicros": null
+        },
+        "baseline": {
+          "deliveries": 2
+        },
+        "commands": {
+          "restore": "tmt digest worker default",
+          "set": "tmt digest worker 15m"
+        },
+        "coverage": {
+          "collectedThroughMs": 1797300299702,
+          "complete": false,
+          "gap": null,
+          "startsAtMs": 1797300299602
+        },
+        "excluded": {
+          "clock": 0,
+          "incomplete": 0,
+          "notDelivered": 0
+        },
+        "id": "10000000-0000-4000-8000-000000000001",
+        "measuredSaved": 0,
+        "measuredSavedBasis": {
+          "deliveries": 1,
+          "idleArrivals": 1
+        },
+        "messages": 2,
+        "name": "worker",
+        "recomputed": {
+          "delayMs": {
+            "max": 1000,
+            "median": 0,
+            "p90": 1000
+          },
+          "deliveries": 1,
+          "turnsSaved": 1
+        },
+        "setting": {
+          "inherited": true,
+          "mode": "auto"
+        },
+        "turnsSaved": 1,
+        "wakeUps": {
+          "costPerWake": {
+            "lowerBound": false,
+            "medianUsdMicros": null,
+            "priced": 0,
+            "reason": "no_measured_turn"
+          },
+          "delivered": 0,
+          "measured": 0,
+          "partial": 0,
+          "tokensPerWake": {
+            "measured": null,
+            "partial": null
+          }
+        }
+      }
+    ],
+    "recompute": {
+      "estimate": true,
+      "flushCount": 2,
+      "intervalMs": 900000,
+      "method": "arrival-batching-v1",
+      "notes": [
+        "Estimated from arrival times only: Core's readiness wait is not modelled, so a recomputed delay is a lower bound.",
+        "Use it to compare intervals, not as a prediction."
+      ]
+    },
+    "since": "24h",
+    "total": {
+      "actual": {
+        "byRule": {
+          "interval_deadline": 1
+        },
+        "delayMs": {
+          "max": 1050,
+          "median": 50,
+          "p90": 1050
+        },
+        "deliveries": 1
+      },
+      "arrivals": {
+        "idle": 1,
+        "unknown": 0,
+        "waiting": 0,
+        "working": 1
+      },
+      "avoidedCost": {
+        "covered": [],
+        "estimate": true,
+        "lowerBound": false,
+        "unpriced": [],
+        "usdMicros": 0
+      },
+      "baseline": {
+        "deliveries": 2
+      },
+      "excluded": {
+        "clock": 0,
+        "incomplete": 0,
+        "notDelivered": 0
+      },
+      "measuredSaved": 0,
+      "measuredSavedBasis": {
+        "deliveries": 1,
+        "idleArrivals": 1
+      },
+      "messages": 2,
+      "recomputed": {
+        "delayMs": {
+          "max": 1000,
+          "median": 0,
+          "p90": 1000
+        },
+        "deliveries": 1,
+        "turnsSaved": 1
+      },
+      "setting": {
+        "enabled": true,
+        "mode": "auto"
+      },
+      "turnsSaved": 1,
+      "wakeUps": {
+        "costPerWake": {
+          "lowerBound": false,
+          "medianUsdMicros": null,
+          "priced": 0,
+          "reason": "no_measured_turn"
+        },
+        "delivered": 0,
+        "measured": 0,
+        "partial": 0,
+        "tokensPerWake": {
+          "measured": null,
+          "partial": null
+        }
+      }
+    },
+    "version": 1,
+    "wakeMethod": {
+      "avoidedCost": "estimate: measuredSaved times the member's median measured cost per wake-up, only when every measured wake-up had a price; the total is the sum over those members, with the members it covers and those without a price listed",
+      "cost": "API-equivalent: each model's uncached input, cached input, cache writes and output at its listed rates; a model without a price row stays unpriced (no_price), a class with tokens and no rate stays unpriced (class_price_missing), and a share no model claims stays unpriced (unattributed); cache writes the turn did not report are priced at the input rate where the provider bills them separately, which makes the figure a floor (lowerBound)",
+      "limits": [
+        "A 5-second bucket cannot be split: the start bucket's earlier tokens are taken out, so a turn shorter than its reads may read as partial.",
+        "Members whose driver reports no activity have unknown arrival phases and no measuredSaved.",
+        "History before wake-up measurement has no measured turns."
+      ],
+      "measuredSaved": "held messages that arrived while their member was idle, less the deliveries of those checklists; counted only for checklists whose every message has a known arrival phase; messages that arrived while it was working or waiting would have joined that turn",
+      "measuredTurn": "Core's sum of the member's own 5-second usage buckets over the first turn after a hand-over; measured only when both turn boundaries carried a usage read and continuous complete reads cover the span between them, otherwise counted as partial",
+      "pricing": {
+        "asOf": "2026-11-27",
+        "basis": "standard-list",
+        "fetchedAtMs": null,
+        "origin": "built-in",
+        "version": "2026-11-27"
+      },
+      "tokens": "input plus output tokens; reasoning tokens are not in the usage record and are not counted",
+      "turnsSaved": "upper bound: every held message counted as its own wake-up"
+    }
+  }
+]

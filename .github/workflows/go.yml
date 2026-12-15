@@ -1033,9 +1033,9 @@ jobs:
           docker run --rm \
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
-              cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
+              cargo build --locked -p tmt-colab -p tmt-driver-herdr --bins
               cargo build --locked -p tmt-test-support --example recording-cli-fixture
-              cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
+              cp target/debug/tmt-colab /fixtures/
               cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
               cp target/debug/examples/recording-cli-fixture /fixtures/
             '
@@ -1044,6 +1044,17 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - *go-cache-restore
+      - name: Build Go Digest for TypeScript fixtures
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          version=$(cat internal/digestcmd/VERSION)
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          fixture="$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-digest"
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
       - name: Build the Go storage probe
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"

@@ -26,10 +26,9 @@ COPY drivers/herdr/rust/ drivers/herdr/rust/
 COPY skills/ skills/
 # The Claude allowance mod setup embeds (include_bytes).
 COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/
-# Workspace member: Cargo must load its manifest even when not building it.
+# Extension skills and Cargo workspace inputs.
 COPY extensions/tmt-ops/ extensions/tmt-ops/
 COPY extensions/tmt-remote/rust/ extensions/tmt-remote/rust/
-COPY extensions/tmt-digest/rust/ extensions/tmt-digest/rust/
 COPY extensions/tmt-digest/contracts/ extensions/tmt-digest/contracts/
 COPY extensions/tmt-digest/pricing/ extensions/tmt-digest/pricing/
 COPY extensions/tmt-colab/rust/ extensions/tmt-colab/rust/
@@ -57,27 +56,28 @@ COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.js
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
 RUN cd rust && cargo fetch --locked
 COPY --from=go-tooling /usr/local/go/ /usr/local/go/
-ENV PATH="/usr/local/go/bin:${PATH}"
+ENV PATH="/usr/local/go/bin:$PATH"
 COPY go/go.mod go/go.sum go/
-COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
 COPY go/cmd/ go/cmd/
 COPY go/internal/ go/internal/
+COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
 # A standalone extension proof consumes the same frozen snapshot as the release pipeline.
 RUN --mount=type=secret,id=release-version-state \
     case "$PRODUCT" in \
-      remote) \
-        test -s /run/secrets/release-version-state && \
-        node typescript/scripts/release-declaration.mjs generate /workspace /run/secrets/release-version-state remote && \
-        version=$(cat go/internal/remotecmd/VERSION) && \
-        python3 -I go/scripts/go-dist-plan.py --remote "tmt-remote-v$version" "$TARGET_TRIPLE" > plan.json && \
-        TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state \
-          go/scripts/go-native-artifact.sh --remote "$TARGET_TRIPLE" "$version" target/distrib && \
-        python3 -I go/scripts/go-dist-manifest.py plan.json target/distrib && \
-        cp target/distrib/dist-manifest.json native-manifest.json && \
-        mkdir -p rust/target/native-notices && \
-        cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt && \
-        cp /run/secrets/release-version-state target/distrib/release-version-state.json ;; \
-      ops|digest|colab) \
+      ops|digest|remote) \
+        set -eu; \
+        export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state; \
+        test -s "$TMT_RELEASE_VERSION_STATE"; \
+        node typescript/scripts/release-declaration.mjs generate /workspace "$TMT_RELEASE_VERSION_STATE" "$PRODUCT"; \
+        version=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TMT_RELEASE_VERSION_STATE, "utf8")).version'); \
+        python3 -I go/scripts/go-dist-plan.py "--$PRODUCT" "tmt-$PRODUCT-v$version" "$TARGET_TRIPLE" > plan.json; \
+        go/scripts/go-native-artifact.sh "--$PRODUCT" "$TARGET_TRIPLE" "$version" target/distrib; \
+        python3 -I go/scripts/go-dist-manifest.py plan.json target/distrib; \
+        cp target/distrib/dist-manifest.json native-manifest.json; \
+        mkdir -p rust/target/native-notices; \
+        cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt; \
+        cp "$TMT_RELEASE_VERSION_STATE" target/distrib/release-version-state.json ;; \
+      colab) \
         test -s /run/secrets/release-version-state && \
         node typescript/scripts/release-declaration.mjs generate /workspace /run/secrets/release-version-state "$PRODUCT" && \
         TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state \
@@ -109,7 +109,8 @@ COPY scripts/native-bootstrap.sh scripts/native-bootstrap.sh
 COPY skills/tmt/SKILL.md expected-skill.md
 COPY skills/tmt/SKILL.md skills/tmt/SKILL.md
 COPY skills/tmt-inbox/SKILL.md skills/tmt-inbox/SKILL.md
-# Squad archives are compared byte for byte with these sources (--skills).
+# Compare extension archives byte for byte with their own --skills tree.
+COPY extensions/tmt-digest/skills/ expected-digest-skills/
 COPY extensions/tmt-ops/skills/ expected-squad-skills/
 COPY --from=build /workspace/native-manifest.json ./
 COPY --from=build /workspace/rust/target/native-notices/THIRD-PARTY-NOTICES.txt expected-notices.txt

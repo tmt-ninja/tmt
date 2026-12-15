@@ -13,7 +13,7 @@ the relevant skills below.
 | `typescript/test/{native,e2e,support}`         | `tmt-e2e`                        |
 | `.github/`, CI, release and installer tooling  | `tmt-release`                    |
 | `extensions/tmt-ops` and board paths           | `tmt-ops-dev` and `tmt-tui`      |
-| `rust/crates/tmt-tui` and terminal drawing     | `tmt-tui`                        |
+| `go/internal/tui` and terminal drawing         | `tmt-tui`                        |
 | `extensions/tmt-remote`                        | `tmt-remote`                     |
 | `extensions/tmt-colab`                         | `tmt-colab`                      |
 | Site shell, browser UI and visual tokens       | `tmt-design`                     |
@@ -30,26 +30,27 @@ Core CI is `go.yml` (Go build, vet, tests and `go/internal/archtest`).
 ## Ownership and review
 
 The pinned team issue (#606) records squads, leads, paths, contracts and mandates.
-Core's lead owns Core architecture and cross-squad seams. Each squad lead is its
-area's primary reviewer. Follow the release skill for owner authorization of
+Core's lead owns Core architecture and cross-squad seams. Each squad lead
+directs and merges its area. Follow the release skill for owner authorization of
 publication, stable releases and breaking changes.
 
-Do not edit another squad's paths without a recorded mandate; file an issue for
-its owner instead. Shared contracts, `.github/`, AGENTS, guide indexes, workspace
-configuration and lockfiles need review from every affected lead.
+Do not edit another squad's paths without a recorded mandate. File an issue for
+its owner instead. The author writes and gates their lane's own `.github/`
+changes. The lane lead confirms their direction. Shared contracts, AGENTS,
+guide indexes, workspace configuration and lockfiles need review from every affected lead.
 
-Before accepting work, including their own, the primary reviewer personally reads
-every changed file's diff, surrounding implementation, callers, contracts and tests.
-Assess ownership, dependencies, reuse, compatibility, failure behavior and test
-validity. Green CI and independent review supplement that inspection. Record the
-reviewed head, boundaries, findings, their disposition and evidence in the PR and
-issue. With no findings, state what was inspected. Review later changes and their
-checks on the newer head. An intended board-frame change needs the TUI lead's
+The member owns correctness end to end. Review every changed file, including
+workflow lines. Check callers, contracts and tests. Run the affected tests and
+get CI green. Record the head, self-review findings, fixes and evidence in the PR.
+Repeat for later changes. The lead confirms direction, scope, seams, ownership
+and progress, checks for lane conflicts, then merges.
+
+An intended board-frame change needs the TUI lead's
 approval of the decoded oracle delta before anyone re-records it.
 
-A change to how a browser surface looks also needs a
-[visual review](.agents/skills/tmt-ui-ux-design/references/visual-review.md) against a named
-reference, with side-by-side captures; its findings block the merge.
+For browser appearance changes, the member supplies a named reference and
+side-by-side captures for [visual review](.agents/skills/tmt-ui-ux-design/references/visual-review.md).
+The lead confirms the look. Findings block the merge.
 
 ## Delivery lifecycle
 

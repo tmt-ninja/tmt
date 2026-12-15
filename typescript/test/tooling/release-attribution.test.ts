@@ -45,6 +45,7 @@ const workspace = {
   goSources: {
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
     cli: goTmt,
+    digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
     ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
   },
 };
@@ -429,7 +430,7 @@ describe('historical Cargo extension objects leaf attribution', () => {
     'tmt-cli': 'rust/crates/tmt-cli',
     'tmt-remote': 'extensions/tmt-remote/rust/tmt-remote',
     'tmt-colab': 'extensions/tmt-colab/rust/tmt-colab',
-    'tmt-digest': 'extensions/tmt-digest/rust/tmt-digest',
+    'tmt-digest': 'stubs/tmt-digest',
     'tmt-office': 'extensions/tmt-office/rust/tmt-office',
     'tmt-ops': 'stubs/tmt-ops',
     'tmt-driver-herdr': 'drivers/herdr/rust/tmt-driver-herdr',
@@ -441,6 +442,7 @@ describe('historical Cargo extension objects leaf attribution', () => {
     goSources: {
       'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
       cli: goTmt,
+      digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
       ops: { packages: ['go/cmd/tmt-ops'], embedded: [] },
     },
     ...readCargoWorkspace('/world', {

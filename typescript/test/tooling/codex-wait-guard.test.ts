@@ -260,7 +260,7 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
   it('allows what the judge allows, printing nothing', async () => {
     const c = newCase();
     answer = verdict('allow', 'Builds the package.');
-    const result = await c.guard(bash('timeout 600 cargo build -p tmt-digest'));
+    const result = await c.guard(bash('timeout 600 cargo build -p tmt-remote'));
     expect(result.stdout).toBe('');
     expect(c.lines()[0]).toMatchObject({
       verdict: 'allow',

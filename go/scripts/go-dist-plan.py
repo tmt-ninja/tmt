@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the Go product's release plan, the file `dist plan` wrote for it.
 
-Usage: go-dist-plan.py [--ops|--remote] <tag> [<target>]
+Usage: go-dist-plan.py [--ops|--digest|--remote] <tag> [<target>]
 
 Prints the plan JSON for the tag (v<version>), for one target or, without a
 target, for all of them. go-dist-manifest.py fills it with the archives'
@@ -48,7 +48,7 @@ def archive(target, app, binary, extension):
     )
     if extension:
         assets.append(unknown("TMT-USES.json"))
-        if extension == "ops":
+        if extension in ("ops", "digest"):
             assets.append(unknown("skills"))
     else:
         assets.append(unknown(COMPANION))
@@ -119,7 +119,7 @@ def plan(tag, targets, extension=None):
 
 def main():
     extension = None
-    if sys.argv[1:2] in (["--ops"], ["--remote"]):
+    if sys.argv[1:2] in (["--ops"], ["--digest"], ["--remote"]):
         extension = sys.argv.pop(1)[2:]
     if len(sys.argv) not in (2, 3):
         fail(__doc__.strip().splitlines()[2])

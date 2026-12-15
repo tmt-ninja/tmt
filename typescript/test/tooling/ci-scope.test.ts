@@ -879,9 +879,9 @@ describe('native dependency notices selection', () => {
 describe('CI area selection', () => {
   it('attributes Digest releases to its own component while retaining full native checks', () => {
     const paths = [
-      'extensions/tmt-digest/rust/tmt-digest/Cargo.toml',
-      'extensions/tmt-digest/rust/tmt-digest/src/main.rs',
-      'extensions/tmt-digest/rust/tmt-digest/tests/cli.rs',
+      'extensions/tmt-digest/contracts/digest-v1.md',
+      'extensions/tmt-digest/pricing/pricing-v2.json',
+      'extensions/tmt-digest/skills/tmt-digest/SKILL.md',
     ];
     const map = parseComponentMap(
       readFileSync(new URL('../../../.github/components.json', import.meta.url), 'utf8')
@@ -2217,7 +2217,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['extensions/tmt-colab/rust/tmt-colab/src/serve.rs', 'Colab server'],
     ['extensions/tmt-remote/rust/tmt-remote/src/main.rs', 'Remote server'],
     ['extensions/tmt-remote/typescript/remote-client/src/main.ts', 'Remote client'],
-    ['extensions/tmt-digest/rust/tmt-digest/src/main.rs', 'Digest server'],
+    ['extensions/tmt-digest/pricing/pricing-v2.json', 'Digest pricing'],
     ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
     ['design/tokens/tokens.json', 'design tokens'],
     ['rust/crates/tmt-adapters/src/lib.rs', 'Rust server source'],
@@ -4565,6 +4565,16 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(goFixtures?.body).toContain(
       'go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture'
     );
+    const digestFixture = steps(job('native-process-build')).find(
+      (step) => step.name === 'Build Go Digest for TypeScript fixtures'
+    );
+    expect(digestFixture?.scope).toBeUndefined();
+    expect(digestFixture?.body).toContain('fixture=../rust/target/debug/tmt-digest');
+    expect(digestFixture?.body).toContain('version=$(cat internal/digestcmd/VERSION)');
+    expect(digestFixture?.body).toContain(
+      'go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest'
+    );
+    expect(job('native-process-build')).not.toContain('digestparity');
     // Both scopes run extension-install, whose archives use these debug executables.
     for (const scope of ['full', 'ops']) {
       const fixtures = steps(job('native-process-build')).find(
@@ -4582,7 +4592,9 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       expect(goFixtures?.body).toContain(
         'go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote'
       );
-      const products = ['tmt-colab', 'tmt-digest'];
+      expect(job('native-process-build')).toMatch(/go build [^\n]*\.\/cmd\/tmt-digest/);
+      expect(debugBuilds.join(' ')).not.toContain('tmt-digest');
+      const products = ['tmt-colab'];
       for (const product of products) {
         expect(
           debugBuilds.some((args) => new RegExp(`(?:^|\\s)-p\\s+${product}(?=\\s|$)`).test(args)),
@@ -5449,6 +5461,10 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
           ],
         },
         cli: { ...goTmt, packages: [...goTmt.packages, 'go/internal/sys'] },
+        digest: {
+          packages: ['go/cmd/tmt-digest', 'go/internal/digestcmd'],
+          embedded: ['go/internal/digestcmd/skill.md'],
+        },
         ops: {
           packages: ['go/cmd/tmt-ops', 'go/internal/ops', 'go/internal/sys'],
           embedded: ['go/internal/ops/guides'],
@@ -5468,9 +5484,13 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     expect(released('go/VERSION', workspace)).toEqual(['cli']);
     expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual([
       'cli',
+      'digest',
       'ops',
       'tmt-remote',
     ]);
+    expect(released('go/cmd/tmt-digest/main.go', workspace)).toEqual(['digest']);
+    expect(released('go/internal/digestcmd/skill.md', workspace)).toEqual(['digest']);
+    expect(released('go/internal/digestcmd/run_test.go', workspace)).toEqual([]);
     expect(released('go/internal/cli/root_test.go', workspace)).toEqual([]);
     expect(released('go/internal/cli/sub/x.go', workspace)).toEqual([]);
     for (const path of [
@@ -5552,11 +5572,15 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         { historical: true }
       ).components[0].go?.cargoCompanions
     ).toEqual(['tmt-driver-herdr']);
-    expect(() => parse('digest', valid)).toThrow('only the CLI, Ops and Remote');
     expect(() => parse('tmt-remote', valid)).toThrow('./cmd/tmt-remote');
     expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-remote'] })).toThrow(
       'including ./cmd/tmt'
     );
+    expect(() => parse('remote', valid)).toThrow('only the CLI, Ops, Remote and Digest');
+    expect(() => parse('digest', valid)).toThrow('./cmd/tmt-digest');
+    expect(
+      parse('digest', { ...valid, commands: ['./cmd/tmt-digest'] }).components[0].go?.commands
+    ).toEqual(['./cmd/tmt-digest']);
     expect(() => parse('ops', valid)).toThrow('./cmd/tmt-ops');
     expect(
       parse('ops', { ...valid, commands: ['./cmd/tmt-ops'] }).components[0].go?.commands

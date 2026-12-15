@@ -57,7 +57,9 @@ func TestAddExternalHostTargetMatchesNative(t *testing.T) {
 	driver := filepath.Join(world, "fixture-driver")
 	script := fmt.Sprintf(`#!/bin/sh
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
-request=$(cat)
+# The driver wire is one compact JSON object, with or without a final
+# newline. Read it in this process so probes do not wait for a cat child.
+IFS= read -r request || :
 state="$FIXTURE_STATE"
 printf '%%s\n' "$3" >> "$state/calls"
 [ -f "$state/marker" ] || printf null > "$state/marker"
@@ -71,9 +73,10 @@ resolve-target)
   esac ;;
 snapshot)
   [ ! -f "$state/probe-unavailable" ] || exit 95
+  IFS= read -r marker < "$state/marker" || :
   case "$request" in
   *'"fixture_8"'*) exit 95 ;; # an unreachable pane: native probe Unknown
-  *'"panes":['*'"fixture_2"'*|*'"panes":null'*|*'"socket"'*'}') printf '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"agentName":null,"suggestedName":null,"marker":%%s}]}}\n' "$(cat "$state/marker")" ;;
+  *'"panes":['*'"fixture_2"'*|*'"panes":null'*|*'"socket"'*'}') printf '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"agentName":null,"suggestedName":null,"marker":%%s}]}}\n' "$marker" ;;
   *) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
   esac ;;
 publish)
@@ -87,14 +90,25 @@ publish)
   *'"expectedBindingId":"'*) ;;
   *) printf '%%s\n' '{"error":{"code":"refused","message":"fixture publishes only conditionally"}}'; exit 0 ;;
   esac
-  expected=$(printf '%%s' "$request" | sed -n 's/.*"expectedBindingId":"\([^"]*\)".*/\1/p')
-  current=$(sed -n 's/.*"bindingId":"\([^"]*\)".*/\1/p' "$state/marker")
-  wanted=$(printf '%%s' "$request" | sed -n 's/.*"marker":{[^}]*"bindingId":"\([^"]*\)".*/\1/p')
+  # Extract the fixture's flat marker and UUID fields without launching
+  # a pipeline for each field inside the driver's request deadline.
+  expected=${request#*'"expectedBindingId":"'}
+  expected=${expected%%%%'"'*}
+  IFS= read -r current < "$state/marker" || :
+  case "$current" in
+    null) current= ;;
+    *) current=${current#*'"bindingId":"'}; current=${current%%%%'"'*} ;;
+  esac
+  marker=${request#*'"marker":'}
+  marker=${marker%%%%'}'*}'}'
+  case "$marker" in *'"bindingId":"'*) ;; *) exit 94 ;; esac
+  wanted=${marker#*'"bindingId":"'}
+  wanted=${wanted%%%%'"'*}
   if [ "$current" != "$expected" ] && [ "$current" != "$wanted" ]; then
     printf '%%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
     exit 0
   fi
-  printf '%%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$state/marker"
+  printf '%%s' "$marker" > "$state/marker"
   if [ -f "$state/stage-stale" ]; then
     rm "$state/stage-stale"
     sed 's/"name":"Fresh"/"name":"Stale"/; s/"canonicalName":"fresh"/"canonicalName":"stale"/' "$state/marker" > "$state/stale-marker"

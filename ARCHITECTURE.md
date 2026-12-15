@@ -129,9 +129,9 @@ User-owned configuration is changed only by the person or by a consented,
 compare-and-swap Core command, never by an agent directly. Delivery is uncertain once
 input may have reached a terminal, and uncertainty never authorizes replay.
 
-Digest owns its holds, history, price file and valuation. It reaches Core through
-`tmt tick`, Digest hooks and Core's usage rollup; Core owns delivery acceptance
-and identity state, priority admission, audited rule revisions and event evidence.
+Digest (`go/cmd/tmt-digest`, `go/internal/digestcmd`) owns holds, history, pricing and valuation.
+It uses `tmt tick`, Digest hooks and Core's usage rollup. Core owns delivery acceptance,
+identity state, priority admission, audited rule revisions and event evidence.
 
 The tmt-core-runtime references own each area's module rules:
 [identities, names and bindings](.agents/skills/tmt-core-runtime/references/identity-bindings.md#ownership-overview),
@@ -163,8 +163,8 @@ regression together.
 
 ## Release boundary
 
-Release tooling verifies native runtime and linkage across Go CLI, Ops and Remote archives,
-cargo-dist extension and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
+Release tooling verifies native runtime and linkage across Go CLI, Ops, Remote and Digest archives,
+cargo-dist Colab and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 The CLI verifies real archive upgrades through its Go release and install adapters.
 Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)

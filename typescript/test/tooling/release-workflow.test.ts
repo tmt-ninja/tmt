@@ -2333,7 +2333,7 @@ describe('README GitHub-only install and upgrade origin (#6314)', () => {
 });
 
 describe('cli release version source (#6938, phase 2)', () => {
-  it('reads independent CLI and Ops versions from Go and the remaining products from Cargo', () => {
+  it('reads independent CLI, Ops and Digest versions from Go and the remaining products from Cargo', () => {
     const prepare = read('.github/workflows/native-release-prepare.yml');
     const start = prepare.indexOf(
       '      - name: Merge with cargo-dist and verify bootstrap inputs\n'
@@ -2343,7 +2343,7 @@ describe('cli release version source (#6938, phase 2)', () => {
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
     expect(step).toContain(
-      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          else\n'
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          else\n'
     );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(

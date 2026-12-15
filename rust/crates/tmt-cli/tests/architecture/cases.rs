@@ -1731,7 +1731,7 @@ fn refuses(
 }
 
 #[test]
-fn state_consumers_stay_in_config_hook_consent_and_digest_history() {
+fn state_consumers_stay_in_config_hook_consent() {
     for (consumer, owner, outside) in [
         ("tmt-adapters", "config/document.rs", "storage.rs"),
         (
@@ -1744,7 +1744,6 @@ fn state_consumers_stay_in_config_hook_consent_and_digest_history() {
             "extension_hooks/tests.rs",
             "extension_hooks_other/tests.rs",
         ),
-        ("tmt-digest", "history/store.rs", "status.rs"),
     ] {
         for kind in ["dev", "build"] {
             assert!(
@@ -2492,11 +2491,10 @@ fn job_calendar_is_stateless_and_has_only_the_adapter_consumer() {
             assert!(refuses("tmt-job-calendar", dependency, kind, None, None));
         }
     }
-    for owner in WORKSPACE_PACKAGES.into_iter().chain([
-        "tmt-digest",
-        "tmt-extension-objects",
-        "tmt-extension-serve",
-    ]) {
+    for owner in WORKSPACE_PACKAGES
+        .into_iter()
+        .chain(["tmt-extension-objects", "tmt-extension-serve"])
+    {
         assert_eq!(
             refuses(owner, "tmt-job-calendar", "normal", None, None),
             owner != "tmt-adapters",
