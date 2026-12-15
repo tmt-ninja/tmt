@@ -822,10 +822,11 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
 }, testInfo) => {
   // Drive automatic list refreshes only in the last-page race below. Otherwise the missing
   // summaries can start a list read that uses the same surviving page as delete verification.
-  const start = Date.now();
+  const start = Date.UTC(2026, 9, 4, 12, 34, 56, 789);
   await page.clock.install({ time: start - 60_000 });
   await page.clock.pauseAt(start);
-  const f = await fixture(page),
+  // Registration must issue the mock certificate on the paused browser's timeline.
+  const f = await fixture(page, false, false, () => start),
     other = '00000000-0000-4000-8000-000000000103',
     log = [f.genesis, f.shared];
   let head = f.head.head;
