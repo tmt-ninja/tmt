@@ -26,14 +26,16 @@ import (
 //	MOCK_INPUT    stdin (default) or message: how the body reaches reply
 //	MOCK_BODY     a file whose exact bytes are every reply's body; default
 //	              "mock-agent response: <message>"
-//	MOCK_GATE     1: wait for $MOCK_DIR/<id>.release before replying
+//	MOCK_GATE     1: wait for $MOCK_DIR/<id>.release (or release, which
+//	              opens the gate for every request) before replying
 //	MOCK_HOLD     1: after a committed reply, wait for <id>.closed before
 //	              recording "submitted", like a reply child held open
 //	MOCK_AFTER    retry (identical second reply), conflict (different
 //	              second body) or wrong-id (reply to <id>-wrong only)
 //
 // Files: input (every line read), events (one "<event> <id>" line each),
-// <id>.message, <id>.receipt, <id>.command (the frame's reply line), <id>.body,
+// <id>.message, <id>.receipt, <id>.frame (its opening line), <id>.command
+// (the frame's reply line), <id>.body,
 // <id>.guidance, <id>.reply[.err] and <id>.<after>[.err] (reply output).
 const mockAgentScript = `#!/bin/sh
 d=$MOCK_DIR
@@ -46,9 +48,9 @@ reply() { # reply <file> <request> <receipt> <body file>
 		"$MOCK_TMT" reply "$2" --receipt "$3" --stdin --json < "$4" > "$d/$1" 2> "$d/$1.err"
 	fi
 }
-await() { # await <file>: bounded wait for a test-owned release file
+await() { # await <file> [<file>]: bounded wait for a test-owned release file
 	n=0
-	while [ ! -e "$1" ]; do
+	while [ ! -e "$1" ] && [ ! -e "${2:-$1}" ]; do
 		n=$((n + 1)); [ "$n" -le 1000 ] || { event timeout "$1"; exit 1; }
 		sleep 0.01
 	done
@@ -62,11 +64,12 @@ answer() { # answer <request> <receipt>, after <id>.message exists
 	esac
 	if [ -n "${MOCK_BODY-}" ]; then cp "$MOCK_BODY" "$d/$id.body"
 	else { printf 'mock-agent response: '; cat "$d/$id.message"; } > "$d/$id.body"; fi
-	[ "${MOCK_GATE-}" = 1 ] && await "$d/$id.release"
+	[ "${MOCK_GATE-}" = 1 ] && await "$d/$id.release" "$d/release"
 	target=$id; [ "${MOCK_AFTER-}" = wrong-id ] && target=$id-wrong
 	if ! reply "$id.reply" "$target" "$2" "$d/$id.body"; then event failure "$id"; return; fi
 	[ "${MOCK_HOLD-}" = 1 ] && { event committed "$id"; await "$d/$id.closed"; }
 	event submitted "$id"
+	printf 'mock-agent summary: %s\n' "$(cat "$d/$id.message")"
 	case "${MOCK_AFTER-}" in
 	retry) reply "$id.retry" "$id" "$2" "$d/$id.body" && event retry "$id" ;;
 	conflict)
@@ -85,19 +88,21 @@ while IFS= read -r line; do
 	fi
 	if [ -n "$frame" ]; then
 		[ "$line" = '</tmt-reply>' ] || { command=$line; continue; }
+		opening=$frame
 		frame=
 		set -f; set -- $command; set +f
 		if [ "$#" -ne 7 ] || [ "$2" != reply ] || [ "$4" != --receipt ]; then event failure frame; continue; fi
 		printf '%s' "$message" > "$d/$3.message"
 		printf '%s' "$5" > "$d/$3.receipt"
 		printf '%s' "$command" > "$d/$3.command"
+		printf '%s' "$opening" > "$d/$3.frame"
 		message=
 		guidance=$3
 		answer "$3" "$5" &
 		continue
 	fi
 	case "$line" in
-	'<tmt-reply from="'*'">') frame=1; command= ;;
+	'<tmt-reply from="'*'">') frame=$line; command= ;;
 	'▚ '*|'[tmt] '*|'  ✓ '*) event notice - ;;
 	'') ;;
 	*) message=${message:+$message
@@ -120,6 +125,12 @@ type mockAgent struct {
 // TMUX and TMUX_PANE.
 func (w *cliProcessWorld) mockAgent(caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
 	w.t.Helper()
+	return w.mockAgentIn(w.sandbox, caller, server, settings)
+}
+
+// mockAgentIn is mockAgent with the pane started in dir.
+func (w *cliProcessWorld) mockAgentIn(cwd string, caller *cliProcessWorld, server *tmuxtest.Server, settings map[string]string) *mockAgent {
+	w.t.Helper()
 	dir := filepath.Join(w.t.TempDir(), "mock-agent")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		w.t.Fatal(err)
@@ -131,7 +142,7 @@ func (w *cliProcessWorld) mockAgent(caller *cliProcessWorld, server *tmuxtest.Se
 	delete(env, "TMUX_PANE")
 	maps.Copy(env, settings)
 	env["MOCK_DIR"], env["MOCK_TMT"] = dir, w.executable
-	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}
+	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", cwd}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		args = append(args, "-e", key+"="+env[key])
 	}
@@ -227,4 +238,22 @@ func (m *mockAgent) inputLines(line string) int {
 func (m *mockAgent) release(name string) {
 	m.t.Helper()
 	writeFixture(m.t, filepath.Join(m.dir, name), "")
+}
+
+// agentWorld is the e2e fixture's own pane: a mock agent on a fresh private
+// server, and a caller whose pane is that agent, so commands run "inside"
+// it as the e2e runCli does. base is the server's first pane, running cat.
+func (w *cliProcessWorld) agentWorld(settings map[string]string) (inPane *cliProcessWorld, agent *mockAgent, base *cliProcessWorld) {
+	w.t.Helper()
+	base, server := w.catCaller()
+	agent = w.mockAgent(base, server, settings)
+	return agent.caller(base), agent, base
+}
+
+// caller is base moved into the agent's pane.
+func (m *mockAgent) caller(base *cliProcessWorld) *cliProcessWorld {
+	in := *base
+	in.env = maps.Clone(base.env)
+	in.env["TMUX_PANE"] = m.pane
+	return &in
 }
