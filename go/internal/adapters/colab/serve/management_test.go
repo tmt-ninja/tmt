@@ -3,10 +3,13 @@ package serve
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -85,4 +88,61 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	// Another device's context cannot carry this device's request.
 	f.register(t, 3)
 	f.request(t, "POST", BrowserManagementPath, body, device(t, 3), 403)
+}
+
+func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	f.create(t)
+	seed := [32]byte{2}
+	sign := ed25519.NewKeyFromSeed(seed[:])
+	post := func(op string, payload object, status int) map[string]any {
+		t.Helper()
+		raw := wire(t, payload)
+		now := uint64(time.Now().UnixMilli())
+		r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: op, Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+		input, err := r.Encode()
+		must(t, err)
+		var out map[string]any
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))}), device(t, 2), status), &out))
+		return out
+	}
+	// Only a team's Work page takes a new page under it.
+	post(id(69), object{"pageId": newPageID(f.Space(), id(69)), "title": "Loose", "parentPageId": id(1)}, 400)
+	f.setTeam(t, id(1), "web")
+	child := newPageID(f.Space(), id(70))
+	want := object{"pageId": child, "title": "Plan", "parentPageId": id(1), "project": "Launch"}
+	first := post(id(70), want, 200)
+	if first["pageId"] != child || first["parentAttached"] != true || first["membershipHead"] == nil {
+		t.Fatal(first)
+	}
+	again := post(id(70), want, 200)
+	if again["pageId"] != child || again["parentAttached"] != true {
+		t.Fatal("replay", again)
+	}
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	found := 0
+	for _, p := range c.Pages {
+		if p.ID == child && len(p.Projects) == 1 && p.Projects[0] == "Launch" {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatal("new page not listed once in its project", c.Pages)
+	}
+	graph, err := f.workGraph(t.Context())
+	must(t, err)
+	if !slices.Contains(graph[id(1)].children, any(child)) {
+		t.Fatal("not attached", graph[id(1)])
+	}
+	post(id(71), object{"pageId": child, "title": "Wrong ID"}, 400)
+}
+
+func (f *fixture) setTeam(t *testing.T, target, team string) {
+	t.Helper()
+	_, err := Edit(t.Context(), f.root, f.Server.exe, target, id(90), func(v *page.View) (colabdecoder.ContentEdit, error) {
+		return colabdecoder.ContentEdit{Structured: object{"kind": "workfields", "action": "page.set", "body": object{"team": team}}}, nil
+	})
+	must(t, err)
 }

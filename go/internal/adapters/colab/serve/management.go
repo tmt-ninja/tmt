@@ -2,12 +2,19 @@ package serve
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -67,6 +74,11 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 				return nil, err
 			}
 			return object{"operationId": r.OperationID, "membershipHead": head}, nil
+		case "page.new":
+			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.newPage(ctx, r.OperationID, payload)
 		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove":
 		default:
 			return nil, colabstore.ErrInvalid
@@ -157,4 +169,122 @@ func (s *Server) membershipHead(ctx context.Context, page string) (object, error
 	}
 	head := snap.Authority.Head
 	return object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}, nil
+}
+
+// newPageID is the page a page.new operation names: SHA-256 over the domain,
+// the space and the operation ID, its first 16 bytes as a version 4 UUID.
+func newPageID(space, operation string) string {
+	sum := sha256.Sum256([]byte("tmt-colab/page-new/v1\x00" + space + "\x00" + operation))
+	b := sum[:16]
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// newPage creates a browser's new page from a template, as an empty HTML
+// page or as a page of blocks, and attaches it under a parent when asked.
+// A resend of the same request finds the page it made.
+func (s *Server) newPage(ctx context.Context, operation string, payload []byte) (any, error) {
+	var req struct {
+		Page     string  `json:"pageId"`
+		Title    string  `json:"title"`
+		Kind     string  `json:"kind,omitempty"`
+		Team     string  `json:"team,omitempty"`
+		Parent   string  `json:"parentPageId,omitempty"`
+		Owner    object  `json:"owner,omitempty"`
+		Template *string `json:"template,omitempty"`
+		Project  *string `json:"project,omitempty"`
+		Creator  object  `json:"creator,omitempty"`
+	}
+	title := ""
+	if strict(payload, &req) == nil {
+		title = strings.TrimSpace(req.Title)
+	}
+	switch {
+	case title == "" || len(title) > 512 || strings.ContainsFunc(title, unicode.IsControl),
+		req.Page != newPageID(s.Space(), operation),
+		req.Kind != "" && (req.Kind != "blocks" && req.Kind != "html" || req.Template != nil),
+		req.Template != nil && (*req.Template == "" || len(*req.Template) > 64),
+		req.Project != nil && !colabstore.ValidProject(*req.Project),
+		req.Parent != "" && !colabmodel.ValidGeneratedID(req.Parent),
+		// Team pages need the native team admission, which this owner does not offer yet.
+		req.Team != "":
+		return nil, colabstore.ErrInvalid
+	}
+	reply := func(attached bool) (any, error) {
+		head, err := s.membershipHead(ctx, req.Page)
+		if err != nil {
+			return nil, err
+		}
+		out := object{"operationId": operation, "pageId": req.Page, "membershipHead": head}
+		if req.Parent != "" {
+			out["parentAttached"] = attached
+		}
+		return out, nil
+	}
+	if _, err := s.owner.Store.Snapshot(ctx, s.owner.Key, req.Page); err == nil {
+		graph, err := s.workGraph(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return reply(req.Parent != "" && slices.Contains(graph[req.Parent].children, any(req.Page)))
+	}
+	// A new page goes only under a team's Work page.
+	if req.Parent != "" {
+		s.writer.Lock()
+		v, err := s.owner.Read(ctx, req.Parent)
+		s.writer.Unlock()
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		meta, _ := v.Content["meta"].(object)
+		if team, _ := meta["team"].(string); team == "" {
+			return nil, colabstore.ErrInvalid
+		}
+	}
+	meta := object{"title": title}
+	content := object{"meta": meta, "html": ""}
+	switch {
+	case req.Template != nil:
+		row, err := FindTemplate(ctx, s.root, s.exe, *req.Template)
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		content["html"], meta["layout"] = row.Source, row.Layout
+	case req.Kind == "html":
+		escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(title)
+		content["html"], meta["layout"] = "<h1>"+escaped+"</h1>\n", "column"
+	default:
+		meta["pageType"] = "blocks"
+		content["blocks"] = object{}
+	}
+	if req.Owner != nil {
+		meta["owner"] = req.Owner
+	}
+	if req.Creator != nil {
+		if _, supplied := req.Creator["attribution"]; supplied || meta["pageType"] != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		attribute(req.Creator, s.local.ID)
+		meta["creator"] = req.Creator
+	}
+	project := ""
+	if req.Project != nil {
+		project = *req.Project
+	}
+	if err := s.owner.CreateIn(ctx, req.Page, s.local, content, project); err != nil {
+		return nil, err
+	}
+	if req.Parent == "" {
+		return reply(false)
+	}
+	// Creation is durable. Answer its ID even if the independent parent edit fails.
+	graph, err := s.workGraph(ctx)
+	attached := err == nil && graph.canAttach(req.Parent, req.Page, false) && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
+		edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
+		attribute(edit.Structured, s.local.ID)
+		return s.owner.PrepareContent(ctx, v, s.local, newOperation(), edit)
+	}) == nil
+	return reply(attached)
 }
