@@ -2,6 +2,7 @@ package colabmodel
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"testing"
 )
 
@@ -29,6 +30,10 @@ func TestColabSignInMatchesCommittedProofAndPossession(t *testing.T) {
 	signature := vectorHex(t, v.PossessionSignature)
 	if err := signIn.Verify(code, proof[:], signature); err != nil {
 		t.Fatal(err)
+	}
+	other := ed25519.Sign(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, 32)), possession)
+	if err := signIn.Verify(code, proof[:], other); err == nil {
+		t.Fatal("accepted another device signature")
 	}
 	code[0] ^= 1
 	if err := signIn.Verify(code, proof[:], signature); err == nil {

@@ -1,11 +1,13 @@
 package colabstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modernc.org/sqlite"
@@ -71,7 +73,7 @@ func readStoreShape(t *testing.T, path string, version, ledger, audit int) {
 
 func TestColabUpgradeSnapshotsOnceOwnerOnlyAndKeepsNewestOtherCopy(t *testing.T) {
 	root, path := previousStore(t)
-	for _, prior := range []uint32{3, 7, 41} {
+	for _, prior := range []uint32{3, 7, 40, 41} {
 		makePriorBackup(t, path, prior)
 	}
 	s, err := Open(t.Context(), root, nil)
@@ -196,4 +198,207 @@ func realPath(t *testing.T, path string) string {
 		t.Fatalf("resolve %s: %v", path, err)
 	}
 	return resolved
+}
+
+func openAndClose(t *testing.T, root string) {
+	t.Helper()
+	s, err := Open(t.Context(), root, func(err error) { t.Errorf("store preparation: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func editDatabase(t *testing.T, path, query string) {
+	t.Helper()
+	db, err := openColabSQLite(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), query)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyConversionReclaimsSpaceWithoutSchemaBackup(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "colab", databaseName)
+	openAndClose(t, root)
+	editDatabase(t, path, `PRAGMA auto_vacuum=NONE; VACUUM;
+	CREATE TABLE marker(value BLOB); INSERT INTO marker VALUES(zeroblob(1048576));
+	DELETE FROM marker; INSERT INTO marker VALUES(X'0102');`)
+	before := storeBytes(t, path)
+	openAndClose(t, root)
+	after := storeBytes(t, path)
+	if len(after) >= len(before) {
+		t.Fatalf("size %d -> %d", len(before), len(after))
+	}
+	s, err := Read(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertCount(t, s, "PRAGMA auto_vacuum", 2)
+	assertCount(t, s, "PRAGMA user_version", SchemaVersion)
+	assertCount(t, s, "SELECT count(*) FROM marker WHERE value=X'0102'", 1)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	openAndClose(t, root)
+	if !bytes.Equal(after, storeBytes(t, path)) || len(schemaBackups(path)) != 0 {
+		t.Fatal("reopening current store changed bytes or created backup")
+	}
+}
+
+func TestBusyConversionKeepsStoreUsableAndRetriesOnOpen(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "colab", databaseName)
+	openAndClose(t, root)
+	editDatabase(t, path, `PRAGMA auto_vacuum=NONE; VACUUM; CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('saved');`)
+	db, err := openColabSQLite(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	reader, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback()
+	var value string
+	if err := reader.QueryRowContext(ctx, "SELECT value FROM marker").Scan(&value); err != nil || value != "saved" {
+		t.Fatalf("reader %q: %v", value, err)
+	}
+	var warning error
+	s, err := Open(ctx, root, func(err error) { warning = err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var busy *sqlite.Error
+	if !errors.As(warning, &busy) || busy.Code()&0xff != 5 {
+		t.Fatalf("expected busy warning, got %v", warning)
+	}
+	assertCount(t, s, "SELECT count(*) FROM marker WHERE value='saved'", 1)
+	var mode int
+	if err := reader.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&mode); err != nil || mode != 0 {
+		t.Fatalf("reader mode %d: %v", mode, err)
+	}
+	if err := errors.Join(s.Close(), reader.Rollback()); err != nil {
+		t.Fatal(err)
+	}
+	openAndClose(t, root)
+	current, err := Read(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	assertCount(t, current, "PRAGMA auto_vacuum", 2)
+	assertCount(t, current, "SELECT count(*) FROM marker WHERE value='saved'", 1)
+	if len(schemaBackups(path)) != 0 {
+		t.Fatal("physical conversion created a backup")
+	}
+}
+
+func TestBlockedSnapshotPreservesPriorDatabase(t *testing.T) {
+	root, path := previousStore(t)
+	dir := filepath.Dir(path)
+	blocker := filepath.Join(dir, backupName(path, 29)+".partial")
+	if err := os.Mkdir(blocker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := storeBytes(t, path)
+	s, err := Open(t.Context(), root, nil)
+	if s != nil {
+		_ = s.Close()
+		t.Fatal("upgraded without a backup")
+	}
+	var failure *BackupError
+	if !errors.As(err, &failure) || failure.Code() != "COLAB_STORE_BACKUP_FAILED" || failure.Error() != "Colab could not save a backup of this space before updating it. Nothing was changed." {
+		t.Fatalf("wrong backup error: %v", err)
+	}
+	if !bytes.Equal(storeBytes(t, path), before) || len(schemaBackups(path)) != 0 {
+		t.Fatal("failed snapshot changed store or published backup")
+	}
+	readStoreShape(t, path, 29, 0, 0)
+}
+
+func TestSameSchemaReplacesCopyAndLeavesUnrelatedNames(t *testing.T) {
+	root, path := previousStore(t)
+	dir := filepath.Dir(path)
+	others := []string{"space.db.pre-v09.bak", "space.db.pre-v+5.bak", "space.db.pre-v1.bak.partial", "other.db.pre-v2.bak"}
+	for _, name := range others {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("untouched"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makePriorBackup(t, path, 3)
+	makePriorBackup(t, path, 7)
+	openAndClose(t, root)
+	check := func() {
+		t.Helper()
+		backups := schemaBackups(path)
+		if len(backups) != 2 || backups[0].version != 29 || backups[1].version != 7 {
+			t.Fatalf("unexpected backups %+v", backups)
+		}
+		for _, name := range others {
+			if string(storeBytes(t, filepath.Join(dir, name))) != "untouched" {
+				t.Errorf("modified %s", name)
+			}
+		}
+	}
+	check()
+	editDatabase(t, path, `DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms;
+	PRAGMA user_version=29; CREATE TABLE marker(x); INSERT INTO marker VALUES(42);`)
+	openAndClose(t, root)
+	check()
+	snapshot := filepath.Join(dir, backupName(path, 29))
+	readStoreShape(t, snapshot, 29, 0, 0)
+	db, err := openColabSQLite(snapshot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var marker int
+	if err := db.QueryRowContext(t.Context(), "SELECT x FROM marker").Scan(&marker); err != nil || marker != 42 {
+		t.Fatalf("replacement snapshot marker %d: %v", marker, err)
+	}
+}
+
+func TestMidMigrationFailureRetainsSnapshotAndOlderCopies(t *testing.T) {
+	root, path := previousStore(t)
+	editDatabase(t, path, `DROP TABLE project_pins; PRAGMA user_version=17;`)
+	// Step 18 creates project_pins and then collides with project_pin_choice.
+	for _, version := range []uint32{3, 7} {
+		makePriorBackup(t, path, version)
+	}
+	s, err := Open(t.Context(), root, nil)
+	if s != nil {
+		_ = s.Close()
+		t.Fatal("unexpected migration success")
+	}
+	if err == nil || !strings.Contains(err.Error(), "Colab schema 18") || !strings.Contains(err.Error(), "project_pin_choice") {
+		t.Fatalf("wrong failure: %v", err)
+	}
+	for _, version := range []uint32{3, 7} {
+		if string(storeBytes(t, filepath.Join(filepath.Dir(path), backupName(path, version)))) != "retained backup" {
+			t.Fatal("pruned older copy")
+		}
+	}
+	for _, file := range []string{path, filepath.Join(filepath.Dir(path), backupName(path, 17))} {
+		readStoreShape(t, file, 17, 0, 0)
+		db, err := openColabSQLite(file, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var count int
+		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name='project_pins'").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("partial migration in %s: %v", file, err)
+		}
+	}
 }

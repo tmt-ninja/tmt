@@ -1021,3 +1021,73 @@ func TestNoBuildSetsThePureGoUserLookup(t *testing.T) {
 		}
 	}
 }
+
+// Only _test.go files are exempt. Include bare references as well as calls:
+// the attachment reader selects a parser by assigning its function value.
+func forbiddenColabV1Reference(t *testing.T, path string, source []byte) bool {
+	t.Helper()
+	if strings.HasSuffix(path, "_test.go") || !strings.Contains(string(source), "ParseObjectJSON") {
+		return false
+	}
+	switch path {
+	case "internal/colabmodel/attachment.go", "internal/colabmodel/publication.go",
+		"internal/adapters/storage/colabstore/migrate.go":
+		return false
+	}
+	tree, err := parser.ParseFile(token.NewFileSet(), path, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var definition *ast.Ident
+	if path == "internal/colabmodel/object.go" {
+		for _, decl := range tree.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "ParseObjectJSON" {
+				definition = fn.Name
+			}
+		}
+	}
+	for node := range ast.Preorder(tree) {
+		if id, ok := node.(*ast.Ident); ok && id.Name == "ParseObjectJSON" && id != definition {
+			return true
+		}
+	}
+	return false
+}
+
+func TestColabV1ObjectParserStaysInNamedReaders(t *testing.T) {
+	for _, f := range load(t) {
+		if f.test {
+			continue
+		}
+		src, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := f.pkg + "/" + filepath.Base(f.path)
+		if forbiddenColabV1Reference(t, path, src) {
+			t.Errorf("%s: ParseObjectJSON outside the Colab v1 readers", path)
+		}
+	}
+}
+
+func TestColabV1ObjectParserGuardProbe(t *testing.T) {
+	const definition = "package colabmodel\nfunc ParseObjectJSON() {}\n"
+	const alias = "package store\nvar parse = model.ParseObjectJSON"
+	for _, row := range []struct {
+		path, source string
+		forbidden    bool
+	}{
+		{"internal/colabmodel/object.go", definition, false},
+		{"internal/colabmodel/object.go", definition + "var parse = ParseObjectJSON", true},
+		{"internal/colabmodel/other.go", "package colabmodel\nfunc read(){ParseObjectJSON()}", true},
+		{"internal/adapters/storage/colabstore/migrate.go", alias, false},
+		{"internal/adapters/storage/colabstore/other.go", alias, true},
+		{"internal/adapters/storage/colabstore/other_test.go", alias, false},
+		{"internal/other/migrate.go", alias, true},
+		{"internal/other/note.go", "package other\n// ParseObjectJSON", false},
+	} {
+		if got := forbiddenColabV1Reference(t, row.path, []byte(row.source)); got != row.forbidden {
+			t.Errorf("%s: forbidden = %t, want %t", row.path, got, row.forbidden)
+		}
+	}
+}

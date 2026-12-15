@@ -229,3 +229,39 @@ func TestColabDocumentAttachmentChangeMatchesSharedOracle(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentAttachmentChangeWireBounds(t *testing.T) {
+	for _, raw := range []string{
+		`{"set":[],"remove":[],"extra":1}`,
+		`{"remove":"00000000-0000-4000-8000-000000000001"}`,
+		`{"set":{"kind":"document"}}`,
+	} {
+		if _, err := ParseDocumentAttachmentChange([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	var change DocumentAttachmentChange
+	for i := range 129 {
+		change.Remove = append(change.Remove, fmt.Sprintf("00000000-0000-4000-8000-%012x", i))
+	}
+	for _, n := range []int{129, 128, 0} {
+		change.Remove = change.Remove[:n]
+		raw, err := jsonv2.Marshal(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseDocumentAttachmentChange(raw)
+		if n == 129 {
+			if err == nil {
+				t.Fatal("accepted 129 removals")
+			}
+			continue
+		}
+		if err != nil || len(got.Set) != 0 || !slices.Equal(got.Remove, change.Remove) {
+			t.Fatalf("%d removals: %v", n, err)
+		}
+		if n == 0 && string(raw) != "{}" {
+			t.Fatalf("empty change = %s", raw)
+		}
+	}
+}

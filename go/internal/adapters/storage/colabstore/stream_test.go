@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +167,122 @@ func assertCount(t *testing.T, s *Store, query string, want int) {
 	var count int
 	if err := s.db.QueryRowContext(t.Context(), query).Scan(&count); err != nil || count != want {
 		t.Fatalf("count = %d, %v; want %d", count, err, want)
+	}
+}
+
+func TestSharedStreamConflictPreservesOriginalAndNextAppend(t *testing.T) {
+	s, open := fixtureStore(t)
+	ctx := t.Context()
+	e := fixtureEnvelope(1, Content)
+	if got, err := s.Append(ctx, e, true); err != nil || got != New {
+		t.Fatalf("first shared update: %v %v", got, err)
+	}
+	other := e
+	other.Bytes = []byte("different bytes")
+	other.Hash[0] ^= 1
+	if _, err := s.Append(ctx, other, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("shared conflict: %v", err)
+	}
+	s = reopenFixture(t, s, open)
+	if storedPayload(t, s, 1) != "opaque-ciphertext" {
+		t.Fatal("lost original")
+	}
+	if got, err := s.Append(ctx, e, true); err != nil || got != Replay {
+		t.Fatalf("shared replay: %v %v", got, err)
+	}
+	mustAppend(t, s, fixtureEnvelope(2, Own), New)
+}
+
+func TestNamespaceConflictAndCapacityLeaveCiphertextIntact(t *testing.T) {
+	s, _ := fixtureStore(t)
+	ctx := t.Context()
+	mustAppend(t, s, fixtureEnvelope(1, Content), New)
+	if _, err := s.Append(ctx, fixtureEnvelope(1, Own), false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed namespace: %v", err)
+	}
+	if storedPayload(t, s, 1) != "opaque-ciphertext" {
+		t.Fatal("namespace conflict replaced original")
+	}
+	if err := s.CreatePage(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	e := fixtureEnvelope(1, Content)
+	e.Stream.Page = "other"
+	mustAppend(t, s, e, New)
+	mustExec(t, ctx, s, "UPDATE receipts SET payload=zeroblob(67108864) WHERE page='other'")
+	tail := fixtureEnvelope(2, Content)
+	tail.Stream.Page = "other"
+	if _, err := s.Append(ctx, tail, false); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("byte capacity: %v", err)
+	}
+	assertCount(t, s, "SELECT count(*) FROM receipts WHERE page='other'", 1)
+	assertCount(t, s, "SELECT length(payload) FROM receipts WHERE page='other'", 67108864)
+	if storedPayload(t, s, 1) != "opaque-ciphertext" {
+		t.Fatal("capacity changed another page")
+	}
+}
+
+func TestOnlyNewReceiptsAdvanceActivityAndOnlyContentAdvancesEditTime(t *testing.T) {
+	s, open := fixtureStore(t)
+	ctx := t.Context()
+	var now int64
+	clock := func() time.Time { return time.UnixMilli(now) }
+	s.now = clock
+	check := func(activity, edited int) {
+		t.Helper()
+		assertCount(t, s, "SELECT coalesce(last_activity_at_ms,-1) FROM pages WHERE page='page'", activity)
+		assertCount(t, s, "SELECT coalesce(last_update_at_ms,-1) FROM pages WHERE page='page'", edited)
+	}
+	check(-1, -1)
+	now = 1000
+	mustAppend(t, s, fixtureEnvelope(1, Content), New)
+	check(1000, 1000)
+	now = 5000
+	mustAppend(t, s, fixtureEnvelope(1, Content), Replay)
+	check(1000, 1000)
+	mustAppend(t, s, fixtureEnvelope(2, Own), New)
+	check(5000, 1000)
+	now = 9000
+	mustAppend(t, s, fixtureEnvelope(2, Own), Replay)
+	if _, err := s.Append(ctx, fixtureEnvelope(4, Content), false); !errors.Is(err, ErrGap) {
+		t.Fatal(err)
+	}
+	cp := fixtureEnvelope(2, Own)
+	cp.Previous, cp.Hash = cp.Hash, [32]byte{9}
+	mustCheckpoint(t, s, cp, New)
+	check(5000, 1000)
+	now = 500
+	mustAppend(t, s, fixtureEnvelope(3, Content), New)
+	check(5000, 1000)
+	now = 6000
+	mustAppend(t, s, fixtureEnvelope(4, Content), New)
+	s = reopenFixture(t, s, open)
+	s.now = clock
+	now = 8000
+	mustAppend(t, s, fixtureEnvelope(4, Content), Replay)
+	check(6000, 6000)
+	now = 1 << 53
+	if _, err := s.Append(ctx, fixtureEnvelope(5, Content), false); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	assertCount(t, s, "SELECT count(*) FROM receipts", 4)
+	check(6000, 6000)
+}
+
+func TestTimestampFailuresRollBackStreamAndReceipt(t *testing.T) {
+	for ns, column := range map[Namespace]string{Content: "last_update_at_ms", Own: "last_activity_at_ms"} {
+		t.Run(string(ns), func(t *testing.T) {
+			s, open := fixtureStore(t)
+			mustExec(t, t.Context(), s, "CREATE TRIGGER stop_time BEFORE UPDATE OF "+column+" ON pages BEGIN SELECT RAISE(ABORT,'time fixture'); END")
+			if _, err := s.Append(t.Context(), fixtureEnvelope(1, ns), false); err == nil || !strings.Contains(err.Error(), "time fixture") {
+				t.Fatalf("unexpected append: %v", err)
+			}
+			s = reopenFixture(t, s, open)
+			assertCount(t, s, "SELECT count(*) FROM receipts", 0)
+			assertCount(t, s, "SELECT count(*) FROM streams", 0)
+			assertCount(t, s, "SELECT count(*) FROM pages WHERE last_activity_at_ms IS NULL AND last_update_at_ms IS NULL", 1)
+			mustExec(t, t.Context(), s, "DROP TRIGGER stop_time")
+			mustAppend(t, s, fixtureEnvelope(1, ns), New)
+		})
 	}
 }

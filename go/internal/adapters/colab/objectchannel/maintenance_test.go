@@ -293,3 +293,146 @@ func TestCleanupRechecksPageUnderExclusion(t *testing.T) {
 		}
 	}
 }
+
+func TestSlotReopenAcceptsOnlyLegacyMediaAndCanonicalID(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	d := vectors(t)[0].u.descriptor
+	id, err := s.Stage(d.Page, "photo.png", d.AttachmentID, []byte("staged"), 42)
+	check(t, err)
+	if !validID(id) {
+		t.Fatalf("invalid slot %q", id)
+	}
+	for _, bad := range []string{"", id[:31], id + "0", "../" + id, strings.Repeat("A", 32), strings.Repeat("g", 32)} {
+		if _, err := s.load(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("slot %q: %v", bad, err)
+		}
+	}
+	dir := filepath.Join(s.dir, id)
+	check(t, private(dir))
+	for _, name := range []string{"source", "slot.json"} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		check(t, err)
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			t.Fatalf("%s mode %s", name, info.Mode())
+		}
+	}
+	path := filepath.Join(dir, "slot.json")
+	raw, err := os.ReadFile(path)
+	check(t, err)
+	s, err = OpenSlots(layout)
+	check(t, err)
+	for _, tc := range []struct {
+		prefix string
+		valid  bool
+	}{
+		{`{"mediaType":"old","extra":1,`, false},
+		{`{"mediaType":"old","mediaType":"new",`, false},
+		{`{"mediaType":"old",`, true},
+	} {
+		check(t, os.WriteFile(path, append([]byte(tc.prefix), raw[1:]...), 0600))
+		x, err := s.load(id)
+		if !tc.valid {
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected malformed slot refusal, got %v", err)
+			}
+			continue
+		}
+		check(t, err)
+		if x.Legacy != nil || x.Replaces != d.AttachmentID || x.Filename != "photo.png" || x.Page != d.Page || x.Created != 42 {
+			t.Fatal("legacy key changed durable state")
+		}
+		b, err := x.read("source", model.AttachmentPlaintextBytes)
+		check(t, err)
+		if string(b) != "staged" {
+			t.Fatal("staged bytes changed")
+		}
+	}
+}
+
+func TestConcurrentStageSharesCapAndRepairRetainsCapacity(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	u := vectors(t)[0].u
+	d := u.descriptor
+	const replaces = "83241719-d4e1-4623-81b2-20451681acee"
+	const count = 20
+	type result struct {
+		id  string
+		err error
+	}
+	start := make(chan struct{})
+	results := make(chan result, count)
+	for i := range count {
+		go func() {
+			<-start
+			id, err := s.Stage(d.Page, d.Filename, replaces, []byte("staged"), uint64(i))
+			results <- result{id, err}
+		}()
+	}
+	close(start)
+	ids := map[string]bool{}
+	full := 0
+	for range count {
+		r := <-results
+		if errors.Is(r.err, ErrFull) {
+			full++
+			continue
+		}
+		if r.err != nil || !validID(r.id) || ids[r.id] {
+			t.Errorf("unexpected allocation %q: %v", r.id, r.err)
+		}
+		ids[r.id] = true
+	}
+	if full != 4 || len(ids) != 16 {
+		t.Fatalf("%d allocated, %d refused", len(ids), full)
+	}
+	pending, err := s.Pending()
+	check(t, err)
+	if len(pending) != 16 {
+		t.Fatalf("pending slots %d", len(pending))
+	}
+	x, err := s.load(pending[0].Slot)
+	check(t, err)
+	x.Sealed = &frozen{u.begin.TransferID.String(), u.base, d}
+	check(t, x.finish(42))
+	if _, err := s.Stage(d.Page, d.Filename, "", nil, 43); !errors.Is(err, ErrFull) {
+		t.Fatalf("pending repair released slot: %v", err)
+	}
+	s, err = OpenSlots(layout)
+	check(t, err)
+	pending, err = s.Pending()
+	check(t, err)
+	if len(pending) != 16 || pending[0].State != "pendingRepair" {
+		t.Fatal("pending repair lost on reopen")
+	}
+	x, err = s.load(pending[0].Slot)
+	check(t, err)
+	x.Repaired = true
+	check(t, x.save())
+	_, err = s.Stage(d.Page, d.Filename, "", nil, 44)
+	check(t, err)
+	if _, err := s.Stage(d.Page, d.Filename, "", nil, 45); !errors.Is(err, ErrFull) {
+		t.Fatalf("released more than one slot: %v", err)
+	}
+	check(t, s.Sweep(t.Context(), nil, nil, 42+shortAge-1))
+	_, err = s.load(filepath.Base(x.dir))
+	check(t, err)
+	check(t, s.Sweep(t.Context(), nil, nil, 42+shortAge))
+	if _, err := os.Lstat(x.dir); !os.IsNotExist(err) {
+		t.Fatalf("settled slot remained: %v", err)
+	}
+}
+
+func TestCleanupRequiresWritableCurrentHistoryAndNonpublicPage(t *testing.T) {
+	for mask := range 16 {
+		p := Policy{Deleted: mask&1 != 0, Writable: mask&2 != 0, HistoryCurrent: mask&4 != 0, Public: mask&8 != 0}
+		if p.eligible() != (mask == 6) {
+			t.Errorf("unexpected eligibility %+v", p)
+		}
+	}
+}

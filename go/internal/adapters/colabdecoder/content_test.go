@@ -1,12 +1,18 @@
 package colabdecoder
 
 import (
+	"bytes"
 	"encoding/json"
-	"github.com/reearth/ygo/crdt"
+	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/reearth/ygo/crdt"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func TestContentBaselineAndEdit(t *testing.T) {
@@ -127,4 +133,150 @@ func TestBlocksPageMetadata(t *testing.T) {
 			t.Errorf("%s: %v", r.Name, err)
 		}
 	}
+}
+
+func TestBaselineKnownAnswersAndConcurrentReplay(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("../../../../extensions/tmt-colab/contracts/vectors", "baseline-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []object
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) != 8 {
+		t.Fatalf("baseline vectors %d: %v", len(rows), err)
+	}
+	f := newChildFixture(t, "")
+	owner, err := NewOwner(f.program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.SetDeadline(time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		t.Run(row["title"].(string), func(t *testing.T) {
+			source := row["source"].(string)
+			meta := object{"title": row["title"]}
+			for _, field := range []string{"publisherAgent", "originalAuthor", "creationRecipient", "layout", "layoutReason"} {
+				if value, ok := row[field]; ok {
+					meta[field] = value
+				}
+			}
+			verify := func(update, commitment any, want bool) {
+				t.Helper()
+				action := object{"mode": "verify", "update": update, "commitment": commitment}
+				req := object{"version": 1, "source": "", "source_digest": row["sourceDigest"], "title": row["title"], "action": action}
+				f.forget(t)
+				reply, err := owner.contentCall("baseline", req, nil)
+				assertBaselineReaped(t, f)
+				if !want {
+					if err != ErrRejected || reply != nil {
+						t.Fatalf("wrong commitment returned result: %v", err)
+					}
+					return
+				}
+				if err != nil || reply["update"] != update || reply["commitment"] != commitment || reply["source_digest"] != row["sourceDigest"] {
+					t.Fatalf("baseline verification: %v", err)
+				}
+			}
+			verify(row["update"], row["commitment"], true)
+			if alternate, ok := row["alternateUpdate"]; ok {
+				verify(row["update"], row["alternateCommitment"], false)
+				verify(alternate, row["alternateCommitment"], true)
+			}
+			view := object{"html": source, "meta": meta}
+			f.forget(t)
+			baseline, err := owner.Baseline(view, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertBaselineReaped(t, f)
+			_, actual, err := contentDoc([][]byte{baseline})
+			if err != nil || !reflect.DeepEqual(actual, view) {
+				t.Fatalf("baseline projection %v: %v", actual, err)
+			}
+			checkConcurrentBaseline(t, baseline, source)
+		})
+	}
+}
+
+func checkConcurrentBaseline(t *testing.T, baseline []byte, source string) {
+	t.Helper()
+	apply := func(d *crdt.Doc, update []byte) {
+		t.Helper()
+		if err := crdt.ApplyUpdateV1(d, update, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id crdt.ClientID, text string) (*crdt.Doc, []byte) {
+		d := crdt.New(crdt.WithClientID(id))
+		apply(d, baseline)
+		before := d.StateVector()
+		d.Transact(func(tx *crdt.Transaction) { tx.GetText("html").Insert(tx, 0, text, nil) })
+		return d, crdt.EncodeStateAsUpdateV1(d, before)
+	}
+	a, first := edit(41, "A")
+	b, second := edit(42, "B")
+	apply(a, second)
+	apply(b, first)
+	for _, doc := range []*crdt.Doc{a, b} {
+		apply(doc, baseline)
+		if got := doc.GetText("html").ToString(); got != "AB"+source {
+			t.Fatalf("concurrent replay = %q", got)
+		}
+	}
+	if !maps.Equal(a.StateVector(), b.StateVector()) {
+		t.Fatal("replicas did not converge")
+	}
+}
+
+func TestPrivateBaselineChildReturnsNoBytesOnInvalidFrames(t *testing.T) {
+	f := newChildFixture(t, "")
+	run := func(t *testing.T, raw []byte, valid bool) {
+		f.forget(t)
+		t.Helper()
+		out, failure := invoke.Run(invoke.Request{Program: f.program, Args: []string{"__decoder", "baseline"}, Input: raw,
+			Deadline: time.Now().Add(time.Minute), MaxStreamBytes: MaxFrameBytes, Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.ClearAllowlist}}}, nil)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		assertBaselineReaped(t, f)
+		if out.Status.Success() != valid {
+			t.Fatalf("wanted success %t, got %v", valid, out.Status)
+		}
+		if valid {
+			reply, err := parseFrame(out.Stdout)
+			if err != nil || reply["input_hash"] != sum64(raw) {
+				t.Fatalf("control reply: %v", err)
+			}
+		} else if len(out.Stdout) != 0 || !bytes.Contains(out.Stderr, []byte("decoder rejected")) {
+			t.Fatalf("expected rejection without output, got %d bytes, %q", len(out.Stdout), out.Stderr)
+		}
+	}
+	valid := object{"version": 1, "title": "title", "source": "ZXhhY3Q", "source_digest": sum64([]byte("exact")), "action": object{"mode": "produce"}}
+	control, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, control, true)
+	for field, value := range (object{"source_digest": sum64(nil), "version": 2, "source": "ZXhhY3Q=", "extra": true, "action": object{"mode": "produce", "extra": true}}) {
+		t.Run(field, func(t *testing.T) {
+			mutated := maps.Clone(valid)
+			mutated[field] = value
+			raw, err := json.Marshal(mutated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(t, raw, false)
+		})
+	}
+	run(t, append([]byte(`{"version":1,`), control[1:]...), false)
+}
+
+func assertBaselineReaped(t *testing.T, f childFixture) {
+	t.Helper()
+	pid := f.recordedPID(t)
+	if pid <= 0 {
+		t.Fatal("baseline child did not record its PID")
+	}
+	assertGone(t, pid)
 }
