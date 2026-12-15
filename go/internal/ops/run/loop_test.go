@@ -2,6 +2,8 @@ package run
 
 import (
 	"os"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,10 +16,13 @@ import (
 // anything visible changed, as the real board does.
 type fakeBoard struct {
 	inputs, applied, ticks int
-	tickChanges            bool
-	applyChanges           bool
-	quitAfterInputs        int
-	wheel                  int
+	// takesText: plain text goes into a draft now.
+	takesText       bool
+	tickChanges     bool
+	applyChanges    bool
+	quitAfterInputs int
+	wheel           int
+	seen            []tui.Event
 }
 
 func (f *fakeBoard) TakeJobs() []ops.LaneJob               { return nil }
@@ -32,10 +37,12 @@ func (f *fakeBoard) Refresh() *time.Duration               { return nil }
 func (f *fakeBoard) AnimationDelay() time.Duration         { return 0 }
 func (f *fakeBoard) Animate(uint64) *tui.Buffer            { return nil }
 func (f *fakeBoard) SetKeyboardEnhanced(bool)              {}
+func (f *fakeBoard) TakesText() bool                       { return f.takesText }
 func (f *fakeBoard) Apply(ops.BoardEvent) bool             { f.applied++; return f.applyChanges }
 func (f *fakeBoard) Tick(time.Time) bool                   { f.ticks++; return f.tickChanges }
 func (f *fakeBoard) Input(event tui.Event) {
 	f.inputs++
+	f.seen = append(f.seen, event)
 	if event.Kind == tui.EventMouse && (event.Mouse.Kind == tui.MouseScrollDown || event.Mouse.Kind == tui.MouseScrollUp) {
 		f.wheel++
 	}
@@ -46,7 +53,7 @@ func (f *fakeBoard) Input(event tui.Event) {
 type loopHarness struct {
 	board   *fakeBoard
 	loop    *boardLoop
-	input   chan tui.Event
+	input   chan []tui.Event
 	ticks   chan time.Time
 	signals chan os.Signal
 	reads   chan ops.BoardEvent
@@ -55,7 +62,7 @@ type loopHarness struct {
 }
 
 func newLoopHarness(board *fakeBoard) *loopHarness {
-	h := &loopHarness{board: board, input: make(chan tui.Event, 2048), ticks: make(chan time.Time, 8),
+	h := &loopHarness{board: board, input: make(chan []tui.Event, 2048), ticks: make(chan time.Time, 8),
 		signals: make(chan os.Signal, 4), reads: make(chan ops.BoardEvent, 8)}
 	h.loop = &boardLoop{
 		board:   board,
@@ -106,7 +113,7 @@ func TestIdleTicksAndNoOpReadsDrawNothing(t *testing.T) {
 	}
 	h.loop.afterIdle = func() bool {
 		if len(h.ticks) == 0 && len(h.reads) == 0 {
-			h.input <- quitKey()
+			h.input <- []tui.Event{quitKey()}
 			return false
 		}
 		return true
@@ -133,7 +140,7 @@ func TestChangingTicksAndReadsDraw(t *testing.T) {
 		case board.ticks == 1 && board.applied == 0:
 			h.reads <- ops.BoardEvent{}
 		case board.applied == 1 && board.inputs == 0:
-			h.input <- quitKey()
+			h.input <- []tui.Event{quitKey()}
 		}
 		return true
 	}
@@ -152,9 +159,9 @@ func TestAWheelBurstCoalescesToOneDraw(t *testing.T) {
 	board := &fakeBoard{quitAfterInputs: wheelBurst + 1}
 	h := newLoopHarness(board)
 	for range wheelBurst {
-		h.input <- wheelEvent()
+		h.input <- []tui.Event{wheelEvent()}
 	}
-	h.input <- quitKey()
+	h.input <- []tui.Event{quitKey()}
 	if status := h.loop.run(); status != 0 {
 		t.Fatalf("status %d", status)
 	}
@@ -171,8 +178,8 @@ func TestAWheelBurstCoalescesToOneDraw(t *testing.T) {
 func TestTheSizeIsReadOnlyOnStartAndResize(t *testing.T) {
 	board := &fakeBoard{quitAfterInputs: 3}
 	h := newLoopHarness(board)
-	h.input <- quitKey()
-	h.input <- quitKey()
+	h.input <- []tui.Event{quitKey()}
+	h.input <- []tui.Event{quitKey()}
 	resized := false
 	h.loop.afterIdle = func() bool {
 		if !resized {
@@ -180,7 +187,7 @@ func TestTheSizeIsReadOnlyOnStartAndResize(t *testing.T) {
 			h.signals <- resizeSignal(t)
 			return true
 		}
-		h.input <- quitKey()
+		h.input <- []tui.Event{quitKey()}
 		return false
 	}
 	if status := h.loop.run(); status != 0 {
@@ -188,5 +195,41 @@ func TestTheSizeIsReadOnlyOnStartAndResize(t *testing.T) {
 	}
 	if h.sizes != 2 {
 		t.Fatalf("size read %d times over %d draws; want start and resize", h.sizes, len(h.draws))
+	}
+}
+
+// One read of text with Enter inside paints the text before Enter as one
+// frame and Enter, with the text after it, as the next; every key applies
+// in order. Outside a draft each key keeps its own frame (board/mod.rs
+// apply_ready_events).
+func TestTypedTextSharesAFrameAndEnterStartsTheNext(t *testing.T) {
+	read := []tui.Event{
+		tui.KeyInputEvent(tui.CharKey('中'), tui.KeyModNone),
+		tui.KeyInputEvent(tui.CharKey('文'), tui.KeyModNone),
+		tui.KeyInputEvent(tui.CharKey('字'), tui.KeyModShift),
+		tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyModNone),
+		tui.KeyInputEvent(tui.CharKey('a'), tui.KeyModNone),
+		tui.KeyInputEvent(tui.CharKey('b'), tui.KeyModNone),
+	}
+	for _, c := range []struct {
+		takesText bool
+		draws     []int
+	}{{true, []int{0, 3, 6}}, {false, []int{0, 1, 2, 3, 4, 5, 6}}} {
+		board := &fakeBoard{quitAfterInputs: len(read) + 1, takesText: c.takesText}
+		h := newLoopHarness(board)
+		h.input <- read
+		h.loop.afterIdle = func() bool {
+			h.input <- []tui.Event{tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)}
+			return false
+		}
+		if status := h.loop.run(); status != 0 {
+			t.Fatalf("status %d", status)
+		}
+		if !slices.Equal(h.draws, c.draws) {
+			t.Fatalf("takes text %v: draws at inputs %v; want %v", c.takesText, h.draws, c.draws)
+		}
+		if !reflect.DeepEqual(board.seen[:len(read)], read) {
+			t.Fatalf("takes text %v: applied %+v; want the read in order", c.takesText, board.seen)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package run
 import (
 	"os"
 	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -12,6 +13,10 @@ import (
 // wheelBurst bounds the queued wheel and pointer-move events one frame
 // takes in (board/mod.rs WHEEL_BURST); the rest follow on the next pass.
 const wheelBurst = 64
+
+// textBatch bounds the plain text one frame takes in (board/mod.rs
+// EVENT_BATCH_LIMIT).
+const textBatch = 1024
 
 // loopBoard is what the loop asks of the board. Apply and Tick say whether
 // anything visible changed, so unchanged reads and idle ticks paint nothing.
@@ -29,6 +34,9 @@ type loopBoard interface {
 	AnimationDelay() time.Duration
 	Animate(now uint64) *tui.Buffer
 	SetKeyboardEnhanced(on bool)
+	// TakesText: plain text typed now goes into a draft or search field,
+	// so a run of it can share one frame.
+	TakesText() bool
 }
 
 // boardLoop is the board session's event loop (board/mod.rs session): it
@@ -36,8 +44,10 @@ type loopBoard interface {
 // in as one frame and reads the terminal size only at start and after a
 // resize or a resume. The terminal and lanes are its hooks.
 type boardLoop struct {
-	board   loopBoard
-	input   <-chan tui.Event
+	board loopBoard
+	// input carries each terminal read's events together, so a committed
+	// IME string or a fast burst arrives as one batch.
+	input   <-chan []tui.Event
 	ticks   <-chan time.Time
 	signals <-chan os.Signal
 	report  <-chan struct{}
@@ -68,11 +78,14 @@ type boardLoop struct {
 	causes        map[string]int
 	// laneAt is when each lane-caused frame was painted (first 256).
 	laneAt []time.Time
+
+	// pending is input already read but left for a later frame, in order.
+	pending []tui.Event
 }
 
 type loopWake struct {
 	kind   int
-	input  tui.Event
+	input  []tui.Event
 	open   bool
 	event  ops.BoardEvent
 	signal os.Signal
@@ -143,30 +156,54 @@ func isWheel(event tui.Event) bool {
 	return event.Kind == tui.EventMouse && (event.Mouse.Kind == tui.MouseScrollUp || event.Mouse.Kind == tui.MouseScrollDown)
 }
 
-// coalesce applies the wheel and pointer-move events already queued behind
-// a wheel step, in order and without dropping any, so a burst paints one
-// frame (board/mod.rs coalesce_wheel). The first other event is returned to
-// land on the next pass, after this frame's hit areas.
-func (l *boardLoop) coalesce(first tui.Event) (tui.Event, bool) {
-	if !isWheel(first) {
-		return tui.Event{}, false
+// plainText is a typed character or a paste (board/mod.rs is_plain_text).
+func plainText(event tui.Event) bool {
+	if event.Kind == tui.EventPaste {
+		return true
 	}
-	for range wheelBurst - 1 {
-		select {
-		case next, open := <-l.input:
-			if !open {
-				return tui.Event{}, false
+	key := event.Key
+	return event.Kind == tui.EventKey && key.Kind == tui.KeyPress && key.Code.Kind == tui.KeyChar &&
+		!unicode.IsControl(key.Code.Char) && key.Modifiers&^tui.KeyModShift == 0
+}
+
+// drain takes in, after first, the input already read that belongs in the
+// same frame, in order and without dropping any: behind a wheel step the
+// queued wheel and pointer-move events (board/mod.rs coalesce_wheel), and
+// while a draft or search field takes text, the plain text typed after it
+// (board/mod.rs apply_ready_events). Enter, control keys and presses stay
+// pending for the next pass, after this frame's hit areas.
+func (l *boardLoop) drain(first tui.Event) {
+	wheel := isWheel(first)
+	limit := textBatch
+	if wheel {
+		limit = wheelBurst
+	}
+	for range limit - 1 {
+		if len(l.pending) == 0 {
+			select {
+			case batch, open := <-l.input:
+				if !open {
+					return
+				}
+				l.pending = append(l.pending, batch...)
+			default:
+				return
 			}
-			if isWheel(next) || next.Kind == tui.EventMouse && next.Mouse.Kind == tui.MouseMoved {
-				l.apply(next)
+			if len(l.pending) == 0 {
 				continue
 			}
-			return next, true
-		default:
-			return tui.Event{}, false
 		}
+		next := l.pending[0]
+		joins := plainText(next) && l.board.TakesText()
+		if wheel {
+			joins = isWheel(next) || next.Kind == tui.EventMouse && next.Mouse.Kind == tui.MouseMoved
+		}
+		if !joins {
+			return
+		}
+		l.pending = l.pending[1:]
+		l.apply(next)
 	}
-	return tui.Event{}, false
 }
 
 func call(hook func() error) error {
@@ -191,7 +228,6 @@ func (l *boardLoop) run() int {
 			animate = time.After(delay)
 		}
 	}
-	var deferred *tui.Event
 	idle := l.afterIdle != nil
 	cause := "start"
 	l.causes = map[string]int{}
@@ -247,9 +283,8 @@ func (l *boardLoop) run() int {
 		}
 	waitEvent:
 		var wake loopWake
-		if deferred != nil {
-			wake = loopWake{kind: wakeInput, input: *deferred, open: true}
-			deferred = nil
+		if len(l.pending) != 0 {
+			wake = loopWake{kind: wakeInput, open: true}
 		} else {
 			var ok bool
 			if wake, ok = l.wait(false, animate); !ok {
@@ -283,12 +318,16 @@ func (l *boardLoop) run() int {
 			if !wake.open {
 				return 0
 			}
-			lastInput = time.Now()
-			renewMouse = wake.input.Kind == tui.EventFocusGained
-			l.apply(wake.input)
-			if next, ok := l.coalesce(wake.input); ok {
-				deferred = &next
+			l.pending = append(l.pending, wake.input...)
+			if len(l.pending) == 0 {
+				goto waitEvent
 			}
+			event := l.pending[0]
+			l.pending = l.pending[1:]
+			lastInput = time.Now()
+			renewMouse = event.Kind == tui.EventFocusGained
+			l.apply(event)
+			l.drain(event)
 			dirty, cause = true, "input"
 		case wakeLane:
 			if board.Apply(wake.event) && !dirty {

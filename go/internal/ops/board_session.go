@@ -281,6 +281,15 @@ func (b *BoardSession) Cursor() *tui.Position { return b.app.inputCaret }
 // SetKeyboardEnhanced updates the composer's newline hint.
 func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = on }
 
+// TakesText says plain text typed now edits a draft or the search field,
+// with no terminal, modal or framed pane taking it (board/mod.rs
+// apply_ready_events batchable), so a run of it may share one frame.
+func (b *BoardSession) TakesText() bool {
+	a := b.app
+	return (a.input != nil || a.searching) && !a.isFramed() && !a.typingSelectedTerminal() &&
+		!a.providerAnswer.ownsTyping() && !a.modalOpen()
+}
+
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {

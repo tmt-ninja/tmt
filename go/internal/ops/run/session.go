@@ -31,8 +31,8 @@ const (
 // readInput decodes the terminal's bytes into events until the read
 // fails. An unfinished sequence or character waits for the next read; a
 // byte that starts nothing is dropped.
-func readInput(in *os.File, events chan<- tui.Event, report chan<- struct{}) {
-	defer close(events)
+func readInput(in *os.File, reads chan<- []tui.Event, report chan<- struct{}) {
+	defer close(reads)
 	var buffer []byte
 	chunk := make([]byte, 4096)
 	for {
@@ -41,15 +41,16 @@ func readInput(in *os.File, events chan<- tui.Event, report chan<- struct{}) {
 			return
 		}
 		buffer = append(buffer, chunk[:n]...)
+		var events []tui.Event
 		for len(buffer) > 0 {
 			// One dismissal can precede either another dismissal or a
 			// CSI/SS3 sequence. Leave the latter intact for the decoder.
 			if len(buffer) >= 2 && buffer[0] == '\x1b' && buffer[1] == '\x1b' {
 				esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
-				events <- esc
+				events = append(events, esc)
 				buffer = buffer[1:]
 				if len(buffer) > 1 && buffer[1] != '[' && buffer[1] != 'O' && buffer[1] != '\x1b' {
-					events <- esc
+					events = append(events, esc)
 					buffer = buffer[1:]
 				}
 				continue
@@ -81,9 +82,13 @@ func readInput(in *os.File, events chan<- tui.Event, report chan<- struct{}) {
 				case event.Kind == tui.EventKey && event.Key.Modifiers == tui.KeyModAlt && event.Key.Code == tui.CharKey('\r'):
 					event.Key.Code = tui.KeyCode{Kind: tui.KeyEnter}
 				}
-				events <- event
+				events = append(events, event)
 			}
 			buffer = buffer[used:]
+		}
+		// One read is one batch: the loop may paint it as one frame.
+		if len(events) != 0 {
+			reads <- events
 		}
 	}
 }
@@ -230,7 +235,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		board.SetKeyboardEnhanced(true)
 	}
 	// The reader stays in Read until the process exits; it only sends.
-	input := make(chan tui.Event, 64)
+	input := make(chan []tui.Event, 64)
 	go readInput(in, input, report)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

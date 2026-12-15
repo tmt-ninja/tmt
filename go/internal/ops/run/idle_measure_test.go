@@ -25,33 +25,9 @@ func TestIdleBoardMeasure(t *testing.T) {
 		t.Skip("set TMT_OPS_IDLE_MEASURE to the idle seconds to measure")
 	}
 	t.Setenv("TERM", "xterm-256color")
-	root := t.TempDir()
+	root := fakeBoardCore(t)
 	timing := filepath.Join(root, "timing")
 	t.Setenv("TMT_OPS_TIMING_TRACE", timing)
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	const room, member = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
-	roomDoc := `{"id":"` + room + `","name":"squad-product","revision":2,"retired":false,"memberIds":["` + member + `"]}`
-	identity := `{"id":"` + member + `","name":"worker","lifetime":"saved","presence":"active","state":"working"}`
-	config := `{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}`
-	script := "#!/bin/sh\ncase \"$1\" in\n" +
-		"config) printf '%s\\n' '" + config + "' ;;\n" +
-		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
-		"ls) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
-		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
-		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
-		"  *board.members*) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
-		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[{\"id\":\"" + member + "\",\"name\":\"worker\",\"lifetime\":\"saved\",\"status\":null,\"metadata\":{}}]}' ;;\n" +
-		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
-		"  esac; done ;;\n" +
-		"*) printf '%s\\n' '{}' ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	executable := filepath.Join(root, "tmt")
-	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMT_EXECUTABLE", executable)
 	master, slave, err := sys.OpenPTY(120, 36)
 	if err != nil {
 		t.Fatal(err)
@@ -105,4 +81,36 @@ func TestIdleBoardMeasure(t *testing.T) {
 		}
 	}
 	t.Fatal("no loop record")
+}
+
+// fakeBoardCore installs a fake Core whose answers never change: one squad
+// with one working member. It returns the directory it lives in.
+func fakeBoardCore(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	const room, member = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	roomDoc := `{"id":"` + room + `","name":"squad-product","revision":2,"retired":false,"memberIds":["` + member + `"]}`
+	identity := `{"id":"` + member + `","name":"worker","lifetime":"saved","presence":"active","state":"working"}`
+	config := `{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}`
+	script := "#!/bin/sh\ncase \"$1\" in\n" +
+		"config) printf '%s\\n' '" + config + "' ;;\n" +
+		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
+		"ls) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
+		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
+		"  *board.members*) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
+		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[{\"id\":\"" + member + "\",\"name\":\"worker\",\"lifetime\":\"saved\",\"status\":null,\"metadata\":{}}]}' ;;\n" +
+		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
+		"  esac; done ;;\n" +
+		"*) printf '%s\\n' '{}' ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(root, "tmt")
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMT_EXECUTABLE", executable)
+	return root
 }

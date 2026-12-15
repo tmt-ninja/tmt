@@ -35,6 +35,16 @@ func TestBoardRawConsecutiveEscapes(t *testing.T) {
 
 func rawBoardEvents(t *testing.T, raw string) []tui.Event {
 	t.Helper()
+	var got []tui.Event
+	for _, batch := range rawBoardReads(t, raw) {
+		got = append(got, batch...)
+	}
+	return got
+}
+
+// rawBoardReads is what readInput sends for raw written before it reads.
+func rawBoardReads(t *testing.T, raw string) [][]tui.Event {
+	t.Helper()
 	in, out, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -44,13 +54,33 @@ func rawBoardEvents(t *testing.T, raw string) []tui.Event {
 		t.Fatal(err)
 	}
 	out.Close()
-	events := make(chan tui.Event, 8)
-	go readInput(in, events, nil)
-	var got []tui.Event
-	for event := range events {
-		got = append(got, event)
+	reads := make(chan []tui.Event, 8)
+	go readInput(in, reads, nil)
+	var got [][]tui.Event
+	for batch := range reads {
+		got = append(got, batch)
 	}
 	return got
+}
+
+// A committed IME string is one read: it reaches the loop as one batch of
+// its characters, in order, so the loop can paint it as one frame.
+func TestOneReadOfCJKTextIsOneBatch(t *testing.T) {
+	const text = "中文輸入法一次送出字"
+	reads := rawBoardReads(t, text)
+	if len(reads) != 1 {
+		t.Fatalf("one read arrived as %d batches", len(reads))
+	}
+	var typed []rune
+	for _, event := range reads[0] {
+		if event.Kind != tui.EventKey || event.Key.Code.Kind != tui.KeyChar || event.Key.Modifiers != tui.KeyModNone {
+			t.Fatalf("decoded %+v, want plain characters", event)
+		}
+		typed = append(typed, event.Key.Code.Char)
+	}
+	if string(typed) != text {
+		t.Fatalf("batch typed %q, want %q", string(typed), text)
+	}
 }
 
 func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
