@@ -17,7 +17,7 @@ func TestChecklistAskFollowsItsRequestToTheMembersFinal(t *testing.T) {
 		t.Fatalf("the ask is sending: %+v", ask)
 	}
 	app.askChecklistUpdate()
-	if caption := app.notes.askCaption(key.member, "worker", nowMS()); caption != "Sending…" {
+	if caption := app.notes.askCaption(key.member, "worker", nowMS(), nil); caption != "Sending…" {
 		t.Fatalf("a second U sends nothing more: %q", caption)
 	}
 	app.finishedSend(sendCompleted{what: "Checklist update/" + key.member, to: "worker",
@@ -52,7 +52,7 @@ func TestChecklistAskFollowsItsRequestToTheMembersFinal(t *testing.T) {
 		t.Fatal("a moved cursor drops the awaited finals and reads the sends again")
 	}
 	app.applyFinals(finalsKey{sender, key.member}, []*Object{Obj("recipientId", key.member, "requestId", "ask-request", "response", "done", "submittedAtMs", Num(nowMS()-60_000))}, nil)
-	if caption := app.notes.askCaption(key.member, "worker", nowMS()); !strings.HasPrefix(caption, "✓ updated ") {
+	if caption := app.notes.askCaption(key.member, "worker", nowMS(), nil); !strings.HasPrefix(caption, "✓ updated ") {
 		t.Fatalf("the final marks it updated: %q", caption)
 	}
 }

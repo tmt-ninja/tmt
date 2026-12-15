@@ -432,7 +432,7 @@ func (s *convSession) timelineRun(paint *convPaint, card talkRunCard) {
 	}
 	context := s.context
 	paint.separate()
-	paint.header(exchangeSender{name: context.reader, you: true}, context.name, entryStamp(visibility, &card.startedMS), false, 0, "run "+itoa(int(card.id)))
+	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp(visibility, &card.startedMS), false, 0, "run "+itoa(int(card.id)))
 	lines := rustLines(card.command)
 	first := ""
 	if len(lines) > 0 {

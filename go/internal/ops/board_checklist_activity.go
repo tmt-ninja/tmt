@@ -290,7 +290,7 @@ func (a *boardApp) notesPresentationOf(member string) *notesPresentation {
 				action = verb
 			}
 			presentation.rows = append(presentation.rows, notesActivityRow{event.ID, event.AtMS,
-				"≡ " + label(actor, "an agent") + " · checklist · " + action + " · " + ageStamp(requestAge(now, event.AtMS))})
+				"≡ " + label(actor, "an agent") + " · checklist · " + action + " · " + ageStamp(a.clock.age(now, event.AtMS))})
 		}
 	}
 	switch facts.gap {

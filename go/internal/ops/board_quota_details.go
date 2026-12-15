@@ -98,7 +98,7 @@ func (a *boardApp) quotaDetailLines(now uint64) []string {
 	for _, standing := range a.limits {
 		lines = append(lines, standing.provider.label())
 		if observed := standing.observedAt(); observed != nil {
-			lines = append(lines, "Held source observed: "+timeIn(*observed, now, zone)+" · "+limitAge(satSub64(now, *observed))+" ago")
+			lines = append(lines, "Held source observed: "+a.clock.timeIn(*observed, now, zone)+" · "+a.clock.limitAge(now, *observed)+" ago")
 		}
 		if notice := standing.notice(); notice != nil {
 			lines = append(lines, *notice)
@@ -115,7 +115,7 @@ func (a *boardApp) quotaDetailLines(now uint64) []string {
 				continue
 			}
 			balance := value.balance
-			lines = append(lines, kind.key()+": "+limitPercent(balance.left)+" remaining · reset "+limitReset(satSub64(balance.resetsAtMs, now))+" ("+timeIn(balance.resetsAtMs, now, zone)+")")
+			lines = append(lines, kind.key()+": "+limitPercent(balance.left)+" remaining · reset "+a.clock.limitReset(now, balance.resetsAtMs)+" ("+a.clock.timeIn(balance.resetsAtMs, now, zone)+")")
 			// The provider quota history supplies the observed point and pace.
 			lines = append(lines, "2h pace: unknown")
 		}
@@ -137,7 +137,7 @@ func (a *boardApp) heldQuotaLines(now uint64, zone *time.Location) []string {
 	for _, standing := range a.limits {
 		lines = append(lines, standing.provider.label())
 		if observed := standing.observedAt(); observed != nil {
-			lines = append(lines, "Observed: "+timeIn(*observed, now, zone)+" · "+limitAge(satSub64(now, *observed))+" ago")
+			lines = append(lines, "Observed: "+a.clock.timeIn(*observed, now, zone)+" · "+a.clock.limitAge(now, *observed)+" ago")
 		}
 		known := standing.outlook(now).known
 		if standing.current != nil && known == nil {
@@ -148,7 +148,7 @@ func (a *boardApp) heldQuotaLines(now uint64, zone *time.Location) []string {
 			any := false
 			for _, kind := range []quotaWindow{quotaWeekly, quotaShort} {
 				if value := standing.window(kind, now); value != nil {
-					lines = append(lines, kind.key()+": "+limitPercent(value.left)+" remaining · reset "+limitReset(satSub64(value.resetsAtMs, now)))
+					lines = append(lines, kind.key()+": "+limitPercent(value.left)+" remaining · reset "+a.clock.limitReset(now, value.resetsAtMs))
 					any = true
 				}
 			}
@@ -161,13 +161,13 @@ func (a *boardApp) heldQuotaLines(now uint64, zone *time.Location) []string {
 			lines = append(lines, "Quota unavailable or stale; no remaining balance is inferred")
 			continue
 		}
-		lines = append(lines, "7d: "+limitPercent(known.weekly.percent)+" remaining · reset "+limitReset(known.weekly.resetsInMS))
+		lines = append(lines, "7d: "+limitPercent(known.weekly.percent)+" remaining · reset "+a.clock.limitReset(now, now+known.weekly.resetsInMS))
 		if known.short != nil {
-			lines = append(lines, "5h: "+limitPercent(known.short.percent)+" remaining · reset "+limitReset(known.short.resetsInMS))
+			lines = append(lines, "5h: "+limitPercent(known.short.percent)+" remaining · reset "+a.clock.limitReset(now, now+known.short.resetsInMS))
 		}
 		lines = append(lines, "Weekly pace: "+limitRateText(*known))
 		if ms, ok := known.emptiesInMS(); ok && known.runsOutBeforeReset {
-			lines = append(lines, "Measured weekly use estimates depletion in "+limitReset(ms)+" before reset")
+			lines = append(lines, "Measured weekly use estimates depletion in "+a.clock.limitReset(now, now+ms)+" before reset")
 		}
 	}
 	return lines

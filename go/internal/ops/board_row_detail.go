@@ -23,9 +23,9 @@ type convReply struct {
 }
 
 // ageAt is the age now, from the settled time when it is known.
-func (r convReply) ageAt(now uint64) string {
+func (r convReply) ageAt(clock *frameClock, now uint64) string {
 	if r.atMS != nil && *r.atMS > 0 && *r.atMS <= now {
-		return requestAge(now, *r.atMS)
+		return clock.age(now, *r.atMS)
 	}
 	return r.age
 }

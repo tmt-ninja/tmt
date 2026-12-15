@@ -93,7 +93,7 @@ func (a *boardApp) idleImpact(e *idleEditor, draft IdleAlert, valid bool) []stri
 	named := func(member *OpsMember) string {
 		age := "?"
 		if since := member.Activity.SinceMS; since != nil && *since <= now {
-			age = requestAge(now, *since)
+			age = a.clock.age(now, *since)
 		}
 		lead := ""
 		if squad.Lead != nil && *squad.Lead == member.ID {

@@ -538,7 +538,7 @@ func (s *convSession) timelineTerminalSend(paint *convPaint, send terminalSend) 
 	if waiting {
 		at = send.atMS
 	}
-	paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("", &at), false, 0, "request "+send.request)
+	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("", &at), false, 0, "request "+send.request)
 	if waiting {
 		s.terminalSendCard(paint, send, place, minutes)
 	} else {

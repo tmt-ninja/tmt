@@ -9,19 +9,35 @@ import (
 // Rust's frame_clocks (board/view/header.rs) kept as one deadline. Each
 // formatter that writes text derived from the clock reports when that text
 // changes; an idle tick before the earliest of them paints nothing.
-type frameClock struct{ deadline uint64 }
+type frameClock struct {
+	deadline uint64
+	// held: the deadline is an unreported surface's hold, not a report.
+	held bool
+}
 
 // clockNever: nothing shown depends on the clock.
 const clockNever = math.MaxUint64
 
-// begin starts a frame painted at now. Until every clock-derived surface
-// reports its change (#7784), a frame holds for at most a second.
-func (c *frameClock) begin(now uint64) { c.deadline = now + 1000 }
+func (c *frameClock) begin() { c.deadline, c.held = clockNever, false }
+
+// unreportedHoldMS is how long a surface whose formatters do not report yet
+// keeps its frame: the Agents tree, live instruments and Flow repaint each
+// second until #7738's files report (#7784).
+var unreportedHoldMS uint64 = 1000
+
+// unreported: a surface painted now whose clock text does not report.
+func (c *frameClock) unreported(now uint64) {
+	if unreportedHoldMS > 0 && now+unreportedHoldMS <= c.deadline {
+		c.deadline, c.held = now+unreportedHoldMS, true
+	}
+}
 
 // changesAt: text on this frame changes at ms (a wall-clock millisecond).
 // A moment already past means the next tick repaints.
 func (c *frameClock) changesAt(ms uint64) {
-	c.deadline = min(c.deadline, ms)
+	if c != nil {
+		c.deadline = min(c.deadline, ms)
+	}
 }
 
 // changesEvery: text counted from start in steps of period changes at the
@@ -44,4 +60,97 @@ func (c *frameClock) due(now uint64) bool { return now >= c.deadline }
 // last frame, so an idle second paints nothing.
 func (b *BoardSession) Tick(now time.Time) bool {
 	return b.app.clock.due(uint64(now.UnixMilli()))
+}
+
+// ageUnit is the step requestAge counts an elapsed d in: seconds, then
+// minutes, hours and days.
+func ageUnit(d uint64) uint64 {
+	switch {
+	case d < 60_000:
+		return 1000
+	case d < 3_600_000:
+		return 60_000
+	case d < 86_400_000:
+		return 3_600_000
+	}
+	return 86_400_000
+}
+
+// since: text counting the time since at in steps of unit changes at the
+// next step. A nil clock (text outside a frame) reports nothing.
+func (c *frameClock) since(now, at, unit uint64) {
+	if c == nil || unit == 0 {
+		return
+	}
+	if now < at {
+		c.changesAt(at + unit)
+		return
+	}
+	c.changesAt(now + unit - (now-at)%unit)
+}
+
+// until: text counting down to at in steps of unit changes when the
+// remainder drops below its current step.
+func (c *frameClock) until(now, at, unit uint64) {
+	if c == nil || unit == 0 || now >= at {
+		return
+	}
+	c.changesAt(now + (at-now)%unit + 1)
+}
+
+// age is requestAge(now, at), reporting when its text changes.
+func (c *frameClock) age(now, at uint64) string {
+	elapsed := uint64(0)
+	if now > at {
+		elapsed = now - at
+	}
+	c.since(now, at, ageUnit(elapsed))
+	return requestAge(now, at)
+}
+
+// stamp is entryStamp: a known source clock as presentation, reporting when
+// its age text changes.
+func (c *frameClock) stamp(label string, atMS *uint64) string {
+	if atMS == nil {
+		return label
+	}
+	age := ageStamp(c.age(nowMS(), *atMS))
+	if label == "" {
+		return age
+	}
+	return label + " · " + age
+}
+
+// timeIn is timeIn(at, now, zone): its layout turns from "15:04" to a
+// dated one when the local day changes, so it reports the next midnight.
+func (c *frameClock) timeIn(at, now uint64, zone *time.Location) string {
+	local := time.UnixMilli(int64(now)).In(zone)
+	midnight := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, zone)
+	c.changesAt(uint64(midnight.UnixMilli()))
+	return timeIn(at, now, zone)
+}
+
+// limitAge is limitAge(now - observed), reporting its next step.
+func (c *frameClock) limitAge(now, observed uint64) string {
+	elapsed := satSub64(now, observed)
+	unit := uint64(minuteMS)
+	switch {
+	case elapsed >= dayMS:
+		unit = dayMS
+	case elapsed >= limitHourMS:
+		unit = limitHourMS
+	}
+	c.since(now, observed, unit)
+	return limitAge(elapsed)
+}
+
+// limitReset is limitReset(at - now), reporting when the countdown steps.
+func (c *frameClock) limitReset(now, at uint64) string {
+	remaining := satSub64(at, now)
+	unit := uint64(minuteMS)
+	if remaining >= dayMS {
+		unit = limitHourMS
+	}
+	c.until(now, at, unit)
+	return limitReset(remaining)
 }
