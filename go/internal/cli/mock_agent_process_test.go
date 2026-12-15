@@ -22,7 +22,8 @@ import (
 //
 // Settings (environment):
 //
-//	MOCK_MODE     respond (default), silent, fake-marker
+//	MOCK_MODE     respond (default), silent, fake-marker, virtualized (a
+//	              202-line body; the pane shows only its last three lines)
 //	MOCK_INPUT    stdin (default) or message: how the body reaches reply
 //	MOCK_BODY     a file whose exact bytes are every reply's body; default
 //	              "mock-agent response: <message>"
@@ -62,14 +63,25 @@ answer() { # answer <request> <receipt>, after <id>.message exists
 	silent) event silent "$id"; return ;;
 	fake-marker) printf 'RESPONSE-END-%s\n' "$id"; event fake-marker "$id"; return ;;
 	esac
-	if [ -n "${MOCK_BODY-}" ]; then cp "$MOCK_BODY" "$d/$id.body"
+	message=$(cat "$d/$id.message")
+	if [ "${MOCK_MODE:-respond}" = virtualized ]; then
+		{
+			printf 'VIRTUALIZED-BEGIN:%s\n' "$message"
+			n=1
+			while [ "$n" -le 200 ]; do printf 'VIRTUALIZED-LINE-%03d:%s\n' "$n" "$message"; n=$((n + 1)); done
+			printf 'VIRTUALIZED-END:%s' "$message"
+		} > "$d/$id.body"
+		# Render only the tail, as a virtualized terminal UI does.
+		printf '\033[2J\033[3J\033[H%s\nRESPONSE-END-%s\n' "$(tail -n 3 "$d/$id.body")" "$id"
+	elif [ -n "${MOCK_BODY-}" ]; then cp "$MOCK_BODY" "$d/$id.body"
 	else { printf 'mock-agent response: '; cat "$d/$id.message"; } > "$d/$id.body"; fi
 	[ "${MOCK_GATE-}" = 1 ] && await "$d/$id.release" "$d/release"
 	target=$id; [ "${MOCK_AFTER-}" = wrong-id ] && target=$id-wrong
 	if ! reply "$id.reply" "$target" "$2" "$d/$id.body"; then event failure "$id"; return; fi
 	[ "${MOCK_HOLD-}" = 1 ] && { event committed "$id"; await "$d/$id.closed"; }
 	event submitted "$id"
-	printf 'mock-agent summary: %s\n' "$(cat "$d/$id.message")"
+	printf 'mock-agent summary: %s\n' "$message"
+	event summary "$id"
 	case "${MOCK_AFTER-}" in
 	retry) reply "$id.retry" "$id" "$2" "$d/$id.body" && event retry "$id" ;;
 	conflict)
