@@ -118,6 +118,11 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A slot belongs to its page: an unknown slot, or another page's, is
+	// refused before anything is published.
+	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
+		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
+	}
 	client, _ := s.objects.Current()
 	// A staged file is the serve's to finish: a caller that dies after
 	// staging leaves an attach that completes on its own, bounded here.

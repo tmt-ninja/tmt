@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -21,7 +23,20 @@ import (
 
 // Post performs one private IPC operation, with no redirect or retry after
 // an uncertain write. Both ends of the dial must name the same owned socket.
+// ErrNotServing reports no serve listening on the root's private socket.
+var ErrNotServing = errors.New("COLAB_UNAVAILABLE")
+
+// Post sends one private local request to the running serve; with none
+// listening it reports ErrNotServing.
 func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+	code, raw, err := post(ctx, root, path, body)
+	if errors.Is(err, fs.ErrNotExist) || sys.SocketConnectionRefused(err) {
+		err = fmt.Errorf("%w: Colab is not serving; run tmt colab serve (%w)", ErrNotServing, err)
+	}
+	return code, raw, err
+}
+
+func post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
 	dir := filepath.Join(root, "colab")
 	name := filepath.Join(dir, "door.sock")
 	check := func() (os.FileInfo, error) {

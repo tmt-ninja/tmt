@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"io"
 	"io/fs"
@@ -62,6 +63,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		if errors.Is(err, errInputInvalid) {
 			code = "COLAB_INPUT_INVALID"
+		}
+		if errors.Is(err, serve.ErrNotServing) {
+			code = "COLAB_UNAVAILABLE"
 		}
 		if errors.Is(err, page.ErrTeamTaken) || errors.Is(err, page.ErrAgentTaken) {
 			code = msg

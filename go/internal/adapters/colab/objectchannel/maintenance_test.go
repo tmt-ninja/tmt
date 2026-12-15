@@ -436,3 +436,21 @@ func TestCleanupRequiresWritableCurrentHistoryAndNonpublicPage(t *testing.T) {
 		}
 	}
 }
+
+func TestPageOfNamesAStagedSlotsPageAndNothingElse(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	page := "20000000-0000-4000-8000-0000000000aa"
+	id, err := s.Stage(page, "notes.txt", "", []byte("notes"), 2000000000000)
+	check(t, err)
+	if got, ok := s.PageOf(id); !ok || got != page {
+		t.Fatal(got, ok)
+	}
+	for _, unknown := range []string{strings.Repeat("f", 32), "../x", ""} {
+		if _, ok := s.PageOf(unknown); ok {
+			t.Fatal(unknown)
+		}
+	}
+}

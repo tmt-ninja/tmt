@@ -64,8 +64,16 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		id, err = resolvePage(catalog, selector)
-		return err
+		if id, err = resolvePage(catalog, selector); err != nil {
+			return err
+		}
+		// An archived page refuses before anything is staged.
+		for _, row := range catalog.Pages {
+			if row.ID == id && row.Archived {
+				return errPageInactive
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -104,18 +112,25 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 	return c.print(object{"pageId": id, "slot": slot, "attachment": attached})
 }
 
+// readAttachable reads one regular file. A missing path, a link or a
+// directory is refused as invalid input before anything is staged.
 func readAttachable(path string) ([]byte, error) {
+	link, err := os.Lstat(path)
+	if err != nil || !link.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", errInputInvalid, path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s cannot be read", errInputInvalid, path)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file", colabstore.ErrInvalid, path)
+	// The file opened is the one checked: no link swapped in meanwhile.
+	if !info.Mode().IsRegular() || !os.SameFile(link, info) {
+		return nil, fmt.Errorf("%w: %s is not a regular file", errInputInvalid, path)
 	}
 	if info.Size() > colabmodel.AttachmentPlaintextBytes {
 		return nil, fmt.Errorf("%w: %s is over the 8 MiB attachment limit", colabstore.ErrCapacity, path)
@@ -126,6 +141,9 @@ func readAttachable(path string) ([]byte, error) {
 	}
 	return source, err
 }
+
+// errPageInactive refuses a file for an archived page.
+var errPageInactive = errors.New("COLAB_PAGE_INACTIVE")
 
 // post sends one private local request to the running serve.
 func (c *command) post(ctx context.Context, path string, request, reply any) error {
