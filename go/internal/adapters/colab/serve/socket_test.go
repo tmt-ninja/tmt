@@ -813,3 +813,85 @@ func TestTemplateClearResetsDefaultOnlyAfterCommit(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestSubpageCreationAndReplay(t *testing.T) {
+	if got := workID("subpage-batch-entry", strings.Repeat("s", 43), "60000000-0000-4000-8000-000000000001:0"); got != "be0edf8b-8d0d-4bbe-8f7a-2eeecd051262" {
+		t.Fatal(got)
+	}
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	work := func(n int, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "work", object{"operationId": id(n), "action": "subpage." + action, "body": body})
+		return receive(t, c, "workresult")
+	}
+	read := func(key string) *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), key)
+		must(t, err)
+		return v
+	}
+	invalid := work(80, "createBatch", object{"titles": []string{"One", " "}})
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	if invalid["state"] != "rejected" || len(catalog.Pages) != 1 {
+		t.Fatal(invalid, catalog)
+	}
+	created := work(81, "create", object{"title": " A & B ", "format": "html"})
+	child := childID(f.Space(), id(81))
+	if created["state"] != "committed" || created["childPage"] != child || read(child).Content["html"] != "<h1>A &amp; B</h1>\n" {
+		t.Fatal(created)
+	}
+	f.send(t, c, "savestatus", object{"operationId": id(81)})
+	if status := receive(t, c, "saveresult"); status["childPage"] != child || status["revision"] != created["revision"] {
+		t.Fatal(status)
+	}
+	if detached := work(82, "detach", object{"pageId": child}); detached["state"] != "committed" {
+		t.Fatal(detached)
+	}
+	if replay := work(81, "create", object{"title": "Again"}); replay["childPage"] != child || replay["revision"] != created["revision"] {
+		t.Fatal(replay)
+	}
+	for range 2 {
+		batch := work(83, "createBatch", object{"titles": []string{"One", "Two"}})
+		if batch["state"] != "committed" || batch["nextIndex"] != float64(2) {
+			t.Fatal(batch)
+		}
+		order := read(id(1)).Content["meta"].(object)["work"].(object)["order"].([]any)
+		if len(order) != 2 {
+			t.Fatal(order)
+		}
+		for i, entry := range batch["entries"].([]any) {
+			key := entry.(object)["childPage"].(string)
+			meta := read(key).Content["meta"].(object)
+			if order[i] != key || meta["pageType"] != "blocks" || meta["title"] != []string{"One", "Two"}[i] {
+				t.Fatal(meta, order)
+			}
+		}
+	}
+	catalog, err = f.Catalog(t.Context())
+	must(t, err)
+	if len(catalog.Pages) != 4 {
+		t.Fatal(catalog)
+	}
+}
+
+func TestWorkGraphRefusals(t *testing.T) {
+	g := workGraph{id(1): {children: []any{id(2)}}, id(2): {}, id(3): {}}
+	if g.canAttach(id(2), id(1), false) || g.canAttach(id(3), id(2), false) || !g.canAttach(id(2), id(3), false) {
+		t.Fatal("cycle or second parent check")
+	}
+	g[id(3)] = workLinks{children: []any{id(2)}}
+	if g.canAttach(id(1), id(4), true) {
+		t.Fatal("conflicting component")
+	}
+	g[id(3)] = workLinks{}
+	g[id(2)] = workLinks{children: []any{id(1)}}
+	if g.canAttach(id(1), id(4), true) {
+		t.Fatal("cyclic component")
+	}
+}

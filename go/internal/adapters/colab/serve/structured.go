@@ -97,7 +97,9 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			return invalid, colabstore.ErrInvalid
 		}
 	case "work":
-		if action != "summary.set" && action != "summary.clear" {
+		switch action {
+		case "summary.set", "summary.clear", "subpage.create", "subpage.createBatch", "subpage.detach", "subpage.move", "subpage.attach":
+		default:
 			return invalid, colabstore.ErrInvalid
 		}
 		kind = "work"

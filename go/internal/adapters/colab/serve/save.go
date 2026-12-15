@@ -33,6 +33,21 @@ func (p *peer) saveResult(f frame, out *colabstore.Outcome) object {
 	return result
 }
 
+type pendingSave struct {
+	scope
+	entries []object // nil except for createBatch, append-only under gate
+}
+
+func (save pendingSave) result(op string) object {
+	result := object{"operationId": op, "state": "pending"}
+	if save.entries != nil {
+		result["state"] = "running"
+		result["entries"] = save.entries
+		result["nextIndex"] = len(save.entries)
+	}
+	return result
+}
+
 func (p *peer) saveStatus(ctx context.Context, f frame) error {
 	s := p.server
 	if !colabmodel.ValidGeneratedID(f.Operation) {
@@ -41,14 +56,26 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 	s.gate.Lock()
 	sc, pending := s.pending[f.Operation]
 	s.gate.Unlock()
-	if pending && sc == f.scope {
-		return p.send(f.scope, "saveresult", object{"operationId": f.Operation, "state": "pending"})
+	if pending && sc.scope == f.scope {
+		return p.send(f.scope, "saveresult", sc.result(f.Operation))
 	}
 	out, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
 		return err
 	}
-	return p.send(f.scope, "saveresult", p.saveResult(f, out))
+	result := p.saveResult(f, out)
+	child := childID(f.Space, f.Operation)
+	catalog, err := s.Catalog(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range catalog.Pages {
+		if row.ID == child {
+			result["childPage"] = child
+			break
+		}
+	}
+	return p.send(f.scope, "saveresult", result)
 }
 
 func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
@@ -66,9 +93,6 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	}
 	s := p.server
 	reply := func(result object) error { return p.send(f.scope, f.Type+"result", result) }
-	reject := func(code string) error {
-		return reply(object{"operationId": f.Operation, "state": "rejected", "code": code})
-	}
 	s.gate.Lock()
 	if s.draining {
 		s.gate.Unlock()
@@ -76,12 +100,16 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	}
 	if sc, pending := s.pending[f.Operation]; pending {
 		s.gate.Unlock()
-		if sc != f.scope {
+		if sc.scope != f.scope {
 			return colabstore.ErrConflict
 		}
-		return reply(object{"operationId": f.Operation, "state": "pending"})
+		return reply(sc.result(f.Operation))
 	}
-	s.pending[f.Operation] = f.scope
+	pending := pendingSave{scope: f.scope}
+	if f.Type == "work" && f.Action == "subpage.createBatch" {
+		pending.entries = []object{}
+	}
+	s.pending[f.Operation] = pending
 	s.admitted.Add(1)
 	s.gate.Unlock()
 	defer func() {
@@ -92,6 +120,17 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	}()
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if f.Type == "work" && (f.Action == "subpage.createBatch" || f.Action == "subpage.create") {
+		return p.createSubpages(ctx, f, edit.Structured["body"].(object), reply)
+	}
+	return p.publishLocked(ctx, f, edit, reply)
+}
+
+func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+	s := p.server
+	reject := func(code string) error {
+		return reply(object{"operationId": f.Operation, "state": "rejected", "code": code})
+	}
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
@@ -106,6 +145,16 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	view, err := s.owner.Read(ctx, f.Page)
 	if err != nil {
 		return err
+	}
+	if f.Type == "work" && f.Action == "subpage.attach" {
+		child, _ := edit.Structured["body"].(object)["pageId"].(string)
+		graph, err := s.workGraph(ctx)
+		if err != nil {
+			return err
+		}
+		if !graph.canAttach(f.Page, child, false) {
+			return reject("COLAB_INVALID")
+		}
 	}
 	if f.Type == "save" {
 		source, ok := view.Content["html"].(string)

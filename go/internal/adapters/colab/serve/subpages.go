@@ -1,0 +1,222 @@
+package serve
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// The two domains and UUID bits are shared with Rust subpage_create.rs.
+func workID(domain, space, op string) string {
+	b := sha256.Sum256([]byte("tmt-colab/" + domain + "/v1\x00" + space + "\x00" + op))
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+func childID(space, op string) string { return workID("convert", space, op) }
+
+type workLinks struct {
+	revision      string
+	children      []any
+	legacy, shell bool
+}
+type workGraph map[string]workLinks
+
+// Only reuse verified edges from the same revision, under the owner writer.
+func (s *Server) workGraph(ctx context.Context) (workGraph, error) {
+	c, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	g := make(workGraph, len(c.Pages))
+	for _, row := range c.Pages {
+		if known, ok := s.links[row.ID]; ok && row.Revision != "" && known.revision == row.Revision {
+			g[row.ID] = known
+			continue
+		}
+		v, err := s.owner.Read(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		meta, _ := v.Content["meta"].(object)
+		link := workLinks{revision: v.Revision, shell: meta["pageType"] == "shell"}
+		if work, ok := meta["work"].(object); ok {
+			link.children, err = colabschema.WorkChildren(work)
+			if err != nil {
+				return nil, err
+			}
+			_, link.legacy = work["tasks"]
+		}
+		g[row.ID] = link
+	}
+	s.links = g
+	return g, nil
+}
+
+// A healthy component has at most one parent per page and exactly one
+// root. An attach must join two different components at the child's root.
+func (g workGraph) canAttach(parent, child string, create bool) bool {
+	base, ok := g[parent]
+	if !ok || base.legacy || base.shell || parent == child || !colabmodel.ValidGeneratedID(child) || len(base.children) >= 256 {
+		return false
+	}
+	if _, ok := g[child]; !ok && !create {
+		return false
+	}
+	parents := map[string][]string{}
+	for id, row := range g {
+		for _, key := range row.children {
+			target := key.(string)
+			parents[target] = append(parents[target], id)
+		}
+	}
+	seen := map[string]bool{}
+	healthy := func(start string) bool {
+		stack := []string{start}
+		roots := 0
+		for len(stack) > 0 {
+			id := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			switch len(parents[id]) {
+			case 0:
+				roots++
+			case 1:
+				stack = append(stack, parents[id][0])
+			default:
+				return false
+			}
+			for _, key := range g[id].children {
+				stack = append(stack, key.(string))
+			}
+		}
+		return roots == 1
+	}
+	return len(parents[child]) == 0 && healthy(parent) && !seen[child] && healthy(child)
+}
+
+func subpageTitles(body object, batch bool) ([]string, bool) {
+	size := 1
+	if format, ok := body["format"]; ok {
+		if format != "html" {
+			return nil, false
+		}
+		size++
+	}
+	if len(body) != size {
+		return nil, false
+	}
+	values := []any{body["title"]}
+	if batch {
+		values, _ = body["titles"].([]any)
+	}
+	if len(values) == 0 || len(values) > 128 {
+		return nil, false
+	}
+	titles := make([]string, len(values))
+	for i, value := range values {
+		title, _ := value.(string)
+		if len(title) > 512 || strings.ContainsFunc(title, unicode.IsControl) || strings.TrimSpace(title) == "" {
+			return nil, false
+		}
+		titles[i] = strings.TrimSpace(title)
+	}
+	return titles, body["format"] == "html"
+}
+
+func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply func(object) error) error {
+	batch := f.Action == "subpage.createBatch"
+	entries := []object{}
+	finish := func(result object) error {
+		if batch {
+			result["operationId"] = f.Operation
+			result["entries"] = entries
+			result["nextIndex"] = len(entries)
+		}
+		return reply(result)
+	}
+	titles, html := subpageTitles(body, batch)
+	if titles == nil || batch && len(f.Body) > 48<<10 {
+		return finish(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"})
+	}
+	var result object
+	for i, title := range titles {
+		entry := f
+		if batch {
+			entry.Operation = workID("subpage-batch-entry", f.Space, fmt.Sprintf("%s:%d", f.Operation, i))
+		}
+		var err error
+		result, err = p.createSubpage(ctx, entry, title, html)
+		if err != nil {
+			return err
+		}
+		if !batch || result["state"] != "committed" && result["state"] != "unchanged" {
+			return finish(result)
+		}
+		entries = append(entries, object{"operationId": entry.Operation, "state": result["state"], "childPage": result["childPage"]})
+		s := p.server
+		s.gate.Lock()
+		s.pending[f.Operation] = pendingSave{scope: f.scope, entries: entries}
+		s.gate.Unlock()
+	}
+	return finish(object{"state": "committed", "revision": result["revision"]})
+}
+
+func (p *peer) createSubpage(ctx context.Context, f frame, title string, html bool) (object, error) {
+	s := p.server
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+		return nil, err
+	}
+	child := childID(f.Space, f.Operation)
+	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := s.workGraph(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, exists := graph[child]
+	if old != nil {
+		result := p.saveResult(f, old)
+		if exists {
+			result["childPage"] = child
+		}
+		return result, nil
+	}
+	refused := object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"}
+	if exists {
+		refused["childPage"] = child
+	}
+	if !graph.canAttach(f.Page, child, true) {
+		return refused, nil
+	}
+	if !exists {
+		meta := object{"title": title}
+		content := object{"meta": meta, "html": ""}
+		if html {
+			escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(title)
+			content["html"] = "<h1>" + escaped + "</h1>\n"
+		} else {
+			meta["pageType"] = "blocks"
+			content["blocks"] = object{}
+		}
+		if err := s.owner.Create(ctx, child, s.local, content); err != nil {
+			return nil, err
+		}
+	}
+	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
+	var result object
+	err = p.publishLocked(ctx, f, edit, func(out object) error { result = out; result["childPage"] = child; return nil })
+	return result, err
+}

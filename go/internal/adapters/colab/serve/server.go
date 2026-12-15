@@ -42,13 +42,14 @@ type Server struct {
 	identity     os.FileInfo
 	door         string
 	writer       sync.Mutex
+	links        map[string]workLinks // guarded by writer
 	hub          sync.Mutex
 	peers        map[*peer]bool
 	tunnels      sync.WaitGroup
 	gate         sync.Mutex
 	draining     bool
 	admitted     sync.WaitGroup
-	pending      map[string]scope
+	pending      map[string]pendingSave
 	closed       chan struct{}
 	closing      sync.Once
 	doorCleanup  func() error
@@ -72,7 +73,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]scope{}, closed: make(chan struct{}), door: "unavailable"}
+	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable"}
 	ok := false
 	defer func() {
 		if !ok {
