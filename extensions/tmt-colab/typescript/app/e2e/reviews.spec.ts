@@ -4,6 +4,31 @@ import { capturePath } from './captures.js';
 import { expectAnswered } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
+/** Pages of tests whose cases run as steps, each case with one load. */
+const stepped = new WeakSet<Page>();
+/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
+ * fixture mount. */
+async function load(page: Page) {
+  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
+}
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -439,134 +464,139 @@ function fadedContrast(foreground: number[], background: number[], opacity: numb
 }
 const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 
-for (const [width, theme] of [
-  [1440, 'light'],
-  [1440, 'dark'],
-  [390, 'light'],
-  [390, 'dark'],
-] as const) {
-  for (const darkPage of [false, true]) {
-    test(`section look ${width} ${theme} page-${darkPage ? 'dark' : 'light'}: three states, no overflow, readable fade`, async ({
-      page,
-    }, testInfo) => {
-      await page.setViewportSize({ width, height: 1100 });
-      await page.goto('/');
-      await run(page, 'mount', { statusAgents: true });
-      await run(page, 'review', { sections: 3, darkPage });
-      await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      const bands = page.locator('.review-card');
-      await expect(page.locator('[data-inline-review]').nth(2)).not.toHaveAttribute(
-        'data-detached',
-      );
-      // Section 2 asks for a change, section 3 is confirmed; section 1 keeps waiting.
-      await bands.nth(1).getByRole('button', { name: 'Needs change…', exact: true }).click();
-      await bands
-        .nth(1)
-        .getByLabel('What needs to change', { exact: true })
-        .fill('Say what this section is for, in one sentence.');
-      await bands.nth(1).getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(bands.nth(1)).toHaveAttribute('data-review-state', 'changes');
-      await reviewLayout(page);
-      await bands.nth(2).getByRole('button', { name: 'Add a note', exact: true }).click();
-      await bands.nth(2).getByLabel('Note (optional)', { exact: true }).fill('Looks right to me');
-      await bands.nth(2).getByRole('button', { name: 'Confirm and close', exact: true }).click();
-      await expect(bands.nth(2)).toHaveAttribute('data-review-state', 'closed');
-      await expect(pendingDot(page, 1)).toBeVisible();
-      // Nothing overflows at this width, and the bands sit below their sections.
-      for (let index = 0; index < 3; index++) {
-        await expect(page.locator('[data-inline-review]').nth(index)).not.toHaveAttribute(
+test('section look at each width, theme and page theme: three states, no overflow, readable fade', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(8 * 30_000);
+  stepped.add(page);
+  for (const [width, theme] of [
+    [1440, 'light'],
+    [1440, 'dark'],
+    [390, 'light'],
+    [390, 'dark'],
+  ] as const) {
+    for (const darkPage of [false, true]) {
+      await test.step(`${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async () => {
+        await page.setViewportSize({ width, height: 1100 });
+        await load(page);
+        await run(page, 'mount', { statusAgents: true });
+        await run(page, 'review', { sections: 3, darkPage });
+        await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        const bands = page.locator('.review-card');
+        await expect(page.locator('[data-inline-review]').nth(2)).not.toHaveAttribute(
           'data-detached',
         );
-        const box = await bands.nth(index).evaluate((node) => {
-          const rect = node.getBoundingClientRect();
-          return {
-            inside: rect.left >= -1 && rect.right <= innerWidth + 1,
-            clipped: node.scrollWidth > node.clientWidth + 1,
-          };
-        });
-        expect(box, `band ${index + 1}`).toEqual({ inside: true, clipped: false });
-      }
-      // The shared needs-you look: no frame, a light fill band only while the section needs the
-      // reader, only the waiting ◆ in the attention colour, and neutral lines without a fill for a
-      // section that waits for the agent or is settled.
-      const look = await page.evaluate(() => {
-        const probe = document.createElement('i');
-        document.body.append(probe);
-        const resolve = (property: 'backgroundColor' | 'color', token: string) => {
-          probe.style[property] = `var(${token})`;
-          return getComputedStyle(probe)[property];
-        };
-        const band = resolve('backgroundColor', '--tmt-ui-surface-mention-agent');
-        const waiting = resolve('color', '--tmt-ui-color-waiting');
-        const secondary = resolve('color', '--tmt-ui-color-secondary');
-        probe.remove();
-        return [...document.querySelectorAll('.review-card')].map((card) => {
-          const bar = card.querySelector('.needs-you-bar')!;
-          const style = getComputedStyle(bar);
-          const frame = getComputedStyle(card);
-          const actions = [...bar.querySelectorAll('.needs-you-actions button')].map((button) =>
-            button.getBoundingClientRect(),
+        // Section 2 asks for a change, section 3 is confirmed; section 1 keeps waiting.
+        await bands.nth(1).getByRole('button', { name: 'Needs change…', exact: true }).click();
+        await bands
+          .nth(1)
+          .getByLabel('What needs to change', { exact: true })
+          .fill('Say what this section is for, in one sentence.');
+        await bands.nth(1).getByRole('button', { name: 'Send', exact: true }).click();
+        await expect(bands.nth(1)).toHaveAttribute('data-review-state', 'changes');
+        await reviewLayout(page);
+        await bands.nth(2).getByRole('button', { name: 'Add a note', exact: true }).click();
+        await bands.nth(2).getByLabel('Note (optional)', { exact: true }).fill('Looks right to me');
+        await bands.nth(2).getByRole('button', { name: 'Confirm and close', exact: true }).click();
+        await expect(bands.nth(2)).toHaveAttribute('data-review-state', 'closed');
+        await expect(pendingDot(page, 1)).toBeVisible();
+        // Nothing overflows at this width, and the bands sit below their sections.
+        for (let index = 0; index < 3; index++) {
+          await expect(page.locator('[data-inline-review]').nth(index)).not.toHaveAttribute(
+            'data-detached',
           );
-          const first = actions[0];
-          const edge = bar.getBoundingClientRect().left + parseFloat(style.paddingLeft);
-          const mark = bar.querySelector('.needs-you-mark')!;
+          const box = await bands.nth(index).evaluate((node) => {
+            const rect = node.getBoundingClientRect();
+            return {
+              inside: rect.left >= -1 && rect.right <= innerWidth + 1,
+              clipped: node.scrollWidth > node.clientWidth + 1,
+            };
+          });
+          expect(box, `band ${index + 1}`).toEqual({ inside: true, clipped: false });
+        }
+        // The shared needs-you look: no frame, a light fill band only while the section needs the
+        // reader, only the waiting ◆ in the attention colour, and neutral lines without a fill for a
+        // section that waits for the agent or is settled.
+        const look = await page.evaluate(() => {
+          const probe = document.createElement('i');
+          document.body.append(probe);
+          const resolve = (property: 'backgroundColor' | 'color', token: string) => {
+            probe.style[property] = `var(${token})`;
+            return getComputedStyle(probe)[property];
+          };
+          const band = resolve('backgroundColor', '--tmt-ui-surface-mention-agent');
+          const waiting = resolve('color', '--tmt-ui-color-waiting');
+          const secondary = resolve('color', '--tmt-ui-color-secondary');
+          probe.remove();
+          return [...document.querySelectorAll('.review-card')].map((card) => {
+            const bar = card.querySelector('.needs-you-bar')!;
+            const style = getComputedStyle(bar);
+            const frame = getComputedStyle(card);
+            const actions = [...bar.querySelectorAll('.needs-you-actions button')].map((button) =>
+              button.getBoundingClientRect(),
+            );
+            const first = actions[0];
+            const edge = bar.getBoundingClientRect().left + parseFloat(style.paddingLeft);
+            const mark = bar.querySelector('.needs-you-mark')!;
+            return {
+              band,
+              waiting,
+              secondary,
+              frame: [frame.borderTopWidth, frame.borderLeftWidth],
+              fill: style.backgroundColor,
+              color: style.color,
+              mark: mark.textContent,
+              markColor: getComputedStyle(mark).color,
+              // Offsets of every action that sits on a later line than the first one.
+              wrapped: actions
+                .filter((rect) => first && rect.top > first.top + 1)
+                .map((rect) => Math.abs(rect.left - edge)),
+              // Where the actions start, as an offset from the text edge, when they have a line of their own.
+              own:
+                first && first.top > bar.getBoundingClientRect().top + 12 ? first.left - edge : 0,
+            };
+          });
+        });
+        for (const [index, band] of look.entries()) {
+          expect(band.frame, `band ${index + 1} has no frame`).toEqual(['0px', '0px']);
+          for (const offset of band.wrapped)
+            expect(offset, `band ${index + 1} wrapped action`).toBeLessThanOrEqual(1);
+          expect(band.own, `band ${index + 1} own-line action`).toBeLessThanOrEqual(1);
+        }
+        // Section 1 waits for the reader, 2 waits for the agent, 3 is settled.
+        expect(look.map((band) => band.mark)).toEqual(['◆', '◇', '✓']);
+        expect(look[0].fill).toBe(look[0].band);
+        expect(look[0].markColor).toBe(look[0].waiting);
+        expect(look[1].fill).toBe('rgba(0, 0, 0, 0)');
+        expect(look[1].markColor).toBe(look[1].secondary);
+        expect(look[1].color).toBe(look[1].secondary);
+        expect(look[2].fill).toBe('rgba(0, 0, 0, 0)');
+        expect(look[2].color).toBe(look[2].secondary);
+        const closed = frame(page).locator('tmt-review').nth(2);
+        const style = await closed.evaluate((node) => {
+          const text = node.querySelector('p')!;
           return {
-            band,
-            waiting,
-            secondary,
-            frame: [frame.borderTopWidth, frame.borderLeftWidth],
-            fill: style.backgroundColor,
-            color: style.color,
-            mark: mark.textContent,
-            markColor: getComputedStyle(mark).color,
-            // Offsets of every action that sits on a later line than the first one.
-            wrapped: actions
-              .filter((rect) => first && rect.top > first.top + 1)
-              .map((rect) => Math.abs(rect.left - edge)),
-            // Where the actions start, as an offset from the text edge, when they have a line of their own.
-            own: first && first.top > bar.getBoundingClientRect().top + 12 ? first.left - edge : 0,
+            opacity: Number(getComputedStyle(node).opacity),
+            color: getComputedStyle(text).color,
+            background: getComputedStyle(document.body).backgroundColor,
           };
         });
+        const contrast = fadedContrast(rgb(style.color), rgb(style.background), style.opacity);
+        testInfo.annotations.push({ type: 'faded-contrast', description: contrast.toFixed(2) });
+        // Faded, not hidden: the closed content stays at least large-text readable.
+        expect(contrast).toBeGreaterThanOrEqual(3);
+        await expect(closed.getByText('Content of section 3.')).toBeVisible();
+        await page.screenshot({
+          fullPage: true,
+          path: capturePath(
+            `review-sections-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
+          ),
+        });
       });
-      for (const [index, band] of look.entries()) {
-        expect(band.frame, `band ${index + 1} has no frame`).toEqual(['0px', '0px']);
-        for (const offset of band.wrapped)
-          expect(offset, `band ${index + 1} wrapped action`).toBeLessThanOrEqual(1);
-        expect(band.own, `band ${index + 1} own-line action`).toBeLessThanOrEqual(1);
-      }
-      // Section 1 waits for the reader, 2 waits for the agent, 3 is settled.
-      expect(look.map((band) => band.mark)).toEqual(['◆', '◇', '✓']);
-      expect(look[0].fill).toBe(look[0].band);
-      expect(look[0].markColor).toBe(look[0].waiting);
-      expect(look[1].fill).toBe('rgba(0, 0, 0, 0)');
-      expect(look[1].markColor).toBe(look[1].secondary);
-      expect(look[1].color).toBe(look[1].secondary);
-      expect(look[2].fill).toBe('rgba(0, 0, 0, 0)');
-      expect(look[2].color).toBe(look[2].secondary);
-      const closed = frame(page).locator('tmt-review').nth(2);
-      const style = await closed.evaluate((node) => {
-        const text = node.querySelector('p')!;
-        return {
-          opacity: Number(getComputedStyle(node).opacity),
-          color: getComputedStyle(text).color,
-          background: getComputedStyle(document.body).backgroundColor,
-        };
-      });
-      const contrast = fadedContrast(rgb(style.color), rgb(style.background), style.opacity);
-      testInfo.annotations.push({ type: 'faded-contrast', description: contrast.toFixed(2) });
-      // Faded, not hidden: the closed content stays at least large-text readable.
-      expect(contrast).toBeGreaterThanOrEqual(3);
-      await expect(closed.getByText('Content of section 3.')).toBeVisible();
-      await page.screenshot({
-        fullPage: true,
-        path: capturePath(
-          `review-sections-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
-        ),
-      });
-    });
+    }
   }
-}
+});
 
 test('Confirm tells the asking agent once; Reopen and a change request send no status notice', async ({
   page,

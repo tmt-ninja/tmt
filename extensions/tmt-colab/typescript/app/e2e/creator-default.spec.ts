@@ -4,6 +4,31 @@ import { mkdirSync } from 'node:fs';
 import { pageAction } from '../test/page-actions.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import type { AgentDestination } from '../src/live-ask.js';
+/** Pages of tests whose cases run as steps, each case with one load. */
+const stepped = new WeakSet<Page>();
+/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
+ * fixture mount. */
+async function load(page: Page) {
+  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
+}
 const fixture = '/test/annotation-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -24,7 +49,7 @@ async function mount(
     directory?: 'park' | 'fail';
   } = {},
 ) {
-  await page.goto('/');
+  await load(page);
   await run(page, 'setSurface', surface);
   await run(page, 'setDirectory', options.directory ?? 'ok');
   await run(page, 'setTalk', options.talk ?? true);
@@ -76,44 +101,48 @@ async function pickAlpha(page: Page) {
   await pill(page).first().click();
   await page.getByRole('option', { name: /^@alpha/ }).click();
 }
-for (const surface of ['annotation', 'reply', 'chat']) {
-  test(`${surface}: every fresh message gets one admitted default, removed for one message only`, async ({
-    page,
-  }) => {
-    const input = await mount(page, surface);
-    await expect(input).toHaveText('@alpha ', { useInnerText: true });
-    await input.pressSequentially('First');
-    await input.press('Enter');
-    await expect
-      .poll(() => run(page, 'proof'))
-      .toMatchObject({ writes: 1, preparations: 1, commits: 1 });
-    await expect(input).toHaveText('@alpha ', { useInnerText: true });
-    await page.getByRole('button', { name: /^Remove mention: @alpha/ }).click();
-    await input.pressSequentially('Plain');
-    if (surface === 'chat') {
-      await expect(page.locator('.annotation-hint[role="status"]').first()).toContainText(
-        'Comment only',
-      );
-    }
-    await input.press('Enter');
-    await expect
-      .poll(() => run(page, 'proof'))
-      .toMatchObject({ writes: 2, preparations: 1, commits: 2 });
-    await expect(input).toHaveText('@alpha ', { useInnerText: true });
-    if (surface === 'chat') {
-      expect(await creatorOn(page)).toBe(true);
-      await expect(page.locator('.annotation-hint[role="status"]').first()).not.toContainText(
-        'Comment only',
-      );
-    }
-    const proof = await run(page, 'editingProof');
-    expect(
-      proof.captured
-        .filter((entry: { body?: string }) => entry.body !== undefined)
-        .map((entry: { body: string }) => entry.body),
-    ).toEqual(['@alpha First', 'Plain ']);
-  });
-}
+test('every fresh message gets one admitted default, removed for one message only, on each surface', async ({
+  page,
+}) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const surface of ['annotation', 'reply', 'chat']) {
+    await test.step(`${surface}`, async () => {
+      const input = await mount(page, surface);
+      await expect(input).toHaveText('@alpha ', { useInnerText: true });
+      await input.pressSequentially('First');
+      await input.press('Enter');
+      await expect
+        .poll(() => run(page, 'proof'))
+        .toMatchObject({ writes: 1, preparations: 1, commits: 1 });
+      await expect(input).toHaveText('@alpha ', { useInnerText: true });
+      await page.getByRole('button', { name: /^Remove mention: @alpha/ }).click();
+      await input.pressSequentially('Plain');
+      if (surface === 'chat') {
+        await expect(page.locator('.annotation-hint[role="status"]').first()).toContainText(
+          'Comment only',
+        );
+      }
+      await input.press('Enter');
+      await expect
+        .poll(() => run(page, 'proof'))
+        .toMatchObject({ writes: 2, preparations: 1, commits: 2 });
+      await expect(input).toHaveText('@alpha ', { useInnerText: true });
+      if (surface === 'chat') {
+        expect(await creatorOn(page)).toBe(true);
+        await expect(page.locator('.annotation-hint[role="status"]').first()).not.toContainText(
+          'Comment only',
+        );
+      }
+      const proof = await run(page, 'editingProof');
+      expect(
+        proof.captured
+          .filter((entry: { body?: string }) => entry.body !== undefined)
+          .map((entry: { body: string }) => entry.body),
+      ).toEqual(['@alpha First', 'Plain ']);
+    });
+  }
+});
 test('toggle updates the open draft, preserves its body/caret/undo, and stays off for the next message', async ({
   page,
 }) => {
@@ -235,28 +264,32 @@ test('directory absence or ambiguity retains the metadata chip and cannot invent
     expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0 });
   }
 });
-for (const variant of [
-  { width: 1440, theme: 'light' },
-  { width: 390, theme: 'dark' },
-] as const) {
-  test(`creator row in the agent list ${variant.width} ${variant.theme}`, async ({ page }) => {
-    await page.setViewportSize({ width: variant.width, height: 900 });
-    await page.emulateMedia({ colorScheme: variant.theme });
-    await mount(page);
-    await pill(page).click();
-    await expect(creatorRow(page)).toHaveAttribute('aria-selected', 'true');
-    await expect(creatorRow(page)).toBeVisible();
-    // The list stays inside the viewport at any width.
-    const geometry = await page.getByRole('listbox').evaluate((node) => {
-      const r = node.getBoundingClientRect();
-      return { left: r.left, right: r.right };
+test('creator row in the agent list at each width and theme', async ({ page }) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const variant of [
+    { width: 1440, theme: 'light' },
+    { width: 390, theme: 'dark' },
+  ] as const) {
+    await test.step(`${variant.width} ${variant.theme}`, async () => {
+      await page.setViewportSize({ width: variant.width, height: 900 });
+      await page.emulateMedia({ colorScheme: variant.theme });
+      await mount(page);
+      await pill(page).click();
+      await expect(creatorRow(page)).toHaveAttribute('aria-selected', 'true');
+      await expect(creatorRow(page)).toBeVisible();
+      // The list stays inside the viewport at any width.
+      const geometry = await page.getByRole('listbox').evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        return { left: r.left, right: r.right };
+      });
+      expect(geometry.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.right).toBeLessThanOrEqual(variant.width);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
     });
-    expect(geometry.left).toBeGreaterThanOrEqual(0);
-    expect(geometry.right).toBeLessThanOrEqual(variant.width);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-  });
-}
+  }
+});
 
 test('storage refusal retains the tab-local off preference without changing Send admission', async ({
   page,
@@ -388,56 +421,37 @@ test('missing creation identity hides the control and leaves a plain comment', a
 });
 
 const commentOnly = 'Comment only, no agent is asked · Enter to send';
-for (const surface of ['chat', 'annotation']) {
-  for (const selected of [false, true]) {
-    test(`${surface}: a creator choice made while the directory loads is fenced, and picking the agent preserves ${selected ? 'selection' : 'caret'} and only explicit Send asks`, async ({
-      page,
-    }) => {
-      const input = await mount(page, surface, { directory: 'park' });
-      await input.fill('Typed before the directory');
-      await expect(pill(page)).toBeEnabled();
-      await expect(page.locator('.annotation-hint').first()).toHaveText(
-        /^.+ · Checking for agents…$/,
-      );
-      expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
-      await run(page, 'releaseDirectory');
-      await expect(pill(page)).toBeEnabled();
-      await expect(page.locator('.annotation-hint').first()).toHaveText(commentOnly);
-      await expect(input).toHaveText('Typed before the directory');
-      await input.evaluate((node, selected) => {
-        const range = document.createRange();
-        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()!;
-        range.setStart(text, 3);
-        range.setEnd(text, selected ? 9 : 3);
-        const selection = document.getSelection()!;
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }, selected);
-      // Lexical can merge the inserted space into the body node; compare logical
-      // text endpoints rather than that node's local offsets. Unit coverage pins UTF16 offsets.
-      const before = await input.evaluate(() => ({
-        anchorTail: document
-          .getSelection()
-          ?.anchorNode?.textContent?.slice(document.getSelection()!.anchorOffset),
-        focusTail: document
-          .getSelection()
-          ?.focusNode?.textContent?.slice(document.getSelection()!.focusOffset),
-        selected: document.getSelection()?.toString(),
-      }));
-      if (selected) {
-        // The keyboard path: open the list on the pill, take its first agent.
-        await pill(page).focus();
-        await pill(page).press('Enter');
-        await pill(page).press('Enter');
-      } else await pickAlpha(page);
-      await expect(input).toBeFocused();
-      await expect(input).toHaveText('@alpha Typed before the directory', { useInnerText: true });
-      await expect(page.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
-      await expect(page.locator('.annotation-hint').first()).toHaveText(
-        'Send to alpha · Enter to send',
-      );
-      expect(
-        await input.evaluate(() => ({
+test('a creator choice made while the directory loads is fenced, and picking the agent preserves selection or caret and only explicit Send asks, on each surface', async ({
+  page,
+}) => {
+  test.setTimeout(4 * 30_000);
+  stepped.add(page);
+  for (const surface of ['chat', 'annotation']) {
+    for (const selected of [false, true]) {
+      await test.step(`${surface} ${selected ? 'selection' : 'caret'}`, async () => {
+        const input = await mount(page, surface, { directory: 'park' });
+        await input.fill('Typed before the directory');
+        await expect(pill(page)).toBeEnabled();
+        await expect(page.locator('.annotation-hint').first()).toHaveText(
+          /^.+ · Checking for agents…$/,
+        );
+        expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
+        await run(page, 'releaseDirectory');
+        await expect(pill(page)).toBeEnabled();
+        await expect(page.locator('.annotation-hint').first()).toHaveText(commentOnly);
+        await expect(input).toHaveText('Typed before the directory');
+        await input.evaluate((node, selected) => {
+          const range = document.createRange();
+          const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()!;
+          range.setStart(text, 3);
+          range.setEnd(text, selected ? 9 : 3);
+          const selection = document.getSelection()!;
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }, selected);
+        // Lexical can merge the inserted space into the body node; compare logical
+        // text endpoints rather than that node's local offsets. Unit coverage pins UTF16 offsets.
+        const before = await input.evaluate(() => ({
           anchorTail: document
             .getSelection()
             ?.anchorNode?.textContent?.slice(document.getSelection()!.anchorOffset),
@@ -445,25 +459,48 @@ for (const surface of ['chat', 'annotation']) {
             .getSelection()
             ?.focusNode?.textContent?.slice(document.getSelection()!.focusOffset),
           selected: document.getSelection()?.toString(),
-        })),
-      ).toEqual(before);
-      expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
-      await input.press('ControlOrMeta+z');
-      await expect(input).toHaveText('Typed before the directory', { useInnerText: true });
-      await input.press('ControlOrMeta+Shift+z');
-      await expect(input).toHaveText('@alpha Typed before the directory', { useInnerText: true });
-      await input.press('Enter');
-      await expect
-        .poll(() => run(page, 'proof'))
-        .toMatchObject({ writes: 1, preparations: 1, commits: 1 });
-      expect(
-        (await run(page, 'editingProof')).captured
-          .filter((item: { body?: string }) => item.body !== undefined)
-          .map((item: { body: string }) => item.body),
-      ).toEqual(['@alpha Typed before the directory']);
-    });
+        }));
+        if (selected) {
+          // The keyboard path: open the list on the pill, take its first agent.
+          await pill(page).focus();
+          await pill(page).press('Enter');
+          await pill(page).press('Enter');
+        } else await pickAlpha(page);
+        await expect(input).toBeFocused();
+        await expect(input).toHaveText('@alpha Typed before the directory', { useInnerText: true });
+        await expect(page.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
+        await expect(page.locator('.annotation-hint').first()).toHaveText(
+          'Send to alpha · Enter to send',
+        );
+        expect(
+          await input.evaluate(() => ({
+            anchorTail: document
+              .getSelection()
+              ?.anchorNode?.textContent?.slice(document.getSelection()!.anchorOffset),
+            focusTail: document
+              .getSelection()
+              ?.focusNode?.textContent?.slice(document.getSelection()!.focusOffset),
+            selected: document.getSelection()?.toString(),
+          })),
+        ).toEqual(before);
+        expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
+        await input.press('ControlOrMeta+z');
+        await expect(input).toHaveText('Typed before the directory', { useInnerText: true });
+        await input.press('ControlOrMeta+Shift+z');
+        await expect(input).toHaveText('@alpha Typed before the directory', { useInnerText: true });
+        await input.press('Enter');
+        await expect
+          .poll(() => run(page, 'proof'))
+          .toMatchObject({ writes: 1, preparations: 1, commits: 1 });
+        expect(
+          (await run(page, 'editingProof')).captured
+            .filter((item: { body?: string }) => item.body !== undefined)
+            .map((item: { body: string }) => item.body),
+        ).toEqual(['@alpha Typed before the directory']);
+      });
+    }
   }
-}
+});
 test('the metadata creator row remains available without replacing restored mention state', async ({
   page,
 }) => {
