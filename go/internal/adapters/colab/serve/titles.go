@@ -38,12 +38,19 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 			defer s.writer.Unlock()
 			limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			defer cancel()
+			owners := make(map[string]pageOwner, len(order))
+			for _, i := range order {
+				p := c.Pages[i]
+				if known, ok := s.activity.pages[p.ID]; ok && known.revision == p.ContentRevision {
+					owners[p.ID] = known
+				}
+			}
 			for _, i := range order {
 				p := &c.Pages[i]
 				if limited.Err() != nil {
 					break
 				}
-				if p.Title != "" || p.Revision == "" {
+				if _, known := owners[p.ID]; known && p.Title != "" || p.Revision == "" {
 					continue
 				}
 				v, e := s.owner.Read(limited, p.ID)
@@ -51,11 +58,20 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 					continue
 				}
 				meta, _ := v.Content["meta"].(object)
+				owner, _ := meta["owner"].(object)
+				id, _ := owner["id"].(string)
+				owners[p.ID] = pageOwner{revision: p.ContentRevision, id: id}
+				if p.Title != "" {
+					continue
+				}
 				title, _ := meta["title"].(string)
 				if s.owner.Store.RecordDisplay(limited, *p, title, v.TodoIDs()) == nil {
 					p.Title = colabstore.DisplayTitle(title)
 				}
 			}
+			s.activity.mu.Lock()
+			s.activity.pages = owners
+			s.activity.mu.Unlock()
 		}()
 	}
 	raw, err := json.Marshal(c)

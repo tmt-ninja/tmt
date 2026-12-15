@@ -31,6 +31,7 @@ type Server struct {
 	core         string
 	objectSlots  chan struct{}
 	releaseInfo  release
+	activity     activityCache
 	replacing    bool
 	Path         string
 	app          *App

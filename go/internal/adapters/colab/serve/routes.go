@@ -271,6 +271,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + name {
+	case "POST /api/work-activity":
+		data, err := s.workActivity(ctx, device, body)
+		result(w, data, err)
 	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)
