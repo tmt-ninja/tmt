@@ -1360,50 +1360,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       expect(writes(trace, worker.pane).length).toBeGreaterThan(0);
     });
   }, 60000);
-  it('pre-admission enrollment wins route selection even without a preferred harness', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, worker);
-      const [{ record }] = records(f);
-      sql(f, (db) =>
-        db
-          .prepare(
-            `UPDATE identity_session_preferences SET preferred_harness=NULL, channel=NULL,
-        remembered_harness=NULL, runtime_mode=NULL, provider_session_id=NULL`
-          )
-          .run()
-      );
-      const trace = installTmuxTrace(f);
-      // With no preferred harness, enrollment alone selects Codex and reaches
-      // its actual queue transport through the shared enrolled_harness path.
-      const routed = await talk(f, 'Worker', 'enrollment selects native');
-      expect(routed.code, routed.stdout + routed.stderr).toBe(0);
-      expect(events(worker, 'queue')).toHaveLength(1);
-      sql(f, (db) => {
-        expect(
-          db
-            .prepare(
-              `UPDATE bindings SET runtime_state='unknown', last_transition=NULL,
-          runtime_pid=NULL, runtime_start_identity=NULL, observed_provider_session_id=NULL,
-          launch_owner_pid=NULL, launch_owner_start_identity=NULL WHERE id=?`
-            )
-            .run(record.bindingId).changes
-        ).toBe(1);
-        db.prepare(
-          `UPDATE identity_session_preferences SET preferred_harness=NULL, channel=NULL,
-          remembered_harness=NULL, runtime_mode=NULL, provider_session_id=NULL`
-        ).run();
-      });
-      for (const target of ['Worker', worker.pane]) {
-        const result = await talk(f, target, 'pending launch');
-        expect(result.code, result.stdout + result.stderr).toBe(1);
-        expect(result.json).toMatchObject({ error: { code: 'DELIVERY_PREPARATION_FAILED' } });
-      }
-      expect(events(worker, 'queue')).toHaveLength(1);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      await quit(worker);
-    });
-  }, 60000);
+  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('Unknown stays scoped and unpruned after server cleanup; same-binding same-pane explicit relaunch replaces it', async () => {
     await withE2EFixture(async (f) => {
@@ -1479,39 +1436,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
     });
   }, 90000);
 
-  it('unattributed records warn by name at both paste sites without blocking an unrelated pane', async () => {
-    await withE2EFixture(async (f) => {
-      const plain = start(f, 'Plain', false, { MOCK_AUTOREPLY: '0' });
-      await ready(f, plain);
-      const directory = path.join(f.globalDir, 'channels', 'codex');
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const file = path.join(directory, `${randomUUID()}.json`);
-      fs.writeFileSync(file, '{ invalid', { mode: 0o600 });
-      const trace = installTmuxTrace(f);
-      const named = await talk(f, 'Plain', 'named baseline');
-      expect(named.code, named.stdout + named.stderr).toBe(0);
-      expect(named.stderr).toContain(`Skipped channel record ${file}`);
-      await f.waitFor(
-        () => events(plain, 'paste').some((e) => e.line?.includes('named baseline')),
-        10000,
-        'named paste control'
-      );
-      await quit(plain);
-      f.tmux(['set-option', '-p', '-u', '-t', plain.pane, '@tmt.agent']);
-      await f.runJsonCli(['ls'], { pane: plain.pane });
-      const raw = await f.runJsonCli([
-        'talk',
-        plain.pane,
-        '# raw baseline',
-        '--detach',
-        '--no-preamble',
-      ]);
-      expect(raw.code, raw.stdout + raw.stderr).toBe(0);
-      expect(raw.stderr).toContain(`Skipped channel record ${file}`);
-      expect(writes(trace, plain.pane).length).toBeGreaterThan(0);
-      expect(fs.readFileSync(file, 'utf8')).toBe('{ invalid');
-    });
-  }, 60000);
+  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('an unavailable native originator never gets pasted a reply; duplicate durable reply does not redeliver the hint', async () => {
     await withE2EFixture(async (f) => {

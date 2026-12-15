@@ -435,4 +435,85 @@ func TestCodexChannelProcess(t *testing.T) {
 			})
 		})
 	}
+
+	// Ported: pre-admission enrollment wins route selection even without a
+	// preferred harness.
+	t.Run("enrollment selects the route", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Worker", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(worker)
+			record := c.records()[0]
+			const clearPreference = `UPDATE identity_session_preferences SET preferred_harness = NULL, channel = NULL,
+				remembered_harness = NULL, runtime_mode = NULL, provider_session_id = NULL`
+			w.mutate(clearPreference)
+			traced, trace := traceTmux(t, c.base)
+			// With no preferred harness, enrollment alone selects Codex and its
+			// queue transport.
+			if result := traced.run("talk", "Worker", "enrollment selects native", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			if n := len(worker.events(t, "queue")); n != 1 {
+				t.Fatalf("queue %d", n)
+			}
+			binding := sqlText(record["bindingId"].(string))
+			if len(w.rows("SELECT id FROM bindings WHERE id = "+binding)) != 1 {
+				t.Fatalf("binding %v missing", record["bindingId"])
+			}
+			w.mutate(`UPDATE bindings SET runtime_state = 'unknown', last_transition = NULL, runtime_pid = NULL,
+				runtime_start_identity = NULL, observed_provider_session_id = NULL, launch_owner_pid = NULL,
+				launch_owner_start_identity = NULL WHERE id = `+binding, clearPreference)
+			for _, target := range []string{"Worker", worker.pane} {
+				traced.commandError(1, "DELIVERY_PREPARATION_FAILED", "talk", target, "pending launch", "--detach", "--json")
+			}
+			if len(worker.events(t, "queue")) != 1 || len(writes(trace, worker.pane)) != 0 {
+				t.Fatalf("queue %v writes %q", worker.events(t, "queue"), writes(trace, worker.pane))
+			}
+			c.quit(worker)
+		})
+	})
+
+	// Ported: unattributed records warn by name at both paste sites without
+	// blocking an unrelated pane.
+	t.Run("unattributed record warns", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			plain := c.start("Plain", "off", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(plain)
+			dir := filepath.Join(w.root, "channels", "codex")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "0b7f3c1e-5a2d-4e8f-9c6b-1d2e3f4a5b6c.json")
+			if err := os.WriteFile(file, []byte("{ invalid"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			traced, trace := traceTmux(t, c.base)
+			warning := "Skipped channel record " + file
+			named := traced.run("talk", "Plain", "named baseline", "--detach", "--json")
+			if named.ExitCode != 0 || !strings.Contains(string(named.Stderr), warning) {
+				t.Fatalf("named talk %+v stderr %q", named, named.Stderr)
+			}
+			waitWithin(t, 10*time.Second, "named paste control", func() bool {
+				for _, event := range plain.events(t, "paste") {
+					if line, _ := event["line"].(string); strings.Contains(line, "named baseline") {
+						return true
+					}
+				}
+				return false
+			})
+			c.quit(plain)
+			c.server.Run("set-option", "-p", "-u", "-t", plain.pane, w.agentOption())
+			c.base.withPane(plain.pane).run("ls", "--json")
+			raw := traced.run("talk", plain.pane, "# raw baseline", "--detach", "--no-preamble", "--json")
+			if raw.ExitCode != 0 || !strings.Contains(string(raw.Stderr), warning) {
+				t.Fatalf("raw talk %+v stderr %q", raw, raw.Stderr)
+			}
+			if len(writes(trace, plain.pane)) == 0 || string(mustRead(t, file)) != "{ invalid" {
+				t.Fatal("raw talk did not paste, or the record changed")
+			}
+		})
+	})
 }
