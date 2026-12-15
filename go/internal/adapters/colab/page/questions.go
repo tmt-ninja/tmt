@@ -5,9 +5,11 @@ import (
 	legacy "encoding/json"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // Form is the compact question tuple shared with the app. The first round
@@ -54,6 +56,74 @@ func ParseForm(raw []byte) (Form, error) {
 }
 func FormApplies(recorded, current *string) bool {
 	return current == nil || recorded != nil && *recorded == *current
+}
+
+func (f Form) selection(body string) string {
+	prefix := "Answer to “" + f.Prompt + "”"
+	if f.Round > 1 {
+		prefix += " (round " + number(f.Round) + ")"
+	}
+	text, ok := strings.CutPrefix(body, prefix+": ")
+	if !ok {
+		return body
+	}
+	if i := strings.LastIndex(text, "\nPage: "); i >= 0 {
+		return text[:i]
+	}
+	return text
+}
+
+func (o *Owner) QuestionStates(ctx context.Context, v *View, bind bool) ([]any, error) {
+	registry, _ := object(v.Content["meta"])["questions"].([]any)
+	if len(registry) == 0 {
+		return []any{}, nil
+	}
+	c, owners := v.conversations()
+	forms := map[string]Form{}
+	blocks := object(v.Content["blocks"])
+	if blocks != nil {
+		var err error
+		forms, err = BlockForms(blocks)
+		if err != nil {
+			return nil, err
+		}
+	}
+	current := map[string]*string{}
+	for id, f := range forms {
+		raw, err := f.Encode()
+		if err != nil {
+			return nil, err
+		}
+		value := string(raw)
+		current[id] = &value
+	}
+	recorded, err := o.Store.AnswerForms(ctx, o.Key, c.PageID, v.Revision, nil)
+	if err != nil {
+		return nil, err
+	}
+	if bind && blocks != nil {
+		missing := map[colabstore.AnswerKey]*string{}
+		c.eachAnswer(owners, func(comment Comment) {
+			key := colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}
+			if _, ok := recorded[key]; !ok {
+				missing[key] = current[comment.QuestionID]
+			}
+		})
+		if len(missing) > 0 {
+			recorded, err = o.Store.AnswerForms(ctx, o.Key, c.PageID, v.Revision, missing)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	rows, _, err := c.questionRows(registry, owners, current, recorded)
+	for _, item := range rows {
+		q := object(item)
+		if f, ok := forms[str(q["id"])]; ok {
+			q["title"] = f.Prompt
+		}
+	}
+	return rows, err
 }
 
 func BlockForms(blocks Object) (map[string]Form, error) {

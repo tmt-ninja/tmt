@@ -44,6 +44,44 @@ func TestQuestionAnswers(t *testing.T) {
 		}
 	}
 }
+func TestQuestionFormBoundToFirstAnswer(t *testing.T) {
+	f := setup(t)
+	v := f.read(t)
+	key := colabstore.AnswerKey{Writer: f.local.ID, Message: id(12)}
+	first := `[1,"Which day?","short",[]]`
+	second := `[2,2,"Which day?","short",[]]`
+	save := func(raw string) map[colabstore.AnswerKey]*string {
+		result, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[colabstore.AnswerKey]*string{key: &raw})
+		check(t, err)
+		return result
+	}
+	save(first)
+	recorded := save(second)
+	if *recorded[key] != first {
+		t.Fatal("rebound an earlier answer")
+	}
+	answer := Comment{Writer: key.Writer, Id: key.Message, QuestionID: id(9), Sequence: "1", Revision: "1", Body: "Answer to “Which day?”: Friday\nPage: Release date\n@question-author"}
+	c := Conversations{Threads: []Thread{{Comments: []Comment{answer}}}}
+	project := func(form string) Object {
+		rows, _, err := c.questionRows([]any{Object{"id": id(9), "state": "open"}}, map[string]bool{key.Writer: true}, map[string]*string{id(9): &form}, recorded)
+		check(t, err)
+		return object(rows[0])
+	}
+	if q := project(first); q["answer"] != "Friday" || q["state"] != "answered" {
+		t.Fatal(q)
+	}
+	if q := project(second); q["answer"] != nil || q["state"] != "open" || object(q["earlierAnswer"])["answer"] != "Friday" {
+		t.Fatal(q)
+	}
+	if got := (Form{Round: 2, Prompt: "Which day?"}).selection(answer.Body); got != answer.Body {
+		t.Fatal("removed an unrelated prefix")
+	}
+	f.write(t, f.local, 35, "new", nil)
+	if _, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[colabstore.AnswerKey]*string{key: &second}); err != colabstore.ErrConflict {
+		t.Fatalf("stale binding: %v", err)
+	}
+}
+
 func TestDiscussionStatus(t *testing.T) {
 	var v struct {
 		StatusCases []struct {

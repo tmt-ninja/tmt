@@ -147,7 +147,10 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 			if err != nil {
 				return err
 			}
-			rows := v.QuestionStates()
+			rows, err := o.QuestionStates(ctx, v, false)
+			if err != nil {
+				return err
+			}
 			if c.json {
 				return c.print(object{"pageId": id, "revision": v.Revision, "questions": rows})
 			}

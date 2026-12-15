@@ -74,6 +74,9 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 					p.Title = colabstore.DisplayTitle(title)
 				}
 				if meta["pageType"] == "blocks" {
+					if _, err := s.owner.QuestionStates(limited, v, true); err != nil {
+						continue
+					}
 					numbers := map[string]string{}
 					if len(todos) > 0 {
 						var err error

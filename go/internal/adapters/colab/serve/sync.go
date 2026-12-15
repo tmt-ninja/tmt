@@ -398,22 +398,28 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		return colabstore.ErrDenied
 	}
 	defer s.admitted.Done()
-	// Content can change the Work hierarchy. Serialize it with owner
-	// edits so a batch can use one graph through its final attachment.
-	if e.Namespace == colabstore.Content {
-		s.writer.Lock()
-		defer s.writer.Unlock()
-	}
+	// Keep Work graph edits and the first observation of an answer
+	// serialized with changes to the page's question forms.
+	s.writer.Lock()
+	defer s.writer.Unlock()
 	s.hub.Lock()
-	defer s.hub.Unlock()
 	checkpoint := h.Context.Kind == "checkpoint"
 	accepted, err := s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
 	if err != nil {
+		s.hub.Unlock()
 		return err
 	}
 	err = p.send(f.scope, "receipt", object{"streamId": f.Stream, "seq": f.Seq, "envelopeHash": f.Hash})
 	if accepted == colabstore.New && !checkpoint {
 		s.broadcast(ctx, f.scope, e, nil)
+	}
+	s.hub.Unlock()
+	// A projection failure cannot undo the durable append. The list
+	// retries missed bindings on its next verified fold.
+	if e.Namespace == colabstore.Own && accepted == colabstore.New && !checkpoint {
+		if view, readErr := s.owner.Read(ctx, f.Page); readErr == nil {
+			_, _ = s.owner.QuestionStates(ctx, view, true)
+		}
 	}
 	return err
 }

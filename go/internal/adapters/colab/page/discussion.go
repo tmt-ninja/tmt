@@ -3,6 +3,7 @@ package page
 import (
 	"cmp"
 	wire "encoding/binary"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
@@ -292,16 +293,7 @@ func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask 
 	return a
 }
 
-// QuestionStates uses the same verified owner writers as thread status.
-func (v *View) QuestionStates() []any {
-	registry, _ := object(v.Content["meta"])["questions"].([]any)
-	c, owners := v.conversations()
-	rows, _ := c.Questions(registry, owners)
-	return rows
-}
-
-func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any, []string) {
-	latest := map[string]Comment{}
+func (c Conversations) eachAnswer(devices map[string]bool, visit func(Comment)) {
 	for _, thread := range c.Threads {
 		if thread.Deleted {
 			continue
@@ -310,29 +302,63 @@ func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any
 			if comment.Deleted || !devices[comment.Writer] || comment.QuestionID == "" {
 				continue
 			}
-			if prev, ok := latest[comment.QuestionID]; !ok || compareComment(prev, comment) < 0 {
-				latest[comment.QuestionID] = comment
-			}
+			visit(comment)
 		}
 	}
+}
+
+func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any, []string) {
+	rows, pending, _ := c.questionRows(registry, devices, nil, nil)
+	return rows, pending
+}
+
+func (c Conversations) questionRows(registry []any, devices map[string]bool, current map[string]*string, recorded map[colabstore.AnswerKey]*string) ([]any, []string, error) {
+	latest, earlier := map[string]Comment{}, map[string]Comment{}
+	c.eachAnswer(devices, func(comment Comment) {
+		slot := latest
+		form, bound := recorded[colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}]
+		if bound && !FormApplies(form, current[comment.QuestionID]) {
+			slot = earlier
+		}
+		if prev, ok := slot[comment.QuestionID]; !ok || compareComment(prev, comment) < 0 {
+			slot[comment.QuestionID] = comment
+		}
+	})
 	out := []any{}
 	pending := []string{}
 	for _, entry := range registry {
 		q := maps.Clone(object(entry))
 		id := str(q["id"])
-		if answer, ok := latest[id]; ok {
-			if q["state"] != "handled" {
+		for i, slot := range []map[string]Comment{earlier, latest} {
+			answer, ok := slot[id]
+			if !ok {
+				continue
+			}
+			body := answer.Body
+			var prompt any
+			if raw := recorded[colabstore.AnswerKey{Writer: answer.Writer, Message: answer.Id}]; raw != nil {
+				form, err := ParseForm([]byte(*raw))
+				if err != nil {
+					return nil, nil, err
+				}
+				body, prompt = form.selection(body), form.Prompt
+			}
+			text := []rune(strings.Join(strings.Fields(body), " "))
+			excerpt := string(text[:min(len(text), 200)])
+			ref := Object{"writer": answer.Writer, "id": answer.Id, "revision": answer.Revision}
+			if i == 0 {
+				q["earlierAnswer"] = Object{"answer": excerpt, "prompt": prompt, "answerRef": ref}
+				continue
+			}
+			if q["state"] == "open" {
 				q["state"] = "answered"
 			}
-			text := []rune(strings.Join(strings.Fields(answer.Body), " "))
-			q["answer"] = string(text[:min(len(text), 200)])
-			q["answeredAt"] = answer.At
-			q["answerRef"] = Object{"writer": answer.Writer, "id": answer.Id, "revision": answer.Revision}
+			q["answer"], q["answeredAt"], q["answerRef"] = excerpt, answer.At, ref
 		}
 		if q["state"] == "open" {
 			pending = append(pending, id)
 		}
 		out = append(out, q)
 	}
-	return out, pending
+	return out, pending, nil
 }

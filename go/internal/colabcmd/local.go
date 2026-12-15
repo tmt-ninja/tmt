@@ -176,6 +176,10 @@ func (c *command) local(ctx context.Context, args []string) error {
 		meta, _ := v.Content["meta"].(object)
 		epoch, head := v.ReadHead()
 		out := object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": meta, "blocks": v.Content["blocks"], "usage": usage, "state": manualState(meta), "epoch": epoch, "membershipHead": head}
+		out["questionStates"], err = o.QuestionStates(ctx, v, false)
+		if err != nil {
+			return err
+		}
 		for _, key := range []string{"title", "publisherAgent", "originalAuthor", "creationRecipient", "creator", "questions", "template", "fromTemplate"} {
 			if value, ok := meta[key]; ok {
 				out[key] = value

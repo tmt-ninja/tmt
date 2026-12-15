@@ -256,6 +256,19 @@ func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	return &c, run
 }
 
+func TestQuestionBlockReadAndList(t *testing.T) {
+	_, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Release date", "--no-open")["pageId"].(string)
+	inserted := run("block", "insert", id, "--type", "question", "--text", "Which day?", "--props", `{"kind":"short","description":"For the review meeting."}`)
+	block := inserted["blockIds"].([]any)[0]
+	for _, rows := range []any{run("page", "read", id)["questionStates"], run("question", "ls", id)["questions"]} {
+		questions := rows.([]any)
+		if len(questions) != 1 || questions[0].(object)["title"] != "Which day?" || questions[0].(object)["id"] != block {
+			t.Fatal(questions)
+		}
+	}
+}
+
 func TestQuestionTransitions(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("")

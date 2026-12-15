@@ -11,6 +11,55 @@ import (
 
 type progress struct{ fingerprint, content string }
 
+// AnswerKey identifies a message across edits and question rounds.
+type AnswerKey struct{ Writer, Message string }
+
+// AnswerForms tracks the first verified form for each answer. Only a serving
+// writer supplies additions. A nil form records an absent question at binding.
+func (s *Store) AnswerForms(ctx context.Context, key *Keyring, page, revision string, additions map[AnswerKey]*string) (map[AnswerKey]*string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if len(additions) > 0 {
+		a, err := readLog(ctx, tx, key, page)
+		if err != nil {
+			return nil, err
+		}
+		current, err := listedRevision(ctx, tx, a)
+		if err != nil {
+			return nil, err
+		}
+		if revision == "" || current != revision {
+			return nil, ErrConflict
+		}
+		for id, form := range additions {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO answer_forms(page,writer,message,form) VALUES (?,?,?,?) ON CONFLICT(page,writer,message) DO NOTHING", page, id.Writer, id.Message, form); err != nil {
+				return nil, err
+			}
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT writer,message,form FROM answer_forms WHERE page=?", page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[AnswerKey]*string{}
+	for rows.Next() {
+		var id AnswerKey
+		var form *string
+		if err := rows.Scan(&id.Writer, &id.Message, &form); err != nil {
+			return nil, err
+		}
+		out[id] = form
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, tx.Commit()
+}
+
 func pageProgress(ctx context.Context, tx *sql.Tx, head string) (map[string]progress, string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,
 (SELECT count(*) FROM receipts r WHERE r.page=p.page AND r.epoch=p.epoch),
