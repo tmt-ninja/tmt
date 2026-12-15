@@ -61,7 +61,8 @@ func waitPaneText(t *testing.T, server *tmuxtest.Server, pane, text string) {
 // makes is recorded as "<command>\t<argv>" before the real tmux runs. With
 // TMT_TEST_CAPTURE_FAULT or TMT_TEST_TRANSPORT_FAULT it injects the e2e
 // harness's capture-pane and transport faults; TMT_TEST_METADATA_BARRIER
-// (with _PHASE and _OPERATION) holds agent-marker writes.
+// (with _PHASE and _OPERATION) holds agent-marker writes, and
+// TMT_TEST_DENY_WORD refuses calls naming one argument.
 type tmuxTrace struct {
 	t    *testing.T
 	path string
@@ -97,6 +98,14 @@ if [ "$command" = capture-pane ]; then
 		overflow) exec /usr/bin/head -c 4194305 /dev/zero ;;
 		timeout) exec /bin/sleep 5 ;;
 	esac
+fi
+# TMT_TEST_DENY_WORD refuses (exit 1) a call with that exact argument when
+# TMT_TEST_DENY_COMMAND is empty or names its command, and appends "denied"
+# to TMT_TEST_DENY_LOG, like the e2e wrapper's denial edits.
+if [ -n "${TMT_TEST_DENY_WORD-}" ] && { [ -z "${TMT_TEST_DENY_COMMAND-}" ] || [ "$command" = "$TMT_TEST_DENY_COMMAND" ]; }; then
+	for word; do
+		if [ "$word" = "$TMT_TEST_DENY_WORD" ]; then printf 'denied\n' >> "$TMT_TEST_DENY_LOG"; exit 1; fi
+	done
 fi
 # TMT_TEST_METADATA_BARRIER (a directory) holds a pane agent-marker write,
 # like the e2e metadata barrier. TMT_TEST_METADATA_BARRIER_OPERATION picks
