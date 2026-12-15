@@ -101,5 +101,5 @@ ENV TMT_TEST_TMUX_PROBE='{"executable":"/opt/tmt-tests/tmux-probe","args":[]}'
 # TMT_E2E_FILES (validated plain file names) limits the suite to those files, and
 # TMT_E2E_ADAPTER_TESTS=0 skips the pinned-ps adapter slice; CI sets both per shard. Vitest
 # matches a positional filter by substring, so each name becomes the anchored path
-# test/e2e/<name>: a bare routing.e2e.test.ts would also select check-routing.e2e.test.ts.
+# test/e2e/<name>: a bare routing.e2e.test.ts would also select session-routing.e2e.test.ts.
 CMD ["sh", "-c", "if [ \"${TMT_E2E_ADAPTER_TESTS:-1}\" = 1 ]; then node /opt/tmt-tests/e2e-adapter-tests.mjs; fi && cd /workspace/typescript && for name in $TMT_E2E_FILES; do set -- \"$@\" \"test/e2e/$name\"; done && exec pnpm exec vp test run --config test/e2e/vitest.config.ts \"$@\""]
