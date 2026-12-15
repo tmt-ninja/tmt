@@ -358,6 +358,20 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
+		case "child-one-start", "child-two-start", "child-one-stop", "child-two-stop", "child-two-digest":
+			if kind == "child-two-digest" {
+				args = []string{"__digest-hook", "agy", "--discover-launch"}
+			}
+			child := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+			if strings.HasPrefix(kind, "child-two-") {
+				child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+			}
+			// Indexed children can omit parentConversationId on the wire.
+			if strings.HasSuffix(kind, "-start") {
+				body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"child task"}`, child)
+			} else {
+				body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"Stop","executionNum":1,"fullyIdle":true,"finalModelOutput":"child answer"}`, child)
+			}
 		case "after-first-tool":
 			previous, err := os.ReadFile(filepath.Join(dir, "captured-request-paste"))
 			if err != nil {

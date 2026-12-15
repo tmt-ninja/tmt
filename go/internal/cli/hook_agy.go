@@ -26,6 +26,18 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// Agy children share the main PID and can omit parentConversationId. Use
+// the same positive child evidence as caller discovery before any learning,
+// prompt dispatch or Stop capture. An absent index says nothing about role.
+func (app application) indexedAgyChild(ctx context.Context, session string) bool {
+	if session == "" {
+		return false
+	}
+	candidate := callerSessionCandidate{harness: core.DriverAgy, session: core.CallerSession{Session: session}}
+	deadline, _ := ctx.Deadline()
+	return verifyCallerSessionProof(ctx, candidate, app.caller.lookup, deadline) == string(core.CallerSessionNotRoot)
+}
+
 func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) (report output.Report) {
 	// Native Agy always returns a provider object when no context was produced.
 	defer func() {

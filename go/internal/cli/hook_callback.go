@@ -211,7 +211,11 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	}
 	if report == nil {
 		if err == nil && !codexChannel {
-			launch, ok = app.learnHookSession(ctx, root, provider, body, launch, ok)
+			session, start := hookSession(core.DriverName(provider), body)
+			if provider == "agy" && app.indexedAgyChild(ctx, session) {
+				return hookRun{report: hookReport{context: "{}"}, turnEnd: hookTurnEnd(provider, body), publication: publication}
+			}
+			launch, ok = app.learnHookSession(ctx, root, provider, body, session, start, launch, ok)
 		}
 		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}

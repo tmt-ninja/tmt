@@ -2882,7 +2882,7 @@ func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
 	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	for _, route := range []string{"zero-tools", "zero-followup", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later"} {
+	for _, route := range []string{"zero-tools", "zero-followup", "zero-children", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched", "queued-combined", "queued-combined-later"} {
 		t.Run(route, func(t *testing.T) {
 			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
 		})
@@ -4631,7 +4631,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
 		}
-	case "dispatch", "zero-tools", "zero-followup":
+	case "dispatch", "zero-tools", "zero-followup", "zero-children":
 		if route != "dispatch" {
 			if err := os.WriteFile(filepath.Join(private, "fixture", "zero-based"), nil, 0600); err != nil {
 				t.Fatal(err)
@@ -4674,6 +4674,48 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 			t.Fatal(e)
 		}
 		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s", route, bound, prompt, recordsReply, err, diagnostic)
+	}
+	if route == "zero-children" {
+		appData := filepath.Join(private, "agy-home")
+		if err := os.MkdirAll(appData, 0700); err != nil {
+			t.Fatal(err)
+		}
+		index, err := sql.Open("sqlite", filepath.Join(appData, "conversation_summaries.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer index.Close()
+		if _, err := index.ExecContext(ctx, `PRAGMA journal_mode=WAL;
+			CREATE TABLE conversation_summaries
+			(conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT, nesting_depth INTEGER);
+			INSERT INTO conversation_summaries VALUES
+			('agy-fixture-session',NULL,0),
+			('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','agy-fixture-session',1),
+			('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','agy-fixture-session',1)`); err != nil {
+			t.Fatal(err)
+		}
+		// All callbacks come from the same running provider as the parent.
+		var receipts int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts WHERE identity_id=?", worker).Scan(&receipts); err != nil {
+			t.Fatal(err)
+		}
+		for _, stage := range []string{"child-one-start", "child-two-start", "child-one-stop", "child-two-stop", "child-two-digest"} {
+			if got := callback(stage); got != "{}" {
+				t.Fatalf("%s output %q", stage, got)
+			}
+			waitPrivateHookCaptures(t, ctx, root)
+			var intact bool
+			err := db.QueryRowContext(ctx, `SELECT p.provider_session_id='agy-fixture-session'
+				AND json_extract(p.driver_state,'$.activity.state')='working'
+				AND EXISTS (SELECT 1 FROM capture_entries i JOIN capture_batches b ON b.id=i.batch_id
+					WHERE i.request_id=? AND i.kind='input' AND b.closed_ms IS NULL)
+				AND NOT EXISTS (SELECT 1 FROM capture_batches WHERE identity_id=p.identity_id AND session_id<>p.provider_session_id)
+				AND (SELECT count(*) FROM hook_capture_receipts WHERE identity_id=p.identity_id)=?
+				FROM identity_session_preferences p WHERE p.identity_id=?`, request, receipts, worker).Scan(&intact)
+			if err != nil || !intact {
+				t.Fatalf("%s displaced the parent turn: %v", stage, err)
+			}
+		}
 	}
 	if route == "zero-followup" {
 		callback("after-first-tool")
