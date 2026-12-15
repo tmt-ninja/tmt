@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -47,6 +48,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	if err := c.execute(args); err != nil {
 		code := "COLAB_ERROR"
 		msg := err.Error()
+		if errors.Is(err, colabstore.ErrCapacity) {
+			code = "COLAB_CAPACITY"
+		}
 		if errors.Is(err, page.ErrTeamTaken) || errors.Is(err, page.ErrAgentTaken) {
 			code = msg
 		}

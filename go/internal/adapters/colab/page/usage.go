@@ -26,7 +26,7 @@ type Usage struct {
 	Limiting           string `json:"limiting"`
 }
 
-func (v *View) Usage(local string) (Usage, error) {
+func (v *View) tally(local string) Usage {
 	u := Usage{UpdateLimit: 200, TailBytesLimit: 4 << 20, GzipLimit: gzipLimit, Limiting: "changes"}
 	for id, stream := range v.streams {
 		for ns, updates := range stream {
@@ -44,6 +44,11 @@ func (v *View) Usage(local string) (Usage, error) {
 		}
 	}
 	u.StateBytes = len(v.batch.Baseline) + u.CheckpointBytes + u.TailBytes
+	return u
+}
+
+func (v *View) Usage(local string) (Usage, error) {
+	u := v.tally(local)
 	stored := u.StateBytes
 	if stored >= 256<<10 {
 		var err error

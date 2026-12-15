@@ -202,6 +202,9 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 	}
 	pub, err := s.owner.PrepareContent(ctx, view, s.local, f.Operation, edit)
 	if err != nil {
+		if errors.Is(err, colabstore.ErrCapacity) {
+			return reject("COLAB_CAPACITY")
+		}
 		if errors.Is(err, page.ErrTeamTaken) {
 			return reject("COLAB_TEAM_TAKEN")
 		}

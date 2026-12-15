@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -210,18 +211,16 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 	return &Publication{p, job, packet}, nil
 }
 func (v *View) admit(updates [][]byte) error {
-	size := len(v.batch.Baseline)
-	for _, stream := range v.streams {
-		for _, parts := range stream {
-			for _, part := range parts {
-				size += len(part)
-			}
-		}
-	}
+	u := v.tally("")
+	added := 0
 	for _, part := range updates {
-		size += len(part)
+		added += len(part)
 	}
-	if size <= gzipLimit {
+	if u.Updates+len(updates) > u.UpdateLimit || u.TailBytes+added > u.TailBytesLimit {
+		id := v.snapshot.Authority.Page
+		return fmt.Errorf("%w: page %s can retain at most %d changes or %d MiB of recent data. Nothing was written. Export with tmt colab export %s before compacting", colabstore.ErrCapacity, id, u.UpdateLimit, u.TailBytesLimit>>20, id)
+	}
+	if u.StateBytes+added <= gzipLimit {
 		return nil
 	}
 	_, err := v.compressed(updates, gzipLimit)

@@ -2,7 +2,10 @@ package colabcmd
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -18,6 +21,50 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(clitest.RunGuarded(m, false))
 }
+func TestPageSourceAndRetainedTailLimits(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: t.TempDir(), exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	call := func(input string, args ...string) error {
+		buf.Reset()
+		c.stdin = strings.NewReader(input)
+		return c.local(t.Context(), args)
+	}
+	run := func(input string, args ...string) object {
+		t.Helper()
+		if err := call(input, args...); err != nil {
+			t.Fatal(err)
+		}
+		var out object
+		if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	create := []string{"page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Limit", "--file", "-", "--no-open"}
+	source := strings.Repeat("a", 2<<20)
+	id := run(source, create...)["pageId"].(string)
+	before := run("", "page", "read", id)
+	err = call(strings.Repeat("z", len(source)), "page", "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab export") {
+		t.Fatalf("tail refusal: %v", err)
+	}
+	after := run("", "page", "read", id)
+	if after["source"] != source || before["revision"] != after["revision"] {
+		t.Fatal("refused edit changed the page")
+	}
+	err = call(source+"x", create...)
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
+		t.Fatalf("source refusal: %v", err)
+	}
+	if len(run("", "ls")["pages"].([]any)) != 1 {
+		t.Fatal("oversized create added a page")
+	}
+}
+
 func TestStructuredPageOfflineAndServing(t *testing.T) {
 	root, err := os.MkdirTemp("/tmp", "cb-")
 	if err != nil {

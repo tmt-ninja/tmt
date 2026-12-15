@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sort"
@@ -65,7 +66,10 @@ func readSource(stdin io.Reader, file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(data) > 2<<20 || !utf8.Valid(data) {
+	if len(data) > 2<<20 {
+		return "", fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most 2097152 bytes (2 MiB). Nothing was written.", colabstore.ErrCapacity, len(data))
+	}
+	if !utf8.Valid(data) {
 		return "", colabstore.ErrInvalid
 	}
 	return string(data), nil
