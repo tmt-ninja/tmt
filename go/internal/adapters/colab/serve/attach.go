@@ -93,6 +93,9 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	return Staged{id}, nil
 }
 
+// attachBudget bounds one staged attach the serve finishes for its caller.
+const attachBudget = 3 * time.Minute
+
 func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	var req struct {
 		Version int    `json:"version"`
@@ -116,6 +119,10 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 		return nil, err
 	}
 	client, _ := s.objects.Current()
+	// A staged file is the serve's to finish: a caller that dies after
+	// staging leaves an attach that completes on its own, bounded here.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attachBudget)
+	defer cancel()
 	attached, err := slots.Attach(ctx, req.Slot, expected, nativePage{s}, client)
 	if err != nil {
 		return nil, err
