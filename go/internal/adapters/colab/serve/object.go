@@ -129,9 +129,17 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	if err != nil {
 		return fail("denied")
 	}
-	device, err := objects.ParseUuid4(p.device.ID)
-	if err != nil {
-		return fail("denied")
+	// A reader link's socket reads through a mounted context of its own:
+	// no owner session, and the channel refuses every write it asks for.
+	binding := objectchannel.Binding{Context: objects.Context{Kind: objects.ContextMounted, OriginID: origin}, Reader: true}
+	principal := p.reader
+	if p.reader == "" {
+		device, err := objects.ParseUuid4(p.device.ID)
+		if err != nil {
+			return fail("denied")
+		}
+		binding = objectchannel.Binding{Context: objects.Context{Kind: objects.ContextOwnerSession, OriginID: origin, DeviceID: device, GrantRevision: p.device.Revision}}
+		principal = p.device.ID
 	}
 	client, _ := s.objects.Current()
 	if client == nil {
@@ -144,9 +152,8 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 		if err != nil {
 			return fail("unavailable")
 		}
-		binding := objectchannel.Binding{Context: objects.Context{Kind: objects.ContextOwnerSession, OriginID: origin, DeviceID: device, GrantRevision: p.device.Revision}}
 		sc := f.scope
-		peer, err := client.Peer(objectchannel.PeerScope{Binding: binding, Principal: p.device.ID, Space: sc.Space, Page: sc.Page, Epoch: sc.Epoch, Authorize: p.objectAuthority(sc), Reference: p.objectReference(sc)})
+		peer, err := client.Peer(objectchannel.PeerScope{Binding: binding, Principal: principal, Space: sc.Space, Page: sc.Page, Epoch: sc.Epoch, Authorize: p.objectAuthority(sc), Reference: p.objectReference(sc)})
 		if err != nil {
 			return fail("unavailable")
 		}
