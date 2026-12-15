@@ -52,24 +52,26 @@ jobs:
       - name: Install locked remote-client tools
         working-directory: typescript
         run: pnpm --filter @tmt/remote-client install --frozen-lockfile --ignore-scripts
-      - name: Build the door
+      - name: Build the Rust reference door
         working-directory: rust
         run: cargo build --locked -p tmt-remote
       - uses: ./.github/actions/install-chromium-deps
-      - name: Pair a real Chromium with a real door
+      - name: Pair Chromium with the Rust reference door
         working-directory: typescript
+        env:
+          TMT_REMOTE_BINARY: ${{ github.workspace }}/rust/target/debug/tmt-remote
         run: |
           pnpm --filter @tmt/remote-client exec playwright install chromium
-          pnpm --filter @tmt/remote-client --fail-if-no-match test:browser
-      # Transitional R7 gate. Keep the Rust baseline and drive the same
-      # browser suite with the separately built Go candidate.
+          test -x "$TMT_REMOTE_BINARY"
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/remote-client --fail-if-no-match test:browser
+      # Exercise the same suite with the shipped Go command.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: Build the Go Remote candidate
+      - name: Build Go Remote
         working-directory: go
-        run: go build -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
       - name: Cross-check Go and Rust serve, status and stop
         working-directory: go
         env:

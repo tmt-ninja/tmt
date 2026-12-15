@@ -11,13 +11,13 @@ import type { UsageRange } from '../src/digest-source.js';
 /**
  * The one TMT web app as a host (#3937): conditions the door and the shell must keep, against a
  * real `tmt remote serve` and Chromium. Run it with the binary built by
- * `cargo build -p tmt-remote`, or point TMT_REMOTE_BINARY at one.
+ * `go build -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote` in go/, or set TMT_REMOTE_BINARY.
  *
  * Tests whose reason is a door or shell gap name it in a TODO and start expected-to-fail.
  */
 const BINARY =
   process.env.TMT_REMOTE_BINARY ??
-  fileURLToPath(new URL('../../../../../rust/target/debug/tmt-remote', import.meta.url));
+  fileURLToPath(new URL('../../../../../go/bin/tmt-remote', import.meta.url));
 
 let root: string;
 let serve: ChildProcessWithoutNullStreams;

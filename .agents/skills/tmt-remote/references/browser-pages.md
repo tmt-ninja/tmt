@@ -295,7 +295,7 @@ route signal owns refresh cleanup. The page uses existing owner reads and does n
 Provider usage is a separate numeric table from the selected usage report's `usage.providers`,
 with tokens as the primary columns and order. It lists any driver with recorded usage even
 without allowance windows; empty drivers are hidden. The additive projection is passed through
-Remote's Rust Digest read unchanged, after version/range validation. The browser admits bounded,
+Remote's Digest read unchanged, after version/range validation. The browser admits bounded,
 safe numeric provider rows and treats absent/malformed projections as unavailable, never empty.
 Digest owns the **Input cost estimate (list price)** and its null reasons; the browser only
 formats its micro-dollars and displays the table version. Unknown driver ids are plain text,

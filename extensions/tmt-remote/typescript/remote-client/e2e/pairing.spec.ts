@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
  * the browser opens the link, both sides show the same four words, the owner
  * confirms, and the door cookie then carries the device context to a fixture
  * colab served on its owner-only socket. Build the binary first with
- * `cargo build -p tmt-remote`, or point TMT_REMOTE_BINARY at one.
+ * `go build -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote` in go/, or set TMT_REMOTE_BINARY.
  */
 // Expected computed presentation comes from main's current browser roles, not a local palette.
 const { header: headerTokens, browser: browserTokens } = JSON.parse(
@@ -288,7 +288,7 @@ async function openModuleMenu(page: Page) {
 
 const BINARY =
   process.env.TMT_REMOTE_BINARY ??
-  fileURLToPath(new URL('../../../../../rust/target/debug/tmt-remote', import.meta.url));
+  fileURLToPath(new URL('../../../../../go/bin/tmt-remote', import.meta.url));
 const SOURCE_HEAD = execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: fileURLToPath(new URL('../', import.meta.url)),
   encoding: 'utf8',

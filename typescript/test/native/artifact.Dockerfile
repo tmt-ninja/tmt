@@ -6,8 +6,10 @@ RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
   npm install --global --ignore-scripts "$corepack_dir/corepack-0.36.0.tgz"; \
   corepack enable
 
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-tooling
+
 FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS build
-RUN apt-get update && apt-get install --no-install-recommends -y musl-tools \
+RUN apt-get update && apt-get install --no-install-recommends -y musl-tools python3 \
   && rm -rf /var/lib/apt/lists/*
 RUN cargo install cargo-dist --version 0.32.0 --locked \
   && cargo install cargo-about --version 0.9.2 --locked --features cli
@@ -54,10 +56,28 @@ COPY .github/components.json .github/components.json
 COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.json
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
 RUN cd rust && cargo fetch --locked
+COPY --from=go-tooling /usr/local/go/ /usr/local/go/
+ENV PATH="/usr/local/go/bin:${PATH}"
+COPY go/go.mod go/go.sum go/
+COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
+COPY go/cmd/ go/cmd/
+COPY go/internal/ go/internal/
 # A standalone extension proof consumes the same frozen snapshot as the release pipeline.
 RUN --mount=type=secret,id=release-version-state \
     case "$PRODUCT" in \
-      ops|digest|remote|colab) \
+      remote) \
+        test -s /run/secrets/release-version-state && \
+        node typescript/scripts/release-declaration.mjs generate /workspace /run/secrets/release-version-state remote && \
+        version=$(cat go/internal/remotecmd/VERSION) && \
+        python3 -I go/scripts/go-dist-plan.py --remote "tmt-remote-v$version" "$TARGET_TRIPLE" > plan.json && \
+        TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state \
+          go/scripts/go-native-artifact.sh --remote "$TARGET_TRIPLE" "$version" target/distrib && \
+        python3 -I go/scripts/go-dist-manifest.py plan.json target/distrib && \
+        cp target/distrib/dist-manifest.json native-manifest.json && \
+        mkdir -p rust/target/native-notices && \
+        cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt && \
+        cp /run/secrets/release-version-state target/distrib/release-version-state.json ;; \
+      ops|digest|colab) \
         test -s /run/secrets/release-version-state && \
         node typescript/scripts/release-declaration.mjs generate /workspace /run/secrets/release-version-state "$PRODUCT" && \
         TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state \
