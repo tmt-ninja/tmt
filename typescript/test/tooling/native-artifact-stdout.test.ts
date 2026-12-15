@@ -19,10 +19,7 @@ import { writeDeclaration } from '../../scripts/release-declaration.mjs';
 
 const roots: string[] = [];
 /** Vendored license clarifications: crate, locked version, vendored file. */
-const vendored = [
-  ['taffy', '0.7.7', 'LICENSE.md'],
-  ['yrs', '0.28.0', 'LICENSE'],
-] as const;
+const vendored = [['yrs', '0.28.0', 'LICENSE']] as const;
 
 function tool(directory: string, name: string, source: string) {
   const target = path.join(directory, name);

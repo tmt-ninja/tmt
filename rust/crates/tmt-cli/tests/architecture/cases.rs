@@ -1772,7 +1772,7 @@ fn extension_state_is_a_leaf_with_reviewed_consumers() {
 
 /// Every workspace package, so a consumer cannot be forgotten or misspelled: a
 /// misspelled name would be refused as an unreviewed package, not for the leaf.
-const WORKSPACE_PACKAGES: [&str; 19] = [
+const WORKSPACE_PACKAGES: [&str; 18] = [
     "tmt-job-calendar",
     "tmt-core",
     "tmt-adapters",

@@ -163,8 +163,8 @@ Other build modes and final release npm-policy enforcement remain pending under 
 
 Install the pinned tools into a chosen directory: cargo-dist 0.32.0 (`cargo install --locked`)
 and cargo-about 0.9.2 (`cargo install --locked --features cli`). Fetch locked dependencies
-before the offline notice step. Crates whose archive omits a license file (taffy 0.7.7, yrs
-0.28.0) would otherwise get cargo-about's SPDX template with placeholder attribution. Each has a
+before the offline notice step. The yrs 0.28.0 archive omits its license file.
+To avoid cargo-about's SPDX template with placeholder attribution, it has a
 `[crate.clarify]` entry in `rust/about.toml` that resolves to a vendored file,
 `rust/licenses/<crate>-<version>/<file>` (the exact upstream file at the crate's
 `.cargo_vcs_info.json` revision). The builder's `vendored_licenses` table lists them; it fails if a
