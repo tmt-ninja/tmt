@@ -36,6 +36,11 @@ func TestColabPublicKeyDerivationMatchesCommittedVectors(t *testing.T) {
 				if err != nil || got != want {
 					t.Fatalf("X25519 public key = %x, %v; want %x", got, err, want)
 				}
+				seed[0] &= 248
+				seed[31] = seed[31]&127 | 64
+				if got, err := EncryptionPublicKey(seed); err != nil || got != want {
+					t.Fatalf("clamped key differs: %v", err)
+				}
 			default:
 				t.Fatalf("unknown key kind %q", row.Kind)
 			}

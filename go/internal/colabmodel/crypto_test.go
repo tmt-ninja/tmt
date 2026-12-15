@@ -3,6 +3,9 @@ package colabmodel
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -109,5 +112,79 @@ func TestColabNamespaceObjectMatchesIndependentCiphertextSignatureAndHash(t *tes
 	plain, err = bin.OpenObject(header.Context, master, public)
 	if err != nil || !bytes.Equal(plain, vectorHex(t, v.Plaintext)) {
 		t.Fatalf("v2 plaintext mismatch: %v", err)
+	}
+}
+
+// tmt-colab-model/src/crypto.rs: a_kept_success_never_answers_for_other_bytes.
+func TestSignatureCacheBindsKeyMessageAndSignature(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	public := key.Public().(ed25519.PublicKey)
+	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	message := []byte("statement")
+	signature := ed25519.Sign(key, message)
+	forged := bytes.Clone(signature)
+	forged[0] ^= 1
+	for range 2 {
+		if !VerifySignature(public, message, signature) {
+			t.Fatal("valid statement rejected")
+		}
+	}
+	for range 2 {
+		if VerifySignature(public, []byte("statement!"), signature) {
+			t.Fatal("accepted another message")
+		}
+		if VerifySignature(public, message, forged) {
+			t.Fatal("accepted another signature")
+		}
+		if VerifySignature(other, message, signature) {
+			t.Fatal("accepted another key")
+		}
+	}
+}
+
+func TestCanonical829EncodingKnownAnswers(t *testing.T) {
+	f, err := os.Open(filepath.Join(vectorsDir, "encoding-829.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	var signed, tagged int
+	for scanner.Scan() {
+		var row struct {
+			Label, Hex, Public, Signature, Digest, Key, Tag string
+			Fields                                          []string
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		fields := [][]byte{[]byte(row.Label), []byte("1")}
+		for _, part := range row.Fields {
+			fields = append(fields, vectorHex(t, part))
+		}
+		raw, err := frame(fields...)
+		if err != nil || !bytes.Equal(raw, vectorHex(t, row.Hex)) {
+			t.Fatalf("%s frame mismatch: %v", row.Label, err)
+		}
+		if row.Signature != "" {
+			signed++
+			digest := sha256.Sum256(raw)
+			if !VerifySignature(vectorHex(t, row.Public), raw, vectorHex(t, row.Signature)) || !bytes.Equal(digest[:], vectorHex(t, row.Digest)) {
+				t.Fatalf("%s signature or digest mismatch", row.Label)
+			}
+		} else {
+			tagged++
+			mac := hmac.New(sha256.New, vectorHex(t, row.Key))
+			mac.Write(raw)
+			if !hmac.Equal(mac.Sum(nil), vectorHex(t, row.Tag)) {
+				t.Fatalf("%s tag mismatch", row.Label)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if signed != 10 || tagged != 5 {
+		t.Fatalf("got %d signatures and %d tags", signed, tagged)
 	}
 }

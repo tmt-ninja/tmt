@@ -8,6 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -50,11 +51,17 @@ func TestBlockTextMerge(t *testing.T) {
 		result
 		Results map[string]result
 	}
-	var v struct{ Hunks, Merges, MergesBoth, Cases []row }
+	var v struct {
+		Hunks, Merges, MergesBoth, Cases []row
+		DiffLimit                        int
+	}
 	readVector(t, "block-text-merge-v1.json", &v)
 	readVector(t, "block-text-merge-generated-v1.json", &v)
 	if len(v.Hunks) != 11 || len(v.Merges) != 15 || len(v.MergesBoth) != 10 || len(v.Cases) != 500 {
 		t.Fatal("merge vector counts")
+	}
+	if v.DiffLimit != 1024 || myers(nil, make([]rune, v.DiffLimit)) == nil || myers(nil, make([]rune, v.DiffLimit+1)) != nil {
+		t.Fatal("diff limit differs from independent vector")
 	}
 	for _, r := range v.Hunks {
 		if !reflect.DeepEqual(TextHunks(r.Base, r.Local), r.Hunks) {
@@ -73,9 +80,22 @@ func TestBlockTextMerge(t *testing.T) {
 	for _, r := range v.MergesBoth {
 		check(r, true, r.result)
 	}
+	overlapped := 0
 	for _, r := range v.Cases {
+		for _, mode := range []string{"remote", "both"} {
+			got := r.Results[mode].Merged
+			if r.Local == r.Base && got != r.Remote || r.Remote == r.Base && got != r.Local {
+				t.Fatalf("untouched side changed %s in %s", r.Name, mode)
+			}
+		}
+		if len(r.Results["remote"].Dropped) > 0 {
+			overlapped++
+		}
 		check(r, false, r.Results["remote"])
 		check(r, true, r.Results["both"])
+	}
+	if overlapped <= 50 {
+		t.Fatalf("only %d overlapping cases", overlapped)
 	}
 }
 
@@ -141,5 +161,72 @@ func TestBlockAttachments(t *testing.T) {
 		if !slices.Equal(KeptAttachments(r.Blocks, r.Source, r.Current), r.Expect) {
 			t.Error(r.Name)
 		}
+	}
+}
+
+func TestBlockHunksRebuildLocalText(t *testing.T) {
+	for _, row := range [][2]string{{"kitten sitting", "sitting kitten"}, {"aaaa", "aaaaaaaa"}, {"abcabba", "cbabac"}, {"", ""}, {"same", "same"}, {"line one\nline two\n", "line two\nline one\nline three\n"}, {"世🌍界", "🌍世é界"}} {
+		base := []rune(row[0])
+		var rebuilt strings.Builder
+		cursor := 0
+		for _, h := range TextHunks(row[0], row[1]) {
+			if h.From < cursor || h.To < h.From || h.To > len(base) {
+				t.Fatalf("invalid hunk %+v in %q", h, row[0])
+			}
+			rebuilt.WriteString(string(base[cursor:h.From]))
+			rebuilt.WriteString(h.Text)
+			cursor = h.To
+		}
+		rebuilt.WriteString(string(base[cursor:]))
+		if rebuilt.String() != row[1] {
+			t.Errorf("%q rebuilt as %q, want %q", row[0], rebuilt.String(), row[1])
+		}
+	}
+}
+
+func TestBlockPositionsFitBetweenNeighboursAndAtBothEnds(t *testing.T) {
+	for value, want := range map[string]bool{"V": true, "a1": true, "": false, "a0": false, "a-": false, strings.Repeat("1", 64): true, strings.Repeat("1", 65): false} {
+		if validPos(value) != want {
+			t.Errorf("position %q want accepted %t", value, want)
+		}
+	}
+	insert := func(left, right string) string {
+		t.Helper()
+		key := between(left, right)
+		if !validPos(key) || key <= left || right != "" && left != right && key >= right {
+			t.Fatalf("%q between %q and %q", key, left, right)
+		}
+		return key
+	}
+	first := insert("", "")
+	if first != "V" {
+		t.Fatal(first)
+	}
+	insert(first, first)
+	var before, after string
+	for i := range 2048 {
+		before = insert("", before)
+		after = insert(after, "")
+		if i == 59 && len(after) > 3 {
+			t.Fatalf("early key growth %q", after)
+		}
+	}
+	// Same deterministic neighbour sequence as blocks/pos.rs.
+	keys := []string{first}
+	seed := uint64(0x2545f491)
+	for range 400 {
+		seed = seed*6364136223846793005 + 1
+		at := int(seed>>33) % (len(keys) + 1)
+		var left, right string
+		if at > 0 {
+			left = keys[at-1]
+		}
+		if at < len(keys) {
+			right = keys[at]
+		}
+		keys = slices.Insert(keys, at, insert(left, right))
+	}
+	if !slices.IsSorted(keys) {
+		t.Fatal("position order changed")
 	}
 }
