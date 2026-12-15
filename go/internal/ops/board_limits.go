@@ -65,6 +65,8 @@ type limitStanding struct {
 	latest  *limitReading
 	burn    *float64
 	trend   *limitTrend
+	// rates are the weekly rates the forecast projects.
+	rates limitRates
 }
 
 const (
