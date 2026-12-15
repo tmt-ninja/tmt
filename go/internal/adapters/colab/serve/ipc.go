@@ -191,7 +191,7 @@ func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
 	if err == nil {
 		s.disconnect(m.Page)
 		switch m.Operation {
-		case "page.share", "page.history", "page.archive", "page.unarchive":
+		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete":
 			return transitionAck(m.ID, data)
 		}
 	}

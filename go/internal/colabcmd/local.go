@@ -47,6 +47,13 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) >= 3 && args[0] == "question" {
 		return c.question(ctx, args[1], args[2], args[3:])
 	}
+	// Deleting is permanent, so it needs --yes.
+	if len(args) > 0 && args[0] == "delete" {
+		if !slices.Contains(args, "--yes") {
+			return errors.New("COLAB_CONFIRMATION_REQUIRED")
+		}
+		return c.archive(ctx, args[0], args[1:])
+	}
 	if len(args) > 0 && (args[0] == "archive" || args[0] == "unarchive") {
 		return c.archive(ctx, args[0], args[1:])
 	}

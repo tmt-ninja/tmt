@@ -178,3 +178,22 @@ func TestDashboardSuggestsAReadingAtTheReadRevision(t *testing.T) {
 	fresh := run("dashboard", "read", id)["revision"].(string)
 	run("dashboard", "summary-clear", id, "--expected-revision", fresh)
 }
+
+func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Gone", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"delete", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
+		t.Fatal(err)
+	}
+	if out := run("delete", id, "--yes"); out["pageId"] != id || out["membershipHead"] == nil {
+		t.Fatal(out)
+	}
+	for _, row := range run("ls", "--archived")["pages"].([]any) {
+		if p := row.(object); p["pageId"] == id && p["deleted"] != true && p["archived"] != true {
+			t.Fatal("still listed as live", p)
+		}
+	}
+	if err := c.local(t.Context(), []string{"attachment", "read", id, "--output", t.TempDir()}); !errors.Is(err, errInputInvalid) {
+		t.Fatal("read without an attachment", err)
+	}
+}

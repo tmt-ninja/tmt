@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -37,6 +38,10 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) >= 3 && args[0] == "read" {
+		// The attachment is named by its ID or by --reference FILE.
+		if strings.HasPrefix(args[2], "--") {
+			return c.attachmentRead(ctx, args[1], "", args[2:])
+		}
 		return c.attachmentRead(ctx, args[1], args[2], args[3:])
 	}
 	if len(args) < 3 || args[0] != "attach" {
@@ -144,11 +149,32 @@ const attachmentDisclosure = "This is a plaintext copy of an encrypted page file
 // attachmentRead writes one verified attachment and its manifest into a
 // fresh private directory. The type comes from the bytes, never the label.
 func (c *command) attachmentRead(ctx context.Context, selector, attachment string, args []string) error {
+	// --reference FILE names the exact reference an attach reported, instead of an ID.
 	parent := os.TempDir()
-	if len(args) == 2 && args[0] == "--output" {
-		parent = args[1]
-	} else if len(args) != 0 {
+	var reference json.RawMessage
+	for len(args) >= 2 {
+		switch args[0] {
+		case "--output":
+			parent = args[1]
+		case "--reference":
+			raw, err := readSource(c.stdin, args[1])
+			if err != nil {
+				return err
+			}
+			if _, err := colabmodel.ParseAttachmentSelector([]byte(raw)); err != nil {
+				return errInputInvalid
+			}
+			reference = json.RawMessage(raw)
+		default:
+			return colabstore.ErrInvalid
+		}
+		args = args[2:]
+	}
+	if len(args) != 0 {
 		return colabstore.ErrInvalid
+	}
+	if (reference == nil) == (attachment == "") {
+		return errInputInvalid
 	}
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
@@ -163,7 +189,11 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 		return err
 	}
 	var read serve.AttachmentRead
-	if err := c.post(ctx, serve.AttachReadPath, map[string]any{"version": 1, "page": id, "attachment": attachment}, &read); err != nil {
+	request := map[string]any{"version": 1, "page": id, "attachment": attachment}
+	if reference != nil {
+		request = map[string]any{"version": 1, "page": id, "reference": reference}
+	}
+	if err := c.post(ctx, serve.AttachReadPath, request, &read); err != nil {
 		return err
 	}
 	data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
