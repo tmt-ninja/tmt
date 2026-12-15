@@ -32,7 +32,8 @@ import (
 //	MOCK_AFTER    retry (identical second reply), conflict (different
 //	              second body) or wrong-id (reply to <id>-wrong only)
 //
-// Files: events (one "<event> <id>" line each), <id>.message, <id>.body,
+// Files: input (every line read), events (one "<event> <id>" line each),
+// <id>.message, <id>.receipt, <id>.command (the frame's reply line), <id>.body,
 // <id>.guidance, <id>.reply[.err] and <id>.<after>[.err] (reply output).
 const mockAgentScript = `#!/bin/sh
 d=$MOCK_DIR
@@ -78,6 +79,7 @@ frame=
 guidance=
 event ready $$
 while IFS= read -r line; do
+	printf '%s\n' "$line" >> "$d/input"
 	if [ -n "$guidance" ]; then
 		printf '%s' "$line" > "$d/$guidance.guidance"; guidance=; continue
 	fi
@@ -87,6 +89,8 @@ while IFS= read -r line; do
 		set -f; set -- $command; set +f
 		if [ "$#" -ne 7 ] || [ "$2" != reply ] || [ "$4" != --receipt ]; then event failure frame; continue; fi
 		printf '%s' "$message" > "$d/$3.message"
+		printf '%s' "$5" > "$d/$3.receipt"
+		printf '%s' "$command" > "$d/$3.command"
 		message=
 		guidance=$3
 		answer "$3" "$5" &
@@ -207,6 +211,17 @@ func (m *mockAgent) replyDocument(name string) map[string]any {
 		m.t.Fatalf("%s: %q stderr %q (%v)", name, m.file(name), m.file(name+".err"), err)
 	}
 	return doc
+}
+
+// inputLines counts input lines equal to line.
+func (m *mockAgent) inputLines(line string) int {
+	n := 0
+	for _, got := range strings.Split(m.file("input"), "\n") {
+		if got == line {
+			n++
+		}
+	}
+	return n
 }
 
 func (m *mockAgent) release(name string) {

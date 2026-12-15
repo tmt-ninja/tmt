@@ -40,7 +40,8 @@ func waitPaneText(t *testing.T, server *tmuxtest.Server, pane, text string) {
 
 // tmuxTrace is the e2e installTmuxTrace wrapper: every tmux call the caller
 // makes is recorded as "<command>\t<argv>" before the real tmux runs. With
-// TMT_TEST_CAPTURE_FAULT it injects the e2e harness's capture-pane faults.
+// TMT_TEST_CAPTURE_FAULT or TMT_TEST_TRANSPORT_FAULT it injects the e2e
+// harness's capture-pane and transport faults.
 type tmuxTrace struct {
 	t    *testing.T
 	path string
@@ -57,15 +58,19 @@ func traceTmux(t *testing.T, caller *cliProcessWorld) (*cliProcessWorld, *tmuxTr
 	script := `#!/bin/sh
 skip=
 command=
+count=0
+last=
 for word; do
+	if [ -n "$command" ]; then count=$((count + 1)); last=$word; continue; fi
 	if [ -n "$skip" ]; then skip=; continue; fi
 	case "$word" in
 		-S|-L|-f|-c|-T) skip=1 ;;
 		-*) ;;
-		*) command=$word; break ;;
+		*) command=$word ;;
 	esac
 done
-printf '%s\t%s\n' "$command" "$(printf '%s' "$*" | /usr/bin/tr '\n' ' ')" >> ` + shellWord(trace.path) + `
+trace() { printf '%s\t%s\n' "$1" "$(printf '%s' "$2" | /usr/bin/tr '\n' ' ')" >> ` + shellWord(trace.path) + `; }
+trace "$command" "$*"
 if [ "$command" = capture-pane ]; then
 	case "${TMT_TEST_CAPTURE_FAULT-}" in
 		exit) exit 97 ;;
@@ -73,8 +78,19 @@ if [ "$command" = capture-pane ]; then
 		timeout) exec /bin/sleep 5 ;;
 	esac
 fi
-if [ -n "${TMT_TEST_SOCKET-}" ]; then exec ` + shellWord(real) + ` -S "$TMT_TEST_SOCKET" "$@"; fi
-exec ` + shellWord(real) + ` "$@"
+if [ -n "${TMT_TEST_SOCKET-}" ]; then
+	` + shellWord(real) + ` -S "$TMT_TEST_SOCKET" "$@"
+else
+	` + shellWord(real) + ` "$@"
+fi
+status=$?
+# TMT_TEST_TRANSPORT_FAULT reports a failure after a paste or the submit
+# Enter took effect, like the e2e wrapper's fault-after stages.
+case "$status:$command:${TMT_TEST_TRANSPORT_FAULT-}" in
+	0:paste-buffer:paste) trace fault-after "$*"; exit 98 ;;
+	0:send-keys:submit) if [ "$count" -eq 3 ] && [ "$last" = Enter ]; then trace fault-after "$*"; exit 98; fi ;;
+esac
+exit "$status"
 `
 	linkFixtureScript(t, filepath.Join(dir, "tmux"), script)
 	traced := *caller
