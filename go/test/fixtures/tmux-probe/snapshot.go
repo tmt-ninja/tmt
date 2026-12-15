@@ -14,12 +14,28 @@ import (
 )
 
 func localSnapshot(ctx context.Context, client tmux.Client, socket string, ids []string, serverOnly bool) (object, error) {
-	if _, err := client.EnsureServerID(ctx, socket); err != nil {
-		return nil, err
-	}
-	observation, err := client.Discover(ctx, socket, "")
+	serverID, err := client.EnsureServerID(ctx, socket)
 	if err != nil {
 		return nil, err
+	}
+	var paneID string
+	if len(ids) == 1 {
+		paneID = ids[0]
+	}
+	observation, err := client.Discover(ctx, socket, paneID)
+	if err != nil {
+		return nil, err
+	}
+	// An empty filtered result carries no server evidence. Prove the server
+	// independently and keep the original scope when selecting the result.
+	if paneID != "" && len(observation.Candidates) == 0 {
+		observation, err = client.Discover(ctx, socket, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(observation.Candidates) == 0 || observation.Candidates[0].Server.ID != serverID {
+		return nil, errors.New("tmux snapshot did not confirm the initialized server")
 	}
 	return snapshot(ctx, client, observation, ids, serverOnly)
 }

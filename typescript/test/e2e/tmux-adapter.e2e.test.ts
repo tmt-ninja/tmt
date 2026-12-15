@@ -78,9 +78,17 @@ describe(
           })
         );
         expect(malformed).toEqual({ pane: null, commandCount: 0 });
-        const conflict = expectJsonResult(
+        // TestRunnerRefusesAForeignSocketBeforeSpawn rejects an unrelated socket.
+        const unrelated = expectJsonResult(
           await fixture.runJsonCli<Counted & { pane: null }>(['caller'], {
             caller: { tmux: `/unrelated/socket,${fixture.serverPid},0` },
+          })
+        );
+        expect(unrelated).toEqual({ pane: null, commandCount: 0 });
+        // TestCompleteCallerClaimNeverFallsBackToAncestry checks the claimed server PID.
+        const conflict = expectJsonResult(
+          await fixture.runJsonCli<Counted & { pane: null }>(['caller'], {
+            caller: { tmux: `${fixture.socketPath},${fixture.serverPid + 1},0` },
           })
         );
         expect(conflict).toMatchObject({
@@ -98,7 +106,8 @@ describe(
           await fixture.runJsonCli<Counted & { pane: null }>(['caller'], { outsideTmux: true })
         );
         expect(outside.pane).toBeNull();
-        expect(outside.commandCount).toBeGreaterThan(1);
+        // TestCallerDiscoveryUsesOnlySelectedDefaultAndOneInventory uses native ancestry.
+        expect(outside.commandCount).toBe(1);
       }, fixtureOptions());
     });
 
@@ -219,6 +228,7 @@ describe(
         const missing = expectJsonResult(
           await fixture.runJsonCli<Snapshot & Counted>(['snapshot', '%999999'])
         );
+        // TestProbeBindingsScopesPrivateInventoryAndProvesSelectedAbsence requires server evidence.
         expect(missing.commandCount).toBe(3);
         expect(missing.panes).toEqual([]);
         expect(missing.server).toEqual(full.server);
@@ -292,7 +302,9 @@ describe(
             String(fixture.panePid),
           ])
         );
-        expect(published).toEqual({ changed: true, commandCount: 2 });
+        // TestPublishBindingKeepsNativeMetadataOnPrivateServer covers preflight,
+        // incarnation recheck, opaque metadata read and conditional publication.
+        expect(published).toEqual({ changed: true, commandCount: 4 });
         const expected = {
           ...opaque,
           globalIdentity: {
@@ -314,9 +326,10 @@ describe(
           expectJsonResult(await fixture.runJsonCli(['clear-marker', fixture.pane, 'wrong']))
         ).toEqual({ changed: false, commandCount: 1 });
         expect(fixture.paneMetadata()).toBe(before);
+        // TestPublishBindingKeepsNativeMetadataOnPrivateServer also covers guarded clear.
         expect(
           expectJsonResult(await fixture.runJsonCli(['clear-marker', fixture.pane, 'binding-1']))
-        ).toEqual({ changed: true, commandCount: 2 });
+        ).toEqual({ changed: true, commandCount: 4 });
         expect(JSON.parse(fixture.paneMetadata())).toEqual(opaque);
         // tmux show-options -q may treat a missing pane as empty metadata. An
         // already-absent marker is an idempotent no-op, not proof of an IO error.
@@ -381,7 +394,8 @@ describe(
                 String(foreign.serverPid),
               ])
             );
-            expect(unknown).toEqual({ status: 'unknown', commandCount: 1 });
+            // TestFailedScopedProbeIsUnknownUnlessCleanupFailed follows failed discovery.
+            expect(unknown).toEqual({ status: 'unknown', commandCount: 2 });
             expect(foreign.paneMetadata()).toBe('');
             deadSocket = foreign.socketPath;
             deadPid = foreign.serverPid;
@@ -395,7 +409,8 @@ describe(
             String(deadPid),
           ])
         );
-        expect(dead).toEqual({ status: 'dead', commandCount: 1 });
+        // TestForeignProbeRequiresSocketAndProcessLoss confirms loss after discovery fails.
+        expect(dead).toEqual({ status: 'dead', commandCount: 2 });
       }, fixtureOptions());
     });
   }
