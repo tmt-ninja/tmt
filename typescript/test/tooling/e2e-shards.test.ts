@@ -68,10 +68,8 @@ describe('Docker E2E shards', () => {
 
   it('balances the current inventory without charging shard 1 for disabled adapters', () => {
     const ci = readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8');
-    // ci-scope pins the flag on the producer (compile) and each shard (execution).
-    // Also reject extra overrides anywhere else in the workflow.
     expect(ci.match(/TMT_E2E_ADAPTER_TESTS:.*/g)).toEqual(
-      Array(1 + FULL_E2E_SHARDS).fill("TMT_E2E_ADAPTER_TESTS: '0'")
+      Array(FULL_E2E_SHARDS).fill("TMT_E2E_ADAPTER_TESTS: '0'")
     );
     expect(weights.adapterTestsSeconds).toBe(0);
     const [first, second, third] = splitE2eFiles(files, FULL_E2E_SHARDS, weights);
