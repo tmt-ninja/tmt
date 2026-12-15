@@ -1,23 +1,15 @@
 # Generate runtime dependency notices, not developer/build-tool inventories.
 # The HTTPS runtime adds ISC crypto code and CDLA-permissive root-certificate
 # data. Preserve their complete generated texts and copyright notices.
-# Zlib covers Squad's foldhash and the private TUI leaf's slotmap.
+# Zlib covers foldhash.
 # 0BSD covers shipped browser tslib; append it to preserve existing OR-choice preference.
 accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0", "Zlib", "0BSD"]
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
 private = { ignore = true }
 
-# taffy 0.7.7 omits LICENSE.md from its crate archive. This is the exact file
-# at its .cargo_vcs_info.json revision, 38c99d9452109f739a5ecebeeba423cacd3a703d:
-# https://github.com/DioxusLabs/taffy/blob/38c99d9452109f739a5ecebeeba423cacd3a703d/LICENSE.md
 # build-native-artifact.sh verifies each vendored crate's version and checksum, then resolves
 # the __TMT_<CRATE>_LICENSE__ token to an absolute vendored path for cargo-about's files.
-[taffy.clarify]
-license = "MIT"
-[[taffy.clarify.files]]
-path = "__TMT_TAFFY_LICENSE__"
-checksum = "a7083ef3dd41a65eeb2162c2c091b0082e2724fb4c6ed029b363c7840d244ecd"
 
 # yrs 0.28.0 omits its license file from the crate archive, so cargo-about would fall back to the
 # SPDX MIT template with "<year> <copyright holders>". This is the exact LICENSE at its

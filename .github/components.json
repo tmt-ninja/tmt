@@ -32,9 +32,6 @@
         "extensions/tmt-digest",
         "extensions/tmt-remote",
         "extensions/tmt-colab",
-        "rust/crates/tmt-tui",
-        "rust/crates/tmt-tui-components",
-        "rust/crates/tmt-tui-wasm",
         "rust/crates/tmt-extension-state",
         "rust/crates/tmt-extension-serve",
         "rust/crates/tmt-extension-objects",
@@ -141,10 +138,6 @@
     "tmt-test-support": {
       "releaseStatus": "never",
       "owns": ["rust/crates/tmt-test-support"],
-      "release": false
-    },
-    "tmt-tui": {
-      "owns": ["rust/crates/tmt-tui", "rust/crates/tmt-tui-components", "rust/crates/tmt-tui-wasm"],
       "release": false
     },
     "tmt-cli-style": {

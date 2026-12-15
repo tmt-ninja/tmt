@@ -389,7 +389,7 @@ function component(
   if (!example) throw new Error(`Unknown recorded example: ${base}`);
   return { ...example, ...doc };
 }
-const widget = (name: string) => `rust/crates/tmt-tui/src/components/${name}.rs`;
+const widget = (name: string) => `go/internal/tui/comp_${name}.go`;
 const board = (name: string) => `go/internal/ops/board_${name}.go`;
 const recordedParts: RecordedComponent[] = [
   component('header', {
@@ -682,7 +682,7 @@ function modulePage(
     slug,
     title,
     module,
-    family: module.startsWith('rust/crates/tmt-tui/') ? 'tmt-tui' : 'Ops',
+    family: module.startsWith('go/internal/tui/') ? 'tmt-tui' : 'Ops',
     source: [
       ...new Set([
         module,

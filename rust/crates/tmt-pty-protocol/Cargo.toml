@@ -8,8 +8,7 @@ publish.workspace = true
 repository.workspace = true
 
 # A dependency-free leaf: the frames a built-in-host supervisor and its attached
-# terminals exchange, so tmt-adapters, tmt-tui and Ops speak one stream without
-# depending on each other.
+# terminals exchange without depending on each other.
 [dependencies]
 
 [lints]

@@ -4,10 +4,8 @@ Architecture and the style guideline own roles and sizing; this skill holds the
 commands, the admitted spellings and the parity gate.
 
 ```bash
-(cd rust && cargo test --locked -p tmt-tui)
-(cd rust && cargo +1.95.0 test --locked -p tmt-tui)
-(cd rust && cargo test --locked -p tmt-cli --test architecture)   # component and dependency changes
 (cd go && env -u TMUX -u TMUX_PANE go test ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...)
+(cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts)
 ```
 
 ## Utility spellings
@@ -39,16 +37,16 @@ One spelling per value kind; anything else fails admission with a located error:
 
 ## Components
 
-- `components::Editor` owns exact source, grapheme caret/selection, atomic folded
+- `Editor` owns exact source, grapheme caret/selection, atomic folded
   ranges, Unicode word motion and visual-line editing, with cached width-dependent
   display geometry. Ctrl-A/E move to visual-line edges; Shift extends motions and
   deletion removes selections first. Read-only select-all remains caller-owned.
   Painting escapes control
   content without changing send/copy source. Callers supply byte limits and own
   submit policy, session drafts, focus and effects.
-- `components::Completion` owns the active source token, stable candidate
+- `Completion` owns the active source token, stable candidate
   selection and replacement. The token is the word before the caret that starts
-  with the caller's trigger (`update(editor, candidates, trigger)`); the component
+  with the caller's trigger (`Update(editor, candidates, trigger)`); the component
   holds no default trigger. Its case-insensitive matcher ignores `-`, `_`, `.`,
   and spaces, ranking exact, prefix, word-start initials, substring, then scattered
   subsequence matches; ties preserve caller order. Label source ranges identify
@@ -56,7 +54,7 @@ One spelling per value kind; anything else fails admission with a located error:
   provide candidate identities and decide which fields admit completion; the
   component grants no routing authority.
 
-- `components::surface::compile` lowers `tmt-modal`, `tmt-scroll` and `tmt-key-help`
+- `CompileSurface` lowers `tmt-modal`, `tmt-scroll` and `tmt-key-help`
   into primitive templates and checks depth/node budgets and schemas eagerly. A
   surface has one literal-ID modal, one literal-ID scroll body and optional
   `tmt-text slot="footer"|"status"`; components cannot occur in repeats.
@@ -64,23 +62,21 @@ One spelling per value kind; anything else fails admission with a located error:
   `id: StableId`, `disabled: Boolean` and display fields, and contain exactly one
   `tmt-row` template (`as` alias, default `row`); one list or table per scroll
   surface. `tmt-picker` supplies its own modal and scroll body.
-- Callers perform effects: route input through `app::route` before base handlers,
-  discard row maps on resize or model replacement, and call `Picker::reconcile`
+- Callers perform effects: route input through `Route` before base handlers,
+  discard row maps on resize or model replacement, and call `Picker.Reconcile`
   after `QueryChanged`. Rendering never runs effects.
 - Authored `h-N` sets modal height demand within placement bounds (body references still fill
   the body); wrapped footer/status text reserves its measured lines before the scroll
   viewport, while nowrap slots keep their one-line default.
-- `text::measure` is a capped upper bound, not the widest wrapped line; measurement
+- `MeasureText` is a capped upper bound, not the widest wrapped line; measurement
   and fitting share the recorded text width, and paint reuses it.
-- `components::StatusSlot { label, frame }` paints into a caller-reserved `Rect`
-  with injected `Theme`/`Depth`, touching only its first row. `StatusLabel::Text`
-  takes complete display text; `Age { prefix, age: Duration }` formats the largest
-  floored unit (`s`, `m`, `h`, `d`) followed by English `ago`. Subsecond ages are
-  `0s`; an empty prefix has no leading space. For example, prefix `cached` and
-  120 seconds produce `cached 2m ago`. Localized labels can use `Text`.
-  `frame: Some(index)` selects one of ten single-cell spinner frames modulo ten;
-  `None` hides the marker. The caller controls cadence and reduced motion.
-  NO_COLOR (`Depth::None`) also means no animation: every busy frame paints the
+- `StatusSlot` paints the first row of a caller-reserved `Rect` with the supplied
+  theme and depth. `TextStatus` takes complete display text. `AgeStatus` formats
+  the largest floored unit (`s`, `m`, `h`, `d`) followed by English `ago`. Subsecond
+  ages are `0s`. An empty prefix has no leading space. The prefix `cached` and
+  120 seconds produce `cached 2m ago`. Use `TextStatus` for localized labels.
+  A non-nil `Frame` selects one of ten single-cell spinner frames modulo ten.
+  The caller controls cadence and reduced motion. With `clistyle.NoColor` every busy frame paints the
   same `[busy]` marker. Markers that do not fit whole are omitted; labels use the
   existing escaped grapheme clipping. A shorter or empty label clears old text
   inside the fixed row. Present it with replacement rows in one completed frame.

@@ -1085,31 +1085,6 @@ export function selectWireContracts(paths) {
   );
 }
 
-// Renderer proof follows its component inputs and its own CI/build selection wiring.
-export function selectRendererProof(paths) {
-  return paths.some(
-    (path) =>
-      [
-        '.github/workflows/ci.yml',
-        'typescript/scripts/ci-scope.mjs',
-        'typescript/scripts/ci-scope.d.mts',
-        'typescript/test/tooling/ci-scope.test.ts',
-        'rust/Cargo.toml',
-        'rust/Cargo.lock',
-        'rust/rust-toolchain.toml',
-        'extensions/tmt-colab/scripts/terminal-frame-regen.sh',
-        'extensions/tmt-colab/contracts/vectors/page-runtime-chunks-v1.json',
-        'extensions/tmt-colab/typescript/app/runtime-pin.json',
-      ].includes(path) ||
-      [
-        'rust/crates/tmt-tui-wasm',
-        'rust/crates/tmt-tui-components',
-        'rust/crates/tmt-cli-style',
-        'extensions/tmt-colab/typescript/app/terminal-frame-assets',
-      ].some((root) => within(root, path))
-  );
-}
-
 /**
  * How much of the native work a change needs. `none`: nothing native is selected.
  * A component name (only `ops` declares `scopedChecks`): every path that selects
@@ -1719,8 +1694,6 @@ export function runCiScope(
       ));
   const remoteRuntimeProof = runtimeProofProduct('remote');
   const colabRuntimeProof = runtimeProofProduct('colab');
-  const rendererProof =
-    !seed && (full || Boolean(fallback) || selectRendererProof(selection.paths));
   const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
   const wireContracts =
     !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));
@@ -1757,7 +1730,6 @@ export function runCiScope(
       `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
       `browser_ui=${browserUi}\n` +
-      `renderer_proof=${rendererProof}\n` +
       `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +

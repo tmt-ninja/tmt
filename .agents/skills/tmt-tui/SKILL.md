@@ -1,6 +1,6 @@
 ---
 name: tmt-tui
-description: Verify the internal TUI markup crate (`rust/crates/tmt-tui`) - XML admission, utilities, geometry, paint and components - and the Squad board parity baseline. Load when changing tmt-tui or board output. Owner - tmt-tui.
+description: Verify Go terminal markup, utilities, geometry, paint, components and board parity. Load when changing go/internal/tui, go/internal/tuicomponents or board output. Owner - tmt-tui.
 ---
 
 # Internal TUI markup (`tmt-tui`)
@@ -11,36 +11,33 @@ Ops paints with `go/internal/tui` and `go/internal/tuicomponents`. Board
 surfaces own application data and effects. Keep the drawing leaves independent
 of Ops and of terminal acquisition. `go/internal/archtest` checks package
 boundaries, and the [Ops surface map](../tmt-ops-dev/SKILL.md) identifies
-the board owners. The Rust crates still own the portable markup and WASM
-contracts. Run the frozen parity gate in the development reference below.
+the board owners. Run the parity checks in the development reference below.
 
 ## Terminal screen
 
-`components::terminal` shows another program's screen: `Screen` takes bytes and a size and
-publishes a `Frame` of cells (colours, attributes, wide characters, cursor, input modes; `caret` is
-the cursor cell even while the program hides it); `key_bytes`,
-`paste_bytes`, `wheel_bytes` and `is_leave` (Ctrl-\) are the bytes a key, a paste or a wheel turn
-sends back. It parses with `vt100` at the workspace pin (the parser that formats a built-in host's
-snapshot), keeps no scrollback and does no I/O, and it knows nothing of the stream that carries the
-bytes or of `tmt-pty-protocol`.
+`TerminalScreen` in `go/internal/tui` feeds program output into `go/internal/vt100`.
+`Frame()` copies visible cells, colours, attributes, wide characters, cursor and input
+modes. The caret remains available when the program hides the cursor.
+`TerminalKeyBytes`, `TerminalPasteBytes` and `TerminalWheelBytes` encode input for
+the current modes. `IsTerminalLeave` recognises `Ctrl-\`. The application owns transport.
 
 ## Dialogs
 
-A new overlay that asks, edits, chooses or shows uses `components::Dialog` and
+A new overlay that asks, edits, chooses or shows uses `tui.Dialog` and
 follows the [Dialogs](../../../design/cli-style.md#dialogs) rule.
 
 - Pick the kind by what the user does: `Confirm` for a yes/no with text (delete
   timer?), `Form` for fields (rename squad), `List` for choosing a row
   (snapshots), `ReadOnly` for reading (agent details).
-- `DialogState::key` and `DialogState::mouse` are the only key and mouse rule:
+- `DialogState.Key` and `DialogState.Mouse` are the only key and mouse rule:
   the application acts on the `DialogInput` they return (`Field`, `Content`,
   `Choose`, `Cancel`) and never reads Tab, Esc or an outside press itself.
-- `Dialog::areas` keeps the modal size rule; never compute a dialog rectangle by
-  hand. `Dialog::paint` frames it and paints the `Button` row; the application
-  paints the content and adds its field rectangles to `DialogHits.fields`.
+- `Dialog.Areas` keeps the modal size rule; never compute a dialog rectangle by
+  hand. `Dialog.Paint` frames it and paints the `Button` row; the application
+  paints the content and adds its field rectangles to `DialogHits.Fields`.
 - The application keeps drafts across a close and keeps a running operation going
   when its dialog hides.
-- Tests: the crate's dialog tests own the rule; a new Ops dialog adds its scene to
+- Tests: the package's dialog tests own the rule; a new Ops dialog adds its scene to
   the HOME oracle and a test that Esc and an outside press close it and that a
   draft survives reopen.
 
@@ -91,14 +88,12 @@ departure needs the TUI lead's decision on the issue.
 ## Admission rules
 
 - A new consumer, a new dependency, an app-neutral API change or any application
-  term in the crate needs tmt-lead review.
-  The architecture guard permits
-  XML parsing, borrowed JSON, shared style, private Taffy geometry and Ratatui
-  buffer painting; never core, adapters, CLI or extension behavior.
+  term in a drawing package needs tmt-lead review. Keep the package boundaries
+  enforced by `go/internal/archtest` and keep product behaviour in the application.
 - The leaf acquires nothing: no terminal, clock, settings persistence, markdown or
   provider data. Applications own data, effects, item cursors and terminal
   lifecycle.
 - Components implement the
   [full-screen interaction guideline](../../../design/cli-style.md#full-screen-interaction);
   application-owned descriptions and effective bindings supply their text.
-- Tokens use `tmt-cli-style::theme::Role`. No palette is resolved or copied here.
+- Tokens use `clistyle.Role`. No palette is resolved or copied here.

@@ -4,15 +4,15 @@ Maintained module reference. Commands and admitted spellings are in [development
 
 ## Pipeline
 
-1. **Structural admission** (`lib`, `style`): bounded XML (`MAX_BYTES` 256 KiB,
-   `MAX_DEPTH` 32, `MAX_NODES` 20,000) becomes a template with source locations,
+1. **Structural admission** (`Parse`, `style.go`): bounded XML (`MaxBytes` 256 KiB,
+   `MaxDepth` 32, `MaxNodes` 20,000) becomes a template with source locations,
    not a renderable scene. Declarations and excessive depth are refused before
    tree allocation. Static classes, wrap and literal tokens
-   compile into `style::CellStyle`, including every repeat template.
-2. **Binding** (`binding::compile`, `materialize`): `compile` checks an explicit
+   compile into `CellStyle`, including every repeat template.
+2. **Binding** (`CompileTemplate`, `Materialize`): `CompileTemplate` checks an explicit
    application schema, lexical dotted paths (root `$` and repeat aliases), stable
    IDs and application-owned source/format handles, including empty repeat
-   bodies. `materialize` borrows `serde_json::Value` data and checks referenced
+   bodies. `Materialize` reads the supplied data and checks referenced
    value kinds. Missing required paths are errors; null scalar text is absent.
    Direct binds retain display text; only the application's source adapter applies
    formats. Expansion is bounded to 20,000 nodes, 20,000 repeat iterations and
@@ -20,13 +20,13 @@ Maintained module reference. Commands and admitted spellings are in [development
    Borrowed text is charged before copying. Stable IDs are nonempty, nonnumeric
    strings of at most 256 bytes and use scoped components, never collection
    positions; semantic row IDs stay separate.
-3. **Geometry** (`geometry::layout`): materialized styles map into one private Taffy
+3. **Geometry** (`Layout`): materialized styles map into a whole-cell
    flex/grid computation. It borrows node identity/style, takes scalar intrinsic
    and wrap metrics, and returns whole-cell rectangles, content, ancestor clips
    and overflow/cut intent. Fractional spare cells are styled blanks inside hits.
    A cut grid cell keeps its logical width/height, shows at least four cells or
    hides whole. Percentages are CSS content-box shares with gaps added; CLI lists
-   keep their own after-gap base and rounding in `tmt-cli-style::grid`, and no
+   keep their own after-gap base and rounding in `go/internal/clistyle`, and no
    adapter joins the two policies.
    **Width-conditional layout** (`tmt-switch`): `<tmt-switch>` holds ordered
    `<tmt-case min="lg|md|sm">` branches and a final `<tmt-default>`; geometry lays out
@@ -38,7 +38,7 @@ Maintained module reference. Commands and admitted spellings are in [development
    one level per pass and a tree without a switch is laid out once. A case or default
    is not a box: its children join the parent in place, so grid items stay grid items
    and the result equals the hand-written markup of that branch. Admission accepts
-   only breakpoint names (`tmt_cli_style::breakpoint`), never numbers or `max`, and
+   only breakpoint names (`clistyle`), never numbers or `max`, and
    rejects cases that do not descend, duplicate `min`, a missing or non-final default,
    a switch without a case and a branch outside a switch. `hide-below="md"` on
    `tmt-row`, `tmt-col`, `tmt-cell` or `tmt-text` is the one-element form: the element
@@ -50,30 +50,29 @@ Maintained module reference. Commands and admitted spellings are in [development
    column that drops until the tracks fit, a hint list cut by measured text) are not
    steps; they stay with the application that measures.
 4. **Text and paint** (`text`, `paint`): `text` owns grapheme measurement and fitting
-   for markup; `paint` consumes geometry in preorder into a caller-owned Ratatui
-   buffer. Both use `Cell::text_width`, never the rounded spare cell. Cuts
+   for markup; `paint` consumes geometry in preorder into a caller-owned `Buffer`. Both use `LayoutCell.TextWidth`, never the rounded spare cell. Cuts
    ellipsize already measured lines without rewrapping (end or middle); a wide
    grapheme crossing a clip edge leaves styled blanks. Theme and Depth are
    injected; roles inherit and resolve through the shared screen adapter. The
-   caller supplies the complete selected-role style, or `paint_with`'s preorder-indexed
+   caller supplies the complete selected-role style, or `PaintWith`'s preorder-indexed
    callback for the full style and text alignment; selection policy stays with the
    application.
 5. **Hits**: hits borrow scoped IDs and semantic row IDs, inherit identity,
    intersect visible buffer clips, omit zero areas and resolve in reverse paint
    order.
 
-The portable WebAssembly wire contract and parity vector are in [`tmt-tui-wasm`](../../../../rust/crates/tmt-tui-wasm/README.md).
+Colab uses a TypeScript renderer. Its [frozen Rust fixture](../../../../extensions/tmt-colab/typescript/app/terminal-frame-assets/terminal-frame.json)
+pins the registry, grid and error bytes for the recorded inputs. Check width changes in both
+Go and TypeScript against the fixture. See [Colab verification](../../tmt-colab/references/design-systems.md).
 
 ## Pure design-system components
 
-The portable `tmt-tui-components` leaf, re-exported as `components::design_system`, measures and renders Serde props into a clipped cell
-grid carrying semantic foreground and background roles. It does no I/O or
-terminal integration. Each renderer returns its painted interaction regions;
-the caller owns state and actions. Row and column tracks compose fixed and fill
-space. `design_system_ratatui` resolves the supplied roles to the caller's look
-at the native buffer boundary. Snapshot tests pin the cells in four looks at five
-widths, including the narrow layouts. The existing board stacked chart uses this
-same component without changing its output. `PaneFrame` matches the boxed board
+`go/internal/tuicomponents` measures and renders typed props into a clipped
+cell grid carrying semantic foreground and background roles. Each renderer
+returns its painted interaction regions. The caller owns state and actions.
+Row and column tracks compose fixed and fill space. `tui.PaintCellGrid`
+resolves the supplied roles to the caller's look at the buffer boundary.
+The board stacked chart uses the same component. `PaneFrame` matches the boxed board
 frame; `Sparkline` renders exact buckets with a caller-supplied shared scale.
 `Mark` derives its role and emphasis from its state. `MoreHint` renders scroll
 counts with a trailing direction arrow and truncated non-scrollable counts as
@@ -97,7 +96,7 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
 - Modal sheets: a `Center` or `Docked` modal is a full-width sheet below the `md`
   breakpoint and nine tenths of the body from it (never wider than its authored
   demand). Breakpoint names and cell values come from `design/tokens/tokens.json`
-  through `tmt-cli-style::breakpoint`; callers ask the modal for its width instead of
+  through `clistyle`; callers ask the modal for its width instead of
   repeating the rule.
 - `Dialog` composes `Modal` chrome with a left-aligned `Button` row on the footer line, as every board dialog has.
   `DialogState` owns focus (`Field(i)` or the button cursor) and turns keys and presses
@@ -115,11 +114,11 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
   nearest enabled survivor after removal and reveals the whole wrapped row.
   List/table admission requires a row template and typed `id: StableId` and
   `disabled: Boolean` fields; table cells use existing grid tracks. Disabled and
-  empty rows cannot activate. Ordinary panes use `collection::compile/render`;
-  modal lists and picker slots use `surface::compile/render_list`. Clipped row
+  empty rows cannot activate. Ordinary panes use `CompileCollection` and `RenderCollection`;
+  modal lists and picker slots use `CompileSurface` and `RenderSurfaceList`. Clipped row
   maps retain the painted model and scroll offset, so stale mouse geometry cannot
   activate. Ordinary panes reserve a dim `N more ↓` line while content overflows. A modal
-  paints its read position only while its body overflows (`ScrollState::overflow_position`);
+  paints its read position only while its body overflows (`ScrollState.OverflowPosition`);
   a body that fits leaves the reserved position row blank, so no modal height or hit rect
   depends on it. A modal list's position counter (`1–5 of 5 · 2 more ↓`) counts the choosable rows, those not
   `disabled`, numbered from the first to the last one painted; a heading, or an action disabled
@@ -127,7 +126,7 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
 - `strip` paints one line of styled spans (left or right aligned) through the
   text owner's fitting, with no template, binding or geometry pass: a strip is
   one text cell per span, so each span is clipped to the room left, filled with
-  its style and fitted by `text::fit_line`. The caller supplies the resolved span
+  its style and fitted by `FitLine`. The caller supplies the resolved span
   styles, so it owns no role or selection policy and takes no Theme or Depth
   decision. Control characters are shown
   escaped, and the continuation cell of a wide grapheme carries its span's style.
@@ -143,7 +142,7 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
   replacing its trailing blanks without changing layout or presenting a terminal
   frame. `StatusLabel` takes complete caller text or a prefix and elapsed `Duration`;
   the caller also supplies an optional spinner frame index. Time, refresh acquisition
-  and frame presentation stay with the application. NO_COLOR (`Depth::None`) uses
+  and frame presentation stay with the application. NO_COLOR (`clistyle.NoColor`) uses
   steady `[busy]` text instead of animation. Rows and status can be composed into one
   completed buffer; collection replacement still computes its own geometry.
 - `Picker` delegates its bounded query editing to `Editor` and returns query changes,

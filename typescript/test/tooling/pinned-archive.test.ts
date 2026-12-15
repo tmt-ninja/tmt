@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 
-// Pinned release archives (nextest, wasm-bindgen) go through one action: a digest-keyed cache
+// Pinned release archives go through one action: a digest-keyed cache
 // stands in for the download, a miss retries within bounds, and the sha256 check runs on every
 // path before the cache is written or the tool is used (#6212).
 const root = new URL('../../../', import.meta.url);
@@ -80,13 +80,6 @@ describe('pinned tool callers', () => {
       url: 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz',
       sha256: '223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc',
       path: '${{ runner.temp }}/nextest-tool/tool.tar.gz',
-    },
-    {
-      file: '.github/workflows/ci.yml',
-      name: 'wasm-bindgen-0.2.128-x86_64-unknown-linux-musl',
-      url: 'https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.128/wasm-bindgen-0.2.128-x86_64-unknown-linux-musl.tar.gz',
-      sha256: 'b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f',
-      path: '${{ runner.temp }}/wasm-bindgen.tar.gz',
     },
   ];
 

@@ -970,7 +970,6 @@ fn fixture_publication_has_exactly_four_dev_consumers_and_no_product_edges() {
         "tmt-core",
         "tmt-remote",
         "tmt-invoke",
-        "tmt-tui",
         "tmt-office-model",
         "tmt-office-storage",
         "tmt-office-pairing",
@@ -1773,7 +1772,7 @@ fn extension_state_is_a_leaf_with_reviewed_consumers() {
 
 /// Every workspace package, so a consumer cannot be forgotten or misspelled: a
 /// misspelled name would be refused as an unreviewed package, not for the leaf.
-const WORKSPACE_PACKAGES: [&str; 19] = [
+const WORKSPACE_PACKAGES: [&str; 18] = [
     "tmt-job-calendar",
     "tmt-core",
     "tmt-adapters",
@@ -1786,7 +1785,6 @@ const WORKSPACE_PACKAGES: [&str; 19] = [
     "tmt-driver-herdr",
     "tmt-invoke",
     "tmt-extension-state",
-    "tmt-tui",
     "tmt-test-support",
     "tmt-release-tool",
     "tmt-sys",
@@ -2149,7 +2147,7 @@ fn invoke_is_a_leaf_even_in_tests_builds_and_target_dependencies() {
 }
 
 #[test]
-fn tui_admission_is_an_internal_presentation_leaf() {
+fn runtime_crates_reject_taffy() {
     for owner in [
         "tmt-core",
         "tmt-adapters",
@@ -2165,143 +2163,6 @@ fn tui_admission_is_an_internal_presentation_leaf() {
             .is_empty()
         );
     }
-
-    for name in [
-        "roxmltree",
-        "serde",
-        "serde_json",
-        "tmt-cli-style",
-        "taffy",
-        "ratatui",
-        "unicode-width",
-        "unicode-segmentation",
-    ] {
-        assert!(
-            policy::dependency_violations(&package(
-                "tmt-tui",
-                vec![dependency(name, "normal", None, None)]
-            ))
-            .is_empty()
-        );
-    }
-    for kind in ["normal", "dev", "build"] {
-        for name in ["tmt-core", "tmt-adapters", "tmt-cli"] {
-            assert_eq!(
-                policy::dependency_violations(&package(
-                    "tmt-tui",
-                    vec![dependency(name, kind, Some("cfg(unix)"), None)]
-                ))
-                .len(),
-                1
-            );
-        }
-    }
-    for owner in [
-        "tmt-core",
-        "tmt-adapters",
-        "tmt-cli",
-        "tmt-cli-style",
-        "tmt-remote",
-    ] {
-        assert_eq!(
-            policy::dependency_violations(&package(
-                owner,
-                vec![
-                    dependency("tmt-tui", "normal", None, None),
-                    dependency("tmt-tui", "dev", None, None),
-                ]
-            ))
-            .len(),
-            2
-        );
-        assert!(
-            !policy::source_violations(&[syntax(owner, "lib.rs", "use tmt_tui::parse;")])
-                .is_empty()
-        );
-    }
-    for owner in ["tmt-core", "tmt-adapters", "tmt-cli"] {
-        assert!(
-            !policy::source_violations(&[syntax(
-                "tmt-tui",
-                "lib.rs",
-                &format!("use {}::value;", owner.replace('-', "_"))
-            )])
-            .is_empty()
-        );
-    }
-    assert_exact(
-        &[syntax("tmt-tui", "lib.rs", "use tmt_cli_style::Role;")],
-        &[],
-    );
-    assert_eq!(
-        policy::source_violations(&[syntax("tmt-tui", "lib.rs", "use tmt_core::identity;")]).len(),
-        1
-    );
-    assert_eq!(
-        policy::dependency_violations(&package(
-            "tmt-tui",
-            vec![dependency("roxmltree", "normal", None, Some("alias"))]
-        ))
-        .len(),
-        1
-    );
-}
-
-#[test]
-fn pure_tui_components_reject_terminal_dependencies_and_imports() {
-    for dependency_name in ["ratatui", "crossterm", "tmt-core"] {
-        assert!(
-            !policy::dependency_violations(&package(
-                "tmt-tui-components",
-                vec![dependency(dependency_name, "normal", None, None)]
-            ))
-            .is_empty()
-        );
-        assert!(
-            !policy::source_violations(&[syntax(
-                "tmt-tui-components",
-                "lib.rs",
-                &format!("use {}::Thing;", dependency_name.replace('-', "_"))
-            )])
-            .is_empty()
-        );
-    }
-    let mut style = dependency("tmt-cli-style", "normal", None, None);
-    style["uses_default_features"] = json!(true);
-    assert!(
-        !policy::dependency_violations(&package("tmt-tui-components", vec![style.clone()]))
-            .is_empty()
-    );
-    style["uses_default_features"] = json!(false);
-    assert!(policy::dependency_violations(&package("tmt-tui-components", vec![style])).is_empty());
-}
-
-#[test]
-fn wasm_component_renderer_cannot_reach_terminal_or_core_crates() {
-    for dependency_name in ["ratatui", "crossterm", "tmt-core", "tmt-tui"] {
-        assert!(
-            !policy::dependency_violations(&package(
-                "tmt-tui-wasm",
-                vec![dependency(dependency_name, "normal", None, None)]
-            ))
-            .is_empty()
-        );
-        assert!(
-            !policy::source_violations(&[syntax(
-                "tmt-tui-wasm",
-                "lib.rs",
-                &format!("use {}::Thing;", dependency_name.replace('-', "_"))
-            )])
-            .is_empty()
-        );
-    }
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-tui-wasm",
-            vec![dependency("tmt-tui-components", "normal", None, None)]
-        ))
-        .is_empty()
-    );
 }
 
 #[test]

@@ -150,9 +150,10 @@ Core storage and user configuration. New public APIs need Core review.
 
 `go/cmd/tmt-ops` runs the board and commands in `go/internal/ops`. Its `run` package owns
 terminal and process I/O. Workers handle acquisition and effects. Board paint and input do no I/O.
-Rust's portable `tmt-tui-components` has no terminal dependencies. `tmt-tui-wasm` exposes its
-bounded role-only wire format. The native adapter `tmt-tui` has no product dependencies and
-acquires no terminal, clock, persistence or provider data. Applications own their data, effects and terminal lifecycle.
+The Go board uses `go/internal/tuicomponents` for role-based cell grids and
+`go/internal/tui` for markup, layout, input and painting. Applications own data,
+effects and terminal lifecycle. Colab renders TerminalFrame in the verified TypeScript
+UI chunk. Its frozen Rust fixture pins the registry, grid and error bytes.
 
 The [Ops skill](.agents/skills/tmt-ops-dev/SKILL.md) owns workspace, discovery,
 checklist and worker mechanics; [tmt-tui](.agents/skills/tmt-tui/SKILL.md) owns the

@@ -32,7 +32,6 @@ const DEV_DEPENDENCIES: &[(&str, &str, Option<&str>)] = &[
     ("tmt-cli-style", "crossterm", None), // table terminal-style assertions
     ("tmt-cli-style", "insta", None),  // rendering snapshots
     ("tmt-cli-style", "serde_json", None), // theme serialization assertions
-    ("tmt-tui-components", "serde_json", None), // component props round trips
     ("tmt-test-support", "signal-hook", None), // native Colab verifier fixture shutdown
     // Verified pidfd cleanup in runtime-caller-fixture.
     ("tmt-adapters", "rustix", Some("cfg(target_os = \"linux\")")),
@@ -154,36 +153,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
         "tmt-test-support" => &["tmt-invoke"],
         // Private release tooling owns only TOML edits and their JSON transport.
         "tmt-release-tool" => &["serde_json", "toml_edit"],
-        // The wasm leaf adds only its JS boundary and grapheme bounds to the components.
-        "tmt-tui-wasm" => &[
-            "js-sys",
-            "serde",
-            "serde_json",
-            "tmt-tui-components",
-            "unicode-segmentation",
-            "wasm-bindgen",
-        ],
-        // Taffy owns flex/grid geometry; text owns shared grapheme measurement/fitting.
-        "tmt-tui-components" => &[
-            "serde",
-            "unicode-width",
-            "unicode-segmentation",
-            "tmt-cli-style",
-        ],
-        "tmt-tui" => &[
-            "tmt-tui-components",
-            "roxmltree",
-            // Pure design-system props serialize independently of terminal painting.
-            "serde",
-            "serde_json",
-            "tmt-cli-style",
-            "taffy",
-            "ratatui",
-            "unicode-width",
-            "unicode-segmentation",
-            // One terminal-screen parser for a built-in host's stream; the pin Core uses (#4606).
-            "vt100",
-        ],
         "tmt-colab" => &[
             "ureq", // Owner-confirmed design-system library intake only (#7450).
             "tungstenite",
@@ -277,7 +246,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
                 return Some(format!("{name}: release tooling ({dependency}) cannot be a product dependency"));
             }
             if d["kind"] == "dev"
-                && !["tmt-invoke", "tmt-tui", "tmt-extension-state", "tmt-extension-objects"]
+                && !["tmt-invoke", "tmt-extension-state", "tmt-extension-objects"]
                     .contains(&name) {
                 let target = d["target"].as_str();
                 let entry = format!("({name:?}, {dependency:?}, {target:?}),");
@@ -313,9 +282,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             let calendar_edge = (dependency == "tmt-job-calendar" || name == "tmt-job-calendar")
                 && (!((d["kind"].is_null() || d["kind"] == "normal") && d["target"].is_null())
                     || (dependency == "tmt-job-calendar" && name != "tmt-adapters"));
-            let component_style_defaults = name == "tmt-tui-components"
-                && dependency == "tmt-cli-style" && d["uses_default_features"] == true;
-            let unreviewed = component_style_defaults || !allowed.contains(&dependency)
+            let unreviewed = !allowed.contains(&dependency)
                 || state_consumer_only
                 || calendar_edge
                 || carrier_only
@@ -855,52 +822,6 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
             {
                 violations.push(format!(
                     "{location}: unreviewed extension objects consumer {}",
-                    source.package
-                ));
-            }
-            if source.package == "tmt-tui"
-                && root.starts_with("tmt_")
-                && !["tmt_tui", "tmt_tui_components", "tmt_cli_style"].contains(&root)
-            {
-                violations.push(format!(
-                    "{location}: TUI leaf cannot reach {}",
-                    path.join("::")
-                ));
-            }
-            if source.package == "tmt-tui-components"
-                && (root == "ratatui"
-                    || root == "crossterm"
-                    || (root.starts_with("tmt_") && root != "tmt_cli_style"))
-            {
-                violations.push(format!(
-                    "{location}: pure TUI components cannot reach {}",
-                    path.join("::")
-                ));
-            }
-            if source.package == "tmt-tui-wasm"
-                && (root == "ratatui"
-                    || root == "crossterm"
-                    || (root.starts_with("tmt_")
-                        && root != "tmt_tui_components"
-                        && root != "tmt_tui_wasm"))
-            {
-                violations.push(format!(
-                    "{location}: wasm components cannot reach {}",
-                    path.join("::")
-                ));
-            }
-            if root == "tmt_tui_components"
-                && !["tmt-tui-components", "tmt-tui", "tmt-tui-wasm"]
-                    .contains(&source.package.as_str())
-            {
-                violations.push(format!(
-                    "{location}: unreviewed TUI components consumer {}",
-                    source.package
-                ));
-            }
-            if root == "tmt_tui" && source.package != "tmt-tui" {
-                violations.push(format!(
-                    "{location}: unreviewed TUI consumer {}",
                     source.package
                 ));
             }

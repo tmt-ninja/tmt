@@ -83,8 +83,7 @@ mkdir -p target/native-notices
 # Resolve a vendored local file clarification instead, without mutating Cargo's registry or
 # license text. Each row is "crate version file"; about.toml carries the matching
 # [crate.clarify] checksum and a __TMT_<CRATE>_LICENSE__ path token.
-vendored_licenses='taffy 0.7.7 LICENSE.md
-yrs 0.28.0 LICENSE'
+vendored_licenses='yrs 0.28.0 LICENSE'
 cp about.toml target/native-notices/about.toml
 while read -r crate version file; do
   awk -v name="$crate" -v version="$version" '
