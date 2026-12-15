@@ -26,7 +26,8 @@ import (
 //	MOCK_INPUT    stdin (default) or message: how the body reaches reply
 //	MOCK_BODY     a file whose exact bytes are every reply's body; default
 //	              "mock-agent response: <message>"
-//	MOCK_GATE     1: wait for $MOCK_DIR/<id>.release before replying
+//	MOCK_GATE     1: wait for $MOCK_DIR/<id>.release (or release, which
+//	              opens the gate for every request) before replying
 //	MOCK_HOLD     1: after a committed reply, wait for <id>.closed before
 //	              recording "submitted", like a reply child held open
 //	MOCK_AFTER    retry (identical second reply), conflict (different
@@ -46,9 +47,9 @@ reply() { # reply <file> <request> <receipt> <body file>
 		"$MOCK_TMT" reply "$2" --receipt "$3" --stdin --json < "$4" > "$d/$1" 2> "$d/$1.err"
 	fi
 }
-await() { # await <file>: bounded wait for a test-owned release file
+await() { # await <file> [<file>]: bounded wait for a test-owned release file
 	n=0
-	while [ ! -e "$1" ]; do
+	while [ ! -e "$1" ] && [ ! -e "${2:-$1}" ]; do
 		n=$((n + 1)); [ "$n" -le 1000 ] || { event timeout "$1"; exit 1; }
 		sleep 0.01
 	done
@@ -62,7 +63,7 @@ answer() { # answer <request> <receipt>, after <id>.message exists
 	esac
 	if [ -n "${MOCK_BODY-}" ]; then cp "$MOCK_BODY" "$d/$id.body"
 	else { printf 'mock-agent response: '; cat "$d/$id.message"; } > "$d/$id.body"; fi
-	[ "${MOCK_GATE-}" = 1 ] && await "$d/$id.release"
+	[ "${MOCK_GATE-}" = 1 ] && await "$d/$id.release" "$d/release"
 	target=$id; [ "${MOCK_AFTER-}" = wrong-id ] && target=$id-wrong
 	if ! reply "$id.reply" "$target" "$2" "$d/$id.body"; then event failure "$id"; return; fi
 	[ "${MOCK_HOLD-}" = 1 ] && { event committed "$id"; await "$d/$id.closed"; }
@@ -227,4 +228,22 @@ func (m *mockAgent) inputLines(line string) int {
 func (m *mockAgent) release(name string) {
 	m.t.Helper()
 	writeFixture(m.t, filepath.Join(m.dir, name), "")
+}
+
+// agentWorld is the e2e fixture's own pane: a mock agent on a fresh private
+// server, and a caller whose pane is that agent, so commands run "inside"
+// it as the e2e runCli does. base is the server's first pane, running cat.
+func (w *cliProcessWorld) agentWorld(settings map[string]string) (inPane *cliProcessWorld, agent *mockAgent, base *cliProcessWorld) {
+	w.t.Helper()
+	base, server := w.catCaller()
+	agent = w.mockAgent(base, server, settings)
+	return agent.caller(base), agent, base
+}
+
+// caller is base moved into the agent's pane.
+func (m *mockAgent) caller(base *cliProcessWorld) *cliProcessWorld {
+	in := *base
+	in.env = maps.Clone(base.env)
+	in.env["TMUX_PANE"] = m.pane
+	return &in
 }
