@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -233,6 +234,62 @@ func TestRequestStateProcess(t *testing.T) {
 			}
 			if final := w.liveAttempts(); countRows(final, func(row map[string]any) bool { return row["wait_active"] == int64(0) }) != 2 {
 				t.Fatalf("final attempts %v", final)
+			}
+		})
+	})
+
+	// Ported: consumes uncertain submit cadence once and preserves the next
+	// actual payload.
+	t.Run("uncertain submit cadence", func(t *testing.T) {
+		t.Parallel()
+		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			caller, agent := talkWorld(t, w, nil)
+			bound := *caller
+			bound.env = maps.Clone(caller.env)
+			bound.env["TMUX_PANE"] = agent.pane
+			id := bound.jsonCommand("name", "Receiver")["id"].(string)
+			bound.jsonCommand("preamble", "set", "Receiver", "Review carefully.")
+			bound.jsonCommand("config", "set", "preambleEvery", "3")
+			traced, trace := traceTmux(t, bound.outside())
+			traced.env["TMT_TEST_TRANSPORT_FAULT"] = "submit"
+			uncertain := traced.run("talk", "RECEIVER", "uncertain first input", "--timeout", "8", "--json")
+			doc := w.documentOf(uncertain, nil)
+			if uncertain.ExitCode != 1 || len(uncertain.Stderr) != 0 || field(doc, "error.code") != "DELIVERY_UNCERTAIN" || field(doc, "error.stage") != "submit" {
+				t.Fatalf("uncertain %+v %v", uncertain, doc)
+			}
+			first := agent.requestFor("[SYSTEM: Review carefully.]\nuncertain first input")
+			agent.waitEvent("submitted", first)
+			attempts := w.talkAttempts()
+			if len(attempts) != 1 {
+				t.Fatalf("attempts %v", attempts)
+			}
+			requireSubset(t, attempts[0], map[string]any{"request_id": first, "status": "queued", "route_kind": "inbox",
+				"wake_state": "uncertain", "wait_active": int64(0), "inject_preamble": int64(1)})
+			if got := w.preambleCount(id); got != int64(1) {
+				t.Fatalf("cadence %v", got)
+			}
+			next := bound.jsonCommand("talk", agent.pane, "second actual input", "--timeout", "8")
+			nextID := next["requestId"].(string)
+			if next["status"] != "completed" || agent.file(nextID+".message") != "second actual input" {
+				t.Fatalf("next %v, delivered %q", next, agent.file(nextID+".message"))
+			}
+			agent.waitEvent("submitted", nextID)
+			if got := w.preambleCount(id); got != int64(2) {
+				t.Fatalf("cadence %v", got)
+			}
+			requireSubset(t, attemptOf(t, w.talkAttempts(), nextID), map[string]any{"status": "queued", "route_kind": "inbox",
+				"wake_state": "sent", "wait_active": int64(0), "inject_preamble": int64(0)})
+			if n := strings.Count(agent.file("events"), "request "); n != 2 {
+				t.Fatalf("requests %d: %q", n, agent.events())
+			}
+			submits := 0
+			for _, line := range trace.invocations() {
+				if name, args, _ := strings.Cut(line, "\t"); name == "send-keys" && strings.HasSuffix(args, " Enter") {
+					submits++
+				}
+			}
+			if submits != 1 {
+				t.Fatalf("submits %d in %q", submits, trace.invocations())
 			}
 		})
 	})
