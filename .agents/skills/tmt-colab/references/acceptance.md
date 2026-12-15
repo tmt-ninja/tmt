@@ -310,7 +310,7 @@ The clock cannot move on a real binary, so staging expiry and quota stay at conf
 
 ### Frozen-binary protocol
 
-1. Build the SPA and `tmt-cli`, `tmt-remote` and `tmt-colab` once from the delivered head and
+1. Build the SPA and Go `tmt`, `tmt-remote` and `tmt-colab` once from the delivered head and
    copy the three binaries into a dedicated directory; record the head, each binary's SHA256 and
    the served asset hashes.
 2. Run `storage-lifecycle`, `attachments`, `object-channel` and `export` twice with

@@ -114,7 +114,7 @@ membership and revocation cuts still apply. Fresh `author()` and the actual call
   test binary and hides the rest. Timing-sensitive decoder tests can fail under load; rerun
   them alone before treating one as a regression.
 - Run the architecture test on every Rust push:
-  `cargo test --offline --locked -p tmt-cli --test architecture`.
+  `cargo test --offline --locked -p tmt-test-support --test architecture`.
 - Regenerate frozen vectors only with their Python oracle in a throwaway virtualenv with
   `cryptography`, never `--write` outside a reviewed regeneration.
 

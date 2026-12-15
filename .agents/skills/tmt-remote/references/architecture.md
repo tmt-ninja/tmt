@@ -280,7 +280,7 @@ configuration. Its checks:
 (cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore)
 (cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-colab --test state)
 (cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-extension-state -p tmt-extension-serve -p tmt-colab --all-targets -- -D warnings)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-cli --test architecture)
+(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-test-support --test architecture)
 ```
 
 Synced publication tests prove filesystem behavior, not power-loss recovery.
@@ -296,5 +296,5 @@ backend limits. Its tests are in-crate, so run it alone and keep it in the archi
 
 ```bash
 (cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-extension-objects)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-cli --test architecture)
+(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-test-support --test architecture)
 ```

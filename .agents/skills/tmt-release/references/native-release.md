@@ -81,7 +81,7 @@ Every native product archive carries its executable, `LICENSE`, `NATIVE-INSTALL.
 and `THIRD-PARTY-NOTICES.txt`. The CLI may also carry optional companion executables;
 A component declaring `skills: true` in `.github/components.json` additionally carries its
 skills tree. The installer enforces inventory in
-`tmt-core`'s `native_install/product.rs`: adding, renaming or dropping an entry
+`go/internal/adapters/install`: adding, renaming or dropping an entry
 changes the installer contract and needs upgrade proof.
 Extension archives carry generated `TMT-USES.json`; Core owns its format and installer
 validation in [`extension-api.md`](../../../../contracts/extension-api.md#optional-cross-extension-uses).

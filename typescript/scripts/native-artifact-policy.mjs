@@ -18,8 +18,8 @@ const executables = {
 };
 /**
  * Executables a product's archive may carry beside its own, installed with
- * it and recorded in its receipt. Mirrors Product::companions() in
- * rust/crates/tmt-core/src/native_install/product.rs. As in the installer,
+ * it and recorded in its receipt. Mirrors the Go CLI inventory checks in
+ * go/internal/adapters/install. As in the installer,
  * an archive is read against its own manifest: a companion is optional, and
  * one the manifest declares must be archived and executable. A release built
  * here must declare them all (verify-native-artifact.mjs), while published

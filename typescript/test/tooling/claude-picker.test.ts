@@ -145,16 +145,13 @@ it('publishes the picker through the repository marketplace that the install hin
   expect(entry.source).toBe('./drivers/claude/plugins/tmt-picker');
   const manifest = readJson(`${entry.source}/.claude-plugin/plugin.json`);
   expect(manifest.name).toBe(entry.name);
-  const hint = readFileSync(
-    path.join(root, 'rust/crates/tmt-adapters/src/drivers/claude/picker.rs'),
-    'utf8'
-  );
+  const hint = readFileSync(path.join(root, 'go/internal/adapters/install/picker.go'), 'utf8');
   const official = readFileSync(
-    path.join(root, 'rust/crates/tmt-core/src/native_install.rs'),
+    path.join(root, 'go/internal/adapters/release/github.go'),
     'utf8'
-  ).match(/pub const OFFICIAL_REPOSITORY: &str = "([^"]+)";/)?.[1];
+  ).match(/^\s*repository = "([^"]+)"$/m)?.[1];
   expect(official).toMatch(/^[\w.-]+\/[\w.-]+$/);
-  expect(hint).toContain('claude plugin marketplace add {OFFICIAL_REPOSITORY} &&');
+  expect(hint).toContain(`claude plugin marketplace add ${official} &&`);
   expect(hint).toContain(`claude plugin install ${entry.name}@${marketplace.name}"`);
 });
 

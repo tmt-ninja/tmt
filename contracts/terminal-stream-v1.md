@@ -7,8 +7,8 @@ owner-only, and it grants no authority over identities, requests or delivery: th
 stay with Core, which uses separate control frames on the same socket that a stream
 client never sends.
 
-The frames are defined by the dependency-free `tmt-pty-protocol` crate; this
-contract owns their meaning. A client needs that crate (or the table below) and a
+The frames are defined by the `go/internal/ptyprotocol` package; this
+contract owns their meaning. A client needs that package (or the table below) and a
 terminal parser, nothing from Core. Use the same parser the workspace uses,
 `vt100` at `=0.16.2` (the workspace pin), so a snapshot and live output are read by
 the code that produced them.

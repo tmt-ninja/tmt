@@ -170,7 +170,7 @@ The CLI verifies real archive upgrades through its Go release and install adapte
 Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
 and [records](contracts/release-index-v1.md) bind release bytes to identity.
 Archive, installer, verifier, publication, compiled schema and PR producer/cleanup sources belong to [tmt-release](.agents/skills/tmt-release/SKILL.md).
-`rust/about.toml` owns the Rust extension and driver dependency license policy. Browser-build
+`rust/about.toml` owns the Rust dependency license policy. Browser-build
 verification uses Vite's emitted metadata, kept outside served and archived inventories.
 
 ### Main release cuts

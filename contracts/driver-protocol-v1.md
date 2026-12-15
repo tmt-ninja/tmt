@@ -4,12 +4,12 @@ A driver is an executable that tells TMT about something TMT does not build
 in. A host driver (`kind: "host"`) knows a terminal host, for example Herdr.
 A runtime driver (`kind: "runtime"`) knows a coding agent: how to recognize
 its command, read its hooks, resume its sessions and find its files. This
-document owns the wire format. The `tmt-driver-protocol` crate encodes it,
+document owns the wire format. The `go/internal/driverprotocol` package encodes it,
 and guides link here instead of repeating it.
 
 **Status:**
 
-- **Host drivers:** the format, the crate, the approval registry and the
+- **Host drivers:** the format, the package, the approval registry and the
   client that runs one driver call exist. Core uses an approved driver for its
   host: it finds the caller's pane through `caller` and explicit targets
   through `resolve-target`, lists bindings through `snapshot`, discovers

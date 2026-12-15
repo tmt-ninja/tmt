@@ -148,10 +148,10 @@ Builds on which the channel was exercised against the real provider are recorded
 | 2.1.285 | the #329 spike (live session, `notifications/claude/channel` reaches an idle or mid-tool session) |
 
 Lowering the minimum or accepting another major line needs recorded evidence and a
-reviewed change to `drivers::claude::channel::MINIMUM_VERSION`. Drift is detected by
+reviewed change to `go/internal/adapters/channel/plan.go`. Drift is detected by
 contract tests over the frozen constants and the range rule and by the opt-in
-developer check
-`cargo run --locked -p tmt-adapters --example channel-contract -- /absolute/claude`,
+developer check from `go/`
+`env -u TMUX -u TMUX_PANE go test -count=1 -tags nativecompat,providercontract ./internal/adapters/drivers -run '^TestProviderChannelContract$' -args -claude /absolute/claude`,
 which runs only `--version` and `--help`, fails when the version is outside the
 range or `--help` no longer documents `--mcp-config`, and says when the build is
 accepted but untested. Claude 2.1.285 does not list
@@ -159,7 +159,7 @@ accepted but untested. Claude 2.1.285 does not list
 covered only by the spike evidence and the handshake. The check passes against the
 installed 2.1.286 (`--version` and `--help` only); no recorded session proof exists
 for it yet, so it is accepted but not in `TESTED_VERSIONS`. This range is separate
-from `runtime-contract`, whose resume pin is a different provider version.
+from `TestProviderResumeContract`, whose resume pin is a different provider version.
 
 ## Channel endpoint and enrollment record
 

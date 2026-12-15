@@ -8,8 +8,8 @@ Shared native selection, isolation and fixture-build rules are in
 With the supported Claude Code and Codex CLI executables already installed:
 
 ```bash
-cargo run --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example runtime-contract -- /absolute/claude /absolute/codex
-cargo run --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example channel-contract -- /absolute/claude
+(cd go && env -u TMUX -u TMUX_PANE go test -count=1 -tags nativecompat,providercontract ./internal/adapters/drivers -run '^TestProviderResumeContract$' -args -claude /absolute/claude -codex /absolute/codex)
+(cd go && env -u TMUX -u TMUX_PANE go test -count=1 -tags nativecompat,providercontract ./internal/adapters/drivers -run '^TestProviderChannelContract$' -args -claude /absolute/claude)
 ```
 
 They run only `--version` and the generated resume or `--help` arguments, fail outside
@@ -56,16 +56,12 @@ Driver checks (`tmt-driver-herdr`, independently versioned):
 ```bash
 (cd go && go test -tags nativecompat ./cmd/tmt-driver-herdr ./internal/archtest)
 (cd go && go vet -tags nativecompat ./cmd/tmt-driver-herdr ./internal/adapters/herdr)
-(cd rust && cargo clippy --locked -p tmt-cli --all-targets -- -D warnings)
-(cd rust && cargo test --locked -p tmt-adapters --lib host::external)
-(cd rust && cargo test --locked -p tmt-cli --test architecture)
+(cd go && env -u TMUX -u TMUX_PANE go test -tags nativecompat ./internal/adapters/host ./internal/driverprotocol ./internal/hostgrammar)
+(cd go && env -u TMUX -u TMUX_PANE go test -tags nativecompat ./internal/cli -run 'Test(FixedPathDriverInstall|ShippedHerdrApproval|ShippedHostApproval)')
 ```
 
-Without `TMT_TEST_HERDR` only the stand-in conformance case runs. A change to
-`tmt-driver-protocol` (wire types, decoding, `serve`, either conformance harness) also
-runs `cargo test --locked -p tmt-driver-protocol`. Runtime approval is checked with
-`cargo test --locked -p tmt-cli --test driver_command`; `DriverProcess::locations` is the
-shared `within(home)` admission boundary.
+Without `TMT_TEST_HERDR` use the stand-in conformance cases. The host adapter
+owns approval in `go/internal/adapters/host/driver_approval.go`.
 
 ## Context and inbox
 
