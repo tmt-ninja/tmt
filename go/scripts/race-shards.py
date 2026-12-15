@@ -1,4 +1,4 @@
-"""Run one race shard or verify their complete top-level test inventory."""
+"""Partition Go packages, run each test in its assigned mode and verify the receipts."""
 
 import json
 import math
@@ -31,6 +31,106 @@ GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
 TERMINAL = {"pass", "skip", "fail"}
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/go.yml"
 DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
+
+
+# Keep full owners in sync with archtest's production goroutine allowlist.
+RACE_PACKAGES = frozenset({
+    "internal/extobjects/carrier", "internal/ops/run",
+    *(f"internal/adapters/{name}" for name in (
+        "channel", "extserve", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
+    )),
+})
+
+# Only these top-level identities move out of their package's ordinary run.
+TARGETS = {
+    CLI: {
+        "TestConfigProcessConcurrentLocalWritesKeepOpaqueData",
+        "TestEmbeddedCodexResumeWaitsForFlusher",
+        "TestLegacyDigestNoticeHasOneExclusivePrivateWinner",
+        "TestAgentNamingFinishReturnsTheOutcomeOfAnEndedWorkerOnly",
+    },
+    STORAGE: {
+        "TestHookWriterReserveScopesBusyTimeout",
+        "TestBoundedReadRestoresWriterBusyTimeout",
+        "TestConcurrentFreshOpen",
+        "TestConcurrentRoomJoinsPreserveExistingRoster",
+        "TestProviderFormsOrderScopeAndMarkSentOnce",
+        "TestRoomDispatchReceiptFailureRollsBackAndRetryPublishesOnce",
+    },
+    "internal/adapters/remote/session": {
+        "TestConcurrentDuplicateHasOneAdmissionWinner",
+        "TestConcurrentSessionsShareOneDeviceJournalAndIdempotentAck",
+    },
+    "internal/adapters/remote/objects": {"TestConcurrentReservation"},
+}
+
+
+def targets(module):
+    return {(f"{module}/{pkg}", name) for pkg, names in TARGETS.items() for name in names}
+
+
+def pattern(names):
+    return "^(" + "|".join(map(re.escape, sorted(names))) + ")$"
+
+
+def ordinary_skip(budget, packages):
+    names = [name for pkg in packages for name in TARGETS[pkg]]
+    return budget if not names else budget + "|" + pattern(names)
+
+
+def full_race():
+    return os.environ.get("GO_FULL_RACE") == "true"
+
+
+def partition(module, packages):
+    all_packages = set(packages)
+    race = {f"{module}/{p}" for p in RACE_PACKAGES}
+    required = race | {f"{module}/{p}" for p in TARGETS}
+    if len(all_packages) != len(packages) or not required <= all_packages:
+        raise ValueError(f"Invalid Go package inventory, missing: {sorted(required - all_packages)}")
+    return (all_packages, set()) if full_race() else (race, all_packages - race)
+
+
+def package_list(tags=()):
+    return subprocess.check_output(["go", "list", *tags, "./..."], text=True).splitlines()
+
+
+def concurrent(output):
+    tags = ["-tags", os.environ["ORDINARY_TAGS"]] if os.environ.get("ORDINARY_TAGS") else []
+    command = [*GO_RACE, *tags]
+    module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    packages = package_list(tags)
+    owners, _ = partition(module, packages)
+    budget = budget_pattern()
+    expected = list_tests(sorted(owners), command)
+    exact(owners, {pkg for pkg, _ in expected}, "concurrent package inventory")
+    expected |= targets(module)
+    if any(budget.fullmatch(name) for _, name in expected):
+        raise ValueError("Concurrent owners overlap the isolated workspace budget")
+    status, started, finished = record_tests(command, "25m", sorted(owners))
+    for package, names in TARGETS.items():
+        if status:
+            break
+        code, runs, results = record_tests(command, "25m", ["-run", pattern(names), f"./{package}"])
+        started.update(runs)
+        finished.update(results)
+        status = code
+    write_receipt(output, module, status, started, finished, inventory=sorted(expected),
+                  assigned=sorted(expected), allPackages=packages, packages=sorted(owners))
+    if not status:
+        exact(expected, started, "concurrent starts")
+        exact(expected, set(finished), "concurrent results")
+        report(f"Concurrent: {len(expected)} identities, "
+               f"{sum(state == 'skip' for state, _ in finished.values())} skipped.")
+    return status
+
+
+def budget_packages(packages):
+    roots = os.environ["WORKSPACE_BUDGET_PACKAGES"].split()
+    selected = sorted(p for p in packages if any(p.endswith(root[1:]) for root in roots))
+    if not selected:
+        raise ValueError("No workspace budget packages for this mode")
+    return selected
 
 
 def budget_pattern():
@@ -189,19 +289,18 @@ def run(shard, output):
     weights = duration_weights()
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
     if shard == "remainder":
-        packages = subprocess.check_output(["go", "list", "-race", "./..."], text=True).splitlines()
+        all_packages = package_list()
+        packages, _ = partition(module, all_packages)
         excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
-        if any(packages.count(package) != 1 for package in excluded):
-            raise ValueError("split package missing or duplicated in the original race package list")
         with tempfile.TemporaryDirectory(prefix="go-race-cli-") as tmp:
             start = time.monotonic()
             subprocess.run(["go", "test", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), f"./{CLI}"], check=True)
             report(f"Race remainder CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
         start = time.monotonic()
-        inventory = list_tests(["./..."])
-        args = ["-skip", budget, *[p for p in packages if p not in excluded]]
+        inventory = list_tests(sorted(packages))
+        args = ["-skip", budget, *sorted(packages - excluded)]
     elif shard == "workspace":
-        packages = os.environ["WORKSPACE_BUDGET_PACKAGES"].split()
+        packages = budget_packages(partition(module, package_list())[0])
         start = time.monotonic()
         inventory = list_tests(packages)
         args = ["-p", "1", "-run", budget, *packages]
@@ -221,13 +320,13 @@ def run(shard, output):
     expected = select(inventory, shard, module, weights)
     if not expected:
         raise ValueError(f"empty race shard: {shard}")
-    if shard == "workspace" and len(expected) != int(os.environ["WORKSPACE_BUDGET_COUNT"]):
-        raise ValueError(f"workspace budget list matches {len(expected)} tests")
     start = time.monotonic()
     status, runs, finished = record_tests(GO_RACE, "25m", args)
     report(f"Race {shard} test command: {time.monotonic() - start:.2f}s.")
     write_receipt(output, module, status, runs, finished,
                   inventory=sorted(inventory) if shard == "remainder" else None,
+                  packages=sorted(packages) if shard == "remainder" else None,
+                  allPackages=all_packages if shard == "remainder" else None,
                   assigned=sorted(expected))
     if status != 0:
         return status
@@ -263,12 +362,18 @@ def record_ordinary(kind, output):
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
     budget_pattern()
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    all_packages = package_list()
+    _, packages = partition(module, all_packages)
     if kind == "ordinary":
-        args = ["-skip", budget, "./..."]
+        inventory = list_tests(sorted(packages), GO_TEST) - targets(module)
+        args = ["-skip", ordinary_skip(budget, TARGETS), *sorted(packages)]
     else:
-        args = ["-p", "1", "-run", budget, *os.environ["WORKSPACE_BUDGET_PACKAGES"].split()]
+        inventory = None
+        args = ["-p", "1", "-run", budget, *budget_packages(packages)]
     status, started, finished = record_tests(GO_TEST, "14m", args)
-    write_receipt(output, module, status, started, finished)
+    write_receipt(output, module, status, started, finished,
+                  inventory=sorted(inventory) if inventory is not None else None,
+                  allPackages=all_packages, packages=sorted(packages))
     return status
 
 
@@ -279,21 +384,26 @@ def record_ordinary_shard(shard, output):
     command = [*GO_TEST, *tags]
     budget = budget_pattern()
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    split = os.environ.get("GO_SPLIT_CONCURRENT") == "true"
+    moved = targets(module) if split else set()
     if shard in ORDINARY_CLI_SHARDS:
-        inventory = list_tests([f"./{CLI}"], command)
+        inventory = list_tests([f"./{CLI}"], command) - moved
         candidates = {key for key in inventory if not budget.fullmatch(key[1])}
         expected = balance(candidates, len(ORDINARY_CLI_SHARDS),
                            duration_weights().get(CLI, {}))[ORDINARY_CLI_SHARDS.index(shard)]
         names = sorted(name for _, name in expected)
         args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{CLI}"]
     else:
-        packages = subprocess.check_output(["go", "list", *tags, "./..."], text=True).splitlines()
+        packages = package_list(tags)
+        if split:
+            _, packages = partition(module, packages)
+            packages = sorted(packages)
         if packages.count(f"{module}/{CLI}") != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
         packages = [package for package in packages if package != f"{module}/{CLI}"]
-        inventory = list_tests(packages, command)
+        inventory = list_tests(packages, command) - moved
         expected = {key for key in inventory if not budget.fullmatch(key[1])}
-        args = ["-skip", os.environ["WORKSPACE_BUDGET_TESTS"], *packages]
+        args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
     status, started, finished = record_tests(command, "14m", args)
@@ -331,15 +441,27 @@ def receive(record, label, expected, context, module):
     return results
 
 
+def reference_receipt(directory):
+    shard = "remainder" if full_race() else "concurrent"
+    return read_receipt(directory, f"go-race-{shard}", f"race-{shard}.json")
+
+
 def verify_standalone(directory):
     budget_pattern()
     manifest = {
         shard: read_receipt(directory, f"go-race-{shard}", f"race-{shard}.json")
-        for shard in SHARDS
+        for shard in (SHARDS if full_race() else ("concurrent",))
     }
-    reference = manifest["remainder"]
+    reference = manifest["remainder" if full_race() else "concurrent"]
+    race, _ = partition(reference["module"], reference["allPackages"])
+    if sorted(race) != reference["packages"]:
+        raise ValueError("Invalid race package selection")
     original = reference["inventory"]
     inventory = set(map(tuple, original))
+    moved = set() if full_race() else targets(reference["module"])
+    exact(moved, {key for key in inventory if key[0] not in race}, "targeted race tests")
+    if not full_race():
+        exact(race, {pkg for pkg, _ in inventory - moved}, "concurrent owner receipts")
     if not inventory or len(inventory) != len(original):
         raise ValueError("empty or duplicated original race inventory")
     module, context = reference["module"], reference.get("context")
@@ -350,7 +472,7 @@ def verify_standalone(directory):
     union = {}
     failed = False
     for shard, record in manifest.items():
-        expected = select(inventory, shard, module, weights)
+        expected = select(inventory, shard, module, weights) if full_race() else inventory
         assigned = set(map(tuple, record["assigned"]))
         if not expected or union.keys() & expected or len(assigned) != len(record["assigned"]):
             raise ValueError(f"empty, overlapping, or duplicated assignment in {shard}")
@@ -367,55 +489,77 @@ def verify_standalone(directory):
     return inventory, module, context, union, failed
 
 
-def verify_ordinary(directory, inventory, module, context, union):
-    workspace = select(inventory, "workspace", module, {})
+def verify_ordinary(directory, race_inventory, module, context):
+    reference = reference_receipt(directory)
+    all_packages = reference["allPackages"]
+    race, packages = partition(module, all_packages)
     ordinary = {}
     failed = False
-    for kind, expected in (("ordinary", inventory - workspace), ("ordinary-workspace", workspace)):
+    budget = budget_pattern()
+    inventory = set()
+    for kind in (() if full_race() else ("ordinary", "ordinary-workspace")):
         record = read_receipt(directory, "go-race-ordinary", f"{kind}.json")
+        if record["allPackages"] != all_packages or record["packages"] != sorted(packages):
+            raise ValueError(f"Inconsistent package partition in {kind}")
+        if kind == "ordinary":
+            inventory = identities(record["inventory"], "ordinary inventory")
+            if not inventory or inventory & race_inventory or any(pkg not in packages for pkg, _ in inventory):
+                raise ValueError("Invalid ordinary inventory")
+            workspace = {key for key in inventory if budget.fullmatch(key[1])}
+        expected = inventory - workspace if kind == "ordinary" else workspace
         results = receive(record, kind, expected, context, module)
         ordinary.update(results)
         failed |= record["exitCode"] != 0 or "fail" in results.values()
-    ordinary_skips = {key for key, state in ordinary.items() if state == "skip"}
-    skips = {key for key, state in union.items() if state == "skip"}
-    if skips != ordinary_skips:
-        for package, name in sorted(skips ^ ordinary_skips):
-            report(f"Skip mismatch: {package} {name}: ordinary={ordinary[package, name]}, race={union[package, name]}")
-        raise ValueError("race and ordinary Ubuntu runtime skips differ")
-    report(f"Race and ordinary Ubuntu runs have the same {len(skips)} runtime skips.")
-    return failed
+    budget_names = budget.pattern[2:-2].split("|")
+    matched = [name for _, name in inventory | race_inventory if budget.fullmatch(name)]
+    count = int(os.environ.get("WORKSPACE_BUDGET_COUNT", len(budget_names)))
+    if len(matched) != count or sorted(matched) != sorted(budget_names):
+        raise ValueError("Workspace budget inventory mismatch across ordinary and race")
+    report(f"Exact package partition: {len(race)} race + {len(packages)} ordinary = {len(all_packages)} packages.")
+    return ordinary, failed
 
 
 def record_nativecompat(directory, output):
-    _, module, _, standalone, failed = verify_standalone(directory)
+    race_inventory, module, context, standalone, failed = verify_standalone(directory)
+    ordinary, ordinary_failed = verify_ordinary(directory, race_inventory, module, context)
+    failed |= ordinary_failed
+    standalone.update(ordinary)
     if failed:
         raise ValueError("Cannot derive nativecompat selection from failed standalone race shards")
     skipped = {key for key, state in standalone.items() if state == "skip"}
     start = time.monotonic()
-    merged_packages = set(subprocess.check_output(
-        ["go", "list", "-race", "-tags", "nativecompat", "./..."], text=True
-    ).splitlines())
-    if not merged_packages:
-        raise ValueError("Empty nativecompat package inventory")
-    packages = sorted({package for package, _ in skipped} & merged_packages)
-    inventory = list_tests(packages, GO_NATIVE_RACE) if packages else set()
-    selected = skipped & inventory
-    report(f"Nativecompat race discovery: {time.monotonic() - start:.2f}s.")
+    packages = package_list()
+    reference = reference_receipt(directory)
+    if reference["allPackages"] != packages:
+        raise ValueError("Nativecompat worker has a different Go package inventory")
+    race, ordinary_packages = partition(module, packages)
+    # Include nativecompat-only tests as well as standalone runtime skips.
+    inventory = list_tests(sorted(race), GO_NATIVE_RACE)
+    if ordinary_packages:
+        inventory |= list_tests(sorted(ordinary_packages), [*GO_TEST, "-tags", "nativecompat"])
+        exact(targets(module), targets(module) & inventory, "nativecompat targets")
+    selected = (inventory - standalone.keys()) | (skipped & inventory)
+    report(f"Nativecompat discovery: {time.monotonic() - start:.2f}s.")
 
     start = time.monotonic()
     status, started, finished, skip_notes = 0, set(), {}, {}
-    for package in sorted({package for package, _ in selected}):
-        names = sorted(name for owner, name in selected if owner == package)
+    groups = {}
+    for package, name in selected:
+        instrument = package in race or (package, name) in targets(module)
+        groups.setdefault((package, instrument), []).append(name)
+    for (package, instrument), names in sorted(groups.items()):
+        names.sort()
         pattern = "^(" + "|".join(map(re.escape, names)) + ")$"
         exit_code, runs, results = record_tests(
-            GO_NATIVE_RACE, "25m", ["-run", pattern, package], skip_notes
+            GO_NATIVE_RACE if instrument else [*GO_TEST, "-tags", "nativecompat"],
+            "25m", ["-p", "1", "-run", pattern, package], skip_notes
         )
         if started & runs or finished.keys() & results.keys():
             raise ValueError(f"Overlapping nativecompat test executions for {package}")
         status = status or exit_code
         started.update(runs)
         finished.update(results)
-    report(f"Nativecompat race commands: {time.monotonic() - start:.2f}s.")
+    report(f"Nativecompat commands: {time.monotonic() - start:.2f}s.")
     write_receipt(output, module, status, started, finished,
                   requested=sorted(skipped), inventory=sorted(inventory),
                   absent=sorted(skipped - inventory),
@@ -441,12 +585,13 @@ def verify_nativecompat(directory, module, context, standalone):
     skipped = {key for key, state in standalone.items() if state == "skip"}
     exact(skipped, identities(record["requested"], "nativecompat request"), "nativecompat request")
     inventory = identities(record["inventory"], "nativecompat discovery")
-    packages = {package for package, _ in skipped}
-    if any(package not in packages or not name.isidentifier() for package, name in inventory):
+    packages = reference_receipt(directory)["allPackages"]
+    if not inventory or any(package not in packages or not name.isidentifier() for package, name in inventory):
         raise ValueError("Nativecompat discovery contains an invalid or unrelated test")
     absent = skipped - inventory
     exact(absent, identities(record["absent"], "nativecompat absent"), "nativecompat absent")
-    results = receive(record, "nativecompat race", skipped & inventory, context, module)
+    selected = (inventory - standalone.keys()) | (skipped & inventory)
+    results = receive(record, "nativecompat", selected, context, module)
     for package, name in sorted(absent):
         report(f"Absent under the nativecompat build: {package} {name}")
     skipped_in_nativecompat = {key for key, state in results.items() if state == "skip"}
@@ -459,7 +604,7 @@ def verify_nativecompat(directory, module, context, standalone):
     exact(skipped_in_nativecompat, {key for key in notes if "/" not in key[1]}, "nativecompat top-level skips")
     for (package, name), note in sorted(notes.items()):
         report(f"Still skipped under nativecompat: {package} {name}: {note or 'no reason in test output'}")
-    report(f"Nativecompat race complement: {len(skipped)} requested, {len(absent)} absent, "
+    report(f"Nativecompat complement: {len(skipped)} requested, {len(absent)} absent, "
            f"{sum(state == 'pass' for state in results.values())} top-level passes, "
            f"{len(skipped_in_nativecompat)} top-level skips, {sum('/' in key[1] for key in notes)} subtest skips, "
            f"{sum(state == 'fail' for state in results.values())} failed.")
@@ -468,7 +613,9 @@ def verify_nativecompat(directory, module, context, standalone):
 
 def verify(directory):
     inventory, module, context, union, failed = verify_standalone(directory)
-    failed |= verify_ordinary(directory, inventory, module, context, union)
+    ordinary, ordinary_failed = verify_ordinary(directory, inventory, module, context)
+    failed |= ordinary_failed
+    union.update(ordinary)
     failed |= verify_nativecompat(directory, module, context, union)
     return int(failed)
 
@@ -485,6 +632,8 @@ if __name__ == "__main__":
             sys.exit(verify(Path(path)))
         if operation in ("ordinary", "ordinary-workspace"):
             sys.exit(record_ordinary(operation, Path(path)))
+        if operation == "concurrent" and not full_race():
+            sys.exit(concurrent(Path(path)))
         if operation in ORDINARY_SHARDS:
             sys.exit(record_ordinary_shard(operation, Path(path)))
         if operation not in SHARDS:

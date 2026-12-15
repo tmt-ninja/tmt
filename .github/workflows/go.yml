@@ -2,9 +2,9 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. The full race detector runs only on a dispatch with race=true (nightly
-# and before the merge into main); every other dispatch runs race-concurrent
-# over the small concurrent packages. Parity jobs run only on workflow_dispatch. The
+# head. Linux dispatches split ordinary and concurrent packages as in ci.yml.
+# Nightly main runs only full race and its nativecompat complement.
+# Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
 # heads; member branches dispatch without it.
@@ -15,6 +15,8 @@
 # heads; a member branch that changes what Colab reaches asks for it.
 name: go
 on:
+  schedule:
+    - cron: '37 2 * * *'
   push:
     branches: [poc/go]
     paths:
@@ -32,12 +34,6 @@ on:
         type: choice
         options: [auto, 'yes', 'no']
         default: auto
-      race:
-        description: >-
-          Run the race detector jobs (Ben 12-10: not on every run; nightly on
-          poc/go and before the merge into main)
-        type: boolean
-        default: false
       keep_running:
         description: Keep this run when a newer dispatch starts on the same branch
         type: boolean
@@ -69,6 +65,7 @@ defaults:
 # unchanged. One exact-name list drives both -skip and -run, and the guard
 # fails if any name no longer matches a test.
 env:
+  GO_FULL_RACE: ${{ github.event_name == 'schedule' }}
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '27'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
@@ -76,10 +73,10 @@ env:
 
 jobs:
   test:
-    if: ${{ !inputs.release_prepare }}
+    if: github.event_name != 'schedule' && !inputs.release_prepare
     # macOS runs as three shards (race-shards.py ORDINARY_SHARDS): internal/cli
-    # alone took 12 of the single macOS job's 18 minutes. The Ubuntu job keeps
-    # its name and its whole run.
+    # alone took 12 of the single macOS job's 18 minutes. On Linux dispatches
+    # the race jobs cover the packages excluded from the ordinary run.
     name: test (${{ matrix.os }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
@@ -96,6 +93,19 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: check
         if: runner.os == 'Linux'
         run: |
@@ -192,42 +202,13 @@ jobs:
           printf '%s\n' "$out" | grep -q '^learn' || { echo "fish did not complete learn"; exit 1; }
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
-  # Every dispatch: the race detector over the concurrent packages except
-  # internal/cli (archtest goroutine_test.go keeps this list closed; cli's race
-  # run is nightly with race=true). Ben 12-10, #6938.
-  race-concurrent:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && !inputs.race }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      CGO_ENABLED: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: tmux
-        run: sudo apt-get install -y tmux >/dev/null
-      - name: warm fixture build cache
-        run: go build ./... && go build -tags nativecompat ./...
-      - name: Race detector over the concurrent packages
-        run: |
-          start=$(date +%s)
-          trap 'echo "race-concurrent: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
-            ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
-            ./internal/adapters/tick/... ./internal/adapters/release/... ./internal/extobjects/carrier/... ./internal/adapters/remote/objecthub/... ./internal/adapters/remote/door/... ./internal/ops/run/... ./internal/adapters/extserve/...
-
   race-shard:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
+        shard: ${{ fromJSON(github.event_name == 'schedule' && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","remainder","workspace"]' || '["concurrent"]') }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
@@ -237,6 +218,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       # Fixture builds of cmd/tmt run without -race under this job's env;
@@ -267,8 +249,11 @@ jobs:
           overwrite: true
 
   race-nativecompat:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
-    needs: race-shard
+    if: >-
+      !cancelled() && needs.race-shard.result == 'success' &&
+      ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && !inputs.release_prepare && needs.test.result == 'success'))
+    needs: [test, race-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -281,13 +266,16 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       - uses: actions/download-artifact@v4
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      - name: Run and record the derived nativecompat race complement
+      - name: Pin the nativecompat CLI version
+        run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
+      - name: Run nativecompat skips and tag-only tests
         run: |
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
             "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
@@ -300,7 +288,9 @@ jobs:
           overwrite: true
 
   race:
-    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
+    if: >-
+      !cancelled() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.release_prepare))
     needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -316,11 +306,18 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
+      # Replay at the tested checkout. For nightly receipts export GO_FULL_RACE=true.
       # python3 go/scripts/race-shards.py verify <receipt-dir>
-      - name: Verify the standalone union, ordinary Ubuntu skips and nativecompat complement
+      - name: Verify disjoint Go coverage and nativecompat complement
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
+
+  report-nightly:
+    needs: race
+    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
 
   # Nativecompat pairs compare against the pinned published native release.
   native-pairs-oracles:
@@ -337,6 +334,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: native oracle
         # The published Rust release pinned in test/parity/native-release.pins,
         # checked against its digest; no Rust is built. The pairs that compare
@@ -395,6 +393,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: tmux and zsh
         # zsh: the zsh half of the completion pair runs /bin/zsh and skips
         # without it. compaudit lists the completion directories compinit
@@ -502,7 +501,7 @@ jobs:
   # or script downloads the tmt-go artifact, and release_prepare dispatches
   # build and verify their own archives, where this job does not run. A red run's tmt-go artifact is untested bytes.
   dist:
-    if: ${{ !inputs.release_prepare }}
+    if: github.event_name != 'schedule' && !inputs.release_prepare
     concurrency:
       group: go-dist-${{ github.ref }}
       cancel-in-progress: true
@@ -516,6 +515,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: cross-build
         run: |
           start=$(date +%s)
@@ -622,6 +622,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - *parity-cli-version
       - name: Build the Go CLI
         run: |
@@ -1042,6 +1043,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - name: Build the Go storage probe
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
@@ -1182,6 +1184,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - *go-cache-restore
       - uses: ./.github/actions/setup-tooling
       - name: Install frozen app tooling
         working-directory: typescript

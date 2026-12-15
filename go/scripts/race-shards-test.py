@@ -1,0 +1,182 @@
+"""Offline receipt vectors and a live, read-only package inventory check."""
+
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+suite = runpy.run_path(str(HERE / "race-shards.py"))
+
+
+class PartitionTest(unittest.TestCase):
+    def test_live_package_cover(self):
+        module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+        packages = suite["package_list"]()
+        race, ordinary = suite["partition"](module, packages)
+        self.assertFalse(race & ordinary)
+        self.assertEqual(race | ordinary, set(packages))
+        self.assertIn(module + "/internal/archtest", ordinary)
+        owners = (HERE.parent / "internal/archtest/goroutine_test.go").read_text()
+        concurrent = set(re.findall(r'^\s*"(internal/[^"]+)",', owners, re.M))
+        self.assertIn("internal/cli", concurrent)
+        self.assertEqual(concurrent - {suite["CLI"]}, suite["RACE_PACKAGES"])
+        self.assertEqual({pkg: len(names) for pkg, names in suite["TARGETS"].items()}, {
+            suite["CLI"]: 4, suite["STORAGE"]: 6,
+            "internal/adapters/remote/session": 2, "internal/adapters/remote/objects": 1,
+        })
+        with patch.dict(os.environ):
+            os.environ.pop("WORKSPACE_BUDGET_TESTS", None)
+            budget = suite["budget_pattern"]()
+        for package, name in suite["targets"](module):
+            self.assertIn(package, ordinary)
+            self.assertFalse(budget.fullmatch(name))
+        for invalid in (packages + packages[:1], sorted(ordinary)):
+            with self.assertRaises(ValueError):
+                suite["partition"](module, invalid)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        env = patch.dict(os.environ, WORKSPACE_BUDGET_TESTS="^(TestOrdinaryBudget)$",
+                         WORKSPACE_BUDGET_COUNT="1")
+        env.start()
+        self.addCleanup(env.stop)
+        race = sorted("m/" + pkg for pkg in suite["RACE_PACKAGES"])
+        self.ordinary = "m/test/e2e"
+        self.normal = sorted(["m/internal/ops", "m/internal/adapters/api", self.ordinary,
+                              *("m/" + pkg for pkg in suite["TARGETS"])])
+        packages = [*race, *self.normal]
+        concurrent = suite["targets"]("m") | {(owner, "TestOwner") for owner in race}
+        self.skipped = (race[0], "TestOwner")
+        self.receipt("concurrent", "race-concurrent", concurrent, assigned=sorted(concurrent),
+                     inventory=sorted(concurrent), allPackages=packages, packages=race)
+        normal = (self.ordinary, "TestOrdinary")
+        budget = (self.ordinary, "TestOrdinaryBudget")
+        for kind, key in (("ordinary", normal), ("ordinary-workspace", budget)):
+            self.receipt("ordinary", kind, [key], inventory=[normal, budget],
+                         allPackages=packages, packages=self.normal)
+        tagged = (self.ordinary, "TestTagged")
+        self.receipt("nativecompat", "race-nativecompat", [tagged, self.skipped],
+                     inventory=[tagged, self.skipped, normal], requested=[self.skipped],
+                     absent=[], skipNotes=[])
+
+    def receipt(self, artifact, name, keys, **extra):
+        path = self.directory / ("go-race-" + artifact) / (name + ".json")
+        results = {key: ("skip" if key == self.skipped and artifact != "nativecompat" else "pass", 1)
+                   for key in keys}
+        suite["write_receipt"](path, "m", 0, set(keys), results, **extra)
+
+    def test_split_ordinary_commands_exclude_exactly_the_race_tests(self):
+        module = "m"
+        packages = self.normal + [module + "/" + p for p in suite["RACE_PACKAGES"]]
+        inventory = {(pkg, "TestOrdinary") for pkg in packages}
+        inventory |= suite["targets"](module)
+        inventory.add((self.ordinary, "TestOrdinaryBudget"))
+        seen = set()
+
+        def discover(paths, command):
+            self.assertIn("nativecompat", command)
+            owners = {p.replace("./", "m/") for p in paths}
+            return {key for key in inventory if key[0] in owners}
+
+        def record(command, timeout, args):
+            flag, expr, *paths = args
+            selected = {key for key in discover(paths, command)
+                        if bool(re.search(expr, key[1])) == (flag == "-run")}
+            self.assertFalse(seen & selected)
+            seen.update(selected)
+            return 0, selected, {key: ("pass", 1) for key in selected}
+
+        inventory.add(("m/internal/cli", "TestSecondOrdinary"))
+        runner = suite["record_ordinary_shard"]
+        with patch.dict(os.environ, GO_SPLIT_CONCURRENT="true", ORDINARY_TAGS="nativecompat"), \
+                patch.object(subprocess, "check_output", return_value="m"), \
+                patch.dict(runner.__globals__, package_list=lambda tags: packages, list_tests=discover,
+                           duration_weights=lambda: {}, record_tests=record):
+            for shard in suite["ORDINARY_SHARDS"]:
+                runner(shard, self.directory / shard)
+        expected = {key for key in inventory if key[0] in self.normal and key[1] != "TestOrdinaryBudget"}
+        self.assertEqual(seen, expected - suite["targets"](module))
+
+    def test_concurrent_commands_require_each_owner_and_target(self):
+        runner = suite["concurrent"]
+        owners = {"m/" + name for name in suite["RACE_PACKAGES"]}
+        selection = {(pkg, "TestOwner") for pkg in owners}
+        expected = selection | suite["targets"]("m")
+        missing = set()
+
+        def record(command, timeout, args):
+            self.assertIn("-race", command)
+            self.assertIn("nativecompat", command)
+            if args[0] == "-run":
+                keys = {key for key in expected if key[0] == args[2].replace("./", "m/")
+                        and re.search(args[1], key[1])}
+            else:
+                self.assertEqual(set(args), owners)
+                keys = selection
+            keys = keys - missing
+            return 0, keys, {key: ("pass", 1) for key in keys}
+
+        with patch.dict(os.environ, ORDINARY_TAGS="nativecompat"), \
+                patch.object(subprocess, "check_output", return_value="m"), \
+                patch.dict(runner.__globals__, package_list=lambda tags: sorted(owners) + self.normal,
+                           list_tests=lambda *args: selection.copy(), record_tests=record):
+            self.assertEqual(runner(self.directory / "ok"), 0)
+            missing.add(next(iter(suite["targets"]("m"))))
+            with self.assertRaisesRegex(ValueError, "concurrent starts"):
+                runner(self.directory / "missing")
+
+    def test_exact_disjoint_receipts(self):
+        self.assertEqual(suite["verify"](self.directory), 0)
+
+    def test_nightly_covers_every_package_without_ordinary_receipts(self):
+        with patch.dict(os.environ, GO_FULL_RACE="true", WORKSPACE_BUDGET_TESTS="^(TestRaceBudget|TestOrdinaryBudget)$", WORKSPACE_BUDGET_COUNT="2"):
+            self.skipped = ("m/internal/ops", "TestSkip")
+            self.receipt("nativecompat", "race-nativecompat", [(self.ordinary, "TestTagged"), self.skipped],
+                         inventory=[(self.ordinary, "TestTagged"), self.skipped], requested=[self.skipped],
+                         absent=[], skipNotes=[])
+            for path in self.directory.glob("go-race-ordinary/*.json"):
+                path.unlink()
+            packages = self.normal + ["m/" + p for p in suite["RACE_PACKAGES"]]
+            self.assertEqual(suite["partition"]("m", packages), (set(packages), set()))
+            inventory = {("m/" + pkg, f"Test{i}") for pkg in suite["PACKAGE_SHARDS"] for i in range(5)}
+            inventory.update([self.skipped, ("m/internal/cli", "TestRaceBudget")])
+            inventory.update([(self.ordinary, "TestOrdinary"), (self.ordinary, "TestOrdinaryBudget")])
+            for shard in suite["SHARDS"]:
+                keys = suite["select"](inventory, shard, "m", {})
+                self.receipt(shard, "race-" + shard, keys, assigned=sorted(keys),
+                             inventory=sorted(inventory), allPackages=packages, packages=sorted(packages))
+            self.assertEqual(suite["verify"](self.directory), 0)
+            with patch.dict(os.environ, WORKSPACE_BUDGET_COUNT="3"), self.assertRaises(ValueError):
+                suite["verify"](self.directory)
+        with self.assertRaises(ValueError):
+            suite["verify"](self.directory)
+
+    def test_reject_incomplete_or_overlapping_receipts(self):
+        for filename, field, value in (
+            ("ordinary/ordinary", "packages", [self.ordinary, "m/internal/cli"]),
+            ("ordinary/ordinary-workspace", "started", []),
+            ("concurrent/race-concurrent", "packages", []),
+            ("concurrent/race-concurrent", "started", []),
+            ("nativecompat/race-nativecompat", "finished", []),
+        ):
+            with self.subTest(filename=filename):
+                path = self.directory / ("go-race-" + filename + ".json")
+                original = path.read_text()
+                path.write_text(json.dumps({**json.loads(original), field: value}))
+                try:
+                    with self.assertRaises(ValueError):
+                        suite["verify"](self.directory)
+                finally:
+                    path.write_text(original)
+
+
+if __name__ == "__main__":
+    unittest.main()

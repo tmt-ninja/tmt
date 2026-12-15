@@ -97,18 +97,26 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-On full native scope the same context also requires the Go suites: `Go checks`
-(gofmt, vet for the standalone, nativecompat and trial flavours, build and
-`internal/archtest`) and `Go tests`. PRs and merge groups run the three ordinary
-`race-shards.py` shards on nativecompat with workspace budget tests alone at
-`-p 1`. A standalone smoke checks version and root isolation. Main verification
-keeps both full flavours. `Go checks` races the concurrent packages on nativecompat.
-Merge groups and main pushes add the full race set, ported from
-`go.yml` with `race-shards.py` unchanged: `Go race (<shard>)` for nine shards,
-the nativecompat complement, the ordinary standalone receipts and the `Go race`
-verifier, the only race proof a merge gets because local runs never use
-`-race`. All are skipped on narrower scope. The Rust-oracle pair legs stay in
-`go.yml` on dispatch only.
+On full native scope `Go checks` runs formatting, vet, builds, script tests and
+the pre-merge standalone smoke. PRs and merge groups test the shipped
+nativecompat flavour. Main also tests standalone. For each flavour,
+[`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
+goroutine owners from `concurrentPackages` and targeted CLI, storage and Remote
+tests to one `Go race` job with CGO enabled. The three `Go tests` shards run the
+complement with CGO disabled, including `internal/archtest`. The rest shard
+isolates the workspace budget tests at `-p 1`. The required Unit tests
+gate checks both modes. Narrow scopes skip both.
+
+Linux `go.yml` dispatches use the same split with nativecompat coverage for
+standalone skips and tag-only tests. The Rust-oracle pairs stay on dispatch.
+At 02:37 UTC on main, nine shards run the full race inventory, including the
+workspace budget pass. The nightly collector verifies their exact union and
+nativecompat complement. A failed nightly run opens or updates one issue.
+
+Linux Go CI workers restore the module and build caches by OS, architecture
+and the hash of `go/go.mod` and `go/go.sum`. Only a successful Go race
+job on a push to main seeds a missing entry. PRs, merge groups and dispatches
+are read-only. Tests still run with `-count=1` on a hit.
 
 ## Worker gates
 
@@ -325,11 +333,12 @@ serve/door/assets/reader-entry input or an input selected by `selectColabApp`. T
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
-Real-binary acceptance runs weekly/manually or on `colab-acceptance` PRs. Only adding
-that exact label triggers acceptance; removing it never does. Opening a PR never does:
-a PR created with the label also gets its `labeled` event, which starts the one wave for
-that head. Pushes and reopening a labelled PR start a wave. Label edits skip
-selector/interop; job concurrency prevents cancelling in-flight checks. Four shards
+Real-binary acceptance runs on main pushes, weekly/manual runs and selected PRs.
+If the diff selects acceptance, adding the label does not duplicate it. Otherwise
+adding `colab-acceptance` starts the wave, including for a PR opened with the label.
+New PR heads can cancel superseded work. Label edits never interrupt acceptance.
+Main pushes keep separate SHA groups for release evidence. Served and acceptance
+restore the same versioned Chromium cache as component specs. Eight shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
 per direct file. Each tests the default merge ref and records head/merge SHAs in
@@ -337,7 +346,13 @@ per direct file. Each tests the default merge ref and records head/merge SHAs in
 x64 Chromium with one worker in 30 minutes. Rust restores never save. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
-print the bounded private-JSON summary; acceptance never cancels active runs.
+print the bounded private-JSON summary.
+
+On main, `test:stress` runs large page compaction, idle tab and connection soak
+with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
+six days run stress at 02:37 UTC without the weekly matrix. The job checks the
+same binary digests as acceptance and keeps traces private. Only the scheduled
+failure reporter can write the tracking issue.
 
 ## Workspace compilation and partitions
 

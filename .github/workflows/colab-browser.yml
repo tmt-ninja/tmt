@@ -1,7 +1,7 @@
 name: Colab browser verification
 
 # Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
-# Every main push runs every job but macOS WebKit, each push in its own concurrency groups, and
+# Main pushes exclude macOS WebKit and scheduled stress, each push in its own concurrency groups, and
 # release.yml's alpha gate requires that run green for the commit it cuts (#6938 CI step 1).
 on:
   push:
@@ -9,7 +9,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
+    # Monday stress shares the weekly suite's binary build.
     - cron: '23 5 * * 1'
+    - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
 
 permissions: {}
@@ -59,7 +61,7 @@ jobs:
     concurrency:
       group: colab-browser-interop-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
+    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -149,7 +151,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch'
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -222,7 +224,7 @@ jobs:
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
+    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Whole files are balanced by measured duration (#3618), using the acceptance helper.
@@ -245,11 +247,13 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Read pinned Playwright version
+      - &app-playwright-version
+        name: Read pinned Playwright version
         id: playwright
         working-directory: extensions/tmt-colab/typescript/app
         run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium from the main-owned cache
+      - &app-chromium-restore
+        name: Restore Chromium from the main-owned cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
@@ -290,7 +294,7 @@ jobs:
     needs: changes
     if: >-
       !cancelled() && (
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
+      (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
        (needs.changes.outputs.colab_acceptance == 'true' ||
@@ -361,7 +365,7 @@ jobs:
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
+      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
     concurrency:
       group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -386,6 +390,10 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Point Playwright at the shared Chromium directory
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - *app-playwright-version
+      - *app-chromium-restore
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
@@ -440,7 +448,7 @@ jobs:
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+      github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
        (needs.changes.outputs.colab_acceptance == 'true' ||
         (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
@@ -453,7 +461,7 @@ jobs:
     concurrency:
       group: colab-acceptance-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Eight single-worker jobs run whole spec files. The allocator balances measured test time
@@ -480,10 +488,13 @@ jobs:
       - name: Prepare public evidence and private browser output
         run: |
           mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - *app-playwright-version
+      - *app-chromium-restore
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
@@ -523,3 +534,46 @@ jobs:
           path: ${{ runner.temp }}/colab-acceptance-results
           if-no-files-found: warn
           retention-days: 7
+
+  colab-stress:
+    name: Colab nightly real-binary stress (Chromium)
+    needs: colab-binaries
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Point Playwright at the shared Chromium directory
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - *app-playwright-version
+      - *app-chromium-restore
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - *download-colab-binaries
+      - *place-colab-binaries
+      - name: Run real-binary stress with private traces
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1 --output "$RUNNER_TEMP/colab-stress-private"
+
+  report-stress:
+    needs: [colab-binaries, colab-stress]
+    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml

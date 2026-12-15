@@ -3680,7 +3680,22 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(tests).toContain('shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]');
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     const checks = job('go-checks');
-    expect(checks).toContain('go test -tags nativecompat -race');
+    expect(tests).toContain("GO_SPLIT_CONCURRENT: 'true'");
+    const race = job('go-race');
+    expect(race).not.toContain('matrix:');
+    expect(race).toContain("CGO_ENABLED: '1'");
+    expect(race).toContain('ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent');
+    expect(race).toContain(
+      "if: github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+    );
+    expect(race).toContain('race-standalone.json');
+    const warm = race
+      .split('      - name: Warm the archive fixture build cache')[1]!
+      .split('\n      - ')[0]!;
+    expect(warm).not.toContain('if:');
+    expect(warm).toContain('go build -o /dev/null ./cmd/tmt');
+    expect(warm).toContain('go build -tags nativecompat -o /dev/null ./cmd/tmt');
+    expect(race.indexOf(warm)).toBeLessThan(race.indexOf('scripts/race-shards.py concurrent'));
     const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
     expect(smoke).toContain(`if: ${beforeMerge}`);
     expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');
@@ -3688,6 +3703,75 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(smoke).toContain('TestVersionWithoutInjectionIsTheFlavorDevVersion');
     expect(smoke).toContain('grep -q "^--- PASS: $name "');
     expect(smoke).not.toContain('-tags');
+  });
+
+  it('separates CGO modes and schedules the full race suite with its collector on main', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
+    const job = (workflow: string, id: string) =>
+      workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
+    for (const id of ['go-checks', 'go-tests']) {
+      expect(job(ci, id)).toContain("CGO_ENABLED: '0'");
+      expect(job(ci, id)).not.toMatch(/CGO_ENABLED: '1'|go test -race/);
+    }
+    expect(ci).not.toContain('GO_FULL_RACE');
+    expect(go).toContain("schedule:\n    - cron: '37 2 * * *'");
+    expect(go).toContain("GO_FULL_RACE: ${{ github.event_name == 'schedule' }}");
+    for (const id of ['race-shard', 'race-nativecompat', 'race']) {
+      expect(job(go, id)).toContain(
+        "github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      );
+      if (id !== 'race') {
+        expect(job(go, id)).toContain("CGO_ENABLED: '1'");
+        if (id === 'race-shard') {
+          expect(job(go, id)).toContain(`|| '["concurrent"]'`);
+          expect(job(go, id)).toContain('"storage","remainder","workspace"');
+        }
+      }
+    }
+    for (const id of ['test', 'dist'])
+      expect(job(go, id)).toContain("github.event_name != 'schedule'");
+    const report = job(go, 'report-nightly');
+    expect(report).toContain("failure() && github.event_name == 'schedule'");
+    const reporter = readFileSync(
+      new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
+      'utf8'
+    );
+    expect(reporter).toContain(
+      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    );
+    expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
+    expect(reporter).toContain('<!-- nightly-go-race -->');
+    expect(reporter).toContain('<!-- nightly-colab-stress -->');
+    expect(reporter).not.toContain('actions/checkout');
+    expect(reporter).toContain('gh api --method PATCH');
+    expect(reporter).toContain('gh api --method POST');
+    expect(report).toContain('needs: race');
+    expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
+    expect(report).toContain('issues: write');
+  });
+
+  it('shares the Go CI cache but permits only the main push race job to save', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
+    for (const workflow of [ci, go]) {
+      const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
+      expect(restore).toContain('uses: actions/cache/restore@v4');
+      expect(restore).toContain(
+        "key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
+      );
+      expect(restore).not.toContain('restore-keys');
+      expect(workflow).not.toMatch(/go-version-file: go\/go\.mod\n(?! +cache: false)/);
+      expect(workflow).toContain('      - *go-cache-restore');
+    }
+    const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
+    expect(writer).toContain(
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
+    );
+    const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
+    expect(writer).toContain(key);
+    expect(ci.split(key)).toHaveLength(2);
+    expect(go).not.toContain(key);
   });
 
   it('keeps exact unit consumer selection, source discovery and report verification behind one required context', () => {
@@ -3736,8 +3820,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(gate).toContain(
       'needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]'
     );
-    // The Go suites gate on full native scope and are skipped otherwise; the
-    // full race set also requires a merge group or main push.
+    // All full-scope events use the same disjoint package split.
     for (const [variable, expression] of [
       ['GO_CHECKS', 'needs.go-checks.result'],
       ['GO_TESTS', 'needs.go-tests.result'],
@@ -3747,9 +3830,13 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(gate).toContain(
       'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
     );
-    expect(gate).toContain(
-      'if [ "$SCOPE" = full ] && [ "$EVENT" != pull_request ]; then race=success; else race=skipped; fi'
-    );
+    expect(gate).toContain('test "$GO_RACE" = "$expected"');
+    for (const name of ['go-tests', 'go-race']) {
+      const worker = job(name);
+      expect(worker.match(/^    if: (.*)$/m)?.[1]).toBe(
+        "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+      );
+    }
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
       ['SHELL_RESULT', 'needs.unit-shell.result'],
@@ -4644,7 +4731,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
+      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
     );
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
@@ -4671,7 +4758,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(app).not.toContain('cargo');
     expect(workflow).toContain('ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"');
     expect(workflow).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
+      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
     );
     expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
@@ -4694,7 +4781,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(macos).toContain('name: colab-webkit-macos-results');
     const admission = macos.match(/^ {4}if: (.+)$/m)?.[1];
     expect(admission).toBe(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+      "github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch'"
     );
     const admitted = new Function('github', `return (${admission})`);
     for (const event_name of [
@@ -4704,10 +4791,15 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       'merge_group',
       'push',
     ]) {
-      expect(admitted({ event_name }), event_name).toBe(
-        ['schedule', 'workflow_dispatch'].includes(event_name)
-      );
+      expect(
+        admitted({
+          event_name,
+          event: { schedule: event_name === 'schedule' ? '23 5 * * 1' : undefined },
+        }),
+        event_name
+      ).toBe(['schedule', 'workflow_dispatch'].includes(event_name));
     }
+    expect(admitted({ event_name: 'schedule', event: { schedule: '37 2 * * 0,2-6' } })).toBe(false);
     expect(ci).not.toContain('colab-webkit-macos');
     expect(workflow).toContain('if: always()');
     expect(workflow).toContain('retention-days: 7');
@@ -4780,7 +4872,7 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(acceptance).toContain('needs: [changes, colab-binaries]');
     expect(acceptance).toContain("!cancelled() && needs.colab-binaries.result == 'success' && (");
     expect(acceptance).toContain(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||"
+      "github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||"
     );
     // Evaluate the admission for each event: every head runs once, selected or labeled.
     const foldedAdmission = (body: string) => {
@@ -4808,17 +4900,19 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       action = '',
       labels: string[] = [],
       label = '',
-      selected = ''
+      selected = '',
+      schedule = event_name === 'schedule' ? '23 5 * * 1' : undefined
     ) =>
       admits(
         {
           event_name,
-          event: { action, label: { name: label }, pull_request: { labels } },
+          event: { action, schedule, label: { name: label }, pull_request: { labels } },
         },
         { changes_: { outputs: { colab_acceptance: selected } } }
       );
     for (const name of ['schedule', 'workflow_dispatch', 'push'])
       expect(event(name), name).toBe(true);
+    expect(event('schedule', '', [], '', '', '37 2 * * 0,2-6')).toBe(false);
     const label = ['colab-acceptance'];
     for (const [action, labels, added, selected, expected] of [
       // Selected by the diff: runs on each new head, label or not; adding the label starts nothing.
@@ -4843,7 +4937,9 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       "contains(github.event.pull_request.labels.*.name, 'colab-acceptance')"
     );
     expect(acceptance).toMatch(/^ {4}concurrency:\n {6}group: colab-acceptance-/m);
-    expect(acceptance).toContain('cancel-in-progress: false');
+    expect(acceptance).toContain(
+      "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}"
+    );
     expect(acceptance).toContain('runs-on: ubuntu-24.04');
     expect(acceptance).toContain('timeout-minutes: 30');
     expect(acceptance.indexOf('name: Record acceptance job start')).toBeLessThan(
@@ -4910,9 +5006,40 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(acceptance).not.toContain('dist-hosted');
     expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
     const served = job('colab-served');
+    expect(app).toContain('&app-chromium-restore');
+    expect(app).toContain(
+      'colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}'
+    );
+    const stress = job('colab-stress');
+    expect(workflow).toContain("cron: '37 2 * * 0,2-6'");
+    expect(binaries).toContain("github.event_name == 'schedule' ||");
+    expect(stress).toContain(
+      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    );
+    expect(stress).toContain('needs: colab-binaries');
+    expect(stress).toContain('permissions:\n      contents: read');
+    expect(stress).toContain('- *download-colab-binaries\n      - *place-colab-binaries');
+    expect(stress).toContain(
+      'pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1'
+    );
+    expect(stress).not.toMatch(/issues: write|upload-artifact|test:acceptance|cache\/save/);
+    const report = job('report-stress');
+    expect(report).toContain('needs: [colab-binaries, colab-stress]');
+    expect(report).toContain(
+      "if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    );
+    expect(report).toContain('permissions:\n      issues: write');
+    expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
+    for (const consumer of [acceptance, served, stress]) {
+      expect(consumer).toContain('PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers');
+      expect(consumer).toContain('- *app-playwright-version\n      - *app-chromium-restore');
+      expect(consumer.indexOf('*app-chromium-restore')).toBeLessThan(
+        consumer.indexOf('playwright install chromium')
+      );
+    }
     expect(served).toContain('needs: [changes, colab-binaries]');
     expect(served).toContain(
-      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
+      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
     );
     expect(served).toContain(
       "group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
