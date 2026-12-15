@@ -66,9 +66,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,17 +108,11 @@ jobs:
         if: github.event_name != 'pull_request'
         working-directory: typescript
         run: pnpm --filter @tmt/colab-client exec playwright install --with-deps chromium firefox webkit
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore shared Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Set up Go for the checkout-built browser peer
+        uses: actions/setup-go@v5
         with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Build interop examples before the harness deadline
-        working-directory: rust
-        run: cargo build --locked -p tmt-colab-model --example browser_conformance --example browser_authority
+          go-version-file: go/go.mod
+          cache: false
       - name: Verify Chromium corpus and interop for PRs
         if: github.event_name == 'pull_request'
         working-directory: typescript
@@ -159,9 +150,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,17 +176,11 @@ jobs:
       - name: Install WebKit for macOS conformance
         working-directory: typescript
         run: pnpm --filter @tmt/colab-client exec playwright install webkit
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore shared Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Set up Go for the checkout-built browser peer
+        uses: actions/setup-go@v5
         with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Build interop examples before the harness deadline
-        working-directory: rust
-        run: cargo build --locked -p tmt-colab-model --example browser_conformance --example browser_authority
+          go-version-file: go/go.mod
+          cache: false
       - name: Verify strict WebKit corpus and interop
         working-directory: typescript
         shell: bash

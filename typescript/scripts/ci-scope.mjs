@@ -587,6 +587,8 @@ const COLAB_HARNESS_ROOTS = [
 ];
 
 const COLAB_HARNESS_INPUTS = new Set([
+  'go/go.mod',
+  'go/go.sum',
   '.github/workflows/colab-browser.yml',
   'rust/Cargo.lock',
   'rust/Cargo.toml',
@@ -599,6 +601,7 @@ export function selectColabHarness(paths, map = componentMap()) {
     const owner = ownerOf(path, map);
     return (
       COLAB_HARNESS_INPUTS.has(path) ||
+      within('go/internal/colabmodel', path) ||
       ((owner === 'colab-client' || owner === 'tmt-colab') &&
         COLAB_HARNESS_ROOTS.some((root) => within(root, path)))
     );

@@ -1143,6 +1143,15 @@ describe('CI area selection', () => {
     expect(restore).toBeGreaterThanOrEqual(0);
     expect(checkout).toBeGreaterThan(restore);
     expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(checkout);
+    const colab = process.indexOf('Reopen private Colab stores across Go and Rust');
+    expect(colab).toBeGreaterThan(checkout);
+    const reopen = process.slice(colab, process.indexOf('Verify Rust and Go can reopen'));
+    expect(reopen).toContain('remote-reference/rust/target/debug/examples/colab_store_peer');
+    expect(reopen).toContain(
+      'cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer'
+    );
+    expect(reopen).toContain('Rust-to-Go Go-to-Rust');
+    expect(reopen).toContain('.Action == "pass" and .Test == $row');
     expect(process).toContain('Go_then_Rust Rust_then_Go');
     expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
@@ -2708,6 +2717,10 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/typescript/colab-client/package.json',
     'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
     'extensions/tmt-colab/rust/tmt-colab-model/examples/browser_authority.rs',
+    'go/internal/colabmodel/browser_test.go',
+    'go/internal/colabmodel/object.go',
+    'go/go.mod',
+    'go/go.sum',
     'extensions/tmt-colab/contracts/vectors/ed25519-829.jsonl',
     '.github/workflows/colab-browser.yml',
     'rust/Cargo.lock',
@@ -2723,6 +2736,7 @@ describe('CI diff and command integration', () => {
   it.each([
     'extensions/tmt-colab/typescript/colab-client-other/src/index.ts',
     'extensions/tmt-colab/rust/tmt-colab-model-other/src/lib.rs',
+    'go/internal/colabmodel-other/browser_test.go',
     'extensions/tmt-colab/contracts/vectors-other/model.json',
     'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
     'extensions/tmt-colab/contracts/colab-v1.md',
@@ -4130,8 +4144,8 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
       'utf8'
     );
     const install = colab.indexOf('sh scripts/install-ci-rust.sh 1.97.0 --profile minimal');
-    // The harness, macOS WebKit and the one real-executable build install Rust.
-    expect(colab.match(/sh scripts\/install-ci-rust\.sh /g)).toHaveLength(3);
+    // Only the real-executable build installs Rust. Both browser jobs compile the Go peer.
+    expect(colab.match(/sh scripts\/install-ci-rust\.sh /g)).toHaveLength(1);
     expect(install).toBeGreaterThan(0);
     expect(install).toBeLessThan(colab.indexOf('uses: Swatinem/rust-cache@'));
     expect(colab).toContain('shared-key: native-rust');
@@ -4637,8 +4651,8 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     );
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
-      'Reopen private Colab stores across Go and Rust',
       'Check out the locked Rust Remote store peer',
+      'Reopen private Colab stores across Go and Rust',
       "Verify Rust and Go can reopen each other's Remote stores",
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
@@ -4829,7 +4843,6 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     );
     expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
-    expect(workflow).toContain('--example browser_conformance --example browser_authority');
     expect(workflow).toContain('shell: bash');
     const linux = job('colab-browser');
     expect(linux).toContain('runs-on: ubuntu-latest');
@@ -4843,8 +4856,21 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
     expect(macos).toContain('permissions:\n      contents: read');
     expect(macos).toContain('playwright install webkit');
     expect(macos).toContain('test:browser --engines webkit 2>&1 | tee');
-    expect(macos).toContain('--example browser_conformance --example browser_authority');
-    expect(macos).toContain('shared-key: native-rust\n          save-if: false');
+    for (const platform of [linux, macos]) {
+      expect(platform).toContain('uses: actions/setup-go@v5');
+      expect(platform).toContain('go-version-file: go/go.mod');
+      expect(platform).not.toMatch(/install-ci-rust|rust-cache|cargo build/);
+    }
+    const runner = readFileSync(
+      new URL(
+        '../../../extensions/tmt-colab/typescript/colab-client/test/differential.mjs',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    expect(runner).toContain("'test', '-c', '-mod=readonly', '-o', peer, './internal/colabmodel'");
+    expect(runner).toContain('spawnSync(peer, [example]');
+    expect(runner).not.toContain("'cargo'");
     expect(macos).toContain('name: colab-webkit-macos-results');
     const admission = macos.match(/^ {4}if: (.+)$/m)?.[1];
     expect(admission).toBe(
