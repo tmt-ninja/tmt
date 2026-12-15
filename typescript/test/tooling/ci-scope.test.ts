@@ -3271,24 +3271,19 @@ describe('CI diff and command integration', () => {
 });
 
 describe('required CI gate', () => {
-  it('records the native version before Cargo has created the target profile', () => {
+  it('records go/VERSION before Cargo has created the target profile', () => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
       'utf8'
     );
     const command = workflow
-      .split('      - name: Record the Cargo-owned version\n')[1]
+      .split('      - name: Record the Go CLI version\n')[1]
       .split('        run: |\n')[1]
       .split('\n      - ')[0];
     const root = mkdtempSync(path.join(tmpdir(), 'tmt-version-profile-'));
     try {
-      writeExecutable(
-        path.join(root, 'cargo'),
-        `#!/bin/sh
-echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
-`,
-        0o755
-      );
+      mkdirSync(path.join(root, 'go'));
+      writeFileSync(path.join(root, 'go/VERSION'), '5.0.0-alpha.123\n');
       for (const target of [
         'x86_64-unknown-linux-musl',
         'aarch64-unknown-linux-musl',
@@ -3304,9 +3299,9 @@ echo '{"packages":[{"name":"tmt-cli","version":"5.0.0-dev"}]}'
           }
         );
         expect(result.status, result.stderr).toBe(0);
-        expect(readFileSync(path.join(root, 'target', target, 'release/version.txt'), 'utf8')).toBe(
-          '5.0.0-dev\n'
-        );
+        expect(
+          readFileSync(path.join(root, 'rust', 'target', target, 'release/version.txt'), 'utf8')
+        ).toBe('5.0.0-alpha.123\n');
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

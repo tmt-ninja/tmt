@@ -1451,11 +1451,10 @@ jobs:
           path: go/bin/fixtures/runtime-caller-fixture
           if-no-files-found: error
           retention-days: 1
-      - name: Record the Cargo-owned version
-        working-directory: rust
+      - name: Record the Go CLI version
         run: |
-          mkdir -p "target/${{ matrix.target }}/release"
-          cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "tmt-cli"))' > target/${{ matrix.target }}/release/version.txt
+          mkdir -p "rust/target/${{ matrix.target }}/release"
+          cp go/VERSION "rust/target/${{ matrix.target }}/release/version.txt"
       - name: Build the native Colab verifier fixture
         working-directory: rust
         env:
