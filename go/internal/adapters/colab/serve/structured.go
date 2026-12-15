@@ -159,6 +159,16 @@ func observeIdentity(core, selector string, stop func() bool) (string, string, e
 	return "", "", errIdentityUnverified
 }
 
+// PublisherLabel observes the caller of a CLI edit. It is display-only,
+// independent of the original creator and notification recipient.
+func PublisherLabel(core string, stop func() bool) *string {
+	_, name, err := observeIdentity(core, "", stop)
+	if err != nil {
+		return nil
+	}
+	return &name
+}
+
 // ObserveCaller records optional display provenance. A name alone is never
 // a routing target and a machine comes only from Remote's public status.
 func (c *Create) ObserveCaller(core string, door Door, stop func() bool) {

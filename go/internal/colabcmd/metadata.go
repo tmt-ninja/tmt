@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func (c *command) structured(ctx context.Context, id, revision, kind, action string, body, receipt object) error {
@@ -22,22 +23,27 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		return colabstore.ErrInvalid
 	}
 	operation := newID()
+	var blocksReceipt *colabschema.BlockReceipt
 	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
 			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
 		}
 		if kind == "blocks" {
+			blocksReceipt = &colabschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
 			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
 				return colabdecoder.ContentEdit{}, err
 			}
 		}
-		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
+		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: blocksReceipt}, nil
 	})
 	if err != nil {
 		return err
 	}
 	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
+	if blocksReceipt != nil {
+		receipt["ops"], receipt["droppedHunks"] = blocksReceipt.Ops, blocksReceipt.Dropped
+	}
 	return c.print(receipt)
 }
 

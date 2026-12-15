@@ -139,6 +139,11 @@ esac
 	if changed["revision"] == inserted["revision"] || len(changed["blockIds"].([]any)) != 1 {
 		t.Fatal("missing publication")
 	}
+	ops, ok := changed["ops"].([]any)
+	dropped, hasDrops := changed["droppedHunks"].([]any)
+	if !ok || len(ops) != 2 || ops[0].(object)["id"] != block || ops[0].(object)["op"] != "text" || ops[1].(object)["id"] != changed["blockIds"].([]any)[0] || !hasDrops || len(dropped) != 0 {
+		t.Fatal("incorrect block receipt", changed)
+	}
 	got := run("", "block", "get", id, block)
 	if got["revision"] != changed["revision"] || got["block"].(object)["base"] != "After" {
 		t.Fatal("read did not see the committed batch")
@@ -421,6 +426,16 @@ esac
 		creator := read["creator"].(object)
 		if target["machineId"] != machine || target["agentId"] != agent || creator["machineId"] != machine || creator["agent"].(object)["id"] != agent || creator["attribution"].(object)["writerId"] == nil {
 			t.Fatal(meta)
+		}
+		publisher := strings.ReplaceAll(strings.ReplaceAll(script, "Reviewer", "Publisher"), agent, newID())
+		if err := os.WriteFile(core, []byte(publisher), 0700); err != nil {
+			t.Fatal(err)
+		}
+		pageID := got["pageId"].(string)
+		run("page", "patch", pageID, "--find", "Read this", "--replace", "Revised")
+		revised := run("page", "read", pageID)
+		if revised["publisherAgent"] != "Publisher" || revised["originalAuthor"] != "Reviewer" || revised["creator"].(object)["agent"].(object)["id"] != agent || revised["creationRecipient"].(object)["agentId"] != agent {
+			t.Fatal("patch did not preserve attribution", revised["publisherAgent"], revised["originalAuthor"])
 		}
 	}
 }

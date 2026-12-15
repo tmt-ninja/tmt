@@ -170,6 +170,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		}
 	}
 	operation := newID()
+	publisher := serve.PublisherLabel(c.core, c.stop.Load)
 	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		var edit colabdecoder.ContentEdit
 		meta, _ := v.Content["meta"].(object)
@@ -200,6 +201,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		if len(edit.Source) > 2<<20 {
 			return edit, colabstore.ErrCapacity
 		}
+		edit.PublisherAgent = publisher
 		return edit, nil
 	})
 	if err != nil {
