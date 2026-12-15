@@ -42,9 +42,7 @@ func newCronFixture(t *testing.T) *cronFixture {
 		}
 	}
 	executable := filepath.Join(root, "tmt")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexec python3 '"+filepath.Join(root, "core.py")+"' \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, executable, "#!/bin/sh\nexec python3 '"+filepath.Join(root, "core.py")+"' \"$@\"\n")
 	return &cronFixture{t, root, &Core{executable: executable}}
 }
 

@@ -4,16 +4,35 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+// executableStub is the one program every test script runs through: it
+// sources the test's body from path.sh.
+const executableStub = "#!/bin/sh\n. \"$0.sh\"\n"
+
+// writeExecutable makes path run body. Parallel tests fork all the time,
+// and a child forked while this process holds an executed file open for
+// writing keeps that descriptor until its own exec, so running the file
+// then fails with ETXTBSY (#7700). The executed file is therefore the shared
+// stub, written once and hard-linked (clitest.LinkScript, #7731); the body
+// beside it is only read.
+func writeExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path+".sh", []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := clitest.LinkScript(path, executableStub); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // A private script stands in for tmt (core.rs tests use Core::at the same way).
 func fakeTMT(t *testing.T, script string) *Core {
 	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "tmt")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "tmt")
+	writeExecutable(t, path, script+"\n")
 	return &Core{executable: path}
 }
 

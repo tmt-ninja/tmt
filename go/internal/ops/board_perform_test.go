@@ -52,13 +52,9 @@ esac`)
 	// Never the person's browser or clipboard: both programs are fakes.
 	opened, copied := filepath.Join(directory, "opened"), filepath.Join(directory, "copied")
 	opener := filepath.Join(directory, "opener")
-	if err := os.WriteFile(opener, []byte("#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, opener, "#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n")
 	clipboard := filepath.Join(directory, "clipboard")
-	if err := os.WriteFile(clipboard, []byte("#!/bin/sh\ncat > '"+copied+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, clipboard, "#!/bin/sh\ncat > '"+copied+"'\n")
 	app.opener, app.clipboard = []string{opener, "{url}"}, []string{clipboard}
 	app.perform(mustParseAction(`open "https://example.com/{name}"`))
 	runJobs(t, app, core)

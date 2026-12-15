@@ -491,7 +491,7 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 		app.Apply(job.Run(core))
 	}
 	if saved, err := os.ReadFile(filepath.Join(data, "ops", placementFile)); err != nil || !strings.Contains(string(saved), `"parent":"`+spare+`"`) {
-		t.Fatalf("saved %s %v", saved, err)
+		t.Fatalf("saved %s %v (notice %+v)", saved, err, app.notice)
 	}
 	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
 	if scene == "agents-nesting-folded" {
