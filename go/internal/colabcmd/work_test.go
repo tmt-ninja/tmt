@@ -203,6 +203,11 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if err := c.local(t.Context(), []string{"attachment", "read", id, "--output", t.TempDir()}); !errors.Is(err, errInputInvalid) {
 		t.Fatal("read without an attachment", err)
 	}
+	for _, short := range []string{"abcdef0", "zzzzzzzz"} {
+		if err := c.local(t.Context(), []string{"attachment", "read", id, short, "--output", t.TempDir()}); !errors.Is(err, errInputInvalid) {
+			t.Fatal("malformed attachment ID", short, err)
+		}
+	}
 	// A deleted page is named as deleted, not as unknown.
 	for _, args := range [][]string{{"export", id, "--dir", t.TempDir()}, {"attachment", "read", id, "abcdef01", "--output", t.TempDir()}} {
 		if err := c.local(t.Context(), args); err == nil || err.Error() != "COLAB_PAGE_DELETED" {

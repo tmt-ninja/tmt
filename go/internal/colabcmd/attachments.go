@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
@@ -176,7 +177,7 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 	if len(args) != 0 {
 		return colabstore.ErrInvalid
 	}
-	if (reference == nil) == (attachment == "") {
+	if (reference == nil) == (attachment == "") || attachment != "" && !attachmentPrefix.MatchString(attachment) {
 		return errInputInvalid
 	}
 	var id string
@@ -244,3 +245,7 @@ type refusal struct {
 }
 
 func (r refusal) Error() string { return r.code }
+
+// attachmentPrefix is an attachment ID or a prefix of at least 8 of its
+// characters.
+var attachmentPrefix = regexp.MustCompile(`^[0-9a-f]{8}[0-9a-f-]{0,28}$`)
