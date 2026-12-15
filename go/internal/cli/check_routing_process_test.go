@@ -1,0 +1,438 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// diagnosticPane is check-routing.e2e seedDiagnostic: the caller's own pane
+// prints marker, then runs cat, so later deliveries land as plain input
+// instead of shell commands.
+func (w *cliProcessWorld) diagnosticPane(marker string) (*cliProcessWorld, *tmuxtest.Server, string) {
+	w.t.Helper()
+	caller, server := w.paneCaller()
+	pane := caller.env["TMUX_PANE"]
+	server.Run("send-keys", "-t", pane, "-l", "printf '%s\\n' "+shellWord(marker)+"; exec cat")
+	server.Run("send-keys", "-t", pane, "Enter")
+	waitPaneText(w.t, server, pane, "\n"+marker+"\n")
+	return caller, server, pane
+}
+
+// waitPaneText waits until the pane's visible screen contains text.
+func waitPaneText(t *testing.T, server *tmuxtest.Server, pane, text string) {
+	t.Helper()
+	waitForPrivateFake(t, t.Context(), func() (bool, error) {
+		return strings.Contains(server.Run("capture-pane", "-p", "-t", pane), text), nil
+	})
+}
+
+// tmuxTrace is the e2e installTmuxTrace wrapper: every tmux call the caller
+// makes is recorded as "<command>\t<argv>" before the real tmux runs. With
+// TMT_TEST_CAPTURE_FAULT it injects the e2e harness's capture-pane faults.
+type tmuxTrace struct {
+	t    *testing.T
+	path string
+}
+
+func traceTmux(t *testing.T, caller *cliProcessWorld) (*cliProcessWorld, *tmuxTrace) {
+	t.Helper()
+	real, ok := invoke.FindExecutable("tmux", caller.env["PATH"])
+	if !ok {
+		t.Fatal("no tmux on PATH")
+	}
+	dir := filepath.Join(t.TempDir(), "trace")
+	trace := &tmuxTrace{t: t, path: filepath.Join(dir, "trace.log")}
+	script := `#!/bin/sh
+skip=
+command=
+for word; do
+	if [ -n "$skip" ]; then skip=; continue; fi
+	case "$word" in
+		-S|-L|-f|-c|-T) skip=1 ;;
+		-*) ;;
+		*) command=$word; break ;;
+	esac
+done
+printf '%s\t%s\n' "$command" "$(printf '%s' "$*" | /usr/bin/tr '\n' ' ')" >> ` + shellWord(trace.path) + `
+if [ "$command" = capture-pane ]; then
+	case "${TMT_TEST_CAPTURE_FAULT-}" in
+		exit) exit 97 ;;
+		overflow) exec /usr/bin/head -c 4194305 /dev/zero ;;
+		timeout) exec /bin/sleep 5 ;;
+	esac
+fi
+if [ -n "${TMT_TEST_SOCKET-}" ]; then exec ` + shellWord(real) + ` -S "$TMT_TEST_SOCKET" "$@"; fi
+exec ` + shellWord(real) + ` "$@"
+`
+	linkFixtureScript(t, filepath.Join(dir, "tmux"), script)
+	traced := *caller
+	traced.env = maps.Clone(caller.env)
+	traced.env["PATH"] = dir + string(os.PathListSeparator) + caller.env["PATH"]
+	trace.clear()
+	return &traced, trace
+}
+
+func (tr *tmuxTrace) clear() {
+	tr.t.Helper()
+	if err := os.WriteFile(tr.path, nil, 0o600); err != nil {
+		tr.t.Fatal(err)
+	}
+}
+
+func (tr *tmuxTrace) invocations() []string {
+	tr.t.Helper()
+	data, err := os.ReadFile(tr.path)
+	if err != nil {
+		tr.t.Fatal(err)
+	}
+	return strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' })
+}
+
+func (tr *tmuxTrace) count(command string) int {
+	n := 0
+	for _, line := range tr.invocations() {
+		if name, _, _ := strings.Cut(line, "\t"); name == command {
+			n++
+		}
+	}
+	return n
+}
+
+// requireNoTransport fails when a refused selector reached the pane.
+func (tr *tmuxTrace) requireNoTransport() {
+	tr.t.Helper()
+	for _, command := range []string{"capture-pane", "send-keys", "paste-buffer"} {
+		if n := tr.count(command); n != 0 {
+			tr.t.Fatalf("%s ran %d times: %q", command, n, tr.invocations())
+		}
+	}
+}
+
+// serverIDOption is the arm's tmux server UUID option, as agentOption.
+func (w *cliProcessWorld) serverIDOption() string {
+	if w.binary == "tmt" {
+		return "@tmt.server-id"
+	}
+	return tmux.ServerIDOption
+}
+
+// outside is the caller without its tmux context.
+func (w *cliProcessWorld) outside() *cliProcessWorld {
+	out := *w
+	out.env = maps.Clone(w.env)
+	delete(out.env, "TMUX")
+	delete(out.env, "TMUX_PANE")
+	return &out
+}
+
+// Ported: pins a capture-only UUID and refuses a renamed or retired name
+// before capture.
+func TestCheckRoutingProcessPinnedCapture(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		caller, _, pane := w.diagnosticPane("pinned-capture-marker")
+		id := caller.jsonCommand("name", "-s", "Alice")["id"].(string)
+		if shown := caller.jsonCommand("identity", "show", "Alice"); field(shown, "identity.id") != id {
+			t.Fatalf("show %v", shown)
+		}
+		traced, trace := traceTmux(t, caller)
+		capture := func(name string) map[string]any {
+			return traced.jsonCommand("read", id, "--capture-only", "--expect-name", name, "--lines=0")
+		}
+		got := capture("aLiCe")
+		requireSubset(t, got, map[string]any{"target": id, "pane": pane, "lines": float64(0)})
+		if !strings.Contains(got["output"].(string), "pinned-capture-marker") || trace.count("capture-pane") != 1 {
+			t.Fatalf("capture %v, trace %q", got, trace.invocations())
+		}
+		caller.jsonCommand("mv", "Alice", "Reviewer")
+		caller.jsonCommand("identity", "create", "Alice")
+		refused := func() {
+			t.Helper()
+			trace.clear()
+			traced.preflightError(5, "IDENTITY_CHANGED", "read", id, "--capture-only", "--expect-name", "Alice", "--lines=0")
+			trace.requireNoTransport()
+		}
+		refused()
+		requireSubset(t, capture("Reviewer"), map[string]any{"pane": pane, "identity.name": "Reviewer"})
+		caller.jsonCommand("rm", "--force", "Reviewer")
+		trace.clear()
+		traced.preflightError(5, "IDENTITY_CHANGED", "read", id, "--capture-only", "--expect-name", "Reviewer", "--lines=0")
+		trace.requireNoTransport()
+	})
+}
+
+// Ported: captures names, stable panes and tmux targets with configured and
+// explicit line counts.
+func TestCheckRoutingProcessTargets(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		const marker = "native-check-causal-marker"
+		caller, server, pane := w.diagnosticPane(marker)
+		if got := caller.jsonCommand("name", "Alice"); got["bound"] != true {
+			t.Fatalf("name %v", got)
+		}
+		writeFixture(t, w.config, `{"defaults":{"captureLines":0}}`)
+		metadata := w.paneMarker(server, pane)
+		target := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{session_name}:#{window_index}.#{pane_index}"))
+		for _, selector := range []string{"aLiCe", pane, target} {
+			got := caller.jsonCommand("check", selector)
+			requireSubset(t, got, map[string]any{"target": selector, "pane": pane, "lines": float64(0),
+				"identity": map[string]any{"name": "Alice", "canonicalName": "alice"}})
+			if keys := slices.Sorted(maps.Keys(got)); !reflect.DeepEqual(keys, []string{"identity", "lines", "output", "pane", "target"}) ||
+				!strings.Contains(got["output"].(string), marker) {
+				t.Fatalf("check %s: %v", selector, got)
+			}
+		}
+		maximum := caller.jsonCommand("read", "Alice", "--lines=2147483647")
+		if maximum["lines"] != float64(2147483647) || !strings.Contains(maximum["output"].(string), marker) {
+			t.Fatalf("maximum %v", maximum)
+		}
+		if got := w.paneMarker(server, pane); got != metadata {
+			t.Fatalf("metadata %q, was %q", got, metadata)
+		}
+		human := caller.run("check", "Alice", "--lines", "0")
+		if out := string(human.Stdout); human.ExitCode != 0 || len(human.Stderr) != 0 ||
+			!strings.Contains(out, "OUTPUT Alice "+pane+"\n") || !strings.Contains(out, marker) {
+			t.Fatalf("human check %+v %q %q", human, human.Stdout, human.Stderr)
+		}
+		caller.jsonCommand("unbind")
+		unbound := caller.jsonCommand("read", pane, "0")
+		if _, has := unbound["identity"]; has || unbound["pane"] != pane || !strings.Contains(unbound["output"].(string), marker) {
+			t.Fatalf("unbound %v", unbound)
+		}
+		caller.preflightError(3, "PANE_NOT_FOUND", "check", "%999999")
+	})
+}
+
+// Ported: reports typed storage denial after bound-caller preflight without
+// launching or rebinding.
+func TestCheckRoutingProcessStorageDenial(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		caller, server := w.paneCaller()
+		pane := caller.env["TMUX_PANE"]
+		caller.jsonCommand("name", "-s", "Existing")
+		before := w.durableIdentityState()
+		metadata := w.paneMarker(server, pane)
+		marker := filepath.Join(w.sandbox, "must-not-launch")
+		if err := os.Chmod(w.root, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(w.root, 0o700) })
+		for _, args := range [][]string{{"whoami"}, {"name", "NewIdentity"}} {
+			caller.preflightError(1, "STORAGE_NOT_WRITABLE", args...)
+		}
+		launch := caller.run("run", "NewIdentity", "/bin/sh", "-c", "touch "+shellWord(marker))
+		if stderr := string(launch.Stderr); launch.ExitCode != 1 || len(launch.Stdout) != 0 ||
+			!strings.Contains(stderr, w.root) || !strings.Contains(stderr, "No command was launched") {
+			t.Fatalf("run %+v stdout %q stderr %q", launch, launch.Stdout, launch.Stderr)
+		}
+		requireMissing(t, marker)
+		if got := w.paneMarker(server, pane); got != metadata {
+			t.Fatalf("metadata %q, was %q", got, metadata)
+		}
+		if err := os.Chmod(w.root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		requireJSONEqual(t, "durable state", w.durableIdentityState(), before)
+		caller.jsonCommand("whoami")
+	})
+}
+
+// Ported edge: the C-locale UTF-8 capture is TestDirectCheckOutsideTmux
+// PreservesCLocaleCaptureMatchesNative; this adds the real socket denial
+// under the C locale, which stores nothing and recovers.
+func TestCheckRoutingProcessSocketDenial(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		const marker = "UTF-8: 日本語 café 🦀"
+		caller, server, pane := w.diagnosticPane(marker)
+		caller.env["LANG"], caller.env["LC_ALL"] = "C", "C"
+		baseline := caller.jsonCommand("check", pane, "0")
+		if !strings.Contains(baseline["output"].(string), marker) {
+			t.Fatalf("baseline %v", baseline)
+		}
+		before := w.durableIdentityState()
+		info, err := os.Stat(server.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(server.Socket, 0); err != nil {
+			t.Fatal(err)
+		}
+		denied := caller.run("name", "DeniedSocket", "--json")
+		if err := os.Chmod(server.Socket, info.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Error struct{ Code string } }
+		if denied.ExitCode != 1 || len(denied.Stderr) != 0 || json.Unmarshal(denied.Stdout, &doc) != nil || doc.Error.Code != "TMUX_PERMISSION_DENIED" {
+			t.Fatalf("denied %+v stdout %q stderr %q", denied, denied.Stdout, denied.Stderr)
+		}
+		requireJSONEqual(t, "durable state", w.durableIdentityState(), before)
+		requireJSONEqual(t, "recovered", caller.jsonCommand("check", pane, "0"), baseline)
+	})
+}
+
+// Ported: routes the recorded socket rather than an equal local pane ID,
+// with and without a copied server UUID.
+func TestCheckRoutingProcessRecordedSocket(t *testing.T) {
+	t.Parallel()
+	for _, copyUUID := range []bool{false, true} {
+		t.Run(fmt.Sprintf("copied-uuid-%t", copyUUID), func(t *testing.T) {
+			t.Parallel()
+			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				first, firstServer, pane := w.diagnosticPane("recorded-socket-only")
+				id := first.jsonCommand("name", "Foreign")["id"].(string)
+				second, secondServer := w.paneCaller()
+				if second.env["TMUX_PANE"] != pane {
+					t.Fatalf("second pane %s, first %s", second.env["TMUX_PANE"], pane)
+				}
+				if copyUUID {
+					metadata := jsonValue(t, []byte(w.paneMarker(firstServer, pane))).(map[string]any)
+					secondServer.Run("set-option", "-s", w.serverIDOption(), field(metadata, "globalIdentity.serverId").(string))
+				}
+				requireSubset(t, second.jsonCommand("list", "Foreign"), map[string]any{"identity.name": "Foreign", "presence": "active"})
+				before := w.durableIdentityState()
+				traced, trace := traceTmux(t, second.outside())
+				for _, argv := range [][]string{{"check", "Foreign"}, {"check", id, "--capture-only", "--expect-name", "foreign"}} {
+					trace.clear()
+					got := traced.jsonCommand(argv...)
+					if got["pane"] != pane || !strings.Contains(got["output"].(string), "recorded-socket-only") {
+						t.Fatalf("%q: %v", argv, got)
+					}
+					var captures []string
+					for _, line := range trace.invocations() {
+						if strings.HasPrefix(line, "capture-pane\t") {
+							captures = append(captures, line)
+						}
+					}
+					if len(captures) != 1 || !strings.Contains(captures[0], firstServer.Socket) || strings.Contains(captures[0], secondServer.Socket) {
+						t.Fatalf("%q captures %q", argv, captures)
+					}
+				}
+				after := w.durableIdentityState()
+				// Reconciliation may refresh only the binding's observation time.
+				for i, binding := range after["bindings"].([]map[string]any) {
+					previous := before["bindings"].([]map[string]any)[i]
+					was, errWas := time.Parse(time.RFC3339Nano, fmt.Sprint(previous["last_verified_at"]))
+					now, errNow := time.Parse(time.RFC3339Nano, fmt.Sprint(binding["last_verified_at"]))
+					if errWas != nil || errNow != nil || now.Before(was) {
+						t.Fatalf("verification time went back: %v -> %v (%v, %v)", previous, binding, errWas, errNow)
+					}
+					binding["last_verified_at"] = previous["last_verified_at"]
+				}
+				requireJSONEqual(t, "durable state", after, before)
+				second.jsonCommand("talk", "Foreign", "recorded-recipient", "--detach")
+				waitPaneText(t, firstServer, pane, "recorded-recipient")
+				if got := w.paneMarker(secondServer, pane); got != "" {
+					t.Fatalf("second pane metadata %q", got)
+				}
+			})
+		})
+	}
+}
+
+// Ported: keeps selected-name inspection bounded among unrelated unbound panes.
+func TestCheckRoutingProcessBoundedInspection(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		caller, server, pane := w.diagnosticPane("scoped-native-check")
+		caller.jsonCommand("name", "Scoped")
+		traced, trace := traceTmux(t, caller.outside())
+		capture := func() []string {
+			t.Helper()
+			trace.clear()
+			if got := traced.jsonCommand("check", "Scoped"); !strings.Contains(got["output"].(string), "scoped-native-check") {
+				t.Fatalf("check %v", got)
+			}
+			return trace.invocations()
+		}
+		small := capture()
+		for index := range 30 {
+			server.Run("new-window", "-d", "-t", "t:", "-n", fmt.Sprintf("unbound-%d", index), "sleep 300")
+		}
+		large := capture()
+		if len(small) != 2 || len(large) != len(small) || trace.count("capture-pane") != 1 || trace.count("list-panes") != 1 {
+			t.Fatalf("small %q\nlarge %q", small, large)
+		}
+		for _, line := range large {
+			if strings.HasPrefix(line, "list-panes\t") && (!strings.Contains(line, " -f ") || !strings.Contains(line, pane)) {
+				t.Fatalf("unscoped pane query %q", line)
+			}
+		}
+	})
+}
+
+// Ported: returns failure without partial output after a capture exit,
+// overflow or timeout.
+func TestCheckRoutingProcessCaptureFault(t *testing.T) {
+	t.Parallel()
+	for _, fault := range []string{"exit", "overflow", "timeout"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				caller, server := w.paneCaller()
+				pane := caller.env["TMUX_PANE"]
+				traced, _ := traceTmux(t, caller)
+				traced.env["TMT_TEST_CAPTURE_FAULT"] = fault
+				result := traced.run("check", pane, "--json")
+				var doc map[string]any
+				if result.ExitCode != 1 || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &doc) != nil ||
+					field(doc, "error.code") != "ERROR" || doc["output"] != nil || strings.Contains(string(result.Stdout), "\x00") {
+					t.Fatalf("%s: %+v stdout %.200q stderr %q", fault, result, result.Stdout, result.Stderr)
+				}
+				if got := w.paneMarker(server, pane); got != "" {
+					t.Fatalf("metadata %q", got)
+				}
+			})
+		})
+	}
+}
+
+// Ported edge: TestImplicitExternalCallerAttributesSenderMatchesNative runs
+// this driver against an offline recipient; here an external host caller
+// with no tmux context checks and talks to a recorded tmux recipient.
+func TestCheckRoutingProcessExternalCaller(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		caller, server, pane := w.diagnosticPane("reverse-host-capture")
+		caller.jsonCommand("name", "Reverse")
+		dir := filepath.Join(w.sandbox, "external-caller-driver")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write := func(name, content string) { writeFixture(t, filepath.Join(dir, name), content) }
+		socket := filepath.Join(dir, "herdr.sock")
+		write("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","resolve-target","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"]}}`)
+		write("caller", fmt.Sprintf(`{"ok":{"pane":{"id":"herdr-1","socket":%q,"shellPid":%d}}}`, socket, os.Getpid()))
+		write("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
+		write("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, os.Getpid()))
+		write("marker", "null")
+		driver := filepath.Join(dir, "tmt-driver-herdr")
+		linkFixtureScript(t, driver, herdrFixtureDriver)
+		w.jsonCommand("driver", "install", driver, "--yes")
+		external := caller.outside()
+		external.env["FIXTURE_HERDR_PANE"] = "herdr-1"
+		got := external.jsonCommand("check", "Reverse")
+		if got["pane"] != pane || !strings.Contains(got["output"].(string), "reverse-host-capture") {
+			t.Fatalf("check %v", got)
+		}
+		external.jsonCommand("talk", "Reverse", "reverse-host-send", "--detach")
+		waitPaneText(t, server, pane, "reverse-host-send")
+		if calls := string(mustRead(t, filepath.Join(dir, "calls"))); !strings.Contains(calls, "caller") {
+			t.Fatalf("driver calls %q", calls)
+		}
+	})
+}
