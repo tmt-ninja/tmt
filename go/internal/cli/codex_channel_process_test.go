@@ -294,4 +294,70 @@ func TestCodexChannelProcess(t *testing.T) {
 			})
 		})
 	}
+
+	// Ported: queue receipt is delivery only; durable reply completes and
+	// name/raw sends never paste.
+	t.Run("queue receipt is delivery only", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Worker", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(worker)
+			traced, trace := traceTmux(t, c.base)
+			receipt := regexp.MustCompile(regexp.QuoteMeta(w.binary) + ` reply (\S+) --receipt (\S+) --message <text>`)
+			for _, target := range []string{"Worker", worker.pane} {
+				message := "native to " + target
+				result := traced.jsonCommand("talk", target, message, "--detach")
+				if result["status"] != "sent" || result["response"] != nil {
+					t.Fatalf("talk %s %v", target, result)
+				}
+				id := result["requestId"].(string)
+				if rows := w.rows("SELECT body FROM request_responses WHERE request_id = '" + id + "'"); len(rows) != 0 {
+					t.Fatalf("response before reply %v", rows)
+				}
+				var content string
+				waitWithin(t, 10*time.Second, "accepted input published by the foreground", func() bool {
+					for _, event := range worker.events(t, "channel") {
+						if text, _ := event["content"].(string); strings.Contains(text, message) {
+							content = text
+							return true
+						}
+					}
+					return false
+				})
+				match := receipt.FindStringSubmatch(content)
+				if match == nil {
+					t.Fatalf("no reply command in %q", content)
+				}
+				c.base.withPane(worker.pane).jsonCommand("reply", match[1], "--receipt", match[2], "--message", "durable-only")
+				requireJSONEqual(t, "durable reply", w.rows("SELECT body FROM request_responses WHERE request_id = '"+id+"'"), []map[string]any{{"body": "durable-only"}})
+			}
+			if len(worker.events(t, "queue")) != 2 || len(worker.events(t, "paste")) != 0 || len(writes(trace, worker.pane)) != 0 {
+				t.Fatalf("queue %v paste %v writes %q", worker.events(t, "queue"), worker.events(t, "paste"), writes(trace, worker.pane))
+			}
+			c.quit(worker)
+			waitWithin(t, 5*time.Second, "exact record retired", func() bool { return len(c.records()) == 0 })
+		})
+	})
+
+	// Ported: internal, lost and archived receipts are terminal with one
+	// queue frame and no fallback.
+	for _, receipt := range []struct{ mode, code string }{
+		{"internal", "DELIVERY_UNCERTAIN"}, {"lost", "DELIVERY_UNCERTAIN"}, {"archived", "DELIVERY_PREPARATION_FAILED"},
+	} {
+		t.Run(receipt.mode+" receipt is terminal", func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				worker := c.start("Worker", "on", map[string]string{"MOCK_RECEIPT": receipt.mode, "MOCK_AUTOREPLY": "0"})
+				c.ready(worker)
+				traced, trace := traceTmux(t, c.base)
+				traced.commandError(1, receipt.code, "talk", "Worker", "one attempt", "--detach", "--json")
+				if len(worker.events(t, "queue")) != 1 || len(worker.events(t, "channel")) != 0 || len(worker.events(t, "paste")) != 0 || len(writes(trace, worker.pane)) != 0 {
+					t.Fatalf("queue %v channel %v paste %v writes %q", worker.events(t, "queue"), worker.events(t, "channel"), worker.events(t, "paste"), writes(trace, worker.pane))
+				}
+				c.quit(worker)
+			})
+		})
+	}
 }

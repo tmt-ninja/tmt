@@ -1306,76 +1306,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
     });
   }, 60000);
 
-  it('queue receipt is delivery only; durable reply completes and name/raw sends never paste', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, worker);
-      const trace = installTmuxTrace(f);
-      for (const target of ['Worker', worker.pane]) {
-        const result = await talk(f, target, `native to ${target}`);
-        expect(result.code, result.stdout + result.stderr).toBe(0);
-        expect(result.json).toMatchObject({ status: 'sent' });
-        // Public sent means receipt acceptance, never provider processing or reply.
-        expect(result.json).not.toHaveProperty('response');
-
-        const id = result.json!.requestId as string;
-        expect(
-          sql(f, (db) =>
-            db.prepare('SELECT body FROM request_responses WHERE request_id = ?').get(id)
-          )
-        ).toBeUndefined();
-        await f.waitFor(
-          () =>
-            events(worker, 'channel').some((event) =>
-              event.content?.includes(`native to ${target}`)
-            ),
-          10000,
-          'accepted input published by the mock foreground'
-        );
-        const content = events(worker, 'channel').find((e) =>
-          e.content?.includes(`native to ${target}`)
-        )!.content!;
-        const receipt = /tmt reply (\S+) --receipt (\S+) --message <text>/.exec(content)!;
-        const response = await f.runJsonCli(
-          ['reply', receipt[1], '--receipt', receipt[2], '--message', 'durable-only'],
-          { pane: worker.pane }
-        );
-        expect(response.code, response.stdout + response.stderr).toBe(0);
-        expect(
-          sql(f, (db) =>
-            db.prepare('SELECT body FROM request_responses WHERE request_id = ?').get(id)
-          )
-        ).toMatchObject({ body: 'durable-only' });
-      }
-      expect(events(worker, 'queue')).toHaveLength(2);
-      expect(events(worker, 'paste')).toEqual([]);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      await quit(worker);
-      await f.waitFor(() => records(f).length === 0, 5000, 'exact record retired');
-    });
-  }, 60000);
-
-  for (const [mode, code] of [
-    ['internal', 'DELIVERY_UNCERTAIN'],
-    ['lost', 'DELIVERY_UNCERTAIN'],
-    ['archived', 'DELIVERY_PREPARATION_FAILED'],
-  ] as const) {
-    it(`${mode} receipt is terminal with one queue frame and no fallback`, async () => {
-      await withE2EFixture(async (f) => {
-        const worker = start(f, 'Worker', true, { MOCK_RECEIPT: mode, MOCK_AUTOREPLY: '0' });
-        await ready(f, worker);
-        const trace = installTmuxTrace(f);
-        const result = await talk(f, 'Worker', 'one attempt');
-        expect(result.code, result.stdout + result.stderr).toBe(1);
-        expect(result.json).toMatchObject({ error: { code } });
-        expect(events(worker, 'queue')).toHaveLength(1);
-        expect(events(worker, 'channel')).toEqual([]);
-        expect(events(worker, 'paste')).toEqual([]);
-        expect(writes(trace, worker.pane)).toEqual([]);
-        await quit(worker);
-      });
-    }, 60000);
-  }
+  // The queue-receipt and three terminal-receipt cases moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('reply notification uses native route while a never-enrolled originator proves paste control', async () => {
     await withE2EFixture(async (f) => {
