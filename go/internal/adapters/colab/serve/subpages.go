@@ -137,7 +137,7 @@ func subpageTitles(body object, batch bool) ([]string, bool) {
 	return titles, body["format"] == "html"
 }
 
-func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply func(object) error) error {
+func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply func(object) error) (err error) {
 	batch := f.Action == "subpage.createBatch"
 	entries := []object{}
 	finish := func(result object) error {
@@ -152,16 +152,35 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	if titles == nil || batch && len(f.Body) > 48<<10 {
 		return finish(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"})
 	}
+	graph, err := p.server.workGraph(ctx)
+	if err != nil {
+		return err
+	}
 	if !batch {
 		// A new share advances membership. Send the receipt before the
 		// broadcast, which may require the caller to refresh its admission.
-		return p.createSubpage(ctx, f, titles[0], html, reply)
+		return p.createSubpage(ctx, f, graph, titles[0], html, reply)
 	}
+	// The requester cannot consume intervening broadcasts until it has
+	// the new membership head. Other subscribers continue independently.
+	s := p.server
+	s.hub.Lock()
+	p.batchReply = p.subscribed && p.scope == f.scope
+	s.hub.Unlock()
+	defer func() {
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		missed := p.batchReply && !p.subscribed
+		p.batchReply = false
+		if missed && err == nil {
+			err = p.send(f.scope, "error", object{"code": "RESYNC_REQUIRED"})
+		}
+	}()
 	var result object
 	for i, title := range titles {
 		entry := f
 		entry.Operation = workID("subpage-batch-entry", f.Space, fmt.Sprintf("%s:%d", f.Operation, i))
-		err := p.createSubpage(ctx, entry, title, html, func(out object) error { result = out; return nil })
+		err := p.createSubpage(ctx, entry, graph, title, html, func(out object) error { result = out; return nil })
 		if err != nil {
 			return err
 		}
@@ -169,7 +188,6 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 			return finish(result)
 		}
 		entries = append(entries, object{"operationId": entry.Operation, "state": result["state"], "childPage": result["childPage"]})
-		s := p.server
 		s.gate.Lock()
 		s.pending[f.Operation] = pendingSave{scope: f.scope, entries: entries}
 		s.gate.Unlock()
@@ -177,7 +195,7 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	return finish(object{"state": "committed", "revision": result["revision"]})
 }
 
-func (p *peer) createSubpage(ctx context.Context, f frame, title string, html bool, reply func(object) error) error {
+func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, title string, html bool, reply func(object) error) error {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
@@ -185,10 +203,6 @@ func (p *peer) createSubpage(ctx context.Context, f frame, title string, html bo
 	}
 	child := childID(f.Space, f.Operation)
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
-	if err != nil {
-		return err
-	}
-	graph, err := s.workGraph(ctx)
 	if err != nil {
 		return err
 	}
@@ -224,6 +238,17 @@ func (p *peer) createSubpage(ctx context.Context, f frame, title string, html bo
 	}
 	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
 	return p.publishLocked(ctx, f, edit, func(out object) error {
+		// The next entry sees exactly the edges committed so far. Drop
+		// their cache keys until a fresh catalog confirms content progress.
+		if out["state"] == "committed" {
+			parent := graph[f.Page]
+			parent.children = append(parent.children, child)
+			parent.revision = ""
+			graph[f.Page] = parent
+			if !exists {
+				graph[child] = workLinks{}
+			}
+		}
 		out["childPage"] = child
 		return reply(out)
 	})

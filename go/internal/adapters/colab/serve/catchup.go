@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/coder/websocket"
+
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -29,32 +31,26 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		p.subscribed = true
 		return nil
 	}
-	if len(f.Cursors) > 256 {
-		return colabstore.ErrCapacity
-	}
-	positions := map[streamKey]colabstore.Cursor{}
-	for _, c := range f.Cursors {
-		key := streamKey{c.Stream, c.Namespace}
-		_, dup := positions[key]
-		n, ok := colabmodel.Decimal(c.Seq, true)
-		hash, valid := colabmodel.Binary(c.Hash, 32)
-		if dup || !ok || !valid || len(hash) != 32 || !colabmodel.ValidGeneratedID(c.Stream) {
-			return colabstore.ErrInvalid
-		}
-		cursor := colabstore.Cursor{Sequence: n, Hash: [32]byte(hash)}
-		if err := s.owner.Store.ResolveCursor(ctx, colabstore.Stream{Page: f.Page, ID: c.Stream, Epoch: epoch}, c.Namespace, cursor, f.Type == "ack"); err != nil {
-			return err
-		}
-		positions[key] = cursor
-	}
-	if f.Type == "ack" {
-		if p.scope != f.scope {
-			return colabstore.ErrDenied
-		}
-		return nil
+	positions, err := p.cursors(ctx, f, epoch)
+	if err != nil || f.Type == "ack" {
+		return err
 	}
 	p.subscribed = false
 	p.scope = f.scope
+	// The client admits at most eight outstanding frames, including
+	// chunks. Keep the snapshot local and release the hub while waiting
+	// for credit so a stalled tab cannot block writers or other peers.
+	credit := 8
+	send := func(sc scope, kind string, fields object) error {
+		if credit == 0 {
+			if err := p.awaitCatchupAck(ctx, sc, epoch); err != nil {
+				return err
+			}
+			credit++
+		}
+		credit--
+		return p.send(sc, kind, fields)
+	}
 	var after uint64
 	if f.Type == "hello" {
 		n, ok := colabmodel.Decimal(f.Membership, true)
@@ -93,11 +89,11 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		}
 		entry := object{"envelopeHash": encode(hash[:])}
 		first["baselineObject"] = entry
-		err = p.deliver(f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
+		err = deliver(send, f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
 		if err != nil {
 			return err
 		}
-	} else if err = p.send(f.scope, "catchup", first); err != nil {
+	} else if err = send(f.scope, "catchup", first); err != nil {
 		return err
 	}
 	for len(remaining) > 0 {
@@ -105,7 +101,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if len(entries) == 0 {
 			return colabstore.ErrCapacity
 		}
-		if err = p.send(f.scope, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
+		if err = send(f.scope, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
 			return err
 		}
 		remaining = rest
@@ -141,7 +137,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if len(wraps) > 0 && len(entries) == 0 {
 			return colabstore.ErrCapacity
 		}
-		if err = p.send(f.scope, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
+		if err = send(f.scope, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
 			return err
 		}
 		if len(rest) == 0 {
@@ -200,7 +196,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 				if !ok {
 					return colabstore.ErrResync
 				}
-				if err = p.stream(anchor, "anchor", chains); err != nil {
+				if err = p.stream(send, anchor, "anchor", chains); err != nil {
 					return err
 				}
 				anchored[key] = true
@@ -211,12 +207,12 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if part.checkpoint {
 			kind = "checkpoint"
 		}
-		if err = p.stream(e, kind, chains); err != nil {
+		if err = p.stream(send, e, kind, chains); err != nil {
 			return err
 		}
 	}
 	if hasStreams {
-		if err = p.send(f.scope, "catchup", object{"streams": []any{}, "more": false}); err != nil {
+		if err = send(f.scope, "catchup", object{"streams": []any{}, "more": false}); err != nil {
 			return err
 		}
 	}
@@ -234,7 +230,7 @@ func prefix(list []string, budget, max int) ([]string, []string) {
 	return entries, list
 }
 
-func (p *peer) stream(e colabstore.Envelope, kind string, chains []object) error {
+func (p *peer) stream(send sendFrame, e colabstore.Envelope, kind string, chains []object) error {
 	entry := object{"seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
 	stream := object{"streamId": e.Stream.ID, "namespace": e.Namespace, "checkpoint": nil, "tail": []object{}}
 	if kind == "tail" {
@@ -243,5 +239,58 @@ func (p *peer) stream(e colabstore.Envelope, kind string, chains []object) error
 		stream[kind] = entry
 	}
 	data := object{"chains": chains, "streams": []object{stream}, "more": true}
-	return p.deliver(p.scope, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
+	return deliver(send, p.scope, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
+}
+
+// The socket reader is inside catchup. Only a matching ACK can advance
+// this snapshot. A write during the unlocked read requires fresh catchup.
+func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) error {
+	s := p.server
+	p.waitingForAck = true
+	s.hub.Unlock()
+	kind, raw, err := p.conn.Read(ctx)
+	s.hub.Lock()
+	missed := !p.waitingForAck
+	p.waitingForAck = false
+	if err != nil {
+		return err
+	}
+	ack, err := parseFrame(raw)
+	if kind != websocket.MessageText || err != nil || ack.Type != "ack" || ack.scope != sc {
+		return colabstore.ErrInvalid
+	}
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, sc.Page, epoch); err != nil {
+		return err
+	}
+	if missed {
+		return colabstore.ErrResync
+	}
+	_, err = p.cursors(ctx, ack, epoch)
+	return err
+}
+
+func (p *peer) cursors(ctx context.Context, f frame, epoch uint64) (map[streamKey]colabstore.Cursor, error) {
+	s := p.server
+	if f.Type == "ack" && p.scope != f.scope {
+		return nil, colabstore.ErrDenied
+	}
+	if len(f.Cursors) > 256 {
+		return nil, colabstore.ErrCapacity
+	}
+	positions := map[streamKey]colabstore.Cursor{}
+	for _, c := range f.Cursors {
+		key := streamKey{c.Stream, c.Namespace}
+		_, dup := positions[key]
+		n, ok := colabmodel.Decimal(c.Seq, true)
+		hash, valid := colabmodel.Binary(c.Hash, 32)
+		if dup || !ok || !valid || len(hash) != 32 || !colabmodel.ValidGeneratedID(c.Stream) {
+			return nil, colabstore.ErrInvalid
+		}
+		cursor := colabstore.Cursor{Sequence: n, Hash: [32]byte(hash)}
+		if err := s.owner.Store.ResolveCursor(ctx, colabstore.Stream{Page: f.Page, ID: c.Stream, Epoch: epoch}, c.Namespace, cursor, f.Type == "ack"); err != nil {
+			return nil, err
+		}
+		positions[key] = cursor
+	}
+	return positions, nil
 }

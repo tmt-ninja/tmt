@@ -860,10 +860,20 @@ func TestSubpageCreationAndReplay(t *testing.T) {
 		t.Fatal(replay)
 	}
 	c = f.dial(t, 4)
-	for range 2 {
+	f.hello(t, c, 4)
+	for attempt := range 2 {
 		batch := work(83, "createBatch", object{"titles": []string{"One", "Two"}})
 		if batch["state"] != "committed" || batch["nextIndex"] != float64(2) {
 			t.Fatal(batch)
+		}
+		if attempt == 0 {
+			if notice := receive(t, c, "error"); notice["code"] != "RESYNC_REQUIRED" {
+				t.Fatal(notice)
+			}
+			c = f.dial(t, 4)
+			if updates := f.hello(t, c, 4); len(updates) != 5 {
+				t.Fatalf("missing parent updates after batch: %d", len(updates))
+			}
 		}
 		order := read(id(1)).Content["meta"].(object)["work"].(object)["order"].([]any)
 		if len(order) != 2 {
@@ -897,5 +907,47 @@ func TestWorkGraphRefusals(t *testing.T) {
 	g[id(2)] = workLinks{children: []any{id(1)}}
 	if g.canAttach(id(1), id(4), true) {
 		t.Fatal("cyclic component")
+	}
+}
+
+func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.send(t, c, "work", object{"operationId": id(88), "action": "subpage.createBatch", "body": object{"titles": []string{"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"}}})
+	if result := receive(t, c, "workresult"); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	f.send(t, c, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+	for range 8 {
+		if receive(t, c, "catchup")["more"] != true {
+			t.Fatal("expected more history")
+		}
+	}
+	// A malformed cursor must fail before the ninth frame is released.
+	f.send(t, c, "ack", object{"cursors": []any{object{"streamId": "invalid"}}})
+	if got := receive(t, c, "error"); got["code"] != "INVALID" {
+		t.Fatal(got)
+	}
+	// A tab withholding ACKs must not block a concurrent write. Its
+	// incomplete snapshot must never transition straight to live delivery.
+	stalled := f.dial(t, 4)
+	f.send(t, stalled, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+	for range 8 {
+		receive(t, stalled, "catchup")
+	}
+	writer := f.dial(t, 4)
+	f.send(t, writer, "work", object{"operationId": id(89), "action": "summary.set", "body": object{"line1": "Started", "line2": "Review"}})
+	if result := receive(t, writer, "workresult"); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	f.send(t, stalled, "ack", object{"cursors": []any{}})
+	if got := receive(t, stalled, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	reopened := f.dial(t, 4)
+	if got := f.hello(t, reopened, 4); len(got) != 10 {
+		t.Fatal("incomplete catchup", len(got))
 	}
 }

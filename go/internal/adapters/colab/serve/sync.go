@@ -104,6 +104,8 @@ type peer struct {
 	device         colabstore.DeviceContext
 	scope          scope
 	subscribed     bool
+	waitingForAck  bool // under hub, cleared on a concurrent publication
+	batchReply     bool // under hub, keep the batch receipt ahead of a required resync
 	partial        *transfer
 	commitPosition bool
 }
@@ -358,6 +360,12 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		return colabstore.ErrDenied
 	}
 	defer s.admitted.Done()
+	// Content can change the Work hierarchy. Serialize it with owner
+	// edits so a batch can use one graph through its final attachment.
+	if e.Namespace == colabstore.Content {
+		s.writer.Lock()
+		defer s.writer.Unlock()
+	}
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	checkpoint := h.Context.Kind == "checkpoint"
@@ -374,27 +382,39 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 
 func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope, chains []object) {
 	for q := range s.peers {
-		if !q.subscribed || q.scope != sc {
+		if q.scope != sc {
+			continue
+		}
+		if !q.subscribed {
+			q.waitingForAck = false
 			continue
 		}
 		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, q.device, sc.Page, e.Stream.Epoch) != nil {
 			q.conn.CloseNow()
 			continue
 		}
+		if q.batchReply {
+			// A child creation signs a new share. This subscriber needs
+			// the new membership log before it can admit the parent update.
+			q.subscribed = false
+			continue
+		}
 		data := object{"streamId": e.Stream.ID, "seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
 		if len(chains) > 0 {
 			data["chains"] = chains
 		}
-		if q.deliver(sc, "broadcast", data, data, "envelope", e.Bytes, e.Hash) != nil {
+		if deliver(q.send, sc, "broadcast", data, data, "envelope", e.Bytes, e.Hash) != nil {
 			q.conn.CloseNow()
 		}
 	}
 }
 
-func (p *peer) deliver(sc scope, kind string, data, entry object, key string, raw []byte, hash [32]byte) error {
+type sendFrame func(scope, string, object) error
+
+func deliver(send sendFrame, sc scope, kind string, data, entry object, key string, raw []byte, hash [32]byte) error {
 	if len(raw) <= chunkSize {
 		entry[key] = encode(raw)
-		return p.send(sc, kind, data)
+		return send(sc, kind, data)
 	}
 	obj, err := colabmodel.ParseObjectBytes(raw)
 	if err != nil {
@@ -405,13 +425,13 @@ func (p *peer) deliver(sc scope, kind string, data, entry object, key string, ra
 		return err
 	}
 	entry[key] = object{"objectId": h.ObjectID}
-	if err = p.send(sc, kind, data); err != nil {
+	if err = send(sc, kind, data); err != nil {
 		return err
 	}
 	count := (len(raw) + chunkSize - 1) / chunkSize
 	for i := 0; i < count; i++ {
 		part := raw[i*chunkSize : min(len(raw), (i+1)*chunkSize)]
-		if err = p.send(sc, "chunk", object{"objectId": h.ObjectID, "envelopeHash": encode(hash[:]), "index": i, "count": count, "bytes": encode(part)}); err != nil {
+		if err = send(sc, "chunk", object{"objectId": h.ObjectID, "envelopeHash": encode(hash[:]), "index": i, "count": count, "bytes": encode(part)}); err != nil {
 			return err
 		}
 	}
