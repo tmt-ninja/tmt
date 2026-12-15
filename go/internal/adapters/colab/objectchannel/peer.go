@@ -261,20 +261,35 @@ func (p *Peer) UploadRequest(ctx context.Context, raw []byte) (json.RawMessage, 
 		}
 		result.TransferID = &id
 		switch method {
-		case "begin", "status":
+		case "begin", "status", "verify":
+			expected := 4
+			if method == "verify" {
+				expected += 2
+			}
 			var base string
 			d, e := model.ParseAttachmentDescriptor(fields["descriptor"])
-			if len(fields) != 4 || e != nil || json.Unmarshal(fields["base"], &base) != nil {
+			if len(fields) != expected || e != nil || json.Unmarshal(fields["base"], &base) != nil {
 				return nil, ErrInvalid
 			}
 			u, e := Freeze(d, base, transfer)
 			if e != nil {
 				return nil, ErrInvalid
 			}
-			if method == "begin" {
+			switch method {
+			case "verify":
+				var offset *uint64
+				var count uint32
+				if json.Unmarshal(fields["offset"], &offset) != nil || offset == nil || json.Unmarshal(fields["count"], &count) != nil || count == 0 {
+					return nil, ErrInvalid
+				}
+				// The transfer identifies the original upload. Remote verifies
+				// the committed bytes with a read, which has no transfer ID.
+				result.Method, result.TransferID = wire.MethodRead, nil
+				result.Success, err = p.Verify(ctx, u, *offset, count)
+			case "begin":
 				result.Method = wire.MethodBegin
 				result.Success, err = p.Begin(ctx, u)
-			} else {
+			case "status":
 				result.Method = wire.MethodStatus
 				result.Success, err = p.Status(ctx, u)
 			}
