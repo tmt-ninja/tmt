@@ -770,7 +770,7 @@ fn every_workspace_crate_reviews_new_dev_dependencies() {
         "tmt-driver-protocol",
         "tmt-invoke",
         "tmt-test-support",
-        "tmt-remote",
+        "tmt-colab",
         "tmt-office",
         "tmt-office-command",
         "tmt-office-model",
@@ -859,7 +859,6 @@ fn fixture_publication_has_exactly_four_dev_consumers_and_no_product_edges() {
     }
     for owner in [
         "tmt-core",
-        "tmt-remote",
         "tmt-invoke",
         "tmt-office-model",
         "tmt-office-storage",
@@ -1378,69 +1377,10 @@ fn core_crates_cannot_add_office_modules() {
 }
 
 #[test]
-fn remote_crypto_pins_do_not_open_other_dependency_boundaries() {
-    for name in ["ed25519-dalek", "hmac", "sha2"] {
-        assert!(
-            policy::dependency_violations(&package(
-                "tmt-remote",
-                vec![dependency(name, "normal", None, None)]
-            ))
-            .is_empty()
-        );
-        assert_eq!(
-            policy::dependency_violations(&package(
-                "tmt-remote",
-                vec![dependency(name, "normal", None, Some("alias"))]
-            ))
-            .len(),
-            1
-        );
-    }
+fn retired_remote_is_not_a_workspace_package_or_cli_dependency() {
     assert_eq!(
-        policy::dependency_violations(&package(
-            "tmt-remote",
-            vec![dependency("curve25519-dalek", "normal", None, None)]
-        ))
-        .len(),
-        1
-    );
-}
-
-#[test]
-fn remote_keeps_public_command_isolation() {
-    assert_exact(
-        &[syntax(
-            "tmt-remote",
-            "main.rs",
-            "use tmt_remote::core::CoreClient; use tmt_cli_style::command;",
-        )],
-        &[],
-    );
-    for name in ["tmt-core", "tmt-adapters", "tmt-office-model"] {
-        assert_eq!(
-            policy::dependency_violations(&package(
-                "tmt-remote",
-                vec![dependency(name, "normal", None, None)]
-            ))
-            .len(),
-            1
-        );
-    }
-    assert!(
-        policy::dependency_violations(&package(
-            "tmt-remote",
-            vec![dependency("tmt-cli-style", "normal", None, None)]
-        ))
-        .is_empty()
-    );
-    assert_eq!(
-        policy::source_violations(&[syntax(
-            "tmt-remote",
-            "core.rs",
-            "use tmt_core::room::RoomRepository;"
-        )])
-        .len(),
-        1
+        policy::dependency_violations(&package("tmt-remote", vec![])),
+        ["unreviewed workspace package tmt-remote"]
     );
     assert_eq!(
         policy::source_violations(&[syntax(
@@ -1455,7 +1395,8 @@ fn remote_keeps_public_command_isolation() {
 
 #[test]
 fn extension_serve_is_a_leaf_with_only_reviewed_executable_consumers() {
-    for consumer in ["tmt-remote", "tmt-colab"] {
+    {
+        let consumer = "tmt-colab";
         assert!(
             policy::dependency_violations(&package(
                 consumer,
@@ -1532,7 +1473,8 @@ fn extension_serve_is_a_leaf_with_only_reviewed_executable_consumers() {
 
 #[test]
 fn extension_state_is_a_leaf_with_reviewed_consumers() {
-    for consumer in ["tmt-remote", "tmt-colab"] {
+    {
+        let consumer = "tmt-colab";
         assert!(
             policy::dependency_violations(&package(
                 consumer,
@@ -1656,7 +1598,6 @@ const WORKSPACE_PACKAGES: &[&str] = &[
     "tmt-test-support",
     "tmt-sys",
     "tmt-colab-model",
-    "tmt-remote",
     "tmt-colab",
 ];
 
@@ -1739,7 +1680,7 @@ fn state_consumers_stay_in_config_hook_consent() {
 }
 
 #[test]
-fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_channel() {
+fn extension_objects_is_a_strict_leaf_consumed_by_colab_channel() {
     for kind in ["normal", "dev", "build"] {
         for target in [None, Some("cfg(unix)")] {
             for allowed in ["base64", "serde", "serde_json"] {
@@ -1808,10 +1749,10 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
                     "renamed {carrier} {kind} {target:?}"
                 );
             }
-            // The two consumers have only plain normal edges; no rename or gated/dev/build edge.
+            // Colab has only a plain normal edge; no rename or gated/dev/build edge.
             for &consumer in WORKSPACE_PACKAGES {
                 for rename in [None, Some("objects")] {
-                    let reviewed = ["tmt-remote", "tmt-colab"].contains(&consumer)
+                    let reviewed = consumer == "tmt-colab"
                         && kind == "normal"
                         && target.is_none()
                         && rename.is_none();
@@ -1835,17 +1776,6 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
             "{consumer}"
         );
     }
-    // Remote's object service may name the leaf; no other Remote file, no other package.
-    for file in ["object_service.rs", "object_service/bus.rs"] {
-        assert_exact(
-            &[syntax(
-                "tmt-remote",
-                file,
-                "use tmt_extension_objects::Counter;",
-            )],
-            &[],
-        );
-    }
     for file in ["object_channel.rs", "object_channel/client.rs"] {
         assert_exact(
             &[syntax(
@@ -1867,23 +1797,7 @@ fn extension_objects_is_a_strict_leaf_consumed_by_remote_service_and_colab_chann
             "{file}"
         );
     }
-    for file in [
-        "mount.rs",
-        "serve.rs",
-        "objects/local.rs",
-        "object_services.rs",
-    ] {
-        assert!(
-            !policy::source_violations(&[syntax(
-                "tmt-remote",
-                file,
-                "use tmt_extension_objects::Counter;"
-            )])
-            .is_empty(),
-            "{file}"
-        );
-    }
-    for consumer in WORKSPACE_PACKAGES.iter().filter(|p| **p != "tmt-remote") {
+    for consumer in WORKSPACE_PACKAGES {
         assert!(
             !policy::source_violations(&[syntax(
                 consumer,
@@ -1979,21 +1893,21 @@ fn invoke_is_a_leaf_even_in_tests_builds_and_target_dependencies() {
     }
     assert!(
         policy::dependency_violations(&package(
-            "tmt-remote",
+            "tmt-colab",
             vec![dependency("tmt-invoke", "normal", None, None)]
         ))
         .is_empty()
     );
     assert_eq!(
         policy::dependency_violations(&package(
-            "tmt-remote",
+            "tmt-colab",
             vec![dependency("tmt-invoke", "normal", None, Some("alias"))]
         ))
         .len(),
         1
     );
     assert_exact(
-        &[syntax("tmt-remote", "core.rs", "use tmt_invoke::invoke;")],
+        &[syntax("tmt-colab", "core.rs", "use tmt_invoke::invoke;")],
         &[],
     );
     for source in [
@@ -2018,7 +1932,7 @@ fn runtime_crates_reject_taffy() {
         "tmt-adapters",
         "tmt-cli",
         "tmt-cli-style",
-        "tmt-remote",
+        "tmt-colab",
     ] {
         assert!(
             !policy::dependency_violations(&package(
@@ -2178,7 +2092,7 @@ fn html5ever_is_reviewed_for_tmt_colab_only() {
         ))
         .is_empty()
     );
-    for name in ["tmt-colab-model", "tmt-remote", "tmt-core"] {
+    for name in ["tmt-colab-model", "tmt-invoke", "tmt-core"] {
         assert!(
             !policy::dependency_violations(&package(
                 name,
@@ -2209,13 +2123,7 @@ fn colab_model_consumers_are_confined_to_colab_package() {
             &[],
         );
     }
-    for consumer in [
-        "tmt-core",
-        "tmt-adapters",
-        "tmt-cli",
-        "tmt-remote",
-        "tmt-office",
-    ] {
+    for consumer in ["tmt-core", "tmt-adapters", "tmt-cli", "tmt-office"] {
         assert!(
             !policy::dependency_violations(&package(
                 consumer,
@@ -2414,7 +2322,8 @@ fn job_calendar_is_stateless_and_has_only_the_adapter_consumer() {
         )],
         &[],
     );
-    for owner in ["tmt-remote", "tmt-colab"] {
+    {
+        let owner = "tmt-colab";
         assert!(
             !policy::source_violations(&[syntax(
                 owner,

@@ -89,10 +89,6 @@ const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
         "tmt-colab-model",
         "extensions/tmt-colab/rust/tmt-colab-model/Cargo.toml",
     ),
-    (
-        "tmt-remote",
-        "extensions/tmt-remote/rust/tmt-remote/Cargo.toml",
-    ),
 ];
 
 fn manifest_location_violation(package: &serde_json::Value, repository: &Path) -> Option<String> {
@@ -255,18 +251,7 @@ fn workspace_obeys_native_architecture() {
         &sources,
         required_caller::SELECTORS,
     ));
-    // The extensions outside the workspace draw too; they obey the same rule.
-    let mut drawn = sources;
-    for (package, root) in [
-        ("tmt-remote", "tmt-remote/rust/tmt-remote/src/lib.rs"),
-        ("tmt-remote", "tmt-remote/rust/tmt-remote/src/main.rs"),
-    ] {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../extensions")
-            .join(root);
-        drawn.extend(source::collect(package, &root).expect("collect extension source"));
-    }
-    violations.extend(colors::violations(&drawn));
+    violations.extend(colors::violations(&sources));
     assert!(
         violations.is_empty(),
         "Native architecture violations:\n{}",

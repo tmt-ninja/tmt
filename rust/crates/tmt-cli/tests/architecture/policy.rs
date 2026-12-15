@@ -175,32 +175,6 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             "serde_json",
             "sha2",
         ],
-        "tmt-remote" => &[
-            "rand",
-            // Strict unpadded base64url for contract binary fields (#1039).
-            "base64",
-            "ed25519-dalek",
-            "hmac",
-            "sha2",
-            "tmt-cli-style",
-            "tmt-invoke",
-            "clap",
-            "serde",
-            "serde_json",
-            "getrandom",
-            "httparse",
-            "signal-hook",
-            // Relocated colab door (#1039): poll-bounded accept and reply drain,
-            // and owner-only state files and locks.
-            "nix",
-            // Remote's own state database under <dataRoot>/remote/ (#1039).
-            "rusqlite",
-            "tmt-extension-state",
-            // The shared background-startup handoff (#2383).
-            "tmt-extension-serve",
-            // Wire frames and the Unix channel carrier; only the object service uses them.
-            "tmt-extension-objects",
-        ],
         _ => return vec![format!("unreviewed workspace package {name}")],
     };
     package["dependencies"]
@@ -248,9 +222,9 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             let carrier_only = name == "tmt-extension-objects"
                 && ["httparse", "nix"].contains(&dependency)
                 && !((d["kind"].is_null() || d["kind"] == "normal") && d["target"] == "cfg(unix)");
-            // Remote's service and Colab's channel adapter consume the neutral leaf.
+            // Only Colab's channel adapter consumes the neutral leaf.
             let leaf_consumer_only = dependency == "tmt-extension-objects"
-                && !(["tmt-remote", "tmt-colab"].contains(&name)
+                && !(name == "tmt-colab"
                     && (d["kind"].is_null() || d["kind"] == "normal")
                     && d["target"].is_null());
             let state_consumer_only = dependency == "tmt-extension-state"
@@ -673,16 +647,14 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                 ));
             }
             // Public-interface extensions name their own library and approved leaves only.
-            if ["tmt-remote", "tmt-colab"].contains(&source.package.as_str())
+            if source.package == "tmt-colab"
                 && root.starts_with("tmt_")
                 && root != "tmt_cli_style"
                 && root != "tmt_invoke"
-                && !(root == "tmt_extension_state"
-                    && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
-                && !(root == "tmt_extension_serve"
-                    && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
-                && !(root == "tmt_extension_objects"
-                    && ["tmt-remote", "tmt-colab"].contains(&source.package.as_str()))
+                && !matches!(
+                    root,
+                    "tmt_extension_state" | "tmt_extension_serve" | "tmt_extension_objects"
+                )
                 && !(root == "tmt_colab_model" && colab_model_consumer)
                 && root != source.package.replace('-', "_")
             {
@@ -708,8 +680,7 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                 ));
             }
             if root == "tmt_extension_state"
-                && !(["tmt-extension-state", "tmt-remote", "tmt-colab"]
-                    .contains(&source.package.as_str())
+                && !(["tmt-extension-state", "tmt-colab"].contains(&source.package.as_str())
                     || (source.package == "tmt-adapters"
                         && (source.file.starts_with("config/")
                             || source.file == "extension_hooks.rs"
@@ -730,8 +701,7 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                 ));
             }
             if root == "tmt_extension_serve"
-                && !["tmt-extension-serve", "tmt-remote", "tmt-colab"]
-                    .contains(&source.package.as_str())
+                && !["tmt-extension-serve", "tmt-colab"].contains(&source.package.as_str())
             {
                 violations.push(format!(
                     "{location}: unreviewed extension serve consumer {}",
@@ -758,15 +728,11 @@ pub fn source_violations(sources: &[Source]) -> Vec<String> {
                 ));
             }
             // Each reviewed consumer is added with its edge and its narrowly owned module.
-            let object_service = source.package == "tmt-remote"
-                && (source.file == "object_service.rs"
-                    || source.file.starts_with("object_service/"));
             let colab_channel = source.package == "tmt-colab"
                 && (source.file == "object_channel.rs"
                     || source.file.starts_with("object_channel/"));
             if root == "tmt_extension_objects"
                 && source.package != "tmt-extension-objects"
-                && !object_service
                 && !colab_channel
             {
                 violations.push(format!(

@@ -234,10 +234,10 @@ it.each(nativeStages)('preserves every Cargo member in %s', (file, stage, destin
       )
       .map(({ name }) => name);
   expect(missing(block!)).toEqual([]);
-  const absent = block!.replace(/^COPY extensions\/tmt-remote\/rust.*\n/gm, '');
-  expect(missing(absent)).toEqual(['tmt-remote']);
-  const misplaced = block!.replace(/^(COPY extensions\/tmt-remote\/rust\/? )\S+$/m, '$1/wrong');
-  expect(missing(misplaced)).toEqual(['tmt-remote']);
+  const absent = block!.replace(/^COPY extensions\/tmt-colab\/rust.*\n/gm, '');
+  expect(missing(absent).sort()).toEqual(['tmt-colab', 'tmt-colab-model']);
+  const misplaced = block!.replace(/^(COPY extensions\/tmt-colab\/rust\/? )\S+$/m, '$1/wrong');
+  expect(missing(misplaced).sort()).toEqual(['tmt-colab', 'tmt-colab-model']);
 });
 
 it('copies every external Cargo workspace member into the dependency cache planner', () => {
