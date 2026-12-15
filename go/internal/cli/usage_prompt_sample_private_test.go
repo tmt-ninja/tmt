@@ -39,7 +39,7 @@ import (
 // inside its two-second budget with the reading in it. Everything stored is
 // logged per step.
 func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
-	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	const fixtures = "testdata/runtime"
 	claudeRecords, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 // and returned (:2757-2784), for a launched caller as for any other
 // (observe :1464, observe_main_event :2530, no branch on the launch owner).
 func TestLaunchedCodexPromptReplayShowsItsContextMatchesNative(t *testing.T) {
-	codexLine, err := os.ReadFile("../../../rust/crates/tmt-adapters/src/runtime/fixtures/codex-token-count.jsonl")
+	codexLine, err := os.ReadFile("testdata/runtime/codex-token-count.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

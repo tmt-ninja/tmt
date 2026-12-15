@@ -31,7 +31,7 @@ import (
 // (provider_hook_command.rs:504-507, :537-541). Every arm's facts are
 // logged, on the passing path too.
 func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
-	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	const fixtures = "testdata/runtime"
 	records, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +400,7 @@ IFS= read -r keep
 // seat run 47925594631), so the launched refusal is not expressible with
 // this fixture; the hand-run pair and the follow-up unit hold it.
 func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
-	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	const fixtures = "testdata/runtime"
 	record, err := os.ReadFile(filepath.Join(fixtures, "codex-token-count.jsonl"))
 	if err != nil {
 		t.Fatal(err)

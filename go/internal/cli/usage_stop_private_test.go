@@ -35,7 +35,7 @@ import (
 // started, then ended) and with a Stop that names no turn, which is native's
 // usage-only event (provider_hook_command.rs:556-560).
 func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
-	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	const fixtures = "testdata/runtime"
 	claudeRecords, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
 	if err != nil {
 		t.Fatal(err)

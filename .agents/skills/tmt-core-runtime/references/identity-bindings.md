@@ -256,7 +256,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   the session unrecorded, without repair or scanning. Verified direct Codex
   discovery uses the admitted resume transition when its main thread changes
   inside the same live process; hooks retain their reported transition. Fixtures and recorded
-  provider versions live in `tmt-adapters::runtime/fixtures/README.md`.
+  provider versions live in `go/internal/cli/testdata/runtime/README.md`.
   `sqlite_home` in `CODEX_HOME/config.toml` precedes `CODEX_SQLITE_HOME` and the
   default `CODEX_HOME`. Unsupported relative config paths, profile configuration
   and CLI config/profile overrides refuse rather than guess across homes.

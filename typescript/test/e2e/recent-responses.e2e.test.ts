@@ -11,7 +11,7 @@ const session = '55555555-5555-4555-8555-555555555555';
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const source = JSON.parse(
   fs.readFileSync(
-    path.resolve('../rust/crates/tmt-adapters/src/runtime/fixtures/claude-assistant-usage.jsonl'),
+    path.resolve('../go/internal/cli/testdata/runtime/claude-assistant-usage.jsonl'),
     'utf8'
   )
 );

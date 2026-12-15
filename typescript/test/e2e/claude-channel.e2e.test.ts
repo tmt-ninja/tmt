@@ -1190,9 +1190,7 @@ describe('Claude channel delivery', { concurrent: false }, () => {
       // transcript still ends with an older turn, so a read of it alone finds stale text.
       const flushed = JSON.parse(
         fs.readFileSync(
-          path.resolve(
-            '../rust/crates/tmt-adapters/src/runtime/fixtures/claude-assistant-usage.jsonl'
-          ),
+          path.resolve('../go/internal/cli/testdata/runtime/claude-assistant-usage.jsonl'),
           'utf8'
         )
       );
@@ -1860,9 +1858,7 @@ describe('Claude channel delivery', { concurrent: false }, () => {
         // request is appended only after the real Prompt established a baseline.
         const records = fs
           .readFileSync(
-            path.resolve(
-              '../rust/crates/tmt-adapters/src/runtime/fixtures/claude-usage-sequence.jsonl'
-            ),
+            path.resolve('../go/internal/cli/testdata/runtime/claude-usage-sequence.jsonl'),
             'utf8'
           )
           .trimEnd()
