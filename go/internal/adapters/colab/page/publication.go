@@ -409,7 +409,11 @@ func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool
 		if epoch, _ := colabmodel.Decimal(d.Epoch, false); earlier != (epoch != a.Policy.Epoch) || epoch == 0 || epoch > a.Policy.Epoch {
 			return none, ErrInvalid
 		}
-		if sel.Kind == "document-current" {
+		// The creator's proof lives in its own stream of the epoch it was
+		// sealed in, which this epoch's fold no longer reads. An earlier
+		// descriptor stays authenticated by the signed list that carried it
+		// across the advance, admitted with that proof when it was added.
+		if sel.Kind == "document-current" && !earlier {
 			raw, err := json.Marshal(object(v.Own[d.AuthorDevice]["intents"])[d.AttachmentID])
 			if err != nil {
 				return none, ErrInvalid
