@@ -17,17 +17,36 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// diagnosticPane is check-routing.e2e seedDiagnostic: the caller's own pane
-// prints marker, then runs cat, so later deliveries land as plain input
-// instead of shell commands.
+// diagnosticPane is check-routing.e2e seedDiagnostic: a caller whose own
+// pane, a new window, prints marker and then runs cat, so later deliveries
+// land as plain input instead of shell commands. Nothing is typed into a
+// shell; the pane is ready once cat runs with marker on screen.
 func (w *cliProcessWorld) diagnosticPane(marker string) (*cliProcessWorld, *tmuxtest.Server, string) {
 	w.t.Helper()
-	caller, server := w.paneCaller()
+	base, server := w.paneCaller()
+	caller := base.windowProgram(server, "/bin/sh", "-c", `printf '%s\n' "$1"; exec cat`, "diagnostic", marker)
 	pane := caller.env["TMUX_PANE"]
-	server.Run("send-keys", "-t", pane, "-l", "printf '%s\\n' "+shellWord(marker)+"; exec cat")
-	server.Run("send-keys", "-t", pane, "Enter")
-	waitPaneText(w.t, server, pane, "\n"+marker+"\n")
+	waitPaneText(w.t, server, pane, marker+"\n")
 	return caller, server, pane
+}
+
+// windowProgram is the caller moved to a new window of server that runs
+// argv directly and has reached cat. argv must be more than one word: tmux
+// runs a single word through its default shell, and on Linux CI such a pane
+// never reported cat (run 49532893218), while argv panes did.
+func (w *cliProcessWorld) windowProgram(server *tmuxtest.Server, argv ...string) *cliProcessWorld {
+	w.t.Helper()
+	if len(argv) < 2 {
+		w.t.Fatalf("windowProgram needs an argv, got %q", argv)
+	}
+	caller := *w
+	caller.env = maps.Clone(w.env)
+	pane := strings.TrimSpace(server.Run(append([]string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}, argv...)...))
+	caller.env["TMUX_PANE"] = pane
+	waitForPrivateFake(w.t, w.ctx, func() (bool, error) {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_current_command}")) == "cat", nil
+	})
+	return &caller
 }
 
 // waitPaneText waits until the pane's visible screen contains text.
@@ -311,7 +330,7 @@ func TestCheckRoutingProcessRecordedSocket(t *testing.T) {
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 				first, firstServer, pane := w.diagnosticPane("recorded-socket-only")
 				id := first.jsonCommand("name", "Foreign")["id"].(string)
-				second, secondServer := w.paneCaller()
+				second, secondServer := w.catCaller()
 				if second.env["TMUX_PANE"] != pane {
 					t.Fatalf("second pane %s, first %s", second.env["TMUX_PANE"], pane)
 				}

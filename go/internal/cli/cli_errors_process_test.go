@@ -2,13 +2,10 @@ package cli
 
 import (
 	"database/sql"
-	"maps"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // requestAttemptRows is request-state-oracle requestAttempts: the committed
@@ -16,16 +13,6 @@ import (
 func (w *cliProcessWorld) requestAttemptRows() []map[string]any {
 	w.t.Helper()
 	return w.rows("SELECT request_id, status, route_kind, wake_state, wait_active FROM request_attempts ORDER BY prepared_at_ms, attempt_id")
-}
-
-// windowCaller is the caller moved to a new window of its server running
-// cat, so its pane can close while the session stays.
-func (w *cliProcessWorld) windowCaller(server *tmuxtest.Server) *cliProcessWorld {
-	w.t.Helper()
-	caller := *w
-	caller.env = maps.Clone(w.env)
-	caller.env["TMUX_PANE"] = strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "cat"))
-	return &caller
 }
 
 // Ported: single JSON command error boundary (cli-errors.e2e).
@@ -90,7 +77,7 @@ func TestCLIErrorsProcess(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 			base, server := w.paneCaller()
-			caller := base.windowCaller(server)
+			caller := base.windowProgram(server, "/bin/sh", "-c", "exec cat")
 			pane := caller.env["TMUX_PANE"]
 			caller.jsonCommand("name", "Receiver")
 			type outcome struct {
