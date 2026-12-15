@@ -2337,9 +2337,15 @@ test('an arrival in a long Chat never unmounts a drawn turn, and New messages st
   await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
   await expect(jump).toHaveCount(0);
   // Reading further up, an arrival keeps the reader's place and offers New messages.
-  await history.evaluate((node) => (node.scrollTop = (node.scrollHeight - node.clientHeight) / 2));
-  const position = await history.evaluate((node) => node.scrollTop);
-  await run(page, 'scrollArrival');
+  // Commit before the queued scroll event so following cannot rely on its delivery (#7736).
+  const { position, committed } = await history.evaluate(async (node, path) => {
+    const { immediateArrival } = await import(path);
+    node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
+    const position = node.scrollTop;
+    immediateArrival();
+    return { position, committed: node.querySelectorAll('[data-testid="comment-entry"]').length };
+  }, fixture);
+  expect(committed).toBe(batch + 2);
   await expect(entries).toHaveCount(batch + 2);
   await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
   await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(position);
