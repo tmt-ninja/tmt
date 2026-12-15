@@ -54,9 +54,9 @@ built from a revision before #1082 in its own worktree and target directory.
 Driver checks (`tmt-driver-herdr`, independently versioned):
 
 ```bash
-(cd rust && cargo test --locked -p tmt-driver-herdr)
-(cd rust && TMT_TEST_HERDR=/tmp/hdrbin/herdr cargo test --locked -p tmt-driver-herdr --test herdr_driver)
-(cd rust && cargo clippy --locked -p tmt-driver-herdr -p tmt-cli --all-targets -- -D warnings)
+(cd go && go test -tags nativecompat ./cmd/tmt-driver-herdr ./internal/archtest)
+(cd go && go vet -tags nativecompat ./cmd/tmt-driver-herdr ./internal/adapters/herdr)
+(cd rust && cargo clippy --locked -p tmt-cli --all-targets -- -D warnings)
 (cd rust && cargo test --locked -p tmt-adapters --lib host::external)
 (cd rust && cargo test --locked -p tmt-cli --test architecture)
 ```

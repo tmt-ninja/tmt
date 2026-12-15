@@ -6,8 +6,7 @@ RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
   npm install --global --ignore-scripts "$corepack_dir/corepack-0.36.0.tgz"; \
   corepack enable
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-tooling
-
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-toolchain
 FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS build
 RUN apt-get update && apt-get install --no-install-recommends -y musl-tools python3 \
   && rm -rf /var/lib/apt/lists/*
@@ -21,8 +20,13 @@ ARG TARGET_TRIPLE
 ARG PRODUCT=cli
 RUN test -n "$TARGET_TRIPLE" && rustup target add "$TARGET_TRIPLE"
 WORKDIR /workspace
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+ENV PATH="/usr/local/go/bin:${PATH}"
+COPY go/go.mod go/go.sum go/VERSION go/
+COPY go/cmd/ go/cmd/
+COPY go/internal/ go/internal/
+COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
 COPY rust/ rust/
-COPY drivers/herdr/rust/ drivers/herdr/rust/
 COPY skills/ skills/
 # The Claude allowance mod setup embeds (include_bytes).
 COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/
@@ -55,15 +59,20 @@ COPY .github/components.json .github/components.json
 COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.json
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
 RUN cd rust && cargo fetch --locked
-COPY --from=go-tooling /usr/local/go/ /usr/local/go/
-ENV PATH="/usr/local/go/bin:$PATH"
-COPY go/go.mod go/go.sum go/
-COPY go/cmd/ go/cmd/
-COPY go/internal/ go/internal/
-COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
 # A standalone extension proof consumes the same frozen snapshot as the release pipeline.
 RUN --mount=type=secret,id=release-version-state \
     case "$PRODUCT" in \
+      cli|driver-herdr) \
+        set -eu; \
+        if [ "$PRODUCT" = cli ]; then version=$(cat go/VERSION); tag=v$version; set --; \
+        else version=$(cat go/cmd/tmt-driver-herdr/VERSION); tag=tmt-driver-herdr-v$version; set -- --driver-herdr; fi; \
+        (cd go && go mod download); \
+        go/scripts/go-native-artifact.sh "$@" "$TARGET_TRIPLE" "$version" target/distrib; \
+        python3 -I go/scripts/go-dist-plan.py "$@" "$tag" "$TARGET_TRIPLE" > plan.json; \
+        python3 -I go/scripts/go-dist-manifest.py plan.json target/distrib; \
+        cp target/distrib/dist-manifest.json native-manifest.json; \
+        mkdir -p rust/target/native-notices; \
+        cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt ;; \
       ops|digest|remote) \
         set -eu; \
         export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state; \
@@ -91,6 +100,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y binutils \
   && rm -rf /var/lib/apt/lists/*
 RUN corepack prepare pnpm@10.33.0 --activate
 WORKDIR /verification
+COPY go/cmd/tmt-driver-herdr/VERSION go/cmd/tmt-driver-herdr/VERSION
 COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace.yaml typescript/
 COPY design/browser-ui/package.json design/browser-ui/package.json
 RUN cd typescript && pnpm --filter tmt install --frozen-lockfile --ignore-scripts

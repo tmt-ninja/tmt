@@ -2,14 +2,18 @@
 package main
 
 import (
+	_ "embed"
 	"os"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/herdr"
 )
 
-// Version is the companion's version, independent of the CLI archive's version.
-var Version = "0.1.0-alpha.0"
+// Both the companion and the standalone driver embed the driver release version.
+//
+//go:embed VERSION
+var versionFile string
 
 func main() {
-	os.Exit(herdr.Serve(os.Args[1:], os.Stdin, os.Stdout, Version))
+	os.Exit(herdr.Serve(os.Args[1:], os.Stdin, os.Stdout, strings.TrimSuffix(versionFile, "\n")))
 }

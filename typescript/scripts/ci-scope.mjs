@@ -218,8 +218,10 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (!['cli', 'ops', 'digest', 'tmt-remote'].includes(name))
-    throw new Error('Supported Go producers are only the CLI, Ops, Remote and Digest.');
+  if (!['cli', 'ops', 'digest', 'tmt-remote', 'driver-herdr'].includes(name))
+    throw new Error(
+      'Supported Go producers are only the CLI, Ops, Remote, Digest and standalone Herdr.'
+    );
   if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
       `${label} accepts only platforms, files, commands, cargoCompanions and closureOnly.`
@@ -549,6 +551,7 @@ export function selectNativeNotices(paths) {
     'go/go.mod',
     'go/go.sum',
     'go/scripts/go-native-artifact.sh',
+    'go/cmd/tmt-driver-herdr/VERSION',
     'rust/Cargo.lock',
     'rust/rust-toolchain.toml',
     'rust/about.toml',

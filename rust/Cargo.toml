@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tmt-job-calendar", "crates/tmt-sys", "crates/tmt-core", "crates/tmt-adapters", "crates/tmt-cli-style", "crates/tmt-invoke", "crates/tmt-extension-state", "crates/tmt-extension-serve", "crates/tmt-extension-objects", "crates/tmt-command-output", "crates/tmt-driver-protocol", "crates/tmt-pty-protocol", "../drivers/herdr/rust/tmt-driver-herdr", "crates/tmt-host-grammar", "crates/tmt-cli", "../extensions/tmt-remote/rust/tmt-remote", "../extensions/tmt-colab/rust/tmt-colab", "../extensions/tmt-colab/rust/tmt-colab-model", "crates/tmt-test-support"]
+members = ["crates/tmt-job-calendar", "crates/tmt-sys", "crates/tmt-core", "crates/tmt-adapters", "crates/tmt-cli-style", "crates/tmt-invoke", "crates/tmt-extension-state", "crates/tmt-extension-serve", "crates/tmt-extension-objects", "crates/tmt-command-output", "crates/tmt-driver-protocol", "crates/tmt-pty-protocol", "crates/tmt-host-grammar", "crates/tmt-cli", "../extensions/tmt-remote/rust/tmt-remote", "../extensions/tmt-colab/rust/tmt-colab", "../extensions/tmt-colab/rust/tmt-colab-model", "crates/tmt-test-support"]
 resolver = "3"
 
 [workspace.package]
@@ -47,7 +47,6 @@ tmt-colab-model = { path = "../extensions/tmt-colab/rust/tmt-colab-model" }
 tmt-adapters = { path = "crates/tmt-adapters" }
 tmt-command-output = { path = "crates/tmt-command-output" }
 tmt-driver-protocol = { path = "crates/tmt-driver-protocol" }
-tmt-driver-herdr = { path = "../drivers/herdr/rust/tmt-driver-herdr" }
 tmt-cli-style = { path = "crates/tmt-cli-style" }
 tmt-invoke = { path = "crates/tmt-invoke" }
 tmt-extension-state = { path = "crates/tmt-extension-state" }

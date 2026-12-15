@@ -293,15 +293,14 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   uncertain. Raw input is paste with `enter: false`, core's paste-to-Enter delay, then Enter,
   each call with its own deadline. Without `input`, a send is `Unsupported` and the request
   stays queued.
-- `drivers/herdr/rust/tmt-driver-herdr` depends only on the protocol crate, `tmt-invoke`, `serde_json`
-  and `semver`, never on core or adapters, and has no `tmt-cli` edge. The CLI
-  product still admits `tmt-driver-herdr` as an optional archive companion; Herdr
-  also has independent alpha archives. Its marker tokens match
-  the former built-in host byte for byte (`src/fixtures/builtin-marker.json`); its `input`
+- `go/cmd/tmt-driver-herdr` serves the external host protocol through
+  `go/internal/adapters/herdr`. Only the driver command imports that adapter in production.
+  The CLI companion and standalone alpha archive use the same driver source.
+  Its marker tokens preserve the former built-in host format (`marker.go`). Its input
   refuses CR/LF because a line break would submit before core's Enter. Its `focus` is the
   one call outside Herdr's CLI: one `pane list` (target and the focused pane, `previous`), then
   `pane.focus` on Herdr's socket API at the socket core named, under one deadline
-  (`src/socket.rs`); a server whose API lacks it is `unsupported`.
+  (`focus.go`); a server whose API lacks it is `unsupported`.
 
 ## Driver protocol crates
 

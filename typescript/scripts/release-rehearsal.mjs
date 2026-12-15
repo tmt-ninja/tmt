@@ -78,6 +78,9 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
   const selected = new Set();
   for (const path of paths) {
     if (path === 'go/internal/remotecmd/VERSION' && all.includes('remote')) selected.add('remote');
+    if (path === 'go/cmd/tmt-driver-herdr/VERSION') {
+      for (const name of ['cli', 'driver-herdr']) if (all.includes(name)) selected.add(name);
+    }
     if (path === 'go/internal/ops/VERSION' && all.includes('ops')) selected.add('ops');
     if (
       (path === 'go/internal/digestcmd/VERSION' || path === DIGEST_PRICING.source) &&

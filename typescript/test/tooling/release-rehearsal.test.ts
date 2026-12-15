@@ -34,15 +34,15 @@ describe('active products', () => {
   it('lists released native products from the component map, not parked or private ones', () => {
     expect(activeProducts(map)).toEqual(all);
   });
-  it('activates the standalone Herdr package and keeps its own executable in Cargo metadata', () => {
+  it('uses the same Go driver in standalone and CLI archives', () => {
     const workspace = readCargoWorkspace(path.resolve(import.meta.dirname, '../../..'));
-    const driver = workspace.packages.find(({ name }) => name === 'tmt-driver-herdr');
-    expect(driver).toMatchObject({
-      manifest: 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml',
-      version: '0.1.0-alpha.0',
-      distMetadata: { dist: true },
-      binTargets: ['tmt-driver-herdr'],
-    });
+    expect(workspace.packages.some(({ name }) => name === 'tmt-driver-herdr')).toBe(false);
+    expect(map.components.find(({ name }) => name === 'driver-herdr')?.go?.commands).toEqual([
+      './cmd/tmt-driver-herdr',
+    ]);
+    expect(map.components.find(({ name }) => name === 'cli')?.go?.commands).toContain(
+      './cmd/tmt-driver-herdr'
+    );
   });
 });
 
@@ -113,7 +113,7 @@ describe('release rehearsal selection', () => {
     ['extensions/tmt-remote/rust/Cargo.toml', ['remote']],
     ['go/internal/digestcmd/VERSION', ['digest']],
     ['extensions/tmt-ops/Cargo.toml', ['ops']],
-    ['drivers/herdr/rust/tmt-driver-herdr/Cargo.toml', ['driver-herdr']],
+    ['go/cmd/tmt-driver-herdr/VERSION', ['cli', 'driver-herdr']],
   ])('attributes the product manifest %s to its product only', (changed, products) => {
     expect(select(changed)).toEqual(products);
   });

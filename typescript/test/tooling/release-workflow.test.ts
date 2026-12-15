@@ -624,10 +624,54 @@ describe('release version gate workflow boundaries', () => {
     ]);
     expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.14.0');
   });
+  it('passes the injected version to both Go builds even when the product name contains v', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'herdr-injection-'));
+    try {
+      const snapshot = path.join(root, 'version.json');
+      const version = '0.1.0-alpha.999999';
+      const tag = `tmt-driver-herdr-v${version}`;
+      writeFileSync(snapshot, JSON.stringify({ version, tag }));
+      mkdirSync(path.join(root, 'go/scripts'), { recursive: true });
+      writeExecutable(
+        path.join(root, 'go/scripts/go-native-artifact.sh'),
+        '#!/bin/sh\nprintf "%s\\n" "$@"\n'
+      );
+      for (const workflow of [prepare, read('.github/workflows/release-version-injection.yml')]) {
+        const lines = workflow.split('\n');
+        const command = lines.findIndex((line) =>
+          line.trimStart().startsWith('go/scripts/go-native-artifact.sh ')
+        );
+        expect(command).toBeGreaterThan(0);
+        const script = [
+          'set -eu',
+          'go_args=(--driver-herdr)',
+          ...lines.slice(command - 1, command + 1),
+        ].join('\n');
+        const result = spawnSync('bash', ['-c', script], {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 10000,
+          env: {
+            PATH: process.env.PATH,
+            TARGET: 'x86_64-unknown-linux-musl',
+            TMT_RELEASE_VERSION_STATE: snapshot,
+            RELEASE_TAG: tag,
+            tag,
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe(
+          `--driver-herdr\nx86_64-unknown-linux-musl\n${version}\ntarget/distrib\n`
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('keeps native injection on pinned heads and all three hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');
-    expect(injection).toContain('product: [cli, ops, remote, colab, digest]');
+    expect(injection).toContain('product: [cli, ops, remote, colab, digest, driver-herdr]');
     const products = /product: \[([^\]]+)\]/
       .exec(injection)?.[1]
       .split(',')
@@ -2343,7 +2387,7 @@ describe('cli release version source (#6938, phase 2)', () => {
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
     expect(step).toContain(
-      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          else\n'
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then\n            version=$(cat go/cmd/tmt-driver-herdr/VERSION)\n          else\n'
     );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(

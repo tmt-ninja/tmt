@@ -2544,16 +2544,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tmt-driver-herdr"
-version = "0.1.0-alpha.0"
-dependencies = [
- "semver",
- "serde_json",
- "tmt-driver-protocol",
- "tmt-invoke",
-]
-
-[[package]]
 name = "tmt-driver-protocol"
 version = "5.0.0-dev"
 dependencies = [

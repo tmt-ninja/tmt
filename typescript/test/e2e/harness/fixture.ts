@@ -356,7 +356,7 @@ exit ${'$'}status
       const ambient = { ...process.env };
       // Provider markers: rust/crates/tmt-adapters/src/drivers/{agy,claude,codex,pi}.rs
       // (session_env) and rust/crates/tmt-adapters/src/drivers/codex/channel_context.rs.
-      // Herdr markers: drivers/herdr/rust/tmt-driver-herdr/src/lib.rs (caller_env).
+      // Herdr markers: go/internal/adapters/herdr/driver.go (CallerEnv).
       for (const name of [
         'TMUX',
         'TMUX_PANE',

@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build the Go CLI, Ops, Digest or Remote release archive for one target. The native
+# Build the Go CLI, Ops, Digest, Remote or Herdr release archive for one target. The native
 # CLI archive contains tmt-cli-<target>.tar.gz holding the top directory
 # tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
 # NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Go tmt-driver-herdr.
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote] [--notices-only] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--driver-herdr] [--notices-only] <target> <version> <out-dir>
 #
 # Needs the pinned Go toolchain. Notices cover the target-specific Go
 # modules linked into both executables and the Go distribution license.
@@ -18,6 +18,7 @@ case "${1:-}" in
   --remote) product=remote; package=remotecmd; shift ;;
   --ops) product=ops; package=ops; shift ;;
   --digest) product=digest; package=digestcmd; shift ;;
+  --driver-herdr) product=driver-herdr; shift ;;
 esac
 notices_only=false
 if [ "${1:-}" = --notices-only ]; then
@@ -25,7 +26,7 @@ if [ "${1:-}" = --notices-only ]; then
   shift
 fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote] [--notices-only] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--driver-herdr] [--notices-only] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -48,6 +49,12 @@ name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
 if [ "$product" != cli ]; then
   name="tmt-$product-$target" binary="tmt-$product"
   set -- "./cmd/$binary"
+  if [ "$product" = driver-herdr ]; then
+    test "$(cat "$repo/go/cmd/tmt-driver-herdr/VERSION")" = "$version" || {
+      echo "Herdr VERSION differs from the requested driver version." >&2
+      exit 1
+    }
+  fi
 else
   set -- ./cmd/tmt ./cmd/tmt-driver-herdr
 fi
@@ -102,7 +109,7 @@ if [ "$notices_only" = true ]; then
   exit 0
 fi
 
-if [ "$product" != cli ]; then
+if [ "$product" != cli ] && [ "$product" != driver-herdr ]; then
   : "${TMT_RELEASE_VERSION_STATE:?Go extension requires the captured extension declaration.}"
   node "${TMT_RELEASE_TOOLING_ROOT:-$repo}/typescript/scripts/release-declaration.mjs" verify "$repo" "$TMT_RELEASE_VERSION_STATE" "$product"
   test "$(cat "$repo/go/internal/$package/VERSION")" = "$version"
@@ -111,7 +118,9 @@ fi
 (
   cd "$repo/go"
   export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
-  if [ "$product" != cli ]; then
+  if [ "$product" = driver-herdr ]; then
+    go build -trimpath -tags "$tags" -ldflags '-s -w' -o "$stage/$binary" ./cmd/tmt-driver-herdr
+  elif [ "$product" != cli ]; then
     go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/$package.Version=$version" -o "$stage/$binary" "./cmd/$binary"
   else
     go build -trimpath -tags "$tags" \
@@ -132,14 +141,14 @@ chmod 0644 "$stage/LICENSE" "$stage/$doc" "$stage/THIRD-PARTY-NOTICES.txt"
 # The archive: the same names and order as the native CLI archive.
 archive="$out/$name.tar.gz"
 set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
-if [ "$product" != cli ]; then
+if [ "$product" != cli ] && [ "$product" != driver-herdr ]; then
   cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
   if [ "$product" = ops ] || [ "$product" = digest ]; then
     cp -R "$repo/extensions/$binary/skills" "$stage/skills"
   fi
   chmod 0644 "$stage/TMT-USES.json"
   set -- "$name"
-else
+elif [ "$product" = cli ]; then
   chmod 0755 "$stage/tmt-driver-herdr"
   set -- "$@" "$name/tmt-driver-herdr"
 fi
@@ -149,7 +158,7 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 (
   cd "$work"
-  if [ "$product" = cli ]; then mac_flags="$mac_flags --no-recursion"; fi
+  if [ "$product" = cli ] || [ "$product" = driver-herdr ]; then mac_flags="$mac_flags --no-recursion"; fi
   # shellcheck disable=SC2086 # fixed flags only.
   COPYFILE_DISABLE=1 tar $mac_flags -czf "$archive" "$@"
 )

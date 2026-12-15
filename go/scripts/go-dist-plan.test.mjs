@@ -117,3 +117,23 @@ test('Remote ships its executable and declaration for each target', () => {
   for (const tag of ['v5.0.0', 'tmt-ops-v0.1.0', 'tmt-remote-v0.1'])
     assert.throws(() => run('--remote', tag));
 });
+
+test('plans only the standalone Herdr executable and release documents on every target', () => {
+  const tag = 'tmt-driver-herdr-v0.1.0-alpha.7';
+  const plan = JSON.parse(run('--driver-herdr', tag));
+  assert.equal(plan.releases.length, 1);
+  assert.equal(plan.releases[0].app_name, 'tmt-driver-herdr');
+  assert.equal(plan.releases[0].app_version, '0.1.0-alpha.7');
+  const archives = Object.values(plan.artifacts).filter((a) => a.kind === 'executable-zip');
+  assert.equal(archives.length, 3);
+  for (const archive of archives) {
+    const [target] = archive.target_triples;
+    assert.equal(archive.name, `tmt-driver-herdr-${target}.tar.gz`);
+    assert.deepEqual(archive.assets.map((a) => a.path), [
+      'LICENSE', 'NATIVE-INSTALL.md', 'THIRD-PARTY-NOTICES.txt', 'tmt-driver-herdr',
+    ]);
+    assert.deepEqual(JSON.parse(run('--driver-herdr', tag, target)).artifacts[archive.name], archive);
+  }
+  for (const other of ['v5.0.0', 'tmt-ops-v0.1.0', 'tmt-driver-herdr-v0.1'])
+    assert.throws(() => run('--driver-herdr', other));
+});

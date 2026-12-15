@@ -101,7 +101,7 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
-        if: (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '')
+        if: (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '') || (inputs.product == 'driver-herdr' && hashFiles('release-source/go/cmd/tmt-driver-herdr/VERSION') != '')
         uses: actions/setup-go@v5
         with:
           go-version-file: release-source/go/go.mod
@@ -166,6 +166,7 @@ jobs:
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
+          if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Go archives have a product-specific plan and no Cargo build.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
@@ -174,7 +175,8 @@ jobs:
             # under native's names, from the nativecompat Go tmt and its companion.
             # cargo-dist cannot build a Go executable, so the target manifest is its plan
             # with the archive checksum filled in (go-dist-manifest.py, tooling like the plan).
-            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "${RELEASE_TAG#*v}" target/distrib
+            version=$(node -p 'require(process.env.TMT_RELEASE_VERSION_STATE).version')
+            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "$version" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
@@ -342,6 +344,8 @@ jobs:
             echo "go-remote=true" >> "$GITHUB_OUTPUT"
           elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then
             version=$(cat go/internal/digestcmd/VERSION)
+          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then
+            version=$(cat go/cmd/tmt-driver-herdr/VERSION)
           else
             export PATH="$HOME/.tmt-packaging/bin:$PATH" PACKAGE="tmt-$PRODUCT"
             TMT_NATIVE_REAL_CARGO=$(command -v cargo)
@@ -360,6 +364,7 @@ jobs:
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
+          if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Go archives have a product-specific plan and no Cargo build.
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).

@@ -27,7 +27,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
+function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goDriver = false) {
   const root = mkdtempSync(join(tmpdir(), 'tmt-injection-test-'));
   roots.push(root);
   const files: Record<string, string> = {
@@ -48,6 +48,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
     files[product === 'remote' ? 'go/internal/remotecmd/VERSION' : 'go/internal/ops/VERSION'] =
       '0.1.0-dev\n';
   if (product === 'digest') files['go/internal/digestcmd/VERSION'] = '0.1.0-dev\n';
+  if (goDriver) files['go/cmd/tmt-driver-herdr/VERSION'] = '0.1.0-dev\n';
   for (const extension of ['remote', 'colab']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
       `[package]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
@@ -121,6 +122,14 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
           package: 'tmt-driver-herdr',
           owns: ['drivers/herdr/rust/tmt-driver-herdr'],
           release: releaseHerdr,
+          go: goDriver
+            ? {
+                platforms: ['linux/amd64'],
+                files: ['go/cmd/tmt-driver-herdr/VERSION'],
+                commands: ['./cmd/tmt-driver-herdr'],
+                closureOnly: ['go'],
+              }
+            : undefined,
           bootstrapSha: 'a'.repeat(40),
         },
       },
@@ -156,6 +165,19 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false) {
 }
 
 describe('mechanical version injection', () => {
+  it('injects only the standalone Go driver and rejects CLI version drift', () => {
+    const f = fixture('driver-herdr', true, false, true);
+    expect(f.snapshot.manifest).toBe('go/cmd/tmt-driver-herdr/VERSION');
+    expect(f.snapshot.lock).toBeUndefined();
+    injectVersion(f.root, f.snapshot);
+    expect(verifyVersionState(f.root, f.snapshot, f.metadata).changed).toEqual([
+      'go/cmd/tmt-driver-herdr/VERSION',
+    ]);
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-alpha.999\n');
+    expect(() => verifyVersionState(f.root, f.snapshot, f.metadata)).toThrow(
+      'Source differs beyond'
+    );
+  });
   it.each([
     ['ops', 'go/internal/ops/VERSION'],
     ['digest', 'go/internal/digestcmd/VERSION'],
