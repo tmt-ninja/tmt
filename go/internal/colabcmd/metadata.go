@@ -22,24 +22,43 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	if !colabmodel.ValidGeneratedID(id) {
 		return colabstore.ErrInvalid
 	}
-	operation := newID()
+	var operation string
 	var blocksReceipt *colabschema.BlockReceipt
-	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
+	var out *colabstore.Outcome
+	var err error
+	// A block batch addresses blocks by ID and carries no revision, so a page
+	// that moved before its commit is prepared again from a fresh read, as
+	// the native owner does. Only that confirmed refusal is retried.
+	for attempt := 0; attempt == 0 || kind == "blocks" && revision == "" && errors.Is(err, serve.ErrStaleBase) && attempt <= saveRetries; attempt++ {
+		operation = newID()
+		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt)
+	}
+	if err != nil {
+		return err
+	}
+	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
+}
+
+// saveRetries is how many more times a refused block batch is prepared.
+const saveRetries = 3
+
+func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt) (*colabstore.Outcome, error) {
+	return serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
 			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
 		}
 		if kind == "blocks" {
-			blocksReceipt = &colabschema.BlockReceipt{}
+			*blocksReceipt = &colabschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
 			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
 				return colabdecoder.ContentEdit{}, err
 			}
 		}
-		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: blocksReceipt}, nil
+		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
 	})
-	if err != nil {
-		return err
-	}
+}
+
+func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcome, blocksReceipt *colabschema.BlockReceipt, receipt object) error {
 	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
 	if out.Reclaimed > 0 {
 		receipt["historyReclaimedAtMs"] = out.Reclaimed

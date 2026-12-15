@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -242,12 +243,20 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	if strict(data, &out) != nil || out.Key != expected {
 		return nil, ErrUnavailable
 	}
+	if out.Code == "COLAB_STALE_BASE" {
+		return nil, ErrStaleBase
+	}
 	if out.Status != "committed" {
 		return nil, colabstore.ErrConflict
 	}
 	out.Reclaimed = reclaimed
 	return &out, nil
 }
+
+// ErrStaleBase reports a write the page moved under between its preparation
+// and its commit. Nothing was written; a write without a revision fence may
+// be prepared again.
+var ErrStaleBase = fmt.Errorf("%w: the page changed before this write committed", colabstore.ErrConflict)
 
 func Compact(ctx context.Context, root, exe, id string) (object, error) {
 	s, err := openOwner(ctx, root, exe, false)
