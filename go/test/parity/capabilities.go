@@ -15,6 +15,11 @@ func DigestOperations() []string {
 	}
 }
 
+// BoardOperations is the ordered suffix added by the Go board reads.
+func BoardOperations() []string {
+	return []string{"board.flow", "board.members", "board.config"}
+}
+
 // WantCapabilities preserves every byte outside the added operation names.
 func WantCapabilities(t testing.TB, pinned string) string {
 	t.Helper()
@@ -26,5 +31,14 @@ func WantCapabilities(t testing.TB, pinned string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Replace(pinned, start, start+string(prefix[1:len(prefix)-1])+",", 1)
+	suffix, err := json.Marshal(BoardOperations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const last = `"extensions.uses"]`
+	if strings.Count(pinned, last) != 1 {
+		t.Fatalf("unexpected native operations tail: %s", pinned)
+	}
+	withPrefix := strings.Replace(pinned, start, start+string(prefix[1:len(prefix)-1])+",", 1)
+	return strings.Replace(withPrefix, last, `"extensions.uses",`+string(suffix[1:]), 1)
 }
