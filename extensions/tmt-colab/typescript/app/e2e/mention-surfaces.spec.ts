@@ -11,7 +11,6 @@ async function run(page: Page, method: string, argument?: unknown) {
   );
 }
 async function open(page: Page, surface: string, checking: boolean) {
-  await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount', { creator: true, checking });
   const app = page.locator('#ask-page-fixture');
   await expect(app.locator('.status')).toContainText('Live');
@@ -97,6 +96,8 @@ for (const width of [1440, 390])
           ? `${root}/repeat-${testInfo.repeatEachIndex}`
           : root;
         mkdirSync(directory, { recursive: true });
+        await page.goto('/test/ask-page-browser.html');
+        // Each surface gets a new React root and Remote double in the loaded fixture.
         const proof: Record<string, unknown> = {};
         let chat: Awaited<ReturnType<typeof appearance>> | undefined;
         for (const surface of ['chat', 'annotate', 'thread']) {

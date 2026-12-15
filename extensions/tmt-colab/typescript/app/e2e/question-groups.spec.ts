@@ -15,7 +15,7 @@ async function run(page: Page, method: string, argument?: unknown) {
   );
 }
 async function mount(page: Page, options = {}) {
-  await page.goto('/');
+  if (page.url() === 'about:blank') await page.goto('/');
   await run(page, 'mount');
   await run(page, 'questionGroup', options);
   const group = page.locator('[data-question-group]').first();
@@ -517,98 +517,100 @@ for (const width of [1440, 390])
 // #3069: browser DOM is the independent oracle, not the slot claims used by chrome.
 for (const width of [1440, 1024, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`author container bounds ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 800 });
-      for (const layout of ['centered', 'nested'] as const) {
-        const group = await mount(page, { layout, darkPage: theme === 'dark' });
+    test(`question group bounds and footer ${width} ${theme}`, async ({ page }) => {
+      await test.step('author container bounds', async () => {
+        await page.setViewportSize({ width, height: 800 });
+        for (const layout of ['centered', 'nested'] as const) {
+          const group = await mount(page, { layout, darkPage: theme === 'dark' });
+          if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
+          const container = page
+            .frameLocator('#ask-page-fixture iframe')
+            .locator('#author-container');
+          await expect
+            .poll(
+              async () => {
+                const content = await container.boundingBox();
+                const card = await group.locator('.question-compact-block').boundingBox();
+                return (
+                  !!content &&
+                  !!card &&
+                  Math.abs(card.x - content.x) <= 1 &&
+                  Math.abs(card.width - content.width) <= 1
+                );
+              },
+              { message: 'question card must use the real author container edges' },
+            )
+            .toBe(true);
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+            ),
+          ).toBe(true);
+          expect(
+            await container.evaluate(
+              () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+            ),
+          ).toBe(true);
+        }
+      });
+      await test.step('footer clears floating controls', async () => {
+        await page.setViewportSize({ width, height: 800 });
+        const group = await mount(page, { layout: 'centered', darkPage: theme === 'dark' });
         if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
-        const container = page
-          .frameLocator('#ask-page-fixture iframe')
-          .locator('#author-container');
+        await group.getByLabel('Keep it', { exact: true }).check();
+        const send = group.getByRole('button', { name: /^Send 1 answer/ });
+        await expect(send).toBeEnabled();
+        // 30px above the window's usable bottom edge, which a phone's page tools bar holds (#7026).
+        await send.evaluate((node) => {
+          const bar = node.ownerDocument.querySelector('#ask-page-fixture .tmt-side-rail')!;
+          const bottom = innerWidth <= 760 ? bar.getBoundingClientRect().top : innerHeight;
+          window.scrollBy(0, node.getBoundingClientRect().bottom - bottom + 30);
+        });
+        const floating = page.locator('#ask-page-fixture .tmt-side-rail');
+        await expect(floating).toBeVisible();
         await expect
           .poll(
             async () => {
-              const content = await container.boundingBox();
-              const card = await group.locator('.question-compact-block').boundingBox();
+              const fab = await floating.boundingBox();
+              const controls = await group
+                .locator('.tmt-ui-choice, .question-group-footer button')
+                .all();
+              const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
               return (
-                !!content &&
-                !!card &&
-                Math.abs(card.x - content.x) <= 1 &&
-                Math.abs(card.width - content.width) <= 1
+                !!fab &&
+                boxes.every(
+                  (box) =>
+                    !box ||
+                    fab.x >= box.x + box.width ||
+                    fab.x + fab.width <= box.x ||
+                    fab.y >= box.y + box.height ||
+                    fab.y + fab.height <= box.y,
+                )
               );
             },
-            { message: 'question card must use the real author container edges' },
+            { message: 'FAB must not cover answers, Send or recipient controls' },
           )
           .toBe(true);
-        expect(
-          await page.evaluate(
-            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-          ),
-        ).toBe(true);
-        expect(
-          await container.evaluate(
-            () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-          ),
-        ).toBe(true);
-      }
-    });
-    test(`footer clears floating controls ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 800 });
-      const group = await mount(page, { layout: 'centered', darkPage: theme === 'dark' });
-      if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
-      await group.getByLabel('Keep it', { exact: true }).check();
-      const send = group.getByRole('button', { name: /^Send 1 answer/ });
-      await expect(send).toBeEnabled();
-      // 30px above the window's usable bottom edge, which a phone's page tools bar holds (#7026).
-      await send.evaluate((node) => {
-        const bar = node.ownerDocument.querySelector('#ask-page-fixture .tmt-side-rail')!;
-        const bottom = innerWidth <= 760 ? bar.getBoundingClientRect().top : innerHeight;
-        window.scrollBy(0, node.getBoundingClientRect().bottom - bottom + 30);
+        const captures = process.env.COLAB_QUESTION_CAPTURE_DIR;
+        if (captures) {
+          mkdirSync(captures, { recursive: true });
+          await page.screenshot({ path: `${captures}/container-footer-${width}-${theme}.png` });
+        }
+        // Hit the far edge that the old FAB covered, not only the radio at the left. The last
+        // authored choice, not Other, which every choice question now ends with (#5998).
+        const lastOption = group.locator('.tmt-ui-choice').filter({ hasText: 'Change it' });
+        const option = await lastOption.boundingBox();
+        expect(option).not.toBeNull();
+        await lastOption.click({ position: { x: option!.width - 4, y: option!.height / 2 } });
+        await expect(group.getByLabel('Change it', { exact: true })).toBeChecked();
+        await group.getByLabel('Keep it', { exact: true }).check();
+        // A trusted browser click must reach the recipient control, not chrome above it.
+        await group.getByRole('button', { name: 'Add recipient', exact: true }).click();
+        await expect(page.getByRole('combobox', { name: 'Find an agent' })).toBeVisible();
+        await page.getByRole('combobox', { name: 'Find an agent' }).press('Escape');
+        await send.click();
+        await expectAnswered(group.locator('.question-line').first(), 'Keep it');
       });
-      const floating = page.locator('#ask-page-fixture .tmt-side-rail');
-      await expect(floating).toBeVisible();
-      await expect
-        .poll(
-          async () => {
-            const fab = await floating.boundingBox();
-            const controls = await group
-              .locator('.tmt-ui-choice, .question-group-footer button')
-              .all();
-            const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
-            return (
-              !!fab &&
-              boxes.every(
-                (box) =>
-                  !box ||
-                  fab.x >= box.x + box.width ||
-                  fab.x + fab.width <= box.x ||
-                  fab.y >= box.y + box.height ||
-                  fab.y + fab.height <= box.y,
-              )
-            );
-          },
-          { message: 'FAB must not cover answers, Send or recipient controls' },
-        )
-        .toBe(true);
-      const captures = process.env.COLAB_QUESTION_CAPTURE_DIR;
-      if (captures) {
-        mkdirSync(captures, { recursive: true });
-        await page.screenshot({ path: `${captures}/container-footer-${width}-${theme}.png` });
-      }
-      // Hit the far edge that the old FAB covered, not only the radio at the left. The last
-      // authored choice, not Other, which every choice question now ends with (#5998).
-      const lastOption = group.locator('.tmt-ui-choice').filter({ hasText: 'Change it' });
-      const option = await lastOption.boundingBox();
-      expect(option).not.toBeNull();
-      await lastOption.click({ position: { x: option!.width - 4, y: option!.height / 2 } });
-      await expect(group.getByLabel('Change it', { exact: true })).toBeChecked();
-      await group.getByLabel('Keep it', { exact: true }).check();
-      // A trusted browser click must reach the recipient control, not chrome above it.
-      await group.getByRole('button', { name: 'Add recipient', exact: true }).click();
-      await expect(page.getByRole('combobox', { name: 'Find an agent' })).toBeVisible();
-      await page.getByRole('combobox', { name: 'Find an agent' }).press('Escape');
-      await send.click();
-      await expectAnswered(group.locator('.question-line').first(), 'Keep it');
     });
   }
 

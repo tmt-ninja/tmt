@@ -2,8 +2,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 const app = (page: Page) => page.locator('#list-fixture');
 async function mount(page: Page, size: 'work' | 'few' | 'unmanaged' = 'work') {
-  await page.goto('/');
-  await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
+  if (page.url() === 'about:blank') {
+    await page.goto('/');
+    await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
+  }
   await page.evaluate(async (size) => {
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList(size);
@@ -95,55 +97,67 @@ test('concept17 shows real pins in owner order, wraps after three and shares the
 
   await expect(row(page, 'Spec 1')).toHaveCount(0);
 });
-for (const width of [1586, 1440, 1150, 901, 900, 651, 650, 390])
+// Pair neighboring sizes to reuse only the loaded shell. Remount at
+// each width with fresh pins and exercise the real pin controls every time.
+for (const widths of [
+  [1586, 1440],
+  [1150, 901],
+  [900, 651],
+  [650, 390],
+])
   for (const theme of ['light', 'dark'] as const)
-    test(`concept17 stays readable at ${width} ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 992 });
+    test(`concept17 stays readable at ${widths.join(' and ')} ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme });
-      await mount(page);
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      for (const title of ['Spec 1', 'Review 2', 'Plan 3']) await pin(page, title);
-      const section = app(page).locator('[data-page-list]');
-      await expect(
-        app(page).getByRole('list', { name: 'Pinned pages' }).getByRole('link'),
-      ).toHaveCount(3);
-      const overflow = await section.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        return {
-          amount: node.scrollWidth - node.clientWidth,
-          overflowing: [...node.querySelectorAll('*')]
-            .filter((child) => child.scrollWidth > child.clientWidth + 1)
-            .slice(0, 15)
-            .map(
-              (child) =>
-                `${child.tagName}.${(child as HTMLElement).className}:${child.scrollWidth - child.clientWidth}`,
-            ),
-          outside: [...node.querySelectorAll('*')]
-            .filter((child) => {
-              const rect = child.getBoundingClientRect();
-              return (
-                rect.width > 0 &&
-                rect.right > box.right + 0.5 &&
-                !child.closest('[data-slot="tabs-bar-scroller"]')
-              );
-            })
-            .slice(0, 10)
-            .map((child) => `${child.tagName}.${(child as HTMLElement).className}`),
-        };
-      });
-      expect(overflow.amount, JSON.stringify(overflow)).toBe(0);
-      expect(overflow.outside).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await section.evaluate((node) => {
-        node.scrollTop = 0;
-      });
-      await page.locator('body').click({ position: { x: width - 4, y: 12 } });
-      await page.mouse.move(0, 0);
-      await page.screenshot({ path: await capturePath(`concept17-after-${width}-${theme}.png`) });
+      for (const width of widths)
+        await test.step(`${width}px`, async () => {
+          await page.setViewportSize({ width, height: 992 });
+          await mount(page);
+          await page.evaluate((theme) => {
+            document.documentElement.dataset.theme = theme;
+          }, theme);
+          for (const title of ['Spec 1', 'Review 2', 'Plan 3']) await pin(page, title);
+          const section = app(page).locator('[data-page-list]');
+          await expect(
+            app(page).getByRole('list', { name: 'Pinned pages' }).getByRole('link'),
+          ).toHaveCount(3);
+          const overflow = await section.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            return {
+              amount: node.scrollWidth - node.clientWidth,
+              overflowing: [...node.querySelectorAll('*')]
+                .filter((child) => child.scrollWidth > child.clientWidth + 1)
+                .slice(0, 15)
+                .map(
+                  (child) =>
+                    `${child.tagName}.${(child as HTMLElement).className}:${child.scrollWidth - child.clientWidth}`,
+                ),
+              outside: [...node.querySelectorAll('*')]
+                .filter((child) => {
+                  const rect = child.getBoundingClientRect();
+                  return (
+                    rect.width > 0 &&
+                    rect.right > box.right + 0.5 &&
+                    !child.closest('[data-slot="tabs-bar-scroller"]')
+                  );
+                })
+                .slice(0, 10)
+                .map((child) => `${child.tagName}.${(child as HTMLElement).className}`),
+            };
+          });
+          expect(overflow.amount, JSON.stringify(overflow)).toBe(0);
+          expect(overflow.outside).toEqual([]);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+          await section.evaluate((node) => {
+            node.scrollTop = 0;
+          });
+          await page.locator('body').click({ position: { x: width - 4, y: 12 } });
+          await page.mouse.move(0, 0);
+          await page.screenshot({
+            path: await capturePath(`concept17-after-${width}-${theme}.png`),
+          });
+        });
     });
 test('a viewer gets no pin controls and unreported metadata stays unknown', async ({ page }) => {
   await mount(page, 'unmanaged');
