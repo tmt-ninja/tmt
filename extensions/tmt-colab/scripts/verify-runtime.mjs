@@ -31,7 +31,7 @@ for (const { version } of Object.values(BUILTIN_LIBRARIES)) {
     : packages[name];
   if (actual !== expected) throw new Error(`Built-in library ${name}: expected ${expected}, installed ${actual}`);
 }
-const { builtChunks, wasmChunk, chunkVector, gzipLength } = await import('./runtime-chunks.mjs');
+const { builtChunks, chunkVector, gzipLength } = await import('./runtime-chunks.mjs');
 const assets = readdirSync(join(directory, 'assets'));
 const themeBytes = readFileSync(join(directory, 'assets/colab-runtime.css'));
 const hash = (content) => createHash('sha256').update(content).digest('hex');
@@ -51,27 +51,13 @@ const chunks = builtChunks.map(({ name }) => {
     bytes,
   };
 });
-const wasmFiles = assets.filter((file) => /^colab-runtime-terminal-[0-9a-f]{16}\.wasm$/.test(file));
-if (wasmFiles.length !== 1)
-  throw new Error(`expected one terminal renderer, found ${wasmFiles.length}`);
-const wasmBytes = readFileSync(join(directory, 'assets', wasmFiles[0]));
-const glueBytes = readFileSync(join(app, 'terminal-frame-assets/tmt_tui_wasm.js'));
-chunks.push({
-  name: wasmChunk.name,
-  kind: 'wasm',
-  path: `assets/${wasmFiles[0]}`,
-  sha256: hash(wasmBytes),
-  length: wasmBytes.length,
-  gzip: gzipLength(wasmBytes),
-  glue: { sha256: hash(glueBytes), length: glueBytes.length, gzip: gzipLength(glueBytes) },
-  bytes: wasmBytes,
-});
+if (assets.some((file) => file.endsWith('.wasm'))) throw new Error('Unexpected WebAssembly asset');
 // The standalone copy's binder (#6157), which carries the hashes of these chunks.
 const binderBytes = readFileSync(join(directory, 'assets/colab-standalone-binder.js'));
 for (const bytes of [
   readFileSync(join(directory, 'renderer.html')),
   binderBytes,
-  ...chunks.filter((chunk) => chunk.kind !== 'wasm').map(({ bytes }) => bytes),
+  ...chunks.map(({ bytes }) => bytes),
 ]) {
   if (/es-module-lexer|Acorn\.Parser|The package must end with one local export list/.test(bytes.toString()))
     throw new Error('Design intake parser escaped into the renderer, runtime or standalone binder');
@@ -118,7 +104,7 @@ expect(
   JSON.stringify(pin.binder) === JSON.stringify(built.binder),
   'standalone binder differs from runtime-pin.json',
 );
-for (const chunk of chunks.filter((entry) => entry.kind !== 'wasm'))
+for (const chunk of chunks)
   expect(
     binderBytes.includes(chunk.sha256),
     `the standalone binder does not carry the ${chunk.name} chunk's hash`,
@@ -142,18 +128,6 @@ for (const chunk of chunks) {
     chunk.length <= MAX_CHUNK_BYTES,
     `${chunk.name} is ${chunk.length} bytes, over ${MAX_CHUNK_BYTES}`,
   );
-  if (chunk.kind === 'wasm') {
-    expect(chunk.length <= 614400, 'terminal wasm exceeds its 600 KiB cap');
-    expect(
-      chunk.length + glueBytes.length <= MAX_CHUNK_BYTES,
-      'terminal wasm and glue exceed their raw cap',
-    );
-    expect(
-      chunk.gzip + gzipLength(glueBytes) <= 524288,
-      'terminal wasm and glue exceed their gzip cap',
-    );
-    continue;
-  }
   const text = chunk.bytes.toString('utf8');
   // The frame injects each chunk as an inline script: it must not close its own tag, must not need
   // `process`, must not load a source map, and must not need eval (the frame has no unsafe-eval).

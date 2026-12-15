@@ -242,18 +242,8 @@ fn runtime_chunks_match_their_vector_names_and_content_hash_only() {
         assert!(is_runtime_chunk(&path), "{path}");
         assert_eq!(anonymous_file(&path), Some(path.as_str()));
     }
-    let pin: serde_json::Value =
-        serde_json::from_str(include_str!("../../../typescript/app/runtime-pin.json")).unwrap();
-    let terminal = pin["chunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|chunk| chunk["kind"] == "wasm")
-        .unwrap();
-    let path = format!("/{}", terminal["path"].as_str().unwrap());
-    assert!(is_runtime_chunk(&path));
-    assert_eq!(anonymous_file(&path), Some(path.as_str()));
     for path in [
+        "/assets/colab-runtime-terminal-0123456789abcdef.wasm",
         "/assets/colab-runtime-terminal-frame-0123456789abcdef.js",
         "/assets/colab-runtime-other-0123456789abcdef.js",
         "/assets/colab-runtime-base-0123456789ABCDEF.js",

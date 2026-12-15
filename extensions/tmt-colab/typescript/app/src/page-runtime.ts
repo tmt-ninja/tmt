@@ -59,7 +59,6 @@ export const UTILITIES_ONLY =
 export interface PageRuntime {
   readonly scripts: readonly string[];
   readonly style: string;
-  readonly wasm?: { readonly mime: 'application/wasm'; readonly bytes: ArrayBuffer };
 }
 
 /** The pinned runtime asset resolves against the mounted app. */
@@ -74,7 +73,7 @@ interface PinnedFile {
   readonly length: number;
 }
 const runtimePin = pin as unknown as {
-  chunks: readonly (PinnedFile & { name: string; kind?: 'wasm' })[];
+  chunks: readonly (PinnedFile & { name: string })[];
   theme: PinnedFile;
   binder: PinnedFile;
 };
@@ -97,50 +96,6 @@ async function readPinned(baseUri: string, file: PinnedFile): Promise<string> {
   )
     throw new Error('Page runtime file does not match its pin');
   return new TextDecoder().decode(bytes);
-}
-
-/** Fetch the optional renderer with a streaming bound before allocating the final buffer. */
-async function readPinnedWasm(baseUri: string, file: PinnedFile): Promise<ArrayBuffer> {
-  const limit = 614_400;
-  if (file.length < 1 || file.length > limit) throw new Error('Renderer exceeds its bound');
-  const response = await fetch(runtimeUrl(baseUri, file.path), { credentials: 'same-origin' });
-  if (!response.ok || !response.body) throw new Error('Renderer unavailable');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > file.length || length > limit) throw new Error('Renderer exceeds its bound');
-      chunks.push(value);
-    }
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  if (length !== file.length || hex(await crypto.subtle.digest('SHA-256', bytes)) !== file.sha256)
-    throw new Error('Renderer does not match its pin');
-  return bytes.buffer;
-}
-
-const verifiedWasm = new Map<string, Promise<ArrayBuffer>>();
-function pinnedWasm(baseUri: string, file: PinnedFile): Promise<ArrayBuffer> {
-  const key = runtimeUrl(baseUri, file.path);
-  let bytes = verifiedWasm.get(key);
-  if (!bytes) {
-    bytes = readPinnedWasm(baseUri, file);
-    bytes.catch(() => verifiedWasm.delete(key));
-    verifiedWasm.set(key, bytes);
-  }
-  return bytes;
 }
 
 const verified = new Map<string, Promise<string>>();
@@ -170,29 +125,22 @@ export async function loadRuntime(
     (chunk) => chunk.name === 'base' || names.includes(chunk.name),
   );
   const react = wanted.some((chunk) => chunk.name === 'react');
-  const wasmFile = wanted.find((chunk) => chunk.kind === 'wasm');
-  const textChunks = wanted.filter((chunk) => chunk.kind !== 'wasm');
-  const [wasm, [style, ...scripts]] = await Promise.all([
-    wasmFile ? pinnedWasm(baseUri, wasmFile).catch(() => undefined) : undefined,
-    Promise.all([
-      pinnedText(baseUri, runtimePin.theme),
-      ...textChunks.map((chunk) =>
-        chunk.name === 'base' || chunk.name === 'react'
-          ? pinnedText(baseUri, chunk)
-          : pinnedText(baseUri, chunk).catch(() => undefined),
-      ),
-    ]),
+  const [style, ...scripts] = await Promise.all([
+    pinnedText(baseUri, runtimePin.theme),
+    ...wanted.map((chunk) =>
+      chunk.name === 'base' || chunk.name === 'react'
+        ? pinnedText(baseUri, chunk)
+        : pinnedText(baseUri, chunk).catch(() => undefined),
+    ),
   ]);
   return Object.freeze({
     style: react ? style! : `${UTILITIES_ONLY}${style!}`,
-    ...(wasm ? { wasm: { mime: 'application/wasm' as const, bytes: wasm } } : {}),
     scripts: Object.freeze(scripts.filter((script): script is string => script !== undefined)),
   });
 }
 
 /** Every chunk's text in load order, for a standalone export, which has no parent to ask. */
-export const allRuntimeChunks = () =>
-  runtimePin.chunks.filter((chunk) => chunk.kind !== 'wasm').map((chunk) => chunk.name);
+export const allRuntimeChunks = () => runtimePin.chunks.map((chunk) => chunk.name);
 
 /** What a standalone copy of a page that pins a design system carries (#6157): the theme, every
  * chunk's text by name in load order, and the binder that checks them when the file opens. Each is
@@ -202,7 +150,7 @@ export async function loadStandaloneRuntime(baseUri: string): Promise<{
   readonly binder: string;
   readonly chunks: readonly { readonly name: string; readonly text: string }[];
 }> {
-  const files = runtimePin.chunks.filter((chunk) => chunk.kind !== 'wasm');
+  const files = runtimePin.chunks;
   const [theme, binder, ...texts] = await Promise.all([
     pinnedText(baseUri, runtimePin.theme),
     pinnedText(baseUri, runtimePin.binder),
@@ -213,19 +161,6 @@ export async function loadStandaloneRuntime(baseUri: string): Promise<{
     binder: binder!,
     chunks: files.map((chunk, index) => ({ name: chunk.name, text: texts[index]! })),
   };
-}
-
-/** The pinned terminal renderer as standard base64, for a standalone copy of a page whose design
- * system draws a TerminalFrame (#6157): the same verified bytes the frame is given. Rejects when it
- * is missing or differs from its pin. */
-export async function loadStandaloneTerminal(baseUri: string): Promise<string> {
-  const file = runtimePin.chunks.find((chunk) => chunk.kind === 'wasm');
-  if (!file) throw new Error('Renderer unavailable');
-  const bytes = new Uint8Array(await pinnedWasm(baseUri, file));
-  let binary = '';
-  for (let at = 0; at < bytes.length; at += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(binary);
 }
 
 /** What a standalone export of a page that uses the design system carries (#5057): the same CSS and

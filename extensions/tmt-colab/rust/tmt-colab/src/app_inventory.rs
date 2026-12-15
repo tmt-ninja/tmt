@@ -1,6 +1,5 @@
 //! Shared build-time and runtime admission of exact browser asset bytes.
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 
 /// The app's total bytes. It bounds what the native binary embeds (`build.rs` refuses a larger
 /// build) and what the server reads and holds in memory when it starts from an app directory, not
@@ -24,40 +23,7 @@ fn entries(kind: &'static str) -> impl Iterator<Item = &'static str> {
     })
 }
 
-/// Only the one pinned renderer binary is admitted, in native and build inventories.
-static TERMINAL_PIN: LazyLock<(String, String, usize)> = LazyLock::new(|| {
-    let pin: serde_json::Value =
-        serde_json::from_str(include_str!("../../../typescript/app/runtime-pin.json"))
-            .expect("runtime pin is JSON");
-    let wasm = pin["chunks"]
-        .as_array()
-        .expect("runtime chunks")
-        .iter()
-        .find(|chunk| chunk["kind"] == "wasm")
-        .expect("one renderer pin");
-    (
-        format!("/{}", wasm["path"].as_str().expect("renderer path")),
-        wasm["sha256"].as_str().expect("renderer hash").to_owned(),
-        wasm["length"].as_u64().expect("renderer length") as usize,
-    )
-});
-
-pub fn is_terminal_wasm(route: &str) -> bool {
-    route == TERMINAL_PIN.0
-}
-
-pub fn terminal_wasm_matches(bytes: &[u8]) -> bool {
-    let digest = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    bytes.len() == TERMINAL_PIN.2 && bytes.len() <= 614_400 && digest == TERMINAL_PIN.1
-}
-
 pub fn content_type(route: &str) -> Option<&'static str> {
-    if is_terminal_wasm(route) {
-        return Some("application/wasm");
-    }
     let top = route.strip_prefix('/')?;
     if entries("html").any(|entry| entry == top) {
         return Some("text/html; charset=utf-8");
@@ -104,9 +70,6 @@ pub fn validate(files: &[(&str, &[u8])]) -> Result<(), &'static str> {
         if content_type(route).is_none() {
             return Err("Unsupported or unsafe app asset route.");
         }
-        if is_terminal_wasm(route) && !terminal_wasm_matches(bytes) {
-            return Err("Terminal renderer does not match its pin.");
-        }
         total = total.checked_add(bytes.len()).ok_or("App size overflow.")?;
         if bytes.is_empty() || total > APP_BYTES {
             return Err("App assets must be nonempty and bounded.");
@@ -150,10 +113,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_wasm_is_the_only_binary_route_and_must_match_its_pin() {
-        let wasm: &[u8] =
-            include_bytes!("../../../typescript/app/terminal-frame-assets/tmt_tui_wasm_bg.wasm");
-        assert_eq!(content_type(&TERMINAL_PIN.0), Some("application/wasm"));
+    fn terminal_wasm_is_not_an_app_route() {
         assert_eq!(content_type("/assets/unrelated.wasm"), None);
         assert_eq!(
             content_type("/assets/colab-runtime-terminal-0000000000000000.wasm"),
@@ -166,16 +126,15 @@ mod tests {
             ("/reader.html", page),
             ("/assets/a.js", b"js" as &[u8]),
             ("/assets/a.css", b"css" as &[u8]),
-            (TERMINAL_PIN.0.as_str(), wasm),
+            (
+                "/assets/colab-runtime-terminal-0000000000000000.wasm",
+                b"binary",
+            ),
         ];
-        assert_eq!(validate(&files), Ok(()));
-        let mut changed = wasm.to_vec();
-        changed[0] ^= 1;
-        let mut bad = files;
-        bad[5].1 = &changed;
+        assert_eq!(validate(&files[..5]), Ok(()));
         assert_eq!(
-            validate(&bad),
-            Err("Terminal renderer does not match its pin.")
+            validate(&files),
+            Err("Unsupported or unsafe app asset route.")
         );
     }
 

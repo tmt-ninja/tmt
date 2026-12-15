@@ -2766,15 +2766,11 @@ all of Tailwind, preflight included, as before. The compiler resolves only those
 a chunk or requests one. The parent fetches each chosen chunk and the theme `assets/colab-runtime.css`, next to
 the renderer on the mount or at the root of the hosted origin, accepts a file only when its SHA-256 and length
 equal the build's `runtime-pin.json`, keeps verified text once per path for the tab (never a failure), and sends
-them as the optional `runtime` field: `{scripts,style}` with an optional `wasm` field, where `scripts` holds one to eight strings of at
+them as the optional `runtime` field: `{scripts,style}`, where `scripts` holds one to eight strings of at
 most 1 MiB each and 3 MiB together, and `style` at most 256 KiB UTF-8. The bootstrap refuses the whole bind when
 `runtime` has other keys or types, exceeds a cap, or a string contains an HTML comment opener or the closing tag
-of its own element. A verified component declaring `TerminalFrame` additionally selects the vector's one
-`kind:wasm` entry. The trusted parent fetches only that pinned asset, streams at most 614,400 bytes,
-checks its exact length and SHA-256, then transfers a per-bind ArrayBuffer copy as
-`wasm:{mime:"application/wasm",bytes}`. The frame accepts exactly those two fields and the same bound;
-a stale render never receives the bytes. Missing or invalid optional bytes leave TerminalFrame unavailable
-without taking down unrelated chunks. The cached verified bytes are never transferred or detached. It writes `<style type="text/tailwindcss">` (the theme, as Tailwind source), then one
+of its own element. A verified component declaring `TerminalFrame` selects the ordinary `ui` script.
+The bootstrap writes `<style type="text/tailwindcss">` (the theme, as Tailwind source), then one
 `<script>` per chunk in order, then a script that seals the runtime (freezing `window.tmt.ui` and the shared
 parts and removing the chunk loader's globals) into the trusted head after the acknowledgement and before the
 author's document, so the theme (and, with `react`, `window.tmt`) exist before any page script and each chunk runs
@@ -8506,12 +8502,8 @@ A React page that uses nothing else gets exactly the bytes it got before the des
 - `{designSystem}`, for a page that names a design system, is
   `<script type="application/json" id="tmt-ds-bundle" data-pin="{pin}" data-lock="{lock}"[ data-prose]>{bundle}</script>`,
   then `<script type="text/plain" data-chunk="{name}">{chunk}</script>` for every runtime chunk of
-  the build in vector order, then `<script type="application/octet-stream" data-terminal>{terminal}</script>`
-  when the copy carries the terminal renderer, then `<script>{binder}</script>`. The copy carries it
-  exactly when the page writes a component of the verified bundle, or one it requires
-  (`<prefix>-<name>`), whose `uiParts` include `TerminalFrame` (the frame's rule; `standaloneTerminal`
-  in `vectors/export-v1.json` pins it). `{terminal}` is the build's pinned renderer (the pin chunk of
-  kind `wasm`) as standard base64. `{bundle}` is the verified bundle as compact JSON in its written key
+  the build in vector order, then `<script>{binder}</script>`. The `ui` chunk includes `TerminalFrame`.
+  `{bundle}` is the verified bundle as compact JSON in its written key
   order (what `JSON.stringify` writes) with every `<` written `\u003c`; `{pin}` is the page's pin
   (`<system>` or `<system>@<version>#<hash>`); `{lock}` is `<version>#<hash>` of the bundle the
   export verified, so a page that follows a draft is frozen to the draft its author saw;
@@ -8523,9 +8515,7 @@ A React page that uses nothing else gets exactly the bytes it got before the des
   unavailable"; without the base no component is defined), checks the bundle's own hash against
   `{lock}` and a locked page's pin against `{lock}`, matches each built-in library's
   version to the verified runtime and verifies each added library's stored script digest before
-  execution, checks `{terminal}`'s length and SHA-256
-  against the build's renderer and hands verified bytes once to the terminal chunk (otherwise a page
-  that writes a TerminalFrame says `TerminalFrame is unavailable in standalone export.`), and then
+  execution, and then
   writes the chunks, the seal and the
   frame's own component definitions as inline scripts. A failed bundle check shows the frame's
   notice and defines no component. Once the body has parsed it adds the frame's page-check findings

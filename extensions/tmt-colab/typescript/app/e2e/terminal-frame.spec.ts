@@ -66,7 +66,7 @@ test('verified TerminalFrame renders live and in the offline copy, and changed r
   await expect(page.locator('#terminal-proof')).toHaveAttribute('data-state', 'ready');
   const live = page.frameLocator('#terminal-proof iframe');
   await expect(live.locator(`${body.prefix}-terminal-preview`)).toContainText('Saved · 1d');
-  expect(fetched.filter((name) => name.endsWith('.wasm'))).toHaveLength(1);
+  expect(fetched.filter((name) => name.endsWith('.wasm'))).toHaveLength(0);
   // Compare the actual live cells with the checked-in native tmt/40 golden, including color.
   const golden = readFileSync(
     new URL(
@@ -145,8 +145,9 @@ test('verified TerminalFrame renders live and in the offline copy, and changed r
     viewport: { width: 1000, height: 480 },
   });
   try {
-    // The copy carries the verified renderer, so the terminal draws from disk with no network.
-    expect(copy).toContain('<script type="application/octet-stream" data-terminal>AGFzbQ');
+    // TerminalFrame is part of the same verified UI script live and offline.
+    expect(copy).not.toContain('data-terminal>');
+    expect(copy).toContain('data-chunk="ui">');
     const file = join(dir, 'page.standalone.html');
     writeFileSync(file, copy as string);
     const offline = await context.newPage();
@@ -156,15 +157,12 @@ test('verified TerminalFrame renders live and in the offline copy, and changed r
     expect(await offline.evaluate(() => '__colabTakeTerminalBytes' in window)).toBe(false);
     // Changed renderer bytes fail closed: nothing draws and the page says so.
     const changed = join(dir, 'changed.standalone.html');
-    writeFileSync(
-      changed,
-      (copy as string).replace('data-terminal>AGFzbQ', 'data-terminal>AGFzbR'),
-    );
+    writeFileSync(changed, (copy as string).replace('data-chunk="ui">', 'data-chunk="ui"> '));
     const refused = await context.newPage();
     await refused.goto(pathToFileURL(changed).href);
-    await expect(refused.locator('[data-colab-standalone-notice]')).toContainText(
-      'TerminalFrame is unavailable in standalone export.',
-    );
+    await expect(
+      refused.locator('#stacked-frames [data-tmt-part-unavailable]').first(),
+    ).toContainText('Part unavailable');
     await expect(refused.locator(`${body.prefix}-terminal-preview`)).not.toContainText(
       'Saved · 1d',
     );

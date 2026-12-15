@@ -35,10 +35,10 @@ Shared browser components and token generation have one owner in
 [tmt-design](../../tmt-design/SKILL.md). Colab consumes that output; it does not
 copy its implementation. The Colab contract owns pin and bundle behavior.
 
-The TerminalFrame renderer's checked-in wasm and web glue are generated together by
-`extensions/tmt-colab/scripts/terminal-frame-regen.sh`. Use the workspace Rust toolchain,
-the `wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.128. The script accepts an
-output directory for a non-mutating comparison; without one it updates the two runtime
-assets. The scoped `Prove wasm renderer` CI step rebuilds and compares the bytes and
-pin, and uploads differing output before failing. Ordinary Colab app and release builds
-consume the checked-in bytes; they do not invoke Rust or wasm-bindgen.
+TerminalFrame renders in TypeScript in the pinned UI chunk. Verify it with
+`test/terminal-frame.test.ts` in the Colab app. The test losslessly expands
+`terminal-frame-assets/terminal-frame.json`, verifies the Rust capture digest,
+and compares registry, cell grids, hits and errors byte for byte. Before changing
+that fixture, send the decoded delta to the TUI lead for approval. Its provenance
+records the frozen Rust checkout and the command to reproduce it. Regenerate
+`runtime-pin.json` with the runtime verifier whenever the bundle changes.

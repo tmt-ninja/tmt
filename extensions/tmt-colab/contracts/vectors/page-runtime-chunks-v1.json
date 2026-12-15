@@ -229,16 +229,6 @@
       ],
       "parts": [],
       "gzipCap": 196608
-    },
-    {
-      "name": "terminal-frame",
-      "after": [
-        "base"
-      ],
-      "ui": [],
-      "parts": [],
-      "gzipCap": 524288,
-      "kind": "wasm"
     }
   ]
 }
