@@ -20,15 +20,10 @@ func TestChangeCursorProcessLiveHost(t *testing.T) {
 		bin := filepath.Join(w.sandbox, "cursor-bin")
 		input := filepath.Join(w.sandbox, "cursor.json")
 		writeFixture(t, input, `{"version":1,"operation":"changes.cursor","input":{}}`)
-		writeFixture(t, filepath.Join(bin, "tmt-cursor"), "#!/bin/sh\nexec \"$TMT_EXECUTABLE\" api < "+shellWord(input)+"\n")
+		linkFixtureScript(t, filepath.Join(bin, "tmt-cursor"), "#!/bin/sh\nexec \"$TMT_EXECUTABLE\" api < "+shellWord(input)+"\n")
 		ready := filepath.Join(w.sandbox, "runner-ready")
 		fake := filepath.Join(bin, "cursor-harness")
-		writeFixture(t, fake, "#!/bin/sh\nprintf '%s' \"$$\" > "+shellWord(ready+".tmp")+" && mv "+shellWord(ready+".tmp")+" "+shellWord(ready)+"\nwhile :; do sleep 1; done\n")
-		for _, path := range []string{filepath.Join(bin, "tmt-cursor"), fake} {
-			if err := os.Chmod(path, 0700); err != nil {
-				t.Fatal(err)
-			}
-		}
+		linkFixtureScript(t, fake, "#!/bin/sh\nprintf '%s' \"$$\" > "+shellWord(ready+".tmp")+" && mv "+shellWord(ready+".tmp")+" "+shellWord(ready)+"\nwhile :; do sleep 1; done\n")
 		caller := scenario.owner()
 		caller.env["PATH"] = bin + string(os.PathListSeparator) + caller.env["PATH"]
 		cursor := func() float64 {
