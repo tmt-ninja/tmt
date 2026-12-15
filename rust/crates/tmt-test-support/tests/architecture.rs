@@ -1,0 +1,253 @@
+#[path = "architecture/cases.rs"]
+mod cases;
+#[path = "architecture/colors.rs"]
+mod colors;
+#[path = "architecture/driver_names.rs"]
+mod driver_names;
+#[path = "architecture/extension_host.rs"]
+mod extension_host;
+#[path = "architecture/host_names.rs"]
+mod host_names;
+#[path = "architecture/interaction.rs"]
+mod interaction;
+#[path = "architecture/never_shipped.rs"]
+mod never_shipped;
+#[path = "architecture/output.rs"]
+mod output;
+#[path = "architecture/output_cases.rs"]
+mod output_cases;
+#[path = "architecture/policy.rs"]
+mod policy;
+#[path = "architecture/required_caller.rs"]
+mod required_caller;
+#[path = "architecture/skill_lists.rs"]
+mod skill_lists;
+#[path = "architecture/source.rs"]
+mod source;
+#[path = "architecture/unsafe_boundary.rs"]
+mod unsafe_boundary;
+
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    path::Path,
+    time::{Duration, Instant},
+};
+use tmt_invoke::{Request, invoke};
+
+// Reviewed package boundaries and manifest owners; implementation files are not fixed.
+const WORKSPACE_MANIFESTS: &[(&str, &str)] = &[
+    (
+        "tmt-test-support",
+        "rust/crates/tmt-test-support/Cargo.toml",
+    ),
+    (
+        "tmt-colab",
+        "extensions/tmt-colab/rust/tmt-colab/Cargo.toml",
+    ),
+    ("tmt-cli-style", "rust/crates/tmt-cli-style/Cargo.toml"),
+    ("tmt-invoke", "rust/crates/tmt-invoke/Cargo.toml"),
+    (
+        "tmt-extension-state",
+        "rust/crates/tmt-extension-state/Cargo.toml",
+    ),
+    (
+        "tmt-extension-serve",
+        "rust/crates/tmt-extension-serve/Cargo.toml",
+    ),
+    (
+        "tmt-extension-objects",
+        "rust/crates/tmt-extension-objects/Cargo.toml",
+    ),
+    (
+        "tmt-colab-model",
+        "extensions/tmt-colab/rust/tmt-colab-model/Cargo.toml",
+    ),
+];
+
+fn manifest_location_violation(package: &serde_json::Value, repository: &Path) -> Option<String> {
+    let name = package["name"].as_str().expect("Cargo package name");
+    let (_, relative) = WORKSPACE_MANIFESTS
+        .iter()
+        .find(|(reviewed, _)| *reviewed == name)
+        .expect("workspace package names were reviewed");
+    let expected = repository.join(relative);
+    let actual = Path::new(
+        package["manifest_path"]
+            .as_str()
+            .expect("Cargo manifest path"),
+    );
+    (actual != expected).then(|| {
+        format!(
+            "{name} manifest is {}, expected {}. Restore its documented owner directory or \
+             review the architecture ownership docs and change the ({name:?}, {relative:?}) entry in \
+             WORKSPACE_MANIFESTS in rust/crates/tmt-test-support/tests/architecture.rs.",
+            actual.display(),
+            expected.display(),
+        )
+    })
+}
+
+#[test]
+fn workspace_obeys_native_architecture() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let cargo = std::env::var_os("CARGO").expect("cargo test provides its Cargo executable");
+    let args: Vec<OsString> = [
+        "metadata",
+        "--offline",
+        "--locked",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--manifest-path",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .chain([manifest.into_os_string()])
+    .collect();
+    let output = invoke(
+        Request {
+            launch: Default::default(),
+            program: Path::new(&cargo),
+            args: &args,
+            input: &[],
+            deadline: Instant::now() + Duration::from_secs(10),
+            max_stream_bytes: 4 * 1024 * 1024,
+        },
+        None,
+    )
+    .expect("bounded offline Cargo metadata");
+    assert!(
+        output.status.success(),
+        "Cargo metadata: {:?}",
+        output.status
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("Cargo metadata JSON");
+    let mut violations = Vec::new();
+    let mut sources = Vec::new();
+    let packages: BTreeSet<_> = metadata["packages"]
+        .as_array()
+        .expect("Cargo packages")
+        .iter()
+        .map(|p| p["name"].as_str().expect("Cargo package name"))
+        .collect();
+    assert_eq!(
+        packages,
+        WORKSPACE_MANIFESTS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<BTreeSet<_>>(),
+        "Review native package boundaries when changing workspace members"
+    );
+    let repository = Path::new(
+        metadata["workspace_root"]
+            .as_str()
+            .expect("Cargo workspace root"),
+    )
+    .parent()
+    .expect("the Rust workspace has a repository parent");
+    never_shipped::check(repository, &metadata)
+        .expect("never-shipped declarations remain eligible");
+    for package in metadata["packages"].as_array().expect("Cargo packages") {
+        violations.extend(manifest_location_violation(package, repository));
+        violations.extend(policy::dependency_violations(package));
+        violations.extend(policy::test_support_package_violations(package));
+        violations.extend(unsafe_boundary::check(package, repository));
+        for target in package["targets"].as_array().expect("Cargo targets") {
+            let kind = target["kind"].as_array().expect("Cargo target kinds");
+            if kind.iter().any(|k| k == "lib" || k == "bin") {
+                sources.extend(
+                    source::collect(
+                        package["name"].as_str().unwrap(),
+                        Path::new(target["src_path"].as_str().unwrap()),
+                    )
+                    .expect("collect production source"),
+                );
+            }
+        }
+    }
+    for (package, file) in [
+        ("tmt-test-support", "lib.rs"),
+        ("tmt-invoke", "lib.rs"),
+        ("tmt-cli-style", "lib.rs"),
+    ] {
+        assert!(
+            sources
+                .iter()
+                .any(|s| s.package == package && s.file == file),
+            "Missing {package}/{file}"
+        );
+    }
+    violations.extend(policy::source_violations(&sources));
+    // Freeze the native descriptors at the cutover. Remaining crates may not
+    // duplicate Go's built-in drivers, host or bundled skill inventory.
+    violations.extend(driver_names::violations(
+        &sources,
+        &[
+            "claude",
+            "codex",
+            "gemini",
+            "agy",
+            "pi",
+            "opencode",
+            "muse",
+            "cursor-agent",
+        ],
+    ));
+    violations.extend(host_names::violations(&sources, &["tmux"]));
+    let extensions =
+        extension_host::sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions"));
+    assert!(
+        extensions
+            .iter()
+            .any(|(file, _)| file.ends_with("tmt-colab/tests/support/core_fixture.rs")),
+        "the extension guard reads test sources"
+    );
+    violations.extend(extension_host::violations(&extensions));
+    violations.extend(skill_lists::violations(&sources, &["tmt", "tmt-inbox"]));
+    violations.extend(output::violations(&sources, &[], &[]));
+    violations.extend(interaction::violations(&sources, &[]));
+    violations.extend(interaction::report_violations(&sources));
+    violations.extend(required_caller::violations(&sources, &[]));
+    violations.extend(required_caller::selector_violations(&sources, &[]));
+    violations.extend(colors::violations(&sources));
+    assert!(
+        violations.is_empty(),
+        "Native architecture violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn invoke_manifest_in_its_documented_owner_is_accepted() {
+    let package = serde_json::json!({
+        "name": "tmt-invoke",
+        "manifest_path": "/repository/rust/crates/tmt-invoke/Cargo.toml",
+    });
+    assert_eq!(
+        manifest_location_violation(&package, Path::new("/repository")),
+        None
+    );
+}
+
+#[test]
+fn relocated_invoke_manifest_names_the_reviewed_entry_to_change() {
+    let package = serde_json::json!({
+        "name": "tmt-invoke",
+        "manifest_path": "/repository/extensions/tmt-invoke/Cargo.toml",
+    });
+    assert_eq!(
+        manifest_location_violation(&package, Path::new("/repository")),
+        Some(
+            concat!(
+                "tmt-invoke manifest is /repository/extensions/tmt-invoke/Cargo.toml, ",
+                "expected /repository/rust/crates/tmt-invoke/Cargo.toml. ",
+                "Restore its documented owner directory or review the architecture ownership docs and change the ",
+                "(\"tmt-invoke\", \"rust/crates/tmt-invoke/Cargo.toml\") entry in ",
+                "WORKSPACE_MANIFESTS in rust/crates/tmt-test-support/tests/architecture.rs.",
+            )
+            .into()
+        ),
+    );
+}

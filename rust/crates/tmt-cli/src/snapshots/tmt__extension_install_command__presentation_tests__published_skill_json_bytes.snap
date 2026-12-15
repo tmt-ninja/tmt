@@ -1,5 +1,0 @@
----
-source: crates/tmt-cli/src/extension_install_command.rs
-expression: document
----
-[{"name":"tmt-ops","agent":null,"target":"/home/ada/.agents/skills/tmt-ops","changed":true,"backup":"/home/ada/.agents/.tmt-skill-backups/previous"},{"name":"squad-playbook","agent":null,"target":"/opt/agents/skills/squad-playbook","changed":false,"backup":null}]

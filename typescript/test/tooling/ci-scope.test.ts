@@ -2175,13 +2175,9 @@ esac
         }
       );
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-      const expected = [
-        'test --locked --workspace --no-run --message-format=json',
-      ];
+      const expected = ['test --locked --workspace --no-run --message-format=json'];
       if (fixture.testStatus === 0)
-        expected.push(
-          'build --locked --workspace --examples --message-format=json'
-        );
+        expected.push('build --locked --workspace --examples --message-format=json');
       if (fixture.status === 0) {
         expect(
           JSON.parse(
@@ -5247,6 +5243,14 @@ it('schedules architecture CI for the map, every declaring crate file and releas
   for (const component of map.components.filter(
     (c) => c.neverShippedPaths.length || c.generatedInputs.length
   )) {
+    if (component.go) {
+      expect(component.name).toBe('cli');
+      expect(component.neverShippedPaths.map(({ root }) => root)).toEqual([
+        '.agents/skills/tmt-colab/references',
+      ]);
+      protectedPaths.push('go/scripts/go-native-artifact.sh');
+      continue;
+    }
     const crate = workspace.packages.find((p) => p.name === component.package)!;
     expect(crate).toBeDefined();
     protectedPaths.push(
