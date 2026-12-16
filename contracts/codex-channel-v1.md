@@ -504,11 +504,13 @@ foreground rendering was not retained and is not qualified by this evidence.
 The issue records the runner's output-oracle limitation; no production-router
 coverage is inferred from this provider proof.
 
-The Go process test `TestCodexChannelProcess` (`go/internal/cli/codex_channel_process_test.go`) uses the real CLI, shared delivery path, private tmux
+The Go process tests `TestCodexChannelProcess`
+(`go/internal/cli/codex_channel_process_test.go`) and `TestCodexChannelHooksProcess`
+(`go/internal/cli/codex_channel_hooks_process_test.go`) use the real CLI, shared delivery path, private tmux
 and the deterministic `codex-channel-fixture` peer. Native queue frames, durable
 request/response rows and per-pane tmux write traces are separate oracles. A
-never-enrolled plain session is the positive paste control. The fixture is an
-E2E-only Rust example using the existing WebSocket library, never a provider,
+never-enrolled plain session is the positive paste control. The fixture is a
+test-only Go program (`go/test/fixtures/codex-channel-fixture`), never a provider,
 model, release artifact or production fallback. These scenarios complement the
 native provider-local ownership tests; neither replaces the live attachment
 proof or the shared launcher's wait-error tests.
