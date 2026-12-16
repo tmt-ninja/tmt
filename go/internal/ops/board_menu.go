@@ -27,6 +27,7 @@ const (
 	choiceRule
 	choiceHeading
 	choiceUnavailable
+	choiceInfo
 	choiceLinkCopy
 	choiceLinkOpen
 	choiceLinkShow
@@ -43,6 +44,8 @@ type menuChip struct {
 }
 
 type boardMenuEntry struct {
+	discover  func(*boardApp)
+	manage    *managementChoice
 	window    *ActivityWindow
 	each      *chartEachSetting
 	flowView  *flowView
@@ -57,11 +60,12 @@ type boardMenuEntry struct {
 }
 
 type boardMenu struct {
-	title    string
-	entries  []boardMenuEntry
-	selected int
-	anchor   *tui.Rect
-	surface  *menuSurface
+	discovery bool
+	title     string
+	entries   []boardMenuEntry
+	selected  int
+	anchor    *tui.Rect
+	surface   *menuSurface
 }
 
 type menuSurface struct {
@@ -154,7 +158,7 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	surface.template = compilePicker(menuFile, markup, pickerSchema([]string{"key", "cursor", "label"}, scene))
 	for index := surface.heading; index < len(entries); index++ {
 		kind := entries[index].kind
-		surface.rows = append(surface.rows, tui.ListRow{ID: menuRowID(index), Disabled: kind == choiceRule || kind == choiceHeading})
+		surface.rows = append(surface.rows, tui.ListRow{ID: menuRowID(index), Disabled: kind == choiceRule || kind == choiceHeading || kind == choiceInfo})
 	}
 	surface.state = newPickerState(surface.rows)
 	return surface
@@ -180,7 +184,7 @@ func (s *menuSurface) render(entries []boardMenuEntry, selected int, buffer *tui
 		if current == row.ID {
 			cursor = "›"
 		}
-		rows = append(rows, map[string]any{"id": row.ID, "disabled": entry.kind == choiceUnavailable || entry.kind == choiceHeading || entry.separator,
+		rows = append(rows, map[string]any{"id": row.ID, "disabled": entry.kind == choiceUnavailable || entry.kind == choiceInfo || entry.kind == choiceHeading || entry.separator,
 			"key": entry.key, "cursor": cursor, "label": label})
 	}
 	footer := menuFooter

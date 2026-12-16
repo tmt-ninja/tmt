@@ -247,7 +247,11 @@ func (c *Core) ResumeShow(identity string) (any, *SquadError) {
 // document with whether it exited zero: a partial result still prints one.
 // An error document is returned as the document.
 func (c *Core) JSONFinished(args []string, within time.Duration) (any, bool, *SquadError) {
-	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
+	return c.finishedDocument(append(append([]string{}, args...), "--json"), within)
+}
+
+func (c *Core) finishedDocument(argv []string, within time.Duration) (any, bool, *SquadError) {
+	f, err := c.finish(argv, nil, within, invoke.Environment{})
 	if err != nil {
 		return nil, false, err
 	}

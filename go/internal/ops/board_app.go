@@ -108,8 +108,9 @@ type boardApp struct {
 	// hits are the painted rows, quota lines and timer footers a press reaches.
 	hits []boardHit
 	// terminals are the built-in members\' extra terminals.
-	terminals memberTerminals
-	// confirm is the open confirm dialog.
+	terminals   memberTerminals
+	discovery   discoveryState
+	namePrompt  *boardNamePrompt
 	confirm     *boardConfirm
 	chart       *usageChart
 	scrolls     scrollOffsets
@@ -248,6 +249,7 @@ type boardApp struct {
 	// recovery is the Workspace snapshots window.
 	recovery       *recoveryController
 	driverChipArea *tui.Rect
+	webArea        *tui.Rect
 	rowsEnd        uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect

@@ -85,6 +85,9 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	}
 	row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modalOpen() && !a.searching}
 	for index, rect := range row.Paint(buffer, *painted.control, buttons) {
+		if rect != nil && enabled && controls[index].action == "OpenWeb" {
+			a.webArea = rect
+		}
 		if rect == nil || controls[index].key == "" {
 			continue
 		}

@@ -121,7 +121,7 @@ func (a *boardApp) modalOpen() bool { return a.overlayOpen() || a.menu != nil }
 
 // overlayOpen: a dialog or panel owns input (modal_open without the menu).
 func (a *boardApp) overlayOpen() bool {
-	return a.modal || a.confirm != nil || a.help != nil || a.settings != nil || a.themePicker != nil || a.quotaDetails != nil ||
+	return a.modal || a.namePrompt != nil || a.confirm != nil || a.help != nil || a.settings != nil || a.themePicker != nil || a.quotaDetails != nil ||
 		a.terminalKeys != nil || a.memberSession != nil || a.form != nil && a.form.shown ||
 		a.recovery != nil && a.recovery.active || a.newMember != nil && a.newMember.shown ||
 		a.switchTool != nil && a.switchTool.shown || a.idleEditor != nil && a.idleEditor.shown ||

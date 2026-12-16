@@ -249,7 +249,13 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			sections = append(sections, helpProviderLimits)
 		}
 	}
-	// Key configuration migration notices join with the keys config port.
+	if s := a.snapshot(); s != nil && len(s.notices) > 0 {
+		section := tui.KeyHelpSection{ID: "migration-notices", Title: "configuration migration (file preserved)"}
+		for i, text := range s.notices {
+			section.Entries = append(section.Entries, helpEntry("notice-"+strconv.Itoa(i), "", text))
+		}
+		sections = append(sections, section)
+	}
 	sections = append(sections, tui.KeyHelpSection{ID: "composer-focus", Title: "message composer focus", Entries: []tui.KeyHelpEntry{
 		helpEntry("focus-message", "", a.composerFocusHint()+"; opening keeps the draft and sends nothing; double-click still inspects content")}})
 	// Member links and provider forms join with Talk; neither hint shows here.

@@ -66,6 +66,9 @@ func validDigest(digest string) bool {
 func (a *boardApp) StartJobs() []LaneJob {
 	a.unread.local.started = true
 	a.readDriverKeys()
+	if socket := tmuxSocket(); socket != "" {
+		a.probeWheel(socket, readCommand)
+	}
 	if a.offlineResumeStart() {
 		a.submit("", func(core *Core) func(a *boardApp) {
 			members, err := builtinMembers(core)
