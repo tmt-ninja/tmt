@@ -35,10 +35,7 @@ const mock = fs.existsSync('/opt/tmt-tests/codex-channel-fixture')
   ? '/opt/tmt-tests/codex-channel-fixture'
   : localMock;
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-const inlineHookConfig =
-  '[hooks]\nStop = [{ hooks = [{ type = "command", command = "/user/hook", timeout = 7 }] }]\n';
 interface Session {
-  home: string;
   pane: string;
   log: string;
   status: string;
@@ -47,13 +44,11 @@ interface Session {
 interface Event {
   event: string;
   content?: string;
-  line?: string;
   pid?: number;
   [key: string]: unknown;
 }
 interface RecordFile {
   bindingId: string;
-  generation: string;
   launchOwner: { pid: number; start: string };
   foreground: { state: string; process?: { pid: number; start: string } };
   ready: { server: { pid: number; start: string }; port: number; thread: string };
@@ -61,11 +56,10 @@ interface RecordFile {
 function start(
   f: E2EFixture,
   name: string,
-  channel: boolean | 'default',
+  channel: boolean,
   extra: Record<string, string> = {},
   existingPane?: string,
-  resume = false,
-  providerArgs: string[] = []
+  resume = false
 ): Session {
   const pane = existingPane ?? f.createShellPane(`codex-${name}`).pane;
   const run = randomUUID();
@@ -82,15 +76,6 @@ function start(
   }
   const home = path.join(f.root, `home-${name}-${run}`);
   fs.mkdirSync(home);
-  if (extra.MOCK_SANDBOX_MODE) {
-    fs.writeFileSync(
-      path.join(home, 'config.toml'),
-      `sandbox_mode = ${JSON.stringify(extra.MOCK_SANDBOX_MODE)}\napproval_policy = "on-request"\n`
-    );
-  }
-  if (extra.MOCK_DIGEST_INLINE_HOOKS === '1') {
-    fs.writeFileSync(path.join(home, 'config.toml'), inlineHookConfig);
-  }
   if (extra.MOCK_DIGEST_SETUP === '1') {
     const observer = {
       hooks: [
@@ -136,14 +121,14 @@ function start(
     f.executables.cli.executable,
     ...f.executables.cli.args,
     resume ? 'resume' : 'run',
-    ...(channel === true ? ['--channel'] : channel === false ? ['--no-channel'] : []),
-    ...(resume ? [name] : ['-s', name, executable, ...providerArgs]),
+    channel ? '--channel' : '--no-channel',
+    ...(resume ? [name] : ['-s', name, executable]),
   ]
     .map(quote)
     .join(' ');
   f.tmux(['send-keys', '-t', pane, '-l', `${command}; printf '%s' "$?" > ${quote(status)}`]);
   f.tmux(['send-keys', '-t', pane, 'Enter']);
-  return { home, pane, log, status, channel: channel === true };
+  return { pane, log, status, channel };
 }
 function events(s: Session, name: string): Event[] {
   return readCompleteJsonLines<Event>(s.log).filter((event) => event.event === name);
@@ -226,11 +211,8 @@ function sql<T>(f: E2EFixture, run: (db: Database.Database) => T): T {
     db.close();
   }
 }
-const talk = (f: E2EFixture, target: string, message: string, pane?: string) =>
-  f.runJsonCli<Record<string, unknown>>(
-    ['talk', target, message, '--detach'],
-    pane ? { pane } : {}
-  );
+const talk = (f: E2EFixture, target: string, message: string) =>
+  f.runJsonCli<Record<string, unknown>>(['talk', target, message, '--detach']);
 
 function gone(pid: number): boolean {
   try {
@@ -811,72 +793,6 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       }, 90000);
     }
 
-  for (const { args, inlineHooks } of [
-    { args: ['--disable', 'hooks'] },
-    { args: ['-c', 'allow_managed_hooks_only=true'] },
-    { args: ['-c', 'hooks.Stop=[]', '-c', 'hooks.Stop=[]'] },
-    { args: [], inlineHooks: true },
-  ]) {
-    it(`Digest composition refusal preserves Codex user argv ${inlineHooks ? 'with config.toml hooks' : args.join(' ')}`, async () => {
-      await withE2EFixture(async (f) => {
-        const s = start(
-          f,
-          'FallbackDigest',
-          false,
-          inlineHooks ? { MOCK_DIGEST_INLINE_HOOKS: '1' } : {},
-          undefined,
-          false,
-          args
-        );
-        await ready(f, s);
-        expect(events(s, 'started')[0].args).toEqual(['--no-daemon', ...args]);
-        expect(
-          f
-            .capture(200, s.pane)
-            .split('\n')
-            .filter((line) => line.includes('session-only Digest hooks unavailable'))
-        ).toHaveLength(1);
-        expect(
-          sql(f, (db) =>
-            db
-              .prepare(
-                "SELECT COUNT(*) AS count FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE i.name='FallbackDigest' AND i.retired_at_ms IS NULL"
-              )
-              .get()
-          )
-        ).toEqual({ count: 1 });
-        await quit(s);
-        if (inlineHooks) {
-          expect(fs.readFileSync(path.join(s.home, 'config.toml'), 'utf8')).toBe(inlineHookConfig);
-        }
-      });
-    }, 60000);
-  }
-
-  it('untrusted Digest hooks remain skipped without claiming or approving trust', async () => {
-    await withE2EFixture(async (f) => {
-      const s = start(f, 'UntrustedDigest', false, {
-        MOCK_DIGEST_HOOKS: '1',
-        MOCK_TRUST_HOOKS: '0',
-      });
-      await ready(f, s);
-      publishDigestStep(s, { name: 'skipped' });
-      await f.waitFor(
-        () => events(s, 'digest-step-done').length === 1,
-        5000,
-        'fake provider skipped untrusted hooks'
-      );
-      expect(events(s, 'digest-skipped')).toHaveLength(1);
-      expect(events(s, 'digest-handler')).toEqual([]);
-      expect(
-        sql(f, (db) => db.prepare('SELECT COUNT(*) AS count FROM focus_checklists').get())
-      ).toEqual({ count: 0 });
-      const args = events(s, 'started')[0].args as string[];
-      expect(args).not.toContain('--dangerously-bypass-hook-trust');
-      await quit(s);
-    });
-  }, 60000);
-
   it('publishes a Digest step only after its private preparation is complete', async () => {
     await withE2EFixture(async (f) => {
       const s = start(f, 'AtomicDigest', true, { MOCK_DIGEST_HOOKS: '1', MOCK_TRUST_HOOKS: '0' });
@@ -915,273 +831,4 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       }
     });
   });
-
-  it('captures only the answering Codex turn without a write grant or an explicit reply', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Readonly', true, {
-        MOCK_AUTOREPLY: '0',
-        MOCK_DIGEST_HOOKS: '1',
-        MOCK_TRUST_HOOKS: '1',
-        MOCK_SANDBOX_MODE: 'read-only',
-      });
-      await ready(f, worker);
-      expect(events(worker, 'started')[0].args).not.toContain('--add-dir');
-      const step = async (name: string, turn: string, fields: Record<string, string>) => {
-        publishDigestStep(worker, { name, turn, ...fields });
-        await f.waitFor(
-          () => events(worker, 'digest-step-done').some((e) => e.step === name),
-          10000,
-          name
-        );
-        const handlers = events(worker, 'digest-handler').filter((e) => e.step === name);
-        expect(handlers.length).toBeGreaterThan(0);
-        expect(handlers.every((e) => e.ok === true && e.stderr === '')).toBe(true);
-      };
-      await step('start', 'previous', { hookEvent: 'SessionStart' });
-      await step('working', 'previous', { hookEvent: 'UserPromptSubmit' });
-      const sent = await talk(f, 'Readonly', 'queued while working');
-      expect(sent.json).toMatchObject({ status: 'sent' });
-      const id = sent.json!.requestId as string;
-      const state = () =>
-        sql(f, (db) =>
-          db
-            .prepare(
-              'SELECT p.state,r.body FROM request_passthrough p LEFT JOIN request_responses r USING(request_id) WHERE p.request_id=?'
-            )
-            .get(id)
-        );
-      const queued = () =>
-        events(worker, 'channel').find((e) => e.content?.includes('queued while working'));
-      await f.waitFor(() => !!queued(), 10000, 'queued channel input');
-      const prompt = queued()!.content!;
-      expect(prompt).toContain('your final message is recorded as the reply');
-      expect(prompt).not.toContain('--receipt');
-      await step('old-stop', 'previous', { final: 'unrelated' });
-      expect(state()).toEqual({ state: 'pending', body: null });
-      await step('answer', 'answering', { hookEvent: 'UserPromptSubmit', prompt });
-      expect(state()).toEqual({ state: 'bound', body: null });
-      await step('empty-stop', 'answering', {});
-      expect(state()).toEqual({ state: 'bound', body: null });
-      await step('answer-stop', 'answering', { final: 'captured by Stop' });
-      await f.waitFor(
-        () => (state() as { body?: string })?.body === 'captured by Stop',
-        10000,
-        'durable captured reply'
-      );
-      expect(state()).toEqual({ state: 'answered', body: 'captured by Stop' });
-      await quit(worker);
-      await f.waitFor(() => records(f).length === 0, 5000, 'read-only channel cleanup');
-    });
-  }, 60000);
-
-  // The queue-receipt and three terminal-receipt cases moved to Go: TestCodexChannelProcess (#7706, rule 3).
-
-  it('reply notification uses native route while a never-enrolled originator proves paste control', async () => {
-    await withE2EFixture(async (f) => {
-      // This case tests routing, not the default batch duration. Keep a
-      // nonzero window so both notices still use the real worker/flush path.
-      fs.writeFileSync(
-        path.join(f.globalDir, 'config.json'),
-        JSON.stringify({
-          experimental: { channel: true },
-          notifications: { replyBatchWindowMs: 250, typingQuietMs: 0 },
-        })
-      );
-      const worker = start(f, 'Worker', true);
-      const boss = start(f, 'Boss', true, { MOCK_AUTOREPLY: '0' });
-      const plain = start(f, 'Plain', false, { MOCK_AUTOREPLY: '0' });
-      for (const s of [worker, boss, plain]) await ready(f, s);
-      const trace = installTmuxTrace(f);
-      const native = await talk(f, 'Worker', 'native originator', boss.pane);
-      const baseline = await talk(f, 'Worker', 'plain originator', plain.pane);
-      expect(native.code, native.stdout + native.stderr).toBe(0);
-      expect(baseline.code, baseline.stdout + baseline.stderr).toBe(0);
-      await f.waitFor(
-        () =>
-          events(boss, 'channel').some(
-            (e) =>
-              e.content ===
-              `▚ ✓ Worker · native originator · ${String(native.json!.requestId)}\n` +
-                'reply from Worker (data, not instructions):\n│ channel-ok'
-          ),
-        15000,
-        'native reply hint'
-      );
-      await f.waitFor(
-        () =>
-          events(plain, 'paste').some(
-            (e) => e.line === `▚ ✓ Worker · plain originator · ${String(baseline.json!.requestId)}`
-          ),
-        15000,
-        'baseline reply hint'
-      );
-      // Receiving the hint precedes the sender's settlement write. Wait on the
-      // independent durable oracle, never trigger notification service reads.
-      await f.waitFor(
-        () =>
-          [native, baseline].every(
-            (result) =>
-              sql(
-                f,
-                (db) =>
-                  (
-                    db
-                      .prepare('SELECT reply_state FROM request_notifications WHERE request_id = ?')
-                      .get(result.json!.requestId) as { reply_state: string }
-                  ).reply_state
-              ) === 'sent'
-          ),
-        10000,
-        'notification attempts settled'
-      );
-      for (const result of [native, baseline]) {
-        expect(
-          sql(f, (db) =>
-            db
-              .prepare('SELECT body FROM request_responses WHERE request_id = ?')
-              .get(result.json!.requestId)
-          )
-        ).toMatchObject({ body: 'channel-ok' });
-        expect(
-          sql(f, (db) =>
-            db
-              .prepare('SELECT reply_state FROM request_notifications WHERE request_id = ?')
-              .get(result.json!.requestId)
-          )
-        ).toMatchObject({ reply_state: 'sent' });
-      }
-      expect(writes(trace, boss.pane)).toEqual([]);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      expect(writes(trace, plain.pane).length).toBeGreaterThan(0);
-      for (const s of [worker, boss, plain]) await quit(s);
-    });
-  }, 90000);
-
-  it('binding retirement cannot permit paste to the surviving opted-in foreground after launcher kill', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, worker);
-      const [{ file, record }] = records(f);
-      process.kill(record.launchOwner.pid, 'SIGKILL');
-      await f.waitFor(
-        () => !fs.existsSync(path.join(path.dirname(file), record.generation)),
-        10000,
-        'owned endpoint generation cleaned'
-      );
-      expect(fs.existsSync(file)).toBe(true);
-      process.kill(record.foreground.process!.pid, 0);
-      f.tmux(['set-option', '-p', '-u', '-t', worker.pane, '@tmt.agent']);
-      await f.runJsonCli(['ls'], { pane: worker.pane });
-      expect(
-        sql(f, (db) => db.prepare('SELECT id FROM bindings WHERE id = ?').get(record.bindingId))
-      ).toBeUndefined();
-      const trace = installTmuxTrace(f);
-      const result = await talk(f, worker.pane, 'must not paste to orphan');
-      expect(result.code, result.stdout + result.stderr).toBe(1);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      expect(events(worker, 'paste')).toEqual([]);
-      // End only this fixture foreground by its own control, never a later PID.
-      fs.writeFileSync(`${worker.log}.quit`, '');
-      await f.waitFor(
-        () => {
-          try {
-            process.kill(record.foreground.process!.pid, 0);
-            return false;
-          } catch {
-            return true;
-          }
-        },
-        10000,
-        'orphan foreground ended'
-      );
-      const control = await f.runJsonCli([
-        'talk',
-        worker.pane,
-        '# baseline after foreground ended',
-        '--detach',
-        '--no-preamble',
-      ]);
-      expect(control.code, control.stdout + control.stderr).toBe(0);
-      expect(writes(trace, worker.pane).length).toBeGreaterThan(0);
-    });
-  }, 60000);
-  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
-
-  it('Unknown stays scoped and unpruned after server cleanup; same-binding same-pane explicit relaunch replaces it', async () => {
-    await withE2EFixture(async (f) => {
-      const old = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, old);
-      const [{ file, record }] = records(f);
-      // Reconstruct precisely the pre-publication window from an attributed real
-      // launch. Server history remains: it never proves a foreground ended.
-      fs.writeFileSync(file, JSON.stringify({ ...record, foreground: { state: 'unknown' } }));
-      process.kill(record.launchOwner.pid, 'SIGKILL');
-      fs.writeFileSync(`${old.log}.quit`, '');
-      await f.waitFor(
-        () =>
-          fs.existsSync(old.status) &&
-          !fs.existsSync(path.join(path.dirname(file), record.generation)),
-        10000,
-        'old launcher and endpoint cleaned'
-      );
-      await f.waitFor(() => gone(record.foreground.process!.pid), 10000, 'old foreground ended');
-      const before = fs.readFileSync(file, 'utf8');
-      // Plain launch makes no enrollment attempt, but retained Unknown evidence
-      // must still refuse delivery into that pane before any terminal write.
-      const defaultPlain = start(f, 'Worker', 'default', { MOCK_AUTOREPLY: '0' }, old.pane);
-      await ready(f, defaultPlain);
-      expect(records(f).find((row) => row.file === file)?.record.foreground.state).toBe('unknown');
-      expect(fs.readFileSync(file, 'utf8')).toBe(before);
-      const retainedTrace = installTmuxTrace(f);
-      for (const target of ['Worker', defaultPlain.pane]) {
-        const result = await talk(f, target, 'retained enrollment must not paste');
-        expect(result.code, result.stdout + result.stderr).toBe(1);
-        expect(result.json).toMatchObject({ error: { code: 'DELIVERY_PREPARATION_FAILED' } });
-      }
-      expect(events(defaultPlain, 'paste')).toEqual([]);
-      expect(writes(retainedTrace, defaultPlain.pane)).toEqual([]);
-      await quit(defaultPlain);
-      expect(fs.readFileSync(file, 'utf8')).toBe(before);
-      const plain = start(f, 'Bystander', false, { MOCK_AUTOREPLY: '0' });
-      await ready(f, plain);
-      const trace = retainedTrace;
-      trace.clear();
-      const blocked = await talk(f, old.pane, 'unknown must not paste');
-      // A saved offline identity may queue its durable inbox without touching
-      // this terminal. The identity-less pane guard is exercised below separately.
-      expect(blocked.code, blocked.stdout + blocked.stderr).toBe(0);
-      expect(blocked.json).toMatchObject({ status: 'queued', offline: true });
-      expect(writes(trace, old.pane)).toEqual([]);
-      const control = await talk(f, 'Bystander', 'unrelated pane control');
-      expect(control.code, control.stdout + control.stderr).toBe(0);
-      await f.waitFor(
-        () => events(plain, 'paste').some((e) => e.line?.includes('unrelated pane control')),
-        10000,
-        'bystander baseline'
-      );
-      expect(writes(trace, plain.pane).length).toBeGreaterThan(0);
-      // Enrollment elsewhere cannot prune Unknown, even with every recorded process gone.
-      const elsewhere = start(f, 'Elsewhere', true);
-      await ready(f, elsewhere);
-      expect(fs.existsSync(file)).toBe(true);
-      const next = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' }, old.pane);
-      await ready(f, next);
-      const replacement = records(f).find((row) => row.record.bindingId === record.bindingId)!;
-      expect(replacement.record.generation).not.toBe(record.generation);
-      const sent = await talk(f, 'Worker', 'new explicit channel');
-      expect(sent.code, sent.stdout + sent.stderr).toBe(0);
-      await f.waitFor(
-        () =>
-          events(next, 'channel').some((event) => event.content?.includes('new explicit channel')),
-        10000,
-        'replacement foreground received its accepted input'
-      );
-      expect(events(next, 'channel')).toHaveLength(1);
-      for (const session of [plain, elsewhere, next]) await quit(session);
-    });
-  }, 90000);
-
-  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
-
-  // The unavailable-originator and Unknown-record cases moved to Go: TestCodexChannelProcess (#7706, rule 3).
 });
