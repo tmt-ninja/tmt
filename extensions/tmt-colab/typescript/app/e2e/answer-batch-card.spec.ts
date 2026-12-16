@@ -333,10 +333,19 @@ for (const recordBeforeFail of [false, true]) {
     // The echo became the failure line: its alert and a Retry stand on one row.
     const status = failed.locator('.question-card').locator('.question-status');
     await expect(status).toContainText('Retry');
-    const alertBox = (await status.getByRole('alert').boundingBox())!;
-    const retryBox = (await status
-      .getByRole('button', { name: 'Retry', exact: true })
-      .boundingBox())!;
+    // Both boxes come from one layout. Read one after the other, they can straddle the window's
+    // scroll back to the top as the batch settles, which put Retry a scroll below the alert (#7864).
+    const retry = await status.getByRole('button', { name: 'Retry', exact: true }).elementHandle();
+    const [alertBox, retryBox] = await status
+      .getByRole('alert')
+      .evaluate(
+        (alert, button) => [
+          alert.getBoundingClientRect().toJSON() as DOMRect,
+          button!.getBoundingClientRect().toJSON() as DOMRect,
+        ],
+        retry,
+      );
+    await retry!.dispose();
     expect(retryBox.y).toBeLessThan(alertBox.y + alertBox.height);
     expect(retryBox.y + retryBox.height).toBeGreaterThan(alertBox.y);
     if (recordBeforeFail)
