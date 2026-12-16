@@ -2,6 +2,7 @@ package ops
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -67,6 +68,31 @@ type liveUsage struct {
 	total, peak uint64
 	expected    int
 	partial     bool
+}
+
+// text is every value the live panels show from u, for the frame clock's
+// mark: the same text later means the same panels.
+func (u liveUsage) text() string {
+	var b strings.Builder
+	cells := func(t liveTrend) {
+		for _, v := range t {
+			if v == nil {
+				b.WriteString("-,")
+			} else {
+				fmt.Fprintf(&b, "%d,", *v)
+			}
+		}
+	}
+	fmt.Fprintf(&b, "%d %d %d %v %v|", u.total, u.peak, u.expected, u.partial, u.leaders)
+	for _, id := range sortedKeys(u.rows) {
+		fmt.Fprintf(&b, "%s=%v/%d;", id, u.rows[id], u.latest[id])
+		cells(u.trends[id])
+	}
+	for _, p := range u.providers {
+		fmt.Fprintf(&b, "|%s %d %d %d %d ", p.id, p.latest, p.burn, p.tokens, p.members)
+		cells(p.trend)
+	}
+	return b.String()
 }
 
 // liveUsageAt uses the same window for ranking, distinct consumers, coverage,

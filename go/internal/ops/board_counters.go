@@ -106,7 +106,9 @@ func (c *homeCounters) live(key string, reading *rateReading, reduced bool, now 
 	return field
 }
 
-func (c *homeCounters) finish() {
+// finish ends the frame's counters; a shown counter still easing reports
+// its next step to the frame clock.
+func (c *homeCounters) finish(clock *frameClock) {
 	for key, field := range c.fields {
 		if !field.requested {
 			delete(c.fields, key)
@@ -115,6 +117,9 @@ func (c *homeCounters) finish() {
 		field.visible = field.nextVisible
 		if !field.visible {
 			field.settle(field.target)
+		}
+		if field.visible && field.animation != nil && clock != nil {
+			clock.changesAt(field.animation.next)
 		}
 	}
 }

@@ -11,12 +11,13 @@ import (
 // changes; an idle tick before the earliest of them paints nothing.
 type frameClock struct {
 	deadline uint64
-	// held: the deadline is an unreported surface's hold, not a report.
-	held bool
 	// marks are surfaces whose text follows the clock in ways no single
 	// step describes (projected percents); each tick computes them again
 	// and a changed one repaints, as Rust's time_marks did.
 	marks []clockMark
+	// reading: a mark's text is being computed; what that computation
+	// reports is not the painted frame's, so it is ignored.
+	reading bool
 }
 
 type clockMark struct {
@@ -27,31 +28,37 @@ type clockMark struct {
 // clockNever: nothing shown depends on the clock.
 const clockNever = math.MaxUint64
 
-func (c *frameClock) begin() { c.deadline, c.held, c.marks = clockNever, false, c.marks[:0] }
+func (c *frameClock) begin() { c.deadline, c.marks = clockNever, c.marks[:0] }
 
 // mark: text(now) is shown; a tick where it reads differently repaints.
 func (c *frameClock) mark(now uint64, text func(now uint64) string) {
-	if c != nil {
-		c.marks = append(c.marks, clockMark{text: text, was: text(now)})
+	if c != nil && !c.reading {
+		c.marks = append(c.marks, clockMark{text: text, was: c.read(text, now)})
 	}
 }
 
-// unreportedHoldMS is how long a surface whose formatters do not report yet
-// keeps its frame: the Agents tree, live instruments and Flow repaint each
-// second until #7738's files report (#7784).
-var unreportedHoldMS uint64 = 1000
-
-// unreported: a surface painted now whose clock text does not report.
-func (c *frameClock) unreported(now uint64) {
-	if unreportedHoldMS > 0 && now+unreportedHoldMS <= c.deadline {
-		c.deadline, c.held = now+unreportedHoldMS, true
+// shown marks text already computed for this frame: was is text(now).
+func (c *frameClock) shown(was string, text func(now uint64) string) {
+	if c != nil && !c.reading {
+		c.marks = append(c.marks, clockMark{text: text, was: was})
 	}
+}
+
+// marking: a mark added now would be kept (not while a mark is read).
+func (c *frameClock) marking() bool { return c != nil && !c.reading }
+
+// read computes a mark's text with reports from inside it ignored.
+func (c *frameClock) read(text func(now uint64) string, now uint64) string {
+	reading := c.reading
+	c.reading = true
+	defer func() { c.reading = reading }()
+	return text(now)
 }
 
 // changesAt: text on this frame changes at ms (a wall-clock millisecond).
 // A moment already past means the next tick repaints.
 func (c *frameClock) changesAt(ms uint64) {
-	if c != nil {
+	if c != nil && !c.reading {
 		c.deadline = min(c.deadline, ms)
 	}
 }
@@ -75,7 +82,7 @@ func (c *frameClock) due(now uint64) bool {
 		return true
 	}
 	for _, mark := range c.marks {
-		if mark.text(now) != mark.was {
+		if c.read(mark.text, now) != mark.was {
 			return true
 		}
 	}

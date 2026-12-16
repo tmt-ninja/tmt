@@ -157,7 +157,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.links.beginFrame()
 	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
-	defer a.counters.finish()
+	defer a.counters.finish(&a.clock)
 	if a.isFramed() {
 		a.renderMemberFrame(buffer)
 		return
@@ -167,7 +167,6 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.flow.open = false
 	}
 	if a.flow.open {
-		a.clock.unreported(a.nowMS)
 		a.paintFlowHeader(buffer, header)
 	} else {
 		a.paintShell(buffer, header)
@@ -177,10 +176,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	full := a.instruments(area)
 	if full || a.flow.open {
 		usage = a.liveUsageAt(a.nowMS)
+		a.clock.shown(usage.text(), func(at uint64) string { return a.liveUsageAt(at).text() })
 	}
 	if full {
 		body = a.workspaceBody(area)
-		a.clock.unreported(a.nowMS)
 		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), usage)
 	}
 	if a.pulse.rail.duration > 0 {
@@ -188,13 +187,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	if a.flow.open {
 		if full {
-			a.clock.unreported(a.nowMS)
 			a.paintObserved(buffer, body.Y-1)
 		} else if body.Height >= 6 {
-			a.clock.unreported(a.nowMS)
 			a.paintCompactUsage(buffer, takeTop(&body, 1), usage)
 		}
-		a.clock.unreported(a.nowMS)
 		a.paintFlow(buffer, body, footer, usage)
 		if a.modalOpen() {
 			a.renderBoardOverlays(buffer, body)
@@ -211,13 +207,11 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 			}
 		}
 	}
-	a.clock.unreported(a.nowMS)
 	a.renderWorkspace(buffer, body)
 	if divider != nil {
 		paintTopRule(buffer, tui.NewRect(area.X, body.Y-1, area.Width, 1), *divider, a.look)
 	}
 	if full {
-		a.clock.unreported(a.nowMS)
 		a.paintObserved(buffer, body.Y-1)
 	}
 	a.paintComposer(buffer, body)

@@ -97,7 +97,7 @@ func (s *liveScreen) apply(observation screenObservation, now uint64) {
 	s.observation = observation
 }
 
-func (s *liveScreen) title(width int, now uint64) string {
+func (s *liveScreen) title(width int, now uint64, clock *frameClock) string {
 	title := "Live screen · reading"
 	switch s.observation.kind {
 	case screenGone:
@@ -109,7 +109,7 @@ func (s *liveScreen) title(width int, now uint64) string {
 		if s.observation.width > width {
 			clipped = " · clipped"
 		}
-		title = fmt.Sprintf("Live screen %d×%d%s · updated %s ago", s.observation.width, len(s.observation.rows), clipped, requestAge(now, s.observation.readMS))
+		title = fmt.Sprintf("Live screen %d×%d%s · updated %s ago", s.observation.width, len(s.observation.rows), clipped, clock.age(now, s.observation.readMS))
 	}
 	if s.failed != nil {
 		title += " · stale"
@@ -217,7 +217,7 @@ func (a *boardApp) renderScreen(buffer *tui.Buffer, area tui.Rect, target OpsTar
 func (a *boardApp) screenTitle(target OpsTarget, width int) string {
 	id, _ := Str(a.targetRow(target).Get("id"))
 	if session := a.conversation.sessions[keyOf(a.viewerID(), id)]; session != nil {
-		return session.screen.title(width, nowMS())
+		return session.screen.title(width, nowMS(), &a.clock)
 	}
 	return "Live screen · reading"
 }

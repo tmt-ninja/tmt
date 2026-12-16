@@ -106,13 +106,19 @@ func (cells flowBins) spark() (string, uint64) {
 	return s.String(), total
 }
 
-// The separator below the live panel keeps the same position on every tab.
-func (a *boardApp) paintObserved(b *tui.Buffer, y uint16) {
+// observedSpark is the observed gain in the live window, as of a.nowMS.
+func (a *boardApp) observedSpark() (string, uint64) {
 	var cells flowBins
 	for _, bins := range a.flow.gains {
 		cells.add(bins, a.nowMS, a.liveWindow())
 	}
-	spark, observed := cells.spark()
+	return cells.spark()
+}
+
+// The separator below the live panel keeps the same position on every tab.
+func (a *boardApp) paintObserved(b *tui.Buffer, y uint16) {
+	spark, observed := a.observedSpark()
+	a.markAt(spark+fmt.Sprint(observed), func() string { spark, observed := a.observedSpark(); return spark + fmt.Sprint(observed) })
 	label := "OBS  ·  " + a.liveWindowLabel()
 	if observed > 0 {
 		label = "OBS +" + liveCompact(observed) + "  /  " + a.liveWindowLabel()
@@ -268,6 +274,10 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	n, _ := data.count(active.from, active.to)
 	line(1, fmt.Sprintf("%d msgs · %.1f%% of volume", n, 100*float64(n)/float64(total)), a.role(clistyle.RoleText))
 	spark, gain := flowSpark(a.flow.gains[active], a.nowMS, a.liveWindow())
+	a.markAt(spark+fmt.Sprint(gain), func() string {
+		spark, gain := flowSpark(a.flow.gains[active], a.nowMS, a.liveWindow())
+		return spark + fmt.Sprint(gain)
+	})
 	status := fmt.Sprintf("+%d observed · %s", gain, a.liveWindowLabel())
 	if gain == 0 || a.flow.failed {
 		status = "No observed gain · " + a.liveWindowLabel()

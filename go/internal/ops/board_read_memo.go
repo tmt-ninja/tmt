@@ -78,6 +78,6 @@ func (j LaneJob) RunRemembered(core *Core, memo *ReadMemo, emit func(BoardEvent)
 	copy(sum[:], echo.sum.Sum(nil))
 	previous, seen := memo.last[key]
 	memo.last[key] = sum
-	event.unchanged = seen && previous == sum
+	event.unchanged = j.unseen || seen && previous == sum
 	return event
 }

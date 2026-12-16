@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"fmt"
+	"strings"
+)
+
 // The board's token usage accessors (board/app.rs overview_member_usage and
 // friends) over each squad's held meter. Ranges beyond the live rings read
 // from the usage report, which joins with the Digest report reader.
@@ -74,6 +79,25 @@ func (a *boardApp) memberUsageObservation(id string, window TokenWindow) (*board
 }
 
 func (a *boardApp) overviewMemberUsage(id string) (rateReading, bool) {
+	reading, ok := a.memberUsageNow(id)
+	if a.clock.marking() {
+		a.markAt(fmt.Sprint(reading, ok), func() string { reading, ok := a.memberUsageNow(id); return fmt.Sprint(reading, ok) })
+	}
+	return reading, ok
+}
+
+// markAt marks text the board computed from a.nowMS (was): the clock
+// computes it again at a later time to see whether the frame is current.
+func (a *boardApp) markAt(was string, text func() string) {
+	a.clock.shown(was, func(at uint64) string {
+		now := a.nowMS
+		a.nowMS = at
+		defer func() { a.nowMS = now }()
+		return text()
+	})
+}
+
+func (a *boardApp) memberUsageNow(id string) (rateReading, bool) {
 	if a.liveWindow() > liveHourMS {
 		if a.retainedMember(id) == nil {
 			return rateReading{}, false
@@ -96,6 +120,26 @@ func (a *boardApp) overviewMemberUsage(id string) (rateReading, bool) {
 }
 
 func (a *boardApp) overviewMemberTrend(id string, bars int) []*float64 {
+	trend := a.memberTrendNow(id, bars)
+	if a.clock.marking() {
+		a.markAt(trendText(trend), func() string { return trendText(a.memberTrendNow(id, bars)) })
+	}
+	return trend
+}
+
+func trendText(trend []*float64) string {
+	var b strings.Builder
+	for _, value := range trend {
+		if value == nil {
+			b.WriteString("-,")
+			continue
+		}
+		fmt.Fprintf(&b, "%g,", *value)
+	}
+	return b.String()
+}
+
+func (a *boardApp) memberTrendNow(id string, bars int) []*float64 {
 	if a.liveWindow() > liveHourMS {
 		return a.retainedTrend(id, bars)
 	}

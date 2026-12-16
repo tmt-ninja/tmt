@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // A read that hears exactly what it heard last time comes back unchanged
@@ -57,5 +58,23 @@ func TestARepeatedIdenticalReadPaintsNoFrame(t *testing.T) {
 	}
 	if applied != 6 {
 		t.Fatalf("applied %d of 6 results; an unchanged read still applies", applied)
+	}
+}
+
+// Saving the view state keeps only its own books: the save's result
+// applies, but paints no frame (#7784).
+func TestAViewStateSavePaintsNoFrame(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	board := &BoardSession{app: app, view: openViewSession(viewLayerPath(t.TempDir(), "default"), false, false)}
+	app.tab = TabActivity
+	save, ok := board.ViewJob(time.Now())
+	if !ok {
+		t.Fatal("a changed view queued no save")
+	}
+	if board.Apply(save.Run(nil)) {
+		t.Fatal("the view-state save painted a frame")
+	}
+	if _, again := board.ViewJob(time.Now()); again {
+		t.Fatal("the saved view was not kept as saved")
 	}
 }

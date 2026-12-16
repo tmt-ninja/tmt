@@ -331,6 +331,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				if label.state == "working" && label.at != nil {
 					age := turnAge(a.nowMS, *label.at)
 					label.age = &age
+					a.clock.since(a.nowMS, *label.at, 1000)
+				} else if label.at != nil {
+					a.clock.age(a.nowMS, *label.at)
 				}
 				primary, task, todo := a.activityProjection(row, label, stateWidth)
 				width := 0
@@ -392,6 +395,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 						for _, member := range members {
 							animate = animate || member.state != nil && *member.state == "working"
 						}
+					}
+					if animate {
+						a.clock.changesEvery(a.nowMS, 0, 600)
 					}
 					state, _ = teamStrip(members, lead, stateWidth, look, a.glyphs(), animate && a.nowMS/600%2 == 0)
 				}

@@ -36,8 +36,6 @@ func frameText(b *tui.Buffer) []string {
 // reporting its change fails here (#7784).
 func TestEveryOracleFrameHoldsUntilItsClockDeadline(t *testing.T) {
 	t.Cleanup(func() { frozenNowMS = 0 })
-	held := 0
-	defer func() { t.Logf("%d frames held by surfaces that do not report yet", held) }()
 	for _, scene := range oracleScenes {
 		for _, look := range boardLooks()[:1] {
 			for _, size := range oracleSizes(t, scene, look.name) {
@@ -50,10 +48,6 @@ func TestEveryOracleFrameHoldsUntilItsClockDeadline(t *testing.T) {
 					return buffer, app.clock
 				}
 				first, clock := paint(oracleClockMS)
-				if clock.held {
-					held++
-					continue
-				}
 				// Probe just before the deadline and at a second, a minute,
 				// an hour and a day: wherever the deadline is not reached and
 				// every mark reads as painted, the frame must not change.
@@ -142,5 +136,25 @@ func TestAStaticFrameNeverTicksAndMarksTickOnChange(t *testing.T) {
 	c.begin()
 	if len(c.marks) != 0 || c.due(oracleClockMS+10_000) {
 		t.Fatal("a new frame kept the last frame's marks")
+	}
+}
+
+// A mark's text may run formatters that report (a usage reading marks its
+// own trend): reading it, when painted or on a tick, adds no marks and
+// moves no deadline, so ticks never grow the frame's marks.
+func TestReadingAMarkReportsNothing(t *testing.T) {
+	var c frameClock
+	c.begin()
+	text := func(now uint64) string {
+		c.mark(now, func(uint64) string { return "nested" })
+		c.changesAt(now + 1)
+		return fmt.Sprint(now / 60_000)
+	}
+	c.mark(oracleClockMS, text)
+	for tick := range uint64(5) {
+		c.due(oracleClockMS + tick*1000)
+	}
+	if len(c.marks) != 1 || c.deadline != clockNever {
+		t.Fatalf("marks %d, deadline %d after reading", len(c.marks), c.deadline)
 	}
 }
