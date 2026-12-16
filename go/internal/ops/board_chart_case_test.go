@@ -1407,3 +1407,31 @@ func TestChartProjectionSurvivesScrollAndInspection(t *testing.T) {
 		t.Fatal("range change kept the previous grid")
 	}
 }
+
+func TestChartHeaderLayoutReuse(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.screen = tui.NewRect(0, 0, 160, 40)
+	header := func(x uint16) *tui.Buffer {
+		b := tui.EmptyBuffer(a.screen)
+		a.chartHeader(b, tui.NewRect(x, 2, 120, 1), "Usage")
+		return b
+	}
+	a.chart.selection.rangeMinutes = 5
+	if !bufferContains(header(0), "Range 5m") {
+		t.Fatal("missing 5m control")
+	}
+	old := a.chart.controlHits["range"]
+	cells := a.chart.controls.cells
+	if len(cells) == 0 || old.IsEmpty() {
+		t.Fatal("missing header geometry")
+	}
+	header(4)
+	moved := a.chart.controlHits["range"]
+	if moved.X != old.X+4 || &cells[0] != &a.chart.controls.cells[0] {
+		t.Fatal("relative layout or absolute hits lost on move")
+	}
+	a.chart.selection.rangeMinutes = 60
+	if !bufferContains(header(4), "Range 1h") {
+		t.Fatal("equal-width range edit retained stale text")
+	}
+}

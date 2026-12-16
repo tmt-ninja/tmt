@@ -37,3 +37,16 @@ func TestTheSelectionMenuStaysInsideThePaneBelowOrAboveTheSelection(t *testing.T
 		t.Fatalf("above: %+v", above)
 	}
 }
+
+func TestSelectionSnapshotKeepsVisibleClusters(t *testing.T) {
+	area := tui.NewRect(3, 4, 14, 3)
+	b := tui.EmptyBuffer(area)
+	b.SetString(3, 4, "  a界é x", tui.NewStyle())
+	b.At(7, 4).Symbol = "hidden"
+	b.SetString(3, 6, "👩‍💻 ok", tui.NewStyle())
+	s := selectionSnapshot(b, area, OpsTarget{})
+	b.SetString(3, 4, "replaced", tui.NewStyle())
+	if len(s.rows) != 3 || s.rows[0] != "  a界é x" || s.rows[1] != "" || s.rows[2] != "👩‍💻 ok" {
+		t.Fatalf("snapshot rows %q", s.rows)
+	}
+}

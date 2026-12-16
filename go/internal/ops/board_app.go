@@ -56,6 +56,7 @@ type boardApp struct {
 	groups     groupProjections
 	overview   overviewProjection
 	keyTable   bindingProjection
+	paintKeys  Bindings
 
 	view      *boardView
 	loading   bool // a switch is pending: shown != current
@@ -640,6 +641,9 @@ func uiIs(action *Action, names ...string) bool {
 
 // bindings are the frame's active workspace keys.
 func (a *boardApp) bindings() Bindings {
+	if a.paintKeys != nil {
+		return a.paintKeys
+	}
 	keys := maps.Clone(a.effectiveBindings())
 	drop := func(names ...string) {
 		for event, action := range keys {

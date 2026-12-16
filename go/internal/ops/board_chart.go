@@ -588,6 +588,7 @@ type usageChart struct {
 	// header triggers it anchors to.
 	dropdown    *chartDropdown
 	controlHits map[string]tui.Rect
+	controls    chipLayout
 	// hover is the bar under the pointer; pinned is a clicked bar's start.
 	hover        *int
 	pinned       *int64
@@ -775,7 +776,13 @@ func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) 
 	if toolbar {
 		idle = a.role(clistyle.RoleText)
 	}
-	for _, hit := range a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, idle, a.chart.dropdown != nil) {
+	// The two unlabeled header controls share a relative layout across
+	// wheel frames. Repaint styles and publish absolute hits every time.
+	layout := &a.chart.controls
+	if layout.width != controls.Width || layout.height != controls.Height || !slices.Equal(layout.choices, choices) {
+		*layout = layoutChips(controls, []chipGroup{{choices: choices}})
+	}
+	for _, hit := range a.paintChipLayout(buffer, controls, *layout, idle, a.chart.dropdown != nil) {
 		a.chart.controlHits[hit.id] = hit.area
 		if toolbar && !a.modalOpen() && hit.area.Width >= 2 {
 			buffer.SetStyle(tui.NewRect(hit.area.Right()-2, hit.area.Y, 1, 1), a.role(clistyle.RoleAccent))

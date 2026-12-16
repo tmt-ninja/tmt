@@ -375,21 +375,25 @@ func (a *boardApp) markReadSelected() {
 
 // unreadIdentities are the members with unread answers on the head page.
 func (a *boardApp) unreadIdentities() map[string]bool {
-	identities := map[string]bool{}
 	if a.view == nil || a.view.meID == nil {
-		return identities
+		return nil
 	}
 	page := a.unreadPage()
 	if page == nil {
 		page = &unreadPage{}
 	}
+	local := a.unread.local.members(*a.view.meID)
+	if len(page.replies) == 0 && len(local) == 0 {
+		return nil
+	}
+	identities := map[string]bool{}
 	for member := range page.replies {
 		if page.count(member).total > 0 {
 			identities[member] = true
 		}
 	}
 	// Local marks add their members beside Core's head page.
-	for _, member := range a.unread.local.members(*a.view.meID) {
+	for _, member := range local {
 		identities[member] = true
 	}
 	return identities

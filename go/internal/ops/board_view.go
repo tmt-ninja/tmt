@@ -176,6 +176,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.renderMemberFrame(buffer)
 		return
 	}
+	// Shell, toolbar, row and footer hints share one read-only binding set.
+	// Never retain it across an input, a lane update or another paint.
+	a.paintKeys = a.bindings()
+	defer func() { a.paintKeys = nil }()
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	if !a.liveBoard() {
 		a.flow.open = false
