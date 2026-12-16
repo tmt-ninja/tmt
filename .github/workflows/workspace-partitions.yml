@@ -6,6 +6,9 @@ on:
       scope:
         required: true
         type: string
+      ops:
+        required: true
+        type: boolean
       save-cache:
         required: true
         type: boolean
@@ -88,17 +91,20 @@ jobs:
         working-directory: rust
         run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace
       - name: Set up Go for Ops
-        if: inputs.scope == 'ops'
+        if: inputs.ops
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Test Ops and architecture
-        if: inputs.scope == 'ops'
+        if: inputs.ops
         working-directory: rust
         run: |
           (cd ../go && env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...)
-          cargo test --locked -p tmt-test-support --test architecture
+      - name: Test Rust architecture for Ops
+        if: inputs.ops && inputs.scope == 'full'
+        working-directory: rust
+        run: cargo test --locked -p tmt-test-support --test architecture
       - name: Upload compiled closure
         id: closure
         if: inputs.scope == 'full'

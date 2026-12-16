@@ -1114,6 +1114,19 @@ export function selectNativeScope(paths, map = componentMap()) {
     : 'full';
 }
 
+/** Empty or unavailable path evidence retains the full workspace. */
+export function selectRustTests(paths) {
+  return (
+    paths.length === 0 ||
+    paths.some(
+      (path) =>
+        within('rust', path) ||
+        within('extensions/tmt-colab/rust', path) ||
+        /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)
+    )
+  );
+}
+
 /** The tests a scoped component runs, for the workflow to pass on as word lists. */
 export function scopedChecks(scope, map = componentMap()) {
   const checks = map.components.find(({ name }) => name === scope)?.scopedChecks;
@@ -1199,11 +1212,7 @@ export const MAIN_FULL_JOBS = [
   'native-process-build',
   'native-process-shard-1',
   'native-process-shard-2',
-  'native-process-tests',
-  'native-msrv',
-  'native-rust',
   'unit-tooling',
-  'unit-shell',
   'unit-release',
   'go-checks',
   'go-tests',
@@ -1236,12 +1245,91 @@ export function admitMainFull(context, readMain) {
   return main === context.sha;
 }
 
+// Only jobs without main-only steps or cache writes are eligible. A successful
+// Go checks job proves full scope (Ops and none skip it). In particular, shard
+// 1 on a scoped merge group cannot stand in for the full main inventory.
+const reuseGroups = [
+  { ids: ['native-notices'], names: ['Native dependency notices'] },
+  { ids: ['go-checks'], names: ['Go checks'] },
+  // The collector already proved all three reports against one run ID. Never
+  // combine reports from different runs. Main still verifies both Go flavours.
+  {
+    ids: ['unit-tooling', 'unit-release'],
+    names: ['Retained tooling tests', 'Shell and release subprocess tests', 'Unit tests'],
+  },
+  {
+    ids: ['packed-native-install'],
+    names: ['Packed install (Linux glibc + musl x64)', 'Packed install (Linux glibc + musl arm64)'],
+  },
+  ...[1, 2].map((n) => ({
+    ids: [`native-process-shard-${n}`],
+    names: [`Native process shard ${n}/2`],
+  })),
+  {
+    ids: ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3', 'docker-e2e'],
+    names: ['Docker E2E shard 1/3', 'Docker E2E shard 2/3', 'Docker E2E shard 3/3', 'Docker E2E'],
+  },
+];
+
+function mergeGroupReuse(context, request) {
+  const runs = request(
+    `actions/workflows/ci.yml/runs?event=merge_group&head_sha=${context.sha}&per_page=2`
+  );
+  if (runs?.total_count !== 1 || runs.workflow_runs?.length !== 1) return '';
+  const [run] = runs.workflow_runs;
+  if (
+    run.head_sha !== context.sha ||
+    run.path !== '.github/workflows/ci.yml' ||
+    run.event !== 'merge_group' ||
+    !run.head_branch?.startsWith('gh-readonly-queue/main/') ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'success' ||
+    !Number.isSafeInteger(run.id) ||
+    run.id < 1 ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    run.run_attempt < 1
+  )
+    return '';
+  const { jobs, total_count } = request(
+    `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`
+  );
+  if (!Array.isArray(jobs) || jobs.length !== total_count || total_count > 100) return '';
+  const passed = (name) => {
+    const rows = jobs.filter((job) => job.name === name);
+    return (
+      rows.length === 1 &&
+      rows[0].run_id === run.id &&
+      rows[0].head_sha === context.sha &&
+      rows[0].status === 'completed' &&
+      rows[0].conclusion === 'success'
+    );
+  };
+  return reuseGroups
+    .filter(
+      (group) =>
+        group.names.every(passed) && (group.ids[0] === 'native-notices' || passed('Go checks'))
+    )
+    .flatMap((group) => group.ids)
+    .map((id) => `|${id}|`)
+    .join('');
+}
+
 /** A main full result cannot be supplied by a seed or an incomplete worker inventory. */
 export function mainFullGatePasses(context, needs) {
   if (!trustedMain(context) || !record(needs)) return false;
+  const reused = needs.changes?.outputs?.reused ?? '';
+  if (typeof reused !== 'string') return false;
+  const ids = reuseGroups
+    .filter((group) => reused.includes(`|${group.ids[0]}|`))
+    .flatMap((group) => group.ids);
   if (
+    ids.map((id) => `|${id}|`).join('') !== reused ||
     Object.keys(needs).length !== MAIN_FULL_JOBS.length ||
-    MAIN_FULL_JOBS.some((job) => !Object.hasOwn(needs, job) || needs[job]?.result !== 'success')
+    MAIN_FULL_JOBS.some(
+      (job) =>
+        !Object.hasOwn(needs, job) ||
+        needs[job]?.result !== (ids.includes(job) ? 'skipped' : 'success')
+    )
   )
     return false;
   const outputs = needs.changes.outputs;
@@ -1251,6 +1339,7 @@ export function mainFullGatePasses(context, needs) {
       'verify',
       'macos',
       'main_full_admitted',
+      'rust_tests',
       'native',
       'native_notices',
       'colab_chrome',
@@ -1313,7 +1402,11 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
         if (!failed.length) throw noFailed;
         return failed;
       },
-      { label: 'Main verification job visibility', retryIf: (error) => error === noFailed, sleep }
+      {
+        label: 'Main verification job visibility',
+        retryIf: (error) => error === noFailed || error?.code === 'ETIMEDOUT',
+        sleep,
+      }
     );
   } catch (error) {
     if (error !== noFailed) throw error;
@@ -1405,11 +1498,13 @@ function expectedNativeResults(scope, map, macos = 'true') {
   };
 }
 
-function expectedRustResults(scope, map) {
+function expectedRustResults(scope, selected, map) {
   const native = expectedNativeResults(scope, map)?.nativeRust;
   if (!native) return undefined;
   return {
     ...Object.fromEntries(RUST_WORKERS.map((worker) => [worker, native])),
+    // The Ops-only producer still runs the scoped Go suites on non-Rust PRs.
+    tests: selected === 'true' || scope === 'ops' ? 'success' : 'skipped',
   };
 }
 
@@ -1431,8 +1526,9 @@ export function e2eGatePasses(scope, results, map = componentMap()) {
 }
 
 /** `Native Rust contracts`: clippy, tests, native fixtures and MSRV. */
-export function rustGatePasses(scope, results, map = componentMap()) {
-  const expected = expectedRustResults(scope, map);
+export function rustGatePasses(scope, results, selected, map = componentMap()) {
+  if (!['true', 'false'].includes(selected)) return false;
+  const expected = expectedRustResults(scope, selected, map);
   if (!expected || results?.length !== RUST_WORKERS.length) return false;
   const byWorker = Object.fromEntries(
     RUST_WORKERS.map((worker, index) => [worker, results[index]])
@@ -1553,6 +1649,16 @@ export function runCiScope(
     if (args[0] === 'main-admit') {
       const admitted = admitMainFull(context, () => api('git/ref/heads/main')?.object?.sha);
       stdout.write(`admitted=${admitted}\nverify=${admitted}\nmacos=${admitted}\n`);
+      if (admitted) {
+        let reused = '';
+        try {
+          reused = mergeGroupReuse(context, api);
+        } catch {
+          stderr.write('Merge-group evidence unavailable. Running complete main verification.\n');
+        }
+        stdout.write(`reused=${reused}\n`);
+        stderr.write(`Exact merge-group results reused for ${context.sha}: ${reused || 'none'}\n`);
+      }
       stderr.write(
         admitted
           ? `Complete main verification admitted at ${context.sha}.\n`
@@ -1582,8 +1688,11 @@ export function runCiScope(
     return;
   }
   if (args[0] === 'gate-rust') {
-    const [, scope, ...results] = args;
-    if (!rustGatePasses(scope, results)) {
+    const [, scope, selected, ...results] = args;
+    if (
+      (selected !== 'true' && env.GITHUB_EVENT_NAME !== 'pull_request') ||
+      !rustGatePasses(scope, results, selected)
+    ) {
       throw new Error(
         'Selected native Rust workers did not complete successfully, or skip evidence is invalid.'
       );
@@ -1747,6 +1856,7 @@ export function runCiScope(
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +
+      `rust_tests=${!pullRequest || selectRustTests(selection.paths)}\n` +
       `go_tests=${goTests}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +

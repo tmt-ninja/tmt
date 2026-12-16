@@ -163,6 +163,7 @@ export function selectColabChrome(paths: readonly string[], map?: ComponentMap):
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectWireContracts(paths: readonly string[]): boolean;
 export function selectNativeNotices(paths: readonly string[]): boolean;
+export function selectRustTests(paths: readonly string[]): boolean;
 export function selectNativeScope(paths: readonly string[], map?: ComponentMap): string;
 export function scopedChecks(
   scope: string,
@@ -181,6 +182,7 @@ export function nativeGatePasses(
 export function rustGatePasses(
   scope: string,
   results: readonly string[],
+  selected: string,
   map?: ComponentMap
 ): boolean;
 export function e2eGatePasses(scope: string, results: E2eShardResults, map?: ComponentMap): boolean;

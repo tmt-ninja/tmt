@@ -24,21 +24,25 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-verification' || format('ci-{0}', github.event.pull_request.number || github.ref) }}
-  # Only PRs cancel older runs. A main verification finishes once admitted;
-  # the one pending main run is replaced by newer pushes and checks its SHA.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # The newest push replaces only the previous main verification.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   changes:
     name: Select affected areas
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       verify: ${{ steps.main.outputs.verify || steps.event.outputs.verify }}
       macos: ${{ steps.main.outputs.macos || steps.event.outputs.macos }}
+      reused: ${{ steps.main.outputs.reused }}
       main_full_admitted: ${{ steps.main.outputs.admitted || 'false' }}
       native: ${{ steps.mainfull.outputs.native || steps.scope.outputs.native || steps.queue.outputs.native || steps.seed.outputs.native }}
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
+      rust_tests: ${{ steps.mainfull.outputs.rust_tests || steps.scope.outputs.rust_tests || steps.queue.outputs.rust_tests || steps.seed.outputs.rust_tests }}
       go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
       wire_contracts: ${{ steps.mainfull.outputs.wire_contracts || steps.scope.outputs.wire_contracts || steps.queue.outputs.wire_contracts || 'false' }}
@@ -179,7 +183,10 @@ jobs:
         run: |
           rustup target add --toolchain 1.97.0 wasm32-unknown-unknown
           cargo check -p tmt-cli-style --no-default-features --target wasm32-unknown-unknown
-          cargo test -p tmt-cli-style --no-default-features --lib
+      - name: Test portable CLI style
+        if: needs.changes.outputs.rust_tests == 'true'
+        working-directory: rust
+        run: cargo test -p tmt-cli-style --no-default-features --lib
       - name: Run code quality checks
         working-directory: typescript
         env:
@@ -245,7 +252,7 @@ jobs:
   native-notices:
     name: Native dependency notices
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_notices == 'true'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_notices == 'true' && !contains(needs.changes.outputs.reused, '|native-notices|')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -527,24 +534,40 @@ jobs:
         working-directory: rust
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Read the declared minimum Rust version
+        run: |
+          msrv="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
+          printf 'MSRV=%s\nRUSTUP_TOOLCHAIN=%s\n' "$msrv" "$msrv" >> "$GITHUB_ENV"
+      - name: Install the declared minimum Rust version
+        run: sh scripts/install-ci-rust.sh "$MSRV" --profile minimal
+      - name: Restore Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust
+          shared-key: native-rust-msrv
+          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Check all workspace targets at MSRV
+        working-directory: rust
+        run: cargo +"$MSRV" check --locked --workspace --all-targets
+
   native-workspace-tests:
     name: Native Rust workspace tests
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.rust_tests == 'true' || needs.changes.outputs.native_scope == 'ops'
     # Ceiling for the reusable collector; producer/consumers keep contents: read only.
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/workspace-partitions.yml
     with:
-      scope: ${{ needs.changes.outputs.native_scope }}
+      scope: ${{ needs.changes.outputs.rust_tests == 'true' && 'full' || 'ops' }}
+      ops: ${{ needs.changes.outputs.native_scope == 'ops' }}
       save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}
+      partitions: ${{ needs.changes.outputs.rust_tests == 'true' && 4 || 3 }}
 
   # Native process contracts runs as one fixture build and two test shards, so the
   # serial process suite is about half as long on the merge-group path. The shards
-  # reuse the build's executables and never compile. `native-process-tests` below is
-  # the required check named `Native process contracts`.
+  # reuse the build's executables and never compile. Native package matrix checks all three.
   native-process-build:
     name: Native process build
     needs: changes
@@ -747,7 +770,7 @@ jobs:
   native-process-shard-1:
     name: Native process shard 1/2
     needs: [changes, native-process-build]
-    if: ${{ needs.changes.outputs.native == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_native_tests != '') }}
+    if: ${{ needs.changes.outputs.native == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_native_tests != '') && !contains(needs.changes.outputs.reused, '|native-process-shard-1|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -809,91 +832,17 @@ jobs:
   native-process-shard-2:
     name: Native process shard 2/2
     needs: [changes, native-process-build]
-    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full'
+    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|native-process-shard-2|')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       NATIVE_SHARD: '2'
     steps: *native-process-shard-steps
 
-  native-process-tests:
-    name: Native process contracts
-    needs: [changes, native-process-build, native-process-shard-1, native-process-shard-2]
-    if: ${{ always() && needs.changes.outputs.native == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
-      - name: Require the process build and every selected shard
-        env:
-          NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          BUILD_RESULT: ${{ needs.native-process-build.result }}
-          SHARD_1_RESULT: ${{ needs.native-process-shard-1.result }}
-          SHARD_2_RESULT: ${{ needs.native-process-shard-2.result }}
-        run: |
-          node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
-
-  native-msrv:
-    name: Native Rust MSRV
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Read the declared minimum Rust version
-        run: |
-          msrv="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
-          printf 'MSRV=%s\nRUSTUP_TOOLCHAIN=%s\n' "$msrv" "$msrv" >> "$GITHUB_ENV"
-      - name: Install the declared minimum Rust version
-        run: sh scripts/install-ci-rust.sh "$MSRV" --profile minimal
-      - name: Restore Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust-msrv
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      - name: Check all workspace targets at MSRV
-        working-directory: rust
-        run: cargo +"$MSRV" check --locked --workspace --all-targets
-
-  native-rust:
-    name: Native Rust contracts
-    needs: [changes, native-clippy, native-workspace-tests, native-process-tests, native-msrv]
-    # Preserve the outer gate's skipped result for scope none, and skip a main run
-    # that was superseded (verify is explicitly 'false'; its workers were skipped).
-    # Missing selection (empty outputs) must still reach this gate and fail, even
-    # when all workers were skipped.
-    if: ${{ always() && needs.changes.outputs.native_scope != 'none' && needs.changes.outputs.verify != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
-      - name: Require every selected Rust worker
-        env:
-          NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          CLIPPY_RESULT: ${{ needs.native-clippy.result }}
-          TESTS_RESULT: ${{ needs.native-workspace-tests.result }}
-          NATIVE_RESULT: ${{ needs.native-process-tests.result }}
-          MSRV_RESULT: ${{ needs.native-msrv.result }}
-        run: node typescript/scripts/ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$CLIPPY_RESULT" "$TESTS_RESULT" "$NATIVE_RESULT" "$MSRV_RESULT"
-
   unit-tooling:
     name: Retained tooling tests
     needs: [changes, native-runtime-build]
-    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
+    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && !contains(needs.changes.outputs.reused, '|unit-tooling|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -958,54 +907,10 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-  unit-shell:
-    name: Shell onboarding contracts
-    needs: [changes, native-runtime-build]
-    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - name: Install zsh for the documented shell contracts
-        uses: ./.github/actions/apt-install
-        with:
-          packages: zsh
-      - name: Install dependencies
-        working-directory: typescript
-        run: pnpm --filter tmt install --frozen-lockfile
-      - name: Download the native selector input
-        uses: ./.github/actions/download-artifact-retry
-        timeout-minutes: 10
-        with:
-          name: runtime-x86_64-unknown-linux-musl
-          path: rust/target/debug
-      - name: Run shell onboarding contracts
-        working-directory: typescript
-        env:
-          UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-shell
-        run: |
-          mkdir -p ../go/bin
-          mv ../rust/target/debug/tmt ../go/bin/tmt
-          chmod +x ../go/bin/tmt
-          node scripts/unit-test-consumers.mjs context shell "$RUNNER_TEMP/unit-shell"
-          pnpm test:run --project=shell --maxWorkers=1 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-shell/results.json"
-      - name: Preserve shell contract evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-shell-${{ github.run_id }}
-          path: ${{ runner.temp }}/unit-shell/
-          overwrite: true
-          retention-days: 3
-          if-no-files-found: warn
-
   unit-release:
-    name: Release subprocess tests
-    needs: changes
-    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
+    name: Shell and release subprocess tests
+    needs: [changes, native-runtime-build]
+    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && !contains(needs.changes.outputs.reused, '|unit-release|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1037,12 +942,42 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+      - name: Install zsh for the documented shell contracts
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh
+      - name: Download the native selector input
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: runtime-x86_64-unknown-linux-musl
+          path: rust/target/debug
+      - name: Run shell onboarding contracts
+        working-directory: typescript
+        env:
+          UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-shell
+        run: |
+          mkdir -p ../go/bin
+          mv ../rust/target/debug/tmt ../go/bin/tmt
+          chmod +x ../go/bin/tmt
+          node scripts/unit-test-consumers.mjs context shell "$RUNNER_TEMP/unit-shell"
+          pnpm test:run --project=shell --maxWorkers=1 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-shell/results.json"
+      - name: Preserve shell contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-shell-${{ github.run_id }}
+          path: ${{ runner.temp }}/unit-shell/
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: warn
+
   # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
   # legs, which run on dispatch only until phase 2 deletes them.
   go-checks:
     name: Go checks
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|go-checks|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -1203,7 +1138,7 @@ jobs:
 
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]
+    needs: [changes, unit-tooling, unit-release, go-checks, go-tests, go-race]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1216,7 +1151,7 @@ jobs:
         env:
           SCOPE: ${{ needs.changes.outputs.native_scope }}
           GO_SELECTED: ${{ needs.changes.outputs.go_tests }}
-          GO_CHECKS: ${{ needs.go-checks.result }}
+          GO_CHECKS: ${{ needs.go-checks.result == 'skipped' && contains(needs.changes.outputs.reused, '|go-checks|') && 'success' || needs.go-checks.result }}
           GO_TESTS: ${{ needs.go-tests.result }}
           GO_RACE: ${{ needs.go-race.result }}
           EVENT: ${{ github.event_name }}
@@ -1232,29 +1167,33 @@ jobs:
       - name: Require exactly the selected successful consumers
         working-directory: typescript
         env:
-          TOOLING_RESULT: ${{ needs.unit-tooling.result }}
-          SHELL_RESULT: ${{ needs.unit-shell.result }}
-          RELEASE_RESULT: ${{ needs.unit-release.result }}
+          TOOLING_RESULT: ${{ needs.unit-tooling.result == 'skipped' && contains(needs.changes.outputs.reused, '|unit-tooling|') && 'success' || needs.unit-tooling.result }}
+          SHELL_RESULT: ${{ needs.unit-release.result == 'skipped' && contains(needs.changes.outputs.reused, '|unit-release|') && 'success' || needs.unit-release.result }}
+          RELEASE_RESULT: ${{ needs.unit-release.result == 'skipped' && contains(needs.changes.outputs.reused, '|unit-release|') && 'success' || needs.unit-release.result }}
         run: node scripts/unit-test-consumers.mjs results
       - name: Download retained tooling evidence
+        if: needs.unit-tooling.result == 'success'
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 2
         with:
           name: unit-tooling-${{ github.run_id }}
           path: ${{ runner.temp }}/unit-tooling
       - name: Download shell contract evidence
+        if: needs.unit-tooling.result == 'success'
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 2
         with:
           name: unit-shell-${{ github.run_id }}
           path: ${{ runner.temp }}/unit-shell
       - name: Download release subprocess evidence
+        if: needs.unit-tooling.result == 'success'
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 2
         with:
           name: unit-release-${{ github.run_id }}
           path: ${{ runner.temp }}/unit-release
       - name: Verify exact unit test identity union
+        if: needs.unit-tooling.result == 'success'
         working-directory: typescript
         run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" "$RUNNER_TEMP/unit-release" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -1262,7 +1201,7 @@ jobs:
   docker-e2e-shard-1:
     name: Docker E2E shard 1/3
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != '' && !contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1331,7 +1270,7 @@ jobs:
   docker-e2e-shard-2:
     name: Docker E2E shard 2/3
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != '' && !contains(needs.changes.outputs.reused, '|docker-e2e-shard-2|')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1342,7 +1281,7 @@ jobs:
   docker-e2e-shard-3:
     name: Docker E2E shard 3/3
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != ''
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != '' && !contains(needs.changes.outputs.reused, '|docker-e2e-shard-3|')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1353,7 +1292,7 @@ jobs:
   docker-e2e:
     name: Docker E2E
     needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]
-    if: ${{ always() && needs.changes.outputs.verify != 'false' }}
+    if: ${{ always() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1493,31 +1432,20 @@ jobs:
     steps: *native-runtime-build-steps
 
   packed-native-install:
-    # Preserve required historical check names while replacing the retired npm
-    # product. Each row now executes native linkage/skill/SQLite runtime proof.
+    # Prove both host and Alpine against one download per Linux architecture.
     name: Packed install (${{ matrix.label }})
     needs: [changes, native-runtime-build]
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|packed-native-install|')
     strategy:
       fail-fast: false
       matrix:
         include:
-          - label: Linux glibc x64
+          - label: Linux glibc + musl x64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            container: false
-          - label: Linux glibc arm64
+          - label: Linux glibc + musl arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            container: false
-          - label: Linux musl x64
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            container: true
-          - label: Linux musl arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-            container: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps: &packed-native-install-steps
@@ -1538,7 +1466,7 @@ jobs:
       - name: Restore executable permission
         run: chmod +x runtime/tmt
       - name: Install linkage inspection tool
-        if: runner.os == 'Linux' && !matrix.container
+        if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
         with:
           packages: binutils
@@ -1546,7 +1474,6 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun
       - name: Verify native runtime with the matching target process
-        if: ${{ !matrix.container }}
         run: |
           scripts/run-native-verification.sh '${{ matrix.target }}' <<'VERIFY'
           started=$SECONDS
@@ -1558,13 +1485,13 @@ jobs:
           echo "Verified native runtime in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           VERIFY
       - name: Configure the hosted Docker mirror
-        if: ${{ matrix.container }}
+        if: runner.os == 'Linux'
         uses: ./.github/actions/setup-docker-mirror
       - name: Build the verification-only Alpine environment
-        if: ${{ matrix.container }}
+        if: runner.os == 'Linux'
         run: docker build -f typescript/test/native/runtime.Dockerfile -t tmt-runtime-proof .
       - name: Verify the same static executable in matching native Alpine
-        if: ${{ matrix.container }}
+        if: runner.os == 'Linux'
         run: |
           docker run --rm --init --network none \
             --volume "$GITHUB_WORKSPACE/runtime:/runtime:ro" \
@@ -1585,7 +1512,6 @@ jobs:
           - label: macOS arm64
             runner: macos-15
             target: aarch64-apple-darwin
-            container: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps: *packed-native-install-steps
@@ -1599,7 +1525,11 @@ jobs:
         native-notices,
         colab-chrome,
         browser-ui,
-        native-rust,
+        native-clippy,
+        native-workspace-tests,
+        native-process-build,
+        native-process-shard-1,
+        native-process-shard-2,
         unit-tests,
         docker-e2e-shard-1,
         docker-e2e-shard-2,
@@ -1617,16 +1547,36 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
+      - name: Require the process build and every selected shard
+        id: process
+        if: needs.changes.outputs.native_scope != 'none'
+        env:
+          NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
+          BUILD_RESULT: ${{ needs.native-process-build.result }}
+          SHARD_1_RESULT: ${{ needs.native-process-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-1|') && 'success' || needs.native-process-shard-1.result }}
+          SHARD_2_RESULT: ${{ needs.native-process-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-2|') && 'success' || needs.native-process-shard-2.result }}
+        run: |
+          node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
+      - name: Require every selected Rust worker
+        id: rust
+        env:
+          RUST_TESTS: ${{ needs.changes.outputs.rust_tests }}
+          NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
+          CLIPPY_RESULT: ${{ needs.native-clippy.result }}
+          TESTS_RESULT: ${{ needs.native-workspace-tests.result }}
+          NATIVE_RESULT: ${{ steps.process.outcome }}
+          MSRV_RESULT: ${{ needs.native-clippy.result }}
+        run: node typescript/scripts/ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$RUST_TESTS" "$CLIPPY_RESULT" "$TESTS_RESULT" "$NATIVE_RESULT" "$MSRV_RESULT"
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          CONTRACT_RESULT: ${{ needs.native-rust.result }}
+          CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.rust.outcome }}
           UNIT_RESULT: ${{ needs.unit-tests.result }}
-          SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
-          SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
-          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
+          SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|') && 'success' || needs.docker-e2e-shard-1.result }}
+          SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-2|') && 'success' || needs.docker-e2e-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-3|') && 'success' || needs.docker-e2e-shard-3.result }}
           BUILD_RESULT: ${{ needs.native-runtime-build.result }}
-          MATRIX_RESULT: ${{ needs.packed-native-install.result }}
+          MATRIX_RESULT: ${{ needs.packed-native-install.result == 'skipped' && contains(needs.changes.outputs.reused, '|packed-native-install|') && 'success' || needs.packed-native-install.result }}
           MACOS_BUILD_RESULT: ${{ needs.native-runtime-build-macos.result }}
           MACOS_MATRIX_RESULT: ${{ needs.packed-native-install-macos.result }}
           MACOS_SELECTED: ${{ needs.changes.outputs.macos }}
@@ -1635,7 +1585,7 @@ jobs:
       - name: Require selected dependency notices verification
         env:
           NOTICES_SELECTED: ${{ needs.changes.outputs.native_notices }}
-          NOTICES_RESULT: ${{ needs.native-notices.result }}
+          NOTICES_RESULT: ${{ needs.native-notices.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-notices|') && 'success' || needs.native-notices.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$NOTICES_SELECTED" "$NOTICES_RESULT"
       - name: Require the selected Colab chrome spec
         env:
@@ -1661,11 +1611,7 @@ jobs:
       - native-process-build
       - native-process-shard-1
       - native-process-shard-2
-      - native-process-tests
-      - native-msrv
-      - native-rust
       - unit-tooling
-      - unit-shell
       - unit-release
       - go-checks
       - go-tests

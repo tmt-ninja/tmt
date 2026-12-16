@@ -32,7 +32,6 @@ export const REQUIRED_CONTEXTS = [
 export const AGGREGATE_JOBS = [
   'Docker E2E',
   'Native package matrix',
-  'Native Rust contracts',
   'Native Rust workspace tests / Verify exact workspace test identities',
 ];
 const OTHER_JOB_ROWS = 5;
@@ -166,24 +165,28 @@ export function measureRun(run, required = REQUIRED_CONTEXTS) {
     .sort(byCompletion)
     .at(-1);
   if (!gate) return null;
-  // Include the retired worker only when reconstructing historical Unit tests spans.
+  // Include historical split jobs for reports spanning the workflow change.
+  const combined = 'Shell and release subprocess tests';
   const consumers = executed.filter(
-    (job) =>
-      Object.values(UNIT_CONSUMER_NAMES).includes(job.name) || job.name === 'Selected Rules suites'
+    ({ name }) =>
+      name === combined ||
+      Object.values(UNIT_CONSUMER_NAMES).includes(name) ||
+      name === 'Selected Rules suites'
   );
   const unit = executed.find((job) => job.name === 'Unit tests');
+  const ran = (name) => consumers.some((job) => job.name === name);
   if (
     consumers.length &&
     (!unit ||
-      ![UNIT_CONSUMER_NAMES.tooling, UNIT_CONSUMER_NAMES.shell].every((name) =>
-        consumers.some((job) => job.name === name)
-      ))
+      !ran(UNIT_CONSUMER_NAMES.tooling) ||
+      !(ran(combined) || ran(UNIT_CONSUMER_NAMES.shell)))
   )
     throw new Error(`Incomplete Unit tests consumer span for run ${run.id}.`);
   const unitStart = consumers.map((job) => job.started_at).sort()[0];
   const controlling = executed
     .filter(
       (job) =>
+        job.name !== 'Native Rust contracts' && // historical aggregate
         !AGGREGATE_JOBS.includes(job.name) &&
         !(consumers.length && job.name === 'Unit tests') &&
         job.completed_at <= gate.completed_at
