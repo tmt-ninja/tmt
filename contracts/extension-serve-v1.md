@@ -3,7 +3,7 @@
 How an extension's `serve` command starts in the background, hands over readiness and stops. It
 applies to every product that runs a long-lived local serve (today `tmt remote serve` and
 `tmt colab serve`) and is implemented once by the
-[`tmt-extension-serve`](../rust/crates/tmt-extension-serve/src/lib.rs) leaf crate. A product
+[`extserve`](../go/internal/adapters/extserve) Go package. A product
 contract states only what it adds: its readiness record, its codes and wording, its limits and its
 failure-record phases.
 
@@ -60,7 +60,7 @@ stays foreground, so a supervisor that starts the process keeps owning it.
 
 ## What a product supplies
 
-The crate has no product names, paths, ports or policy. A product passes its program and
+The package has no product names, paths, ports or policy. A product passes its program and
 arguments, the readiness validator, the failure-record file, its `unconfirmed` and `cancelled`
 errors and its timing bounds. Everything a person reads, and every code, stays in the product's
 own contract.

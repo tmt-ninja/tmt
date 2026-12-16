@@ -169,6 +169,9 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: rust
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Build the Go TOML helper for cut and source-gate fixtures
         run: cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
       - name: Check portable CLI style on WebAssembly
@@ -774,6 +777,9 @@ jobs:
         with:
           name: go-tooling-fixtures-x86_64-unknown-linux-musl
           path: go/bin/fixtures
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: rust
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Prepare retained tooling evidence
         working-directory: typescript
         run: |
@@ -814,6 +820,9 @@ jobs:
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: rust
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Run release subprocess tests
         working-directory: typescript
         env:

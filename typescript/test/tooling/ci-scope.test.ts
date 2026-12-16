@@ -3762,7 +3762,18 @@ describe('required CI gate', () => {
     expect(release).toContain('runs-on: ubuntu-latest');
     expect(release).toContain('timeout-minutes: 15');
     expect(release).toContain('pnpm test:run --project=release --maxWorkers=2');
-    expect(release).not.toContain('cargo --version');
+    for (const [consumer, step] of [
+      [job('code-quality'), 'Run code quality checks'],
+      [tooling, 'Run retained developer tooling tests'],
+      [release, 'Run release subprocess tests'],
+    ] as const) {
+      const prepare = consumer.indexOf(
+        'working-directory: rust\n        run: env -u RUSTUP_TOOLCHAIN cargo --version'
+      );
+      expect(prepare).toBeGreaterThan(0);
+      expect(consumer.indexOf('name: ' + step)).toBeGreaterThan(prepare);
+      expect(consumer).not.toContain('cargo fetch --locked');
+    }
     for (const [group, consumer] of [
       ['tooling', tooling],
       ['shell', shell],
