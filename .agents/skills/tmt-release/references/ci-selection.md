@@ -267,8 +267,9 @@ package scope the seed cooks, or archived dependencies rebuild. Misses build col
 failures never retry cold. Pinned `Swatinem/rust-cache` has one main-ref writer per
 key: workspace for shared dev dependencies, process for its dev/release builds
 (`native-process-rust`), the locked Colab and Remote store peers in their separate
-checkout (`native-process-store-peers`), and MSRV for its toolchain. Both store
-checks still rebuild with `--locked` and run both directions on a cache hit.
+checkout (`native-process-store-peers`), and MSRV for its toolchain. On full scope, the Rust lint
+job runs both store proofs before switching to MSRV, in parallel with process
+fixture production. Both checks still rebuild with `--locked` and run both directions on a cache hit.
 The Go runtime builds need no Cargo cache.
 Only admitted main-full or `verify=false` seed events write; PRs, merge groups and
 other workers restore only. The process cache is cold until its first main save.

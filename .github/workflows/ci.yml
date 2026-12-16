@@ -534,6 +534,77 @@ jobs:
         working-directory: rust
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Store proofs use the pinned toolchain before the MSRV switch. Their
+      # checkout and binaries are independent of the process-shard artifacts.
+      - name: Set up Go for store parity
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux' && (github.job != 'native-clippy' || needs.changes.outputs.native_scope == 'full')
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+      - name: Check out the locked Rust Remote store peer
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Cache locked store peer dependencies
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: remote-reference/rust
+          shared-key: native-process-store-peers
+          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      # The same pinned workspace contains the independent Colab store peer.
+      - name: Reopen private Colab stores across Go and Rust
+        if: needs.changes.outputs.native_scope == 'full'
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
+          report="$RUNNER_TEMP/colab-store-reopens.json"
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore | tee "$report"
+          for row in Rust-to-Go Go-to-Rust; do
+            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
+              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
+          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        if: needs.changes.outputs.native_scope == 'full'
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
+          report="$RUNNER_TEMP/remote-store-parity.json"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
+          for row in Go_then_Rust Rust_then_Go; do
+            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
       - name: Read the declared minimum Rust version
         run: |
           msrv="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
@@ -593,19 +664,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - &go-cache-restore
-        name: Restore Go modules and build cache
-        id: go-cache
-        if: runner.os == 'Linux'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        env:
-          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+      - *go-cache-restore
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
@@ -687,58 +746,6 @@ jobs:
           fixture=../rust/target/debug/tmt-digest
           go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
           test "$("$fixture" --version)" = "digest $version"
-      # A nested checkout is untracked source. Finish release injection and
-      # restore the reviewed tree before fetching the independent peer.
-      - name: Check out the locked Rust Remote store peer
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/checkout@v4
-        with:
-          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
-          path: remote-reference
-          persist-credentials: false
-      - name: Cache locked store peer dependencies
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: remote-reference/rust
-          shared-key: native-process-store-peers
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      # The same pinned workspace contains the independent Colab store peer.
-      - name: Reopen private Colab stores across Go and Rust
-        if: needs.changes.outputs.native_scope == 'full'
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
-        run: |
-          set -euo pipefail
-          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
-          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
-          report="$RUNNER_TEMP/colab-store-reopens.json"
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore | tee "$report"
-          for row in Rust-to-Go Go-to-Rust; do
-            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
-              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
-          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        if: needs.changes.outputs.native_scope == 'full'
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
-          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
-          report="$RUNNER_TEMP/remote-store-parity.json"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
-          for row in Go_then_Rust Rust_then_Go; do
-            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
       - name: Pack the process-test executables
         run: |
           set -euo pipefail

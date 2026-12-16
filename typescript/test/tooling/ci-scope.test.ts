@@ -1301,8 +1301,12 @@ describe('CI area selection', () => {
     const workflow = (name: string) =>
       readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     const pairing = workflow('remote-pairing');
-    const process = workflow('ci');
-    for (const source of [pairing, process]) {
+    const ci = workflow('ci');
+    const lint = ci.split('\n  native-clippy:\n')[1]!.split('\n  native-workspace-tests:')[0]!;
+    const process = ci
+      .split('\n  native-process-build:\n')[1]!
+      .split('\n  native-process-shard-1:')[0]!;
+    for (const source of [pairing, lint]) {
       expect(source).toContain(
         'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
       );
@@ -1311,20 +1315,25 @@ describe('CI area selection', () => {
       expect(source).toContain('.Action == "pass" and .Test == $row');
     }
     const restore = process.indexOf('Restore the reviewed development source before process tests');
-    const checkout = process.indexOf('Check out the locked Rust Remote store peer');
     expect(restore).toBeGreaterThanOrEqual(0);
-    expect(checkout).toBeGreaterThan(restore);
-    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(checkout);
-    const colab = process.indexOf('Reopen private Colab stores across Go and Rust');
+    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(restore);
+    expect(process).not.toContain('remote-reference');
+    expect(lint).not.toContain('inject-release-version');
+    const checkout = lint.indexOf('Check out the locked Rust Remote store peer');
+    expect(checkout).toBeGreaterThan(lint.indexOf('Set up Go for store parity'));
+    const colab = lint.indexOf('Reopen private Colab stores across Go and Rust');
+    expect(lint.indexOf('Read the declared minimum Rust version')).toBeGreaterThan(
+      lint.indexOf('Verify Rust and Go can reopen')
+    );
     expect(colab).toBeGreaterThan(checkout);
-    const reopen = process.slice(colab, process.indexOf('Verify Rust and Go can reopen'));
+    const reopen = lint.slice(colab, lint.indexOf('Verify Rust and Go can reopen'));
     expect(reopen).toContain('remote-reference/rust/target/debug/examples/colab_store_peer');
     expect(reopen).toContain(
       'cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer'
     );
     expect(reopen).toContain('Rust-to-Go Go-to-Rust');
     expect(reopen).toContain('.Action == "pass" and .Test == $row');
-    expect(process).toContain('Go_then_Rust Rust_then_Go');
+    expect(lint).toContain('Go_then_Rust Rust_then_Go');
     expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
   });
@@ -4887,7 +4896,14 @@ describe('required CI gate', () => {
       steps(job(worker))
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
         .map((step) => step.name);
-    expect(scoped('native-clippy', 'full')).toEqual(['Lint workspace']);
+    expect(scoped('native-clippy', 'full')).toEqual([
+      'Lint workspace',
+      'Set up Go for store parity',
+      'Check out the locked Rust Remote store peer',
+      'Cache locked store peer dependencies',
+      'Reopen private Colab stores across Go and Rust',
+      "Verify Rust and Go can reopen each other's Remote stores",
+    ]);
     expect(scoped('native-clippy', 'ops')).toEqual([]);
     expect(job('native-workspace-tests')).toContain(
       'uses: ./.github/workflows/workspace-partitions.yml'
@@ -4897,10 +4913,6 @@ describe('required CI gate', () => {
     );
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
-      'Check out the locked Rust Remote store peer',
-      'Cache locked store peer dependencies',
-      'Reopen private Colab stores across Go and Rust',
-      "Verify Rust and Go can reopen each other's Remote stores",
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
     const goFixtures = steps(job('native-process-build')).find(
@@ -4979,14 +4991,19 @@ describe('required CI gate', () => {
     // The process job seeds its existing dev/release builds in an isolated main-only cache.
     const processCache = job('native-process-build');
     expect(processCache).toContain('shared-key: native-process-rust');
-    expect(processCache).toContain(
+    const peerCache = job('native-clippy')
+      .split('Cache locked store peer dependencies')[1]!
+      .split('Reopen private Colab stores')[0]!;
+    expect(peerCache).toContain(
       'workspaces: remote-reference/rust\n          shared-key: native-process-store-peers'
     );
-    const saves = [...processCache.matchAll(/^ {10}save-if: (.+)$/gm)].map((match) => match[1]);
+    const saves = [...(processCache + peerCache).matchAll(/^ {10}save-if: (.+)$/gm)].map(
+      (match) => match[1]
+    );
     expect(saves).toHaveLength(2);
     expect(saves[1]).toBe(saves[0]);
     expect(processCache).not.toContain('shared-key: native-rust');
-    expect(processCache).not.toMatch(/cache-workspace-crates:|cache-on-failure:/);
+    expect(processCache + peerCache).not.toMatch(/cache-workspace-crates:|cache-on-failure:/);
     const save = saves[0];
     expect(save).toBeDefined();
     const evaluateSave = new Function(
