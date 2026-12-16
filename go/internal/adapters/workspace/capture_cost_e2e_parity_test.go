@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,80 +9,83 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// captureMeterScript is capture-meter.ts's meter, verbatim except that it
-// calls with the fixture's own environment (private homes, the runtime's home
-// key and the wrapper PATH, which this fixture's panes do not inherit) and
-// counts topology reads from this fixture's trace lines (traceCommands), not
-// tmux-trace.ts's tab format.
-func captureMeterScript(directory, result, trace string, environment, command []string) string {
-	quote := func(value any) string {
-		data, _ := json.Marshal(value)
-		return string(data)
+// Run the CLI with no inherited pane or socket, just as the scheduled
+// workspace capture does. Only the recorded private server is eligible.
+func (w *restoreWorld) captureAPI(ctx context.Context) (map[string]any, error) {
+	res, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+		Path: w.rt.executable, Args: []string{"api"}, Dir: w.workspace, Env: w.env(restoreRun{outside: true}),
+		Stdin: []byte(`{"version":1,"operation":"workspace.capture","input":{}}`), Timeout: 3 * time.Second, MaxOut: 1 << 20,
+	})
+	if err != nil {
+		return nil, err
 	}
-	return `
-import json, os, pathlib, subprocess, sys, time
-mode=sys.argv[1]
-started=time.monotonic()
-deadline=started+float(sys.argv[2])
-root=pathlib.Path(` + quote(directory) + `)
-result=pathlib.Path(` + quote(result) + `)
-positive=pathlib.Path(str(result)+'.positive')
-trace=pathlib.Path(` + quote(trace) + `)
-env=dict(entry.split('=',1) for entry in ` + quote(environment) + `)
-command=` + quote(command) + `
-request=json.dumps({'version':1,'operation':'workspace.capture','input':{}})
-def publish(path,text):
-    stage=pathlib.Path(str(path)+'.tmp');stage.write_text(text);stage.replace(path)
-def note(**fields):
-    publish(pathlib.Path(str(result)+'.progress'),json.dumps(dict(fields,mode=mode,elapsedMs=round(1000*(time.monotonic()-started)))))
-def call():
-    left=deadline-time.monotonic()
-    assert left>0,'the stage allowance was spent before the next capture call'
-    return subprocess.run(command,input=request,text=True,capture_output=True,env=env,timeout=min(3,left))
-def command_name(line):
-    words=line.split();i=0
-    while i<len(words):
-        if words[i] in ('-S','-L','-f','-c','-T'): i+=2; continue
-        if words[i].startswith('-'): i+=1; continue
-        return words[i]
-    return ''
-def topology_reads():
-    return sum(1 for line in trace.read_text().splitlines() if command_name(line)=='list-panes')
-def changed():
-    note(step='changed-layout capture call')
-    completed=call()
-    assert completed.returncode==0,(completed.returncode,completed.stdout,completed.stderr)
-    assert completed.stderr=='',completed.stderr
-    assert json.loads(completed.stdout)=={'attempted':1,'published':1,'skipped':0},completed.stdout
-    publish(positive,completed.stdout)
-def unchanged_capture():
-    note(step='unchanged capture')
-    stamp=root/'capture-attempt.json'
-    if stamp.exists():
-        value=json.loads(stamp.read_text());value['attemptedAtMs']=0
-        stamp.write_text(json.dumps(value))
-    reads=topology_reads()
-    completed=call()
-    assert completed.returncode==0,(completed.returncode,completed.stdout,completed.stderr)
-    assert completed.stderr=='',completed.stderr
-    report=json.loads(completed.stdout)
-    assert report=={'attempted':1,'published':0,'skipped':0,'reasons':{'unchanged':1}},'unchanged capture must succeed without publication: %s'%completed.stdout
-    taken=topology_reads()-reads
-    assert taken==1,'unchanged capture took %d topology reads, expected exactly 1'%taken
-    publish(result,json.dumps(report))
-try:
-    changed() if mode=='changed' else unchanged_capture()
-except BaseException as error:
-    text='%s: %s'%(type(error).__name__,error)
-    publish(pathlib.Path(str(result)+'.failure'),text)
-    if mode=='changed': publish(positive,json.dumps({'error':text}))
-    raise SystemExit(1)
-`
+	if res.ExitCode != 0 || len(res.Stderr) != 0 || res.Truncated {
+		return nil, fmt.Errorf("api exit %d stdout=%q stderr=%q truncated=%t", res.ExitCode, res.Stdout, res.Stderr, res.Truncated)
+	}
+	var report map[string]any
+	err = json.Unmarshal(res.Stdout, &report)
+	return report, err
+}
+
+func (w *restoreWorld) captureStage(deadline time.Time, meter string, changed bool, limit time.Duration, run func(context.Context) (map[string]any, error)) (map[string]any, error) {
+	stage, detail := "unchanged acquisition", "unchanged capture"
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(w.ctx, min(time.Until(deadline), limit))
+	defer cancel()
+	if changed {
+		stage, detail = "changed-layout publication", "changed capture publishes through the real API"
+		w.tmux("rename-window", "-t", meter, "capture-publish-control")
+	}
+	report, err := run(ctx)
+	progress, failure := "none", "none"
+	if report != nil {
+		progress = fmt.Sprint(report)
+	}
+	if err != nil && ctx.Err() == nil {
+		failure = err.Error()
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		tail := strings.TrimSpace(w.tmux("capture-pane", "-p", "-t", meter))
+		return nil, fmt.Errorf("Stage %q failed after %s: %s: %w; Meter progress: %v; failure: %v; pane tail: %s", stage, time.Since(start), detail, err, progress, failure, tail)
+	}
+	return report, nil
+}
+
+func resetCaptureAttempt(t *testing.T, directory string) {
+	t.Helper()
+	path := filepath.Join(directory, "capture-attempt.json")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempt map[string]any
+	if err := json.Unmarshal(data, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	attempt["attemptedAtMs"] = 0
+	reset, err := json.Marshal(attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, reset, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // recoveryFile is one recovery file's name, bytes, mtime and file identity
@@ -99,12 +103,27 @@ func sameRecovery(before, after []recoveryFile) bool {
 	})
 }
 
-// workspace-snapshot.e2e.test.ts:340. An unchanged 32-pane workspace is
-// captured through the real api with one topology read, no ps and no
+func withCaptureWorld(t *testing.T, test func(*testing.T, *restoreWorld)) {
+	t.Helper()
+	withRestoreWorld(t, func(sub *testing.T, w *restoreWorld) {
+		// The enclosing test runs this after the runtime subtest's cleanup.
+		t.Cleanup(func() {
+			for _, path := range []string{w.root, w.socket} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Errorf("fixture path survived cleanup: %s (%v)", path, err)
+				}
+			}
+		})
+		test(sub, w)
+	})
+}
+
+// An unchanged 32-pane workspace is captured through the real api with one topology read, no ps and no
 // recovery rewrite; a changed layout is the positive control that publishes.
 // Each stage is a bounded wait named in its failure.
 func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite(t *testing.T) {
-	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+	withCaptureWorld(t, func(t *testing.T, w *restoreWorld) {
+		deadline := time.Now().Add(15*time.Second - 3*time.Second) // Reserve teardown time.
 		bound := []string{w.pane}
 		for index := 1; index < 8; index++ {
 			bound = append(bound, w.createMockPane(fmt.Sprintf("meter-agent-%d", index)))
@@ -148,48 +167,9 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 		}
 		w.tmuxWrapper(restoreTmuxConfig{Trace: trace})
 		psCalls, _ := w.countingPS()
-		result := filepath.Join(w.root, "capture-cost.json")
-		script := filepath.Join(w.root, "capture-cost.py")
-		if err := os.WriteFile(script, []byte(captureMeterScript(directory, result, trace, w.env(restoreRun{outside: true}),
-			[]string{w.rt.executable, "api"})), 0600); err != nil {
-			t.Fatal(err)
-		}
-		status := filepath.Join(w.root, "capture-cost.status")
-		send := func(args []string, tail string) {
-			words := make([]string, len(args))
-			for i, arg := range args {
-				words[i] = shellWord(arg)
-			}
-			w.tmux("send-keys", "-t", meter, "-l", strings.Join(words, " ")+tail)
-			w.tmux("send-keys", "-t", meter, "Enter")
-		}
-		stage := func(name, file string) string {
-			t.Helper()
-			var data []byte
-			deadline := time.Now().Add(20 * time.Second)
-			for time.Now().Before(deadline) {
-				if got, err := os.ReadFile(file); err == nil && len(got) != 0 {
-					data = got
-					break
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-			if data == nil {
-				progress, _ := os.ReadFile(result + ".progress")
-				failure, _ := os.ReadFile(result + ".failure")
-				t.Fatalf("stage %q did not finish; meter progress: %s; failure: %s; pane tail: %s", name, progress, failure,
-					w.tmux("capture-pane", "-p", "-t", meter))
-			}
-			return string(data)
-		}
-
-		send([]string{"python3", script, "unchanged", "15"}, "; printf '%s' \"$?\" > "+shellWord(status))
-		if got := stage("unchanged acquisition", status); got != "0" {
-			failure, _ := os.ReadFile(result + ".failure")
-			t.Fatalf("unchanged capture failed in the meter: %s; tmux trace: %q", failure, w.readFile(trace))
-		}
-		var measured map[string]any
-		if err := json.Unmarshal([]byte(stage("unchanged acquisition", result)), &measured); err != nil {
+		resetCaptureAttempt(t, directory)
+		measured, err := w.captureStage(deadline, meter, false, 7*time.Second, w.captureAPI)
+		if err != nil {
 			t.Fatal(err)
 		}
 		jsonEqual(t, "unchanged report", measured, map[string]any{"attempted": 1, "published": 0, "skipped": 0,
@@ -206,20 +186,9 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 		}
 
 		// The positive control: the same api path acquires and publishes.
-		stamp := filepath.Join(directory, "capture-attempt.json")
-		var attempt map[string]any
-		if err := json.Unmarshal(w.readFile(stamp), &attempt); err != nil {
-			t.Fatal(err)
-		}
-		attempt["attemptedAtMs"] = 0
-		reset, _ := json.Marshal(attempt)
-		if err := os.WriteFile(stamp, reset, 0600); err != nil {
-			t.Fatal(err)
-		}
-		w.tmux("rename-window", "-t", meter, "capture-publish-control")
-		send([]string{"python3", script, "changed", "15"}, "")
-		var published map[string]any
-		if err := json.Unmarshal([]byte(stage("changed-layout publication", result+".positive")), &published); err != nil {
+		resetCaptureAttempt(t, directory)
+		published, err := w.captureStage(deadline, meter, true, 4*time.Second, w.captureAPI)
+		if err != nil {
 			t.Fatal(err)
 		}
 		jsonEqual(t, "changed report", published, map[string]any{"attempted": 1, "published": 1, "skipped": 0})
@@ -246,6 +215,54 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 		commands = traceCommands(w.readFile(trace))
 		if reads := len(slices.DeleteFunc(slices.Clone(commands), func(c string) bool { return c != "list-panes" })); reads != 2 {
 			t.Fatalf("list-panes after publication = %d, want 2 (%v)", reads, commands)
+		}
+	})
+}
+
+// A stalled meter must fail inside the publication stage while its child
+// is still live. The private server teardown owns that child, not the timeout.
+func TestWorkspaceCaptureStalledPublicationProcess(t *testing.T) {
+	withCaptureWorld(t, func(t *testing.T, w *restoreWorld) {
+		start := time.Now()
+		meter := w.createShellPane("capture-meter")
+		pidFile := filepath.Join(w.root, "stalled.pid")
+		_, err := w.captureStage(start.Add(5*time.Second), meter, true, 1500*time.Millisecond, func(ctx context.Context) (map[string]any, error) {
+			w.tmux("send-keys", "-t", meter, "-l", "echo $$ > "+shellWord(pidFile)+"; exec sleep 30")
+			w.tmux("send-keys", "-t", meter, "Enter")
+			// Wait for the actual pane command to finish. An early exit
+			// must not be mistaken for a publication timeout.
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-tick.C:
+					if !slices.Contains(strings.Fields(w.tmux("list-panes", "-a", "-F", "#{pane_id}")), meter) {
+						return nil, fmt.Errorf("meter exited before deadline")
+					}
+				}
+			}
+		})
+		if err == nil || time.Since(start) >= 5*time.Second {
+			t.Fatalf("stalled stage: %v", err)
+		}
+		for _, part := range []string{`Stage "changed-layout publication" failed after`, "changed capture publishes through the real API", "context deadline exceeded", "Meter progress: none; failure: none; pane tail:"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Fatal(err)
+			}
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(w.readFile(pidFile))))
+		if err != nil || strconv.Itoa(pid) != w.tmuxTrim("display-message", "-p", "-t", meter, "#{pane_pid}") {
+			t.Fatal("stalled child not owned by meter pane", pid, err)
+		}
+		starts, ok := sys.ReadProcessStarts(w.ctx, []int{pid})
+		if !ok || len(starts) != 1 || !processLive(w.ctx, pid, starts[0]) {
+			t.Fatal("stall exited before teardown")
+		}
+		w.stop()
+		if processLive(w.ctx, pid, starts[0]) {
+			t.Fatal("stalled child outlived the fixture")
 		}
 	})
 }
