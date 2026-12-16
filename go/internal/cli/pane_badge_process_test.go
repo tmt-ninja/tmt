@@ -504,9 +504,10 @@ func TestPaneBadgeProcess(t *testing.T) {
 // runLoop drives a pane that runs one CLI command per start, each on the
 // pane's own terminal, so the pane's C-c reaches it.
 type runLoop struct {
-	t   *testing.T
-	dir string
-	n   int
+	t          *testing.T
+	dir        string
+	executable string
+	n          int
 }
 
 type runStep struct {
@@ -528,7 +529,9 @@ func (w *cliProcessWorld) runLoopPane(caller *cliProcessWorld, server *tmuxtest.
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		launcher = append(launcher, shellWord(key+"="+env[key]))
 	}
-	launcher = append(launcher, `"TMUX=$TMUX"`, `"TMUX_PANE=$TMUX_PANE"`, shellWord(w.executable), `"$@"`)
+	// "$@" is the step's own KEY=VALUE settings, then the executable and
+	// its arguments (startWith).
+	launcher = append(launcher, `"TMUX=$TMUX"`, `"TMUX_PANE=$TMUX_PANE"`, `"$@"`)
 	linkFixtureScript(w.t, filepath.Join(dir, "run-cli"), "#!/bin/sh\n"+strings.Join(launcher, " ")+"\n")
 	// set -m: each run is its own foreground job and process group, as from
 	// the e2e's interactive shell, so a signal to the CLI's group never
@@ -549,14 +552,25 @@ while :; do
 	n=$((n + 1))
 done`
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", dir, "/bin/sh", "-c", script))
-	return pane, &runLoop{t: w.t, dir: dir}
+	return pane, &runLoop{t: w.t, dir: dir, executable: w.executable}
 }
 
 // start runs the CLI with args in the loop pane.
 func (l *runLoop) start(args ...string) runStep {
 	l.t.Helper()
+	return l.startWith(nil, args...)
+}
+
+// startWith is start with settings added to this run's environment.
+func (l *runLoop) startWith(settings map[string]string, args ...string) runStep {
+	l.t.Helper()
 	l.n++
-	writeFixture(l.t, filepath.Join(l.dir, "go.tmp"), strings.Join(args, "\n")+"\n")
+	var lines []string
+	for _, key := range slices.Sorted(maps.Keys(settings)) {
+		lines = append(lines, key+"="+settings[key])
+	}
+	lines = append(append(lines, l.executable), args...)
+	writeFixture(l.t, filepath.Join(l.dir, "go.tmp"), strings.Join(lines, "\n")+"\n")
 	if err := os.Rename(filepath.Join(l.dir, "go.tmp"), filepath.Join(l.dir, "go."+strconv.Itoa(l.n))); err != nil {
 		l.t.Fatal(err)
 	}

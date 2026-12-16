@@ -5,9 +5,11 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +32,7 @@ type codexChannelWorld struct {
 type codexSession struct {
 	home, pane, log string
 	channel         bool
+	loop            *runLoop
 	step            runStep
 }
 
@@ -48,6 +51,18 @@ func (w *cliProcessWorld) newCodexChannelWorld() *codexChannelWorld {
 // channel is "on", "off" or "default".
 func (c *codexChannelWorld) start(name, channel string, extra map[string]string, providerArgs ...string) codexSession {
 	c.w.t.Helper()
+	pane, loop := c.w.runLoopPane(c.base, c.server, nil)
+	return c.launch(pane, loop, false, name, channel, extra, providerArgs...)
+}
+
+// resume runs "resume [--channel|--no-channel] name" in prev's pane.
+func (c *codexChannelWorld) resume(prev codexSession, name, channel string, extra map[string]string) codexSession {
+	c.w.t.Helper()
+	return c.launch(prev.pane, prev.loop, true, name, channel, extra)
+}
+
+func (c *codexChannelWorld) launch(pane string, loop *runLoop, resume bool, name, channel string, extra map[string]string, providerArgs ...string) codexSession {
+	c.w.t.Helper()
 	dir := c.w.t.TempDir()
 	log := filepath.Join(dir, name+".log")
 	peer, err := json.Marshal(map[string]any{"executable": c.w.executable, "args": []string{}})
@@ -57,20 +72,27 @@ func (c *codexChannelWorld) start(name, channel string, extra map[string]string,
 	if mode := extra["MOCK_SANDBOX_MODE"]; mode != "" {
 		writeFixture(c.w.t, filepath.Join(dir, "config.toml"), "sandbox_mode = \""+mode+"\"\napproval_policy = \"on-request\"\n")
 	}
-	env := map[string]string{"HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
+	// resume finds codex on PATH, as the e2e wrapper directory provided it.
+	env := map[string]string{"PATH": filepath.Dir(c.codex) + string(os.PathListSeparator) + c.base.env["PATH"], "HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
 	for key, value := range extra {
 		env[key] = value
 	}
 	args := []string{"run"}
+	if resume {
+		args[0] = "resume"
+	}
 	switch channel {
 	case "on":
 		args = append(args, "--channel")
 	case "off":
 		args = append(args, "--no-channel")
 	}
-	args = append(append(args, "-s", name, c.codex), providerArgs...)
-	pane, loop := c.w.runLoopPane(c.base, c.server, env)
-	return codexSession{home: dir, pane: pane, log: log, channel: channel == "on", step: loop.start(args...)}
+	if resume {
+		args = append(args, name)
+	} else {
+		args = append(append(args, "-s", name, c.codex), providerArgs...)
+	}
+	return codexSession{home: dir, pane: pane, log: log, channel: channel == "on", loop: loop, step: loop.startWith(env, args...)}
 }
 
 // events are the fixture's complete JSON lines named name.
@@ -513,6 +535,333 @@ func TestCodexChannelProcess(t *testing.T) {
 			}
 			if len(writes(trace, plain.pane)) == 0 || string(mustRead(t, file)) != "{ invalid" {
 				t.Fatal("raw talk did not paste, or the record changed")
+			}
+		})
+	})
+
+	// Ported: exact resume in each mode uses the remembered thread, or
+	// refuses a failed channel resume, without substitution.
+	for _, step := range []struct{ mode, failure string }{
+		{"default", ""}, {"off", ""}, {"on", ""},
+		{"default", "refused"}, {"default", "mismatch"}, {"on", "refused"}, {"on", "mismatch"},
+	} {
+		t.Run("exact resume "+step.mode+" "+step.failure, func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				usesChannel := step.mode != "off"
+				first := c.start("Resume", "on", nil)
+				c.ready(first)
+				original := field(c.records()[0], "ready.thread").(string)
+				c.quit(first)
+				// The fixture has no provider lifecycle hooks: seed only the
+				// hook-owned preference; the CLI selects the exact session.
+				w.mutate(`UPDATE identity_session_preferences SET remembered_harness = 'codex', runtime_mode = 'embedded',
+					provider_session_id = ` + sqlText(original) + ` WHERE identity_id = (SELECT id FROM identities WHERE name = 'Resume')`)
+				extra := map[string]string{}
+				if step.failure != "" {
+					extra["MOCK_RESUME_FAILURE"] = step.failure
+				}
+				resumed := c.resume(first, "Resume", step.mode, extra)
+				if usesChannel && step.failure != "" {
+					waitWithin(t, 30*time.Second, "strict exact-resume refusal", func() bool { _, ended := resumed.step.ended(); return ended })
+					if code, _ := resumed.step.ended(); code != "1" {
+						t.Fatalf("exit %s", code)
+					}
+					if len(resumed.events(t, "started")) != 0 || len(resumed.events(t, "thread-start")) != 0 || len(resumed.events(t, "thread-resume")) != 1 ||
+						len(c.records()) != 0 || strings.Contains(c.capture(resumed.pane), "uses paste delivery:") {
+						t.Fatal("refused resume started, substituted or enrolled")
+					}
+					return
+				}
+				resumed.channel = usesChannel
+				c.ready(resumed)
+				resumes := resumed.events(t, "thread-resume")
+				want := 0
+				if usesChannel {
+					want = 1
+				}
+				if len(resumed.events(t, "thread-start")) != 0 || len(resumes) != want || (usesChannel && resumes[0]["thread"] != original) {
+					t.Fatalf("thread-start %v thread-resume %v", resumed.events(t, "thread-start"), resumes)
+				}
+				traced, trace := traceTmux(t, c.base)
+				if result := traced.run("talk", "Resume", "resumed message", "--detach", "--json"); result.ExitCode != 0 {
+					t.Fatalf("talk %+v", result)
+				}
+				if !usesChannel {
+					args, _ := resumed.events(t, "started")[0]["args"].([]any)
+					if len(c.records()) != 0 || len(args) != 5 || args[0] != "resume" || args[1] != "-c" ||
+						!strings.Contains(args[2].(string), " __digest-hook codex --discover-launch") || args[3] != original || args[4] != "--no-daemon" {
+						t.Fatalf("records %v args %v", c.records(), args)
+					}
+					if strings.Contains(c.capture(resumed.pane), "Resume uses paste delivery:") {
+						t.Fatal("paste-delivery notice")
+					}
+					waitWithin(t, 10*time.Second, "original plain resume received paste", func() bool {
+						for _, event := range resumed.events(t, "paste") {
+							if line, _ := event["line"].(string); strings.Contains(line, "resumed message") {
+								return true
+							}
+						}
+						return false
+					})
+					if len(writes(trace, resumed.pane)) == 0 {
+						t.Fatal("no pane writes")
+					}
+				} else if field(c.records()[0], "ready.thread") != original || len(resumed.events(t, "attached")) != 1 ||
+					len(resumed.events(t, "queue")) != 1 || len(resumed.events(t, "paste")) != 0 || len(writes(trace, resumed.pane)) != 0 {
+					t.Fatalf("channel resume: records %v attached %v queue %v paste %v", c.records(), resumed.events(t, "attached"), resumed.events(t, "queue"), resumed.events(t, "paste"))
+				}
+				c.quit(resumed)
+				waitWithin(t, 5*time.Second, "resumed endpoint enrollment retired", func() bool { return len(c.records()) == 0 })
+			})
+		})
+	}
+
+	// Ported: flagless and failed explicit channel resume preserve the
+	// remembered channel 0 and null.
+	for _, remembered := range []string{"0", "NULL"} {
+		t.Run("flagless resume preserves channel "+remembered, func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				first := c.start("PlainResume", "off", nil)
+				c.ready(first)
+				c.quit(first)
+				const original = "55555555-5555-4555-8555-555555555555"
+				w.mutate(`UPDATE identity_session_preferences SET remembered_harness = 'codex', runtime_mode = 'embedded',
+					provider_session_id = '` + original + `', channel = ` + remembered + ` WHERE identity_id = (SELECT id FROM identities WHERE name = 'PlainResume')`)
+				var channel any
+				if remembered == "0" {
+					channel = int64(0)
+				}
+				want := []map[string]any{{"channel": channel, "provider_session_id": original}}
+				preference := func(label string) {
+					t.Helper()
+					requireJSONEqual(t, label, w.rows(`SELECT channel, provider_session_id FROM identity_session_preferences
+						WHERE identity_id = (SELECT id FROM identities WHERE name = 'PlainResume')`), want)
+				}
+				preference("seeded")
+				plain := c.resume(first, "PlainResume", "default", nil)
+				c.ready(plain)
+				args, _ := plain.events(t, "started")[0]["args"].([]any)
+				if len(args) != 5 || args[0] != "resume" || args[1] != "-c" || !strings.Contains(args[2].(string), " __digest-hook codex --discover-launch") ||
+					args[3] != original || args[4] != "--no-daemon" || len(c.records()) != 0 {
+					t.Fatalf("args %v records %v", args, c.records())
+				}
+				c.quit(plain)
+				preference("after plain resume")
+				refused := c.resume(plain, "PlainResume", "on", map[string]string{"MOCK_RESUME_FAILURE": "refused"})
+				waitWithin(t, 30*time.Second, "explicit channel enrollment refused", func() bool { _, ended := refused.step.ended(); return ended })
+				if code, _ := refused.step.ended(); code != "1" {
+					t.Fatalf("exit %s", code)
+				}
+				resumes := refused.events(t, "thread-resume")
+				if len(resumes) != 1 || resumes[0]["thread"] != original || len(refused.events(t, "started")) != 0 || len(refused.events(t, "thread-start")) != 0 ||
+					len(c.records()) != 0 || strings.Contains(c.capture(refused.pane), "uses paste delivery:") {
+					t.Fatalf("refused resume %v", resumes)
+				}
+				preference("after refused resume")
+			})
+		})
+	}
+
+	// Ported: disabled experimental channels resume an ended channel seat
+	// with paste and preserve exact preference bytes.
+	t.Run("disabled channels resume with paste", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			set := func(enabled bool) {
+				writeFixture(t, w.config, fmt.Sprintf(`{"experimental":{"channel":%t}}`, enabled))
+			}
+			set(false)
+			refused := c.start("Disabled", "on", nil)
+			if code := refused.step.wait(); code != "1" {
+				t.Fatalf("disabled launch exit %s", code)
+			}
+			if len(refused.events(t, "started")) != 0 || len(refused.events(t, "server-started")) != 0 || len(c.records()) != 0 ||
+				!strings.Contains(c.capture(refused.pane), "Message channels require experimental.channel=true") {
+				t.Fatal("disabled channel launch was not refused cleanly")
+			}
+			set(true)
+			first := c.start("Restart", "on", nil)
+			c.ready(first)
+			retained := c.records()[0]
+			file := retained["_file"].(string)
+			bytes := mustRead(t, file)
+			info, err := os.Stat(file)
+			if err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("record mode %v %v", info, err)
+			}
+			original := field(retained, "ready.thread").(string)
+			w.mutate(`UPDATE identity_session_preferences SET remembered_harness = 'codex', runtime_mode = 'embedded',
+				provider_session_id = ` + sqlText(original) + `, driver_state_version = 1, driver_state = '{ "model" : "fixture-model" }'
+				WHERE identity_id = (SELECT id FROM identities WHERE name = 'Restart')`)
+			set(false)
+			if result := c.base.withPane(first.pane).run("resume", "Restart"); result.ExitCode != 5 {
+				t.Fatalf("resume while running %+v", result)
+			}
+			c.quit(first)
+			pids := []int64{int64(field(retained, "ready.server.pid").(float64)), int64(field(retained, "foreground.process.pid").(float64)), int64(field(retained, "launchOwner.pid").(float64))}
+			waitWithin(t, 10*time.Second, "original channel processes and lease ended", func() bool {
+				if len(c.records()) != 0 {
+					return false
+				}
+				for _, pid := range pids {
+					if w.processAlive(pid) {
+						return false
+					}
+				}
+				return true
+			})
+			// Keep the ended evidence on disk; nothing needs product recovery.
+			if err := os.WriteFile(file, bytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const query = `SELECT * FROM identity_session_preferences WHERE identity_id = (SELECT id FROM identities WHERE name = 'Restart')`
+			before := w.rows(query)
+			plain := c.resume(first, "Restart", "default", nil)
+			c.ready(plain)
+			args, _ := plain.events(t, "started")[0]["args"].([]any)
+			joined := fmt.Sprint(args...)
+			if len(plain.events(t, "thread-resume")) != 0 || !slices.Contains(args, any("resume")) || !slices.Contains(args, any(original)) ||
+				!slices.Contains(args, any("-m")) || !slices.Contains(args, any("fixture-model")) {
+				t.Fatalf("plain resume args %s", joined)
+			}
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.run("talk", "Restart", "resumed paste", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			waitWithin(t, 5*time.Second, "resumed foreground consumed paste", func() bool {
+				for _, event := range plain.events(t, "paste") {
+					if line, _ := event["line"].(string); strings.Contains(line, "resumed paste") {
+						return true
+					}
+				}
+				return false
+			})
+			if len(writes(trace, plain.pane)) == 0 || string(mustRead(t, file)) != string(bytes) {
+				t.Fatal("no paste writes, or the retained record changed")
+			}
+			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("retained record mode %v %v", info, err)
+			}
+			c.quit(plain)
+			requireJSONEqual(t, "preference after plain resume", w.rows(query), before)
+			set(true)
+			restored := c.resume(plain, "Restart", "default", nil)
+			restored.channel = true
+			c.ready(restored)
+			resumes := restored.events(t, "thread-resume")
+			if len(resumes) != 1 || resumes[0]["thread"] != original || len(restored.events(t, "paste")) != 0 {
+				t.Fatalf("restored resume %v paste %v", resumes, restored.events(t, "paste"))
+			}
+			c.quit(restored)
+			requireJSONEqual(t, "preference after restored resume", w.rows(query), before)
+			waitWithin(t, 5*time.Second, "restored enrollment retired", func() bool { return len(c.records()) == 0 })
+		})
+	})
+
+	// Ported: an unavailable native originator never gets pasted a reply;
+	// a duplicate durable reply does not redeliver the hint.
+	t.Run("unavailable originator", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Worker", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			boss := c.start("Boss", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(worker)
+			c.ready(boss)
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.withPane(boss.pane).run("talk", "Worker", "reply later", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			var content string
+			waitWithin(t, 10*time.Second, "deferred reply input published after native receipt", func() bool {
+				for _, event := range worker.events(t, "channel") {
+					if text, _ := event["content"].(string); strings.Contains(text, "reply later") {
+						content = text
+						return true
+					}
+				}
+				return false
+			})
+			receipt := regexp.MustCompile(regexp.QuoteMeta(w.binary) + ` reply (\S+) --receipt (\S+) --message <text>`).FindStringSubmatch(content)
+			if receipt == nil {
+				t.Fatalf("no reply command in %q", content)
+			}
+			bossPID := boss.events(t, "started")[0]["pid"]
+			var server int64
+			for _, record := range c.records() {
+				if field(record, "foreground.process.pid") == bossPID {
+					server = int64(field(record, "ready.server.pid").(float64))
+				}
+			}
+			if server == 0 {
+				t.Fatal("no record for the originator")
+			}
+			// Kill the fixture's own app-server, then prove its endpoint gone.
+			w.signal(server, "KILL")
+			waitWithin(t, 10*time.Second, "originator endpoint gone", func() bool {
+				return !w.processAlive(server) || strings.HasPrefix(w.processState(server), "Z")
+			})
+			for attempt := 1; attempt <= 2; attempt++ {
+				c.base.withPane(worker.pane).jsonCommand("reply", receipt[1], "--receipt", receipt[2], "--message", "late durable")
+				requireJSONEqual(t, fmt.Sprint("reply state ", attempt), w.rows("SELECT reply_state FROM request_notifications WHERE request_id = "+sqlText(receipt[1])),
+					[]map[string]any{{"reply_state": "unavailable"}})
+			}
+			requireJSONEqual(t, "durable body", w.rows("SELECT body FROM request_responses WHERE request_id = "+sqlText(receipt[1])), []map[string]any{{"body": "late durable"}})
+			if len(boss.events(t, "queue")) != 0 || len(boss.events(t, "paste")) != 0 || len(writes(trace, boss.pane)) != 0 {
+				t.Fatalf("originator got input: queue %v paste %v writes %q", boss.events(t, "queue"), boss.events(t, "paste"), writes(trace, boss.pane))
+			}
+			c.quit(worker)
+			c.quit(boss)
+		})
+	})
+
+	// Ported: an Unknown attributed record protects the unbound raw pane
+	// after all recorded processes ended.
+	t.Run("unknown record protects raw pane", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			old := c.start("Window", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(old)
+			record := c.records()[0]
+			file := record["_file"].(string)
+			delete(record, "_file")
+			record["foreground"] = map[string]any{"state": "unknown"}
+			original := c.records()[0]
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, file, string(data))
+			w.signal(int64(field(original, "launchOwner.pid").(float64)), "KILL")
+			writeFixture(t, old.log+".quit", "")
+			foreground := int64(field(original, "foreground.process.pid").(float64))
+			generation := filepath.Join(filepath.Dir(file), original["generation"].(string))
+			waitWithin(t, 10*time.Second, "owned processes ended", func() bool {
+				_, ended := old.step.ended()
+				_, err := os.Stat(generation)
+				return ended && !w.processAlive(foreground) && os.IsNotExist(err)
+			})
+			c.server.Run("set-option", "-p", "-u", "-t", old.pane, w.agentOption())
+			c.base.withPane(old.pane).run("ls", "--json")
+			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(original["bindingId"].(string))); len(rows) != 0 {
+				t.Fatalf("binding kept %v", rows)
+			}
+			traced, trace := traceTmux(t, c.base)
+			result := traced.run("talk", old.pane, "no input to unknown pane", "--detach", "--json")
+			if result.ExitCode != 1 || !strings.Contains(string(result.Stdout), file) {
+				t.Fatalf("talk %+v stdout %q", result, result.Stdout)
+			}
+			if len(writes(trace, old.pane)) != 0 {
+				t.Fatal("wrote to the protected pane")
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Fatalf("record removed: %v", err)
 			}
 		})
 	})
