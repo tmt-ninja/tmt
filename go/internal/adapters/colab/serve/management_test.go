@@ -227,7 +227,7 @@ func TestTemplateSaveAdmission(t *testing.T) {
 	if got := templateDescription(strings.Repeat("界", 67)); got != strings.Repeat("界", 66) {
 		t.Fatal(got)
 	}
-	if got := templateRules("<!-- first\n rule --><!--   --><!--second--><!--open"); !slices.Equal(got, []string{"first rule", "second"}) {
+	if got := TemplateRules("<!-- first\n rule --><!--   --><!--second--><!--open"); !slices.Equal(got, []string{"first rule", "second"}) {
 		t.Fatal(got)
 	}
 }

@@ -31,6 +31,7 @@ type TemplateRow struct {
 	Author  string `json:"author,omitempty"`
 }
 type TemplateListing struct {
+	pages     []string
 	Default   string        `json:"default"`
 	Gone      string        `json:"defaultGone,omitempty"`
 	Templates []TemplateRow `json:"templates"`
@@ -129,38 +130,15 @@ func templateCatalog(ctx context.Context, root, exe, selector string, fallback b
 	for i, row := range out.Templates {
 		out.Templates[i].UsedBy = used[row.Name]
 	}
-	err = out.selectDefault(selector, pages, fallback)
+	out.pages = pages
+	err = out.selectDefault(selector, fallback)
 	return out, err
 }
 
-func (l *TemplateListing) selectDefault(selector string, pages []string, fallback bool) error {
-	selected := -1
-	for i, row := range l.Templates {
-		if row.Name == selector {
-			if selected >= 0 {
-				return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
-			}
-			selected = i
-		}
-	}
-	if selected < 0 && len(selector) >= 8 {
-		matches := 0
-		for _, id := range pages {
-			if strings.HasPrefix(id, selector) {
-				matches++
-			}
-		}
-		for i, row := range l.Templates {
-			if strings.HasPrefix(row.ID, selector) {
-				if selected >= 0 {
-					return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
-				}
-				selected = i
-			}
-		}
-		if selected < 0 && matches > 1 {
-			return errors.New("COLAB_TEMPLATE_AMBIGUOUS")
-		}
+func (l *TemplateListing) selectDefault(selector string, fallback bool) error {
+	selected, err := l.index(selector)
+	if err != nil {
+		return err
 	}
 	if selected < 0 {
 		if !fallback {
@@ -172,6 +150,50 @@ func (l *TemplateListing) selectDefault(selector string, pages []string, fallbac
 	l.Templates[selected].Default = true
 	l.Default = l.Templates[selected].Name
 	return nil
+}
+
+// Lookup uses the same name and unique page prefix rules without changing the configured default.
+func (l TemplateListing) Lookup(selector string) (TemplateRow, error) {
+	index, err := l.index(selector)
+	if err != nil {
+		return TemplateRow{}, err
+	}
+	if index < 0 {
+		return TemplateRow{}, errors.New("COLAB_TEMPLATE_UNKNOWN")
+	}
+	return l.Templates[index], nil
+}
+func (l TemplateListing) index(selector string) (int, error) {
+	selected := -1
+	for i, row := range l.Templates {
+		if row.Name == selector {
+			if selected >= 0 {
+				return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+			}
+			selected = i
+		}
+	}
+	if selected < 0 && len(selector) >= 8 {
+		matches := 0
+		for _, id := range l.pages {
+			if strings.HasPrefix(id, selector) {
+				matches++
+			}
+		}
+		for i, row := range l.Templates {
+			if strings.HasPrefix(row.ID, selector) {
+				if selected >= 0 {
+					return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+				}
+				selected = i
+			}
+		}
+		if selected < 0 && matches > 1 {
+			return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+		}
+	}
+
+	return selected, nil
 }
 
 // A user default follows the page across renames. When clearing a removed
@@ -217,7 +239,8 @@ func SetDefaultTemplate(ctx context.Context, root string, row TemplateRow, remov
 	return changed, err
 }
 
-func templateRules(source string) []string {
+// TemplateRules returns nonempty HTML comments in source order.
+func TemplateRules(source string) []string {
 	rules := []string{}
 	for {
 		_, after, ok := strings.Cut(source, "<!--")
@@ -354,7 +377,7 @@ func SaveTemplate(ctx context.Context, root, exe, id, op, name string, desc *str
 		if !colabschema.ValidTemplateDescription(description) {
 			return nil, errors.New("COLAB_TEMPLATE_DESCRIPTION_INVALID")
 		}
-		rules = len(templateRules(src))
+		rules = len(TemplateRules(src))
 		if current, err := v.Template(); err == nil && current.Name == name && current.Description == description {
 			return nil, nil
 		}
