@@ -57,14 +57,13 @@ type chipHit struct {
 	id   string
 }
 
-// paintChips paints the groups; idle styles unfocused actionable chips.
-// paintChips paints controls; owned marks the open overlay's own controls,
-// which stay live while it is up and every other control is inert.
-func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGroup, idle tui.Style, owned ...bool) []chipHit {
-	active := !a.modalOpen() && !a.searching
-	if len(owned) > 0 && owned[0] {
-		active = true
-	}
+type chipLayout struct {
+	width, height uint16
+	choices       []chipChoice
+	cells         []tui.LayoutCell
+}
+
+func layoutChips(area tui.Rect, groups []chipGroup) chipLayout {
 	var rows []any
 	var choices []chipChoice
 	for _, group := range groups {
@@ -83,6 +82,17 @@ func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGr
 	if err != nil {
 		panic(err)
 	}
+	return chipLayout{area.Width, area.Height, choices, cells}
+}
+
+// owned marks an overlay's own controls, which stay live while it is open.
+func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGroup, idle tui.Style, owned ...bool) []chipHit {
+	return a.paintChipLayout(buffer, area, layoutChips(area, groups), idle, len(owned) > 0 && owned[0])
+}
+
+func (a *boardApp) paintChipLayout(buffer *tui.Buffer, area tui.Rect, layout chipLayout, idle tui.Style, owned bool) []chipHit {
+	active := owned || !a.modalOpen() && !a.searching
+	cells, choices := layout.cells, layout.choices
 	var hits []chipHit
 	for _, cell := range cells {
 		if cell.Node.Text == nil || cell.Rect.X < 0 || cell.Rect.Y < 0 {

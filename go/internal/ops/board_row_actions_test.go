@@ -160,3 +160,15 @@ func TestBindingProjectionSettings(t *testing.T) {
 		t.Fatal("in-place binding and source edits must invalidate the table")
 	}
 }
+
+func TestPaintBindingsExpireBeforeInput(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	keys := WorkspaceKeys{Bindings: Bindings{"R": mustParseAction("help")}, Sources: map[string]string{}}
+	a.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*a.workspace.Selected: {a.scope(): keys}}
+	a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 40)))
+	keys.Bindings["R"] = mustParseAction("refresh")
+	a.key(plainKey(tui.CharKey('R')))
+	if !a.refreshWanted {
+		t.Fatal("input used stale help binding after the paint")
+	}
+}

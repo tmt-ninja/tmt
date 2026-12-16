@@ -132,17 +132,25 @@ type selectionClick struct {
 	count  int
 }
 
-// snapshotSurface reads the painted rows of area.
+// selectionSnapshot copies the painted viewport into one backing string.
 func selectionSnapshot(buffer *tui.Buffer, area tui.Rect, target OpsTarget) selectionSurface {
 	rows := make([]string, 0, area.Height)
+	var text strings.Builder
+	text.Grow(int(area.Width) * int(area.Height))
 	for y := area.Y; y < area.Bottom(); y++ {
-		var line strings.Builder
+		start := text.Len()
 		for x := area.X; x < area.Right(); {
 			symbol := buffer.At(x, y).Symbol
-			line.WriteString(symbol)
-			x += uint16(max(clistyle.DisplayWidth(symbol), 1))
+			text.WriteString(symbol)
+			// A single ASCII byte consumes one cell. Wide clusters skip
+			// their continuation cells just as they do during painting.
+			if len(symbol) == 1 && symbol[0] < 0x80 {
+				x++
+			} else {
+				x += uint16(max(clistyle.DisplayWidth(symbol), 1))
+			}
 		}
-		rows = append(rows, strings.TrimRight(line.String(), " "))
+		rows = append(rows, strings.TrimRight(text.String()[start:], " "))
 	}
 	return selectionSurface{area: area, target: target, rows: rows}
 }

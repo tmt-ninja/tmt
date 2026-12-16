@@ -105,9 +105,9 @@ func TestWheelReusesPaintStorage(t *testing.T) {
 		}
 	})
 	t.Logf("160x40 live board, 100 messages: %.0f allocations per wheel frame", allocs)
-	// Allow headroom over ~950 while catching the old ~1,350 path.
-	if allocs > 1150 {
-		t.Fatalf("wheel frame allocated %.0f times, limit 1150", allocs)
+	// Leave room over ~550 while catching repeated work in stationary regions.
+	if allocs > 725 {
+		t.Fatalf("wheel frame allocated %.0f times, limit 725", allocs)
 	}
 
 	old := a.columns.area
