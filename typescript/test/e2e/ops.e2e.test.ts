@@ -1978,8 +1978,12 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await searchMember(fixture, shell.pane, 'auth-fix');
       fixture.tmux(['send-keys', '-t', shell.pane, '!']);
       // Run is live only once Core has resolved the member's directory (terminal.command.target).
+      const directory = fixture
+        .tmux(['display-message', '-p', '-t', member, '#{pane_current_path}'])
+        .trim();
+      expect(directory).toMatch(/^\//);
       await fixture.waitForCapture(
-        (screen) => screen.includes('Run command') && /In +auth-fix · \//.test(screen),
+        (screen) => screen.includes('Run command') && screen.includes(`auth-fix · ${directory}`),
         shell.pane
       );
 
@@ -1992,9 +1996,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'K']);
 
       // The kept result is the record: command, the member directory, status and output.
-      const directory = fixture
-        .tmux(['display-message', '-p', '-t', member, '#{pane_current_path}'])
-        .trim();
       type Kept = { command: string; cwd: string; exit_code: number | null; stdout: Buffer };
       const kept = () => {
         const database = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
