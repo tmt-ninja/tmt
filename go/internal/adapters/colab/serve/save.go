@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -192,10 +193,28 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 		if f.Type == "metadata" && f.Expected != view.Revision {
 			return reject("COLAB_STALE_BASE")
 		}
-		if err := s.resolveSelection(ctx, f.Action, edit.Structured["body"].(object)); err != nil {
-			return reject(err.Error())
+		body := edit.Structured["body"].(object)
+		if f.Action == "html.checkbox" {
+			source, ok := view.Content["html"].(string)
+			meta, _ := view.Content["meta"].(object)
+			if !ok || meta["pageType"] != nil {
+				return reject("COLAB_INVALID")
+			}
+			index, err := body["input"].(json.Number).Int64()
+			if err != nil {
+				return reject("COLAB_INVALID")
+			}
+			next, ok := pagecheck.SetCheckbox(source, int(index), body["checked"].(bool))
+			if !ok {
+				return reject("COLAB_INVALID")
+			}
+			edit = colabdecoder.ContentEdit{Source: next}
+		} else {
+			if err := s.resolveSelection(ctx, f.Action, body); err != nil {
+				return reject(err.Error())
+			}
+			attribute(edit.Structured, s.local.ID)
 		}
-		attribute(edit.Structured, s.local.ID)
 	}
 	if f.Type == "blocks" {
 		edit.Receipt = &colabschema.BlockReceipt{}

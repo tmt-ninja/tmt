@@ -22,6 +22,7 @@ type ProjectPins struct {
 	Automatic bool     `json:"automatic"`
 }
 type CatalogPage struct {
+	ComputedStatus json.RawMessage `json:"computedStatus,omitempty"`
 	// Summary is filled by the serve's verified fold and never stored.
 	Summary         json.RawMessage `json:"summary,omitempty"`
 	Fingerprint     string          `json:"-"`

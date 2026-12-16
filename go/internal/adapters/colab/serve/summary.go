@@ -109,6 +109,10 @@ func blockActivity(v *page.View, ids []string, numbers map[string]string, needsY
 // read-only caller sees it: no work numbers are issued for it.
 func ListSummary(v *page.View) json.RawMessage {
 	if meta, _ := v.Content["meta"].(object); meta["pageType"] != "blocks" {
+		if progress := SectionProgress(v); progress != nil {
+			raw, _ := json.Marshal(object{"sectionProgress": progress})
+			return raw
+		}
 		return nil
 	}
 	return blockSummary(v, v.TodoIDs(), nil, nil)

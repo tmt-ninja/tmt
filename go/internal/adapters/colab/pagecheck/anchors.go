@@ -2,6 +2,7 @@ package pagecheck
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -254,4 +255,163 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 		anchors[b.id] = associated
 	}
 	return anchors, nil
+}
+
+// WorkPart is a visible, source-ordered input to the owner's work projection.
+// An input's ordinal counts all HTML inputs outside template contents, even
+// controls that are ineligible for publication.
+type WorkPart struct {
+	Heading                     int
+	Title, Href, Text, Question string
+	Task, Checked               bool
+	Input                       int
+}
+
+func WorkParts(source string) ([]WorkPart, error) {
+	if len(source) > maxSource {
+		return nil, ErrSourceTooLarge
+	}
+	roots, err := fragment(source)
+	if err != nil {
+		return nil, err
+	}
+	var parts []WorkPart
+	ordinal := 0
+	var visit func(*html.Node, bool, bool, bool)
+	visit = func(n *html.Node, hidden, control, question bool) {
+		if n.Type == html.TextNode {
+			if !hidden && strings.Contains(n.Data, "https://github.com/") {
+				parts = append(parts, WorkPart{Text: n.Data})
+			}
+			return
+		}
+		if n.Type != html.ElementNode || n.Data == "template" {
+			return
+		}
+		hidden = hidden || excludedNode(n)
+		control = control || n.Data == "form" || n.Data == "fieldset" || n.Data == "tmt-question" || n.Data == "tmt-questions"
+		question = question || n.Data == "tmt-question"
+		el := element{node: n, name: n.Data}
+		if n.Data == "input" && n.Namespace == "" {
+			if !hidden && !control && strings.EqualFold(el.attr("type"), "checkbox") && !el.has("disabled") && !el.has("form") {
+				parts = append(parts, WorkPart{Task: true, Input: ordinal, Checked: el.has("checked")})
+			}
+			ordinal++
+		}
+		if !hidden {
+			switch n.Data {
+			case "h2", "h3":
+				if !question {
+					parts = append(parts, WorkPart{Heading: int(n.Data[1] - '0'), Title: strings.Join(strings.Fields(content(n, "", true)), " ")})
+				}
+			case "a":
+				if href, ok := nodeAttr(n, "href"); ok {
+					parts = append(parts, WorkPart{Href: href})
+				}
+			case "tmt-question", "tmt-questions":
+				if el.id() != "" {
+					parts = append(parts, WorkPart{Question: el.id()})
+				}
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			visit(child, hidden, control, question)
+		}
+	}
+	for _, n := range roots {
+		visit(n, false, false, false)
+	}
+	return parts, nil
+}
+
+// Match a whole attribute, consuming any quoted value before looking for
+// another name. Reject malformed tags instead of normalizing authored HTML.
+var inputAttribute = regexp.MustCompile(`^[\t\n\f\r ]+([^\t\n\f\r =/><"'\x00]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r ><"'=\x60\x00]+))?`)
+
+func toggleInput(tag string, checked bool) (string, bool) {
+	var out strings.Builder
+	out.WriteString(tag[:6])
+	if checked {
+		out.WriteString(" checked")
+	}
+	found := false
+	for rest := tag[6:]; ; {
+		switch strings.TrimLeft(rest, " \t\n\r\f") {
+		case ">", "/>":
+			out.WriteString(rest)
+			return out.String(), found != checked
+		}
+		match := inputAttribute.FindStringSubmatch(rest)
+		if match == nil {
+			return "", false
+		}
+		if strings.EqualFold(match[1], "checked") {
+			found = true
+		} else {
+			out.WriteString(match[0])
+		}
+		rest = rest[len(match[0]):]
+	}
+}
+
+// SetCheckbox resolves a DOM ordinal against saved source. Verify the edited
+// projection to reject tokenizer/DOM disagreement, including foster parenting.
+func SetCheckbox(source string, ordinal int, checked bool) (string, bool) {
+	parts, err := WorkParts(source)
+	if err != nil {
+		return "", false
+	}
+	heading, eligible := false, false
+	for i, p := range parts {
+		if p.Heading != 0 {
+			heading = true
+		}
+		if p.Task && p.Input == ordinal && p.Checked != checked && heading {
+			eligible = true
+			parts[i].Checked = checked
+			break
+		}
+	}
+	if !eligible {
+		return "", false
+	}
+	z := html.NewTokenizer(strings.NewReader(source))
+	offset, depth, index := 0, 0, 0
+	for {
+		kind := z.Next()
+		if kind == html.ErrorToken {
+			return "", false
+		}
+		start := offset
+		offset += len(z.Raw())
+		if kind != html.StartTagToken && kind != html.SelfClosingTagToken && kind != html.EndTagToken {
+			continue
+		}
+		name, _ := z.TagName()
+		switch string(name) {
+		case "noscript":
+			z.NextIsNotRawText()
+		case "template":
+			if kind == html.EndTagToken {
+				depth = max(depth-1, 0)
+			} else {
+				depth++
+			}
+		case "input":
+			if kind == html.EndTagToken || depth > 0 {
+				continue
+			}
+			index++
+			if index-1 != ordinal {
+				continue
+			}
+			tag, ok := toggleInput(source[start:offset], checked)
+			if !ok {
+				return "", false
+			}
+			edited := source[:start] + tag + source[offset:]
+			after, err := WorkParts(edited)
+			return edited, err == nil && slices.Equal(parts, after)
+		}
+	}
 }

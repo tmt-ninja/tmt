@@ -30,6 +30,21 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
+	if len(args) >= 4 && args[0] == "project" && args[1] == "set" {
+		var repo *string
+		switch {
+		case len(args) == 5 && args[3] == "--repo":
+			repo = &args[4]
+		case len(args) == 4 && args[3] == "--clear-repo":
+		default:
+			return colabstore.ErrInvalid
+		}
+		result, err := serve.SetRepository(ctx, c.root, c.exe, args[2], repo)
+		if err != nil {
+			return err
+		}
+		return c.print(result)
+	}
 	if len(args) == 4 && args[0] == "threads" && (args[1] == "resolve" || args[1] == "reopen") {
 		return c.threadStatus(ctx, args[1], args[2], args[3])
 	}
@@ -176,6 +191,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 				if row.Archived {
 					row.Warnings = append(row.Warnings, "title-unavailable")
 					continue
+				}
+				if err := o.Store.LoadWorkStatus(ctx, row); err != nil {
+					return err
 				}
 				if work {
 					v, err := o.Read(ctx, row.ID)

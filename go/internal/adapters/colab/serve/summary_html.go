@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
@@ -202,7 +203,13 @@ func htmlSummary(v *page.View, states []any) json.RawMessage {
 	}
 	writers := v.OwnerWriters()
 	needsYou := len(pendingItems(report, anchors, c, writers, states))
-	raw, err := json.Marshal(blockActivity(v, nil, nil, needsYou))
+	row := blockActivity(v, nil, nil, needsYou)
+	parts, err := pagecheck.WorkParts(source)
+	if err != nil {
+		return nil
+	}
+	addHTMLSections(row, parts, states, nil)
+	raw, err := json.Marshal(row)
 	if err != nil {
 		return nil
 	}
@@ -330,5 +337,129 @@ func htmlDetails(v *page.View, states []any) (object, []object, []object, bool) 
 	if needs == nil {
 		needs = []object{}
 	}
-	return blockActivity(v, nil, nil, len(pending)), needs, htmlReadings(report, anchors, pending), true
+	row := blockActivity(v, nil, nil, len(pending))
+	parts, err := pagecheck.WorkParts(source)
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	addHTMLSections(row, parts, states, nil)
+	return row, needs, htmlReadings(report, anchors, pending), true
+}
+
+// A nested task counts toward every open heading. Keep the heading ordinal
+// even when an earlier section has no work and is omitted from the summary.
+func addHTMLSections(row object, parts []pagecheck.WorkPart, states []any, observed map[pullLink]*pullObservation) {
+	type section struct {
+		level, ordinal, done, total, questions int
+		title                                  string
+		facts                                  []*pullObservation
+	}
+	var sections []section
+	var active []int
+	open := map[string]bool{}
+	for _, raw := range states {
+		q, _ := raw.(object)
+		if id, _ := q["id"].(string); id != "" && q["state"] == "open" {
+			open[id] = true
+		}
+	}
+	for _, part := range parts {
+		if part.Heading > 0 {
+			for len(active) > 0 && sections[active[len(active)-1]].level >= part.Heading {
+				active = active[:len(active)-1]
+			}
+			title := part.Title
+			if len(title) > 256 {
+				n := 256
+				for !utf8.RuneStart(title[n]) {
+					n--
+				}
+				title = title[:n]
+			}
+			active = append(active, len(sections))
+			sections = append(sections, section{level: part.Heading, ordinal: len(sections) + 1, title: title})
+			continue
+		}
+		var links []pullLink
+		if part.Href != "" || part.Text != "" {
+			links, _ = pagePulls([]pagecheck.WorkPart{part}, nil)
+		}
+		for _, index := range active {
+			s := &sections[index]
+			if part.Task {
+				s.total++
+				if part.Checked {
+					s.done++
+				}
+			}
+			if open[part.Question] {
+				s.questions++
+			}
+			for _, l := range links {
+				s.facts = append(s.facts, observed[l])
+			}
+		}
+	}
+	var rows []object
+	for _, s := range sections {
+		if s.total == 0 && s.questions == 0 && len(s.facts) == 0 {
+			continue
+		}
+		if len(rows) == 64 {
+			row["sectionsOmitted"] = true
+			break
+		}
+		state := workState(s.done, s.total, false, s.questions > 0, s.facts, nil)
+		switch state {
+		case "unknown":
+			state = "unchecked"
+		case "discussing":
+			if s.done > 0 {
+				state = "working"
+			} else {
+				state = "not-started"
+			}
+		}
+		item := object{"id": "h" + strconv.Itoa(s.ordinal), "level": s.level, "title": s.title, "done": s.done, "total": s.total, "state": state}
+		if s.questions > 0 {
+			item["questions"] = s.questions
+		}
+		rows = append(rows, item)
+	}
+	if len(rows) > 0 {
+		row["sections"] = rows
+	}
+}
+
+// SectionProgress is the fold-only CLI projection. A PR needs a fresh
+// observation before it can make a section complete.
+func SectionProgress(v *page.View) map[string]int {
+	if meta, _ := v.Content["meta"].(object); meta["pageType"] != nil {
+		return nil
+	}
+	source, _ := v.Content["html"].(string)
+	parts, err := pagecheck.WorkParts(source)
+	if err != nil {
+		return nil
+	}
+	row := object{}
+	addHTMLSections(row, parts, nil, nil)
+	sections, _ := row["sections"].([]object)
+	if len(sections) == 0 {
+		return nil
+	}
+	result := map[string]int{"total": len(sections), "done": 0, "inProgress": 0, "todo": 0, "unknown": 0}
+	for _, s := range sections {
+		switch s["state"] {
+		case "done":
+			result["done"]++
+		case "not-started":
+			result["todo"]++
+		case "unchecked":
+			result["unknown"]++
+		default:
+			result["inProgress"]++
+		}
+	}
+	return result
 }

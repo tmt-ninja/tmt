@@ -55,6 +55,14 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			}
 		}
 		switch action {
+		case "html.checkbox":
+			input, ok := body["input"].(json.Number)
+			_, boolean := body["checked"].(bool)
+			index, err := input.Int64()
+			if !ok || err != nil || index < 0 || index >= (2<<20)/6 || !boolean || len(body) != 2 {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "checkbox"
 		case "page.title":
 			kind = "title"
 		case "page.icon":

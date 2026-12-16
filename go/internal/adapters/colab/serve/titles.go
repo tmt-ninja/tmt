@@ -165,3 +165,48 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	}
 	return c, nil
 }
+
+// A live edit can reach the browser before another page list is requested.
+// Issue labels only from the verified fold, in page order, never from the
+// request's block IDs or their order. RecordDisplay rechecks the fingerprint.
+func (s *Server) todoNumbers(ctx context.Context, id string, ids []string) (map[string]string, error) {
+	numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, id, ids)
+	if err != nil || len(numbers) == len(ids) || !s.writer.TryLock() {
+		return numbers, err
+	}
+	defer s.writer.Unlock()
+	catalog, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range catalog.Pages {
+		if row.ID != id || row.Archived {
+			continue
+		}
+		v, err := s.owner.Read(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if v.Revision != row.Revision {
+			return numbers, nil
+		}
+		todos := v.TodoIDs()
+		requested := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			requested[id] = true
+		}
+		for _, todo := range todos {
+			if !requested[todo] || numbers[todo] != "" {
+				continue
+			}
+			meta, _ := v.Content["meta"].(object)
+			title, _ := meta["title"].(string)
+			if err := s.owner.Store.RecordDisplay(ctx, row, title, todos); err != nil {
+				return nil, err
+			}
+			return s.owner.Store.TodoNumbers(ctx, s.owner.Key, id, ids)
+		}
+		break
+	}
+	return numbers, nil
+}

@@ -564,6 +564,17 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.request(t, "POST", path, request(many), owner, 400)
+	// No page-list request follows this live edit. Request the new to-dos
+	// out of order, along with an ID that the page never published.
+	_, err = Edit(ctx, f.root, exe, id(1), id(36), func(*page.View) (colabdecoder.ContentEdit, error) {
+		ops := []any{object{"op": "insert", "id": id(11), "type": "todo", "text": "third", "after": id(7)}, object{"op": "insert", "id": id(12), "type": "todo", "text": "fourth", "after": id(11)}}
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
+	if got := read(id(12), id(10), id(11)); len(got) != 2 || got[id(11)] != "W-4" || got[id(12)] != "W-5" {
+		t.Fatal("live labels", got)
+	}
+
 }
 
 func TestTemplateListingFoldsOwnerMetadataAndResolvesDefaults(t *testing.T) {

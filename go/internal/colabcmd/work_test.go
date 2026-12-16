@@ -125,6 +125,17 @@ func TestPageCreateJoinsOneProjectAndListFilters(t *testing.T) {
 			t.Fatalf("accepted project %q", bad)
 		}
 	}
+	if got := run("project", "set", "Atlas Launch", "--repo", "example/project"); got["repo"] != "example/project" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"-bad/repo", "a/..", "owner", "a/b/c", "a/repo?x"} {
+		if err := c.local(t.Context(), []string{"project", "set", "Atlas Launch", "--repo", bad}); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if got := run("project", "set", "Atlas Launch", "--clear-repo"); got["repo"] != nil {
+		t.Fatal(got)
+	}
 	all := run("ls")
 	if projects, _ := all["projects"].([]any); len(projects) != 1 || projects[0] != "Atlas Launch" {
 		t.Fatal("space projects", all["projects"])

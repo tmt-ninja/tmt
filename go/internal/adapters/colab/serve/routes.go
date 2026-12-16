@@ -255,7 +255,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 400)
 			return
 		}
-		numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, req.Page, req.Blocks)
+		numbers, err := s.todoNumbers(ctx, req.Page, req.Blocks)
 		result(w, object{"pageId": req.Page, "numbers": numbers}, err)
 		return
 	}
@@ -299,10 +299,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 403)
 			return
 		}
-		data, err := s.workFacts(ctx, body)
+		data, err := s.workFacts(ctx, device, body)
 		result(w, data, err)
 	case "POST /api/work-activity":
 		data, err := s.workActivity(ctx, device, body)
+		result(w, data, err)
+	case "POST " + local + "project-repository":
+		var change repoChange
+		if strict(body, &change) != nil {
+			deny(w, 400)
+			return
+		}
+		data, err := s.setRepository(ctx, change)
 		result(w, data, err)
 	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)

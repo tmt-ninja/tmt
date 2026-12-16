@@ -117,3 +117,27 @@ func TestDepthBoundaryKeepsAdjacentSiblings(t *testing.T) {
 		t.Fatalf("%+v %v", report.Findings, err)
 	}
 }
+
+func TestSavedCheckboxPreservesAuthoredBytes(t *testing.T) {
+	prefix := "<input type=checkbox><h2>Prépare</h2>\r\n<!-- <input checked> --><label>"
+	src := prefix + "<INPUT data-note='checked > café' type=CHECKBOX /></label>"
+	next, ok := SetCheckbox(src, 1, true)
+	if !ok || next != strings.Replace(src, "<INPUT ", "<INPUT checked ", 1) {
+		t.Fatal(next)
+	}
+	if restored, ok := SetCheckbox(next, 1, false); !ok || restored != src {
+		t.Fatal(restored)
+	}
+	if _, ok := SetCheckbox(src, 0, true); ok {
+		t.Fatal("accepted before heading")
+	}
+	src = "<h2>Tasks</h2><template><input type=checkbox></template><fieldset><input type=checkbox></fieldset><p hidden><input type=checkbox></p><input type='checkbox' CHECKED = 'false' checked=1 aria-label='checked'>"
+	for _, i := range []int{0, 1, 3} {
+		if _, ok := SetCheckbox(src, i, true); ok {
+			t.Fatal(i)
+		}
+	}
+	if actual, ok := SetCheckbox(src, 2, false); !ok || actual != strings.Replace(src, " CHECKED = 'false' checked=1", "", 1) {
+		t.Fatal(actual)
+	}
+}

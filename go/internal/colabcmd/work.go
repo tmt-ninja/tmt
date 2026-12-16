@@ -119,7 +119,11 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 			return nil
 		}
 	} else {
-		raw, err := json.Marshal(rows[id])
+		row := rows[id]
+		if err := o.Store.LoadWorkStatus(ctx, &row); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(row)
 		if err != nil {
 			return err
 		}
@@ -128,6 +132,9 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 			return err
 		}
 		detail["title"], detail["state"], detail["progress"] = meta["title"], state, counts
+		if progress := serve.SectionProgress(v); progress != nil && !row.Archived {
+			detail["sectionProgress"] = progress
+		}
 		if rows[id].Archived {
 			detail["title"] = nil
 		}
