@@ -16,7 +16,14 @@ func rebuildContent(doc *crdt.Doc, inputs [][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	collected, err := collectedState("content", inputs)
+	// Apply the complete stream in one transaction. Applying each chunk
+	// separately leaves adjacent text structs split at transport boundaries
+	// that a fresh checkpoint replay coalesces.
+	merged, err := crdt.MergeUpdatesV1(inputs...)
+	if err != nil {
+		return nil, ErrRejected
+	}
+	collected, err := collectedState("content", [][]byte{merged})
 	if err != nil {
 		return nil, err
 	}
