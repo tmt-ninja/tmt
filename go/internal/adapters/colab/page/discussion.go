@@ -65,6 +65,7 @@ type Reply struct {
 	Body      string `json:"body"`
 }
 type Ask struct {
+	intentOnly  bool
 	Writer      string   `json:"writer"`
 	OperationID string   `json:"operationId"`
 	DeviceName  string   `json:"deviceName"`
@@ -277,6 +278,7 @@ func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask 
 			states = append(states, r)
 		}
 	}
+	a.intentOnly = len(states) == 0
 	slices.SortFunc(states, func(a, b Object) int { return cmp.Compare(integer(a["revision"]), integer(b["revision"])) })
 	transitions := map[string]string{"dispatching": "held accepted uncertain failed refused cancelled expired", "held": "accepted uncertain refused cancelled", "uncertain": "held accepted refused cancelled abandoned"}
 	for i, r := range states {

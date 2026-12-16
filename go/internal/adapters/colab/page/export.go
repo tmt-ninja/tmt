@@ -9,7 +9,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -61,7 +60,10 @@ type manifest struct {
 	Attachments       []ExportAttachment         `json:"attachments"`
 	Files             []FileInfo                 `json:"files"`
 }
-type Bundle struct{ files map[string][]byte }
+type Bundle struct {
+	files map[string][]byte
+	order []string
+}
 
 func (b Bundle) File(name string) []byte { return bytes.Clone(b.files[name]) }
 func sha(raw []byte) string              { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
@@ -113,6 +115,7 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 	}
 	b := Bundle{files: map[string][]byte{}}
 	add := func(name string, data []byte, derived string) {
+		b.order = append(b.order, name)
 		b.files[name] = data
 		m.Files = append(m.Files, FileInfo{name, len(data), sha(data), derived})
 	}
@@ -159,7 +162,7 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 			return Bundle{}, err
 		}
 		if derived != nil {
-			add("standalone.html", bytes.Clone(derived), "page.html")
+			add("page.standalone.html", bytes.Clone(derived), "page.html")
 		}
 	}
 	raw, err := json.Marshal(c, json.Deterministic(true))
@@ -189,8 +192,10 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 		if !ok || budget < 0 || r.File != "attachments/"+r.AttachmentID || b.files[r.File] != nil || sha(data) != r.Sha256 || number(uint64(len(data))) != r.PlaintextBytes {
 			return Bundle{}, ErrInvalid
 		}
+		b.order = append(b.order, r.File)
 		b.files[r.File] = bytes.Clone(data)
 	}
+	b.order = append(b.order, "manifest.json")
 	b.files["manifest.json"], err = json.Marshal(m, json.Deterministic(true))
 	return b, err
 }
@@ -238,18 +243,10 @@ func (b Bundle) Publish(parent string) (string, error) {
 	return dir, nil
 }
 
-// Files lists every published file, the manifest last, in name order before it.
+// Files follows publication order, with attachments before the manifest.
 func (b Bundle) Files() []FileInfo {
-	names := make([]string, 0, len(b.files))
-	for name := range b.files {
-		if name != "manifest.json" {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	names = append(names, "manifest.json")
-	out := make([]FileInfo, 0, len(names))
-	for _, name := range names {
+	out := make([]FileInfo, 0, len(b.order))
+	for _, name := range b.order {
 		out = append(out, FileInfo{Name: name, SizeBytes: len(b.files[name]), Sha256: sha(b.files[name])})
 	}
 	return out

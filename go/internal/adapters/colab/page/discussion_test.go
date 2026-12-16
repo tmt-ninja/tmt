@@ -336,3 +336,64 @@ func TestAuthenticatedFoldVectors(t *testing.T) {
 		})
 	}
 }
+
+func TestExportPublicationOrder(t *testing.T) {
+	b, err := capture(Object{"html": "hello", "meta": Object{}}, Conversations{}, 1, ExportAssets{Standalone: func(source []byte) ([]byte, error) { return append(source, '!'), nil }})
+	check(t, err)
+	var names []string
+	for _, f := range b.Files() {
+		names = append(names, f.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"page.html", "page.standalone.html", "conversations.json", "conversations.md", "manifest.json"}) || string(b.File("page.standalone.html")) != "hello!" {
+		t.Fatal(names)
+	}
+	var manifest struct{ Files []FileInfo }
+	check(t, json.Unmarshal(b.File("manifest.json"), &manifest))
+	if len(manifest.Files) != 4 || manifest.Files[1].DerivedFrom != "page.html" {
+		t.Fatal(manifest)
+	}
+}
+
+func TestResourceIdentities(t *testing.T) {
+	var v struct {
+		Space, Page, Base string
+		Cases             []struct{ Name, Authored, Key string }
+	}
+	readVector(t, "resource-keys-v1", &v)
+	c := Conversations{SpaceID: v.Space, PageID: v.Page}
+	if len(v.Cases) == 0 {
+		t.Fatal("missing vector cases")
+	}
+	for _, tc := range v.Cases {
+		if got := c.destination(v.Base, tc.Authored); got.Key != tc.Key {
+			t.Errorf("%s got %+v want %s", tc.Name, got, tc.Key)
+		}
+	}
+	for _, bad := range []string{"http://example.org/", "http://127.1:2217/", "https://user:secret@example.org/", "/p/12345678#anchor=", "//example.org/p/12345678", "https://example.org:65536/"} {
+		if r := c.destination(v.Base, bad); r.Key != "" {
+			t.Errorf("admitted %s", bad)
+		}
+	}
+}
+
+func TestCurrentResourceIndex(t *testing.T) {
+	issue := "https://github.com/example/project/issues/12"
+	guide := "https://example.org/guide"
+	c := Conversations{Threads: []Thread{
+		{Writer: "a", Id: "t", Comments: []Comment{{Id: "c", Writer: "a", At: "3", Body: "[Issue](" + issue + ") `https://code.example`\n~~~\nhttps://fence.example\n~~~"}, {Deleted: true, Body: "https://deleted.example"}}},
+		{Writer: "b", Id: "b", Comments: []Comment{{Writer: "b", Id: "d", At: "1", Body: issue}, {Writer: "b", Id: "e", At: "2", Body: "> " + guide}}},
+	}}
+	rows := c.resources("", nil)
+	if len(rows) != 2 || rows[0].Title != "Issue" || rows[0].Group != "github" || rows[0].First.RecordKey != "comment:b:d" || !rows[0].First.Chat || rows[0].Latest.Chat || rows[1].Title != guide {
+		t.Fatalf("%+v", rows)
+	}
+	key := rows[0].Key
+	overrides := Object{key: Object{"removed": true}}
+	if got := c.resources("", overrides); len(got) != 1 || got[0].Title != guide {
+		t.Fatal(got)
+	}
+	overrides[key] = Object{"agentTitle": Object{"value": "Status"}, "title": "Owner"}
+	if got := c.resources("", overrides); got[0].Title != "Owner" {
+		t.Fatal(got)
+	}
+}

@@ -113,6 +113,11 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 				return nil, ErrInvalid
 			}
 			put(meta, "icon", body["icon"])
+		case "resources":
+			if shell || action != "page.resource" {
+				return nil, ErrInvalid
+			}
+			err = editResource(meta, body, attr)
 		case "pagestate":
 			if shell || action != "page.state" || !shape(body, "state", "") {
 				return nil, ErrInvalid

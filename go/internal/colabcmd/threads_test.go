@@ -86,3 +86,86 @@ func TestThreadResolveAndReopenPublishOneStatusEach(t *testing.T) {
 		t.Fatal("Chat thread", err)
 	}
 }
+
+func TestResourceUpdateRequiresVisibleKeyCurrentRevisionAndCaller(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: t.TempDir(), exe: exe, core: t.TempDir() + "/core", out: &buf, json: true, stdin: strings.NewReader("<p>Source</p>")}
+	run := func(args ...string) object {
+		t.Helper()
+		buf.Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatal(args, err)
+		}
+		var result object
+		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Resources", "--file", "-", "--no-open")["pageId"].(string)
+	_, err = serve.Publish(t.Context(), c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		view := v.Conversations()
+		msg := newID()
+		records := []page.Record{
+			{Root: "threads", Key: w.ID + ":1", Value: page.Object{"version": 1, "kind": "thread", "spaceId": view.SpaceID, "pageId": id, "epoch": view.Epoch, "senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Owner", "at": "1", "threadId": w.ID, "anchor": nil, "resolved": false}},
+			{Root: "messages", Key: msg + ":1", Value: page.Object{"version": 1, "kind": "comment", "spaceId": view.SpaceID, "pageId": id, "epoch": view.Epoch, "senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Owner", "at": "2", "messageId": msg, "thread": object{"writer": w.ID, "id": w.ID}, "body": "[Issue](https://github.com/example/project/issues/12)"}},
+		}
+		return o.PrepareOwn(t.Context(), v, w, newID(), records)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const remote = `#!/bin/sh
+if [ "$*" = "remote status --machine --json" ]; then
+ echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}'
+ exit 0
+fi
+`
+	core := func(script string) {
+		if err := os.WriteFile(c.core, []byte(remote+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	core("exit 1")
+	ls := func() object { return run("resource", "ls", id) }
+	list := ls()
+	rows := list["resources"].([]any)
+	if len(rows) != 1 || rows[0].(object)["title"] != "Issue" {
+		t.Fatal(list)
+	}
+	key := rows[0].(object)["key"].(string)
+	update := []string{"resource", "update", id, key, "--status", "ci-running", "--title", "Agent", "--expected-revision", list["revision"].(string)}
+	if err := c.local(t.Context(), update); err == nil {
+		t.Fatal("missing identity accepted")
+	}
+	core(`[ "$*" = "identity show --json" ] && echo '{"identity":{"id":"55555555-5555-4555-8555-555555555555","name":"Dev"}}'`)
+	if changed := run(update...); changed["changed"] != true {
+		t.Fatal(changed)
+	}
+	if err := c.local(t.Context(), update); err == nil {
+		t.Fatal("accepted stale revision")
+	}
+	row := ls()["resources"].([]any)[0].(object)
+	if row["title"] != "Agent" || row["metadata"].(object)["status"].(object)["agent"].(object)["name"] != "Dev" {
+		t.Fatal(row)
+	}
+	run("resource", "rename", id, key, "Owner")
+	run("resource", "remove", id, key)
+	removed := ls()
+	update[len(update)-1] = removed["revision"].(string)
+	if err := c.local(t.Context(), update); err == nil || !strings.Contains(err.Error(), "Resource key is not in the current index") {
+		t.Fatal(err)
+	}
+	if after := ls(); len(after["resources"].([]any)) != 0 || after["revision"] != removed["revision"] {
+		t.Fatal(after)
+	}
+	run("resource", "restore", id, key)
+	restored := ls()["resources"].([]any)[0].(object)
+	if restored["title"] != "Owner" || len(restored["metadata"].(object)) != 1 {
+		t.Fatal(restored)
+	}
+}

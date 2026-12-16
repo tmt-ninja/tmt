@@ -30,6 +30,9 @@ func newID() string {
 }
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
+	if len(args) > 0 && args[0] == "resource" {
+		return c.resource(ctx, args[1:])
+	}
 	if len(args) >= 4 && args[0] == "project" && args[1] == "set" {
 		var repo *string
 		switch {

@@ -1,7 +1,12 @@
 package serve
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -45,6 +50,63 @@ func TestAppAssetsRefuseNonOwnersAtVersionedAndRawRoutes(t *testing.T) {
 	for _, c := range cases {
 		if got := get(c.route, c.owner); got != c.want {
 			t.Errorf("%s owner=%v: %d, want %d", c.route, c.owner, got, c.want)
+		}
+	}
+}
+
+func TestStandaloneRuntime(t *testing.T) {
+	read := func(name string, v any) {
+		raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(raw, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inventory struct{ Chunks []struct{ Name string } }
+	read("page-runtime-chunks-v1", &inventory)
+	app := App{files: map[string][]byte{"/assets/colab-runtime.css": []byte("theme")}}
+	add := func(name, raw string) {
+		sum := sha256.Sum256([]byte(raw))
+		app.files[fmt.Sprintf("/assets/colab-runtime-%s-%x.js", name, sum[:8])] = []byte(raw)
+	}
+	var full string
+	for _, chunk := range inventory.Chunks {
+		add(chunk.Name, chunk.Name)
+		full += chunk.Name + "\n"
+	}
+	var markers struct {
+		Cases []struct {
+			Name, Source string
+			WantsReact   bool
+		}
+	}
+	read("runtime-marker-v1", &markers)
+	policy, _, _ := strings.Cut(rendererPolicy, "; sandbox")
+	for _, c := range markers.Cases {
+		js, css := "base\n", utilitiesOnly+"theme"
+		if c.WantsReact {
+			js, css = full, "theme"
+		}
+		want := `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="` + policy + `"><meta charset="utf-8"><style type="text/tailwindcss">` + css + `</style><script>` + themeSwitch + `</script><script>` + js + `window.__colabRuntimeSeal?.();</script></head><body>` + c.Source + `</body></html>`
+		doc, err := app.Standalone([]byte(c.Source))
+		if err != nil || string(doc) != want {
+			t.Errorf("%s: standalone bytes differ (%v)", c.Name, err)
+		}
+	}
+	app.files["/assets/colab-page-ui.json"] = []byte(`{"script":"init","style":"css"}`)
+	doc, _ := app.Standalone([]byte("<tmt-icon></tmt-icon>"))
+	for _, part := range []string{"<html data-colab-design>", "<style>css</style><style", "<script>init</script><script>base"} {
+		if !strings.Contains(string(doc), part) {
+			t.Errorf("missing %q", part)
+		}
+	}
+	for _, script := range []string{"<!--", "</ScRiPt>"} {
+		app.files = map[string][]byte{"/assets/colab-runtime.css": []byte("theme")}
+		add("base", script)
+		if doc, _ := app.Standalone([]byte("hello")); doc != nil {
+			t.Fatal("unsafe runtime inlined")
 		}
 	}
 }

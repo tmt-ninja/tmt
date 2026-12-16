@@ -232,3 +232,12 @@ func Launch(core string, stop func() bool, target string) error {
 	}
 	return nil
 }
+
+// ResourceBase binds relative page links to the running Remote mount.
+func ResourceBase(core string, stop func() bool) (string, error) {
+	origin, path, _ := (remote{core, stop, time.Now().Add(5 * time.Second)}).machine()
+	if origin == "" {
+		return "", ErrNotServing
+	}
+	return origin + path + "/x/colab/", nil
+}

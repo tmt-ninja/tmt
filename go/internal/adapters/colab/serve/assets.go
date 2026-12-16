@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 )
 
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
@@ -271,4 +274,66 @@ func (a *App) guidance(w http.ResponseWriter, mount, meta string) {
 		`<span class="tmt-ui-wordmark">Work</span></span><h1 class="tmt-ui-title">Open Work</h1><div class="tmt-ui-actions"></div></header><main class="guidance-main"><section class="guidance-card tmt-ui-notice" data-tone="muted"><div class="tmt-ui-notice-eyebrow">Private space</div><div class="tmt-ui-notice-mark"><span aria-hidden="true"><svg class="guidance-mark lucide" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/></svg></span><span>not connected</span></div><h2 class="tmt-ui-notice-heading">` + heading +
 		`</h2><div class="tmt-ui-notice-body">` + status + `<div id="colab-guidance" class="guidance-detail"` + hidden + `><p>Reopen the page to try again.</p></div></div></section></main></div>` + script + `</body></html>`
 	reply(w, 200, types[".html"], []byte(html))
+}
+
+const utilitiesOnly = "@layer theme, base, components, utilities;@import \"tailwindcss/theme.css\" layer(theme);@import \"tailwindcss/utilities.css\" layer(utilities);@layer base{:root{background-color:revert-layer}}\n"
+
+const themeSwitch = "(()=>{const q=matchMedia('(prefers-color-scheme: dark)'),r=document.documentElement,s=()=>{r.dataset.theme=q.matches?'dark':'light'};s();q.addEventListener('change',s)})()"
+
+// Standalone embeds the same verified runtime bytes as the browser. Omit the
+// derived copy if a required asset is missing, ambiguous or unsafe to inline.
+func (a *App) Standalone(source []byte) ([]byte, error) {
+	html := string(source)
+	react, pinned, ok := pagecheck.RuntimeMarkers(html)
+	if !ok || pinned {
+		return nil, nil
+	}
+	var attribute, style, bootstrap string
+	if pagecheck.UsesDesign(html) {
+		var ui struct{ Style, Script *string }
+		if json.Unmarshal(a.files["/assets/colab-page-ui.json"], &ui) != nil || ui.Style == nil || ui.Script == nil || !inlineSafe(*ui.Style, "</style") || !inlineSafe(*ui.Script, "</script") {
+			return nil, nil
+		}
+		attribute = " data-colab-design"
+		style = "<style>" + *ui.Style + "</style>"
+		bootstrap = "<script>" + *ui.Script + "</script>"
+	}
+	theme := string(a.files["/assets/colab-runtime.css"])
+	if theme == "" || !inlineSafe(theme, "</style") {
+		return nil, nil
+	}
+	names := []string{"base", "react", "dates", "ui", "browser", "blocks", "rich-input", "docs"}
+	if !react {
+		names = names[:1]
+		theme = utilitiesOnly + theme
+	}
+	chunks := map[string][]byte{}
+	for path, data := range a.files {
+		m := runtimeFile.FindStringSubmatch(path)
+		if m == nil || !slices.Contains(names, m[1]) {
+			continue
+		}
+		if _, exists := chunks[m[1]]; exists || !publicAsset(path, data) {
+			return nil, nil
+		}
+		chunks[m[1]] = data
+	}
+	var script strings.Builder
+	for _, name := range names {
+		text := string(chunks[name])
+		if text == "" || !inlineSafe(text, "</script") {
+			return nil, nil
+		}
+		script.WriteString(text)
+		script.WriteByte('\n')
+	}
+	script.WriteString("window.__colabRuntimeSeal?.();")
+	policy, _, _ := strings.Cut(rendererPolicy, "; sandbox")
+	return []byte(`<!doctype html><html` + attribute + `><head><meta http-equiv="Content-Security-Policy" content="` + policy +
+		`"><meta charset="utf-8">` + style + `<style type="text/tailwindcss">` + theme + `</style><script>` + themeSwitch +
+		`</script>` + bootstrap + `<script>` + script.String() + `</script></head><body>` + html + `</body></html>`), nil
+}
+
+func inlineSafe(text, closing string) bool {
+	return utf8.ValidString(text) && !strings.Contains(text, "<!--") && !strings.Contains(strings.ToLower(text), closing)
 }

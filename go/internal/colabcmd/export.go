@@ -55,6 +55,13 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 		return err
 	}
 	assets := page.ExportAssets{RenderBlocks: page.RenderBlocksHTML, Attachments: []page.ExportAttachment{}, Bytes: map[string][]byte{}}
+	app, err := serve.SelectApp("", c.app)
+	if err != nil {
+		return err
+	}
+	if app != nil {
+		assets.Standalone = app.Standalone
+	}
 	started, total := time.Now(), 0
 	for _, a := range view.AttachmentCandidates() {
 		reference, err := a.Selector.JSON()

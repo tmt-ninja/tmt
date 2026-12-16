@@ -50,7 +50,7 @@ func validShellItem(value any) bool {
 	if _, ok := generatedProjectionID(item["pageId"]); !ok {
 		return false
 	}
-	if kind == "anchor" && !validShellAnchor(item["anchor"]) {
+	if kind == "anchor" && !ValidShellAnchor(item["anchor"]) {
 		return false
 	}
 	if kind == "reading" {
@@ -71,7 +71,7 @@ func validShellItem(value any) bool {
 	return true
 }
 
-func validShellAnchor(value any) bool {
+func ValidShellAnchor(value any) bool {
 	text, ok := value.(string)
 	if !ok || len(text) == 0 || len(text) > 128 {
 		return false

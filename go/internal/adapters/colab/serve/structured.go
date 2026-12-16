@@ -55,6 +55,11 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			}
 		}
 		switch action {
+		case "page.resource":
+			if body["op"] == "agentUpdate" {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "resources"
 		case "html.checkbox":
 			input, ok := body["input"].(json.Number)
 			_, boolean := body["checked"].(bool)
@@ -221,5 +226,16 @@ func (s *Server) resolveSelection(ctx context.Context, action string, body objec
 	}
 	delete(body, key)
 	body[field] = agent
+	return nil
+}
+
+// AttributeResource takes the agent from the calling pane, never a CLI argument.
+func AttributeResource(edit object, writer, core string, stop func() bool) error {
+	id, name, err := observeIdentity(core, "", stop)
+	if err != nil || id == "" {
+		return errIdentityUnverified
+	}
+	attribute(edit, writer)
+	edit["attribution"].(object)["displayAgent"] = object{"id": id, "name": name}
 	return nil
 }

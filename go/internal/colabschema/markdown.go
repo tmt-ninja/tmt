@@ -73,12 +73,12 @@ func touches(written [][2]int, from, to int) bool {
 	return false
 }
 
-func mdConvert(chars []rune, coded func(int) bool, written [][2]int) mdConverted {
+func mdConvert(chars []rune, coded func(int) bool, written [][2]int, link func(string) bool) mdConverted {
 	var nodes []mdNode
 	start := 0
 	for at := 0; at <= len(chars); at++ {
 		if at == len(chars) || chars[at] == '\n' {
-			nodes = append(nodes, mdParse(chars, start, at)...)
+			nodes = append(nodes, mdParse(chars, start, at, link)...)
 			start = at + 1
 		}
 	}
@@ -233,7 +233,7 @@ func mdBracketMid(chars []rune, open, end int) (int, bool) {
 	return 0, false
 }
 
-func mdLinkTail(chars []rune, mid, end int) (int, string, bool) {
+func mdLinkTail(chars []rune, mid, end int, link func(string) bool) (int, string, bool) {
 	depth := 0
 	for at := mid + 2; at < end; at++ {
 		switch c := chars[at]; {
@@ -241,7 +241,7 @@ func mdLinkTail(chars []rune, mid, end int) (int, string, bool) {
 			depth++
 		case c == ')' && depth == 0:
 			url := string(chars[mid+2 : at])
-			return at, url, ValidMarkValue("link", url)
+			return at, url, link(url)
 		case c == ')':
 			depth--
 		case unicode.IsSpace(c) || unicode.IsControl(c):
@@ -293,7 +293,7 @@ func mdSpanTail(chars []rune, mid, end int) (int, []mdMark, bool) {
 }
 
 // mdParse finds the constructs in [from, end), one line, left to right.
-func mdParse(chars []rune, from, end int) []mdNode {
+func mdParse(chars []rune, from, end int, link func(string) bool) []mdNode {
 	var nodes []mdNode
 	for at := from; at < end; {
 		c := chars[at]
@@ -314,7 +314,7 @@ func mdParse(chars []rune, from, end int) []mdNode {
 			var tail []mdMark
 			if ok && mid+1 < end && chars[mid+1] == '(' {
 				var url string
-				close, url, ok = mdLinkTail(chars, mid, end)
+				close, url, ok = mdLinkTail(chars, mid, end, link)
 				tail = []mdMark{{mark: "link", value: url}}
 			} else if ok && mid+1 < end && chars[mid+1] == '{' {
 				close, tail, ok = mdSpanTail(chars, mid, end)
@@ -322,7 +322,7 @@ func mdParse(chars []rune, from, end int) []mdNode {
 				ok = false
 			}
 			if ok {
-				nodes = append(nodes, mdNode{kind: 'b', open: at, mid: mid, end: close, tail: tail, children: mdParse(chars, at+1, mid)})
+				nodes = append(nodes, mdNode{kind: 'b', open: at, mid: mid, end: close, tail: tail, children: mdParse(chars, at+1, mid, link)})
 				at = close + 1
 			} else {
 				at++
@@ -336,7 +336,7 @@ func mdParse(chars []rune, from, end int) []mdNode {
 				close, ok = mdPairClose(chars, at, n, end)
 			}
 			if ok {
-				nodes = append(nodes, mdNode{kind: 'p', open: at, len: n, end: close, mark: mark, children: mdParse(chars, at+n, close)})
+				nodes = append(nodes, mdNode{kind: 'p', open: at, len: n, end: close, mark: mark, children: mdParse(chars, at+n, close, link)})
 				at = close + n
 			} else {
 				at += n
@@ -435,7 +435,7 @@ func (r *richText) format(from, to int, mark, value string) {
 // markdown converts the inline Markdown touching the written spans and
 // returns the spans where they moved to.
 func (r *richText) markdown(written [][2]int) [][2]int {
-	c := mdConvert(r.chars, func(at int) bool { return r.has("code", at) }, written)
+	c := mdConvert(r.chars, func(at int) bool { return r.has("code", at) }, written, func(url string) bool { return ValidMarkValue("link", url) })
 	for _, span := range slices.Backward(c.removed) {
 		r.splice(span[0], span[1])
 	}
