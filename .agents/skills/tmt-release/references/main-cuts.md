@@ -229,7 +229,10 @@ seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
-dispatch are never retried inside the cut. A dispatch transport timeout or HTTP
+dispatch are never retried inside the cut. Before drafting, the Colab dispatch
+allows up to three GETs of its returned run ID within 15 seconds for the title
+and other identity fields to settle. Only an exact match to the captured main
+cut proceeds. A native dispatch transport timeout or HTTP
 5xx remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between
 the POST start floored to the second and the run read; creation may finish after
