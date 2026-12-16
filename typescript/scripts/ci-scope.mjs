@@ -1114,6 +1114,19 @@ export function selectNativeScope(paths, map = componentMap()) {
     : 'full';
 }
 
+/** Empty or unavailable path evidence retains the full workspace. */
+export function selectRustTests(paths) {
+  return (
+    paths.length === 0 ||
+    paths.some(
+      (path) =>
+        within('rust', path) ||
+        within('extensions/tmt-colab/rust', path) ||
+        /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)
+    )
+  );
+}
+
 /** The tests a scoped component runs, for the workflow to pass on as word lists. */
 export function scopedChecks(scope, map = componentMap()) {
   const checks = map.components.find(({ name }) => name === scope)?.scopedChecks;
@@ -1326,6 +1339,7 @@ export function mainFullGatePasses(context, needs) {
       'verify',
       'macos',
       'main_full_admitted',
+      'rust_tests',
       'native',
       'native_notices',
       'colab_chrome',
@@ -1484,11 +1498,13 @@ function expectedNativeResults(scope, map, macos = 'true') {
   };
 }
 
-function expectedRustResults(scope, map) {
+function expectedRustResults(scope, selected, map) {
   const native = expectedNativeResults(scope, map)?.nativeRust;
   if (!native) return undefined;
   return {
     ...Object.fromEntries(RUST_WORKERS.map((worker) => [worker, native])),
+    // The Ops-only producer still runs the scoped Go suites on non-Rust PRs.
+    tests: selected === 'true' || scope === 'ops' ? 'success' : 'skipped',
   };
 }
 
@@ -1510,8 +1526,9 @@ export function e2eGatePasses(scope, results, map = componentMap()) {
 }
 
 /** `Native Rust contracts`: clippy, tests, native fixtures and MSRV. */
-export function rustGatePasses(scope, results, map = componentMap()) {
-  const expected = expectedRustResults(scope, map);
+export function rustGatePasses(scope, results, selected, map = componentMap()) {
+  if (!['true', 'false'].includes(selected)) return false;
+  const expected = expectedRustResults(scope, selected, map);
   if (!expected || results?.length !== RUST_WORKERS.length) return false;
   const byWorker = Object.fromEntries(
     RUST_WORKERS.map((worker, index) => [worker, results[index]])
@@ -1671,8 +1688,11 @@ export function runCiScope(
     return;
   }
   if (args[0] === 'gate-rust') {
-    const [, scope, ...results] = args;
-    if (!rustGatePasses(scope, results)) {
+    const [, scope, selected, ...results] = args;
+    if (
+      (selected !== 'true' && env.GITHUB_EVENT_NAME !== 'pull_request') ||
+      !rustGatePasses(scope, results, selected)
+    ) {
       throw new Error(
         'Selected native Rust workers did not complete successfully, or skip evidence is invalid.'
       );
@@ -1836,6 +1856,7 @@ export function runCiScope(
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +
+      `rust_tests=${!pullRequest || selectRustTests(selection.paths)}\n` +
       `go_tests=${goTests}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +

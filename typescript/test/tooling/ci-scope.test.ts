@@ -50,6 +50,7 @@ import {
   scopedChecks,
   selectCiAreas,
   selectNativeScope,
+  selectRustTests,
   selectColabApp,
   selectColabHarness,
   selectColabChrome,
@@ -225,6 +226,7 @@ describe('complete trusted-main verification', () => {
     expect(selected).toMatchObject({
       native: 'true',
       native_scope: 'full',
+      rust_tests: 'true',
       native_notices: 'true',
     });
   });
@@ -2619,6 +2621,7 @@ describe('CI diff and command integration', () => {
         colab_app: 'false',
         colab_served: 'false',
         native_scope: 'full',
+        rust_tests: 'true',
         scoped_native_tests: '',
       });
       // Every retained scenario file is in exactly one of the two shards.
@@ -2653,6 +2656,7 @@ describe('CI diff and command integration', () => {
         colab_chrome: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
+        rust_tests: 'false',
         go_tests: 'false',
         wire_contracts: 'false',
         native_notices: 'false',
@@ -2675,6 +2679,7 @@ describe('CI diff and command integration', () => {
       runCiScope([opsHead, remoteHead], { cwd: root, stdout: remoteOutput, stderr: remoteLog });
       expect(outputs(remoteOutput.text())).toEqual({
         ...full,
+        rust_tests: 'false',
         remote_runtime_proof: 'true',
       });
       expect(remoteLog.text()).toContain('| tmt-remote | remote-inputs | native |');
@@ -3264,7 +3269,9 @@ describe('CI diff and command integration', () => {
       expect(docsRun.evidence).toContain(`${base.slice(0, 12)}..${docs.slice(0, 12)}`);
       expect(docsRun.evidence).toContain('.agents/first.md');
       expect(docsRun.evidence).toContain('.agents/second.md');
-      expect(docsRun.outputs).toEqual(select([base, docs]).outputs);
+      const docsPr = select([base, docs]).outputs;
+      expect(docsPr.rust_tests).toBe('false');
+      expect(docsRun.outputs).toEqual({ ...docsPr, rust_tests: 'true' });
       const opsRun = select(['merge-group', ops]);
       expect(opsRun.outputs).toMatchObject({
         native: 'true',
@@ -3276,7 +3283,9 @@ describe('CI diff and command integration', () => {
       expect(opsRun.outputs.e2e_shard_1).toBe(
         'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
       );
-      expect(opsRun.outputs).toEqual(select([base, ops]).outputs);
+      const opsPr = select([base, ops]).outputs;
+      expect(opsPr.rust_tests).toBe('false');
+      expect(opsRun.outputs).toEqual({ ...opsPr, rust_tests: 'true' });
       const full = select(['seed']).outputs;
       expect(full.go_tests).toBe('true');
       expect(select(['full']).outputs).toMatchObject({});
@@ -3621,24 +3630,52 @@ describe('required CI gate', () => {
     const { e2eShard2: _missing, ...withoutShard } = native();
     expect(nativeGatePasses('full', withoutShard as never, 'true')).toBe(false);
   });
+  it.each([
+    'rust/crates/a/src/lib.rs',
+    'extensions/tmt-colab/rust/model/src/lib.rs',
+    'Cargo.toml',
+    'nested/Cargo.lock',
+    'rust-toolchain',
+    'rust-toolchain.toml',
+  ])('selects Rust tests for %s even with other changes', (file) => {
+    expect(selectRustTests(['go/main.go', file])).toBe(true);
+  });
+  it('excludes non-Rust PRs but keeps ambiguous changes', () => {
+    expect(
+      selectRustTests([
+        'rustdoc/a',
+        'extensions/tmt-colab/typescript/a.ts',
+        'go/internal/ops/main.go',
+        'Cargo.lock.md',
+      ])
+    ).toBe(false);
+    expect(selectRustTests([])).toBe(true);
+  });
   describe('Native Rust contracts gate', () => {
-    const expectedFor = (scope: string) =>
-      Array<string>(4).fill(scope === 'none' ? 'skipped' : 'success');
-    it.each(['full', 'ops', 'none'])('requires exactly the selected workers for %s', (scope) => {
-      const expected = expectedFor(scope);
-      expect(rustGatePasses(scope, expected)).toBe(true);
-      for (let index = 0; index < expected.length; index++)
-        for (const value of ['success', 'skipped', 'failure', 'cancelled', '', undefined]) {
-          if (value === expected[index]) continue;
-          const changed = [...expected];
-          changed[index] = value as string;
-          expect(rustGatePasses(scope, changed)).toBe(false);
+    const expectedFor = (scope: string, selected = 'true') => {
+      const results = Array<string>(4).fill(scope === 'none' ? 'skipped' : 'success');
+      results[1] = selected === 'true' || scope === 'ops' ? 'success' : 'skipped';
+      return results;
+    };
+    for (const selected of ['true', 'false'])
+      it.each(['full', 'ops', 'none'])(
+        'requires exactly the selected workers for %s (rust_tests=' + selected + ')',
+        (scope) => {
+          const expected = expectedFor(scope, selected);
+          expect(rustGatePasses(scope, expected, selected)).toBe(true);
+          for (let index = 0; index < expected.length; index++)
+            for (const value of ['success', 'skipped', 'failure', 'cancelled', '', undefined]) {
+              if (value === expected[index]) continue;
+              const changed = [...expected];
+              changed[index] = value as string;
+              expect(rustGatePasses(scope, changed, selected)).toBe(false);
+            }
+          for (const results of [[], expected.slice(1), [...expected, 'success'], undefined])
+            expect(rustGatePasses(scope, results as string[], selected)).toBe(false);
         }
-      for (const results of [[], expected.slice(1), [...expected, 'success'], undefined])
-        expect(rustGatePasses(scope, results as string[])).toBe(false);
-    });
+      );
     it.each(['', 'unknown', 'office'])('rejects unsupported scope %s', (scope) =>
-      expect(rustGatePasses(scope, expectedFor('full'))).toBe(false)
+      expect(rustGatePasses(scope, expectedFor('full'), 'true')).toBe(false)
     );
     describe('job condition', () => {
       // Evaluates the job's `if:` for the changes outputs, supporting only the `always()` and
@@ -3650,8 +3687,8 @@ describe('required CI gate', () => {
         );
         const start = workflow.indexOf('\n  native-install-gate:\n');
         const condition = /^ {4}if: \$\{\{ (.*) \}\}$/m.exec(workflow.slice(start))?.[1] ?? '';
-        const step = /id: rust\n +if: (.*)/.exec(workflow.slice(start))![1];
-        const terms = [...condition.split(' && '), step];
+        expect(workflow.slice(start)).toContain('id: rust\n        env:');
+        const terms = condition.split(' && ');
         expect(terms.length).toBeGreaterThan(1);
         return terms.every((term) => {
           if (term === 'always()') return true;
@@ -3664,16 +3701,34 @@ describe('required CI gate', () => {
       it('skips a superseded main run, whose workers were skipped with verify=false', () => {
         expect(jobRuns({ native_scope: 'full', verify: 'false' })).toBe(false);
       });
-      it('skips the gate for scope none and keeps running it for a verified selection', () => {
-        expect(jobRuns({ native_scope: 'none', verify: 'true' })).toBe(false);
+      it('checks workspace evidence even on a scoped-out merge group', () => {
+        expect(jobRuns({ native_scope: 'none', verify: 'true' })).toBe(true);
         for (const scope of ['full', 'ops'])
           expect(jobRuns({ native_scope: scope, verify: 'true' })).toBe(true);
       });
       it('still runs, and fails, when the selection is missing', () => {
         // The changes job failed: every output is empty, all workers were skipped.
         expect(jobRuns({})).toBe(true);
-        expect(rustGatePasses('', Array<string>(4).fill('skipped'))).toBe(false);
+        expect(rustGatePasses('', Array<string>(4).fill('skipped'), 'true')).toBe(false);
       });
+    });
+    it('accepts a workspace skip only on an explicitly selected-out PR', () => {
+      const args = ['gate-rust', 'full', 'false', ...expectedFor('full', 'false')];
+      const options = {
+        cwd: process.cwd(),
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+        env: { GITHUB_EVENT_NAME: 'pull_request' },
+      };
+      expect(() => runCiScope(args, options)).not.toThrow();
+      for (const value of ['', 'unknown', 'true'])
+        expect(() => runCiScope([...args.slice(0, 2), value, ...args.slice(3)], options)).toThrow(
+          'Selected native Rust'
+        );
+      for (const event of ['merge_group', 'push']) {
+        options.env.GITHUB_EVENT_NAME = event;
+        expect(() => runCiScope(args, options)).toThrow('Selected native Rust');
+      }
     });
     it('enforces missing, extra and failed workers through the actual command', () => {
       const script = fileURLToPath(new URL('../../scripts/ci-scope.mjs', import.meta.url));
@@ -3681,14 +3736,22 @@ describe('required CI gate', () => {
       for (const scope of ['full', 'ops', 'none']) {
         const expected = expectedFor(scope);
         expect(
-          runPackedCommand(process.execPath, [script, 'gate-rust', scope, ...expected], options)
+          runPackedCommand(
+            process.execPath,
+            [script, 'gate-rust', scope, 'true', ...expected],
+            options
+          )
         ).toBe('');
         const wrong = expected.map((_, index) =>
           expected.map((value, i) => (i === index ? 'failure' : value))
         );
         for (const values of [expected.slice(1), [...expected, 'success'], ...wrong])
           expect(() =>
-            runPackedCommand(process.execPath, [script, 'gate-rust', scope, ...values], options)
+            runPackedCommand(
+              process.execPath,
+              [script, 'gate-rust', scope, 'true', ...values],
+              options
+            )
           ).toThrow('Selected native Rust workers');
       }
     });
@@ -4607,10 +4670,16 @@ describe('required CI gate', () => {
     expect(changes).toContain(
       "scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}"
     );
-    // The Rust job runs for every native scope, the E2E job for every native scope of a pull request.
-    for (const name of ['native-clippy', 'native-workspace-tests']) {
-      expect(job(name)).toContain("if: needs.changes.outputs.native == 'true'");
-    }
+    expect(job('native-clippy')).toContain("if: needs.changes.outputs.native == 'true'");
+    expect(changes).toContain(
+      'rust_tests: ${{ steps.mainfull.outputs.rust_tests || steps.scope.outputs.rust_tests || steps.queue.outputs.rust_tests || steps.seed.outputs.rust_tests }}'
+    );
+    expect(job('code-quality')).toContain(
+      "Test portable CLI style\n        if: needs.changes.outputs.rust_tests == 'true'"
+    );
+    expect(job('native-workspace-tests')).toContain(
+      "ops: ${{ needs.changes.outputs.native_scope == 'ops' }}"
+    );
     const rustGate = job('native-install-gate');
     for (const id of [
       'native-clippy',
@@ -4620,9 +4689,7 @@ describe('required CI gate', () => {
       'native-process-shard-2',
     ])
       expect(rustGate).toContain(`        ${id},`);
-    expect(rustGate).toContain(
-      "id: rust\n        if: needs.changes.outputs.native_scope != 'none'"
-    );
+    expect(rustGate).toContain('RUST_TESTS: ${{ needs.changes.outputs.rust_tests }}');
     expect(rustGate).toContain('CLIPPY_RESULT: ${{ needs.native-clippy.result }}');
     expect(rustGate).toContain('TESTS_RESULT: ${{ needs.native-workspace-tests.result }}');
     expect(rustGate).toContain('NATIVE_RESULT: ${{ steps.process.outcome }}');
@@ -4634,7 +4701,9 @@ describe('required CI gate', () => {
       msrv: 'MSRV_RESULT',
     };
     const rustArguments = RUST_WORKERS.map((worker) => `"$${rustVariables[worker]}"`).join(' ');
-    expect(rustGate).toContain(`ci-scope.mjs gate-rust "$NATIVE_SCOPE" ${rustArguments}`);
+    expect(rustGate).toContain(
+      `ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$RUST_TESTS" ${rustArguments}`
+    );
     const msrvSteps = job('native-clippy').split('Read the declared minimum Rust version')[1]!;
     expect(msrvSteps).toContain('shared-key: native-rust-msrv');
     expect(msrvSteps).toContain(
@@ -4788,7 +4857,9 @@ describe('required CI gate', () => {
       "id: process\n        if: needs.changes.outputs.native_scope != 'none'"
     );
     expect(processGate.indexOf('id: process')).toBeLessThan(processGate.indexOf('id: rust'));
-    expect(processGate).toContain('CONTRACT_RESULT: ${{ steps.rust.outcome }}');
+    expect(processGate).toContain(
+      "CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.rust.outcome }}"
+    );
     expect(processGate).toContain(
       'ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
     );
@@ -4804,7 +4875,7 @@ describe('required CI gate', () => {
       'uses: ./.github/workflows/workspace-partitions.yml'
     );
     expect(job('native-workspace-tests')).toContain(
-      'scope: ${{ needs.changes.outputs.native_scope }}'
+      "scope: ${{ needs.changes.outputs.rust_tests == 'true' && 'full' || 'ops' }}"
     );
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
@@ -5448,8 +5519,12 @@ it('schedules architecture CI for the map, every declaring crate file and releas
   }
   const workflow = readFileSync(`${root}.github/workflows/ci.yml`, 'utf8');
   const job = workflow.split('\n  native-workspace-tests:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
-  expect(job).toContain("if: needs.changes.outputs.native == 'true'");
-  expect(job).toContain('scope: ${{ needs.changes.outputs.native_scope }}');
+  expect(job).toContain(
+    "if: needs.changes.outputs.rust_tests == 'true' || needs.changes.outputs.native_scope == 'ops'"
+  );
+  expect(job).toContain(
+    "scope: ${{ needs.changes.outputs.rust_tests == 'true' && 'full' || 'ops' }}"
+  );
   const workspaceWorkflow = readFileSync(
     `${root}.github/workflows/workspace-partitions.yml`,
     'utf8'

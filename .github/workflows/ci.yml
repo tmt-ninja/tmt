@@ -42,6 +42,7 @@ jobs:
       main_full_admitted: ${{ steps.main.outputs.admitted || 'false' }}
       native: ${{ steps.mainfull.outputs.native || steps.scope.outputs.native || steps.queue.outputs.native || steps.seed.outputs.native }}
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
+      rust_tests: ${{ steps.mainfull.outputs.rust_tests || steps.scope.outputs.rust_tests || steps.queue.outputs.rust_tests || steps.seed.outputs.rust_tests }}
       go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
       wire_contracts: ${{ steps.mainfull.outputs.wire_contracts || steps.scope.outputs.wire_contracts || steps.queue.outputs.wire_contracts || 'false' }}
@@ -182,7 +183,10 @@ jobs:
         run: |
           rustup target add --toolchain 1.97.0 wasm32-unknown-unknown
           cargo check -p tmt-cli-style --no-default-features --target wasm32-unknown-unknown
-          cargo test -p tmt-cli-style --no-default-features --lib
+      - name: Test portable CLI style
+        if: needs.changes.outputs.rust_tests == 'true'
+        working-directory: rust
+        run: cargo test -p tmt-cli-style --no-default-features --lib
       - name: Run code quality checks
         working-directory: typescript
         env:
@@ -549,16 +553,17 @@ jobs:
   native-workspace-tests:
     name: Native Rust workspace tests
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.rust_tests == 'true' || needs.changes.outputs.native_scope == 'ops'
     # Ceiling for the reusable collector; producer/consumers keep contents: read only.
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/workspace-partitions.yml
     with:
-      scope: ${{ needs.changes.outputs.native_scope }}
+      scope: ${{ needs.changes.outputs.rust_tests == 'true' && 'full' || 'ops' }}
+      ops: ${{ needs.changes.outputs.native_scope == 'ops' }}
       save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}
+      partitions: ${{ needs.changes.outputs.rust_tests == 'true' && 4 || 3 }}
 
   # Native process contracts runs as one fixture build and two test shards, so the
   # serial process suite is about half as long on the merge-group path. The shards
@@ -1554,18 +1559,18 @@ jobs:
           node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
       - name: Require every selected Rust worker
         id: rust
-        if: needs.changes.outputs.native_scope != 'none'
         env:
+          RUST_TESTS: ${{ needs.changes.outputs.rust_tests }}
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
           CLIPPY_RESULT: ${{ needs.native-clippy.result }}
           TESTS_RESULT: ${{ needs.native-workspace-tests.result }}
           NATIVE_RESULT: ${{ steps.process.outcome }}
           MSRV_RESULT: ${{ needs.native-clippy.result }}
-        run: node typescript/scripts/ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$CLIPPY_RESULT" "$TESTS_RESULT" "$NATIVE_RESULT" "$MSRV_RESULT"
+        run: node typescript/scripts/ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$RUST_TESTS" "$CLIPPY_RESULT" "$TESTS_RESULT" "$NATIVE_RESULT" "$MSRV_RESULT"
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          CONTRACT_RESULT: ${{ steps.rust.outcome }}
+          CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.rust.outcome }}
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|') && 'success' || needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-2|') && 'success' || needs.docker-e2e-shard-2.result }}

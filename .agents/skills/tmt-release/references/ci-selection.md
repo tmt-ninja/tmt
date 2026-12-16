@@ -67,10 +67,10 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   both sides of renames.
 - Ordered component-map rules select native work. Shared, unknown or unreadable
   inputs retain full verification; prose without build/runtime consumers selects
-  only Code quality. Selection covers every path, recording owner, rule, selection
+  only Code quality on PRs. Selection covers every path, recording owner, rule, selection
   and map digest; summaries detail the first 100 paths and group the rest by rule/count.
 - Scope is `ops` only when every native-selecting path is Ops-owned. It runs
-  Go board and architecture checks, Rust architecture, Unit tests, the runtime
+  Go board and architecture checks, Unit tests, the runtime
   build, native process tests and scoped E2E. Shared, CLI-owned or unknown
   native inputs require full scope.
 - Colab browser source/test/spec trees select Code quality, browser lanes and the gating
@@ -121,11 +121,17 @@ are read-only. Tests still run with `-count=1` on a hit.
 
 ## Worker gates
 
+On PRs, `rust_tests` selects the workspace and portable CLI style tests for
+`rust/`, `extensions/tmt-colab/rust/`, Cargo.toml, Cargo.lock, rust-toolchain
+or rust-toolchain.toml changes. Empty diffs retain the tests. Merge groups and
+main run the full workspace independently of native scope. The Ops producer
+still runs the Go suites on Ops PRs and adds Rust architecture on merge groups.
+
 The Cargo checks cover retained Rust extension and driver inputs, including
 fmt, Clippy, workspace test/build and MSRV. In the full scope, the Clippy worker lints all workspace targets.
 The same worker reads MSRV from `rust/Cargo.toml` and checks every retained package target; extension process
 verification discovers every retained suite without a product blacklist.
-Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
+The aggregate validates workspace evidence even for native scope `none`. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
 
 The [apt action](../../../../.github/actions/apt-install/action.yml) allows three

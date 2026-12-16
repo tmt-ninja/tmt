@@ -510,7 +510,7 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   expect(caller).toContain('needs: changes');
   expect(caller).toContain('uses: ./.github/workflows/workspace-partitions.yml');
   expect(caller).toContain(
-    "partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}"
+    "partitions: ${{ needs.changes.outputs.rust_tests == 'true' && 4 || 3 }}"
   );
   expect(caller).toContain('save-cache: ${{ github.ref');
   const workflow = read('.github/workflows/workspace-partitions.yml');
@@ -581,7 +581,7 @@ it('keeps recovery and bounded failure evidence token-free and gives only the co
   const producer = workflow.split('\n  producer:\n')[1].split('\n  consumers:')[0];
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];
   const aggregate = workflow.split('\n  aggregate:\n')[1];
-  expect(producer.match(/\n      - /g)).toHaveLength(15);
+  expect(producer.match(/\n      - /g)).toHaveLength(16);
   expect(consumers.match(/\n      - /g)).toHaveLength(8);
   expect(aggregate.match(/\n      - /g)).toHaveLength(7);
   expect(workflow.match(/actions: read/g)).toHaveLength(1);
@@ -729,8 +729,9 @@ it('keeps Ops on common setup plus Go and architecture while full scope owns the
       'name: Preserve independent inventory and phase evidence',
       "always() && inputs.scope == 'full'",
     ],
-    ['name: Set up Go for Ops', "inputs.scope == 'ops'"],
-    ['name: Test Ops and architecture', "inputs.scope == 'ops'"],
+    ['name: Set up Go for Ops', 'inputs.ops'],
+    ['name: Test Ops and architecture', 'inputs.ops'],
+    ['name: Test Rust architecture for Ops', "inputs.ops && inputs.scope == 'full'"],
   ]);
   expect(steps).toHaveLength(guards.size);
   for (const step of steps) {
@@ -741,6 +742,9 @@ it('keeps Ops on common setup plus Go and architecture while full scope owns the
       expect(step).toContain(
         'go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...'
       );
+      expect(step).not.toContain('cargo test');
+    }
+    if (name === 'name: Test Rust architecture for Ops') {
       expect(step).toContain('cargo test --locked -p tmt-test-support --test architecture');
     }
   }
