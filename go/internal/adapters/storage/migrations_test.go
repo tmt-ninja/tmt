@@ -42,6 +42,44 @@ func testRoot(t testing.TB) home.Root {
 	return root
 }
 
+func BenchmarkOpenCurrentStorage(b *testing.B) {
+	root := testRoot(b)
+	openAndClose := func() {
+		store, err := Open(b.Context(), root)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	openAndClose() // Exclude first-run migrations and hook queue creation.
+	b.ReportAllocs()
+	for b.Loop() {
+		openAndClose()
+	}
+}
+
+func TestFTS5CheckLeavesTempSchemaUntouched(t *testing.T) {
+	db, err := openSQLitePool(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := checkFTS5(t.Context(), conn); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := conn.QueryRowContext(t.Context(), "PRAGMA temp.schema_version").Scan(&version); err != nil || version != 0 {
+		t.Fatalf("temp schema version = %d, %v, want 0", version, err)
+	}
+}
+
 func TestOpenCurrentSchema(t *testing.T) {
 	root := testRoot(t)
 	store, err := Open(t.Context(), root)
@@ -658,7 +696,7 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 		want[storagePath+owner] = true
 	}
 
-	// Lifecycle TEMP objects and the storage opener's transient FTS5 probe
+	// Lifecycle TEMP objects and the health probe's transient FTS5 probe
 	// are local to a connection. Neither defines persisted database schema.
 	ddl := regexp.MustCompile("(?im)(?:^|[;\n])[\t ]*(?:CREATE[\t ]+(?:(?:UNIQUE|VIRTUAL)[\t ]+)?|(?:ALTER|DROP)[\t ]+)(?:TABLE|INDEX|TRIGGER|VIEW)\\b")
 	embedSQL := regexp.MustCompile("\\b(?:schema[/\\s]|[^\\s]+\\.sql(?:\\s|$))")
@@ -698,7 +736,7 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 					return true
 				}
 				body, _ := strconv.Unquote(literal.Value)
-				if relative == storagePath+"store.go" && body == "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;" {
+				if relative == storagePath+"probe.go" && body == "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;" {
 					return true
 				}
 				if ddl.MatchString(body) {
