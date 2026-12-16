@@ -187,6 +187,35 @@ func (f *fixture) setTeam(t *testing.T, target, team string) {
 	must(t, err)
 }
 
+func TestPagePinOverPrivateManagement(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	before, err := f.membershipHead(t.Context(), id(1))
+	must(t, err)
+	for i, pin := range []bool{true, false} {
+		m := Management{Space: f.Space(), Page: id(1), ID: id(82 + i), Operation: "page.pin", Payload: encode(wire(t, object{"pageId": id(1), "pinned": pin}))}
+		_, raw, err := Manage(t.Context(), f.root, f.exe, m)
+		must(t, err)
+		var ack object
+		must(t, json.Unmarshal(raw, &ack))
+		if ack["operationId"] != m.ID || string(wire(t, ack["membershipHead"])) != string(wire(t, before)) {
+			t.Fatal(ack, before)
+		}
+		if pin {
+			// An omitted value must not silently unpin the page.
+			m.Payload = encode(wire(t, object{"pageId": id(1)}))
+			if _, _, err := Manage(t.Context(), f.root, f.exe, m); err == nil {
+				t.Fatal("accepted missing pinned")
+			}
+		}
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		if c.Pages[0].Pinned != pin {
+			t.Fatal(c.Pages[0])
+		}
+	}
+}
+
 func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
 	members := orderMembers{"open": {}, "unknown": nil, "new": {}}
 	old := []string{"unknown", "gone", "open"}

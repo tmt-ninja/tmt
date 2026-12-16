@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -529,5 +530,94 @@ echo '{"identity":{"name":"editor"}}'
 		if row["pageId"] != receipt["pageId"] || row["revision"] != receipt["membershipHead"].(object)["revision"] || row["by"].(object)["id"] != "editor" {
 			t.Fatal(row, receipt)
 		}
+	}
+}
+
+func TestPagePinsOrderAndLifecycle(t *testing.T) {
+	c, run := testLocalCommand(t)
+	a := run("page", "create", "--title", "A", "--no-open")["pageId"].(string)
+	b := run("page", "create", "--title", "B", "--no-open")["pageId"].(string)
+	before := run("ls")
+	if got := run("pin", a[:8]); len(got) != 4 || got["spaceId"] != before["spaceId"] || got["pageId"] != a || got["pinned"] != true || got["changed"] != true {
+		t.Fatal(got)
+	}
+	run("pin", b)
+	if got := run("pin", a); got["changed"] != false {
+		t.Fatal(got)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		list := run("ls")
+		var pins []string
+		for i, value := range list["pages"].([]any) {
+			p := value.(object)
+			if p["pinned"] == true {
+				if i != len(pins) {
+					t.Fatal(list)
+				}
+				pins = append(pins, p["pageId"].(string))
+			}
+		}
+		if !slices.Equal(pins, want) {
+			t.Fatal(pins, want)
+		}
+	}
+	check(a, b)
+	if after := run("ls"); after["revision"] != before["revision"] || after["revision"] == nil {
+		t.Fatal(after)
+	}
+	if got := run("unpin", a); got["changed"] != true || got["pinned"] != false {
+		t.Fatal(got)
+	}
+	check(b)
+	run("pin", a)
+	check(b, a)
+	run("archive", b)
+	check(a)
+	if err := c.local(t.Context(), []string{"pin", b}); err == nil || err.Error() != "COLAB_PAGE_ARCHIVED" {
+		t.Fatal(err)
+	}
+	if got := run("unpin", b); got["changed"] != false {
+		t.Fatal(got)
+	}
+	run("unarchive", b)
+	check(a)
+	run("delete", a, "--yes")
+	check()
+	if err := c.local(t.Context(), []string{"pin", a}); err == nil || err.Error() != "COLAB_PAGE_DELETED" {
+		t.Fatal(err)
+	}
+	c.json = false
+	c.out.(*bytes.Buffer).Reset()
+	if err := c.local(t.Context(), []string{"pin", b}); err != nil || !strings.Contains(c.out.(*bytes.Buffer).String(), "status  pinned") {
+		t.Fatal(err, c.out)
+	}
+}
+
+func TestPagePinLimitKeepsTheFirstTwenty(t *testing.T) {
+	c, run := testLocalCommand(t)
+	var ids []string
+	for i := 0; i < 21; i++ {
+		id := run("page", "create", "--title", fmt.Sprint("Page ", i), "--no-open")["pageId"].(string)
+		ids = append(ids, id)
+		if i < 20 {
+			run("pin", id)
+		}
+	}
+	if err := c.local(t.Context(), []string{"pin", ids[20]}); !errors.Is(err, colabstore.ErrCapacity) {
+		t.Fatal(err)
+	}
+	if got := run("pin", ids[0]); got["changed"] != false {
+		t.Fatal(got)
+	}
+	for i, value := range run("ls")["pages"].([]any) {
+		row := value.(object)
+		if row["pageId"] != ids[i] || (row["pinned"] == true) != (i < 20) {
+			t.Fatal(i, row)
+		}
+	}
+	run("unpin", ids[0])
+	if got := run("pin", ids[20]); got["changed"] != true {
+		t.Fatal(got)
 	}
 }

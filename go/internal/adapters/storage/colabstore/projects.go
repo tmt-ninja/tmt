@@ -88,7 +88,7 @@ func addProject(ctx context.Context, tx *sql.Tx, name string) error {
 	return ensureProject(ctx, tx, name)
 }
 
-const spacePins = 20
+const MaxPagePins = 20
 
 // ProjectChange replaces one page's whole project set.
 type ProjectChange struct {
@@ -138,7 +138,7 @@ func (s *Store) SetPinned(ctx context.Context, page string, pinned bool) error {
 		_, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page)
 	case held:
 		return nil
-	case total >= spacePins:
+	case total >= MaxPagePins:
 		return ErrCapacity
 	default:
 		_, err = tx.ExecContext(ctx, "INSERT INTO page_pins(page,seq) SELECT ?, COALESCE(MAX(seq),0)+1 FROM page_pins", page)

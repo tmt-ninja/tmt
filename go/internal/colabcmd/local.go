@@ -72,6 +72,12 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) >= 3 && args[0] == "question" {
 		return c.question(ctx, args[1], args[2], args[3:])
 	}
+	if len(args) > 0 && (args[0] == "pin" || args[0] == "unpin") {
+		if len(args) != 2 {
+			return errInputInvalid
+		}
+		return c.pin(ctx, args[1], args[0] == "pin")
+	}
 	// Deleting is permanent, so it needs --yes.
 	if len(args) > 0 && args[0] == "delete" {
 		if !slices.Contains(args, "--yes") {
@@ -739,4 +745,67 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		}
 		return c.print(out)
 	})
+}
+
+func (c *command) pin(ctx context.Context, selector string, pin bool) error {
+	var space, id string
+	var changed bool
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		space = catalog.Space
+		id, err = resolvePage(catalog, selector)
+		if err != nil {
+			return err
+		}
+		count := 0
+		for _, row := range catalog.Pages {
+			if row.Pinned {
+				count++
+			}
+			if row.ID == id {
+				if pin && row.Archived {
+					return errors.New("COLAB_PAGE_ARCHIVED")
+				}
+				changed = row.Pinned != pin
+			}
+		}
+		if changed && pin && count >= colabstore.MaxPagePins {
+			return colabstore.ErrCapacity
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	status, held := "unchanged", "no"
+	if pin {
+		held = "yes"
+	}
+	if changed {
+		payload, err := json.Marshal(object{"pageId": id, "pinned": pin})
+		if err != nil {
+			return err
+		}
+		m := serve.Management{Space: space, Page: id, ID: newID(), Operation: "page.pin", Payload: base64.RawURLEncoding.EncodeToString(payload)}
+		_, raw, err := serve.Manage(ctx, c.root, c.exe, m)
+		if err != nil {
+			return err
+		}
+		var ack struct{ OperationID string }
+		if json.Unmarshal(raw, &ack) != nil || ack.OperationID != m.ID {
+			return errors.New("COLAB_OUTCOME_UNKNOWN")
+		}
+		status = "unpinned"
+		if pin {
+			status = "pinned"
+		}
+	}
+	if c.json {
+		return c.print(object{"spaceId": space, "pageId": id, "pinned": pin, "changed": changed})
+	}
+	_, err = fmt.Fprintf(c.out, "PIN\n  page    %s\n  pinned  %s\n  status  %s\n", id, held, status)
+	return err
 }

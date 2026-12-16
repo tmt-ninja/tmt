@@ -189,6 +189,12 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
+	if m.Operation == "page.pin" {
+		if m.Actor != "" || m.Revision != "" {
+			return nil, colabstore.ErrInvalid
+		}
+		return s.applyDisplay(ctx, m.ID, m.Operation, m.Page, payload)
+	}
 	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 	if err != nil {
 		return nil, err
