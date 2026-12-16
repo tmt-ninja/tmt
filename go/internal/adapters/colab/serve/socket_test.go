@@ -1183,7 +1183,14 @@ func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testin
 	f.create(t)
 	f.register(t, 2)
 	f.register(t, 4)
+	live := f.dial(t, 4)
+	f.hello(t, live, 4)
+	f.send(t, live, "usage", object{})
+	receive(t, live, "usageresult")
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if got := receive(t, live, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
 	c := f.dial(t, 4)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

@@ -7,8 +7,13 @@ import (
 	"strconv"
 )
 
-func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*colabmodel.Authority, binding, error) {
-	var empty binding
+type admittedDevice struct {
+	binding
+	chain *colabmodel.CertificateChain
+}
+
+func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*colabmodel.Authority, admittedDevice, error) {
+	var empty admittedDevice
 	if _, err := c.Key(); err != nil {
 		return nil, empty, err
 	}
@@ -31,7 +36,7 @@ func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c Dev
 			return nil, empty, err
 		}
 	}
-	cert, err := checkBinding(ctx, tx, a, b)
+	cert, chain, err := checkBinding(ctx, tx, a, b)
 	now := uint64(s.now().UnixMilli())
 	if err != nil || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(c.ID) {
 		return nil, empty, ErrDenied
@@ -42,7 +47,7 @@ func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c Dev
 			return nil, empty, err
 		}
 	}
-	return a, b, nil
+	return a, admittedDevice{b, chain}, nil
 }
 
 func (s *Store) AdmitDevice(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64) error {
@@ -58,31 +63,32 @@ func (s *Store) AdmitDevice(ctx context.Context, key *Keyring, c DeviceContext, 
 }
 
 // AppendDevice keeps live admission, signed routing, replay and fork freezes
-// in the same immediate transaction. Sync never decodes the Yjs payload.
-func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext, e Envelope, checkpoint bool) (Accepted, error) {
+// in the same immediate transaction. An update returns the verified writer
+// chain for live subscribers. Sync never decodes the Yjs payload.
+func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext, e Envelope, checkpoint bool) (Accepted, *colabmodel.CertificateChain, error) {
 	if !e.valid() || e.Stream.ID != c.ID || e.Stream.Page == colabmodel.SpaceScopePage {
-		return 0, ErrInvalid
+		return 0, nil, ErrInvalid
 	}
 	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
 	if err != nil {
-		return 0, ErrInvalid
+		return 0, nil, ErrInvalid
 	}
 	h, err := obj.Header()
 	if err != nil || h.CoveredDevice != nil {
-		return 0, ErrInvalid
+		return 0, nil, ErrInvalid
 	}
 	hash, err := obj.Hash()
 	if err != nil || hash != e.Hash {
-		return 0, ErrInvalid
+		return 0, nil, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer tx.Rollback()
 	a, b, err := s.admitDevice(ctx, tx, key, c, e.Stream.Page, e.Stream.Epoch)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	kind := "update"
 	if checkpoint {
@@ -90,24 +96,23 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 	}
 	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 	if !a.Policy.Writable() || h.Context != expected || !obj.VerifyAuthor(b.Signing) {
-		return 0, ErrDenied
+		return 0, nil, ErrDenied
 	}
-	var accepted Accepted
 	if checkpoint {
-		return s.commitCheckpoint(ctx, tx, e, nil)
-	} else {
-		accepted, err = s.appendIn(ctx, tx, e, false)
+		accepted, err := s.commitCheckpoint(ctx, tx, e, nil)
+		return accepted, nil, err
 	}
+	accepted, err := s.appendIn(ctx, tx, e, false)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err = tx.Commit(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if accepted == 0 {
-		return 0, ErrConflict
+		return 0, nil, ErrConflict
 	}
-	return accepted, nil
+	return accepted, b.chain, nil
 }
 
 type Bootstrap struct {
@@ -127,7 +132,7 @@ func (s *Store) BootstrapOwner(ctx context.Context, key *Keyring, c DeviceContex
 	if err != nil {
 		return nil, err
 	}
-	if err = forwardWraps(ctx, tx, key, b, a.Head.Revision); err != nil {
+	if err = forwardWraps(ctx, tx, key, b.binding, a.Head.Revision); err != nil {
 		return nil, err
 	}
 	result, err := bootstrapPage(ctx, tx, key, a, page, epoch, after, wrapTarget{c.ID, b.Encryption, "member", a.Head.OwnerMember.ID, a.Head.OwnerMember.EncryptionKey})

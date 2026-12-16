@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"net/http"
 	"strings"
@@ -33,7 +32,12 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 			return
 		}
 		s.writer.Lock()
+		s.hub.Lock()
 		changed, err := s.owner.RevokeRemote(ctx, e.ID, e.Grant, uint64(time.Now().UnixMilli()))
+		if err == nil && changed {
+			s.refreshPeers(ctx, nil, e.ID)
+		}
+		s.hub.Unlock()
 		s.writer.Unlock()
 		if err != nil {
 			deny(w, 503)
@@ -41,17 +45,6 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 		}
 		if changed {
 			s.nudgeRekey()
-			var sockets []*websocket.Conn
-			s.hub.Lock()
-			for peer := range s.peers {
-				if peer.device.ID == e.ID {
-					sockets = append(sockets, peer.conn)
-				}
-			}
-			s.hub.Unlock()
-			for _, socket := range sockets {
-				_ = socket.CloseNow()
-			}
 		}
 	default:
 		deny(w, 400)

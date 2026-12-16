@@ -271,3 +271,24 @@ func TestNarrowingOtherPageEndsIdleLinkReader(t *testing.T) {
 	}
 	f.session(t, r, 403)
 }
+
+func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.addLink(t, id(50), [32]byte{5})
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})
+	if got := receive(t, c, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	if catalog.Pages[0].Epoch != "2" {
+		t.Fatal("missing new owner epoch")
+	}
+}

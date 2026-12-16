@@ -117,23 +117,23 @@ func saveBinding(ctx context.Context, tx *sql.Tx, b binding) error {
 	return err
 }
 
-func checkBinding(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, b binding) (colabmodel.Certificate, error) {
+func checkBinding(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, b binding) (colabmodel.Certificate, *colabmodel.CertificateChain, error) {
 	chain, err := deviceChain(ctx, tx, b.Context.ID)
 	if err != nil {
-		return colabmodel.Certificate{}, ErrDenied
+		return colabmodel.Certificate{}, nil, ErrDenied
 	}
 	cert, err := chain.Certificate()
 	var initial []byte
 	if err != nil || cert.DeviceID != b.Context.ID || cert.Space != a.Space || cert.SigningKey != b.Signing || cert.EncryptionKey != b.Encryption || cert.IssuerKind != "member" || cert.IssuerID != a.Head.OwnerMember.ID {
-		return cert, ErrDenied
+		return cert, nil, ErrDenied
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT hash FROM membership_log WHERE revision=?", sequence(1)).Scan(&initial); err != nil {
-		return cert, err
+		return cert, nil, err
 	}
 	if len(initial) != 32 || chain.Verify([32]byte(initial), cert, a.Head.OwnerMember.SigningKey) != nil {
-		return cert, ErrDenied
+		return cert, nil, ErrDenied
 	}
-	return cert, nil
+	return cert, chain, nil
 }
 
 func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r Registration) ([]byte, error) {
@@ -166,7 +166,7 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 		if b.Signing != sign || b.Encryption != enc {
 			return nil, ErrConflict
 		}
-		cert, err := checkBinding(ctx, tx, a, b)
+		cert, _, err := checkBinding(ctx, tx, a, b)
 		if err != nil || now < cert.IssuedAt {
 			return nil, ErrDenied
 		}

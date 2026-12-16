@@ -265,16 +265,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
 	}
 	if err == nil {
-		s.disconnect(m.Page)
+		s.refreshPeers(ctx, []string{m.Page}, "")
 		switch m.Operation {
 		case "page.share":
-			// Revoking a multi-page link rotates the other pages too.
-			// Idle sockets would otherwise stay open until their next write.
-			for p := range s.peers {
-				if p.scope.Page != "" && p.scope.Page != m.Page && p.admit(ctx, p.scope) != nil {
-					p.conn.CloseNow()
-				}
-			}
 			// A narrowing also revokes links and advances epochs: the
 			// acknowledgment is the head its last statement made.
 			return managementAck(m.ID, json.RawMessage(data))
@@ -283,6 +276,29 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 		}
 	}
 	return json.RawMessage(data), err
+}
+
+// refreshPeers runs under the hub lock after membership changes. A link
+// can rotate more pages than the request names. Tell remaining paired
+// owners to reopen on the new epoch instead of resuming their old cursors.
+func (s *Server) refreshPeers(ctx context.Context, changed []string, revoked string) {
+	for p := range s.peers {
+		if revoked != "" && p.device.ID == revoked {
+			p.conn.CloseNow()
+			continue
+		}
+		if p.scope.Page == "" {
+			continue
+		}
+		err := p.admit(ctx, p.scope)
+		if err == nil && !slices.Contains(changed, p.scope.Page) {
+			continue
+		}
+		if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
+			_ = p.send(p.scope, "error", object{"code": "STALE_EPOCH"})
+		}
+		p.conn.CloseNow()
+	}
 }
 
 func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
@@ -424,9 +440,7 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range pages {
-		s.disconnect(page)
-	}
+	s.refreshPeers(ctx, pages, "")
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
 		return nil, colabstore.ErrInvalid
@@ -472,9 +486,7 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range req.Pages {
-		s.disconnect(page)
-	}
+	s.refreshPeers(ctx, req.Pages, "")
 	return managementAck(m.ID, json.RawMessage(data))
 }
 

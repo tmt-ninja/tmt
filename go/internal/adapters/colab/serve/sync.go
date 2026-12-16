@@ -564,10 +564,12 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	var accepted colabstore.Accepted
+	var chain *colabmodel.CertificateChain
 	if session != nil {
+		chain = session.chain
 		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
 	} else {
-		accepted, err = s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
+		accepted, chain, err = s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
 	}
 	if err != nil {
 		s.hub.Unlock()
@@ -576,7 +578,14 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	settle = session != nil && accepted == colabstore.New
 	err = p.send(f.scope, "receipt", object{"streamId": f.Stream, "seq": f.Seq, "envelopeHash": f.Hash})
 	if accepted == colabstore.New && !checkpoint {
-		s.broadcast(ctx, f.scope, e, nil)
+		// A subscriber can predate this writer's registration. Include the
+		// issuer proof admitted with the append, as for CLI publications.
+		rawChain, encodeErr := chain.JSON()
+		if encodeErr != nil {
+			s.disconnect(f.Page)
+		} else {
+			s.broadcast(ctx, f.scope, e, []object{{"deviceId": writer, "chain": encode(rawChain)}})
+		}
 	}
 	// A stored checkpoint is announced to every page socket, never broadcast:
 	// peers hold the updates it covers and only learn its cut.
