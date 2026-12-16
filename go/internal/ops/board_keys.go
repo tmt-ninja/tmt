@@ -360,6 +360,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.chooseLiveWindow(a.liveWindowChoice().Next())
 		return
 	}
+	if key.Code == tui.FKey(12) && key.Modifiers == 0 && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["f12"] == nil {
+		a.showPerformance = !a.showPerformance
+		return
+	}
 	if a.flowKey(key) {
 		return
 	}

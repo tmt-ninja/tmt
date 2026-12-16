@@ -45,6 +45,7 @@ type loopBoard interface {
 // resize or a resume. The terminal and lanes are its hooks.
 type boardLoop struct {
 	board loopBoard
+	meter frameMeter
 	// input carries each terminal read's events together, so a committed
 	// IME string or a fast burst arrives as one batch.
 	input   <-chan []tui.Event
@@ -225,6 +226,9 @@ func (l *boardLoop) run() int {
 	schedule := func() {
 		animate = nil
 		if delay := board.AnimationDelay(); delay > 0 {
+			if l.meter.degraded {
+				delay = l.meter.delay(delay, time.Now())
+			}
 			animate = time.After(delay)
 		}
 	}
@@ -296,10 +300,14 @@ func (l *boardLoop) run() int {
 		}
 		switch wake.kind {
 		case wakeAnimate:
-			frame := board.Animate(uint64(time.Now().UnixMilli()))
+			started := time.Now()
+			frame := board.Animate(uint64(started.UnixMilli()))
 			if frame == nil {
 				animate = nil
 				goto waitEvent
+			}
+			if l.meter.enabled {
+				l.meter.ready(started, time.Now())
 			}
 			if l.pulse != nil && l.pulse(frame) != nil {
 				return 1
@@ -328,6 +336,9 @@ func (l *boardLoop) run() int {
 			renewMouse = event.Kind == tui.EventFocusGained
 			l.apply(event)
 			l.drain(event)
+			if l.meter.enabled {
+				l.meter.input = lastInput
+			}
 			dirty, cause = true, "input"
 		case wakeLane:
 			if board.Apply(wake.event) && !dirty {

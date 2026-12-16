@@ -247,10 +247,11 @@ type boardApp struct {
 	// form is the staged workspace form, shown or kept.
 	form *workspaceDraft
 	// recovery is the Workspace snapshots window.
-	recovery       *recoveryController
-	driverChipArea *tui.Rect
-	webArea        *tui.Rect
-	rowsEnd        uint16
+	recovery        *recoveryController
+	driverChipArea  *tui.Rect
+	webArea         *tui.Rect
+	showPerformance bool
+	rowsEnd         uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

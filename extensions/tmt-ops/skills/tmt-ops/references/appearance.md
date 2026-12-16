@@ -514,6 +514,18 @@ loading, overlays, active search and typing disable the strip controls as well.
 Reader focus keeps mouse tab selection available. Explicitly unbound shortcuts
 show no fabricated key. Pointer controls use only their current visible rectangles.
 
+Press `F12` outside an editor, dialog or terminal to toggle frame statistics
+for this session. A configured F12 binding takes precedence. The footer shows
+paint time, frame bytes written over the past second and time from handling
+the last input batch to having its frame ready, before terminal output.
+On narrow boards P means paint and I means input. Notices take priority.
+Statistics update with existing frames and never wake an idle board.
+
+`DEGRADED` means three consecutive terminal writes each took at least 33 ms.
+Only animation updates are spaced further apart, with a 100 ms minimum delay.
+Three faster writes or two seconds without a write restore normal pacing.
+This protection also works when statistics are hidden.
+
 With Agents tree focus, `s` opens Add agent. Configured bindings take precedence.
 You can also use Manage on a squad or the Common pool. Choose Scan to list
 running agents on the caller's host (or its tmux socket in a popup). Use

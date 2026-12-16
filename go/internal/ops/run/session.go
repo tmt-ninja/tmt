@@ -266,14 +266,16 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 	reload()
 	var terminal terminalWorker
 	defer terminal.stop()
+	var loop *boardLoop
 	write := func(frame *tui.Buffer) error {
+		if board.PerformanceVisible() {
+			board.PaintPerformance(frame, loop.meter.sample(time.Now()))
+		}
 		if text := output.paint(board, frame); text != "" {
-			_, err := out.WriteString(beginFrame + text + endFrame)
-			return err
+			return loop.meter.write(out, beginFrame+text+endFrame, time.Now)
 		}
 		return nil
 	}
-	var loop *boardLoop
 	loop = &boardLoop{
 		board:   board,
 		input:   input,
@@ -285,7 +287,14 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 			return term.GetSize(int(out.Fd()))
 		},
 		frame: func(width, height uint16) error {
+			var started time.Time
+			if loop.meter.enabled {
+				started = time.Now()
+			}
 			frame := board.Draw(width, height)
+			if loop.meter.enabled {
+				loop.meter.ready(started, time.Now())
+			}
 			terminal.sync(board.SyncTerminal())
 			// sync starts a new worker, with a new channel, for each framed
 			// terminal: the loop listens to the current one.
@@ -308,6 +317,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		apply: func(event tui.Event) {
 			gate.typed(time.Now())
 			trace.Input(board, event)
+			loop.meter.enabled = board.PerformanceEnabled()
 		},
 		submitActions: actions.Submit,
 		submitRuns:    runs.Submit,
