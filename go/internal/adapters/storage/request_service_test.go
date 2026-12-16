@@ -650,7 +650,7 @@ func TestTalkRestrictedBeforeStorage(t *testing.T) {
 			store, service, input := roomDispatchFixture(t)
 			editResumeFixture(t, store, "INSERT INTO orchestration_settings VALUES (1,9,'UTC')")
 			editResumeFixture(t, store, `INSERT INTO orchestration_plans(id,name,revision,priority,enabled,schedule,fields)
- VALUES (?,'Outbound',1,1,1,'{"kind":"always"}',?)`, orchPlanID, `{"sending":"`+sending+`"}`)
+ VALUES (?,'Outbound',1,1,1,'{"kind":"always"}',?)`, orchPlanID, `{"sending":"`+sending+`","talkLimit":1}`)
 			editResumeFixture(t, store, `INSERT INTO orchestration_plan_targets(plan_id,position,target) VALUES (?,0,'{"kind":"all"}')`, orchPlanID)
 			to := bindingOtherID
 			req := inboxRequest("req_abcdef01-0000-4000-8000-000000000001")
@@ -670,6 +670,30 @@ func TestTalkRestrictedBeforeStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertDispatchRows(t, store, 0, 1)
+			check := func(reason string) {
+				t.Helper()
+				got, err := store.ReadJournal(t.Context(), core.OrchJournalQuery{Subject: core.OrchJournalSubject{Kind: core.OrchSubjectRequest, ID: string(req.RequestID)}, NowMs: 10000, Limit: 10})
+				if err != nil || len(got.Items) != 1 || got.Items[0].Reason != reason {
+					t.Errorf("want %s, got %+v %v", reason, got, err)
+				}
+			}
+			check("route_grant")
+			req.RequestID = "req_abcdef01-0000-4000-8000-000000000002"
+			req.AttemptID = "second"
+			req.PreambleEvery = 1
+			prepared, err := service.Enqueue(t.Context(), req)
+			if err != nil || prepared.InjectPreamble || prepared.DigestUntilMs != nil {
+				t.Errorf("held: %+v %v", prepared, err)
+			}
+			check("talk_limit")
+			var status core.AttemptStatus
+			var wait, cadence bool
+			var revision, expires uint64
+			err = store.db.QueryRowContext(t.Context(), `SELECT status,wait_active,cadence_reserved,recipient_attention_revision,expires_at_ms
+				FROM request_attempts JOIN orchestration_talk_holds USING(request_id) WHERE request_id=?`, req.RequestID).Scan(&status, &wait, &cadence, &revision, &expires)
+			if err != nil || status != core.AttemptPrepared || wait || cadence || revision != 0 || expires != 10000+core.RetentionDayMs {
+				t.Fatalf("held attempt %s %v %v %d %d %v", status, wait, cadence, revision, expires, err)
+			}
 		})
 	}
 }

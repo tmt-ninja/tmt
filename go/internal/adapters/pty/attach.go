@@ -18,6 +18,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
+var ErrTerminalRestore = errors.New("terminal restoration failed")
+
 type AttachKind uint8
 
 const (
@@ -91,7 +93,9 @@ func (c *TerminalConnection) AttachWithResizeNotice(ctx context.Context, input, 
 		return AttachEnd{}, err
 	}
 	defer func() {
-		returned = errors.Join(returned, withTerminal(input, func(fd int) error { return term.Restore(fd, state) }))
+		if err := withTerminal(input, func(fd int) error { return term.Restore(fd, state) }); err != nil {
+			returned = errors.Join(returned, ErrTerminalRestore, err)
+		}
 	}()
 	return withAttachScreen(output, func() (AttachEnd, error) {
 		return c.relay(ctx, input, output, signals, detachOthers, func() (ptyprotocol.Size, error) {

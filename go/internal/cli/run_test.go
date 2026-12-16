@@ -350,8 +350,8 @@ func TestForegroundExitRefreshesOnlyExactLateAdmission(t *testing.T) {
 			current.Session.ProviderSessionID, current.Session.LastTransition = &session, &transition
 			test.change(&current)
 			store := &foregroundEndFixture{current: current}
-			if err := settleForeground(t.Context(), store, original, core.DriverClaude); err != nil {
-				t.Fatal(err)
+			if replaced, err := recordForegroundExit(t.Context(), store, original, core.DriverClaude); err != nil || replaced == test.match {
+				t.Fatalf("replaced=%v error=%v", replaced, err)
 			}
 			expected := original
 			if test.match {
@@ -407,7 +407,7 @@ func TestReapedLauncherSettlesOnlyAGoneForeground(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			if err := settleReapedForeground(ctx, store, binding, core.DriverCodex, launcherPID, observe); err != nil {
+			if _, err := settleReapedForeground(ctx, store, binding, core.DriverCodex, launcherPID, observe); err != nil {
 				t.Fatal(err)
 			}
 			wantCalls := 1
@@ -480,7 +480,7 @@ func TestReapedCodexSettlesExactLifecycleChanges(t *testing.T) {
 			current.Session.ProviderSessionID, current.Session.LastTransition = &next, &resumed
 			tc.change(&current)
 			store := &foregroundEndFixture{current: current}
-			if err := settleReapedForeground(t.Context(), store, original, core.DriverCodex, launcherPID, nil); err != nil {
+			if _, err := settleReapedForeground(t.Context(), store, original, core.DriverCodex, launcherPID, nil); err != nil {
 				t.Fatal(err)
 			}
 			expected := original
@@ -527,7 +527,7 @@ func TestReapedAgySettlesExactContinuedChild(t *testing.T) {
 				want = original
 			}
 			store := &foregroundEndFixture{current: current}
-			if err := settleReapedForeground(t.Context(), store, original, core.DriverAgy, int(child.PID), nil); err != nil {
+			if _, err := settleReapedForeground(t.Context(), store, original, core.DriverAgy, int(child.PID), nil); err != nil {
 				t.Fatal(err)
 			}
 			if len(store.ends) != 1 || !reflect.DeepEqual(store.ends[0].Expected, want) ||

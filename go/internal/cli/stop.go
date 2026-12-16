@@ -76,7 +76,7 @@ func warnRunningTerminals(w io.Writer, left []string) error {
 	return warn(w, fmt.Sprintf("its terminals %s were still running; each ends once its member is gone", strings.Join(left, ", ")))
 }
 
-func (app application) runStop(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) (report output.Report) {
+func (app application) runStop(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	if app.store == nil {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
@@ -85,9 +85,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 		app.store = store
 		defer func() {
 			if err := store.Close(); err != nil {
-				if _, failed := report.(*output.Failure); !failed {
-					report = bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
-				}
+				_ = warn(stderr, "could not close member state cleanly; inspect identity status before retrying.")
 			}
 		}()
 	}
@@ -122,7 +120,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			_, _ = io.WriteString(stderr, "Waiting for the agent to stop…\n")
 		}
 	}
-	report, _ = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting)
+	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
 		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}

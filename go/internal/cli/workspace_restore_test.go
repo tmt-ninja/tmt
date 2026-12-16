@@ -30,6 +30,18 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+func TestRestorePlaceholderReason(t *testing.T) {
+	pane, reason := "%4", "shell changed"
+	for _, layout := range []bool{false, true} {
+		r := workspaceRestoreReport{LayoutOnly: layout}
+		r.Sessions = []workspace.RestoreSessionResult{{Name: "work", Action: "created", RetainedBootstrap: &pane, RetainedReason: &reason}}
+		var out bytes.Buffer
+		if err := r.Human(&out); err != nil || strings.Contains(out.String(), `"work": created`) != layout || !strings.Contains(out.String(), `"work": its placeholder shell %4 was left in place (shell changed); close it yourself`) {
+			t.Fatalf("layout %t: %s %v", layout, out.String(), err)
+		}
+	}
+}
+
 func TestWorkspaceRestorePreflightRequiresExactShrinkConsentWithoutHostEffects(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	socket := filepath.Join(root.Dir, "missing.sock")

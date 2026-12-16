@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
 
 const (
@@ -109,18 +110,23 @@ func reclaimFreePages(r records) error {
 }
 
 func expireAttempts(r records, now uint64) error {
-	rows, err := r.query(`SELECT attempt_id, status, wait_active, cadence_reserved
-		FROM request_attempts WHERE expires_at_ms <= ?
+	rows, err := r.query(`SELECT attempt_id, status, wait_active, cadence_reserved, h.request_id, h.to_id
+		FROM request_attempts LEFT JOIN orchestration_talk_holds h USING(request_id) WHERE expires_at_ms <= ?
 			AND (wait_active = 1 OR status IN ('prepared', 'sending'))
 		ORDER BY expires_at_ms, attempt_id LIMIT ?`, now, cleanupBatchSize)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var expired []core.AttemptTransition
+	type expiration struct {
+		core.AttemptTransition
+		request   *core.RequestID
+		recipient *core.IdentityID
+	}
+	var expired []expiration
 	for rows.Next() {
-		change := core.AttemptTransition{AtMs: now}
-		if err := rows.Scan(&change.AttemptID, &change.From, &change.ReleaseWait, &change.CadenceReserved); err != nil {
+		change := expiration{AttemptTransition: core.AttemptTransition{AtMs: now}}
+		if err := rows.Scan(&change.AttemptID, &change.From, &change.ReleaseWait, &change.CadenceReserved, &change.request, &change.recipient); err != nil {
 			return err
 		}
 		switch change.From {
@@ -135,6 +141,8 @@ func expireAttempts(r records, now uint64) error {
 		return err
 	}
 	requests := requestRows{r}
+	var zone string
+	var revision uint64
 	for _, change := range expired {
 		if change.To == "" {
 			if err := requests.ReleaseWait(change.AttemptID, now); err != nil {
@@ -142,7 +150,30 @@ func expireAttempts(r records, now uint64) error {
 			}
 			continue
 		}
-		if err := changeAttempt(r, &change); err != nil {
+		if change.From == core.AttemptPrepared && change.request != nil {
+			// Keep the hold for history. Only the prepared -> failed
+			// transition journals its expiry, in this same transaction.
+			if zone == "" {
+				if err := r.one(`SELECT COALESCE((SELECT revision FROM orchestration_settings WHERE id=1),0),
+					COALESCE((SELECT time_zone FROM orchestration_settings WHERE id=1),'')`).Scan(&revision, &zone); err != nil {
+					return err
+				}
+				if zone == "" {
+					zone, err = jobcalendar.LocalZone()
+					if err != nil {
+						zone = "UTC"
+					}
+				}
+			}
+			if err := appendOrchJournal(r, core.OrchJournalEntry{
+				RecordedAtMs: now, Subject: core.OrchJournalSubject{Kind: core.OrchSubjectRequest, ID: string(*change.request)},
+				RecipientID: change.recipient, Action: core.OrchActionDelay, Outcome: core.OrchOutcomeFailed, Reason: "talk_hold_expired",
+				ConfigurationRevision: revision, TimeZone: zone, Sources: []core.OrchDecisionSource{},
+			}); err != nil {
+				return err
+			}
+		}
+		if err := changeAttempt(r, &change.AttemptTransition); err != nil {
 			return err
 		}
 	}

@@ -239,11 +239,9 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
 	if !resume && clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive {
-		entry, failure := app.attachTarget(ctx, root, string(started.IdentityID))
-		if failure != nil || entry.binding.ID != started.BindingID ||
-			entry.binding.PaneID != started.Pane || entry.binding.Server.Socket != started.Socket {
-			message := "The member started, but the exact terminal could not be attached. Inspect it before attaching again."
-			return publish(stdout, stderr, bindingFailure("ATTACH_FAILED", message, 1), false)
+		entry, failure := app.attachTarget(ctx, root, string(started.IdentityID), &started)
+		if failure != nil {
+			return publish(stdout, stderr, failure, false)
 		}
 		return app.attachEntry(ctx, root, entry, false, out, stdout, stderr)
 	}
