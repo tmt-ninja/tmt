@@ -475,9 +475,9 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 
 // Source search returns exact line bytes that can be used in a fenced patch.
 type readSelection struct {
-	legacy         bool
-	pattern, lines string
-	context        int
+	legacy              bool
+	pattern, lines, out string
+	context             int
 }
 
 func (s readSelection) active() bool { return s.pattern != "" || s.lines != "" }
@@ -486,22 +486,28 @@ func parseReadSelection(args []string) (readSelection, error) {
 	var s readSelection
 	seen := map[string]bool{}
 	for len(args) > 0 {
-		key := args[0]
+		key, value, joined := strings.Cut(args[0], "=")
 		args = args[1:]
 		if seen[key] {
 			return s, colabstore.ErrInvalid
 		}
 		seen[key] = true
-		if key == "--legacy" {
+		if key == "--legacy" && !joined {
 			s.legacy = true
 			continue
 		}
-		if len(args) == 0 || args[0] == "" {
+		if !joined {
+			if len(args) == 0 {
+				return s, colabstore.ErrInvalid
+			}
+			value, args = args[0], args[1:]
+		}
+		if value == "" {
 			return s, colabstore.ErrInvalid
 		}
-		value := args[0]
-		args = args[1:]
 		switch key {
+		case "--out":
+			s.out = value
 		case "--grep":
 			if len(value) > 4096 || !utf8.ValidString(value) {
 				return s, colabstore.ErrInvalid
@@ -522,7 +528,7 @@ func parseReadSelection(args []string) (readSelection, error) {
 			return s, colabstore.ErrInvalid
 		}
 	}
-	if seen["--context"] && !seen["--grep"] || seen["--grep"] && seen["--lines"] {
+	if seen["--context"] && !seen["--grep"] || seen["--grep"] && (seen["--lines"] || seen["--out"]) {
 		return s, colabstore.ErrInvalid
 	}
 	return s, nil

@@ -2,14 +2,21 @@ package page
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type FileInfo struct {
@@ -263,4 +270,116 @@ func (v *View) OwnerWriters() map[string]bool {
 		}
 	}
 	return out
+}
+
+var ErrSourcePublication = errors.New("source export failed")
+
+// PublishSource links a complete private file into the requested directory.
+// Both the staged and final names must refer to the file we wrote.
+func PublishSource(path string, raw []byte) (FileInfo, error) {
+	if path == "" || path == "." || strings.HasSuffix(path, "/") || strings.HasSuffix(path, "/.") || slices.Contains(strings.Split(path, "/"), "..") || !utf8.ValidString(path) {
+		return FileInfo{}, os.ErrInvalid
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return FileInfo{}, err
+	}
+	if !utf8.ValidString(dir) {
+		return FileInfo{}, os.ErrInvalid
+	}
+	parent, err := sys.OpenReadOnlyNoFollow(dir)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	defer parent.Close()
+	leaf := filepath.Base(abs)
+	if err := linkSource(parent, leaf, raw); err != nil {
+		return FileInfo{}, errors.Join(ErrSourcePublication, err)
+	}
+	return FileInfo{Name: filepath.Join(dir, leaf), SizeBytes: len(raw), Sha256: sha(raw)}, nil
+}
+
+func linkSource(parent *os.File, leaf string, raw []byte) (err error) {
+	name := ".tmt-colab-source-" + rand.Text()
+	if err := sys.MakeDirectoryEntry(parent, name, 0700); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, sys.UnlinkEntry(parent, name, true)) }()
+	stage, err := sys.OpenEntryNoFollow(parent, name, os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	stageInfo, err := stage.Stat()
+	if err != nil {
+		return err
+	}
+	if !stageInfo.IsDir() || stageInfo.Mode().Perm()&0077 != 0 || !sys.FileOwnedByEffectiveUser(stageInfo) {
+		return os.ErrPermission
+	}
+	f, err := sys.OpenEntryNoFollow(stage, "source", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close(), sys.UnlinkEntry(stage, "source", false)) }()
+	if err := f.Chmod(0600); err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	original, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	directory, err := parent.Stat()
+	if err != nil {
+		return err
+	}
+	verify := func(dir *os.File, entry string) error {
+		current, err := os.Lstat(parent.Name())
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(current, directory) {
+			return os.ErrInvalid
+		}
+		file, err := sys.OpenEntryNoFollow(dir, entry, os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, original) || info.Mode().Perm() != 0600 {
+			return os.ErrInvalid
+		}
+		data, err := io.ReadAll(io.LimitReader(file, int64(len(raw))+1))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(raw, data) {
+			return os.ErrInvalid
+		}
+		return nil
+	}
+	if err := verify(stage, "source"); err != nil {
+		return err
+	}
+	if err := sys.LinkEntry(stage, "source", parent, leaf); err != nil {
+		return err
+	}
+	if err := verify(parent, leaf); err != nil {
+		return err
+	}
+	return parent.Sync()
 }
