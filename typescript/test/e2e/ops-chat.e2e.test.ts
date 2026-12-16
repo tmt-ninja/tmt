@@ -249,7 +249,10 @@ describe('squad on a private tmux server', { concurrent: false }, () => {
         expect(sends()).toHaveLength(1);
         fixture.tmux(['send-keys', '-t', board.pane, 'C-l']);
         await fixture.waitForCapture(
-          (screen) => screen.includes('Todo · 0') && screen.includes('Ask chat-worker to update'),
+          (screen) =>
+            screen.includes('┌ Checklist · chat-worker ') &&
+            screen.includes('Todo · 0') &&
+            /\bU[ \t]+Ask for update\b/.test(screen),
           board.pane
         );
         fixture.tmux(['send-keys', '-t', board.pane, 'U']);
