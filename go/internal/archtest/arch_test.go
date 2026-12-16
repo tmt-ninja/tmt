@@ -296,21 +296,13 @@ func TestLayerRules(t *testing.T) {
 				if internal || !stdlib(imp) {
 					fail("flavor is a leaf with no imports")
 				}
-			case under(f.pkg, "internal/clistyle"), under(f.pkg, "internal/output"), under(f.pkg, "internal/invoke"), under(f.pkg, "internal/home"):
-				invokeSys := under(f.pkg, "internal/invoke") && under(target, "internal/sys")
-				if internal && !invokeSys && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
+			case sharedLeaf(f.pkg) != "":
+				if internal && !leafAllows(f.pkg, target, f.test) {
+					fail("shared package may not depend on this TMT package")
+				}
+			case under(f.pkg, "internal/output"), under(f.pkg, "internal/home"):
+				if internal && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
 					fail("leaf packages import no other TMT package except output and flavor")
-				}
-			case under(f.pkg, "internal/extstate"):
-				// The native extension-state document writer: files and locks only.
-				if internal && !under(target, "internal/sys") && target != sqliteOpenPackage && !under(target, f.pkg) && !(f.test && under(target, "test")) {
-					fail("extstate imports only internal/sys and internal/sqliteopen")
-				}
-			case under(f.pkg, "internal/extobjects"):
-				// The extension object channel wire shared by Remote and Colab:
-				// no product, Core or state package.
-				if internal && !under(target, "internal/extobjects") {
-					fail("extobjects imports only itself")
 				}
 			case under(f.pkg, "internal/adapters/herdr"):
 				if internal && target != "internal/adapters/herdr" && target != "internal/adapters/process" && target != "internal/adapters/release" && target != "internal/driverprotocol" && target != "internal/invoke" && target != "internal/ports" && target != "internal/sys" {

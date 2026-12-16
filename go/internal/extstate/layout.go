@@ -127,7 +127,13 @@ func (l *Layout) createFile(name string) (*os.File, error) {
 		return nil, err
 	}
 	defer parent.Close()
-	file, err := sys.OpenEntryNoFollow(parent, name, os.O_RDWR|os.O_CREATE, 0o600)
+	// Concurrent O_CREATE opens of a missing entry can return ENOENT on
+	// Darwin. Elect one creator, then admit the winner through the same
+	// no-follow descriptor and ownership checks.
+	file, err := sys.OpenEntryNoFollow(parent, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		file, err = sys.OpenEntryNoFollow(parent, name, os.O_RDWR, 0)
+	}
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
