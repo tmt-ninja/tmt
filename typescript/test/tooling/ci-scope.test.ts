@@ -5060,14 +5060,15 @@ describe('required CI gate', () => {
     expect(workflow).not.toContain('pull_request_target:');
     expect(workflow).not.toContain('merge_group:');
     expect(workflow).not.toContain('continue-on-error');
-    // Keep the main push until live proof. Release dispatches must neither
-    // share its groups nor allow a moving branch to substitute a newer SHA.
+    // Only the cut dispatch supplies release evidence. Its run ID isolates
+    // the proof and a moving branch cannot substitute a newer SHA.
     expect(workflow).toContain("format('Colab release cut {0}', inputs.release_cut)");
     expect(workflow).toContain(
       'test "$GITHUB_REF" = refs/heads/main && test "$CUT" = "$GITHUB_SHA"'
     );
     expect(workflow.match(/format\('-cut-\{0\}', github.run_id\)/g)).toHaveLength(5);
-    expect(workflow).toContain('\n  push:\n    branches: [main]\n  pull_request:\n');
+    expect(workflow).not.toMatch(/^  push:|github\.event_name == 'push'/m);
+    expect(workflow).toContain('\n  pull_request:\n');
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain("cron: '23 5 * * 1'");
     expect(workflow).not.toMatch(/^concurrency:/m);
@@ -5081,9 +5082,7 @@ describe('required CI gate', () => {
     for (const name of ['changes', 'colab-browser']) {
       const body = job(name);
       expect(body).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-/m);
-      expect(body).toContain(
-        "${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
-      );
+      expect(body).toContain('${{ github.event.pull_request.number || github.ref }}');
       expect(body).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     }
     expect(job('changes')).toContain(
@@ -5097,7 +5096,7 @@ describe('required CI gate', () => {
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
+      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
     );
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
@@ -5124,7 +5123,7 @@ describe('required CI gate', () => {
     expect(app).not.toContain('cargo');
     expect(workflow).toContain('ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"');
     expect(workflow).toContain(
-      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
+      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
     );
     expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
@@ -5258,7 +5257,7 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('needs: [changes, colab-binaries]');
     expect(acceptance).toContain("!cancelled() && needs.colab-binaries.result == 'success' && (");
     expect(acceptance).toContain(
-      "github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||"
+      "github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' ||"
     );
     // Evaluate the admission for each event: every head runs once, selected or labeled.
     const foldedAdmission = (body: string) => {
@@ -5296,8 +5295,8 @@ describe('required CI gate', () => {
         },
         { changes_: { outputs: { colab_acceptance: selected } } }
       );
-    for (const name of ['schedule', 'workflow_dispatch', 'push'])
-      expect(event(name), name).toBe(true);
+    expect(event('push')).toBe(false);
+    for (const name of ['schedule', 'workflow_dispatch']) expect(event(name), name).toBe(true);
     expect(event('schedule', '', [], '', '', '37 2 * * 0,2-6')).toBe(false);
     const label = ['colab-acceptance'];
     for (const [action, labels, added, selected, expected] of [
@@ -5425,10 +5424,10 @@ describe('required CI gate', () => {
     }
     expect(served).toContain('needs: [changes, colab-binaries]');
     expect(served).toContain(
-      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
+      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
     );
     expect(served).toContain(
-      "group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
+      'group: colab-served-${{ github.event.pull_request.number || github.ref }}'
     );
     expect(served).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(served).toContain('permissions:\n      contents: read');
