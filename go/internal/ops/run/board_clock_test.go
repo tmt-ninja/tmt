@@ -47,7 +47,6 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 	// Every call is logged, so a failure shows what the board asked Core.
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + calls + "\"\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
-		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"ls) printf '%s\\n' '" + listed + "' ;;\n" +
 		// The clock's tick child runs until the board closes its stdin.
 		"tick) echo started >> \"" + ticks + "\"; trap 'echo ended >> \"" + ticks + "\"; exit 0' TERM; " +
@@ -57,6 +56,8 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		"api) while read -r request || [ -n \"$request\" ]; do printf '  %.120s\\n' \"$request\" >> \"" + calls + "\"; case \"$request\" in\n" +
 		"  *dispatch.create*) printf '%s\\n' \"$request\" >> \"" + dispatched + "\"; printf '%s\\n' '{}' ;;\n" +
 		"  *user.person*) printf '%s\\n' '{\"person\":null}' ;;\n" +
+		"  *board.config*) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"  *board.rooms*) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '" + roster + "' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"  esac; done ;;\n" +
