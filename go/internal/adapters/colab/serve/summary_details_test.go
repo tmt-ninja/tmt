@@ -10,7 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
-func TestSummaryDetailsAnswerBlockPagesAndLeaveOthersUnavailable(t *testing.T) {
+func TestSummaryDetailsAnswerBlockAndHTMLPages(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)
 	f.create(t)
@@ -20,8 +20,8 @@ func TestSummaryDetailsAnswerBlockPagesAndLeaveOthersUnavailable(t *testing.T) {
 		must(t, json.Unmarshal(f.request(t, "GET", path, nil, device(t, 2), want), &out))
 		return out
 	}
-	// An HTML page's details need the page checker this owner does not run.
-	if got := read("/api/pages/"+id(1)+"/summary-details", 200); got["state"] != "unavailable" || len(got) != 2 {
+	// An HTML page with nothing waiting answers ready with no passages.
+	if got := read("/api/pages/"+id(1)+"/summary-details", 200); got["state"] != "ready" || len(got["needs"].([]any)) != 0 || got["summary"].(map[string]any)["needsYou"] != float64(0) {
 		t.Fatal(got)
 	}
 	seed := [32]byte{2}

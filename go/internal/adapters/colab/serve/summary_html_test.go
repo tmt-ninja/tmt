@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
@@ -74,5 +75,37 @@ func TestHTMLPendingItemsFollowTheSharedVectors(t *testing.T) {
 				t.Errorf("%s: an explicit empty registry kept a markup answer", c.Name)
 			}
 		}
+	}
+}
+
+// An HTML page's summary details name its pending reading for the
+// dashboard's passage list, with the count the list row shows.
+func TestHTMLSummaryDetailsNameThePendingReading(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	const reading = "10000000-0000-4000-8000-000000000501"
+	source := `<h1>Source</h1><tmt-read data-id="` + reading + `" data-agent="reader" data-why="Read before deciding"><h2 data-title>First decision</h2><p>Content.</p></tmt-read>`
+	body := wire(t, Management{Space: f.Space(), Page: id(2), Revision: "2", ID: id(34), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(2), Title: "Reading source", Source: source}))})
+	if code, _, err := Post(t.Context(), f.root, ManagementPath, body); err != nil || code != 200 {
+		t.Fatal(code, err)
+	}
+	var ready object
+	for i := 0; ; i++ {
+		got, err := f.summaryDetails(t.Context(), id(2), true)
+		must(t, err)
+		if ready = got.(object); ready["state"] == "ready" || i == 50 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	needs, _ := ready["needs"].([]object)
+	if ready["state"] != "ready" || len(needs) != 1 || needs[0]["kind"] != "reading" || needs[0]["title"] != "First decision" || needs[0]["why"] != "Read before deciding" {
+		t.Fatal(ready)
+	}
+	if row := ready["summary"].(object); row["needsYou"] != 1 || row["waiting"] != true {
+		t.Fatal(row)
+	}
+	if readings := ready["readings"].([]object); len(readings) != 1 || readings[0]["state"] != "unread" {
+		t.Fatal(readings)
 	}
 }

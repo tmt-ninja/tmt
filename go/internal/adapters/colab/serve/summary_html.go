@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
@@ -206,4 +207,128 @@ func htmlSummary(v *page.View, states []any) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// excerpt is one line of inert text: control characters and whitespace runs
+// become single spaces, clipped to points code points.
+func excerpt(text string, points int) string {
+	spaced := []rune(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)), " "))
+	if len(spaced) > points {
+		spaced = spaced[:points]
+	}
+	return strings.TrimRight(string(spaced), " ")
+}
+
+// htmlNeeds names each pending item for the reader, reviews first, then
+// questions, then readings, in page order, at most 20, as Rust's
+// summary_passages::needs does.
+func htmlNeeds(report pagecheck.Report, pending []pendingItem, states []any) []object {
+	rank := map[string]int{"review": 0, "question": 1, "reading": 2}
+	var needs []object
+	add := func(kind, id, title, agent, why string) {
+		title = excerpt(title, 200)
+		if title == "" {
+			return
+		}
+		n := object{"kind": kind, "id": id, "title": title}
+		if a := excerpt(agent, 64); a != "" {
+			n["agent"] = a
+		}
+		if w := excerpt(why, 200); w != "" {
+			n["why"] = w
+		}
+		needs = append(needs, n)
+	}
+	for _, item := range pending {
+		switch item.Kind {
+		case "review":
+			if i := slices.IndexFunc(report.Reviews, func(r pagecheck.Review) bool { return r.ID == item.ID }); i >= 0 {
+				add("review", item.ID, report.Reviews[i].Title, report.Reviews[i].Agent, "")
+			}
+		case "answer":
+			i := slices.IndexFunc(states, func(q any) bool { m, _ := q.(object); return m["id"] == item.ID })
+			if i < 0 {
+				g := slices.IndexFunc(report.Groups, func(g pagecheck.Group) bool { return g.ID == item.ID })
+				if g < 0 {
+					continue
+				}
+				group := report.Groups[g]
+				for _, id := range group.Questions {
+					if q := slices.IndexFunc(report.Questions, func(q pagecheck.Question) bool { return q.ID == id }); q >= 0 {
+						title := report.Questions[q].Title
+						if group.Title != nil {
+							title = *group.Title
+						}
+						add("question", item.ID, title, report.Questions[q].Agent, "")
+						break
+					}
+				}
+				continue
+			}
+			q, _ := states[i].(object)
+			title, ok := q["title"].(string)
+			if !ok {
+				title = item.ID
+				if k := slices.IndexFunc(report.Questions, func(x pagecheck.Question) bool { return x.ID == item.ID }); k >= 0 {
+					title = report.Questions[k].Title
+				}
+			}
+			agent, _ := q["agent"].(object)
+			name, _ := agent["name"].(string)
+			add("question", item.ID, title, name, "")
+		case "reading":
+			if i := slices.IndexFunc(report.Readings, func(r pagecheck.Reading) bool { return r.ID == item.ID }); i >= 0 {
+				r := report.Readings[i]
+				add("reading", item.ID, r.Title, r.Agent, r.Why)
+			}
+		}
+	}
+	slices.SortStableFunc(needs, func(a, b object) int { return rank[a["kind"].(string)] - rank[b["kind"].(string)] })
+	if len(needs) > 20 {
+		needs = needs[:20]
+	}
+	return needs
+}
+
+// htmlReadings describe each anchored reading and whether it waits, as
+// Rust's summary_readings::descriptors does.
+func htmlReadings(report pagecheck.Report, anchors map[string][]string, pending []pendingItem) []object {
+	out := []object{}
+	for _, r := range report.Readings {
+		if _, ok := anchors[r.ID]; !ok || slices.ContainsFunc(pending, func(p pendingItem) bool { return p.ID == r.ID && p.Kind != "reading" }) {
+			continue
+		}
+		state := "read"
+		if slices.ContainsFunc(pending, func(p pendingItem) bool { return p.ID == r.ID && p.Kind == "reading" }) {
+			state = "unread"
+		}
+		out = append(out, object{"id": r.ID, "title": r.Title, "agent": r.Agent, "why": r.Why, "state": state})
+	}
+	return out
+}
+
+// htmlDetails is an HTML page's summary-details projection: its row, the
+// named passages that wait for the reader and its readings.
+func htmlDetails(v *page.View, states []any) (object, []object, []object, bool) {
+	source, _ := v.Content["html"].(string)
+	report, err := pagecheck.Check(source)
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	c := v.Conversations()
+	anchors, err := pagecheck.SummaryAnchors(source, report, threadQuotes(c.Threads))
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	pending := pendingItems(report, anchors, c, v.OwnerWriters(), states)
+	needs := htmlNeeds(report, pending, states)
+	if needs == nil {
+		needs = []object{}
+	}
+	return blockActivity(v, nil, nil, len(pending)), needs, htmlReadings(report, anchors, pending), true
 }

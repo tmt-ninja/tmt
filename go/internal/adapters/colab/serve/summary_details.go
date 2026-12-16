@@ -53,7 +53,9 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 	if err != nil {
 		return nil, err
 	}
-	if meta, _ := v.Content["meta"].(object); meta["pageType"] != "blocks" {
+	meta, _ := v.Content["meta"].(object)
+	_, shell := meta["shell"]
+	if shell {
 		return unavailable, nil
 	}
 	if !s.writer.TryLock() {
@@ -64,6 +66,26 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 	if err != nil {
 		return unavailable, nil
 	}
+	digest := sha256.Sum256([]byte(fingerprint))
+	if meta["pageType"] != "blocks" {
+		// An HTML page: its pending passages and readings from the same
+		// projection as the list row. A registry owns the answer count.
+		var registry []any
+		if list, _ := meta["questions"].([]any); len(list) > 0 {
+			registry = states
+		}
+		row, needs, readings, ok := htmlDetails(v, registry)
+		if !ok {
+			return unavailable, nil
+		}
+		ready := object{"pageId": id, "state": "ready", "fingerprint": hex.EncodeToString(digest[:]), "summary": row, "readings": readings, "needs": needs}
+		if bindings && registry != nil {
+			if list, err := s.answerBindings(ctx, v, states); err == nil && len(list) > 0 {
+				ready["answerBindings"] = list
+			}
+		}
+		return ready, nil
+	}
 	todos := v.TodoIDs()
 	numbers := map[string]string{}
 	if len(todos) > 0 {
@@ -72,7 +94,6 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 		}
 	}
 	open := openQuestions(states)
-	digest := sha256.Sum256([]byte(fingerprint))
 	ready := object{"pageId": id, "state": "ready", "fingerprint": hex.EncodeToString(digest[:]),
 		"summary": blockActivity(v, todos, numbers, open), "readings": []any{}, "needs": []any{}}
 	if bindings {
