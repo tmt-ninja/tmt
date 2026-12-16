@@ -2,6 +2,7 @@
 package colabcmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +38,10 @@ type command struct {
 }
 
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) int {
+	if len(args) > 0 && args[0] == "__tmt-hooks" {
+		return agentHook(args[1:], stdin, stdout)
+	}
+
 	if len(args) > 0 && args[0] == "__decoder" {
 		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
 	}
@@ -51,7 +57,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return 0
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
@@ -144,6 +150,14 @@ func (c *command) execute(args []string) error {
 		if len(args) == 1 || len(args) == 2 && c.json {
 			return c.stopServe(ctx)
 		}
+	case "agents":
+		if slices.Equal(withoutJSON(args[1:]), []string{"sync"}) {
+			report, err := serve.SyncAgents(ctx, c.root, c.exe, c.core)
+			if err != nil {
+				return err
+			}
+			return c.print(report)
+		}
 	case "settings":
 		return c.settings(ctx, args[1:])
 	default:
@@ -151,7 +165,8 @@ func (c *command) execute(args []string) error {
 	}
 	return errors.New("invalid Colab arguments")
 }
-func (c *command) resolve() error {
+func (c *command) resolve() error { return c.resolveWithin(5 * time.Second) }
+func (c *command) resolveWithin(limit time.Duration) error {
 	var err error
 	c.exe, err = os.Executable()
 	if err != nil {
@@ -161,7 +176,7 @@ func (c *command) resolve() error {
 	if err != nil {
 		return err
 	}
-	out, failure := invoke.Run(invoke.Request{Program: c.core, Args: []string{"api"}, Input: []byte(`{"version":1,"operation":"storage.root","input":{}}`), Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 64 << 10}, c.stop.Load)
+	out, failure := invoke.Run(invoke.Request{Program: c.core, Args: []string{"api"}, Input: []byte(`{"version":1,"operation":"storage.root","input":{}}`), Deadline: time.Now().Add(limit), MaxStreamBytes: 64 << 10}, c.stop.Load)
 	if failure != nil {
 		return failure
 	}
@@ -181,3 +196,36 @@ func withoutJSON(args []string) []string {
 
 // codedRefusal is an error that is itself a stable refusal code.
 var codedRefusal = regexp.MustCompile(`^COLAB_[A-Z_]+$`)
+
+func agentHook(args []string, in io.Reader, out io.Writer) int {
+	if slices.Equal(args, []string{"1", "capabilities"}) {
+		if _, err := io.WriteString(out, "TMT-HOOKS/1\nlifecycle_observations_v1\n"); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if !slices.Equal(args, []string{"1", "observe"}) {
+		return 2
+	}
+	const limit = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
+	var batch struct {
+		Version int
+		Events  []struct{ Kind string }
+	}
+	if err != nil || len(raw) > limit || json.Unmarshal(raw, &batch) != nil || batch.Version != 1 || batch.Events == nil {
+		return 2
+	}
+	for _, e := range batch.Events {
+		if strings.HasPrefix(e.Kind, "identity.") || strings.HasPrefix(e.Kind, "room.") {
+			var c command
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if c.resolveWithin(300*time.Millisecond) != nil || serve.MarkAgents(ctx, c.root) != nil {
+				return 1
+			}
+			break
+		}
+	}
+	return 0
+}

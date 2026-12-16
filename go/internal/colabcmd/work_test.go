@@ -232,3 +232,16 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentHookOnlyMarksIdentityOrRoomChanges(t *testing.T) {
+	var out bytes.Buffer
+	if status := Run([]string{"__tmt-hooks", "1", "capabilities"}, strings.NewReader(""), &out, &out, nil); status != 0 || out.String() != "TMT-HOOKS/1\nlifecycle_observations_v1\n" {
+		t.Fatal(status, out.String())
+	}
+	for input, want := range map[string]int{`{"version":1,"events":[{"kind":"message.saved"}]}`: 0, `{"version":1,"events":null}`: 2, `{"version":2,"events":[]}`: 2, strings.Repeat(" ", 65537): 2} {
+		out.Reset()
+		if status := Run([]string{"__tmt-hooks", "1", "observe"}, strings.NewReader(input), &out, &out, nil); status != want || out.Len() != 0 {
+			t.Fatal(status, want, out.String())
+		}
+	}
+}

@@ -17,7 +17,7 @@ func validProjectionAgent(value any) bool {
 
 func validPageWorkField(key string, value any) bool {
 	switch key {
-	case "owner":
+	case "owner", "agent":
 		return validProjectionAgent(value)
 	case "priority":
 		priority, _ := value.(string)

@@ -233,9 +233,11 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	server.SetKeepAlivesEnabled(false)
 	cancel := context.AfterFunc(ctx, s.Stop)
 	join := s.watchRelease(ctx)
+	stopAgents := s.watchAgents(ctx)
 	rekeyed := s.rekeyLoop(ctx)
 	s.nudgeRekey()
 	err := server.Serve(listener)
+	stopAgents()
 	join()
 	cancel()
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {

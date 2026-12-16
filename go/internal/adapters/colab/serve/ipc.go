@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -191,6 +192,28 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 	}
 	if m.Revision != catalog.Revision && !(m.Operation == "page.create" && m.Revision == "0" && catalog.Revision == "1") {
 		return nil, colabstore.ErrConflict
+	}
+	if m.Operation == "agent.create" {
+		var agent savedAgent
+		if strict(payload, &agent) != nil || !agent.valid() || m.ID != workID("agent-page", m.Space, agent.ID) || m.Page != newPageID(m.Space, m.ID) {
+			return nil, colabstore.ErrInvalid
+		}
+		// A manual binding may have landed since the roster was read.
+		for _, id := range catalog.IDs {
+			v, err := s.owner.Read(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if boundAgent(v).ID == agent.ID {
+				return nil, page.ErrAgentTaken
+			}
+		}
+		who := agent.identity()
+		content := object{"meta": object{"title": agent.Name, "pageType": "blocks", "owner": who, "agent": who}, "html": "", "blocks": object{}}
+		if err := s.owner.Create(ctx, m.Page, s.local, content); err != nil {
+			return nil, err
+		}
+		return object{"pageId": m.Page}, nil
 	}
 	if m.Operation == "page.create" {
 		var create Create

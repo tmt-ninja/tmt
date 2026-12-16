@@ -80,12 +80,27 @@ func (s *Server) workActivity(ctx context.Context, device colabstore.DeviceConte
 }
 
 func (s *Server) coreAPI(ctx context.Context, operation string, input object, target any) bool {
+	ok, _ := callCore(ctx, s.core, operation, input, target, 64<<10)
+	return ok
+}
+
+func callCore(ctx context.Context, core, operation string, input object, target any, limit int) (bool, string) {
 	raw, err := json.Marshal(object{"version": 1, "operation": operation, "input": input})
 	if err != nil || ctx.Err() != nil {
-		return false
+		return false, ""
 	}
-	out, failure := invoke.Run(invoke.Request{Program: s.core, Args: []string{"api"}, Input: raw, Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 64 << 10}, func() bool { return ctx.Err() != nil })
-	return failure == nil && out.Status.Success() && json.Unmarshal(out.Stdout, target) == nil
+	out, failure := invoke.Run(invoke.Request{Program: core, Args: []string{"api"}, Input: raw, Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: limit}, func() bool { return ctx.Err() != nil })
+	if failure != nil {
+		return false, ""
+	}
+	var result struct{ Error *struct{ Code string } }
+	if json.Unmarshal(out.Stdout, &result) != nil {
+		return false, ""
+	}
+	if result.Error != nil {
+		return false, result.Error.Code
+	}
+	return out.Status.Success() && json.Unmarshal(out.Stdout, target) == nil, ""
 }
 
 // Never change the observation time on cursor hits or failed reads. An
