@@ -12,7 +12,9 @@ function stripPullRequestHint(executable, args, stderr) {
       : args.length === 4 && args[1] === '--method' && args[2] === 'GET'
         ? args[3]
         : '';
-  const match = /^repos\/([\w.-]+\/[\w.-]+)\/pulls\/([1-9]\d*)$/.exec(endpoint);
+  const match = /^repos\/([\w.-]+\/[\w.-]+)\/pulls\/([1-9]\d*)(?:\/[\w-]+)?(?:\?[^#\s]+)?$/.exec(
+    endpoint
+  );
   if (!match) return stderr;
   const hint = [
     'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:',
