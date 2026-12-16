@@ -61,6 +61,9 @@ func (l *LineChannel) ExchangeDrain(payload []byte, deadline time.Time, stop fun
 }
 
 func (l *LineChannel) frames(payload []byte, deadline time.Time, stopped func() bool, frame func([]byte) (bool, error), drain **time.Time) ([]byte, *Error) {
+	if err := l.beforeRequest(); err != nil {
+		return nil, err
+	}
 	c := l.child
 	input := append(append([]byte{}, payload...), '\n')
 
@@ -113,6 +116,10 @@ func (l *LineChannel) frames(payload []byte, deadline time.Time, stopped func() 
 				if len(chunk) > 0 {
 					return nil, ioFailure(errUnexpectedResponse)
 				}
+				if err := l.rejectUnexpectedOutput(); err != nil {
+					return nil, err
+				}
+				l.checkBeforeRequest = true
 				return output, nil
 			}
 			output = nil

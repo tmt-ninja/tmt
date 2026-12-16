@@ -15,10 +15,11 @@ import (
 // receive, close and terminate; the lifeline exchange modes come with the
 // Ops board). A failed exchange closes and reaps the child; nothing replays.
 type LineChannel struct {
-	child       *child
-	pending     []byte
-	stderrBytes []byte
-	limit       int
+	child              *child
+	pending            []byte
+	stderrBytes        []byte
+	limit              int
+	checkBeforeRequest bool
 }
 
 // LineChannelOptions start a line channel.
@@ -38,6 +39,28 @@ func ioFailure(cause error) *Error {
 }
 
 var errUnexpectedResponse = errors.New("unexpected output outside the response frame")
+
+// The stdout pipe is nonblocking. Check at the terminal frame and again
+// before writing the next request, since output can arrive between calls.
+func (l *LineChannel) rejectUnexpectedOutput() *Error {
+	var one [1]byte
+	n, _, err := sys.StdioRead(l.child.stdout, one[:])
+	if err != nil {
+		return ioFailure(err)
+	}
+	if n > 0 {
+		return ioFailure(errUnexpectedResponse)
+	}
+	return nil
+}
+
+func (l *LineChannel) beforeRequest() *Error {
+	if !l.checkBeforeRequest {
+		return nil
+	}
+	l.checkBeforeRequest = false
+	return l.rejectUnexpectedOutput()
+}
 
 // StartLineChannel starts the child with its stdin kept open.
 func StartLineChannel(options LineChannelOptions, stop func() bool) (*LineChannel, *Error) {
@@ -164,6 +187,11 @@ func (l *LineChannel) transfer(input *[]byte, buffer []byte, left time.Duration)
 
 // communicate writes the framed payload, if any, and reads one frame.
 func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Time, stopped func() bool) ([]byte, *Error) {
+	if request {
+		if err := l.beforeRequest(); err != nil {
+			return nil, err
+		}
+	}
 	streaming := !request
 	input := append(append([]byte{}, payload...), '\n')
 	if streaming {
