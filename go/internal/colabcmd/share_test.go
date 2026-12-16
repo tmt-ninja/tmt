@@ -235,17 +235,28 @@ func TestShareMemberUsesFullAssignment(t *testing.T) {
 	sign, enc := memberKeys(t)
 	member := newID()
 	a := memberAuthority(t, c, first)
-	payload, err := json.Marshal(object{"memberId": member, "role": "viewer", "pages": []string{first, second}, "signKey": sign, "encKey": enc})
-	if err != nil {
-		t.Fatal(err)
+	// Signed assignments use strictly increasing page IDs, independent of creation order.
+	if first > second {
+		first, second = second, first
 	}
-	_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: a.Space, Page: first, ID: newID(), Operation: "member.add", Revision: a.PublicationHead().Revision, Payload: base64.RawURLEncoding.EncodeToString(payload)})
-	if err != nil {
+	add := func(pages []string) error {
+		t.Helper()
+		payload, err := json.Marshal(object{"memberId": member, "role": "viewer", "pages": pages, "signKey": sign, "encKey": enc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: a.Space, Page: first, ID: newID(), Operation: "member.add", Revision: a.PublicationHead().Revision, Payload: base64.RawURLEncoding.EncodeToString(payload)})
+		return err
+	}
+	if err := add([]string{second, first}); !errors.Is(err, colabmodel.ErrInvalid) {
+		t.Fatalf("noncanonical assignment: %v", err)
+	}
+	if err := add([]string{first, second}); err != nil {
 		t.Fatal(err)
 	}
 	serveLocalCommand(t, c)
 	run("share", "member", "role", second, member, "editor", "--yes")
-	if g, _ := memberAuthority(t, c, first).Principal("member", member); g.Role != "editor" || len(g.Pages) != 2 {
+	if g, _ := memberAuthority(t, c, first).Principal("member", member); g.Role != "editor" || !reflect.DeepEqual(g.Pages, []string{first, second}) {
 		t.Fatal(g)
 	}
 	partial, err := json.Marshal(object{"memberId": member, "pages": []string{first}})
