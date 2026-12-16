@@ -313,11 +313,50 @@ describe('Chromium archive restore', () => {
   });
 
   it.each([
+    [33554432, 16777216, 'ready'],
+    [33554432, 16777217, 'archive total 50331649 bytes exceeds 48 MiB'],
+    [33554433, 1, 'archive size 33554433 bytes outside 1 byte to 32 MiB'],
+  ] as const)('bounds trusted captures of %i + %i bytes', (first, second, result) => {
+    const temp = mkdtempSync(path.join(root, 'chromium-pack-'));
+    const capture = path.join(temp, 'capture');
+    const output = path.join(temp, 'outputs');
+    mkdirSync(capture);
+    writeFileSync(output, '');
+    writeFileSync(path.join(capture, '.complete'), '');
+    writeFileSync(path.join(capture, 'a.deb'), String(first));
+    writeFileSync(path.join(capture, 'b.deb'), String(second));
+    writeExecutable(path.join(temp, 'stat'), '#!/bin/sh\ncat "$4"\n', 0o755);
+    const pack = chromium
+      .split('      id: pack\n')[1]
+      .split('      run: |\n')[1]
+      .split('\n    - ')[0]
+      .replace(/^        /gm, '');
+    const run = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', pack], {
+      env: {
+        PATH: `${temp}:/usr/bin:/bin:/sbin`,
+        CAPTURE: capture,
+        RUNNER_TEMP: temp,
+        GITHUB_OUTPUT: output,
+      },
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe(result === 'ready' ? 'ready=true\n' : '');
+    expect(existsSync(path.join(temp, 'tmt-chromium-debs', 'manifest.sha256'))).toBe(
+      result === 'ready'
+    );
+    if (result !== 'ready') expect(run.stdout).toContain('skip save (' + result + ')');
+  });
+
+  it.each([
     ['hit', 'hit (1 archives, 9 bytes; offline)', 2],
     ['miss', 'miss (no exact archive cache)', 0],
     ['restore-failed', 'miss (archive restore failed)', 0],
     ['unsupported', 'miss (unsupported runner image)', 0],
     ['checksum', 'fallback (archive checksum mismatch)', 0],
+    ['aggregate-limit', 'hit (2 archives, 50331648 bytes; offline)', 2],
+    ['aggregate-over', 'fallback (archive total 50331649 bytes exceeds 48 MiB)', 0],
     ['oversize', 'fallback (archive size limit)', 0],
     ['unresolved', 'fallback (local package set does not resolve)', 1],
   ] as const)('handles a %s before choosing the install path', (scenario, message, calls) => {
@@ -334,12 +373,26 @@ describe('Chromium archive restore', () => {
     const digest = createHash('sha256')
       .update(scenario === 'checksum' ? 'bad' : deb)
       .digest('hex');
-    writeFileSync(path.join(cache, 'manifest.sha256'), `${digest}  ${archive}\n`);
+    const extra = scenario.startsWith('aggregate-') ? 'zip_1_amd64.deb' : '';
+    if (extra) writeFileSync(path.join(cache, extra), deb);
+    const names = extra ? [extra, archive] : [archive];
+    writeFileSync(
+      path.join(cache, 'manifest.sha256'),
+      names.map((name) => `${digest}  ${name}\n`).join('')
+    );
     writeFileSync(output, '');
     writeFileSync(log, '');
     writeExecutable(
       path.join(tools, 'stat'),
-      '#!/bin/sh\nif [ "$SCENARIO" = oversize ]; then echo 33554433; else wc -c < "$4"; fi\n',
+      `#!/bin/sh
+case "$SCENARIO:$4" in
+  oversize:*) echo 33554433 ;;
+  aggregate-*:*/zip_*) echo 33554432 ;;
+  aggregate-limit:*/zsh_*) echo 16777216 ;;
+  aggregate-over:*/zsh_*) echo 16777217 ;;
+  *) wc -c < "$4" ;;
+esac
+`,
       0o755
     );
     writeExecutable(
@@ -348,7 +401,7 @@ describe('Chromium archive restore', () => {
 printf '%s\\n' "$*" >> "$APT_LOG"
 case " $* " in
   *' --simulate '*) [ "$SCENARIO" != unresolved ];;
-  *) [ "$SCENARIO" = hit ];;
+  *) [ "$SCENARIO" = hit ] || [ "$SCENARIO" = aggregate-limit ];;
 esac
 `,
       0o755
@@ -383,7 +436,7 @@ esac
     }
     if (calls) expect(commands[0]).toContain('--simulate');
     if (calls === 2) expect(commands[1]).not.toContain('--simulate');
-    expect(readFileSync(output, 'utf8')).toBe(scenario === 'hit' ? 'installed=true\n' : '');
+    expect(readFileSync(output, 'utf8')).toBe(calls === 2 ? 'installed=true\n' : '');
   });
 });
 

@@ -201,7 +201,8 @@ means skipped; no required name changes. It restores caches without saving, exce
 Chromium on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
 package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
 archive cache keyed by Ubuntu version, runner image version, architecture and package
-list, or uses bounded apt on a miss.
+list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
+and 48 MiB combined.
 Browser downloads stay separate.
 The Colab three-engine safety net retains Playwright's own dependency installation.
 
