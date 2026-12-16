@@ -215,6 +215,57 @@ describe('convergent CLI latest selection', () => {
   });
 });
 
+describe('release index GitHub JSON reads (#7912)', () => {
+  function client(bodies: string[], status = 0) {
+    const calls: string[] = [],
+      sleeps: number[] = [];
+    const api = ghPublishApi({
+      repository: 'tmt-ninja/tmt',
+      sleep: (ms) => sleeps.push(ms),
+      spawn: (_, args) => {
+        calls.push(args[1]!);
+        return { status, stdout: bodies.shift() ?? '', stderr: status ? 'HTTP 404' : '' };
+      },
+    });
+    return { api, calls, sleeps };
+  }
+
+  it('reacquires the same release and commit after empty and truncated reads', () => {
+    const f = client(['', '{"id":', '{"id":7}', '<html>', '{"sha":"abc"}']);
+    expect(f.api.getRelease(TAG)?.id).toBe(7);
+    expect(f.api.tagCommit(TAG)).toBe('abc');
+    expect(f.sleeps).toEqual([1000, 2000, 1000]);
+    expect(f.calls).toEqual([
+      ...Array(3).fill(`repos/tmt-ninja/tmt/releases/tags/${TAG}`),
+      ...Array(2).fill(`repos/tmt-ninja/tmt/commits/${TAG}`),
+    ]);
+  });
+
+  it('names the failed read after three attempts and preserves missing tags', () => {
+    const f = client([]);
+    expect(() => f.api.tagCommit(TAG)).toThrow(
+      `gh api GET repos/tmt-ninja/tmt/commits/${TAG}: GitHub returned empty or invalid JSON`
+    );
+    expect(f.calls).toHaveLength(3);
+    expect(f.sleeps).toEqual([1000, 2000]);
+    const absent = client([], 1);
+    expect(absent.api.getRelease(TAG)).toBeNull();
+    expect(absent.api.tagCommit(TAG)).toBeNull();
+    expect(absent.calls).toHaveLength(2);
+    expect(absent.sleeps).toEqual([]);
+  });
+
+  it('retries issue discovery but never replays a write on a broken response', () => {
+    const f = client([' ', '[]', '']);
+    expect(f.api.openIssue('example')).toBeNull();
+    expect(() => f.api.createIssue('example', 'private body')).toThrow(
+      'gh api POST repos/tmt-ninja/tmt/issues: GitHub returned empty or invalid JSON'
+    );
+    expect(f.calls).toHaveLength(3);
+    expect(f.sleeps).toEqual([1000]);
+  });
+});
+
 describe('bounded GitHub latest convergence transport', () => {
   function fixture(failing: string, failures: number, status = 502, applied = false) {
     const calls: string[] = [],

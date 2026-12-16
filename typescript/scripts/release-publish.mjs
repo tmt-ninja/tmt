@@ -46,7 +46,11 @@ import {
 import { parseComponentMap } from './ci-scope.mjs';
 import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET } from './plan-release-builds.mjs';
 import { ghApi } from './release-draft-assets.mjs';
-import { retryReleaseRead } from './release-read-retry.mjs';
+import {
+  InvalidReleaseResponse,
+  parseReleaseJson,
+  retryReleaseRead,
+} from './release-read-retry.mjs';
 import {
   declaresMinimumCli,
   declarationAncestry,
@@ -658,49 +662,51 @@ export function ghPublishApi({ repository, env = process.env, spawn = spawnSync,
     return result;
   };
   const text = (result) => `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
-  const json = (args) => {
-    const result = run(args);
-    if (result.status !== 0) throw new Error(`gh ${args[0]} failed: ${text(result)}`);
-    return JSON.parse(result.stdout);
+  const readJson = (endpoint, { optional = false, retryServer = false } = {}) => {
+    const label = `gh api GET repos/${repository}/${endpoint}`;
+    return retryReleaseRead(
+      () => {
+        const result = run(['api', `repos/${repository}/${endpoint}`]);
+        if (result.status !== 0) {
+          if (optional && !(retryServer && githubServerFailure(text(result)))) return null;
+          throw new Error(`${label} failed: ${text(result)}`);
+        }
+        return parseReleaseJson(result.stdout, label);
+      },
+      {
+        label,
+        retryIf: (failure) =>
+          failure instanceof InvalidReleaseResponse ||
+          (retryServer && githubServerFailure(failure)),
+        sleep,
+      }
+    );
+  };
+  // A write may have applied even when its response was truncated.
+  const writeJson = (method, endpoint, fields) => {
+    const result = run(['api', `repos/${repository}/${endpoint}`, '--method', method, ...fields]);
+    const label = `gh api ${method} repos/${repository}/${endpoint}`;
+    if (result.status !== 0) throw new Error(`${label} failed: ${text(result)}`);
+    return parseReleaseJson(result.stdout, label);
   };
   const outcome = (result) => ({ ok: result.status === 0, output: text(result) });
   return {
     ...ghApi({ repository, env, spawn, sleep }),
     setLatest: (tag) => {
-      const release = json(['api', `repos/${repository}/releases/tags/${tag}`]);
+      const release = readJson(`releases/tags/${tag}`);
       if (!Number.isSafeInteger(release.id) || release.draft || productOfTag(tag) !== 'cli')
         throw new Error('Latest correction needs an exact published CLI release.');
-      json([
-        'api',
-        `repos/${repository}/releases/${release.id}`,
-        '--method',
-        'PATCH',
-        '-f',
-        'make_latest=true',
-      ]);
+      writeJson('PATCH', `releases/${release.id}`, ['-f', 'make_latest=true']);
     },
     publish: (tag, flags) => {
       const result = run(['release', 'edit', tag, '--repo', repository, ...flags]);
       if (result.status !== 0) throw new Error(`gh release edit failed: ${text(result)}`);
     },
-    getRelease: (tag) => {
-      const result = run(['api', `repos/${repository}/releases/tags/${tag}`]);
-      return result.status === 0 ? JSON.parse(result.stdout) : null;
-    },
-    latestRelease: () =>
-      retryReleaseRead(
-        () => {
-          const result = run(['api', `repos/${repository}/releases/latest`]);
-          // Preserve an absent latest pointer, but never turn a server failure into absence.
-          if (result.status !== 0 && githubServerFailure(text(result)))
-            throw new Error(`GitHub latest read failed: ${text(result)}`);
-          return result.status === 0 ? JSON.parse(result.stdout) : null;
-        },
-        { label: 'Published CLI latest read', retryIf: githubServerFailure, sleep }
-      ),
+    getRelease: (tag) => readJson(`releases/tags/${tag}`, { optional: true }),
+    latestRelease: () => readJson('releases/latest', { optional: true, retryServer: true }),
     tagCommit: (tag) => {
-      const result = run(['api', `repos/${repository}/commits/${tag}`]);
-      return result.status === 0 ? JSON.parse(result.stdout).sha : null;
+      const commit = readJson(`commits/${tag}`, { optional: true });
+      return commit === null ? null : commit.sha;
     },
     download: (tag, directory) =>
       outcome(run(['release', 'download', tag, '--repo', repository, '--dir', directory], 600_000)),
@@ -710,10 +716,7 @@ export function ghPublishApi({ repository, env = process.env, spawn = spawnSync,
     openIssue: (title) => {
       const matches = [];
       for (let page = 1; page <= 10; page += 1) {
-        const issues = json([
-          'api',
-          `repos/${repository}/issues?state=open&per_page=100&page=${page}`,
-        ]);
+        const issues = readJson(`issues?state=open&per_page=100&page=${page}`);
         matches.push(...issues.filter((issue) => !issue.pull_request && issue.title === title));
         if (issues.length < 100) {
           if (matches.length > 1) throw new Error(`Multiple open issues have title ${title}.`);
@@ -723,25 +726,9 @@ export function ghPublishApi({ repository, env = process.env, spawn = spawnSync,
       throw new Error('Open-issue discovery exceeded 10 pages.');
     },
     createIssue: (title, body) =>
-      json([
-        'api',
-        `repos/${repository}/issues`,
-        '--method',
-        'POST',
-        '-f',
-        `title=${title}`,
-        '-f',
-        `body=${body}`,
-      ]).number,
+      writeJson('POST', 'issues', ['-f', `title=${title}`, '-f', `body=${body}`]).number,
     commentIssue: (number, body) =>
-      json([
-        'api',
-        `repos/${repository}/issues/${number}/comments`,
-        '--method',
-        'POST',
-        '-f',
-        `body=${body}`,
-      ]),
+      writeJson('POST', `issues/${number}/comments`, ['-f', `body=${body}`]),
   };
 }
 
@@ -795,7 +782,7 @@ function main(argv, environment, { sleep } = {}) {
       );
       mkdirSync(values.directory, { recursive: true });
     }
-    const indexApi = ghIndexApi({ repository });
+    const indexApi = ghIndexApi({ repository, sleep });
     const input = {
       api,
       indexApi,

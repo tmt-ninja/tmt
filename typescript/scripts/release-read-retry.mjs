@@ -21,3 +21,16 @@ export function retryReleaseRead(
     }
   }
 }
+
+// Name the request without including response bytes or write arguments in logs.
+export class InvalidReleaseResponse extends Error {}
+
+export function parseReleaseJson(body, call, successful = true) {
+  try {
+    return JSON.parse(body);
+  } catch {
+    const message = `${call}: GitHub returned empty or invalid JSON`;
+    if (!successful) throw new Error(message);
+    throw new InvalidReleaseResponse(message);
+  }
+}

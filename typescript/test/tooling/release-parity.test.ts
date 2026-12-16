@@ -326,6 +326,17 @@ describe('release gate parity inventory', () => {
     );
   });
 
+  it('pins #7912 index read failures to both GitHub clients', () => {
+    const value = manifest();
+    expect(value.incidents['7912'].release).toEqual(value.incidents['3036'].release);
+    expect(value.incidents['7912'].preMerge[0].tests).toEqual([
+      'typescript/test/tooling/release-publish.test.ts',
+      'typescript/test/tooling/release-index.test.ts',
+    ]);
+    delete value.incidents['7912'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 7912');
+  });
+
   it('maps #5744 post-publication latest convergence to bounded pre-merge policy tests', () => {
     expect(manifest().incidents['5744']).toEqual({
       release: {

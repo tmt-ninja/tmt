@@ -69,6 +69,7 @@ export function updateReleaseIndex(input: {
   sleep?: (milliseconds: number) => void;
 }): IndexResult;
 export function ghIndexApi(input: {
+  sleep?: (milliseconds: number) => void;
   repository: string;
   env?: NodeJS.ProcessEnv;
   spawn?: (

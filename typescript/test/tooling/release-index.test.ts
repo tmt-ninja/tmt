@@ -550,6 +550,49 @@ function http(status: number, data: unknown) {
 }
 
 describe('release-index Git API boundary', () => {
+  it('retries empty index GET responses but never replays a ref update (#7912)', () => {
+    const sha = 'a'.repeat(40);
+    const sleeps: number[] = [],
+      calls: string[] = [];
+    const api = ghIndexApi({
+      repository: 'tmt-ninja/tmt',
+      sleep: (ms) => sleeps.push(ms),
+      spawn: (_, args) => {
+        calls.push(args[1]!);
+        if (calls.length === 1) return { status: 0, stdout: '', stderr: '' };
+        if (calls.length === 3) return http(200, { object: { type: 'commit', sha } });
+        if (calls.length === 4) return http(200, { tree: { sha } });
+        return { status: 0, stdout: 'HTTP/2.0 200 OK\r\n\r\n{', stderr: '' };
+      },
+    });
+    expect(api.readTip()).toEqual({ sha, tree: sha });
+    expect(calls.slice(0, 3)).toEqual(
+      Array(3).fill('repos/tmt-ninja/tmt/git/ref/heads/release-index')
+    );
+    expect(() => api.advance(sha)).toThrow(
+      'gh api PATCH repos/tmt-ninja/tmt/git/refs/heads/release-index'
+    );
+    expect(calls).toHaveLength(5);
+    expect(sleeps).toEqual([1000, 2000]);
+  });
+
+  it('preserves an absent index file and does not retry failed gh exits', () => {
+    const sleep = vi.fn();
+    const api = ghIndexApi({
+      repository: 'tmt-ninja/tmt',
+      sleep,
+      spawn: (_, args) =>
+        args[1]!.includes('contents/')
+          ? http(404, { message: 'Not Found' })
+          : { status: 1, stdout: 'HTTP/2.0 403 Forbidden\r\n\r\n', stderr: '' },
+    });
+    expect(api.readFile('a'.repeat(40), 'channels/cli/alpha.json', POINTER_LIMIT)).toBeNull();
+    expect(() => api.readTip()).toThrow(
+      'gh api GET repos/tmt-ninja/tmt/git/ref/heads/release-index'
+    );
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it('uses captured parent/base tree, base64 bytes and force:false without credentials in argv', () => {
     const calls: { args: readonly string[]; input: any }[] = [];
     const sha = 'a'.repeat(40);

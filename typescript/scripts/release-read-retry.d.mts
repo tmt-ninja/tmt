@@ -6,3 +6,6 @@ export function retryReleaseRead<T>(
     sleep?: (milliseconds: number) => void;
   }
 ): T;
+
+export class InvalidReleaseResponse extends Error {}
+export function parseReleaseJson(body: string, call: string, successful?: boolean): unknown;
