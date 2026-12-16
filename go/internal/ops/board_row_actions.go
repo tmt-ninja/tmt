@@ -74,6 +74,20 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 		return ""
 	}
 	switch action.Verb {
+	case "update-status", "annotate", "view-reply":
+		if !a.rowAllows(action) {
+			return ""
+		}
+		if action.Verb == "update-status" {
+			return "Update status"
+		}
+		if action.Verb == "view-reply" {
+			return "View reply"
+		}
+		if literal, _ := firstLiteral(action); literal == "member" {
+			return "Note to member"
+		}
+		return "Note to lead"
 	case "digest":
 		if target.Kind == TargetMember && target.HasRoom && a.digestChoice(target.Identity) != nil {
 			return "Digest"
@@ -154,6 +168,9 @@ func (a *boardApp) showRowActions() {
 			}
 		}
 		add("", action)
+	}
+	if a.messageTarget() != nil {
+		extra("update-status")
 	}
 	if target.Kind == TargetMember {
 		for _, name := range []string{"monitor-details", "member-session", "member-label", "rename-member", "remove-member", "move-membership"} {

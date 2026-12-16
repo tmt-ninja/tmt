@@ -39,7 +39,10 @@ func (a *boardApp) perform(action *Action) {
 	case "talk", "reply":
 		a.composeMessage()
 		return
-	case "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "notes":
+	case "annotate", "update-status", "view-reply":
+		a.openRowDialog(action)
+		return
+	case "home-message", "home-write", "home-pick", "ask-lead", "notes":
 		a.say(action.Verb + " opens with the conversation surfaces; not available in this build yet.")
 		return
 	case "theme":

@@ -223,3 +223,14 @@ func (s *Slots) Cleanup(ctx context.Context, c *Client, store Retention, page st
 	}
 	return len(due) > 16, nil
 }
+
+// ListsObjects reports whether recorded unused-object clocks are meaningful.
+func (c *Client) ListsObjects() bool { return c.bus.Supports(wire.MethodList) }
+
+func RemovalTime(since int64) *int64 {
+	if since < 0 || since > model.MaxTimestamp-graceMS {
+		return nil
+	}
+	due := since + graceMS
+	return &due
+}

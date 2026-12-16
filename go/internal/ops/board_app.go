@@ -48,6 +48,7 @@ type rateView struct {
 }
 
 type boardApp struct {
+	rowTool    *rowDialog
 	usageCache usageProjection
 	rosterGen  uint64
 	tree       treeProjection
@@ -715,7 +716,17 @@ func (a *boardApp) rowAllows(action *Action) bool {
 		return a.isFramed()
 	}
 	if action.Verb == "view-reply" {
-		return false
+		reply := a.rowReply()
+		return reply != nil && reply.key != nil
+	}
+	if action.Verb == "annotate" || action.Verb == "update-status" {
+		target := a.messageTarget()
+		if target == nil {
+			return false
+		}
+		literal, _ := firstLiteral(action)
+		_, ok := a.rowRecipient(*target, action.Verb, literal == "member")
+		return ok
 	}
 	lead := false
 	if len(action.Args) > 0 {

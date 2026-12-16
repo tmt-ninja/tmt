@@ -170,3 +170,17 @@ func enableIncremental(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL; VACUUM")
 	return err
 }
+
+// DatabaseBytes distinguishes the database file from free pages within it.
+// Lstat avoids closing a second descriptor while SQLite holds POSIX locks.
+func (s *Store) DatabaseBytes(ctx context.Context) (size, free int64, err error) {
+	info, err := os.Lstat(s.path)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !privateFile(info) {
+		return 0, 0, errUnsafeFile
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT page_size*freelist_count FROM pragma_page_size(), pragma_freelist_count()").Scan(&free)
+	return info.Size(), free, err
+}

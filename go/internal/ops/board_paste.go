@@ -14,6 +14,8 @@ func (a *boardApp) paste(text string) {
 	// A paste closes the paste preview and the painted chips.
 	a.composer.pastePreview, a.composer.pasteHits = nil, nil
 	switch {
+	case a.rowTool != nil:
+		a.rowDialogEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.namePrompt != nil:
 		a.nameEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.isFramed() || a.typingSelectedTerminal():

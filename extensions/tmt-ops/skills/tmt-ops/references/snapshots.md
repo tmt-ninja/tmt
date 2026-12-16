@@ -181,7 +181,7 @@ Member Rename defaults to `r` in the Agents list only;
 its reviewed UUID and exact current name must still match before Core changes the name.
 
 Choose **Update status** from the selected lead or member's Actions menu. The
-shared band shows exact raw manual `pending` and `state` values separately from
+dialog shows exact raw manual `pending` and `state` values separately from
 **Requires a reply**. Up/down selects a field or action; Enter toggles **Clear
 pending** or **Replace state**. Type the explicit replacement on its row and a
 reason on **Reason**, then choose **Apply and notify**. Neither change is
@@ -197,9 +197,8 @@ refreshes the preview, clears field choices and requires another explicit submit
 metadata refuses with an unsupported-value notice. An unknown apply outcome sends
 no notification and cannot be replayed from the form: inspect current metadata
 before reopening. Confirmed updates queue an attributed announcement to that UUID;
-it does not require a reply or prove delivery. **Status updated; notification
-failed** offers **Retry notification only** when acceptance has not settled; select
-that action and press Enter. The
+it does not require a reply or prove delivery. If acceptance is unsettled,
+**Retry notification only** is available. Press Enter to try again. The
 retry retains the same operation and message and never repeats the metadata update.
 
 **Message member** opens the member's message composer. A person's message goes
@@ -225,6 +224,17 @@ the existing local status line. A bound capture may run beyond ten minutes.
 `No turn output was captured for this message.` reports Core's
 `no_answer` outcome, without sending again. Truncated output is marked. These
 messages and captures survive restart through Core request history.
+
+An authored `view-reply` binding opens the selected agent's response.
+Press `a` to quote the whole response, or use Shift with the arrow keys to
+select a passage first. Ctrl+A selects all. A squad quote opens a note to
+the lead. A Common pool quote opens Talk with the same member. At send
+time, a changed source or selected range leaves the draft unsent.
+
+Use `annotate lead` or `annotate member` bindings to open a separate note.
+The dialog names the recipient and the member the note concerns. Enter
+sends the note, Shift+Enter adds a line and Esc cancels. The member's
+Talk draft stays separate.
 
 Inside the active message editor, Enter sends and Esc returns to the list with
 text kept. The member composer never copies the lead or cycles modes with Tab;

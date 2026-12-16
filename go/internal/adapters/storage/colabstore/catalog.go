@@ -22,6 +22,9 @@ type ProjectPins struct {
 	Automatic bool     `json:"automatic"`
 }
 type CatalogPage struct {
+	// The CLI combines these with space settings. Cloud expiry is independent.
+	Activity       *int64          `json:"-"`
+	RetentionSet   bool            `json:"-"`
 	ComputedStatus json.RawMessage `json:"computedStatus,omitempty"`
 	// Summary is filled by the serve's verified fold and never stored.
 	Summary         json.RawMessage `json:"summary,omitempty"`
@@ -104,7 +107,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 	now := s.now().UnixMilli()
 	pins := map[string]int64{}
 	recent := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
 FROM pages p LEFT JOIN cloud_page_rows cloud ON p.page=cloud.page AND p.epoch=cloud.epoch
 LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
@@ -117,7 +120,7 @@ ORDER BY p.page LIMIT 1001`)
 		p := CatalogPage{Warnings: []string{}}
 		var pin *int64
 		var title, at string
-		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Expires, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
+		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Activity, &p.Expires, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
 			return nil, err
 		}
 		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
@@ -160,6 +163,10 @@ ORDER BY p.page LIMIT 1001`)
 			p.History = "current"
 		}
 		p.Retention = a.Policy.RetentionDays
+		p.RetentionSet = a.Policy.RetentionSet
+		if p.Updated != nil && (p.Activity == nil || *p.Updated > *p.Activity) {
+			p.Activity = p.Updated
+		}
 		if p.Projects, err = catalogNames(ctx, tx, "SELECT project FROM page_projects WHERE page=? ORDER BY project", p.ID); err != nil {
 			return nil, err
 		}
@@ -462,4 +469,13 @@ func readDeletions(ctx context.Context, tx *sql.Tx, signed []colabmodel.Deletion
 		return nil, err
 	}
 	return deleted, nil
+}
+
+// UnusedAttachments reads the recorded clocks without starting a grace
+// period or changing any object. A nil time means no recorded objects.
+func (s *Store) UnusedAttachments(ctx context.Context, page string) (int64, *int64, error) {
+	var bytes int64
+	var since *int64
+	err := s.db.QueryRowContext(ctx, "SELECT coalesce(sum(payload_bytes),0), min(since_ms) FROM attachment_unreferenced WHERE page=?", page).Scan(&bytes, &since)
+	return bytes, since, err
 }
