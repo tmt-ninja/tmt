@@ -288,7 +288,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
 	}
 	if err == nil {
-		s.refreshPeers(ctx, []string{m.Page}, "")
+		s.refreshPeers(ctx, "")
 		switch m.Operation {
 		case "page.share":
 			// A narrowing also revokes links and advances epochs: the
@@ -304,7 +304,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 // refreshPeers runs under the hub lock after membership changes. A link
 // can rotate more pages than the request names. Tell remaining paired
 // owners to reopen on the new epoch instead of resuming their old cursors.
-func (s *Server) refreshPeers(ctx context.Context, changed []string, revoked string) {
+func (s *Server) refreshPeers(ctx context.Context, revoked string) {
 	for p := range s.peers {
 		if revoked != "" && p.device.ID == revoked {
 			p.conn.CloseNow()
@@ -314,7 +314,7 @@ func (s *Server) refreshPeers(ctx context.Context, changed []string, revoked str
 			continue
 		}
 		err := p.admit(ctx, p.scope)
-		if err == nil && !slices.Contains(changed, p.scope.Page) {
+		if err == nil {
 			continue
 		}
 		if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
@@ -421,7 +421,7 @@ func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
 }
 
 // changeLink applies link.add or link.remove (with an optional replacement)
-// under the held writer and hub locks, then drops sessions on changed pages.
+// under the held writer and hub locks, then rechecks every open scope.
 func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
 	expected, ok := colabmodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 64<<10 {
@@ -429,7 +429,6 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	}
 	var remove string
 	var add *colabstore.LinkSpec
-	var pages []string
 	var err error
 	if m.Operation == "link.add" {
 		var l linkPayload
@@ -439,7 +438,6 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 		if add, err = l.spec(m.Page); err != nil {
 			return nil, err
 		}
-		pages = l.Pages
 	} else {
 		var r struct {
 			LinkID      string       `json:"linkId"`
@@ -449,7 +447,7 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
 			return nil, colabstore.ErrInvalid
 		}
-		remove, pages = r.LinkID, r.Pages
+		remove = r.LinkID
 		if r.Replacement != nil {
 			if add, err = r.Replacement.spec(m.Page); err != nil {
 				return nil, err
@@ -463,7 +461,7 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if err != nil {
 		return nil, err
 	}
-	s.refreshPeers(ctx, pages, "")
+	s.refreshPeers(ctx, "")
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
 		return nil, colabstore.ErrInvalid
@@ -509,7 +507,7 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 	if err != nil {
 		return nil, err
 	}
-	s.refreshPeers(ctx, req.Pages, "")
+	s.refreshPeers(ctx, "")
 	return managementAck(m.ID, json.RawMessage(data))
 }
 

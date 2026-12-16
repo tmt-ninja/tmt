@@ -94,8 +94,19 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 	if checkpoint {
 		kind = "checkpoint"
 	}
-	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 	if !a.Policy.Writable() || h.Context != expected || !obj.VerifyAuthor(b.Signing) {
+		return 0, nil, ErrDenied
+	}
+	// An admitted owner may have sealed this before a same-epoch share
+	// change. Require fresh proof without reporting a loss of access.
+	if h.Context.MembershipRevision != a.PublicationHead().Revision {
+		cert, err := b.chain.Certificate()
+		issued, valid := colabmodel.Decimal(cert.MembershipRevision, false)
+		cited, ok := colabmodel.Decimal(h.Context.MembershipRevision, false)
+		if err == nil && valid && ok && issued <= cited && cited < a.Head.Revision {
+			return 0, nil, ErrResync
+		}
 		return 0, nil, ErrDenied
 	}
 	if checkpoint {

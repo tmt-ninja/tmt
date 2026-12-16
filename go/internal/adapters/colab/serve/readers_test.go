@@ -272,14 +272,43 @@ func TestNarrowingOtherPageEndsIdleLinkReader(t *testing.T) {
 	f.session(t, r, 403)
 }
 
+func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	header := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+	update, err := colabmodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("pending"))
+	must(t, err)
+	hash, err := update.Hash()
+	must(t, err)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.send(t, c, "append", object{"streamId": id(4), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(update.Bytes())})
+	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	after, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	if after.Streams[id(4)] != nil {
+		t.Fatal("accepted an append sealed before the share change")
+	}
+}
+
 func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
 	f := start(t)
 	f.create(t)
 	f.register(t, 4)
-	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
-	f.addLink(t, id(50), [32]byte{5})
 	c := f.dial(t, 4)
 	f.hello(t, c, 4)
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	// The owner already has the private page open. Widening and adding
+	// a link leave its epoch intact, so this socket must survive both.
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.addLink(t, id(50), [32]byte{5})
 	f.send(t, c, "usage", object{})
 	receive(t, c, "usageresult")
 	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})
