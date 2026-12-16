@@ -345,7 +345,7 @@ func (a *boardApp) selectedJob() (LaneJob, bool) {
 	}
 	revision, held, texts := a.selected.revision, *plan, &a.sentTexts
 	// Only selected reads touch texts, one at a time on the read lane.
-	return LaneJob{work: func(core *Core) func(a *boardApp) {
+	return LaneJob{slot: selectedSlot, work: func(core *Core) func(a *boardApp) {
 		projection := held.read(core, texts)
 		return func(a *boardApp) {
 			if a.selected.revision == revision && plansEqual(a.conversationRead(), &held) {

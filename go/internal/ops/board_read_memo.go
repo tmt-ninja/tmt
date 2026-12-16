@@ -62,7 +62,10 @@ func NewReadMemo() *ReadMemo { return &ReadMemo{last: map[uintptr][sha256.Size]b
 // runs, but an identical read marks the event unchanged: no frame for it.
 // A job is known by its work function; a streaming job is never compared.
 func (j LaneJob) RunRemembered(core *Core, memo *ReadMemo, emit func(BoardEvent)) BoardEvent {
-	if memo == nil || j.stream != nil || j.work == nil {
+	// A slot's job is never compared: the lane drops a superseded one's
+	// result unapplied, so "heard this before" no longer means "the screen
+	// already shows it".
+	if memo == nil || j.stream != nil || j.work == nil || j.slot != "" {
 		return j.RunEmitting(core, emit)
 	}
 	echo := newReadEcho()
