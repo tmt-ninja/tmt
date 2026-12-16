@@ -282,7 +282,9 @@ other workers restore only. The process cache is cold until its first main save.
 restore (#5708). Docker E2E and its seed retain the pinned primary download; on
 failure they first require an available local `docker buildx` and omit the fallback
 version input, so fallback reuses that plugin without a GitHub Releases download.
-A missing local plugin fails closed before the fallback action (#6129).
+A missing local plugin fails closed before the fallback action (#6129). The fallback
+pulls the same BuildKit digest from `registry-1.docker.io` to bypass the daemon mirror.
+Quota errors get two retries after 5 and 15 seconds, with a 60-second pull limit per attempt.
 The pinned nextest archive comes from the
 [fetch-pinned-archive](../../../../.github/actions/fetch-pinned-archive/action.yml) action. It
 restores an `actions/cache` entry keyed on the archive's sha256 (a stalled restore is a miss
