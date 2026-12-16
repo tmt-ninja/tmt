@@ -110,15 +110,17 @@ type Management struct {
 	Actor     string `json:"actor,omitempty"`
 }
 type Create struct {
-	Page      string `json:"pageId"`
-	Title     string `json:"title"`
-	Source    string `json:"source"`
-	PageType  string `json:"pageType,omitempty"`
-	Publisher string `json:"publisherAgent,omitempty"`
-	Layout    object `json:"layout,omitempty"`
-	Recipient object `json:"creationRecipient,omitempty"`
-	Creator   object `json:"creator,omitempty"`
-	Project   string `json:"project,omitempty"`
+	Template     string `json:"template,omitempty"`
+	TemplatePage string `json:"templatePage,omitempty"`
+	Page         string `json:"pageId"`
+	Title        string `json:"title"`
+	Source       string `json:"source"`
+	PageType     string `json:"pageType,omitempty"`
+	Publisher    string `json:"publisherAgent,omitempty"`
+	Layout       object `json:"layout,omitempty"`
+	Recipient    object `json:"creationRecipient,omitempty"`
+	Creator      object `json:"creator,omitempty"`
+	Project      string `json:"project,omitempty"`
 }
 
 func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, error) {
@@ -255,6 +257,11 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 				meta["shell"] = object{"version": json.Number("1"), "items": object{}, "order": []any{}}
 			default:
 				return nil, colabstore.ErrInvalid
+			}
+		}
+		if create.Template != "" || create.TemplatePage != "" {
+			if err = s.admitTemplate(ctx, create, meta); err != nil {
+				return nil, err
 			}
 		}
 		if err = s.owner.CreateIn(ctx, m.Page, s.local, content, create.Project); err != nil {

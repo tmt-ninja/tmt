@@ -437,7 +437,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		switch name {
 		case "--html", "--structured", "--no-open", "--open", "--strict":
 			fields[name] = "true"
-		case "--title", "--layout", "--reason", "--file", "--project":
+		case "--title", "--layout", "--reason", "--file", "--project", "--template", "--creator":
 			if len(args) == 0 {
 				return invalid
 			}
@@ -456,43 +456,78 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		return invalid
 	}
 	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
+	var door serve.Door
+	_, named := fields["--template"]
+	for _, key := range []string{"--file", "--layout", "--template", "--creator"} {
+		if val, ok := fields[key]; ok && val == "" {
+			return invalid
+		}
+	}
 	if fields["--html"] != "" {
 		if !colabschema.ValidMetaValue("layoutReason", reason) {
 			return fmt.Errorf("%w: For a block page, omit --html and add content with tmt colab block batch. To create HTML, give --reason with one line of text (at most 1024 bytes).", errInputInvalid)
 		}
-		if fields["--structured"] != "" || !colabschema.ValidMetaValue("layout", kind) {
+		if fields["--structured"] != "" || (named && (file != "" || kind != "")) {
 			return invalid
 		}
 		req.PageType = ""
-		req.Layout = object{"kind": kind}
-		if kind == "canvas" {
-			req.Layout["reason"] = reason
+		door = serve.CreationDoor(c.core, c.stop.Load)
+		req.ObserveCaller(c.core, door, c.stop.Load)
+		if selector, ok := fields["--creator"]; ok {
+			agent, _, err := c.selectAgent(selector)
+			if err != nil {
+				return err
+			}
+			req.Creator = object{"agent": agent}
+			if door.Machine != "" {
+				req.Creator["machineId"] = door.Machine
+			}
 		}
-		if file == "" {
-			return invalid
+		if named || (kind == "" && file == "") {
+			if err := c.startTemplate(ctx, &req, fields["--template"]); err != nil {
+				return err
+			}
+		} else {
+			if !colabschema.ValidMetaValue("layout", kind) {
+				return invalid
+			}
+			req.Layout = object{"kind": kind}
+			if kind == "canvas" {
+				req.Layout["reason"] = reason
+			}
+			if file != "" {
+				raw, err := readSource(c.stdin, file)
+				if err != nil {
+					return err
+				}
+				req.Source = raw
+			}
 		}
-		raw, err := readSource(c.stdin, file)
-		if err != nil {
-			return err
-		}
-		req.Source = raw
+		raw := req.Source
 		// A new page has no attachments yet: every reference is unresolved.
 		report, err := pagecheck.Check(raw)
 		if err != nil {
 			return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
+		}
+		if req.Template == "" && len(report.QuestionSources) > 0 {
+			return errors.New("COLAB_QUESTION_UNREGISTERED")
 		}
 		report.ResolveReferences(make([]int, len(report.References)))
 		if fields["--strict"] != "" && len(report.Findings) > 0 {
 			return checkRefused(report, reportJSON(report, len(raw)), "The page")
 		}
 		checks = report
-	} else if reason != "" || kind != "" || file != "" || fields["--strict"] != "" {
+	} else if named || fields["--creator"] != "" || reason != "" || kind != "" || file != "" || fields["--strict"] != "" {
 		return invalid
 	}
 	if fields["--open"] != "" && fields["--no-open"] != "" {
 		return invalid
 	}
-	out, err := c.commitCreation(ctx, req)
+	if fields["--html"] == "" {
+		door = serve.CreationDoor(c.core, c.stop.Load)
+		req.ObserveCaller(c.core, door, c.stop.Load)
+	}
+	out, err := c.commitCreation(ctx, req, door)
 	if err != nil {
 		return err
 	}
@@ -501,21 +536,31 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	if fields["--open"] != "" && out["link"] != nil {
 		out["opened"] = serve.Launch(c.core, c.stop.Load, out["path"].(string)) == nil
 	}
+	if req.Template != "" {
+		out["template"] = req.Template
+		if !named {
+			out["templateDefault"] = true
+		}
+	}
+	if req.Layout != nil {
+		out["layout"] = req.Layout["kind"]
+		if r := req.Layout["reason"]; r != nil {
+			out["layoutReason"] = r
+		}
+	}
 	out["warnings"] = findingsJSON(checks.Findings)
 	out["hints"] = reportJSON(checks, 0)["hints"]
 	return c.print(out)
 }
 
 // commitCreation creates one page through the owner and reports its link.
-func (c *command) commitCreation(ctx context.Context, req serve.Create) (object, error) {
-	door := serve.CreationDoor(c.core, c.stop.Load)
-	req.ObserveCaller(c.core, door, c.stop.Load)
+func (c *command) commitCreation(ctx context.Context, req serve.Create, door serve.Door) (object, error) {
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
 	m := serve.Management{ID: newID(), Page: req.Page, Operation: "page.create", Payload: base64.RawURLEncoding.EncodeToString(payload)}
-	space, reply, err := serve.Manage(ctx, c.root, c.exe, m)
+	space, reply, err := serve.ManageWithAssets(ctx, c.root, c.exe, m, c.app)
 	if err != nil {
 		return nil, err
 	}

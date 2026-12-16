@@ -40,9 +40,10 @@ var types = map[string]string{
 
 // App holds an immutable snapshot. Requests can never name a filesystem path.
 type App struct {
-	files   map[string][]byte
-	version string
-	brand   string
+	embedded fs.FS
+	files    map[string][]byte
+	version  string
+	brand    string
 }
 
 // SelectApp always uses the build's shared guidance chrome. The app can
@@ -71,6 +72,7 @@ func SelectApp(dir string, embedded fs.FS) (*App, error) {
 		return nil, err
 	}
 	a.files["/assets/chrome.css"] = css
+	a.embedded = embedded
 	a.brand = strings.TrimSpace(string(brand))
 	return a, nil
 }
