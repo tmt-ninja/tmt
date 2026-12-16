@@ -270,3 +270,36 @@ func TestResourceOverrides(t *testing.T) {
 		t.Fatal(base)
 	}
 }
+
+func TestBlockCatalogAdmission(t *testing.T) {
+	catalog := BlockCatalog()
+	if len(catalog) != len(blockTypes) {
+		t.Fatal("duplicate block type")
+	}
+	for _, spec := range catalog {
+		admitted := blockTypes[spec.Name]
+		if len(spec.Props) != len(admitted.props) {
+			t.Fatalf("duplicate prop on %s", spec.Name)
+		}
+		for _, p := range spec.Props {
+			if admitted.props[p.Name] == nil {
+				t.Fatalf("missing check for %s.%s", spec.Name, p.Name)
+			}
+		}
+	}
+	// Changing an enum in the displayed catalog cannot change validation.
+	catalog[0].Props[0].Values[0] = "different"
+	if !validProps("paragraph", fieldsMap{"tone": "default"}) || validProps("paragraph", fieldsMap{"tone": "different"}) {
+		t.Fatal("display changed admission")
+	}
+	for _, pair := range [][2]string{{"question", "quote"}, {"quote", "question"}, {"heading", "code"}} {
+		if !canRetype(pair[0], pair[1]) {
+			t.Fatal(pair)
+		}
+	}
+	for _, pair := range [][2]string{{"question", "code"}, {"code", "question"}, {"question", "question"}, {"quote", "quote"}, {"chart", "question"}, {"unknown", "heading"}} {
+		if canRetype(pair[0], pair[1]) {
+			t.Fatal(pair)
+		}
+	}
+}
