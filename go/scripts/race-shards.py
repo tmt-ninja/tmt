@@ -386,27 +386,51 @@ def record_ordinary_shard(shard, output):
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
     split = os.environ.get("GO_SPLIT_CONCURRENT") == "true"
     moved = targets(module) if split else set()
+    weights = duration_weights()
+    cli = f"{module}/{CLI}"
     if shard in ORDINARY_CLI_SHARDS:
-        inventory = list_tests([f"./{CLI}"], command) - moved
-        candidates = {key for key in inventory if not budget.fullmatch(key[1])}
-        expected = balance(candidates, len(ORDINARY_CLI_SHARDS),
-                           duration_weights().get(CLI, {}))[ORDINARY_CLI_SHARDS.index(shard)]
-        names = sorted(name for _, name in expected)
-        args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{CLI}"]
+        packages = [f"./{CLI}"]
     else:
         packages = package_list(tags)
         if split:
             _, packages = partition(module, packages)
             packages = sorted(packages)
-        if packages.count(f"{module}/{CLI}") != 1:
+        if packages.count(cli) != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
-        packages = [package for package in packages if package != f"{module}/{CLI}"]
-        inventory = list_tests(packages, command) - moved
-        expected = {key for key in inventory if not budget.fullmatch(key[1])}
+
+        if not split:
+            packages.remove(cli)
+
+    inventory = list_tests(packages, command) - moved
+    ordinary = {key for key in inventory if not budget.fullmatch(key[1])}
+    candidates = {key for key in ordinary if key[0] == cli}
+    # Nativecompat PR medians leave room for the three longest tests (~46s)
+    # beside the non-CLI packages. Keep the unsplit macOS lane on its old weights.
+    costs = weights.get(f"ordinary/{CLI}" if split else CLI, {})
+    measured = [key for key in candidates if key[1] in costs]
+    measured.sort(key=lambda key: (-costs[key[1]], key))
+    spill = set(measured[:3]) if split else set()
+    buckets = balance(candidates - spill, len(ORDINARY_CLI_SHARDS), costs)
+    exact(candidates, spill.union(*buckets), "ordinary CLI assignment")
+    if sum(map(len, buckets)) + len(spill) != len(candidates):
+        raise ValueError("duplicate ordinary CLI assignment")
+
+    if shard in ORDINARY_CLI_SHARDS:
+        expected = buckets[ORDINARY_CLI_SHARDS.index(shard)]
+        args = ["-run", pattern(name for _, name in expected), f"./{CLI}"]
+    else:
+        expected = (ordinary - candidates) | spill
+        packages = [package for package in packages if package != cli]
         args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
     status, started, finished = record_tests(command, "14m", args)
+    if not status and shard == "ordinary-rest" and spill:
+        # Keep the CLI name filter package-local, even for identically named tests.
+        status, extra, results = record_tests(
+            command, "14m", ["-run", pattern(name for _, name in spill), f"./{CLI}"])
+        started.update(extra)
+        finished.update(results)
     write_receipt(output, module, status, started, finished, assigned=sorted(expected))
     if status != 0:
         return status

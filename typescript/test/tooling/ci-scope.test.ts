@@ -3961,6 +3961,53 @@ describe('required CI gate', () => {
     }
   });
 
+  it('covers the ordinary test inventory exactly once with the measured CLI split', () => {
+    const proof = spawnSync(
+      'python3',
+      [
+        '-I',
+        '-c',
+        `
+import os, re, runpy, subprocess
+from collections import Counter
+from unittest.mock import patch
+
+suite = runpy.run_path("scripts/race-shards.py")
+run = suite["record_ordinary_shard"]
+cli = "m/internal/cli"
+packages = {cli, "m/other"} | {p for p, _ in suite["targets"]("m")} | {
+    "m/" + p for p in suite["RACE_PACKAGES"]}
+measured = suite["duration_weights"]()["ordinary/internal/cli"]
+inventory = {(cli, n) for n in measured} | {(cli, "TestNew"), ("m/other", "TestNew")}
+seen = Counter()
+def discover(paths, command):
+    owners = {p.replace("./", "m/") for p in paths}
+    return {key for key in inventory | suite["targets"]("m") if key[0] in owners}
+
+def record(command, timeout, args):
+    flag, expr, *paths = args
+    chosen = {key for key in discover(paths, command)
+              if bool(re.search(expr, key[1])) == (flag == "-run")}
+    seen.update(chosen)
+    return 0, chosen, {key: ("pass", 1) for key in chosen}
+
+with patch.dict(os.environ, GO_SPLIT_CONCURRENT="true", GO_FULL_RACE="false"), \
+     patch.object(subprocess, "check_output", return_value="m"), \
+     patch.dict(run.__globals__, package_list=lambda tags: sorted(packages),
+                list_tests=discover, record_tests=record, write_receipt=lambda *a, **kw: None):
+    for shard in ("ordinary-cli-0", "ordinary-cli-1", "ordinary-rest"):
+        before = seen.copy()
+        assert run(shard, None) == 0
+        if shard == "ordinary-rest":
+            assert len([key for key in seen - before if key[0] == cli]) == 3
+assert seen == Counter(inventory), (Counter(inventory) - seen, seen - Counter(inventory))
+`,
+      ],
+      { cwd: new URL('../../../go/', import.meta.url), encoding: 'utf8', timeout: 4000 }
+    );
+    expect(proof.status, proof.stderr).toBe(0);
+  });
+
   it('runs the shipped Go shards and verifies standalone smoke results before merge', () => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
