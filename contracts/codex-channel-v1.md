@@ -504,7 +504,7 @@ foreground rendering was not retained and is not qualified by this evidence.
 The issue records the runner's output-oracle limitation; no production-router
 coverage is inferred from this provider proof.
 
-`TestCodexChannelProcess` uses the real CLI, shared delivery path, private tmux
+The Go process test `TestCodexChannelProcess` (`go/internal/cli/codex_channel_process_test.go`) uses the real CLI, shared delivery path, private tmux
 and the deterministic `codex-channel-fixture` peer. Native queue frames, durable
 request/response rows and per-pane tmux write traces are separate oracles. A
 never-enrolled plain session is the positive paste control. The fixture is an
