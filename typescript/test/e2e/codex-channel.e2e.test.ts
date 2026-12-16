@@ -490,172 +490,10 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
     });
   });
 
-  it('first opt-in channel hook remembers its session and model without replacing foreground admission', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'HookModel', true, { MOCK_HOOK_MODEL: 'fixture-hook-model' });
-      await ready(f, worker);
-      const [{ record }] = records(f);
-      const foreground = record.foreground.process!;
-      const trace = installTmuxTrace(f);
-      expect((await talk(f, 'HookModel', 'observe first hook model')).code).toBe(0);
-      await f.waitFor(() => events(worker, 'hook').length === 1, 10000, 'real first enrolled hook');
-      const result = events(worker, 'hook')[0];
-      expect(result.ok).toBe(true);
-      expect(result.stderr).toBe('');
-      expect(JSON.parse(result.stdout as string).hookSpecificOutput.additionalContext).toContain(
-        'HookModel'
-      );
-      const saved = sql(f, (db) =>
-        db
-          .prepare(
-            `SELECT b.runtime_pid, b.runtime_start_identity, b.observed_provider_session_id, p.provider_session_id, p.driver_state FROM bindings b JOIN identity_session_preferences p ON b.identity_id=p.identity_id JOIN identities i ON i.id=b.identity_id WHERE i.name='HookModel'`
-          )
-          .get()
-      ) as {
-        runtime_pid: number;
-        runtime_start_identity: string;
-        observed_provider_session_id: string;
-        provider_session_id: string;
-        driver_state: string;
-      };
-      expect(saved.runtime_pid).toBe(foreground.pid);
-      expect(saved.runtime_start_identity).toBe(foreground.start);
-      expect(saved.runtime_pid).not.toBe(record.ready.server.pid);
-      expect(saved.observed_provider_session_id).toBe(record.ready.thread);
-      expect(saved.provider_session_id).toBe(record.ready.thread);
-      expect(JSON.parse(saved.driver_state).model).toBe('fixture-hook-model');
-      expect(records(f)[0].record.foreground.process).toEqual(foreground);
-      expect(events(worker, 'queue')).toHaveLength(1);
-      expect(events(worker, 'paste')).toEqual([]);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      await quit(worker);
-      await f.waitFor(
-        () => gone(record.ready.server.pid) && records(f).length === 0,
-        5000,
-        'owned app-server and enrollment gone after first hook'
-      );
-    });
-  });
+  // The first-hook model and three permission cases moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
-  it.each(['workspace-write', 'read-only', 'danger-full-access'])(
-    'preserves private Codex permissions and user roots under %s',
-    async (mode) => {
-      await withE2EFixture(async (f) => {
-        const userRoot = path.join(f.root, 'user-writable-root');
-        fs.mkdirSync(userRoot);
-        const worker = start(
-          f,
-          'Permissions',
-          false,
-          { MOCK_SANDBOX_MODE: mode },
-          undefined,
-          false,
-          ['--add-dir', userRoot]
-        );
-        const config = path.join(worker.home, 'config.toml');
-        const original = fs.readFileSync(config, 'utf8');
-        await ready(f, worker);
-        expect(events(worker, 'started')[0].args).toEqual([
-          '--no-daemon',
-          '--add-dir',
-          userRoot,
-          '-c',
-          expect.stringContaining(' __digest-hook codex --discover-launch'),
-        ]);
-        expect(fs.readFileSync(config, 'utf8')).toBe(original);
-        await quit(worker);
-        expect(records(f)).toEqual([]);
-      });
-    }
-  );
-
-  it('Default launches plain Codex without enrollment and processes paste', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Default', 'default');
-      await ready(f, worker);
-      expect(records(f)).toEqual([]);
-      expect(events(worker, 'thread-start')).toEqual([]);
-      expect(events(worker, 'attached')).toEqual([]);
-      expect(events(worker, 'started')[0].args).toEqual([
-        '--no-daemon',
-        '-c',
-        expect.stringContaining(' __digest-hook codex --discover-launch'),
-      ]);
-      expect(f.capture(200, worker.pane)).not.toContain('uses paste delivery:');
-      const trace = installTmuxTrace(f);
-      expect((await talk(f, 'Default', 'default plain control')).code).toBe(0);
-      await f.waitFor(
-        () => events(worker, 'paste').some((e) => e.line?.includes('default plain control')),
-        10000,
-        'Default foreground processed paste'
-      );
-      expect(events(worker, 'queue')).toEqual([]);
-      expect(writes(trace, worker.pane).length).toBeGreaterThan(0);
-      await quit(worker);
-      expect(records(f)).toEqual([]);
-    });
-  });
-
-  it('explicit opt-in enrolls on a qualified build and cleans the owned endpoint on Ctrl-C', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'OptIn', true);
-      await ready(f, worker);
-      const [{ file, record }] = records(f);
-      const trace = installTmuxTrace(f);
-      expect((await talk(f, 'OptIn', 'opt-in native')).code).toBe(0);
-      expect(events(worker, 'queue')).toHaveLength(1);
-      expect(events(worker, 'paste')).toEqual([]);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      f.tmux(['send-keys', '-t', worker.pane, 'C-c']);
-      expect(
-        await waitForFileContent(worker.status, { description: 'Ctrl-C reaped foreground' })
-      ).toBe('130');
-      await f.waitFor(
-        () =>
-          gone(record.ready.server.pid) &&
-          !fs.existsSync(file) &&
-          !fs.existsSync(path.join(path.dirname(file), record.generation)),
-        10000,
-        'Ctrl-C endpoint, capability and record cleanup'
-      );
-    });
-  }, 60000);
-
-  for (const [reason, extra] of [
-    ['unqualified build', { MOCK_VERSION: '0.160.1' }],
-    ['qualification advisory', { MOCK_VERSION: '0.159.4' }],
-    ['missing app-server', { MOCK_SERVER_FAILURE: '1' }],
-  ] as Array<[string, Record<string, string>]>) {
-    it(`${reason} does not affect plain Default launch; strict mode fails`, async () => {
-      await withE2EFixture(async (f) => {
-        const worker = start(f, 'Fallback', 'default', extra);
-        await ready(f, worker);
-        const output = f.capture(200, worker.pane);
-        expect(output).not.toContain('uses paste delivery:');
-        expect(records(f)).toEqual([]);
-        expect(events(worker, 'thread-start')).toEqual([]);
-        const trace = installTmuxTrace(f);
-        expect((await talk(f, 'Fallback', 'plain control')).code).toBe(0);
-        await f.waitFor(
-          () => events(worker, 'paste').some((e) => e.line?.includes('plain control')),
-          10000,
-          'plain foreground processed paste'
-        );
-        expect(writes(trace, worker.pane).length).toBeGreaterThan(0);
-        await quit(worker);
-        const strict = start(f, 'Strict', true, extra);
-        expect(
-          await waitForFileContent(strict.status, {
-            description: 'strict launch refused after bounded startup',
-            timeoutMs: 30000,
-          })
-        ).toBe('1');
-        expect(events(strict, 'started')).toEqual([]);
-        expect(f.capture(200, strict.pane)).not.toContain('uses paste delivery:');
-        expect(records(f)).toEqual([]);
-      });
-    }, 60000);
-  }
+  // The Default plain, opt-in Ctrl-C and three fallback launch cases moved to Go:
+  // TestCodexChannelProcess in go/internal/cli (#7706, rule 3: the Go codex-channel-fixture).
 
   for (const [mode, failure] of [
     ['default', ''],
@@ -1391,76 +1229,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
     });
   }, 60000);
 
-  it('queue receipt is delivery only; durable reply completes and name/raw sends never paste', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, worker);
-      const trace = installTmuxTrace(f);
-      for (const target of ['Worker', worker.pane]) {
-        const result = await talk(f, target, `native to ${target}`);
-        expect(result.code, result.stdout + result.stderr).toBe(0);
-        expect(result.json).toMatchObject({ status: 'sent' });
-        // Public sent means receipt acceptance, never provider processing or reply.
-        expect(result.json).not.toHaveProperty('response');
-
-        const id = result.json!.requestId as string;
-        expect(
-          sql(f, (db) =>
-            db.prepare('SELECT body FROM request_responses WHERE request_id = ?').get(id)
-          )
-        ).toBeUndefined();
-        await f.waitFor(
-          () =>
-            events(worker, 'channel').some((event) =>
-              event.content?.includes(`native to ${target}`)
-            ),
-          10000,
-          'accepted input published by the mock foreground'
-        );
-        const content = events(worker, 'channel').find((e) =>
-          e.content?.includes(`native to ${target}`)
-        )!.content!;
-        const receipt = /tmt reply (\S+) --receipt (\S+) --message <text>/.exec(content)!;
-        const response = await f.runJsonCli(
-          ['reply', receipt[1], '--receipt', receipt[2], '--message', 'durable-only'],
-          { pane: worker.pane }
-        );
-        expect(response.code, response.stdout + response.stderr).toBe(0);
-        expect(
-          sql(f, (db) =>
-            db.prepare('SELECT body FROM request_responses WHERE request_id = ?').get(id)
-          )
-        ).toMatchObject({ body: 'durable-only' });
-      }
-      expect(events(worker, 'queue')).toHaveLength(2);
-      expect(events(worker, 'paste')).toEqual([]);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      await quit(worker);
-      await f.waitFor(() => records(f).length === 0, 5000, 'exact record retired');
-    });
-  }, 60000);
-
-  for (const [mode, code] of [
-    ['internal', 'DELIVERY_UNCERTAIN'],
-    ['lost', 'DELIVERY_UNCERTAIN'],
-    ['archived', 'DELIVERY_PREPARATION_FAILED'],
-  ] as const) {
-    it(`${mode} receipt is terminal with one queue frame and no fallback`, async () => {
-      await withE2EFixture(async (f) => {
-        const worker = start(f, 'Worker', true, { MOCK_RECEIPT: mode, MOCK_AUTOREPLY: '0' });
-        await ready(f, worker);
-        const trace = installTmuxTrace(f);
-        const result = await talk(f, 'Worker', 'one attempt');
-        expect(result.code, result.stdout + result.stderr).toBe(1);
-        expect(result.json).toMatchObject({ error: { code } });
-        expect(events(worker, 'queue')).toHaveLength(1);
-        expect(events(worker, 'channel')).toEqual([]);
-        expect(events(worker, 'paste')).toEqual([]);
-        expect(writes(trace, worker.pane)).toEqual([]);
-        await quit(worker);
-      });
-    }, 60000);
-  }
+  // The queue-receipt and three terminal-receipt cases moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('reply notification uses native route while a never-enrolled originator proves paste control', async () => {
     await withE2EFixture(async (f) => {
@@ -1591,50 +1360,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
       expect(writes(trace, worker.pane).length).toBeGreaterThan(0);
     });
   }, 60000);
-  it('pre-admission enrollment wins route selection even without a preferred harness', async () => {
-    await withE2EFixture(async (f) => {
-      const worker = start(f, 'Worker', true, { MOCK_AUTOREPLY: '0' });
-      await ready(f, worker);
-      const [{ record }] = records(f);
-      sql(f, (db) =>
-        db
-          .prepare(
-            `UPDATE identity_session_preferences SET preferred_harness=NULL, channel=NULL,
-        remembered_harness=NULL, runtime_mode=NULL, provider_session_id=NULL`
-          )
-          .run()
-      );
-      const trace = installTmuxTrace(f);
-      // With no preferred harness, enrollment alone selects Codex and reaches
-      // its actual queue transport through the shared enrolled_harness path.
-      const routed = await talk(f, 'Worker', 'enrollment selects native');
-      expect(routed.code, routed.stdout + routed.stderr).toBe(0);
-      expect(events(worker, 'queue')).toHaveLength(1);
-      sql(f, (db) => {
-        expect(
-          db
-            .prepare(
-              `UPDATE bindings SET runtime_state='unknown', last_transition=NULL,
-          runtime_pid=NULL, runtime_start_identity=NULL, observed_provider_session_id=NULL,
-          launch_owner_pid=NULL, launch_owner_start_identity=NULL WHERE id=?`
-            )
-            .run(record.bindingId).changes
-        ).toBe(1);
-        db.prepare(
-          `UPDATE identity_session_preferences SET preferred_harness=NULL, channel=NULL,
-          remembered_harness=NULL, runtime_mode=NULL, provider_session_id=NULL`
-        ).run();
-      });
-      for (const target of ['Worker', worker.pane]) {
-        const result = await talk(f, target, 'pending launch');
-        expect(result.code, result.stdout + result.stderr).toBe(1);
-        expect(result.json).toMatchObject({ error: { code: 'DELIVERY_PREPARATION_FAILED' } });
-      }
-      expect(events(worker, 'queue')).toHaveLength(1);
-      expect(writes(trace, worker.pane)).toEqual([]);
-      await quit(worker);
-    });
-  }, 60000);
+  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('Unknown stays scoped and unpruned after server cleanup; same-binding same-pane explicit relaunch replaces it', async () => {
     await withE2EFixture(async (f) => {
@@ -1710,39 +1436,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
     });
   }, 90000);
 
-  it('unattributed records warn by name at both paste sites without blocking an unrelated pane', async () => {
-    await withE2EFixture(async (f) => {
-      const plain = start(f, 'Plain', false, { MOCK_AUTOREPLY: '0' });
-      await ready(f, plain);
-      const directory = path.join(f.globalDir, 'channels', 'codex');
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const file = path.join(directory, `${randomUUID()}.json`);
-      fs.writeFileSync(file, '{ invalid', { mode: 0o600 });
-      const trace = installTmuxTrace(f);
-      const named = await talk(f, 'Plain', 'named baseline');
-      expect(named.code, named.stdout + named.stderr).toBe(0);
-      expect(named.stderr).toContain(`Skipped channel record ${file}`);
-      await f.waitFor(
-        () => events(plain, 'paste').some((e) => e.line?.includes('named baseline')),
-        10000,
-        'named paste control'
-      );
-      await quit(plain);
-      f.tmux(['set-option', '-p', '-u', '-t', plain.pane, '@tmt.agent']);
-      await f.runJsonCli(['ls'], { pane: plain.pane });
-      const raw = await f.runJsonCli([
-        'talk',
-        plain.pane,
-        '# raw baseline',
-        '--detach',
-        '--no-preamble',
-      ]);
-      expect(raw.code, raw.stdout + raw.stderr).toBe(0);
-      expect(raw.stderr).toContain(`Skipped channel record ${file}`);
-      expect(writes(trace, plain.pane).length).toBeGreaterThan(0);
-      expect(fs.readFileSync(file, 'utf8')).toBe('{ invalid');
-    });
-  }, 60000);
+  // Moved to Go: TestCodexChannelProcess (#7706, rule 3).
 
   it('an unavailable native originator never gets pasted a reply; duplicate durable reply does not redeliver the hint', async () => {
     await withE2EFixture(async (f) => {
