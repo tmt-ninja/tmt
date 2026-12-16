@@ -224,7 +224,10 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 func TestWorkspaceCaptureStalledPublicationProcess(t *testing.T) {
 	withCaptureWorld(t, func(t *testing.T, w *restoreWorld) {
 		start := time.Now()
-		meter := w.createShellPane("capture-meter")
+		// Direct argv avoids an outer sh -c on Linux. The shell must
+		// own the pane PID so exec transfers that PID to the stalled child.
+		meter := w.tmuxTrim("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "e2e", "-n", "capture-meter", "-c", w.workspace,
+			"/bin/bash", "--noprofile", "--norc", "-i")
 		pidFile := filepath.Join(w.root, "stalled.pid")
 		_, err := w.captureStage(start.Add(5*time.Second), meter, true, 1500*time.Millisecond, func(ctx context.Context) (map[string]any, error) {
 			w.tmux("send-keys", "-t", meter, "-l", "echo $$ > "+shellWord(pidFile)+"; exec sleep 30")

@@ -233,7 +233,9 @@ func (p *providerScenario) handBind(provider, home, command string) {
 
 func (p *providerScenario) handRefused(provider, home string, nested bool) {
 	t := p.w.t
-	pane := p.shell()
+	// Pass argv separately so tmux starts the shell directly. A single
+	// command string can leave an outer sh -c holding the pane PID on Linux.
+	pane := strings.TrimSpace(p.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", p.w.sandbox, "/bin/sh", "-i"))
 	id := p.owner().jsonCommand("add", pane, "Hand Reader", "-s")["id"]
 	scenario, report := p.writeScenario(provider, []map[string]any{handStart(provider, probeNewSession), handCommand("ls")})
 	args := []string{p.runtime[provider], p.w.executable, scenario, report}
