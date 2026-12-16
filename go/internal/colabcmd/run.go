@@ -70,6 +70,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.Is(err, errInputInvalid) {
 			code = "COLAB_INPUT_INVALID"
 		}
+		if errors.Is(err, errPatchConflict) {
+			code = "COLAB_PATCH_CONFLICT"
+		}
 		if errors.Is(err, serve.ErrNotServing) {
 			code = "COLAB_UNAVAILABLE"
 		}

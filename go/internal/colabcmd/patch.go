@@ -23,7 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
-var errPatch = errors.New("expected page patch PAGE --lines A:B --range-sha256 HASH --file PATH")
+var errPatch = fmt.Errorf("%w: Use one page patch form: --find and --replace, --lines with --range-sha256 and --file, or --diff PATH.", errInputInvalid)
 
 func rangeBytes(source, lines string) (int, int, error) {
 	a, b, ok := strings.Cut(lines, ":")
@@ -77,15 +77,184 @@ func readSource(stdin io.Reader, file string) (string, error) {
 	}
 	return string(data), nil
 }
-func replaceAnchors(source string, finds, replacements []string) (string, error) {
-	type change struct {
-		start, end int
-		text       string
+
+type diffHunk struct {
+	line             uint64
+	old, replacement string
+}
+
+func diffRange(raw string) (start, count uint64, ok bool) {
+	first, n, given := strings.Cut(raw, ",")
+	start, err := strconv.ParseUint(first, 10, 64)
+	if err != nil {
+		return 0, 0, false
 	}
+	if !given {
+		return start, 1, true
+	}
+	count, err = strconv.ParseUint(n, 10, 64)
+	return start, count, err == nil
+}
+
+func diffHeader(line string) (start, removed, added uint64, ok bool) {
+	rest, ok := strings.CutPrefix(line, "@@ -")
+	if !ok {
+		return
+	}
+	old, rest, ok := strings.Cut(rest, " +")
+	if !ok {
+		return
+	}
+	next, _, ok := strings.Cut(rest, " @@")
+	if !ok {
+		return
+	}
+	start, removed, ok = diffRange(old)
+	if !ok {
+		return
+	}
+	_, added, ok = diffRange(next)
+	return
+}
+
+func stripDiffLF(buf *bytes.Buffer) {
+	if b := buf.Bytes(); len(b) > 0 && b[len(b)-1] == '\n' {
+		buf.Truncate(len(b) - 1)
+	}
+}
+
+// The header counts delimit each hunk. Inside one, even --- and +++
+// are payload. Only LF separates lines, so a CR remains part of the text.
+func parseDiff(raw string) ([]diffHunk, error) {
+	var hunks []diffHunk
+	for raw != "" {
+		line, tail, _ := strings.Cut(raw, "\n")
+		raw = tail
+		start, minus, plus, ok := diffHeader(line)
+		if !ok {
+			if len(hunks) > 0 && line != "" && !strings.HasPrefix(line, "diff ") && !strings.HasPrefix(line, "index ") && !strings.HasPrefix(line, "--- ") && !strings.HasPrefix(line, "+++ ") {
+				return nil, fmt.Errorf("%w: Unexpected text after hunk %d: %q. Nothing was written.", errInputInvalid, len(hunks), line)
+			}
+			continue
+		}
+		number := len(hunks) + 1
+		invalid := func(why string) error {
+			return fmt.Errorf("%w: Hunk %d %s. Nothing was written.", errInputInvalid, number, why)
+		}
+		var old, next bytes.Buffer
+		var last byte
+		for minus != 0 || plus != 0 || strings.HasPrefix(raw, "\\") {
+			if raw == "" {
+				return nil, invalid("ends before its header says")
+			}
+			line, raw, _ = strings.Cut(raw, "\n")
+			if line == "" {
+				line = " "
+			}
+			kind := line[0]
+			switch kind {
+			case '\\':
+				if last == 0 {
+					return nil, invalid("has a stray marker")
+				}
+				if last != '+' {
+					stripDiffLF(&old)
+				}
+				if last != '-' {
+					stripDiffLF(&next)
+				}
+				continue
+			case ' ', '-', '+':
+			default:
+				return nil, invalid("has a line that is not context, removed or added")
+			}
+			if kind != '+' && minus == 0 || kind != '-' && plus == 0 {
+				return nil, invalid("has more lines than its header says")
+			}
+			if kind != '+' {
+				old.WriteString(line[1:])
+				old.WriteByte('\n')
+				minus--
+			}
+			if kind != '-' {
+				next.WriteString(line[1:])
+				next.WriteByte('\n')
+				plus--
+			}
+			last = kind
+		}
+		if old.Len() == 0 {
+			return nil, invalid("has no context or removed line to anchor it; add context lines")
+		}
+		hunks = append(hunks, diffHunk{start, old.String(), next.String()})
+	}
+	if len(hunks) == 0 {
+		return nil, fmt.Errorf("%w: The diff has no hunks. Nothing was written.", errInputInvalid)
+	}
+	return hunks, nil
+}
+
+var errPatchConflict = errors.New("COLAB_PATCH_CONFLICT")
+
+func patchConflict(why string) error {
+	return fmt.Errorf("%w: %s Read the page again and patch against what it holds now. Nothing was written.", errPatchConflict, why)
+}
+
+// Prefer the exact stated line. Otherwise the entire old side must match
+// at one line boundary, even when occurrences overlap.
+func applyDiff(source string, hunks []diffHunk) (string, error) {
+	starts := make(map[uint64]int, len(hunks))
+	for _, h := range hunks {
+		starts[h.line] = -1
+	}
+	var line uint64 = 1
+	offset := 0
+	for part := range strings.SplitAfterSeq(source, "\n") {
+		if _, want := starts[line]; want {
+			starts[line] = offset
+		}
+		line++
+		offset += len(part)
+	}
+	framed := "\n" + source
+	edits := make([]sourceChange, 0, len(hunks))
+	for i, h := range hunks {
+		at := starts[h.line]
+		if at < 0 || !strings.HasPrefix(source[at:], h.old) {
+			anchor := "\n" + h.old
+			at = strings.Index(framed, anchor)
+			if at < 0 {
+				return "", patchConflict(fmt.Sprintf("Hunk %d (old line %d) does not match the page: its context and removed lines are not there as written.", i+1, h.line))
+			}
+			matches := 1
+			for rest := framed[at+1:]; ; {
+				pos := strings.Index(rest, anchor)
+				if pos < 0 {
+					break
+				}
+				matches++
+				rest = rest[pos+1:]
+			}
+			if matches > 1 {
+				return "", patchConflict(fmt.Sprintf("Hunk %d (old line %d) matches the page %d times; add context lines until it matches once.", i+1, h.line, matches))
+			}
+		}
+		edits = append(edits, sourceChange{at, at + len(h.old), h.replacement, i + 1})
+	}
+	return applyChanges(source, edits)
+}
+
+type sourceChange struct {
+	start, end int
+	text       string
+	hunk       int
+}
+
+func replaceAnchors(source string, finds, replacements []string) (string, error) {
 	if len(finds) == 0 || len(finds) != len(replacements) {
 		return "", errPatch
 	}
-	var edits []change
+	var edits []sourceChange
 	for i, find := range finds {
 		if find == "" {
 			return "", errPatch
@@ -94,13 +263,20 @@ func replaceAnchors(source string, finds, replacements []string) (string, error)
 		if start < 0 || start != strings.LastIndex(source, find) {
 			return "", colabstore.ErrConflict
 		}
-		edits = append(edits, change{start, start + len(find), replacements[i]})
+		edits = append(edits, sourceChange{start, start + len(find), replacements[i], 0})
 	}
-	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	return applyChanges(source, edits)
+}
+
+func applyChanges(source string, edits []sourceChange) (string, error) {
+	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 	var result strings.Builder
 	offset := 0
-	for _, edit := range edits {
+	for i, edit := range edits {
 		if edit.start < offset {
+			if edit.hunk != 0 {
+				return "", patchConflict(fmt.Sprintf("Hunks %d and %d overlap on the page.", edits[i-1].hunk, edit.hunk))
+			}
 			return "", colabstore.ErrConflict
 		}
 		if result.Len()+edit.start-offset+len(edit.text) > 2<<20 {
@@ -121,52 +297,87 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	flags := map[string]string{}
 	var finds, replacements []string
 	strict := false
+	stdin := false
 	for len(args) > 0 {
-		if args[0] == "--strict" && !strict {
+		arg := args[0]
+		args = args[1:]
+		if arg == "--strict" && !strict {
 			strict = true
-			args = args[1:]
 			continue
 		}
-		if len(args) < 2 {
-			return errPatch
+		key, value, joined := strings.Cut(arg, "=")
+		if !joined {
+			if len(args) == 0 {
+				return errPatch
+			}
+			value, args = args[0], args[1:]
 		}
-		switch args[0] {
-		case "--find", "--replace", "--find-file", "--replace-file":
-			value := args[1]
-			if strings.HasSuffix(args[0], "-file") {
-				var err error
-				value, err = readSource(c.stdin, value)
-				if err != nil {
-					return err
-				}
+		if value == "-" && (key == "--diff" || strings.HasSuffix(key, "-file") || key == "--file") {
+			if stdin {
+				return fmt.Errorf("%w: Only one patch input may read stdin; put the other inputs in files.", errInputInvalid)
 			}
-			if strings.HasPrefix(args[0], "--find") {
-				finds = append(finds, value)
-			} else {
-				replacements = append(replacements, value)
+			stdin = true
+		}
+		switch key {
+		case "--find", "--find-file":
+			if len(finds) > 0 && flags["find"] != key {
+				return errPatch
 			}
-			args = args[2:]
-			continue
-		case "--file", "--range-sha256", "--lines", "--expected-revision":
+			flags["find"] = key
+			finds = append(finds, value)
+		case "--replace", "--replace-file":
+			if len(replacements) > 0 && flags["replace"] != key {
+				return errPatch
+			}
+			flags["replace"] = key
+			replacements = append(replacements, value)
+		case "--diff", "--file", "--range-sha256", "--lines", "--expected-revision":
+			if _, dup := flags[key]; dup {
+				return errPatch
+			}
+			flags[key] = value
 		default:
 			return errPatch
 		}
-		if _, exists := flags[args[0]]; exists {
-			return errPatch
-		}
-		flags[args[0]] = args[1]
-		args = args[2:]
 	}
+	revision, guarded := flags["--expected-revision"]
+	if guarded && (!strings.HasPrefix(revision, "v1:") || !colabmodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
+		return errPatch
+	}
+	delete(flags, "--expected-revision")
+	// Check that exactly one form was requested before consuming any source.
 	anchors := len(finds)+len(replacements) > 0
 	var replacement string
-	if anchors {
-		for key := range flags {
-			if key != "--expected-revision" {
-				return errPatch
-			}
-		}
-		if len(finds) != len(replacements) {
+	var hunks []diffHunk
+	if path, diff := flags["--diff"]; diff {
+		if len(flags) != 1 || path == "" {
 			return errPatch
+		}
+		raw, err := readSource(c.stdin, path)
+		if err != nil {
+			return err
+		}
+		hunks, err = parseDiff(raw)
+		if err != nil {
+			return err
+		}
+	} else if anchors {
+		if len(flags) != 2 || len(finds) != len(replacements) {
+			return errPatch
+		}
+		for _, pair := range []struct {
+			flag   string
+			values []string
+		}{{flags["find"], finds}, {flags["replace"], replacements}} {
+			if strings.HasSuffix(pair.flag, "-file") {
+				for i, path := range pair.values {
+					value, err := readSource(c.stdin, path)
+					if err != nil {
+						return err
+					}
+					pair.values[i] = value
+				}
+			}
 		}
 	} else {
 		if !colabmodel.ValidObjectID(flags["--range-sha256"]) || flags["--file"] == "" || flags["--lines"] == "" {
@@ -191,12 +402,16 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		if !ok || meta["pageType"] == "blocks" {
 			return edit, colabstore.ErrInvalid
 		}
-		if rev := flags["--expected-revision"]; rev != "" && rev != v.Revision {
+		if guarded && revision != v.Revision {
 			return edit, colabstore.ErrConflict
 		}
-		if anchors {
+		if anchors || len(hunks) > 0 {
 			var e error
-			edit.Source, e = replaceAnchors(source, finds, replacements)
+			if anchors {
+				edit.Source, e = replaceAnchors(source, finds, replacements)
+			} else {
+				edit.Source, e = applyDiff(source, hunks)
+			}
 			if e != nil {
 				return edit, e
 			}
