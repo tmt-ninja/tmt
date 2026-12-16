@@ -88,7 +88,10 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 		if row.Target.Kind == TargetMember {
 			ids = append(ids, row.Target.Identity)
 			if row.Usage != nil {
-				total = ptr(valueOrZero(total) + *row.Usage)
+				if total == nil {
+					total = new(uint64)
+				}
+				*total += *row.Usage
 			}
 		}
 	}

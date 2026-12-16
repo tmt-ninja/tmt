@@ -109,7 +109,10 @@ func (e *notesEntry) adoptCurrent(current ChecklistCurrent) {
 	counts := checklistCountsOf(current.Items)
 	e.summary = checklistSummary{counts: &counts}
 	if e.preview != nil {
-		e.preview.Current = current
+		// Each published preview owns one immutable list revision.
+		next := *e.preview
+		next.Current = current
+		e.preview = &next
 	}
 	e.activity.present(e.preview)
 }

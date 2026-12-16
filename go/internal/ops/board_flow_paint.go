@@ -38,22 +38,20 @@ func (f *liveFlow) rangeFor(n, cap int) (int, int) {
 	return f.page * cap, min(n, (f.page+1)*cap)
 }
 
-func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
-	f := &a.flow
-	f.heat.hits = nil
-	f.heat.area = tui.Rect{}
-	muted := a.role(clistyle.RoleMuted)
-	title := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
-	line := func(r tui.Rect, y uint16, s string, style tui.Style) {
-		if !r.IsEmpty() && y < r.Bottom() {
-			tui.PaintLeft(b, tui.NewRect(r.X, y, r.Width, 1), tui.StyledLine(s, style))
-		}
+type flowRoutes struct {
+	globe          *globeLayout
+	traffic        *exchangeTraffic
+	history, live  []flowEdge
+	sent, received map[string]uint64
+	unknown        uint64
+}
+
+// Both modes use one traffic sample. Animation changes only the paint phase.
+func (f *liveFlow) projectRoutes() *flowRoutes {
+	if f.routes != nil && f.routes.traffic == f.traffic {
+		return f.routes
 	}
-	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / "+a.flowLabel()+"   ~ Partial", muted)
-	if r.IsEmpty() {
-		return
-	}
-	total, unknown := f.total, uint64(0)
+	unknown := uint64(0)
 	var edges []flowEdge
 	sent, received := map[string]uint64{}, map[string]uint64{}
 	if data := f.traffic; data != nil {
@@ -71,6 +69,35 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			received[key.to] += e.count
 		}
 	}
+	slices.SortStableFunc(edges, func(a, b flowEdge) int { return cmp.Compare(b.count, a.count) })
+	eligible := slices.Clone(edges)
+	// Live sorts the same measured routes by freshness. Gains only drive motion.
+
+	for i, e := range eligible {
+		if bins := f.gains[e.flowRoute]; len(bins) > 0 {
+			eligible[i].latest = max(e.latest, bins[len(bins)-1].at)
+		}
+	}
+	slices.SortStableFunc(eligible, func(a, b flowEdge) int { return cmp.Or(cmp.Compare(b.latest, a.latest), cmp.Compare(b.count, a.count)) })
+	f.routes = &flowRoutes{traffic: f.traffic, history: edges, live: eligible, sent: sent, received: received, unknown: unknown}
+	return f.routes
+}
+
+func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
+	f := &a.flow
+	f.heat.hits = nil
+	f.heat.area = tui.Rect{}
+	muted := a.role(clistyle.RoleMuted)
+	title := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+	line := func(r tui.Rect, y uint16, s string, style tui.Style) {
+		if !r.IsEmpty() && y < r.Bottom() {
+			tui.PaintLeft(b, tui.NewRect(r.X, y, r.Width, 1), tui.StyledLine(s, style))
+		}
+	}
+	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / "+a.flowLabel()+"   ~ Partial", muted)
+	if r.IsEmpty() {
+		return
+	}
 	if f.traffic == nil {
 		label := " Reading exchange traffic…"
 		if f.failed {
@@ -79,6 +106,9 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 		line(r, r.Y, label, a.role(clistyle.RoleWaiting))
 		return
 	}
+	routes := f.projectRoutes()
+	total, unknown := f.total, routes.unknown
+	edges, sent, received := routes.history, routes.sent, routes.received
 	mode := "HISTORY " + a.flowLabel()
 	live := !f.history
 	if live {
@@ -107,17 +137,9 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 		}
 		return
 	}
-	slices.SortStableFunc(edges, func(a, b flowEdge) int { return cmp.Compare(b.count, a.count) })
 	eligible := edges
 	if live {
-		// Live sorts the same measured routes by freshness. Gains only drive motion.
-		eligible = slices.Clone(edges)
-		for i, e := range eligible {
-			if bins := f.gains[e.flowRoute]; len(bins) > 0 {
-				eligible[i].latest = max(e.latest, bins[len(bins)-1].at)
-			}
-		}
-		slices.SortStableFunc(eligible, func(a, b flowEdge) int { return cmp.Or(cmp.Compare(b.latest, a.latest), cmp.Compare(b.count, a.count)) })
+		eligible = routes.live
 	}
 	bottom := r.Height - 2
 	if r.Height >= 16 && r.Width >= 56 {
@@ -132,7 +154,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	compact := r.Height <= 3 || r.Width < 40
 	if !compact {
 		if f.view == flowGlobe && r.Height >= 10 {
-			a.paintFlowGlobe(b, r, eligible, sent, received, live)
+			a.paintFlowGlobe(b, r, sent, received, live)
 		} else {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
 		}

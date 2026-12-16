@@ -72,7 +72,17 @@ func (i chartInterval) complete() bool {
 
 // A replacement series discards its projection. Only provider labels and
 // quota visibility can change the uninspected rows of a held grid.
+type chartSceneKey struct {
+	width, quota uint16
+	from, to     int
+	axis         [3]string
+}
 type chartProjection struct {
+	scene     *sparkScene
+	key       chartSceneKey
+	title     string
+	starts    []int64
+	scale     uint64
 	selection chartSelection
 	display   chartDisplay
 	data      sparkData
@@ -441,18 +451,49 @@ func chartSummary(observed *observedSeries, minutes uint32) string {
 func (a *boardApp) sparkRows(inspected *chartInterval) sparkData {
 	series, selection := a.chart.observed, a.chart.selection
 	display := a.chartDisplay()
-	if inspected != nil {
-		return chartSparkData(series, selection, display, inspected)
-	}
 	p := series.projection
 	if p == nil || p.selection != selection || !maps.Equal(p.display.names, display.names) || !maps.Equal(p.display.drivers, display.drivers) {
-		series.projection = &chartProjection{selection: selection, display: display, data: chartSparkData(series, selection, display, nil)}
+		data := chartSparkData(series, selection, display)
+		starts := make([]int64, len(series.buckets))
+		for i, b := range series.buckets {
+			starts[i] = b.fromMS
+		}
+		p = &chartProjection{selection: selection, display: display, data: data, title: chartSummary(series, selection.rangeMinutes), starts: starts, scale: sparkScale(data.rows)}
+		series.projection = p
 	}
-	return series.projection.data
+	if inspected == nil {
+		return p.data
+	}
+	// Inspection changes the two numeric labels, never bar geometry.
+	data := p.data
+	data.rows = slices.Clone(data.rows)
+	sum := new(big.Int)
+	for _, part := range inspected.providers {
+		sum.Add(sum, part)
+	}
+	for i := range data.rows {
+		row := &data.rows[i]
+		row.total, row.share = "—", "—"
+		if inspected.tokens == nil {
+			continue
+		}
+		amount := inspected.providers[row.driver]
+		if !row.quota {
+			amount = new(big.Int).Sub(inspected.tokens, sum)
+		} else if amount == nil {
+			amount = new(big.Int)
+		}
+		prefix := ""
+		if !inspected.complete() {
+			prefix = "~"
+		}
+		row.total, row.share = prefix+formatTokens(amount), prefix+chartShare(amount, inspected.tokens)
+	}
+	return data
 }
 
 // chartSparkData is project::spark_rows over the display series.
-func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay, inspected *chartInterval) sparkData {
+func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay) sparkData {
 	drivers := append([]string(nil), observed.drivers...)
 	for driver := range display.drivers {
 		if !slices.Contains(drivers, driver) {
@@ -496,25 +537,6 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 	if total != nil && total.Cmp(sum) > 0 {
 		names = append(names, nil)
 	}
-	partial := false
-	if inspected != nil {
-		// An inspected bucket's own totals; a lower bound reads with "~".
-		reading := inspected
-		total, parts, sum = nil, reading.providers, new(big.Int)
-		if reading.tokens != nil {
-			total = reading.tokens
-			partial = !reading.complete()
-		}
-		for _, part := range parts {
-			sum.Add(sum, part)
-		}
-	}
-	number := func(text string) string {
-		if partial {
-			return "~" + text
-		}
-		return text
-	}
 	for _, driver := range names {
 		var amount *big.Int
 		if total != nil {
@@ -553,7 +575,7 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 			row.values = append(row.values, &value)
 		}
 		if amount != nil {
-			row.total, row.share = number(formatTokens(amount)), number(chartShare(amount, total))
+			row.total, row.share = formatTokens(amount), chartShare(amount, total)
 		}
 		data.rows = append(data.rows, row)
 	}
@@ -751,11 +773,11 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 		if plot, _ := sparkPlotLayout(area.Width, data, a.tab == TabAgents && a.quotasVisible()); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
 			painted = a.paintChart(buffer, area, now)
 		} else {
-			a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
+			a.chartHeader(buffer, area, a.chart.observed.projection.title)
 		}
 	} else {
 		// The pending history rows join with the history reader.
-		a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
+		a.chartHeader(buffer, area, a.chart.observed.projection.title)
 	}
 	if a.tab == TabAgents && area.Height > painted+1 {
 		setRegionStyle(buffer, tui.NewRect(area.X, area.Y+painted, area.Width, area.Height-painted-1), a.role(clistyle.RoleDim))
@@ -765,7 +787,8 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uint16 {
 	a.resolveChart(area.Width, now)
 	selected := a.chart.selectedBar()
-	title := chartSummary(a.chart.observed, a.chart.selection.rangeMinutes)
+	a.sparkRows(nil)
+	title := a.chart.observed.projection.title
 	var inspected *chartInterval
 	if selected != nil {
 		inspected = &a.chart.observed.buckets[*selected]
@@ -785,16 +808,13 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 		line := quotaUsageRow(a.quotaProjection(row.driver), a.nowMS, quotaWidth, a.look)
 		quotas = append(quotas, &line)
 	}
-	scale := sparkScale(rows.rows)
+	scale := a.chart.observed.projection.scale
 	from, to := a.chart.window(rows.buckets)
 	for index := range rows.rows {
 		rows.rows[index].values = rows.rows[index].values[from:to]
 	}
 	rows.buckets = to - from
-	starts := make([]int64, len(a.chart.observed.buckets))
-	for index, bucket := range a.chart.observed.buckets {
-		starts[index] = bucket.fromMS
-	}
+	starts := a.chart.observed.projection.starts
 	rows.axis = axisLabels(a.chart.selection.rangeMinutes, a.chart.selection.eachMinutes, starts, from, to, a.zone())
 	if from > 0 {
 		rows.axis[0] = "  " + rows.axis[0]
@@ -818,9 +838,20 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 		driver, _, _ := strings.Cut(row.driver, ".")
 		rows.rows[i].providerStyle = a.groupStyle(driver)
 	}
-	scene, err := newSparkScene(rows, area.Width, quotaWidth, scale, false)
-	if err != nil {
-		panic(err)
+	// Quotas and hit targets are painted anew. The compiled bar layout
+	// depends on the visible grid and the resolved provider colours.
+	p := a.chart.observed.projection
+	key := chartSceneKey{width: area.Width, quota: quotaWidth, from: from, to: to, axis: rows.axis}
+	scene := p.scene
+	if inspected != nil || scene == nil || p.key != key || !slices.EqualFunc(scene.providers, rows.rows, func(x, y sparkRow) bool { return x.providerStyle == y.providerStyle }) {
+		var err error
+		scene, err = newSparkScene(rows, area.Width, quotaWidth, scale, false)
+		if err != nil {
+			panic(err)
+		}
+		if inspected == nil {
+			p.scene, p.key = scene, key
+		}
 	}
 	plot := tui.NewRect(area.X, area.Y+1, area.Width, scene.rows)
 	layer := tui.EmptyBuffer(plot)

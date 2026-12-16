@@ -157,10 +157,12 @@ func readUnreadPage(actor string, document any) *unreadPage {
 func (p *unreadPage) answers(member string) []unreadAnswer { return p.replies[member] }
 
 func (p *unreadPage) answer(member, request string) *unreadAnswer {
-	for index := range p.replies[member] {
-		if p.replies[member][index].request == request {
-			return &p.replies[member][index]
-		}
+	// Both page readers group by member in request order. Settling only
+	// removes entries, so visible rows can look up revisions directly.
+	answers := p.replies[member]
+	index, ok := slices.BinarySearchFunc(answers, request, func(a unreadAnswer, key string) int { return compareStrings(a.request, key) })
+	if ok {
+		return &answers[index]
 	}
 	return nil
 }

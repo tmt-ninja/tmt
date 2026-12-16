@@ -17,13 +17,7 @@ func newMessages(session *convSession) int {
 	if session.seen == nil || session.rendered == nil {
 		return 0
 	}
-	count := 0
-	for _, entry := range session.rendered.timelineEntries {
-		if !session.seen[entry] {
-			count++
-		}
-	}
-	return count
+	return session.rendered.newCount
 }
 
 // paintJumpOver paints the button over the finished frame.

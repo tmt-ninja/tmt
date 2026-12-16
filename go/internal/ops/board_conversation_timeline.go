@@ -67,9 +67,6 @@ type convPaint struct {
 }
 
 func (p *convPaint) line(line tui.Line, links []paintedLink, anchor string) {
-	if anchor == "" {
-		anchor = lineText(line)
-	}
 	p.anchors = append(p.anchors, anchor)
 	p.lines = append(p.lines, line)
 	p.mentions = append(p.mentions, links)
@@ -226,7 +223,7 @@ func (p *convPaint) finish() *renderedTranscript {
 		deadline = p.clock.deadline
 	}
 	return &renderedTranscript{deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
-		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
+		anchors: p.anchors, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
 
@@ -491,10 +488,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	// optimistic body's twin.
 	lastPainted := -1
 	if s.rendered != nil {
-		painted := map[string]bool{}
-		for _, id := range s.rendered.timelineEntries {
-			painted[id] = true
-		}
+		painted := s.rendered.entryIDs
 		for index := len(page.entries) - 1; index >= 0; index-- {
 			if painted[page.entries[index].id] {
 				lastPainted = index
@@ -535,9 +529,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			for inputIndex, entry := range inputs {
 				input := entry.input
 				own := input.sender.identity != nil && context.viewer != nil && *input.sender.identity == *context.viewer
-				known := slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == input.request }) ||
+				known := pending && (slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == input.request }) ||
 					slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) }) ||
-					s.rendered != nil && slices.Contains(s.rendered.timelineInputs, input.request)
+					s.rendered != nil && slices.Contains(s.rendered.timelineInputs, input.request))
 				trailing := lastPainted < 0 || block.start+inputIndex > lastPainted
 				if own && pending && !known && trailing {
 					if !localPendingPainted {

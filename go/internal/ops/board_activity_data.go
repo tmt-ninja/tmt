@@ -6,7 +6,16 @@ import (
 	"time"
 )
 
+type activityRowsProjection struct {
+	generation uint64
+	query      string
+	scope      []string
+	selected   OpsTarget
+	window     DigestWindow
+	rows       []OpsTreeRow
+}
 type activityData struct {
+	projection      activityRowsProjection
 	spend           spendProjection
 	ids             []string
 	retained        *boardRate
@@ -141,6 +150,14 @@ func activityUsage(points []historySlice) (*uint64, bool) {
 func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	vis := a.workspace.Visibility
 	vis.RevealHidden = true
+	p := &a.activityData.projection
+	var selected OpsTarget
+	if a.workspace.Selected != nil {
+		selected = *a.workspace.Selected
+	}
+	if a.rosterGen != 0 && p.generation == a.rosterGen && p.query == a.workspace.Query && p.window == a.digestWindow && p.selected == selected && slices.Equal(p.scope, vis.Scope) {
+		return p.rows
+	}
 	allowed := vis.memberIDs(&s.Roster, s.Preferences)
 	rooms := map[string]string{}
 	for _, squad := range s.Roster.Squads {
@@ -183,7 +200,8 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		return cmp.Or(cmp.Compare(valueOrZero(b.Usage), valueOrZero(a.Usage)), cmp.Compare(a.Title, b.Title))
 	})
 	all := OpsTreeRow{Title: "all", Target: OpsTarget{Kind: TargetDigestAll}, Count: ptr(len(rows)), Observation: s.Roster.Observation}
-	return append([]OpsTreeRow{all}, rows...)
+	*p = activityRowsProjection{generation: a.rosterGen, query: a.workspace.Query, window: a.digestWindow, selected: selected, scope: slices.Clone(vis.Scope), rows: append([]OpsTreeRow{all}, rows...)}
+	return p.rows
 }
 
 func (a *boardApp) activityBars() int {
@@ -197,6 +215,7 @@ func (a *boardApp) holdRollups(seeds map[string]*rollupSeed, now uint64) {
 	d := &a.activityData
 	d.spend = spendProjection{}
 	d.span = a.liveWindow()
+	d.projection = activityRowsProjection{}
 	d.rows = map[string][]historySlice{}
 	d.retained = newBoardRate(liveHourMS)
 	input := rateInput{resumes: map[string]any{}}
@@ -235,6 +254,7 @@ func (a *boardApp) projectActivityRing() {
 	u := a.liveUsageAt(a.nowMS)
 	d := &a.activityData
 	d.window, d.span = a.digestWindow, a.liveWindow()
+	d.projection = activityRowsProjection{}
 	d.rows = make(map[string][]historySlice, len(u.rows))
 	for id, trend := range u.trends {
 		points := make([]historySlice, len(trend))

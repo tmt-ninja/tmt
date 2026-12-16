@@ -9,6 +9,7 @@ import (
 type flowRoute struct{ from, to string }
 type flowGain struct{ at, n uint64 }
 type liveFlow struct {
+	routes                         *flowRoutes
 	view                           flowView
 	viewHit                        tui.Rect
 	rotation                       int
@@ -177,6 +178,7 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 			f.gains[key] = bins
 		}
 	}
+	f.routes = nil
 	f.traffic, f.failed = next, false
 	f.total = 0
 	for _, edge := range next.flows {

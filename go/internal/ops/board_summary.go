@@ -1,5 +1,23 @@
 package ops
 
+import (
+	"maps"
+	"slices"
+)
+
+// The summary and the matrix share one visible roster and Digest snapshot.
+// Meter changes refresh the matrix independently of the roster.
+type overviewProjection struct {
+	generation                   uint64
+	scope                        []string
+	hidden                       map[string]bool
+	reveal, stale, held, matches bool
+	status                       *digestStatus
+	summary                      overviewSummary
+	ids                          []string
+	matrix                       matrixProjection
+}
+
 // The Overview summary (overview/summary.rs): counts over the held roster
 // and typed observations, restricted to the visible squads. Missing is not
 // zero.
@@ -59,6 +77,14 @@ func (a *boardApp) overviewSummary() overviewSummary {
 	snapshot := a.snapshot()
 	roster := &snapshot.Roster
 	visibility := a.workspace.Visibility
+	p := &a.overview
+	status, stale, held := a.labels.digest()
+	if a.rosterGen != 0 && p.generation == a.rosterGen && p.status == status && p.stale == stale && p.held == held &&
+		p.summary.window == a.digestWindow && p.matches == a.digestMatches() && p.summary.unit == snapshot.Preferences.SavingsUnit &&
+		p.reveal == visibility.RevealHidden && slices.Equal(p.scope, visibility.Scope) && maps.Equal(p.hidden, snapshot.Preferences.Hidden) {
+		return p.summary
+	}
+	*p = overviewProjection{generation: a.rosterGen, status: status, stale: stale, held: held, matches: a.digestMatches(), scope: slices.Clone(visibility.Scope), hidden: maps.Clone(snapshot.Preferences.Hidden), reveal: visibility.RevealHidden}
 	visible := visibility.memberIDs(roster, snapshot.Preferences)
 	summary := overviewSummary{total: len(roster.Members), window: a.digestWindow, unit: snapshot.Preferences.SavingsUnit}
 	if visible != nil {
@@ -70,7 +96,7 @@ func (a *boardApp) overviewSummary() overviewSummary {
 			summary.complete = false
 		}
 	}
-	status, stale, held := a.labels.digest()
+
 	if stale {
 		status = nil
 	}
@@ -114,5 +140,6 @@ func (a *boardApp) overviewSummary() overviewSummary {
 			summary.unknownHeld++
 		}
 	}
+	p.ids, p.summary = ids, summary
 	return summary
 }

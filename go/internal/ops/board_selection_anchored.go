@@ -95,6 +95,7 @@ type anchoredSelection struct {
 	// width is the displayed rows' cell width; wrap the transcript's.
 	width         uint16
 	wrap          int
+	rendered      *renderedTranscript
 	fixed, moving selectionSpot
 	rows          map[int]string
 	dragging      bool
@@ -103,7 +104,7 @@ type anchoredSelection struct {
 
 func startAnchored(target OpsTarget, key sessionKey, width uint16, rendered *renderedTranscript, line, column int, row string, dragging bool) *anchoredSelection {
 	spot := spotAt(rendered, line, column)
-	return &anchoredSelection{target: target, key: key, width: width, wrap: rendered.width, fixed: spot, moving: spot,
+	return &anchoredSelection{target: target, key: key, width: width, wrap: rendered.width, rendered: rendered, fixed: spot, moving: spot,
 		rows: map[int]string{line: strings.TrimRight(row, " ")}, dragging: dragging}
 }
 
@@ -252,6 +253,9 @@ func (s *anchoredSelection) extend(rendered *renderedTranscript, line, column in
 // resolve keeps both ends on their line through a rebuilt transcript;
 // false when it was re-wrapped or an end's line is gone.
 func (s *anchoredSelection) resolve(rendered *renderedTranscript) bool {
+	if s.rendered == rendered {
+		return true
+	}
 	if rendered.width != s.wrap {
 		return false
 	}
@@ -264,6 +268,7 @@ func (s *anchoredSelection) resolve(rendered *renderedTranscript) bool {
 	if !okFixed || !okMoving || rendered.copy.isChrome(fixed) || rendered.copy.isChrome(moving) {
 		return false
 	}
+	s.rendered = rendered
 	moved := fixed != s.fixed.line || moving != s.moving.line
 	s.fixed.line, s.moving.line = fixed, moving
 	s.fixed.identity, s.moving.identity = lines[fixed], lines[moving]
