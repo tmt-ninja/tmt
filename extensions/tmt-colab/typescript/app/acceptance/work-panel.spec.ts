@@ -718,8 +718,10 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
       await page.setViewportSize(rest);
     });
     for (const press of [false, true]) {
-      await test.step(press ? 'press across Work facts' : 'aim across Work facts', async () => {
+      const action = press ? 'press' : 'aim';
+      await test.step(`${action} across projects and Work facts`, async () => {
         const factsPath = /\/api\/work-facts$/;
+        const pagesPath = /\/api\/pages$/;
         let releaseFacts!: () => void;
         const factsHeld = new Promise<void>((resolve) => {
           releaseFacts = resolve;
@@ -728,12 +730,24 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           if (route.request().postDataJSON()?.pageId === created.pageId) await factsHeld;
           await route.continue();
         };
+        let releaseProjects!: () => void;
+        const projectsHeld = new Promise<void>((resolve) => {
+          releaseProjects = resolve;
+        });
+        let catalogReads = 0;
+        const holdProjects = async (route: Route) => {
+          // Admit the page before letting the header's separate catalog lookup finish.
+          if (++catalogReads > 2) await projectsHeld;
+          await route.continue();
+        };
+        await page.route(pagesPath, holdProjects);
         await page.route(factsPath, holdFacts);
         try {
           await page.reload();
           const meta = page.locator('.page-mobile-title:visible .page-meta-line');
           const trigger = meta.locator('button.page-meta-state');
           await expect(trigger).toHaveAttribute('data-state', 'unknown');
+          await expect(meta.locator('button.page-meta-add:disabled')).toHaveCount(1);
           await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
           await trigger.click({ trial: true });
           const box = (await trigger.boundingBox())!;
@@ -742,6 +756,9 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           await page.mouse.move(x, y);
           if (press) await page.mouse.down();
           try {
+            releaseProjects();
+            await expect(meta.locator('.page-meta-label')).toHaveText('#Colab');
+            expect(await trigger.boundingBox()).toEqual(box);
             releaseFacts();
             await expect(trigger).toHaveAttribute('data-state', 'discussing');
             await expect(meta.getByText(/^Updated /)).toBeVisible();
@@ -769,7 +786,9 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           await page.keyboard.press('Escape');
           await expect(cleared).toBeHidden();
         } finally {
+          releaseProjects();
           releaseFacts();
+          await page.unroute(pagesPath, holdProjects);
           await page.unroute(factsPath, holdFacts);
         }
       });
