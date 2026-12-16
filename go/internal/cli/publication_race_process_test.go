@@ -180,11 +180,21 @@ func TestPublicationRaceProcess(t *testing.T) {
 					if code != step.exit || field(doc, "error.code") != step.code {
 						t.Fatalf("contender exit %d %v", code, doc)
 					}
+					if w.writerIsLocked() {
+						t.Fatal("writer locked after contender refusal")
+					}
 				} else {
-					waitForPrivateFake(t, t.Context(), func() (bool, error) { return w.pendingReservations("challenger") == 1, nil })
+					// A reader can see the reservation before BEGIN IMMEDIATE
+					// succeeds. Never retry a lost anchor while waiting for both.
+					waitForPrivateFake(t, t.Context(), func() (bool, error) {
+						if n := w.pendingReservations("anchor"); n != 1 {
+							t.Fatalf("anchor reservations while waiting for challenger = %d, want 1", n)
+						}
+						return w.pendingReservations("challenger") == 1 && !w.writerIsLocked(), nil
+					})
 				}
-				if w.writerIsLocked() || w.pendingReservations("anchor") != 1 {
-					t.Fatal("writer locked or anchor reservation lost")
+				if n := w.pendingReservations("anchor"); n != 1 {
+					t.Fatalf("anchor reservations before publication = %d, want 1", n)
 				}
 				barrier.release()
 				winner := succeeded(t, binder)
