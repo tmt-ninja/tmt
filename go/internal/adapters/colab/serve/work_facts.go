@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -399,25 +400,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 		}
 		waiting = summary.Waiting
 	}
-	done, total := 0, 0
-	for _, part := range parts {
-		if part.Task {
-			total++
-			if part.Checked {
-				done++
-			}
-		}
-	}
-	for _, raw := range blocks {
-		b, _ := raw.(object)
-		if b["type"] != "todo" || b["deleted"] != nil {
-			continue
-		}
-		total++
-		if props, _ := b["props"].(object); props["checked"] == true {
-			done++
-		}
-	}
+	done, total := workCounts(parts, blocks)
 	var activity *observation
 	if owner, _ := meta["owner"].(object); owner != nil {
 		if id, _ := owner["id"].(string); id != "" {
@@ -534,6 +517,48 @@ func (s *Server) readWorkPulls(ctx context.Context, item, num string, src colabs
 		facts = append(facts, nil)
 	}
 	return pulls, facts, nil
+}
+
+func workCounts(parts []pagecheck.WorkPart, blocks object) (int, int) {
+	done, total := 0, 0
+	for _, part := range parts {
+		if part.Task {
+			total++
+			if part.Checked {
+				done++
+			}
+		}
+	}
+	for _, raw := range blocks {
+		b, _ := raw.(object)
+		if b["type"] != "todo" || b["deleted"] != nil {
+			continue
+		}
+		total++
+		if props, _ := b["props"].(object); props["checked"] == true {
+			done++
+		}
+	}
+	return done, total
+}
+
+func orderCompleted(v *page.View, cached json.RawMessage) bool {
+	var status struct{ State string }
+	if json.Unmarshal(cached, &status) == nil && status.State != "" {
+		return status.State == "done"
+	}
+	source, _ := v.Content["html"].(string)
+	parts, err := pagecheck.WorkParts(source)
+	if err != nil {
+		return false
+	}
+	blocks, _ := v.Content["blocks"].(object)
+	links, known := pagePulls(parts, blocks)
+	if !known || len(links) != 0 {
+		return false
+	}
+	done, total := workCounts(parts, blocks)
+	return workState(done, total, false, false, nil, nil) == "done"
 }
 
 func workState(done, total int, blocked, needs bool, facts []*pullObservation, activity *observation) string {

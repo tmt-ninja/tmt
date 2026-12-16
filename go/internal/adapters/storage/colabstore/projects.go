@@ -3,7 +3,10 @@ package colabstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -139,4 +142,80 @@ func (s *Store) SetPinned(ctx context.Context, page string, pinned bool) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ProjectOrder is the owner-local ranking. Items use the same durable
+// page or page:block keys as work_numbers.
+type ProjectOrder struct {
+	Revision int64    `json:"revision"`
+	Items    []string `json:"items"`
+}
+
+const maxProjectOrder = 256
+
+var (
+	ErrProjectNotFound  = errors.New("COLAB_PROJECT_NOT_FOUND")
+	ErrWorkItemNotFound = errors.New("COLAB_WORK_ITEM_NOT_FOUND")
+)
+
+func (s *Store) ProjectOrder(ctx context.Context, project string) (ProjectOrder, error) {
+	var order ProjectOrder
+	var raw string
+	if !ValidProject(project) {
+		return order, ErrInvalid
+	}
+	err := s.db.QueryRowContext(ctx, "SELECT order_revision,order_items FROM project_meta WHERE name=?", project).Scan(&order.Revision, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return order, ErrProjectNotFound
+	}
+	if err != nil {
+		return order, err
+	}
+	if len(raw) > 2<<20 || json.Unmarshal([]byte(raw), &order.Items) != nil || order.Items == nil || len(order.Items) > maxProjectOrder {
+		return ProjectOrder{}, ErrInvalid
+	}
+	return order, nil
+}
+
+// NumberedItem resolves only an issued number or its exact item key.
+func (s *Store) NumberedItem(ctx context.Context, selector string) (string, error) {
+	var item string
+	prefix, digits, _ := strings.Cut(selector, "-")
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err == nil && n > 0 && strconv.FormatInt(n, 10) == digits {
+		err = s.db.QueryRowContext(ctx, "SELECT item FROM work_numbers WHERE prefix=? AND n=?", prefix, n).Scan(&item)
+	} else {
+		err = s.db.QueryRowContext(ctx, "SELECT item FROM work_numbers WHERE item=?", selector).Scan(&item)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrWorkItemNotFound
+	}
+	return item, err
+}
+
+// SaveProjectOrder updates only the observed revision. Owner serialization
+// spans the membership read and this single SQLite statement.
+func (s *Store) SaveProjectOrder(ctx context.Context, project string, revision int64, items []string) error {
+	if !ValidProject(project) || revision < 0 || items == nil {
+		return ErrInvalid
+	}
+	if revision >= 9_007_199_254_740_991 || len(items) > maxProjectOrder {
+		return ErrCapacity
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, "UPDATE project_meta SET order_revision=order_revision+1,order_items=? WHERE name=? AND order_revision=?", string(raw), project, revision)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }

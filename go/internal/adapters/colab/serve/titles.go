@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -277,4 +279,214 @@ func (s *Server) addListLinks(ctx context.Context, c *colabstore.Catalog, owners
 			p.Summary = raw
 		}
 	}
+}
+
+// OrderRequest names an owner-local project ranking. A read has no item
+// or position. Move selectors are either issued numbers or their item IDs.
+type OrderRequest struct {
+	Project  string `json:"project"`
+	Item     string `json:"item"`
+	Position string `json:"position"`
+	Before   string `json:"before"`
+	Revision int64  `json:"revision"`
+}
+
+type OrderReply struct {
+	Current  colabstore.ProjectOrder `json:"current"`
+	Details  []object                `json:"details,omitempty"`
+	Conflict bool                    `json:"conflict"`
+}
+
+const orderPath = local + "work-order"
+
+// WorkOrder takes the offline owner lock or delegates once to its holder.
+func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderReply, error) {
+	var reply OrderReply
+	s, err := openOwner(ctx, root, exe, false)
+	if errors.Is(err, colabstore.ErrAlreadyServing) {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			return reply, err
+		}
+		code, data, err := Post(ctx, root, orderPath, raw)
+		if err != nil {
+			return reply, err
+		}
+		switch code {
+		case 200:
+			if strict(data, &reply) == nil && reply.Current.Items != nil {
+				return reply, nil
+			}
+		case 400:
+			return reply, colabstore.ErrInvalid
+		case 404:
+			var e struct {
+				Code string `json:"code"`
+			}
+			if strict(data, &e) == nil {
+				for _, reason := range []error{colabstore.ErrProjectNotFound, colabstore.ErrWorkItemNotFound} {
+					if e.Code == reason.Error() {
+						return reply, reason
+					}
+				}
+			}
+		case 413:
+			return reply, colabstore.ErrCapacity
+		}
+		return reply, ErrUnavailable
+	}
+	if err != nil {
+		return reply, err
+	}
+	defer s.release()
+	return s.workOrder(ctx, req, false)
+}
+
+// A known key with no detail is temporarily unavailable. Hide it without
+// discarding its rank. A missing key is confirmed gone from this project.
+type orderMembers map[string]object
+
+func (members orderMembers) visible(order colabstore.ProjectOrder) colabstore.ProjectOrder {
+	order.Items = slices.DeleteFunc(slices.Clone(order.Items), func(id string) bool { return members[id] == nil })
+	return order
+}
+
+func (members orderMembers) move(previous []string, req OrderRequest) ([]string, error) {
+	if members[req.Item] == nil {
+		return nil, colabstore.ErrInvalid
+	}
+	if req.Position == "before" && req.Item == req.Before && slices.Contains(previous, req.Item) {
+		return previous, nil
+	}
+	keys := make([]string, 0, len(previous)+1)
+	for _, id := range previous {
+		if _, keep := members[id]; keep && id != req.Item {
+			keys = append(keys, id)
+		}
+	}
+	switch req.Position {
+	case "last":
+		keys = append(keys, req.Item)
+	case "before":
+		at := slices.Index(keys, req.Before)
+		if at < 0 || members[req.Before] == nil {
+			return nil, colabstore.ErrInvalid
+		}
+		keys = slices.Insert(keys, at, req.Item)
+	case "unrank":
+	default:
+		return nil, colabstore.ErrInvalid
+	}
+	return keys, nil
+}
+
+func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (OrderReply, error) {
+	var reply OrderReply
+	if req.Revision < 0 || req.Revision > 9_007_199_254_740_991 || (req.Position == "") != (req.Item == "") || (req.Position == "before") != (req.Before != "") {
+		return reply, colabstore.ErrInvalid
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	store := s.owner.Store
+	order, err := store.ProjectOrder(ctx, req.Project)
+	if err != nil {
+		return reply, err
+	}
+	for _, operand := range []*string{&req.Item, &req.Before} {
+		if *operand != "" {
+			*operand, err = store.NumberedItem(ctx, *operand)
+			if err != nil {
+				return reply, err
+			}
+		}
+	}
+	members, err := s.orderMembers(ctx, req.Project, append(slices.Clone(order.Items), req.Item, req.Before), live)
+	if err != nil {
+		return reply, err
+	}
+	reply.Current = members.visible(order)
+	if req.Item == "" {
+		for _, id := range reply.Current.Items {
+			reply.Details = append(reply.Details, members[id])
+		}
+		return reply, nil
+	}
+	if req.Revision != order.Revision {
+		reply.Conflict = true
+		return reply, nil
+	}
+	next, err := members.move(order.Items, req)
+	if err != nil || slices.Equal(next, order.Items) {
+		return reply, err
+	}
+	if err := store.SaveProjectOrder(ctx, req.Project, order.Revision, next); err != nil {
+		return reply, err
+	}
+	reply.Current = members.visible(colabstore.ProjectOrder{Revision: order.Revision + 1, Items: next})
+	return reply, nil
+}
+
+func (s *Server) orderMembers(ctx context.Context, project string, ids []string, live bool) (orderMembers, error) {
+	needed := map[string][]string{}
+	for _, id := range ids {
+		if id != "" {
+			page, _, _ := strings.Cut(id, ":")
+			needed[page] = append(needed[page], id)
+		}
+	}
+	members := orderMembers{}
+	if len(needed) == 0 {
+		return members, nil
+	}
+	catalog, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range catalog.Pages {
+		keys := needed[row.ID]
+		if len(keys) == 0 || row.Archived || !slices.Contains(row.Projects, project) {
+			continue
+		}
+		v, err := s.owner.Read(ctx, row.ID)
+		if err != nil || v.Revision != row.Revision {
+			for _, key := range keys {
+				members[key] = nil
+			}
+			continue
+		}
+		meta, _ := v.Content["meta"].(object)
+		title, _ := meta["title"].(string)
+		if live {
+			if err := s.owner.Store.LoadWorkStatus(ctx, &row); err != nil {
+				return nil, err
+			}
+		}
+		if !orderCompleted(v, row.ComputedStatus) {
+			members[row.ID] = object{"id": row.ID, "number": row.WorkNumber, "title": colabstore.DisplayTitle(title)}
+		}
+		todos := v.TodoIDs()
+		if len(todos) == 0 {
+			continue
+		}
+		numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, row.ID, todos)
+		if err != nil {
+			return nil, err
+		}
+		shown, _ := blockActivity(v, todos, numbers, 0)["todos"].([]object)
+		if len(shown) >= 64 {
+			for _, key := range keys {
+				if key != row.ID {
+					members[key] = nil
+				}
+			}
+		}
+		for _, todo := range shown {
+			key := row.ID + ":" + todo["id"].(string)
+			delete(members, key)
+			if todo["checked"] != true && todo["number"] != nil {
+				members[key] = object{"id": key, "number": todo["number"], "title": todo["text"]}
+			}
+		}
+	}
+	return members, ctx.Err()
 }

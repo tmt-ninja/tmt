@@ -65,7 +65,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
 			return 0
 		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
@@ -113,6 +113,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 				fmt.Fprintln(stderr, checked.code+":", checked.message)
 			}
 			return 1
+		}
+		var conflict *orderConflict
+		if errors.As(err, &conflict) {
+			code = "COLAB_ORDER_CONFLICT"
+			if c.json {
+				json.NewEncoder(stderr).Encode(object{"error": object{"code": code, "message": msg, "current": conflict.current}})
+				return 1
+			}
 		}
 		if c.json {
 			failure := object{"code": code, "message": msg}

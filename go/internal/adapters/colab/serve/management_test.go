@@ -173,3 +173,21 @@ func (f *fixture) setTeam(t *testing.T, target, team string) {
 	})
 	must(t, err)
 }
+
+func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
+	members := orderMembers{"open": {}, "unknown": nil, "new": {}}
+	old := []string{"unknown", "gone", "open"}
+	got, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: "open"})
+	if err != nil || !slices.Equal(got, []string{"unknown", "new", "open"}) {
+		t.Fatal(got, err)
+	}
+	for _, before := range []string{"unknown", "gone"} {
+		if _, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: before}); err == nil {
+			t.Fatal(before)
+		}
+	}
+	got, err = members.move(old, OrderRequest{Item: "open", Position: "before", Before: "open"})
+	if err != nil || !slices.Equal(got, old) {
+		t.Fatal(got, err)
+	}
+}
