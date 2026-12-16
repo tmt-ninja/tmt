@@ -363,46 +363,15 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 						}
 					}
 				}
-				var ids []string
-				if squad != nil {
-					ids = squad.Members
-				} else {
-					for _, member := range snapshot.Roster.pool() {
-						ids = append(ids, member.ID)
-					}
-				}
-				var members []stripMember
-				for _, id := range ids {
-					entry := stripMember{id: id, unread: a.unreadCount(id)}
-					if member := snapshot.Roster.Members[id]; member != nil {
-						activity := MemberActivity{Activity: member.Activity, Waiting: member.Waiting}
-						if squad != nil {
-							if membership, ok := squad.MemberStates[id]; ok {
-								activity.Waiting, activity.IdleOver = membership.Waiting, membership.IdleOver
-							}
-						}
-						label := activity.label(stale, a.nowMS)
-						entry.state, entry.over = &label.state, label.idleOver
-					}
-					members = append(members, entry)
-				}
-				if len(members) == 0 && snapshot.Roster.Observation != ObservationComplete {
+				group := a.group(squad)
+				if len(group.strip) == 0 && snapshot.Roster.Observation != ObservationComplete {
 					state = tui.StyledLine("—", look.role(clistyle.RoleMuted))
 				} else {
-					var lead *string
-					if squad != nil {
-						lead = squad.Lead
-					}
-					animate := false
-					if squad != nil && !snapshot.Preferences.MotionOff {
-						for _, member := range members {
-							animate = animate || member.state != nil && *member.state == "working"
-						}
-					}
+					animate := squad != nil && !snapshot.Preferences.MotionOff && group.working
 					if animate {
 						a.clock.changesEvery(a.nowMS, 0, 600)
 					}
-					state, _ = teamStrip(members, lead, stateWidth, look, a.glyphs(), animate && a.nowMS/600%2 == 0)
+					state, _ = a.teamStrip(group, stateWidth, look, a.glyphs(), animate && a.nowMS/600%2 == 0)
 				}
 				width := state.Width()
 				primaryWidth = &width

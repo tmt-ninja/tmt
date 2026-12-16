@@ -71,17 +71,13 @@ func (a *boardApp) squadActivityCells(room string) []*float64 {
 		if squad.Observation != ObservationComplete {
 			return cells
 		}
-		seen := map[string]bool{}
+		ids := a.group(&squad).ids
 		total := make([]*float64, 12)
 		for i := range total {
 			zero := 0.0
 			total[i] = &zero
 		}
-		for _, id := range squad.Members {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
+		for _, id := range ids {
 			values := a.memberActivityCells(id)
 			for i := range total {
 				if values == nil || values[i] == nil || total[i] == nil {
@@ -91,7 +87,7 @@ func (a *boardApp) squadActivityCells(room string) []*float64 {
 				}
 			}
 		}
-		if len(seen) == 0 {
+		if len(ids) == 0 {
 			return cells
 		}
 		return total
@@ -122,26 +118,19 @@ func (a *boardApp) memberTokens(id string, width uint16, reduced bool) string {
 }
 
 func (a *boardApp) squadTokens(squad *OpsSquad, width uint16, reduced bool) (string, bool) {
-	seen := map[string]bool{}
-	total, partial, known := uint64(0), squad.Observation != ObservationComplete, false
-	for _, id := range squad.Members {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		reading, ok := a.overviewMemberUsage(id)
-		partial = partial || !ok || reading.partial
-		if !ok {
-			continue
-		}
-		if width == 0 {
-			known, total = true, total+reading.tokens
-			continue
-		}
-		field := a.counters.live(a.memberCounterKey(id), &reading, reduced, a.nowMS)
-		if value := field.shown(); value != nil {
-			known, total = true, total+*value
-			field.nextVisible = true
+	p := a.squadReadings(squad)
+	total, partial, known := p.total, p.partial, p.known
+	if width != 0 {
+		total = 0
+		for _, entry := range p.values {
+			if !entry.known {
+				continue
+			}
+			field := a.counters.live(entry.key, &entry.reading, reduced, a.nowMS)
+			if value := field.shown(); value != nil {
+				total += *value
+				field.nextVisible = true
+			}
 		}
 	}
 	if !known {

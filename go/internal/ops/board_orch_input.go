@@ -164,8 +164,16 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 
 // Keep the selection even when its last day was idle.
 func (a *boardApp) activityVisibleRows() []int {
+	all := a.rows()
+	if len(all) == 0 {
+		return nil
+	}
+	p := &a.activityData.projection
+	if a.tab == TabActivity && p.visible != nil {
+		return p.visible
+	}
 	var rows []int
-	for i, row := range a.rows() {
+	for i, row := range all {
 		if row.Target.Kind == TargetMember && (a.workspace.Selected == nil || row.Target != *a.workspace.Selected) && a.activityData.window == a.digestWindow && !a.activityData.failed {
 			id := row.Target.Identity
 			if a.activityData.unavailable[id] {
@@ -183,6 +191,9 @@ func (a *boardApp) activityVisibleRows() []int {
 			}
 		}
 		rows = append(rows, i)
+	}
+	if a.tab == TabActivity {
+		p.visible = rows
 	}
 	return rows
 }

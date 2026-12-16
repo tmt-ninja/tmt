@@ -40,6 +40,7 @@ func (f *liveFlow) rangeFor(n, cap int) (int, int) {
 
 type flowRoutes struct {
 	globe          *globeLayout
+	heat           heatLayout
 	traffic        *exchangeTraffic
 	history, live  []flowEdge
 	sent, received map[string]uint64
@@ -159,7 +160,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
 		}
 		if table.Width >= 88 && bottom >= 5 {
-			a.paintHeat(b, table, edges, total-unknown)
+			a.paintHeat(b, table, routes, total-unknown)
 			return
 		}
 	} else {

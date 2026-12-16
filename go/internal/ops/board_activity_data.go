@@ -13,6 +13,14 @@ type activityRowsProjection struct {
 	selected   OpsTarget
 	window     DigestWindow
 	rows       []OpsTreeRow
+	ids        []string
+	total      *uint64
+	partial    bool
+	spark      string
+	sparkWidth int
+	visible    []int
+	failed     bool
+	bars       *activityBarProjection
 }
 type activityData struct {
 	projection      activityRowsProjection
@@ -155,7 +163,7 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	if a.workspace.Selected != nil {
 		selected = *a.workspace.Selected
 	}
-	if a.rosterGen != 0 && p.generation == a.rosterGen && p.query == a.workspace.Query && p.window == a.digestWindow && p.selected == selected && slices.Equal(p.scope, vis.Scope) {
+	if a.rosterGen != 0 && p.generation == a.rosterGen && p.query == a.workspace.Query && p.window == a.digestWindow && p.failed == a.activityData.failed && p.selected == selected && slices.Equal(p.scope, vis.Scope) {
 		return p.rows
 	}
 	allowed := vis.memberIDs(&s.Roster, s.Preferences)
@@ -174,6 +182,7 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		}
 	}
 	var rows []OpsTreeRow
+	partial := false
 	for _, id := range sortedKeys(s.Roster.Members) {
 		member := s.Roster.Members[id]
 		if allowed != nil && !allowed[id] || !matchesQuery(member.Name, a.workspace.Query) {
@@ -186,7 +195,9 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		row := treeMemberRow(member, room, false, s.Roster.Observation, nil)
 		row.Usage = nil
 		if a.activityData.window == a.digestWindow {
-			row.Usage, _ = activityUsage(a.activityData.rows[id])
+			var incomplete bool
+			row.Usage, incomplete = activityUsage(a.activityData.rows[id])
+			partial = partial || incomplete
 		}
 		rows = append(rows, row)
 	}
@@ -201,6 +212,13 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	})
 	all := OpsTreeRow{Title: "all", Target: OpsTarget{Kind: TargetDigestAll}, Count: ptr(len(rows)), Observation: s.Roster.Observation}
 	*p = activityRowsProjection{generation: a.rosterGen, query: a.workspace.Query, window: a.digestWindow, selected: selected, scope: slices.Clone(vis.Scope), rows: append([]OpsTreeRow{all}, rows...)}
+	p.partial, p.failed = partial, a.activityData.failed
+	for _, row := range rows {
+		p.ids = append(p.ids, row.Target.Identity)
+		if row.Usage != nil {
+			addBucket(&p.total, *row.Usage)
+		}
+	}
 	return p.rows
 }
 

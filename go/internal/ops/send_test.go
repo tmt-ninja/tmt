@@ -120,3 +120,21 @@ func TestADispatchAcceptanceNamesEachRecipientOnceAndRefusesAMismatch(t *testing
 		t.Fatal("another operation's receipt is refused")
 	}
 }
+
+func TestDispatchJournalPermissions(t *testing.T) {
+	config := &Config{path: filepath.Join(t.TempDir(), "settings", "ops.toml")}
+	intent := dispatchIntent{operation: "private", input: Obj("message", "fixture")}
+	path, err := intent.journal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{filepath.Dir(path): 0700, path: 0600} {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s permissions %o, want %o", name, info.Mode().Perm(), want)
+		}
+	}
+}

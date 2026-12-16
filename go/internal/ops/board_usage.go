@@ -155,25 +155,11 @@ func (a *boardApp) memberTrendNow(id string, bars int) []*float64 {
 	return meter.rate.memberTrend(id, a.nowMS, a.liveWindow(), bars)
 }
 
-// overviewSquadUsage sums each member once; it is partial unless every
-// member reads complete.
+// The aggregate observes its members with one clock mark. A squad's
+// readings remain live even while its individual rows are folded.
 func (a *boardApp) overviewSquadUsage(squad *OpsSquad) (uint64, bool, bool) {
-	total, known := uint64(0), false
-	partial := squad.Observation != ObservationComplete
-	seen := map[string]bool{}
-	for _, id := range squad.Members {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		if reading, ok := a.overviewMemberUsage(id); ok {
-			known, total = true, total+reading.tokens
-			partial = partial || reading.partial
-		} else {
-			partial = true
-		}
-	}
-	return total, partial, known
+	p := a.squadReadings(squad)
+	return p.total, p.partial, p.known
 }
 
 func compareUsage(evidence uint64, reading rateReading, otherEvidence uint64, other rateReading) int {

@@ -144,36 +144,15 @@ func overMark(glyphs clistyle.Glyphs, look Look) tui.Span {
 }
 
 type stripMember struct {
-	id     string
-	state  *string
-	over   bool
-	unread unreadCount
+	id    string
+	state *string
+	over  bool
 }
 
 // teamStrip is each observed member's mark once, the lead first, then the
 // idle tag when it fits.
-func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs clistyle.Glyphs, emphasize bool) (tui.Line, bool) {
-	var ordered []stripMember
-	seen := map[string]bool{}
-	if lead != nil {
-		for _, member := range members {
-			if member.id == *lead {
-				ordered, seen[member.id] = append(ordered, member), true
-				break
-			}
-		}
-	}
-	for _, member := range members {
-		if !seen[member.id] {
-			ordered, seen[member.id] = append(ordered, member), true
-		}
-	}
-	over := 0
-	for _, member := range ordered {
-		if member.over {
-			over++
-		}
-	}
+func (a *boardApp) teamStrip(group *groupProjection, width int, look Look, glyphs clistyle.Glyphs, emphasize bool) (tui.Line, bool) {
+	ordered, over := group.strip, group.over
 	var tag *tui.Span
 	if over > 0 {
 		span := tui.StyledSpan(fmt.Sprintf("%s %d idle", overMark(glyphs, look).Content, over), look.role(clistyle.RoleWaiting))
@@ -188,10 +167,11 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 	var spans []tui.Span
 	used, running := 0, false
 	for index, member := range ordered {
+		unread := a.unreadCount(member.id)
 		var entry tui.Line
 		switch {
-		case member.unread.total > 0:
-			entry = *unreadLine(member.unread, look, glyphs)
+		case unread.total > 0:
+			entry = *unreadLine(unread, look, glyphs)
 		case member.over:
 			entry = tui.LineFromSpans(overMark(glyphs, look))
 		default:
@@ -218,7 +198,7 @@ func teamStrip(members []stripMember, lead *string, width int, look Look, glyphs
 			spans = append(spans, tui.RawSpan(" "))
 		}
 		// The unread override uses the same dot as the running state.
-		if member.unread.total > 0 || !member.over && member.state != nil && *member.state == "working" {
+		if unread.total > 0 || !member.over && member.state != nil && *member.state == "working" {
 			running = true
 			if emphasize {
 				entry.Spans[0].Style = entry.Spans[0].Style.WithModifier(tui.ModifierBold)
