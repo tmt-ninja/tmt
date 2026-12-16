@@ -283,9 +283,9 @@ jobs:
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # The alpha gate (#6938 CI step 1): the release commit's main-push Colab browser run passed,
+      # The alpha gate (#6938 CI step 1): the Colab dispatch for this cut passed,
       # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
-      - name: Read the release commit's main-push Colab browser run
+      - name: Read the Colab browser dispatch for the release commit
         id: colab
         if: needs.gates.outputs.skip != 'colab'
         env:

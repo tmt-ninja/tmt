@@ -290,8 +290,8 @@ feature-branch dispatches restore only.
 ## Advisory browser selection
 
 [Colab browser verification](../../../../.github/workflows/colab-browser.yml) is
-advisory on PRs and outside required aggregates. Its main-push run supplies the
-[Colab publication gate](main-cuts.md#publication-gates-and-recovery). There is no merge-group trigger.
+advisory on PRs and outside required aggregates. Its Linux release dispatch supplies the
+[Colab publication gate](main-cuts.md#publication-gates-and-recovery). The push trigger remains independent until live proof. There is no merge-group trigger.
 `colab_harness` selects client/model/contract vectors, its workflow, shared Cargo
 manifest/lockfile and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
 Chromium; weekly/manual runs require strict Chromium/Firefox and Linux WebKitGTK

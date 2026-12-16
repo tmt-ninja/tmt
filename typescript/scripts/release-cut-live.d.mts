@@ -27,6 +27,7 @@ export interface CutClient {
   release(id: number): DraftRelease;
   tagged(tag: string): boolean;
   draft(input: { tag: string; cut: string; body: string; product: string }): DraftRelease;
+  dispatchColab(cut: string): number;
   dispatch(product: string, tag: string): void;
   reconcileDispatch?(input: {
     id: number;
@@ -61,6 +62,7 @@ export function runReleaseCuts(input: {
   observe?: (entry: Record<string, unknown>) => void;
 }): Promise<{
   cut: string;
+  colabRunId?: number;
   mode: string;
   components: CutRow[];
   actions: CutAction[];
