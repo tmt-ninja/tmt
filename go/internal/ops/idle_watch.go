@@ -104,7 +104,8 @@ func idleQuoted(text string) string {
 	return Encode(text)
 }
 
-func idleBody(squad *Squad, member *Member, sinceMS uint64, after time.Duration, zone *time.Location) string {
+func idleBody(squad *Squad, member *Member, over idleOver, after time.Duration, zone *time.Location) string {
+	sinceMS := over.sinceMS
 	name := oneLine(member.Name, 64)
 	if name == "" {
 		name = "unnamed member"
@@ -135,8 +136,13 @@ func idleBody(squad *Squad, member *Member, sinceMS uint64, after time.Duration,
 		}
 		values[longest] = values[longest][:len(values[longest])-1]
 	}
+	stale := ""
+	if over.stalePending {
+		stale = "Its pending held this alert back for " + formatUint(pendingExpiry) + "× the alert time and may be stale; clear it once answered.\n"
+	}
 	return "Idle alert · squad " + squad.Name + "\n" +
 		name + " has been idle since " + since + " (alert after " + idleThreshold(after) + ").\n" +
+		stale +
 		"Row (when sent): " + row + "\n" +
 		"Look: tmt focus " + member.ID + " · Talk: tmt talk " + member.ID + " \"<message>\" --detach"
 }
@@ -163,7 +169,7 @@ func idleNotices(squad *Squad, members []*Member, setting IdleAlert, nowMS uint6
 		if !ok || over.excepted != "" {
 			continue
 		}
-		notices = append(notices, idleAnnouncement{idleOperationID(squad.RoomID, member.ID, lead.ID, over.sinceMS), lead.ID, idleBody(squad, member, over.sinceMS, setting.After, zone)})
+		notices = append(notices, idleAnnouncement{idleOperationID(squad.RoomID, member.ID, lead.ID, over.sinceMS), lead.ID, idleBody(squad, member, over, setting.After, zone)})
 	}
 	return notices
 }

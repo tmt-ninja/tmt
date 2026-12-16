@@ -21,9 +21,11 @@ There is no per-member setting.
 A member is over when Core reports its activity `idle` (the admitted end of a turn, from the
 hooks `tmt setup` or `tmt run` install) for at least `after`. Working, ended, unknown, stale
 or missing activity never counts, so a member without hooks never alerts. An over member is
-excepted, and not announced, while its row has a non-empty `pending` (it waits on the user)
-or `state` `hold`, in any letter case (a resting seat). The lead is never announced to
-itself, and a squad without exactly one lead sends nothing until it has one.
+excepted, and not announced, while its row has `state` `hold`, in any letter case (a resting
+seat), or a non-empty `pending` (it waits on the user). A `pending` exempts only for four times
+`after` of idle: past that it is likely stale, so the lead is announced anyway and the
+announcement says the pending may be stale. The lead is never announced to itself, and a squad
+without exactly one lead sends nothing until it has one.
 
 At the first scan where a member is over and not excepted, the clock sends the lead one
 announcement (no reply expected, origin `automation`, not urgent, so the lead's Digest rules
