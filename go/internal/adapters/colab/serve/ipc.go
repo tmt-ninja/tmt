@@ -496,12 +496,10 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	return ack, nil
 }
 
-// changeMember applies a browser member change on the pages it names,
-// which include the managed page.
-func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+func memberSelection(m Management, payload []byte) (colabstore.MemberChange, uint64, error) {
 	expected, ok := colabmodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 16<<10 {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 	}
 	var req struct {
 		MemberID string   `json:"memberId"`
@@ -511,18 +509,26 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 		Pages    []string `json:"pages"`
 	}
 	if strict(payload, &req) != nil || !slices.Contains(req.Pages, m.Page) {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 	}
 	c := colabstore.MemberChange{Operation: m.Operation, ID: req.MemberID, Role: req.Role, Pages: req.Pages}
 	if m.Operation == "member.add" {
 		sign, okSign := colabmodel.Binary(req.SignKey, 32)
 		enc, okEnc := colabmodel.Binary(req.EncKey, 32)
 		if !okSign || !okEnc || len(sign) != 32 || len(enc) != 32 {
-			return nil, colabstore.ErrInvalid
+			return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 		}
 		c.Sign, c.Enc = [32]byte(sign), [32]byte(enc)
 	} else if req.SignKey != "" || req.EncKey != "" || m.Operation == "member.remove" && req.Role != "" {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
+	}
+	return c, expected, nil
+}
+
+func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+	c, expected, err := memberSelection(m, payload)
+	if err != nil {
+		return nil, err
 	}
 	data, err := s.owner.ChangeMember(ctx, m.ID, expected, c, uint64(time.Now().UnixMilli()))
 	if err != nil {

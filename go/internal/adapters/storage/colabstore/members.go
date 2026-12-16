@@ -24,6 +24,41 @@ type MemberChange struct {
 
 var roleRank = map[string]int{"viewer": 1, "commenter": 2, "editor": 3}
 
+func MemberRoleRank(role string) int { return roleRank[role] }
+
+// MemberDigest binds retries to the complete original selection, including
+// the inspected revision and all pages affected by a reduction.
+func (c MemberChange) MemberDigest(key *Keyring, operation string, expected uint64) ([32]byte, error) {
+	if !colabmodel.ValidGeneratedID(operation) || !colabmodel.ValidGeneratedID(c.ID) || len(c.Pages) == 0 || len(c.Pages) > 256 {
+		return [32]byte{}, ErrInvalid
+	}
+	for i, page := range c.Pages {
+		if !colabmodel.ValidGeneratedID(page) || slices.Contains(c.Pages[:i], page) {
+			return [32]byte{}, ErrInvalid
+		}
+	}
+	switch c.Operation {
+	case "member.add":
+		if roleRank[c.Role] == 0 || c.Enc == [32]byte{} {
+			return [32]byte{}, ErrInvalid
+		}
+		c.SignKey, c.EncryptKey = b64(c.Sign[:]), b64(c.Enc[:])
+	case "member.role":
+		if roleRank[c.Role] == 0 {
+			return [32]byte{}, ErrInvalid
+		}
+	case "member.remove":
+		c.Role = ""
+	default:
+		return [32]byte{}, ErrInvalid
+	}
+	selected, err := json.Marshal(c)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(append([]byte("tmt-colab-member-operation-v1\x00"+key.space+"\x00"+strconv.FormatUint(expected, 10)+"\x00"), selected...)), nil
+}
+
 // ChangeMember applies one member change in one owner transaction, as the
 // native owner does: an added member reads the pages' retained history, or
 // only a new epoch when a page shares current history; a removal cuts its
@@ -31,34 +66,10 @@ var roleRank = map[string]int{"viewer": 1, "commenter": 2, "editor": 3}
 // reduction cuts its devices' streams and keeps the epoch. rotate signs one
 // page's epoch advance and commits it.
 func (s *Store) ChangeMember(ctx context.Context, key *Keyring, operation string, expected uint64, c MemberChange, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
-	if !colabmodel.ValidGeneratedID(operation) || !colabmodel.ValidGeneratedID(c.ID) || len(c.Pages) == 0 || len(c.Pages) > 256 {
-		return nil, ErrInvalid
-	}
-	for i, page := range c.Pages {
-		if !colabmodel.ValidGeneratedID(page) || slices.Contains(c.Pages[:i], page) {
-			return nil, ErrInvalid
-		}
-	}
-	switch c.Operation {
-	case "member.add":
-		if roleRank[c.Role] == 0 || c.Enc == [32]byte{} {
-			return nil, ErrInvalid
-		}
-		c.SignKey, c.EncryptKey = b64(c.Sign[:]), b64(c.Enc[:])
-	case "member.role":
-		if roleRank[c.Role] == 0 {
-			return nil, ErrInvalid
-		}
-	case "member.remove":
-		c.Role = ""
-	default:
-		return nil, ErrInvalid
-	}
-	selected, err := json.Marshal(c)
+	digest, err := c.MemberDigest(key, operation, expected)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(append([]byte("tmt-colab-member-operation-v1\x00"+key.space+"\x00"+strconv.FormatUint(expected, 10)+"\x00"), selected...))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -97,7 +108,7 @@ func (s *Store) ChangeMember(ctx context.Context, key *Keyring, operation string
 		if err != nil {
 			return nil, err
 		}
-		body, err := json.Marshal(colabmodel.StatementMemberAdd{MemberID: c.ID, Role: c.Role, SignKey: c.SignKey, EncKey: c.EncryptKey, Pages: pages})
+		body, err := json.Marshal(colabmodel.StatementMemberAdd{MemberID: c.ID, Role: c.Role, SignKey: b64(c.Sign[:]), EncKey: b64(c.Enc[:]), Pages: pages})
 		if err != nil {
 			return nil, err
 		}
@@ -130,7 +141,7 @@ func (s *Store) ChangeMember(ctx context.Context, key *Keyring, operation string
 		}
 	default:
 		grant, ok := a.Principal("member", c.ID)
-		if !ok || grant.Revoked {
+		if !ok || grant.Revoked || c.ID == a.Head.OwnerMember.ID || !slices.Equal(grant.Pages, c.Pages) {
 			return nil, ErrDenied
 		}
 		reduction := c.Operation == "member.remove" || roleRank[c.Role] < roleRank[grant.Role]
