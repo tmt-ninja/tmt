@@ -180,6 +180,43 @@ for (const [marker, kind] of [
   });
 }
 
+test('#7834 divider undo keeps the editor through the preceding view and the restore', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="e"]');
+  const editor = block.locator('[contenteditable="true"]');
+  const divider = host.locator('[data-block-id][data-kind="divider"]');
+  await page.evaluate(() => window.holdServe(true));
+  await block.click();
+  await editor.pressSequentially('--- ');
+  await expect(divider).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await divider.press('ControlOrMeta+z');
+  await expect(editor).toBeFocused();
+
+  // A separate view arrives while the conversion still awaits its commit. It has the old,
+  // empty paragraph, while the optimistic restore should keep the visible editor's literal.
+  await page.evaluate(() => window.agentReplace('p', 'Ship the stack.', 'Agent updated this.'));
+  await expect(host.locator('[data-block-id="p"]')).toHaveText('Agent updated this.');
+  await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe('--- ');
+  await expect(editor).toBeFocused();
+
+  // Commit the conversion, then let the serve hold the queued restore separately.
+  await page.evaluate(() => {
+    window.holdServe(false);
+    window.holdServe(true);
+  });
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe('--- ');
+  await expect(editor).toBeFocused();
+  await page.evaluate(() => window.holdServe(false));
+  await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe('--- ');
+  await editor.press('ControlOrMeta+Shift+z');
+  await expect(divider).toHaveCount(1);
+  await expect(block).toHaveCount(0);
+});
+
 test('#7104 Toggle opens and closes with Enter and Space without replacing its child', async ({
   page,
 }) => {
