@@ -268,6 +268,13 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 		s.disconnect(m.Page)
 		switch m.Operation {
 		case "page.share":
+			// Revoking a multi-page link rotates the other pages too.
+			// Idle sockets would otherwise stay open until their next write.
+			for p := range s.peers {
+				if p.scope.Page != "" && p.scope.Page != m.Page && p.admit(ctx, p.scope) != nil {
+					p.conn.CloseNow()
+				}
+			}
 			// A narrowing also revokes links and advances epochs: the
 			// acknowledgment is the head its last statement made.
 			return managementAck(m.ID, json.RawMessage(data))

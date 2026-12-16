@@ -89,9 +89,23 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
-	if edit.Attachments != nil {
+	attachments := edit.Attachments
+	if edit.Structured["kind"] == "blocks" {
+		if value, ok := object(edit.Structured["body"])["attachments"]; ok {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			change, err := colabmodel.ParseDocumentAttachmentChange(raw)
+			if err != nil || len(change.Set)+len(change.Remove) == 0 {
+				return nil, ErrInvalid
+			}
+			attachments = &change
+		}
+	}
+	if attachments != nil {
 		a := v.snapshot.Authority
-		for _, d := range edit.Attachments.Set {
+		for _, d := range attachments.Set {
 			if d.Space != a.Space || d.Page != a.Page || d.Epoch != number(a.Policy.Epoch) || !v.ownerDevice(d.AuthorDevice) {
 				return nil, ErrInvalid
 			}

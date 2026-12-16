@@ -1389,3 +1389,60 @@ func TestBrowserSaveCombinesBeforeExactCapCLIFollowup(t *testing.T) {
 		t.Fatal("wrong source after exact-cap CLI follow-up")
 	}
 }
+
+func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.manage(t, "page.create", object{"pageId": id(1), "title": "Files", "pageType": "blocks", "source": ""})
+	ctx := t.Context()
+	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	must(t, err)
+	var vector struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	must(t, json.Unmarshal(raw, &vector))
+	d := vector.Descriptor
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), f.local.ID, id(80)
+	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
+	d.Source.SourceDigest = fmt.Sprintf("%x", sha256.Sum256(nil))
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	send := func(n int) object {
+		t.Helper()
+		image := object{"src": "colab-attachment:" + d.AttachmentID}
+		insert := object{"op": "insert", "id": id(70), "type": "image", "props": object{"images": []any{image}}}
+		f.send(t, c, "blocks", object{"operationId": id(n), "ops": []any{insert}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
+		return receive(t, c, "blocksresult")
+	}
+	if got := send(81); got["code"] != "COLAB_INVALID" {
+		t.Fatal(got)
+	}
+	func() {
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		base, err := f.owner.Read(ctx, id(1))
+		must(t, err)
+		if len(base.Content["blocks"].(object)) != 0 || base.Content["meta"].(object)["attachments"] != nil {
+			t.Fatal("partial edit")
+		}
+		h, err := d.Hash()
+		must(t, err)
+		proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
+		var value object
+		must(t, json.Unmarshal(wire(t, proof), &value))
+		seed, err := f.owner.PrepareOwn(ctx, base, f.local, id(82), []page.Record{{Root: "intents", Key: d.AttachmentID, Value: value}})
+		must(t, err)
+		_, _, err = f.owner.Commit(ctx, seed)
+		must(t, err)
+	}()
+	if got := send(83); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	list, _ := v.Content["meta"].(object)["attachments"].([]any)
+	if v.Content["blocks"].(object)[id(70)] == nil || len(list) != 1 || list[0].(object)["attachmentId"] != d.AttachmentID {
+		t.Fatal("missing image or descriptor")
+	}
+}

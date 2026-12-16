@@ -41,10 +41,13 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 	switch f.Type {
 	case "blocks":
 		ops, ok := value.([]any)
-		if !ok || len(ops) == 0 || len(ops) > 256 {
+		if !ok || (len(ops) == 0 && f.Attachments == nil) || len(ops) > 256 {
 			return invalid, colabstore.ErrInvalid
 		}
 		kind, action, body = "blocks", "block.batch", object{"ops": ops}
+		if f.Attachments != nil {
+			body["attachments"] = f.Attachments
+		}
 	case "metadata":
 		if len(f.Expected) == 0 || len(f.Expected) > 128 {
 			return invalid, colabstore.ErrInvalid

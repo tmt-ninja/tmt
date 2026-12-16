@@ -100,7 +100,7 @@ func parseFrame(raw []byte) (frame, error) {
 		keys = append(keys, "hunks")
 	}
 	if f.Attachments != nil {
-		if f.Type != "save" || len(f.Hunks) != 0 {
+		if (f.Type != "save" && f.Type != "blocks") || len(f.Hunks) != 0 {
 			return f, colabstore.ErrInvalid
 		}
 		keys = append(keys, "attachments")

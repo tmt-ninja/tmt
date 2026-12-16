@@ -14,9 +14,13 @@ import (
 
 func (f *fixture) manage(t *testing.T, operation string, payload object) object {
 	t.Helper()
+	return f.managePage(t, id(1), operation, payload)
+}
+func (f *fixture) managePage(t *testing.T, pageID, operation string, payload object) object {
+	t.Helper()
 	c, err := f.Catalog(t.Context())
 	must(t, err)
-	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: newTestID(t), Operation: operation, Payload: encode(wire(t, payload))})
+	body := wire(t, Management{Space: f.Space(), Page: pageID, Revision: c.Revision, ID: newTestID(t), Operation: operation, Payload: encode(wire(t, payload))})
 	code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
 	must(t, err)
 	if code != 200 {
@@ -38,7 +42,11 @@ type linkReader struct {
 
 func (f *fixture) addLink(t *testing.T, link string, seed [32]byte) linkReader {
 	t.Helper()
-	ack := f.manage(t, "link.add", object{"linkId": link, "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])})
+	return f.addPagesLink(t, link, seed, []string{id(1)})
+}
+func (f *fixture) addPagesLink(t *testing.T, link string, seed [32]byte, pages []string) linkReader {
+	t.Helper()
+	ack := f.manage(t, "link.add", object{"linkId": link, "role": "viewer", "pages": pages, "seed": encode(seed[:])})
 	head := ack["membershipHead"].(object)
 	hash, ok := colabmodel.Binary(head["statementHash"].(string), 32)
 	if !ok {
@@ -227,4 +235,39 @@ func TestPublicReaderDeniesAppendBeforeDecodingEnvelope(t *testing.T) {
 	if got := receive(t, c, "error"); got["code"] != "DENIED" {
 		t.Fatal(got)
 	}
+}
+
+func TestNarrowingOtherPageEndsIdleLinkReader(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.managePage(t, id(10), "page.create", object{"pageId": id(10), "title": "Second", "source": "second"})
+	pages := []string{id(1), id(10)}
+	for _, pageID := range pages {
+		f.managePage(t, pageID, "page.share", object{"pageId": pageID, "mode": "link"})
+	}
+	r := f.addPagesLink(t, id(50), [32]byte{5}, pages)
+	g := f.session(t, r, 200)
+	c := f.dialReader(t, g["token"].(string))
+	f.send(t, c, "hello", object{"device": g["principal"], "membershipRevision": "0", "cursors": []any{}})
+	for i := 0; ; i++ {
+		if i == 15 {
+			t.Fatal("unbounded catch-up")
+		}
+		got := receive(t, c, "catchup")
+		f.send(t, c, "ack", object{"cursors": []any{}})
+		if got["more"] == false {
+			break
+		}
+	}
+	f.send(t, c, "subscribe", object{"cursors": []any{}})
+	// Drain the preceding acknowledgments and subscription before revocation.
+	f.send(t, c, "object", object{"requestId": id(71), "request": object{}})
+	receive(t, c, "object-result")
+	f.managePage(t, id(10), "page.share", object{"pageId": id(10), "mode": "private"})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("revoked reader remained connected", err)
+	}
+	f.session(t, r, 403)
 }
