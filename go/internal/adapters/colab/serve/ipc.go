@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -120,8 +121,8 @@ type Create struct {
 	Project   string `json:"project,omitempty"`
 }
 
-func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
-	value, err := s.commitManagement(ctx, raw)
+func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, error) {
+	value, err := s.commitManagement(ctx, raw, device)
 	if err == nil {
 		// A management change may have advanced an epoch.
 		s.nudgeRekey()
@@ -173,7 +174,7 @@ func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.
 	return objectchannel.Policy{}, colabstore.ErrDenied
 }
 
-func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) {
+func (s *Server) commitManagement(ctx context.Context, raw []byte, device string) (any, error) {
 	var m Management
 	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
 		return nil, colabstore.ErrInvalid
@@ -285,7 +286,19 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 	if m.Operation == "epoch.advance" && len(fields) == 0 {
 		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
 	} else {
-		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
+		var by *colabstore.DeleteActor
+		if m.Operation == "page.delete" {
+			by = &colabstore.DeleteActor{Kind: "cli"}
+			if device != "" {
+				by.Kind, by.ID = "device", &device
+			} else if m.Actor != "" {
+				if !colabschema.ValidMetaValue("publisherAgent", m.Actor) {
+					return nil, colabstore.ErrInvalid
+				}
+				by.ID = &m.Actor
+			}
+		}
+		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields, by)
 	}
 	if err == nil {
 		// Archiving changes editing rights without ending read access or

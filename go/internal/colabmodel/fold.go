@@ -554,3 +554,19 @@ func (a *Authority) LinkReader(chain *CertificateChain, now uint64) (Certificate
 	}
 	return cert, p, nil
 }
+
+// Deletion identifies a tombstone by its signed position in the owner log.
+type Deletion struct {
+	PageID   string `json:"pageId"`
+	Revision string `json:"revision"`
+}
+
+func (v *VerifiedLog) Deletions() []Deletion {
+	var result []Deletion
+	for _, s := range v.statements {
+		if p, ok := s.Payload.(StatementPage); ok && s.Header.Operation == "page.delete" {
+			result = append(result, Deletion{p.PageID, strconv.FormatUint(s.Head.Revision, 10)})
+		}
+	}
+	return result
+}
