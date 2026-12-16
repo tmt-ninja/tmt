@@ -53,6 +53,10 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 			return colabstore.ErrConflict
 		}
 		if m.Revision != "" && m.Revision != catalog.Revision {
+			if m.Operation == "member.add" || m.Operation == "member.role" || m.Operation == "member.remove" {
+				replay, e = recordedMember(ctx, o, m)
+				return e
+			}
 			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" {
 				return colabstore.ErrConflict
 			}
@@ -311,6 +315,35 @@ func withStorage(ctx context.Context, root string, s *Server, page string, repla
 		if code, data, err := Post(ctx, root, filesRemovePath, raw); err == nil && code == 200 && strict(data, &reply) == nil && reply.Storage != "" {
 			ack["storage"] = reply.Storage
 		}
+	}
+	return json.Marshal(ack)
+}
+
+// A frozen retry can recover a multi-statement receipt after an epoch
+// change. An absent or different intent never reaches the writer.
+func recordedMember(ctx context.Context, o *page.Owner, m Management) ([]byte, error) {
+	payload, ok := colabmodel.Binary(m.Payload, 16<<10)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	change, expected, err := memberSelection(m, payload)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := change.MemberDigest(o.Key, m.ID, expected)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := o.Store.RecordedTransition(ctx, m.ID, digest)
+	if err != nil {
+		return nil, err
+	}
+	if saved == nil {
+		return nil, colabstore.ErrConflict
+	}
+	ack, err := managementAck(m.ID, json.RawMessage(saved))
+	if err != nil {
+		return nil, err
 	}
 	return json.Marshal(ack)
 }

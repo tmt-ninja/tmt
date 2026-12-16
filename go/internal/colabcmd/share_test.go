@@ -2,12 +2,19 @@ package colabcmd
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
@@ -122,4 +129,138 @@ func serveLocalCommand(t *testing.T, c *command) *serve.Server {
 		}
 	})
 	return s
+}
+
+func memberKeys(t *testing.T) (string, string) {
+	t.Helper()
+	sign, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(sign), base64.RawURLEncoding.EncodeToString(enc.PublicKey().Bytes())
+}
+
+func memberAuthority(t *testing.T, c *command, id string) *colabmodel.Authority {
+	t.Helper()
+	var a *colabmodel.Authority
+	err := serve.ReadLocal(t.Context(), c.root, c.exe, func(o *page.Owner) error {
+		snap, err := o.Store.Snapshot(t.Context(), o.Key, id)
+		if err == nil {
+			a = snap.Authority
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestShareMemberConfirmationRotationAndReplay(t *testing.T) {
+	for _, mode := range []string{"offline", "served"} {
+		t.Run(mode, func(t *testing.T) {
+			c, run := testLocalCommand(t)
+			id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
+			run("share", "history", id, "current")
+			if mode == "served" {
+				serveLocalCommand(t, c)
+			}
+			member, operation := newID(), newID()
+			sign, enc := memberKeys(t)
+			head := func() *colabmodel.Authority { return memberAuthority(t, c, id) }
+			before := head()
+			add := []string{"share", "member", "add", id[:8], member, "viewer", "--sign-key", sign, "--enc-key", enc, "--operation-id", operation, "--expected-revision", before.PublicationHead().Revision}
+			refuse := func(args []string, code string) {
+				t.Helper()
+				prev := head().PublicationHead()
+				if err := c.local(t.Context(), args); err == nil || err.Error() != code {
+					t.Fatal(code, err)
+				}
+				if !reflect.DeepEqual(prev, head().PublicationHead()) {
+					t.Fatal("refusal changed head")
+				}
+			}
+			refuse(add, "COLAB_CONFIRMATION_REQUIRED")
+			bad := append([]string{}, add...)
+			bad[9] = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+			if err := c.local(t.Context(), append(bad, "--yes")); !errors.Is(err, errInputInvalid) {
+				t.Fatal(err)
+			}
+			added := run(append(add, "--yes")...)
+			got := head()
+			g, ok := got.Principal("member", member)
+			if !ok || g.Role != "viewer" || g.Revoked || got.Policy.Epoch != before.Policy.Epoch+1 || added["operationId"] != operation || added["membershipHead"].(object)["revision"] != got.PublicationHead().Revision {
+				t.Fatal(added, g)
+			}
+			if again := run(append(add, "--yes")...); !reflect.DeepEqual(added, again) {
+				t.Fatal(again)
+			}
+			bad = append([]string{}, add...)
+			bad[5] = "editor"
+			if err := c.local(t.Context(), append(bad, "--yes")); !errors.Is(err, colabstore.ErrConflict) {
+				t.Fatal("changed retry accepted")
+			}
+			role := []string{"share", "member", "role", id, member, "editor"}
+			refuse(role, "COLAB_CONFIRMATION_REQUIRED")
+			run(append(role, "--yes")...)
+			if g, _ := head().Principal("member", member); g.Role != "editor" {
+				t.Fatal(g)
+			}
+			run("share", "member", "role", id, member, "commenter")
+			prior := head()
+			if g, _ := prior.Principal("member", member); g.Role != "commenter" || prior.Policy.Epoch != got.Policy.Epoch {
+				t.Fatal(g)
+			}
+			remove := []string{"share", "member", "remove", id, member, "--operation-id", newID(), "--expected-revision", prior.PublicationHead().Revision}
+			removed := run(remove...)
+			if again := run(remove...); !reflect.DeepEqual(removed, again) {
+				t.Fatal(again)
+			}
+			final := head()
+			if g, _ := final.Principal("member", member); !g.Revoked || final.Policy.Epoch != prior.Policy.Epoch+1 {
+				t.Fatal(g)
+			}
+		})
+	}
+}
+
+func TestShareMemberUsesFullAssignment(t *testing.T) {
+	c, run := testLocalCommand(t)
+	first := run("page", "create", "--title", "A", "--no-open")["pageId"].(string)
+	second := run("page", "create", "--title", "B", "--no-open")["pageId"].(string)
+	sign, enc := memberKeys(t)
+	member := newID()
+	a := memberAuthority(t, c, first)
+	payload, err := json.Marshal(object{"memberId": member, "role": "viewer", "pages": []string{first, second}, "signKey": sign, "encKey": enc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: a.Space, Page: first, ID: newID(), Operation: "member.add", Revision: a.PublicationHead().Revision, Payload: base64.RawURLEncoding.EncodeToString(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveLocalCommand(t, c)
+	run("share", "member", "role", second, member, "editor", "--yes")
+	if g, _ := memberAuthority(t, c, first).Principal("member", member); g.Role != "editor" || len(g.Pages) != 2 {
+		t.Fatal(g)
+	}
+	partial, err := json.Marshal(object{"memberId": member, "pages": []string{first}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: a.Space, Page: first, ID: newID(), Operation: "member.remove", Revision: memberAuthority(t, c, first).PublicationHead().Revision, Payload: base64.RawURLEncoding.EncodeToString(partial)})
+	if !errors.Is(err, colabstore.ErrDenied) {
+		t.Fatalf("partial removal: %v", err)
+	}
+	run("share", "member", "remove", first, member)
+	for _, id := range []string{first, second} {
+		got := memberAuthority(t, c, id)
+		if g, _ := got.Principal("member", member); !g.Revoked || got.Policy.Epoch != 2 {
+			t.Fatal(g, got.Policy.Epoch)
+		}
+	}
 }
