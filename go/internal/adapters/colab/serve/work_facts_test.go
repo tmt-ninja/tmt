@@ -105,7 +105,7 @@ esac
 			must(t, err)
 			if kind == "title" {
 				repo := "example/project"
-				_, err := SetRepository(t.Context(), f.root, f.Server.exe, "Atlas", &repo)
+				err := SetProject(t.Context(), f.root, f.Server.exe, ProjectSetting{Space: f.Space(), Name: "Atlas", Action: "repo", Value: repo})
 				must(t, err)
 			}
 			facts := func(req object) object {

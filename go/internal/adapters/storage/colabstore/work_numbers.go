@@ -342,29 +342,6 @@ func (s *Store) WorkSource(ctx context.Context, page string) (WorkSource, error)
 	return src, err
 }
 
-func (s *Store) SetRepository(ctx context.Context, name, repo string) error {
-	if !ValidProject(name) || repo != "" && (!repositoryName.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..")) {
-		return ErrInvalid
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, "UPDATE project_meta SET repository=NULLIF(?, '') WHERE name=?", repo, name)
-	if err != nil {
-		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return ErrInvalid
-	}
-	// Title matches from the old repository no longer describe these pages.
-	if _, err = tx.ExecContext(ctx, `DELETE FROM work_status_cache WHERE page IN (SELECT page FROM page_projects WHERE project=?)`, name); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 var repositoryName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,99}$`)
 
 func (s *Store) TitleExclusions(ctx context.Context, item, repo string, number int64, ignore bool) ([]int64, error) {
