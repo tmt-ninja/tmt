@@ -246,3 +246,141 @@ exit 2`)
 		}
 	}
 }
+
+func TestWorkspaceNavigationPageAndEvidence(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	measureExchanges(t, a, 80, nil)
+	a.rightTab = RightTalk
+	a.workspaceSelect(1)
+	draw := func() { a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 32))) }
+	draw()
+	step := a.pageLines(PaneRows)
+	start := a.selectedIndex()
+	if step < 2 || step+start >= len(a.rows()) {
+		t.Fatalf("step %d start %d rows %d", step, start, len(a.rows()))
+	}
+	pressKey(a, tui.KeyPageDown, 0)
+	if a.selectedIndex() != start+step {
+		t.Fatalf("page down got %d want %d", a.selectedIndex(), start+step)
+	}
+	draw()
+	pressKey(a, tui.KeyPageUp, 0)
+	if a.selectedIndex() != start {
+		t.Fatal("page up failed")
+	}
+	pressKey(a, tui.KeyEnd, 0)
+	draw()
+	pressKey(a, tui.KeyPageDown, 0)
+	if a.selectedIndex() != len(a.rows())-1 {
+		t.Fatal("past last row")
+	}
+	if action := a.bindings()["]"]; action != nil && uiIs(action, "DigestDetails") {
+		t.Fatal("Agents must not offer Activity-only details")
+	}
+	a.perform(mustParseAction("digest-details"))
+	if a.notice == nil || a.notice.text != "Estimate basis is on Activity." || a.orch.jobText != nil {
+		t.Fatal("missing Activity guidance")
+	}
+	a.key(plainKey(tui.CharKey('2')))
+	a.key(plainKey(tui.CharKey('i')))
+	if a.orch.jobText == nil || !strings.Contains(a.orch.jobText.title, "Estimate basis") {
+		t.Fatal("i did not open estimate basis")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if a.orch.jobText != nil {
+		t.Fatal("evidence did not close")
+	}
+}
+
+func TestWorkspaceNavigationHostedAndPlain(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.driver = "hosted"
+	a.rightTab = RightMeasure
+	target := *a.workspace.Selected
+	a.key(plainKey(tui.CharKey('z')))
+	if a.rightTab != RightTalk || a.focused() != PaneReplies || *a.workspace.Selected != target || len(a.jobs) != 0 {
+		t.Fatalf("jump did not focus Talk: %v %v %v", a.rightTab, a.focus, a.notice)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if a.tab != TabAgents || a.focus != 0 {
+		t.Fatal("lost Agents on return")
+	}
+	a.selectTab(TabActivity)
+	a.workspace.Selected = &target
+	a.workspace.Expanded = nil
+	a.perform(mustParseAction("jump"))
+	if a.tab != TabAgents || !a.workspace.Expanded[sceneRoom] || *a.workspace.Selected != target {
+		t.Fatal("lost Activity occurrence")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if a.tab != TabActivity || *a.workspace.Selected != target {
+		t.Fatal("lost Activity anchor")
+	}
+	a.selectTab(TabAgents)
+	a.driver = "tmux"
+	row := a.selectedRow()
+	row.Set("plainProgram", "top")
+	pressKey(a, tui.KeyEnter, 0)
+	if a.isFramed() || a.input != nil || a.notice == nil || !strings.Contains(a.notice.text, "plain program") {
+		t.Fatal("external program should retain host guidance")
+	}
+	a.notice = nil
+	row.Set("pane", Obj("location", Obj("host", builtInHost)))
+	a.view.me = nil
+	pressKey(a, tui.KeyEnter, 0)
+	if id, ok := a.terminal.framedIdentity(); !ok || id != sceneMember || a.input != nil {
+		t.Fatalf("plain program frame %q notice %v", id, a.notice)
+	}
+}
+
+func TestWorkspaceNavigationRange(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	config, err := configAt(t, sceneConfig+"[bind]\nV = 'token-window'\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.snapshot().configure(config); err != nil {
+		t.Fatal(err)
+	}
+	a.syncChartRange()
+	a.key(plainKey(tui.CharKey('V')))
+	if a.menu == nil || a.menu.title != liveWindowMenu || len(a.menu.entries) != len(chartRange) {
+		t.Fatal("binding missed global Range")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	a.key(plainKey(tui.CharKey(',')))
+	for _, entry := range a.workspaceSettingEntries() {
+		a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 48)))
+		if entry.label == "Token window" {
+			pressKey(a, tui.KeyEnter, 0)
+			break
+		}
+		pressKey(a, tui.KeyDown, 0)
+	}
+	if a.help != nil || a.menu == nil || a.menu.title != liveWindowMenu {
+		t.Fatal("Settings missed global Range")
+	}
+	for i := a.menu.selected; i > 0; i-- {
+		pressKey(a, tui.KeyUp, 0)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if a.liveWindowLabel() != "60s" || len(a.jobs) != 1 {
+		t.Fatalf("range %s jobs %d", a.liveWindowLabel(), len(a.jobs))
+	}
+	path := sceneConfigFile(t, a)
+	core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
+printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
+	runJobs(t, a, core)
+	saved, problem := ReadConfig(path)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	prefs, problem := saved.WorkspacePreferences()
+	if problem != nil || prefs.LiveWindow.liveLabel() != "60s" {
+		t.Fatalf("saved %s error %v", prefs.LiveWindow.liveLabel(), problem)
+	}
+	a.selectTab(TabActivity)
+	if a.liveWindowLabel() != "60s" {
+		t.Fatal("Activity lost the saved range")
+	}
+}

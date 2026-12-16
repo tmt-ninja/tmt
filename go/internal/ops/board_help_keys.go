@@ -97,6 +97,9 @@ func (a *boardApp) chooseSetting(index int) {
 			}
 		case label == "Bindings · "+hostActionKey+" presets":
 			a.openSettingsJob(nil, true)
+		case label == "Token window":
+			a.help = nil
+			a.openDigestWindow()
 		case label == "Theme":
 			a.openThemePicker()
 		case label == "Actions":

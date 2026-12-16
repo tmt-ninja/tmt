@@ -59,7 +59,10 @@ func (a *boardApp) perform(action *Action) {
 			}
 		}
 		return
-	case "token-window", "view", "pick-tab", "tab", "toggle":
+	case "token-window":
+		a.openDigestWindow()
+		return
+	case "view", "pick-tab", "tab", "toggle":
 		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
 		return
 	}
@@ -107,12 +110,15 @@ func (a *boardApp) perform(action *Action) {
 			return
 		}
 		// A built-in member's terminal fills the board.
-		if Path(row, "pane", "location", "host") == builtInHost && uuidLike(id) {
-			a.openMemberFrame(id)
+		if a.jumpToTerminal(row) {
 			return
 		}
 		if a.driver == "hosted" {
-			a.say("standalone · opens the conversation; not available in this build yet.")
+			if target := a.messageTarget(); target != nil {
+				fromActivity := a.tab == TabActivity
+				a.showConversation(*target)
+				a.returnToActivity = fromActivity
+			}
 			return
 		}
 		if reason := hostAdmits(row, a.driver); reason != "" {

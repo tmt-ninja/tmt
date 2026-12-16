@@ -166,7 +166,8 @@ type boardApp struct {
 	roomChecklist *roomChecklist
 	// tabAnchors keep each tab's selection while the other is shown
 	// (shell/mod.rs anchors).
-	tabAnchors [2]*OpsTarget
+	tabAnchors       [2]*OpsTarget
+	returnToActivity bool
 	// orch is the Activity tab's orchestration view state.
 	orch orchState
 	// roomCountHits are the squad rows' todo counts the last paint drew.
