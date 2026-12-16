@@ -407,7 +407,21 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 	if catalog.Pages[0].Epoch != "1" {
 		t.Fatal("stale or unknown event rotated epoch")
 	}
-	f.request(t, "POST", path, event(2, 2), h, 200)
+	// Remote includes its mount on every callback, including device events.
+	mounted := h.Clone()
+	mounted.Set("Tmt-Mount", "/r/abcdefghijklmnop/x/colab/")
+	for _, bad := range []http.Header{
+		{"Tmt-Device-Event": {"1"}, "Tmt-Mount": {"/r/abcdefghijklmnop/x/other/"}},
+		{"Tmt-Device-Event": {"1"}, "Tmt-Mount": {mounted.Get("Tmt-Mount")}, "Tmt-Device-Context": {"{}"}},
+	} {
+		f.request(t, "POST", path, event(2, 2), bad, 403)
+	}
+	f.request(t, "POST", path, event(2, 2), mounted, 200)
+	rotated, err := f.Catalog(t.Context())
+	must(t, err)
+	if rotated.Pages[0].Epoch != "2" {
+		t.Fatal("mounted callback did not rotate the page")
+	}
 	f.request(t, "POST", path, event(2, 2), h, 200)
 	updated, err := f.Catalog(t.Context())
 	must(t, err)

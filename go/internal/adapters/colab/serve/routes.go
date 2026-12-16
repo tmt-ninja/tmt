@@ -121,7 +121,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	private := strings.HasPrefix(name, "/.tmt/")
 	if private {
 		for k := range r.Header {
-			if event && k == "Tmt-Device-Event" {
+			// Remote includes its mount on callbacks. Keep other private
+			// routes local-only and never accept a browser device context here.
+			if event && (k == "Tmt-Device-Event" || k == "Tmt-Mount" && mountPath.MatchString(r.Header.Get(k))) {
 				continue
 			}
 			if strings.HasPrefix(k, "Tmt-") || k == "Origin" || k == "Upgrade" {

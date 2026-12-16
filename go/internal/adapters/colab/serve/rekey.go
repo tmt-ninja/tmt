@@ -107,7 +107,7 @@ func (s *Server) rekeyPass(ctx context.Context) rekeyOutcome {
 func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, client *objectchannel.Client, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, rekeyBudget)
 	defer cancel()
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.attachmentView(ctx, id)
 	if err != nil {
 		return false, nil
 	}
@@ -129,7 +129,7 @@ func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, clie
 // ReadKey opens one current document attachment for the re-seal's read.
 func (n nativePage) ReadKey(ctx context.Context, page string, ref colabmodel.AttachmentSelector) (objectchannel.Asset, objectchannel.Check, error) {
 	resolve := func(ctx context.Context) (colabmodel.AttachmentDescriptor, [32]byte, [32]byte, error) {
-		v, err := n.s.owner.Read(ctx, page)
+		v, err := n.s.attachmentView(ctx, page)
 		if err != nil {
 			return colabmodel.AttachmentDescriptor{}, [32]byte{}, [32]byte{}, err
 		}

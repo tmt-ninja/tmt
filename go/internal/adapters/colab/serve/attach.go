@@ -74,7 +74,7 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	if !ok {
 		return nil, colabstore.ErrCapacity
 	}
-	v, err := s.owner.Read(ctx, req.Page)
+	v, err := s.attachmentView(ctx, req.Page)
 	if err != nil {
 		return nil, err
 	}
@@ -152,8 +152,15 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 // takes the serve's single writer and commits under the broadcast hub.
 type nativePage struct{ s *Server }
 
+// Serialize the shared decoder, releasing the writer before object I/O.
+func (s *Server) attachmentView(ctx context.Context, id string) (*page.View, error) {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	return s.owner.Read(ctx, id)
+}
+
 func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, error) {
-	v, err := n.s.owner.Read(ctx, id)
+	v, err := n.s.attachmentView(ctx, id)
 	if err != nil {
 		return objectchannel.Cut{}, err
 	}
@@ -339,9 +346,7 @@ func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 		return nil, ErrUnavailable
 	}
 	resolve := func(ctx context.Context) (*page.View, colabmodel.AttachmentSelector, colabmodel.AttachmentDescriptor, error) {
-		s.writer.Lock()
-		v, err := s.owner.Read(ctx, req.Page)
-		s.writer.Unlock()
+		v, err := s.attachmentView(ctx, req.Page)
 		if err != nil {
 			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, err
 		}
