@@ -6,6 +6,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
+import { isColabCutRun } from './publication-gates.mjs';
+import { retryReleaseRead } from './release-read-retry.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
 import { readCutMetadata } from './release-cut-read.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -20,8 +22,9 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
   let requests = 0;
   let reconciliationReads = 0;
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
-  // provision: 67 + 6*28 = 235 s, 95 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 1 + 60 + 6*5 = 91; reserve three of 180 calls.
+  // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
+  // 83.8 s margin, 30 s read-only reserve = 360 s.
+  // Normal six-row REST work <= 1 + 60 + 1 + 3 + 6*5 = 95; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -100,6 +103,27 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
         '-f',
         'make_latest=false',
       ]);
+    },
+    dispatchColab: (cut) => {
+      if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
+      // Workflow dispatch takes a branch or tag. Main may advance between capture
+      // and dispatch. Confirm the actual run before allocating any tagless draft.
+      const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
+        '-f',
+        'ref=main',
+        '-f',
+        `inputs[release_cut]=${cut}`,
+        '-F',
+        'return_run_details=true',
+      ])?.workflow_run_id;
+      if (!Number.isSafeInteger(id) || id < 1)
+        throw new Error('Colab dispatch returned no run ID.');
+      const run = retryReleaseRead(() => api(`actions/runs/${id}`), {
+        label: 'Colab dispatch readback',
+      });
+      if (run?.id !== id || !isColabCutRun(run, cut))
+        throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
+      return id;
     },
     dispatch: (product, tag) => {
       if (!tag || !tag.startsWith(releasePolicy(product).tagPrefix))
@@ -257,6 +281,18 @@ export async function runReleaseCuts({
     planReleaseCuts({ metadata, map, workspace, git, date: cutDate, versions })
   );
   if (plan.unavailable) throw new Error(plan.unavailable);
+  // One browser proof per captured SHA, shared by every proposed product.
+  // A dry or unchanged cut must not start any workflow.
+  let colabRunId;
+  if (
+    live &&
+    plan.components.some(
+      (row) => row.status === 'proposed' && (!product || product === row.product)
+    )
+  ) {
+    colabRunId = await timed('dispatch-colab', () => client.dispatchColab(cut));
+    observe?.({ kind: 'colab', cut, runId: colabRunId });
+  }
   const actions = [];
   let rowStarted;
   let rowStage;
@@ -358,7 +394,12 @@ export async function runReleaseCuts({
       record({ product: row.product, status: 'failed', reason: error.message.split('\n', 1)[0] });
     }
   }
-  return { ...plan, mode: live ? 'live' : 'dry-run', actions };
+  return {
+    ...plan,
+    ...(colabRunId ? { colabRunId } : {}),
+    mode: live ? 'live' : 'dry-run',
+    actions,
+  };
 }
 
 /** Reconciled transport uncertainty is complete, so the tick must not see a failed cut run. */
@@ -400,7 +441,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
-        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
+        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${result.colabRunId ? `Colab dispatch: ${result.colabRunId}\n\n` : ''}${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
       );
     process.exitCode = cutExitCode(result);
   } catch (error) {

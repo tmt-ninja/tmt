@@ -515,6 +515,7 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
       releases.push(release);
       return structuredClone(release);
     }),
+    dispatchColab: vi.fn(() => 902),
     dispatch: vi.fn(),
   };
   // Map the fixed repository support commit into this fixture's minimal Git graph.
@@ -550,6 +551,27 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
   // A real metadata read can encounter cold/contended I/O; lifecycle cases keep their 10 s budget.
 }, 30_000);
 
+function colabResponse(path: string, args: string[], cut: string) {
+  if (path === 'actions/workflows/colab-browser.yml/dispatches') {
+    expect(args).toContain('ref=main');
+    expect(args).toContain(`inputs[release_cut]=${cut}`);
+    expect(args.slice(-2)).toEqual(['-F', 'return_run_details=true']);
+    expect(args[args.indexOf('--method') + 1]).toBe('POST');
+    return JSON.stringify({ workflow_run_id: 902 });
+  }
+  if (path === 'actions/runs/902') {
+    expect(args[args.indexOf('--method') + 1]).toBe('GET');
+    return JSON.stringify({
+      id: 902,
+      head_branch: 'main',
+      head_sha: cut,
+      display_title: `Colab release cut ${cut}`,
+      event: 'workflow_dispatch',
+      path: '.github/workflows/colab-browser.yml',
+    });
+  }
+}
+
 // Fake REST preserves the real planner/Git/source fixtures; no release credentials or writes.
 function cutTransport(
   f: ReturnType<typeof fixture>,
@@ -574,6 +596,8 @@ function cutTransport(
       );
     if (/^releases\/[0-9]+$/.test(path))
       return JSON.stringify(f.client.release(Number(path.split('/')[1])));
+    const colab = colabResponse(path, args, f.cut);
+    if (colab) return colab;
     if (path === 'actions/workflows/native-release.yml/dispatches') {
       f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
       return '';
@@ -810,7 +834,7 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
     expect(JSON.stringify(events)).not.toContain('GH_TOKEN');
   });
 
-  it('finishes six proposed rows at 67 + 6x28 seconds inside one deadline/request cap', async () => {
+  it('finishes six proposed rows at 67 + 2x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
     const f = fixture(true, true, true);
     const actual = await vi.importActual<typeof import('../../scripts/cargo-workspace.mjs')>(
       '../../scripts/cargo-workspace.mjs'
@@ -839,8 +863,8 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
         result.actions.filter((row) => row.status === 'failed').map((row) => row.reason)
       ).toEqual([]);
       expect(result.actions.map((row) => row.status)).toEqual(Array(6).fill('created'));
-      expect(clock - started).toBe(235000);
-      expect(execute).toHaveBeenCalledTimes(1 + 3 + 6 * 5);
+      expect(clock - started).toBe(246200);
+      expect(execute).toHaveBeenCalledTimes(1 + 3 + 2 + 6 * 5);
       expect(execute.mock.calls.length).toBeLessThanOrEqual(180);
       expect(f.client.draft).toHaveBeenCalledTimes(6);
       expect(f.client.dispatch).toHaveBeenCalledTimes(6);
@@ -966,6 +990,8 @@ describe('live release cut lifecycle', () => {
           );
         if (new RegExp('^releases/[0-9]+$').test(path))
           return JSON.stringify(f.client.release(Number(path.split('/')[1])));
+        const colab = colabResponse(path, args, f.cut);
+        if (colab) return colab;
         if (path === 'actions/workflows/native-release.yml/dispatches') {
           f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
           return '';
@@ -989,7 +1015,7 @@ describe('live release cut lifecycle', () => {
       expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
         catalogueGets
       );
-      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 4 * 5);
+      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 2 + 4 * 5);
       expect(f.client.release).toHaveBeenCalledTimes(4);
       expect(f.client.dispatch).toHaveBeenCalledTimes(4);
     }
@@ -1019,6 +1045,7 @@ describe('live release cut lifecycle', () => {
     expect(result.cut).toBe(f.previous);
     expect(result.actions.map(({ status }) => status)).toEqual(['already-cut', 'already-cut']);
     expect(cutExitCode(result)).toBe(0);
+    expect(f.client.dispatchColab).not.toHaveBeenCalled();
     expect(f.client.draft).not.toHaveBeenCalled();
     expect(f.client.dispatch).not.toHaveBeenCalled();
   });
@@ -1101,6 +1128,8 @@ describe('live release cut lifecycle', () => {
       }
       if (/^releases\/\d+$/.test(path))
         return JSON.stringify(f.client.release(Number(path.split('/')[1])));
+      const colab = colabResponse(path, args, f.cut);
+      if (colab) return colab;
       if (path === 'actions/workflows/native-release.yml/dispatches') {
         f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
         return '';
@@ -1128,7 +1157,7 @@ describe('live release cut lifecycle', () => {
     expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
       11
     );
-    expect(execute).toHaveBeenCalledTimes(37);
+    expect(execute).toHaveBeenCalledTimes(39);
     expect(execute.mock.calls.length).toBeLessThan(180);
     expect(f.git.mock.calls.filter(([args]) => args[0] === 'for-each-ref')).toHaveLength(5);
     expect(
@@ -1251,6 +1280,7 @@ describe('live release cut lifecycle', () => {
     await expect(
       runReleaseCuts({ ...f, live: true, product: 'driver-herdr', version: '1.0.0' })
     ).rejects.toThrow('unreleased');
+    expect(f.client.dispatchColab).not.toHaveBeenCalled();
     expect(f.client.draft).not.toHaveBeenCalled();
     expect(f.client.dispatch).not.toHaveBeenCalled();
   });
@@ -1284,9 +1314,39 @@ describe('live release cut lifecycle', () => {
       expect(control.ok).toBe(true);
     }
   });
+  it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id'])(
+    'refuses Colab dispatch %s before creating any draft',
+    async (bad) => {
+      const f = fixture();
+      const execute = vi.fn((_command: string, args: string[]) => {
+        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        const result = colabResponse(route, args, f.cut);
+        if (!result) throw new Error(`unexpected request ${route}`);
+        if (route.endsWith('/dispatches')) return bad === 'no-id' ? '' : result;
+        const run = JSON.parse(result);
+        if (bad === 'wrong-sha') run.head_sha = 'b'.repeat(40);
+        if (bad === 'wrong-event') run.event = 'push';
+        if (bad === 'wrong-id') run.id = 901;
+        return JSON.stringify(run);
+      });
+      f.client.dispatchColab = createCutClient(
+        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+        execute
+      ).dispatchColab;
+      await expect(runReleaseCuts({ ...f, live: true })).rejects.toThrow(/Colab/);
+      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
+      expect(f.client.draft).not.toHaveBeenCalled();
+      expect(f.client.dispatch).not.toHaveBeenCalled();
+    }
+  );
   it('creates exactly one tagless draft per released component at X, with exact cut notes, then dispatches', async () => {
     const f = fixture();
     const result = await runReleaseCuts({ ...f, live: true });
+    expect(result.colabRunId).toBe(902);
+    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut);
+    expect(vi.mocked(f.client.dispatchColab).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(f.client.draft).mock.invocationCallOrder[0]
+    );
     expect(result.actions.map((a) => [a.product, a.status, a.tag])).toEqual([
       ['cli', 'created', 'v5.0.0-alpha.49'],
       ['ops', 'created', 'tmt-ops-v0.1.0-alpha.15'],
@@ -1330,6 +1390,7 @@ describe('live release cut lifecycle', () => {
     const f = fixture();
     const result = await runReleaseCuts(f);
     expect(result.actions.map((a) => a.status)).toEqual(['would-create', 'would-create']);
+    expect(f.client.dispatchColab).not.toHaveBeenCalled();
     expect(f.client.draft).not.toHaveBeenCalled();
     expect(f.client.dispatch).not.toHaveBeenCalled();
   });
@@ -1400,6 +1461,7 @@ describe('live release cut lifecycle', () => {
   it('does not allocate again for non-releasable changes after an unpublished cut', async () => {
     const f = fixture();
     await runReleaseCuts({ ...f, live: true });
+    vi.mocked(f.client.dispatchColab).mockClear();
     vi.mocked(f.client.draft).mockClear();
     vi.mocked(f.client.dispatch).mockClear();
     writeFileSync(join(f.root, 'cli.txt'), 'internal cleanup');
@@ -1412,6 +1474,7 @@ describe('live release cut lifecycle', () => {
       'no-releasable-commits',
       'no-releasable-commits',
     ]);
+    expect(f.client.dispatchColab).not.toHaveBeenCalled();
     expect(f.client.draft).not.toHaveBeenCalled();
     expect(f.client.dispatch).not.toHaveBeenCalled();
   });

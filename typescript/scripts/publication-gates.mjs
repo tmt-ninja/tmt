@@ -6,7 +6,7 @@
 //   monotonic     the release is newer than every published release of its product
 //   migration     no breaking change since the last published release, and outside the alpha channel
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
-//   colab         the release commit's main-push Colab browser run passed, on its first attempt or the
+//   colab         the release commit's release-dispatched Colab browser run passed, on its first attempt or the
 //                 one rerun a tracked flake gets (colab-browser.yml; read only, never started or rerun)
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
@@ -20,7 +20,7 @@
 //        A rehearsal also looks up and reports the candidate's Colab browser run, never holding on it.
 //   node publication-gates.mjs early --product P --tag TAG [--release-hold]
 //   node publication-gates.mjs colab --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
-//        waits, to a bounded deadline, for the draft commit's main-push Colab browser run to finish
+//        waits, to a bounded deadline, for the draft commit's release-dispatched Colab browser run to finish
 //        and writes its verdict as `colab_result` and `colab_reason` for `finish`.
 //   node publication-gates.mjs finish --product P --tag TAG --sha SHA --colab-result R --colab-reason TEXT \
 //        --upgrade-result R --upgrade-outcome O [--upgrade-reason TEXT] [--skip GATE]
@@ -257,21 +257,27 @@ export const COLAB_MAX_ATTEMPT = 2;
 /** How long the gate waits for a Colab run still going; the window starts when early gates finish. */
 export const COLAB_WAIT_MS = 30 * 60_000;
 
+// The title binds the workflow_dispatch input, excluding ordinary manual runs.
+export function isColabCutRun(run, sha) {
+  return (
+    /^[a-f0-9]{40}$/.test(sha) &&
+    Number.isSafeInteger(run?.id) &&
+    run.id > 0 &&
+    run.head_sha === sha &&
+    run.event === 'workflow_dispatch' &&
+    run.head_branch === 'main' &&
+    run.path === COLAB_WORKFLOW &&
+    run.display_title === `Colab release cut ${sha}`
+  );
+}
+
 /**
- * The newest main-push Colab browser run of the release commit decides. `pending` means it is
+ * The newest release-dispatched Colab browser run of the release commit decides. `pending` means it is
  * still going; the caller waits or gives up at its deadline.
  */
 export function checkColabRun({ runs, sha }) {
-  const own = runs
-    .filter(
-      (run) =>
-        run.head_sha === sha &&
-        run.event === 'push' &&
-        run.head_branch === 'main' &&
-        run.path === COLAB_WORKFLOW
-    )
-    .sort((a, b) => b.id - a.id);
-  if (!own.length) return fail(`no main-push Colab browser run exists for ${short(sha)}`);
+  const own = runs.filter((run) => isColabCutRun(run, sha)).sort((a, b) => b.id - a.id);
+  if (!own.length) return fail(`no release-dispatched Colab browser run exists for ${short(sha)}`);
   const run = own[0];
   const attempt = Number(run.run_attempt);
   const named = `${run.html_url} (attempt ${attempt})`;
@@ -316,7 +322,7 @@ export function checkColab({ result, reason = '' }) {
 const readColabRuns = (repository) => (sha) =>
   ghJson([
     'api',
-    `repos/${repository}/actions/workflows/colab-browser.yml/runs?head_sha=${sha}&event=push&per_page=20`,
+    `repos/${repository}/actions/workflows/colab-browser.yml/runs?head_sha=${sha}&event=workflow_dispatch&per_page=20`,
   ]).workflow_runs;
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const oneLine = (text) => text.replace(/[\r\n]+/g, ' ').slice(0, 900);
@@ -583,7 +589,7 @@ function main(argv, environment) {
       }),
     });
     report(environment, renderGateSummary({ tag: values.tag, results, held, dry: true }));
-    // A rehearsal's candidate has no main-push run of its own: report the lookup, never hold on it.
+    // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
     let colab;
     try {
       colab = checkColabRun({ runs: readColabRuns(repository)(values.sha), sha: values.sha });

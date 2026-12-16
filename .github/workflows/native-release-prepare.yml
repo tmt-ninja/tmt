@@ -638,7 +638,7 @@ jobs:
   # monotonic, migration; commit only on main): the candidate's synthetic alpha tag and source
   # commit go through the same checks `native-release-bundle.yml` runs on a draft. It reads
   # published releases and git history, records no hold and publishes nothing. It also reports
-  # the candidate's main-push Colab browser run lookup without holding on it.
+  # the candidate's release-dispatched Colab browser run lookup without holding on it.
   gates-dry:
     name: Publication gates (dry) for the ${{ inputs.product }} candidate
     needs: assemble

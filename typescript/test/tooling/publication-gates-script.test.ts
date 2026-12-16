@@ -321,12 +321,13 @@ function scenario(options: Scenario = {}) {
       },
     ],
     checkRuns: options.checkRuns ?? green,
-    // The candidate's main-push Colab browser runs, oldest first.
+    // The candidate's release-dispatched Colab browser runs, oldest first.
     colabRuns: (options.colab ?? [{}]).map((run, index) => ({
       id: 9000 + index,
       head_sha: candidate,
       head_branch: 'main',
-      event: 'push',
+      event: 'workflow_dispatch',
+      display_title: `Colab release cut ${candidate}`,
       path: '.github/workflows/colab-browser.yml',
       status: run.status ?? 'completed',
       conclusion: run.conclusion === undefined ? 'success' : run.conclusion,
@@ -754,7 +755,7 @@ describe('publication-gates.mjs dry', () => {
     [[{}], 'would pass: https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) passed'],
     [[{ conclusion: 'failure' }], 'would hold: https://github.test/wkh237/tmt/actions/runs/9000'],
     [[{ status: 'in_progress', conclusion: null }], 'still running: https://github.test/'],
-    [[], 'would hold: no main-push Colab browser run exists'],
+    [[], 'would hold: no release-dispatched Colab browser run exists'],
   ] as const)(
     'reports the Colab lookup for runs %j and never holds a rehearsal on it',
     (runs, line) => {
@@ -980,7 +981,7 @@ describe('publication-gates.mjs colab', () => {
     [[{ attempt: 3 }], 'failure', 'passed only after more than the one rerun'],
     [[{ conclusion: 'failure' }], 'failure', '/runs/9000 (attempt 1) concluded failure'],
     [[{ conclusion: 'cancelled' }], 'failure', 'concluded cancelled'],
-    [[], 'failure', 'no main-push Colab browser run exists'],
+    [[], 'failure', 'no release-dispatched Colab browser run exists'],
     // The newest run decides.
     [[{}, { conclusion: 'failure' }], 'failure', '/runs/9001 (attempt 1) concluded failure'],
   ] as const)('reads the draft commit runs %j as %s', (runs, result, reason) => {

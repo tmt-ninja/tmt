@@ -4762,7 +4762,13 @@ describe('required CI gate', () => {
     expect(workflow).not.toContain('pull_request_target:');
     expect(workflow).not.toContain('merge_group:');
     expect(workflow).not.toContain('continue-on-error');
-    // Every main push runs the suite in its own groups; release publication gates read that run.
+    // Keep the main push until live proof. Release dispatches must neither
+    // share its groups nor allow a moving branch to substitute a newer SHA.
+    expect(workflow).toContain("format('Colab release cut {0}', inputs.release_cut)");
+    expect(workflow).toContain(
+      'test "$GITHUB_REF" = refs/heads/main && test "$CUT" = "$GITHUB_SHA"'
+    );
+    expect(workflow.match(/format\('-cut-\{0\}', github.run_id\)/g)).toHaveLength(5);
     expect(workflow).toContain('\n  push:\n    branches: [main]\n  pull_request:\n');
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain("cron: '23 5 * * 1'");
@@ -4855,9 +4861,12 @@ describe('required CI gate', () => {
     expect(macos).toContain('name: colab-webkit-macos-results');
     const admission = macos.match(/^ {4}if: (.+)$/m)?.[1];
     expect(admission).toBe(
-      "github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch'"
+      "github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)"
     );
-    const admitted = new Function('github', `return (${admission})`);
+    const admitted = new Function('github', 'inputs = {}', `return (${admission})`);
+    expect(
+      admitted({ event_name: 'workflow_dispatch', event: {} }, { release_cut: 'a'.repeat(40) })
+    ).toBe(false);
     for (const event_name of [
       'schedule',
       'workflow_dispatch',
