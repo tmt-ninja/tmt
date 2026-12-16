@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -198,11 +199,33 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if err := c.local(t.Context(), []string{"delete", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
+	if got := run("ls", "--deleted")["deleted"].([]any); len(got) != 0 {
+		t.Fatal(got)
+	}
 	out := run("delete", id, "--yes")
 	if out["pageId"] != id || out["membershipHead"] == nil || out["storage"] != "pending" {
 		t.Fatal(out)
 	}
+	list := run("ls", "--deleted")
+	rows := list["deleted"].([]any)
+	if len(rows) != 1 || len(list["spaceId"].(string)) == 0 || fmt.Sprint(list["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
+		t.Fatal(list, out)
+	}
+	row := rows[0].(object)
+	by := row["by"].(object)
+	if len(row) != 4 || row["pageId"] != id || row["revision"] != out["membershipHead"].(object)["revision"] || row["deletedAt"].(float64) <= 0 || by["kind"] != "cli" || by["id"] != nil || len(by) != 2 {
+		t.Fatal(row)
+	}
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+echo '{"identity":{"name":"second-caller"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
 	c.json = false
+	if err := c.local(t.Context(), []string{"ls", "--deleted"}); !errors.Is(err, errInputInvalid) {
+		t.Fatal("missing JSON", err)
+	}
 	c.out.(*bytes.Buffer).Reset()
 	if err := c.local(t.Context(), []string{"delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string)}); err != nil || !strings.Contains(c.out.(*bytes.Buffer).String(), "File data will be freed when Remote reconnects.") {
 		t.Fatal("human delete", err, c.out)
@@ -212,6 +235,9 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	again := run("delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string))
 	if again["pageId"] != id || again["storage"] != "pending" || fmt.Sprint(again["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
 		t.Fatal("repeated delete", again, out)
+	}
+	if got := run("list", "--deleted"); fmt.Sprint(got) != fmt.Sprint(list) {
+		t.Fatal("replay changed audit", got)
 	}
 	for _, row := range run("ls", "--archived")["pages"].([]any) {
 		if p := row.(object); p["pageId"] == id && p["deleted"] != true && p["archived"] != true {
@@ -373,5 +399,37 @@ func TestWorkOrderNumberedTodo(t *testing.T) {
 	run("block", "props", id, block, "--set", "checked=false")
 	if got := show(); len(got) != 2 || got[0].(object)["id"] != item {
 		t.Fatal(got)
+	}
+}
+
+func TestDeletedListSignedOrderAndCaller(t *testing.T) {
+	c, run := testLocalCommand(t)
+	for _, flag := range []string{"--deleted", "--state", "--expiring", "--archived", "--work", "--project"} {
+		if err := c.local(t.Context(), []string{"ls", flag, "--deleted"}); !errors.Is(err, errInputInvalid) {
+			t.Fatal(flag, err)
+		}
+	}
+	a := run("page", "create", "--title", "First", "--no-open")["pageId"].(string)
+	b := run("page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	if a < b {
+		a, b = b, a
+	}
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+echo '{"identity":{"name":"editor"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	first := run("delete", a, "--yes")
+	second := run("delete", b, "--yes")
+	rows := run("ls", "--deleted")["deleted"].([]any)
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	for i, receipt := range []object{first, second} {
+		row := rows[i].(object)
+		if row["pageId"] != receipt["pageId"] || row["revision"] != receipt["membershipHead"].(object)["revision"] || row["by"].(object)["id"] != "editor" {
+			t.Fatal(row, receipt)
+		}
 	}
 }

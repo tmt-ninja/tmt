@@ -220,3 +220,25 @@ func TestVerifiedMembershipStillChecksEveryRowAndPinnedHead(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletionAuditRequiresMatchingSignedRevision(t *testing.T) {
+	s, _ := fixtureStore(t)
+	ctx := t.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO page_deletions(page,revision,at_ms,actor_kind,actor) VALUES('page',9,1234,'cli','editor')"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readDeletions(ctx, tx, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatal("unsigned deletion", got, err)
+	}
+	for _, d := range []colabmodel.Deletion{{PageID: "legacy", Revision: "2"}, {PageID: "page", Revision: "8"}} {
+		got, err := readDeletions(ctx, tx, []colabmodel.Deletion{d})
+		if err != nil || len(got) != 1 || got[0].Deletion != d || got[0].At != nil || got[0].By != nil {
+			t.Fatal("unrelated audit", got, err)
+		}
+	}
+}

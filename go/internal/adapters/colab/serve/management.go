@@ -113,7 +113,7 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 		if err != nil {
 			return nil, err
 		}
-		value, err := s.manage(ctx, m)
+		value, err := s.manage(ctx, m, r.SenderDevice)
 		if err != nil {
 			return nil, err
 		}

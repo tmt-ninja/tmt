@@ -359,7 +359,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)
 	case "POST " + ManagementPath:
-		data, err := s.manage(ctx, body)
+		data, err := s.manage(ctx, body, "")
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)
