@@ -290,6 +290,9 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 		a.panels.render(buffer, a.look, body)
 	}
 	a.renderWorkspaceForm(buffer, body)
+	if a.rowTool != nil {
+		a.rowTool.paint(buffer, a.look, body)
+	}
 }
 
 // paintTopRule is the dim rule under the tab strip with ┬ where the

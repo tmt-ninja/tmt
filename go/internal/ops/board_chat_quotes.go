@@ -234,3 +234,35 @@ func (a *boardApp) addChatQuote(author, text string) {
 		a.focus = 1
 	}
 }
+
+// Exact response quotes retain byte ranges in the acquired source. A
+// question stays tied to its request even when a newer reply is shown.
+func (a *boardApp) quotesCurrent(target OpsTarget, input *boardInput) bool {
+	var latest *convDetail
+	for _, fold := range input.text.Folds() {
+		q := input.inlineQuotes[fold.ID]
+		if !q.exact {
+			continue
+		}
+		var reply *convReply
+		if q.key.kind == exchangeQuestion {
+			reply = a.pendingQuestion(target, &q.key.request)
+		} else {
+			if latest == nil {
+				latest = a.conversationDetail(target)
+			}
+			if latest != nil {
+				reply = latest.reply
+			}
+		}
+		if reply == nil || !reply.acquired || !reply.source || reply.key == nil || !reply.key.sameSource(q.key) || q.start < 0 || q.start >= q.end || q.end > len(reply.body) {
+			return false
+		}
+		source := reply.body[q.start:q.end]
+		text := input.text.String()[fold.Source.Start:fold.Source.End]
+		if source != text && normalizedQuote(source) != text {
+			return false
+		}
+	}
+	return true
+}
