@@ -42,6 +42,7 @@ func (a *boardApp) sampleMeters(now uint64) {
 		next[name] = m
 	}
 	a.meters = next
+	a.activityData.spend = spendProjection{}
 	if !slices.Equal(ids, h.roster) {
 		h.roster, h.due, h.retryAt = ids, true, 0
 	}

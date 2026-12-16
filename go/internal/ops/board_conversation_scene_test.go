@@ -827,7 +827,7 @@ func TestConversationDrawAllocations(t *testing.T) {
 		frame = b.Draw(200, 60)
 	})
 	t.Logf("200x60 conversation allocations per Draw: %.0f", allocs)
-	if allocs > 4800 {
+	if allocs > 2600 {
 		t.Fatalf("steady conversation Draw allocated %.0f times", allocs)
 	}
 	if !bufferContains(frame, "worker line 089") {

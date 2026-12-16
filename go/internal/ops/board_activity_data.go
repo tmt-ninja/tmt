@@ -7,6 +7,7 @@ import (
 )
 
 type activityData struct {
+	spend           spendProjection
 	ids             []string
 	retained        *boardRate
 	span            TokenWindow
@@ -194,6 +195,7 @@ func (a *boardApp) activityBars() int {
 
 func (a *boardApp) holdRollups(seeds map[string]*rollupSeed, now uint64) {
 	d := &a.activityData
+	d.spend = spendProjection{}
 	d.span = a.liveWindow()
 	d.rows = map[string][]historySlice{}
 	d.retained = newBoardRate(liveHourMS)

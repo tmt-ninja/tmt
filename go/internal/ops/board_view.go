@@ -125,10 +125,16 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	// Before the first completed reload, the initial workspace can still be
+	// assembled in place. Only a published roster is stable across frames.
+	if a.rosterGen == 0 {
+		a.tree.valid = false
+		a.usageCache = usageProjection{}
+	}
 	if a.chart != nil {
 		a.chart.controlHits = nil
 	}
-	a.pulse = boardPulse{numbers: a.pulse.numbers, rail: a.pulse.rail}
+	a.pulse = boardPulse{numbers: a.pulse.numbers, rail: a.pulse.rail, outputs: a.pulse.outputs}
 	if buffer.Area.Height < 24 || !a.motionEnabled() || satSub64(a.nowMS, a.pulse.rail.start) >= a.pulse.rail.duration {
 		a.pulse.rail = pulseRail{}
 	}
@@ -197,19 +203,13 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		}
 		return
 	}
-	// Read before the body paints: the shell gap's rule meets the column divider.
-	var divider *uint16
-	if gap := body.Y - tabs.Bottom(); gap > 0 && a.tab == TabAgents {
-		if layout, ok := a.agentsBody(body); ok {
-			if list, _, split := layout.placement.columns(); split {
-				x := list.Right()
-				divider = &x
-			}
+	if a.tab == TabActivity {
+		a.renderActivity(buffer, body)
+	} else if layout, ok := a.agentsBody(body); ok {
+		a.renderWorkspace(buffer, body, layout)
+		if list, _, split := layout.placement.columns(); split && body.Y > tabs.Bottom() {
+			paintTopRule(buffer, tui.NewRect(area.X, body.Y-1, area.Width, 1), list.Right(), a.look)
 		}
-	}
-	a.renderWorkspace(buffer, body)
-	if divider != nil {
-		paintTopRule(buffer, tui.NewRect(area.X, body.Y-1, area.Width, 1), *divider, a.look)
 	}
 	if full {
 		a.paintObserved(buffer, body.Y-1)

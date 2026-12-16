@@ -397,7 +397,7 @@ type bindingProjection struct {
 	effective Bindings
 }
 
-func (p *bindingProjection) resolve(keys WorkspaceKeys, tab OpsTab, scope OpsKeyScope, target bool, build func() Bindings) Bindings {
+func (p *bindingProjection) resolve(keys WorkspaceKeys, tab OpsTab, scope OpsKeyScope, target bool) Bindings {
 	if p.effective != nil && p.tab == tab && p.scope == scope && p.target == target &&
 		(p.input.Sources == nil) == (keys.Sources == nil) &&
 		maps.Equal(p.input.Bindings, keys.Bindings) && maps.Equal(p.input.Sources, keys.Sources) {
@@ -406,7 +406,21 @@ func (p *bindingProjection) resolve(keys WorkspaceKeys, tab OpsTab, scope OpsKey
 	*p = bindingProjection{
 		tab: tab, scope: scope, target: target,
 		input:     WorkspaceKeys{Bindings: maps.Clone(keys.Bindings), Sources: maps.Clone(keys.Sources)},
-		effective: build(),
+		effective: maps.Clone(keys.Bindings),
+	}
+	if keys.Sources != nil {
+		if p.effective == nil {
+			p.effective = Bindings{}
+		}
+		defaults := defaultBindings(scope)
+		for event, action := range factoryActions(tab, target) {
+			source, sourced := keys.Sources[event]
+			unchanged := keys.Bindings[event] == nil && defaults[event] == nil || sameAction(keys.Bindings[event], defaults[event])
+			factory := event == hostActionKey || tab == TabActivity && event == "u" || tab == TabAgents && event == "b"
+			if unchanged && (sourced && source == "workspace default" || factory && !sourced) {
+				p.effective[event] = action
+			}
+		}
 	}
 	return p.effective
 }

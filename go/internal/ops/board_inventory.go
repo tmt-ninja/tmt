@@ -2,6 +2,7 @@ package ops
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,9 +23,29 @@ type boardInventory struct {
 	// ones the board saw end (mentions.rs sync_terminal_links).
 	terminals      map[string]terminalLink
 	endedTerminals map[string]bool
-	// generation changes with every replacement, so transcripts that
-	// resolved names against it render again.
+	// generation follows only inputs used to resolve transcript links.
 	generation uint64
+}
+
+// Keep the last good listing on error. Refresh live session parameters even
+// when the same identities and names can keep their resolved message links.
+func (a *boardApp) installInventory(next *boardInventory) {
+	old := &a.references
+	if next == nil || next.err != nil && old.err == nil && len(old.agents) > 0 {
+		return
+	}
+	updated := *next
+	updated.generation = old.generation
+	updated.terminals, updated.endedTerminals = old.terminals, old.endedTerminals
+	if !sameOptional(old.err, next.err) || !maps.EqualFunc(old.agents, next.agents, func(x, y inventoryAgent) bool {
+		return x.name == y.name && x.canonical == y.canonical
+	}) {
+		updated.generation++
+	} else {
+		updated.names = old.names
+	}
+	a.references = updated
+	a.syncTerminalLinks()
 }
 
 type inventoryAgent struct {

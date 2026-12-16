@@ -146,7 +146,7 @@ func TestBindingProjectionSettings(t *testing.T) {
 	a.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*a.workspace.Selected: {ScopeMember: keys}}
 	var p bindingProjection
 	resolve := func() Bindings {
-		return p.resolve(keys, a.tab, ScopeMember, true, a.effectiveBindings)
+		return p.resolve(keys, a.tab, ScopeMember, true)
 	}
 	if got := resolve(); got["R"] != keys.Bindings["R"] || got["b"] == nil {
 		t.Fatal("expected section override and factory range key")

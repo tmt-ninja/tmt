@@ -145,16 +145,28 @@ func seatSpent(points []historySlice, now uint64) *limitSpent {
 	return &spent
 }
 
+// Held day series change on a new rollup or driver sample. A complete
+// series becomes too old two hours after its last cell.
+type spendProjection struct {
+	at, expires uint64
+	totals      map[string]limitSpent
+}
+
 // providerSpent is each driver's spend from the day series the Activity tab
 // holds, a seat counted for the driver its member is on now
 // (digest_dashboard/allowance.rs spent). Nothing is read for this; a missing
 // day series, a seat with no known driver or an incomplete cell leaves the
 // driver out, never as zero.
 func (a *boardApp) providerSpent(now uint64) map[string]limitSpent {
-	data := a.activityData
+	data := &a.activityData
 	if a.view == nil || data.window != DigestDay || data.span != 0 && data.span != 86400000 || data.rows == nil {
 		return nil
 	}
+	if held := data.spend; held.totals != nil && now >= held.at && now < held.expires {
+		a.clock.changesAt(held.expires)
+		return held.totals
+	}
+	expires := uint64(clockNever)
 	drivers := map[string]string{}
 	names := make([]string, 0, len(a.view.homeRate))
 	for name, rate := range a.view.homeRate {
@@ -186,6 +198,7 @@ func (a *boardApp) providerSpent(now uint64) map[string]limitSpent {
 			total = &limitSpent{}
 		}
 		if seat := seatSpent(points, now); total != nil && seat != nil {
+			expires = min(expires, points[0].fromMS+26*limitHourMS)
 			total = &limitSpent{total.last3h + seat.last3h, total.day + seat.day}
 		} else {
 			total = nil
@@ -198,6 +211,12 @@ func (a *boardApp) providerSpent(now uint64) map[string]limitSpent {
 			spent[driver] = *total
 		}
 	}
+	// Only holdRollups publishes immutable rows and invalidates spend on
+	// replacement. Unretained series may still change in place.
+	if data.retained != nil {
+		data.spend = spendProjection{at: now, expires: expires, totals: spent}
+	}
+	a.clock.changesAt(expires)
 	return spent
 }
 

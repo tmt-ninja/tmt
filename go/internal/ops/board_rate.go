@@ -183,11 +183,15 @@ func (m *rateMember) observeDriver(resume any) {
 			m.currentDriver = ptr(provider.driver)
 		}
 	}
+	previous := m.account
 	m.account = nil
 	key, hasKey := Str(Path(resume, "consumption", "rateLimits", "account", "key"))
 	label, hasLabel := Str(Path(resume, "consumption", "rateLimits", "account", "label"))
 	if ok && hasKey && hasLabel && validAccountKey(key) && validAccountLabel(label) {
 		m.account = &[2]string{driver, key}
+	}
+	if (previous == nil) != (m.account == nil) || previous != nil && *previous != *m.account {
+		m.generation++
 	}
 }
 

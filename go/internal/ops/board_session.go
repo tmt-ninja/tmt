@@ -257,7 +257,8 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 	return board, nil
 }
 
-// Draw paints the whole frame at width × height.
+// Draw paints the whole frame at width × height. Like Animate, the output
+// remains valid through the next frame for the terminal diff.
 func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
 	b.app.nowMS = nowMS()
@@ -421,6 +422,9 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if s := a.snapshot(); s != nil && prior != nil && s.Preferences.LiveWindow != *prior {
 				view.home.workspace.Preferences.LiveWindow = s.Preferences.LiveWindow
 			}
+			if prior := a.snapshot(); a.rosterGen == 0 || prior == nil || !reflect.DeepEqual(prior.Roster, view.home.workspace.Roster) {
+				a.rosterGen++
+			}
 			a.err, a.view = nil, view
 			a.syncChartRange()
 			// A sample that read nothing keeps the held standings.
@@ -440,14 +444,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if view.meID != nil && view.home != nil {
 				a.unread.writer.legacy(*view.meID, view.home.workspace.ReadMarkers)
 			}
-			// A failed listing keeps the last good one, so resolved mentions keep
-			// their links (#6398); with none yet, the failure is kept.
-			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
-				generation := a.references.generation
-				a.references = *references
-				a.references.generation = generation + 1
-				a.syncTerminalLinks()
-			}
+			a.installInventory(view.references)
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil
 			}

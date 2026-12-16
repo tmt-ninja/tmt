@@ -95,9 +95,67 @@ func (u liveUsage) text() string {
 	return b.String()
 }
 
-// liveUsageAt uses the same window for ranking, distinct consumers, coverage,
-// attribution and trend cells. Driver changes within a cell keep both portions.
+// The live ring and retained rollups are different sources. Keep one
+// projection for the visible source. A member can change inside a slot.
+type usageProjection struct {
+	window                 TokenWindow
+	at, through, rosterGen uint64
+	rate                   *boardRate
+	versions               map[string]uint64
+	limits                 []limitStanding
+	usage                  liveUsage
+}
+
+func (p *usageProjection) current(a *boardApp, rate *boardRate, now uint64) bool {
+	if rate == nil || p.rate != rate || p.window != a.liveWindow() || p.rosterGen != a.rosterGen ||
+		now < p.at || now > p.through || len(p.limits) != len(a.limits) ||
+		len(p.limits) != 0 && &p.limits[0] != &a.limits[0] || len(p.versions) != len(rate.members) {
+		return false
+	}
+	for id, m := range rate.members {
+		if version, ok := p.versions[id]; !ok || version != m.generation {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *boardApp) liveUsageAt(now uint64) liveUsage {
+	var rate *boardRate
+	w := a.liveWindow()
+	if w > liveHourMS {
+		if a.activityData.span == w {
+			rate = a.activityData.retained
+		}
+	} else if a.history.meter != nil {
+		rate = a.history.meter.rate
+	}
+	if rate == nil || a.snapshot() == nil {
+		return a.buildLiveUsage(now)
+	}
+	if a.usageCache.current(a, rate, now) {
+		return a.usageCache.usage
+	}
+	u := a.buildLiveUsage(now)
+	p := usageProjection{rate: rate, window: w, rosterGen: a.rosterGen, at: now, through: now + (rateSlotMS - 1 - now%rateSlotMS),
+		limits: a.limits, versions: make(map[string]uint64, len(rate.members)), usage: u}
+	for id, m := range rate.members {
+		p.versions[id] = m.generation
+		if w <= liveHourMS && m.began != nil {
+			p.through = min(p.through, m.projection.through)
+			// Before the member fills a window its measured span still advances.
+			if satSub64(now, *m.began) < uint64(w) {
+				p.through = now
+			}
+		}
+	}
+	a.usageCache = p
+	return u
+}
+
+// buildLiveUsage uses the same window for ranking, distinct consumers, coverage,
+// attribution and trend cells. Driver changes within a cell keep both portions.
+func (a *boardApp) buildLiveUsage(now uint64) liveUsage {
 	u := liveUsage{rows: map[string]rateReading{}, trends: map[string]liveTrend{}, latest: map[string]uint64{}}
 	if a.snapshot() == nil {
 		return u
@@ -127,7 +185,7 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 		var ok bool
 		if w > liveHourMS {
 			m = a.retainedMember(id)
-			reading, ok = a.overviewMemberUsage(id)
+			reading, ok = a.memberUsageNow(id)
 		} else {
 			meter := a.history.meter
 			if meter == nil {

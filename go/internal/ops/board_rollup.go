@@ -154,6 +154,9 @@ func (a *boardApp) applyHistory(read historyRead) bool {
 		meter.sample(&input, a.nowMS)
 		changed = true
 	}
+	if changed {
+		a.activityData.spend = spendProjection{}
+	}
 	if changed && a.chart != nil {
 		// project_usage: the series is projected again from the new evidence.
 		a.chart.observed = nil
