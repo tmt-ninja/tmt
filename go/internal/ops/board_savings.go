@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // Unit-aware savings captions and money formatters (board/savings.rs) over
@@ -168,6 +169,9 @@ func (a *boardApp) savingsUnit() SavingsUnit {
 
 // digestSavings sums the identities' savings in the Digest window.
 func (a *boardApp) digestSavings(identities []string) savingsSummary {
+	if !a.digestMatches() {
+		return summarizeSavings(nil, false, false, identities, a.digestWindow)
+	}
 	status, stale, held := a.labels.digest()
 	return summarizeSavings(status, stale, held, identities, a.digestWindow)
 }
@@ -177,16 +181,8 @@ func (a *boardApp) compactSavingsCaption(summary savingsSummary, width int) (str
 }
 
 func (a *boardApp) openDigestWindow() {
-	menu := &boardMenu{title: "Digest window"}
-	for _, w := range []DigestWindow{DigestDay, DigestWeek, DigestMonth} {
-		label := w.label()
-		if w == a.digestWindow {
-			label += " (current)"
-			menu.selected = len(menu.entries)
-		}
-		menu.entries = append(menu.entries, boardMenuEntry{id: "digest-window:" + w.argument(), label: label})
-	}
-	a.menu = menu
+	a.openLiveWindow(tui.Rect{})
+	a.menu.anchor = nil
 }
 
 // Hold the selected row and the price sources together while Evidence is open.
@@ -205,7 +201,10 @@ func (a *boardApp) openEstimateBasis() {
 		ids = append(ids, row.Target.Identity)
 	}
 	summary := a.digestSavings(ids)
-	lines := []string{title + " · " + a.digestWindow.label(), savingsCaption(summary, a.digestWindow, a.savingsUnit(), 90)}
+	lines := []string{title + " · " + a.liveWindowLabel(), savingsCaption(summary, a.digestWindow, a.savingsUnit(), 90)}
+	if !a.digestMatches() {
+		lines[1] = "Savings unavailable for " + a.liveWindowLabel()
+	}
 	sources := []string{}
 	status, stale, _ := a.labels.digest()
 	if status != nil {

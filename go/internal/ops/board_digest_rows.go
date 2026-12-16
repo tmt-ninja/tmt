@@ -83,6 +83,9 @@ func (a *boardApp) digestRows(summary overviewSummary) [5]digestMetric {
 		if unit == SavingsCost {
 			key = "cost avoided "
 		}
+		if !a.digestMatches() {
+			return digestMetric{key: key + a.liveWindowLabel(), note: "unavailable"}
+		}
 		return digestMetric{key: key + summary.window.label(), amount: amount, coverage: coverage, note: note}
 	}
 	var prices *string

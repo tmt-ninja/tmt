@@ -11,7 +11,10 @@ import (
 )
 
 func liveCellTime(w TokenWindow, count int) string {
-	s := int(w) / 12000 * count
+	s := int(w/12000) * count
+	if s%3600 == 0 {
+		return strconv.Itoa(s/3600) + "h"
+	}
 	if s%60 == 0 {
 		return strconv.Itoa(s/60) + "m"
 	}

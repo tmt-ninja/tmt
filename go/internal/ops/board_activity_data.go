@@ -8,6 +8,8 @@ import (
 
 type activityData struct {
 	ids             []string
+	retained        *boardRate
+	span            TokenWindow
 	window          DigestWindow
 	rows            map[string][]historySlice
 	unavailable     map[string]bool
@@ -21,41 +23,53 @@ func (w DigestWindow) bars() int { return [...]int{24, 7, 30}[w] }
 
 func (a *boardApp) activityReadJob(now time.Time) (LaneJob, bool) {
 	d := &a.activityData
-	if a.tab != TabActivity || a.flow.open || a.snapshot() == nil || d.reading {
+	if a.snapshot() == nil || d.reading || a.liveWindow() <= liveHourMS {
 		return LaneJob{}, false
 	}
 	ids := a.snapshot().Roster.memberIDs()
-	window := a.digestWindow
-	if d.window != window || !slices.Equal(d.ids, ids) {
-		*d = activityData{window: window, ids: ids, selected: -1, each: 1, cost: d.cost}
+	window, span := a.digestWindow, a.liveWindow()
+	if d.span != span || d.window != window || !slices.Equal(d.ids, ids) {
+		*d = activityData{span: span, window: window, ids: ids, selected: -1, each: 1, cost: d.cost}
 	}
 	if now.Before(d.next) || len(ids) == 0 {
 		return LaneJob{}, false
 	}
 	d.reading = true
 	return LaneJob{work: func(core *Core) func(*boardApp) {
-		rows, missing, ok := readActivitySeries(ids, window, core.APIWithin)
+		rows, missing, ok := readActivitySeries(ids, span, core.APIWithin)
 		return func(a *boardApp) {
 			d := &a.activityData
 			d.reading = false
-			if a.snapshot() == nil || a.digestWindow != window || !slices.Equal(ids, a.snapshot().Roster.memberIDs()) {
+			if a.snapshot() == nil || a.liveWindow() != span || a.digestWindow != window || !slices.Equal(ids, a.snapshot().Roster.memberIDs()) {
 				return
 			}
 			d.next = time.Now().Add(30 * time.Second)
 			d.failed = !ok
 			if ok {
-				d.rows, d.unavailable = rows, missing
+				d.unavailable = missing
+				seeds := map[string]*rollupSeed{}
+				for id, points := range rows {
+					seeds[id] = &rollupSeed{request: rollupRequest{uint64(span) / uint64(len(points)), uint64(span)}, through: points[len(points)-1].toMS, buckets: points}
+				}
+				a.holdRollups(seeds, nowMS())
+				a.chart.observed = nil
 			}
 		}
 	}}, true
 }
 
-func readActivitySeries(ids []string, w DigestWindow, read func(string, any, time.Duration) (any, *SquadError)) (map[string][]historySlice, map[string]bool, bool) {
+func readActivitySeries(ids []string, w TokenWindow, read func(string, any, time.Duration) (any, *SquadError)) (map[string][]historySlice, map[string]bool, bool) {
 	deadline := time.Now().Add(4 * time.Second)
 	rows := map[string][]historySlice{}
 	missing := map[string]bool{}
 	var cut *uint64
-	duration, count := w.tokRange().Milliseconds(), w.bars()
+	duration := uint64(w)
+	// Finest common divisor for Usage, twelve cells and aligned Digest bars.
+	stepMS := uint64(rollupResolution)
+	for duration/stepMS > rollupMaxBars {
+		stepMS += rollupResolution
+	}
+	count := int(duration / stepMS)
 	for batch := range slices.Chunk(ids, 32) {
 		q := Obj("identityIds", stringsJSON(batch), "windowsMs", []any{Num(duration)}, "maxBuckets", Num(count))
 		if cut != nil {
@@ -169,4 +183,94 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	})
 	all := OpsTreeRow{Title: "all", Target: OpsTarget{Kind: TargetDigestAll}, Count: ptr(len(rows)), Observation: s.Roster.Observation}
 	return append([]OpsTreeRow{all}, rows...)
+}
+
+func (a *boardApp) activityBars() int {
+	if a.digestMatches() {
+		return a.digestWindow.bars()
+	}
+	return 12
+}
+
+func (a *boardApp) holdRollups(seeds map[string]*rollupSeed, now uint64) {
+	d := &a.activityData
+	d.span = a.liveWindow()
+	d.rows = map[string][]historySlice{}
+	d.retained = newBoardRate(liveHourMS)
+	input := rateInput{resumes: map[string]any{}}
+	for id, seed := range seeds {
+		if seed == nil || seed.request.rangeMS != uint64(d.span) || seed.through > now {
+			continue
+		}
+		input.resumes[id] = nil
+		d.rows[id] = groupActivity(seed.buckets, a.activityBars())
+	}
+	d.retained.seedRetained(input, seeds, now)
+}
+
+func groupActivity(points []historySlice, n int) []historySlice {
+	bins := make([]historySlice, n)
+	for i, p := range points {
+		b := &bins[i*n/len(points)]
+		if b.toMS == 0 {
+			b.fromMS = p.fromMS
+			b.complete = true
+		}
+		b.toMS = p.toMS
+		b.inputTokens += p.inputTokens
+		b.outputTokens += p.outputTokens
+		b.coveredMS += p.coveredMS
+		b.complete = b.complete && p.complete && !p.gap && !p.discontinuous
+	}
+	return bins
+}
+
+// Reproject on a meter sample or range selection, never on animation ticks.
+func (a *boardApp) projectActivityRing() {
+	if a.liveWindow() > liveHourMS || a.history.meter == nil || a.snapshot() == nil {
+		return
+	}
+	u := a.liveUsageAt(a.nowMS)
+	d := &a.activityData
+	d.window, d.span = a.digestWindow, a.liveWindow()
+	d.rows = make(map[string][]historySlice, len(u.rows))
+	for id, trend := range u.trends {
+		points := make([]historySlice, len(trend))
+		for i, v := range trend {
+			if v != nil {
+				points[i] = historySlice{inputTokens: *v, complete: !u.rows[id].partial}
+			}
+		}
+		d.rows[id] = points
+	}
+}
+
+func (a *boardApp) retainedMember(id string) *rateMember {
+	d := &a.activityData
+	if d.retained == nil || d.span != a.liveWindow() {
+		return nil
+	}
+	m := d.retained.members[id]
+	if m == nil || m.retained == nil {
+		return nil
+	}
+	return m
+}
+
+func (a *boardApp) retainedTrend(id string, n int) []*float64 {
+	m := a.retainedMember(id)
+	values := make([]*float64, n)
+	if m != nil {
+		for i, b := range m.retained.buckets {
+			if !b.evidence && b.tokens == 0 {
+				continue
+			}
+			j := i * n / len(m.retained.buckets)
+			if values[j] == nil {
+				values[j] = ptr(0.0)
+			}
+			*values[j] += float64(b.tokens)
+		}
+	}
+	return values
 }

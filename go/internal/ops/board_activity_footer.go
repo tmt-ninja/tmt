@@ -29,6 +29,9 @@ func (a *boardApp) digestHints(width int) []keyHint {
 		if a.digestWindow == DigestDay {
 			bar = "hour"
 		}
+		if !a.digestMatches() {
+			bar = "bar"
+		}
 		moves = []keyHint{{"←→", bar}}
 		add("UsageControls", "b", "range")
 		add("SavingsUnit", "$", "TOK/$")

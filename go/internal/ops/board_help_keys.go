@@ -73,8 +73,6 @@ func (a *boardApp) chooseSetting(index int) {
 	}
 	next := snapshot.Preferences
 	layouts := []OpsLayout{LayoutAuto, LayoutSide, LayoutStack}
-	windows := []DigestWindow{DigestDay, DigestWeek, DigestMonth}
-	ranges := []TokRange{TokFiveMinutes, TokTenMinutes, TokHour, TokThreeHours, TokSixHours, TokDay, TokWeek}
 	switch {
 	case index < len(layouts):
 		next.Layout = layouts[index]
@@ -84,11 +82,8 @@ func (a *boardApp) chooseSetting(index int) {
 		a.workspaceSave(next, "")
 	case index == len(layouts)+1:
 		a.changeLiveSetting("board.live_board")
-	case index < len(layouts)+2+len(windows):
-		a.digestWindow = windows[index-len(layouts)-2]
-	case index < len(layouts)+2+len(windows)+len(ranges):
-		next.TokRange = ranges[index-len(layouts)-2-len(windows)]
-		a.workspaceSave(next, "")
+	case index < len(layouts)+2+len(chartRange):
+		a.chooseLiveWindow(ActivityWindow(index - len(layouts) - 2))
 	default:
 		entries := a.workspaceSettingEntries()
 		label := ""

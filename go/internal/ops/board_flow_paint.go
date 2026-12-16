@@ -49,7 +49,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			tui.PaintLeft(b, tui.NewRect(r.X, y, r.Width, 1), tui.StyledLine(s, style))
 		}
 	}
-	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / 1h   ~ Partial", muted)
+	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / "+a.flowLabel()+"   ~ Partial", muted)
 	if r.IsEmpty() {
 		return
 	}
@@ -66,7 +66,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 				continue
 			}
 			key := flowRoute{*e.sender, *e.recipient}
-			edges = append(edges, flowEdge{key, e.count, 0})
+			edges = append(edges, flowEdge{key, e.count, data.latest[key]})
 			sent[key.from] += e.count
 			received[key.to] += e.count
 		}
@@ -79,15 +79,15 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 		line(r, r.Y, label, a.role(clistyle.RoleWaiting))
 		return
 	}
-	elapsed := satSub64(a.nowMS, f.first)
-	mode := "HISTORY 1h"
-	live := !f.history && elapsed >= 30000
+	mode := "HISTORY " + a.flowLabel()
+	live := !f.history
 	if live {
-		mode = "LIVE " + a.liveWindowLabel()
-	} else if !f.history {
-		mode = fmt.Sprintf("1h → LIVE in %ds", ceilDiv(30000-elapsed, 1000))
+		mode = "LIVE " + a.flowLabel()
 	}
-	extra, status := "", "1h"
+	extra, status := "", a.flowLabel()
+	if a.liveWindow() > liveHourMS {
+		status += " rounded to 30m"
+	}
 	if f.failed {
 		status = "STALE · retrying"
 		title = a.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
@@ -110,21 +110,11 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	slices.SortStableFunc(edges, func(a, b flowEdge) int { return cmp.Compare(b.count, a.count) })
 	eligible := edges
 	if live {
-		clear(sent)
-		clear(received)
-		eligible = nil
-		for _, e := range edges {
-			e.count = 0
-			for _, bin := range f.gains[e.flowRoute] {
-				if satSub64(a.nowMS, bin.at) < uint64(a.liveWindow()) {
-					e.count += bin.n
-					e.latest = bin.at
-				}
-			}
-			if e.count > 0 {
-				eligible = append(eligible, e)
-				sent[e.from] += e.count
-				received[e.to] += e.count
+		// Live sorts the same measured routes by freshness. Gains only drive motion.
+		eligible = slices.Clone(edges)
+		for i, e := range eligible {
+			if bins := f.gains[e.flowRoute]; len(bins) > 0 {
+				eligible[i].latest = max(e.latest, bins[len(bins)-1].at)
 			}
 		}
 		slices.SortStableFunc(eligible, func(a, b flowEdge) int { return cmp.Or(cmp.Compare(b.latest, a.latest), cmp.Compare(b.count, a.count)) })
@@ -141,12 +131,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	r.Height -= bottom
 	compact := r.Height <= 3 || r.Width < 40
 	if !compact {
-		if len(eligible) == 0 {
-			line(r, r.Y+2, " No new traffic observed  ·  H for history", muted)
-			if r.Height >= 8 && r.Width >= 45 {
-				a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
-			}
-		} else if f.view == flowGlobe && r.Height >= 10 {
+		if f.view == flowGlobe && r.Height >= 10 {
 			a.paintFlowGlobe(b, r, eligible, sent, received, live)
 		} else {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
@@ -158,7 +143,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	} else {
 		edges = eligible
 	}
-	label := " HOT ROUTES   /   messages in the last hour"
+	label := " HOT ROUTES   /   messages in " + a.flowLabel()
 	limit := max(1, int(bottom)-1)
 	start, end := 0, min(len(edges), limit)
 	if compact {
@@ -191,10 +176,7 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 	traced := slices.IndexFunc(shown, func(e flowEdge) bool { return e.flowRoute == pick })
 	tracing := traced >= 0
 	if tracing {
-		span, pin := "1h", ""
-		if live {
-			span = a.liveWindowLabel()
-		}
+		span, pin := a.flowLabel(), ""
 		if a.flow.heat.pinned == pick {
 			pin = "◆ "
 		}
@@ -227,11 +209,7 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 		if k == 1 {
 			col, heading, volume, arrow, at = right+3, "RECEIVER", "  IN ", "▶", right+1
 		}
-		if live {
-			volume += a.liveWindowLabel()
-		} else {
-			volume += "1h"
-		}
+		volume += a.flowLabel()
 		width := side - 9
 		if wide {
 			width -= 8
@@ -239,7 +217,10 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 		}
 		strong := a.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
 		b.SetString(col, r.Y+2, heading, strong)
-		b.SetString(col+side-9, r.Y+2, volume, strong)
+		if len(volume) > 7 {
+			volume = strings.Replace(volume, "  IN ", " IN ", 1)
+		}
+		b.SetString(min(col+side-9, r.Right()-uint16(len(volume))), r.Y+2, volume, strong)
 		for j, id := range ids {
 			y := r.Y + 3 + uint16((2*j+1)*rows/(2*len(ids)))
 			positions[k][id] = y

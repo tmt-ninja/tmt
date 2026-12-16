@@ -96,15 +96,23 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 	w := a.liveWindow()
 	var covered [12]bool
 	for _, id := range sortedKeys(roster) {
-		meter := a.history.meter
-		if meter == nil {
-			meter, _, _ = a.memberUsageObservation(id, w)
+		var reading rateReading
+		var m *rateMember
+		var ok bool
+		if w > liveHourMS {
+			m = a.retainedMember(id)
+			reading, ok = a.overviewMemberUsage(id)
+		} else {
+			meter := a.history.meter
+			if meter == nil {
+				meter, _, _ = a.memberUsageObservation(id, w)
+			}
+			if meter != nil {
+				m = meter.rate.members[id]
+				reading, _, ok = meter.observation(id, w, now)
+			}
 		}
-		if meter == nil {
-			continue
-		}
-		reading, _, ok := meter.observation(id, w, now)
-		if !ok {
+		if !ok || m == nil {
 			continue
 		}
 		u.rows[id] = reading
@@ -114,12 +122,16 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 			u.leaders = append(u.leaders, id)
 			u.peak = max(u.peak, reading.tokens)
 		}
-		m := meter.rate.members[id]
+		buckets, splits := m.buckets, m.providerSplits
 		seen := map[string]bool{}
 		var trend liveTrend
 		end, count := now/rateSlotMS, uint64(w)/rateSlotMS
-		for _, b := range m.buckets {
-			if b.slot == nil || *b.slot > end || end-*b.slot >= count || (b.sourceFrom != nil && *b.sourceFrom < satSub64(now, uint64(w))) {
+		if w > liveHourMS {
+			buckets, splits = m.retained.buckets, m.retained.splits
+			end = m.retained.through/rateSlotMS - 1
+		}
+		for _, b := range buckets {
+			if b.slot == nil || *b.slot > end || end-*b.slot >= count || (w <= liveHourMS && b.sourceFrom != nil && *b.sourceFrom < satSub64(now, uint64(w))) {
 				continue
 			}
 			cell := 11 - int((end-*b.slot)/(count/12))
@@ -157,7 +169,7 @@ func (a *boardApp) liveUsageAt(now uint64) liveUsage {
 				}
 			}
 			remaining := b.tokens
-			for driver, n := range m.providerTokens(b) {
+			for driver, n := range providerTokensIn(b, splits) {
 				if name, valid := m.nameOf(driver, several); valid && n <= remaining {
 					add(name, n)
 					remaining -= n

@@ -6208,7 +6208,7 @@ describe('large board responsiveness', () => {
     });
   }, 180_000);
 
-  it('Digest window and Estimate basis controls open from real terminal clicks', async () => {
+  it('Global Range and Estimate basis controls open from real terminal clicks', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       const scratch = startPrivateTmux(sandbox, 'impact');
@@ -6256,20 +6256,30 @@ describe('large board responsiveness', () => {
           interval: 50,
         });
         tmux(['send-keys', '-t', pane, '2']);
-        await vi.waitFor(() => expect(screen()).toContain('1d ▾'), {
+        await vi.waitFor(() => expect(screen()).toMatch(/Range +1h ▾/), {
           timeout: 10_000,
           interval: 25,
         });
-        click('1d ▾');
-        await vi.waitFor(() => expect(screen()).toContain('Digest window'), {
+        click('1h ▾');
+        await vi.waitFor(() => expect(screen()).toContain('┌ Range '), {
           timeout: 5_000,
           interval: 25,
         });
-        expect(screen()).toContain('1d (current)');
-        expect(screen()).toContain('7d');
-        expect(screen()).not.toContain('all time');
+        const choices = screen().split('┌ Range ')[1]!.split('└')[0]!;
+        expect(choices).toMatch(/1h +✓/);
+        for (const range of ['60s', '5m', '10m', '30m', '1h', '3h', '6h', '1d', '7d', '30d']) {
+          expect(choices).toMatch(new RegExp(`\\b${range}\\b`));
+        }
+        expect(choices).not.toContain('all time');
         tmux(['send-keys', '-t', pane, 'Escape']);
-        await vi.waitFor(() => expect(screen()).not.toContain('Digest window'), {
+        await vi.waitFor(() => expect(screen()).not.toContain('┌ Range '), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        click('1h ▾');
+        await vi.waitFor(() => expect(screen()).toContain('┌ Range '));
+        click('30m');
+        await vi.waitFor(() => expect(screen()).toMatch(/Range +30m ▾/), {
           timeout: 5_000,
           interval: 25,
         });

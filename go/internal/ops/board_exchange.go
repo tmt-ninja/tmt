@@ -22,6 +22,7 @@ type trafficFlow struct {
 
 type exchangeTraffic struct {
 	maximum, sinceMS, observedAtMS uint64
+	latest                         map[flowRoute]uint64
 	flows                          []trafficFlow
 }
 

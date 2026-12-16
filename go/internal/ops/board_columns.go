@@ -181,16 +181,9 @@ func (h tokHeading) caption() string { return h.tokRange.CaptionIn(h.money) }
 func (a *boardApp) tokHeading() tokHeading {
 	heading := tokHeading{tokRange: TokHour}
 	if snapshot := a.snapshot(); snapshot != nil {
-		heading = tokHeading{snapshot.Preferences.TokRange, snapshot.Preferences.SavingsUnit == SavingsCost}
+		heading = tokHeading{a.tokRange(), snapshot.Preferences.SavingsUnit == SavingsCost}
 	}
 	return heading
-}
-
-func (a *boardApp) activityWindow() ActivityWindow {
-	if snapshot := a.snapshot(); snapshot != nil {
-		return snapshot.Preferences.ActivityWindow
-	}
-	return ActivityHour
 }
 
 func (a *boardApp) order() boardOrder {
@@ -259,13 +252,13 @@ func (a *boardApp) paintAgentsHeader(buffer *tui.Buffer, area tui.Rect, slots []
 		return
 	}
 	base := a.role(clistyle.RoleMuted)
-	tok, activity := a.tokHeading(), a.activityWindow()
+	tok := a.tokHeading()
 	for _, slot := range slots {
 		caption := slot.field.caption()
 		align, style := clistyle.AlignLeft, base
 		switch slot.field {
 		case FieldActivity:
-			caption = "ACTIVITY " + activity.Argument()
+			caption = "ACTIVITY " + a.liveWindowLabel()
 		case FieldTokens:
 			unit, window := tok.unit(), tok.tokRange.Argument()
 			width := clistyle.DisplayWidth(unit) + 1 + clistyle.DisplayWidth(window)

@@ -30,6 +30,7 @@ func TestActivityLiveUsageWindow(t *testing.T) {
 		{ActivityMinute, 8, 8, 1, "claude"}, {ActivityFiveMinutes, 28, 28, 1, "agy"}, {ActivityTenMinutes, 118, 90, 2, "codex"}, {ActivityThirtyMinutes, 119, 90, 2, "codex"}, {ActivityHour, 126, 90, 2, "codex"},
 	} {
 		s.Preferences.LiveWindow = tc.window
+		a.syncChartRange()
 		u := a.liveUsageAt(now)
 		if u.total != tc.total || u.peak != tc.peak || len(u.leaders) != tc.count || !u.partial || u.expected != 3 || u.providers[0].id != tc.driver {
 			t.Fatalf("%v: %+v", tc.window, u)

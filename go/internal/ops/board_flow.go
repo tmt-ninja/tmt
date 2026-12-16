@@ -15,10 +15,10 @@ type liveFlow struct {
 	rotate                         [2]tui.Rect
 	open, history, failed, reading bool
 	traffic                        *exchangeTraffic
-	halfHours                      []uint64
+	buckets                        []uint64
+	span                           uint64
 	total                          uint64
 	next                           time.Time
-	first                          uint64
 	sampled                        uint64
 	flights                        map[flowRoute]uint64
 	recent                         map[string]uint64
@@ -29,6 +29,34 @@ type liveFlow struct {
 
 const flowBucketMS = 30 * 60 * 1000
 
+// Only the coarse tier includes the entire first UTC bucket.
+func (a *boardApp) flowLabel() string {
+	if a.liveWindow() > liveHourMS {
+		return "~" + a.liveWindowLabel()
+	}
+	return a.liveWindowLabel()
+}
+func readBoardFlow(doc any, window ActivityWindow) (*exchangeTraffic, []uint64) {
+	span := uint64(window.tokenWindow())
+	step := uint64(flowBucketMS)
+	if span <= liveHourMS {
+		step = span / 60
+	}
+	got, ok := U64(Path(doc, "bucketMs"))
+	at, _ := U64(Path(doc, "observedAtMs"))
+	since, _ := U64(Path(doc, "sinceMs"))
+	kinds, _ := Arr(Path(doc, "kinds"))
+	talk, reply := false, false
+	for _, kind := range kinds {
+		talk = talk || kind == "talk"
+		reply = reply || kind == "reply"
+	}
+	if !ok || got != step || !talk || !reply || since != satSub64(at, span)/step*step {
+		return nil, nil
+	}
+	return readFlow(doc)
+}
+
 func readFlow(doc any) (*exchangeTraffic, []uint64) {
 	since, ok := U64(Path(doc, "sinceMs"))
 	at, valid := U64(Path(doc, "observedAtMs"))
@@ -36,12 +64,13 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 	if !ok || !valid || !listed || at < since {
 		return nil, nil
 	}
-	// Core rounds the start down to a UTC half-hour boundary. Keep each
-	// bucket (including the current partial one) at its actual resolution.
-	var halfHours []uint64
-	if step, ok := U64(Path(doc, "bucketMs")); ok && step == flowBucketMS && at-since < liveHourMS+step {
-		halfHours = make([]uint64, (at-since)/step+1)
+	step, _ := U64(Path(doc, "bucketMs"))
+	var buckets []uint64
+	if step > 0 && (at-since)/step <= 1440 {
+		buckets = make([]uint64, (at-since)/step+1)
 	}
+	latest := map[flowRoute]uint64{}
+	var total uint64
 	var pairs []trafficFlow
 	participant := func(v any) (*string, bool) {
 		if v == nil {
@@ -60,12 +89,20 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 			return nil, nil
 		}
 		if kind == "talk" || kind == "reply" {
-			if len(halfHours) > 0 {
-				bin := (start - since) / flowBucketMS
-				if (start-since)%flowBucketMS != 0 || count+halfHours[bin] < count {
+			if len(buckets) > 0 {
+				bin := (start - since) / step
+				if (start-since)%step != 0 || count+buckets[bin] < count {
 					return nil, nil
 				}
-				halfHours[bin] += count
+				buckets[bin] += count
+			}
+			if count+total < total {
+				return nil, nil
+			}
+			total += count
+			if from != nil && to != nil && count > 0 {
+				key := flowRoute{*from, *to}
+				latest[key] = max(latest[key], start)
 			}
 			pairs = append(pairs, trafficFlow{from, to, count})
 		}
@@ -74,7 +111,8 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 	if err != nil {
 		return nil, nil
 	}
-	return traffic, halfHours
+	traffic.latest = latest
+	return traffic, buckets
 }
 
 func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
@@ -89,12 +127,14 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 		return false
 	}
 	if f.traffic == nil {
-		f.first = now
 		f.gains = map[flowRoute][]flowGain{}
 	}
+	// Keep at most 720 observation intervals per route even on 30d.
+	horizon := max(uint64(liveHourMS), f.span)
+	interval := horizon / 720
 	changed := false
 	for route, bins := range f.gains {
-		for len(bins) > 0 && satSub64(now, bins[0].at) >= liveHourMS {
+		for len(bins) > 0 && satSub64(now, bins[0].at) >= horizon {
 			bins = bins[1:]
 		}
 		if len(bins) == 0 {
@@ -128,7 +168,7 @@ func (f *liveFlow) apply(next *exchangeTraffic, now uint64) bool {
 				f.recent[key.from], f.recent[key.to] = now, now
 			}
 			bins := f.gains[key]
-			if len(bins) > 0 && bins[len(bins)-1].at/5000 == now/5000 {
+			if len(bins) > 0 && bins[len(bins)-1].at/interval == now/interval {
 				bins[len(bins)-1].n += edge.count - old
 				bins[len(bins)-1].at = now
 			} else {
@@ -155,24 +195,26 @@ func (a *boardApp) flowJob(now time.Time) (LaneJob, bool) {
 	if !a.showsTraffic() || f.reading || now.Before(f.next) {
 		return LaneJob{}, false
 	}
+	window := a.liveWindowChoice()
 	f.reading = true
 	return LaneJob{work: func(core *Core) func(*boardApp) {
 		start := time.Now()
-		doc, err := core.JSONWithin([]string{"x", "flow", "--since", "1h", "--bucket", "30m"}, 2*time.Second)
+		doc, err := core.APIWithin("board.flow", Obj("window", window.liveLabel()), 2*time.Second)
 		var result *exchangeTraffic
-		var halfHours []uint64
+		var buckets []uint64
 		if err == nil {
-			result, halfHours = readFlow(doc)
+			result, buckets = readBoardFlow(doc, window)
 		}
 		elapsed := time.Since(start)
 		return func(a *boardApp) {
 			f := &a.flow
 			f.reading = false
-			if !a.showsTraffic() {
+			if !a.showsTraffic() || window != a.liveWindowChoice() {
 				return
 			}
 			if result != nil {
-				f.halfHours = halfHours
+				f.buckets = buckets
+				f.span = uint64(window.tokenWindow())
 			}
 			delay := time.Second
 			if f.apply(result, nowMS()) {
@@ -209,7 +251,6 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 		}
 	case k.Code == tui.CharKey('H'):
 		a.flow.history = !a.flow.history
-		a.flow.first = 0
 		a.flow.page = 0
 	case k.Code.Kind == tui.KeyRight:
 		a.flow.page = min(a.flow.page+1, max(0, a.flow.pages-1))

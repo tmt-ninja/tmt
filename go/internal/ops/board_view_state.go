@@ -91,9 +91,16 @@ func (c *viewControls) json() *Object {
 	for i, row := range c.usageRows {
 		rows[i] = row
 	}
-	return Obj("paneRatios", ratios, "query", c.query, "quotaWindow", c.quotaWindow.key(), "digestWindow", c.digestWindow.label(),
-		"chart", Obj("rangeMinutes", uint64(c.chartRange), "eachMinutes", each),
-		"sort", [...]string{"name", "attention", "members"}[c.order.agents], "reversed", c.order.reversed, "usageRows", rows)
+	controls := Obj("paneRatios", ratios, "query", c.query, "quotaWindow", c.quotaWindow.key())
+	// Preserve legacy documents on round trip. New hints only own the bar interval.
+	chart := Obj()
+	if c.chartRange != 0 {
+		controls.Set("digestWindow", c.digestWindow.label())
+		chart.Set("rangeMinutes", uint64(c.chartRange))
+	}
+	controls.Set("chart", chart.Set("eachMinutes", each))
+	return controls.Set("sort", [...]string{"name", "attention", "members"}[c.order.agents]).Set("reversed", c.order.reversed).Set("usageRows", rows)
+
 }
 
 func decodeViewControls(value any) *viewControls {
@@ -101,7 +108,7 @@ func decodeViewControls(value any) *viewControls {
 	if !ok || len(query) > searchMaxBytes || strings.IndexFunc(query, isControl) >= 0 {
 		return nil
 	}
-	c := &viewControls{ratios: map[string]uint16{}, query: query, chartRange: 60, quotaWindow: quotaWeekly, digestWindow: DigestDay}
+	c := &viewControls{ratios: map[string]uint16{}, query: query, quotaWindow: quotaWeekly, digestWindow: DigestDay}
 	if object, isObject := value.(*Object); isObject && object.Has("paneRatios") {
 		ratios, ok := object.Get("paneRatios").(*Object)
 		if !ok {
@@ -171,6 +178,16 @@ func decodeViewControls(value any) *viewControls {
 }
 
 func decodeViewChart(value any) (uint32, chartEachSetting, bool) {
+	if o, ok := value.(*Object); ok && !o.Has("rangeMinutes") {
+		if o.Get("eachMinutes") == nil {
+			return 0, 0, true
+		}
+		each, valid := U64(o.Get("eachMinutes"))
+		if valid && each <= 1440 && (each == 1 || containsUint32(chartEach, uint32(each))) {
+			return 0, chartEachSetting(each), true
+		}
+		return 0, 0, false
+	}
 	rangeMinutes, ok := U64(Path(value, "rangeMinutes"))
 	if !ok || rangeMinutes > 1<<32-1 || !containsUint32(chartRange, uint32(rangeMinutes)) {
 		return 0, 0, false
@@ -416,16 +433,16 @@ func (a *boardApp) controlsNow(ratios map[string]uint16, ratioOrder []string) *v
 		ratios = map[string]uint16{}
 	}
 	return &viewControls{ratios: ratios, ratioOrder: ratioOrder, query: a.workspace.Query, quotaWindow: a.chart.quotaWindow,
-		digestWindow: a.digestWindow, chartRange: a.chart.selection.rangeMinutes, chartEach: a.chart.each, order: order,
+		chartEach: a.chart.each, order: order,
 		usageRows: append([]string(nil), a.chart.remembered...)}
 }
 
 // applyControls is Controls::apply.
 func (a *boardApp) applyControls(c *viewControls) {
 	a.workspace.Query = c.query
-	a.digestWindow = c.digestWindow
+	// Named views can carry legacy ranges, but only the global preference selects one.
 	a.chart.quotaWindow = c.quotaWindow
-	a.chart.restoreControls(c.chartRange, c.chartEach)
+	a.chart.restoreControls(a.chart.selection.rangeMinutes, c.chartEach)
 	a.chart.remembered, a.chart.reservedRows = append([]string(nil), c.usageRows...), uint16(len(c.usageRows))
 	order := c.order
 	a.workspace.order = &order

@@ -21,11 +21,10 @@ Activity first opens on `all`. Switching destinations remembers each selection f
 this board session; explicit named views and reload restores keep their selected UUID.
 Existing Core-owned policy controls stay in place. A squad's theme applies to Agents and Activity.
 Member conversation status, selected-squad usage and the Measure Digest table show `Est. ctx avoided`: Digest's estimate of context input tokens avoided by batching,
-not billed tokens, cost or turns saved. The Digest window is 1d (default), 7d or 30d; choose it
-with the Range control at the top of Activity or in workspace settings (`,`). It applies to
-every estimate and, on Activity, to its usage figures too; the Agents TOK range stays
-separate. The board remembers it per named view, like the pane sizes; an older
-`workspace.digest_window` in Config is accepted and ignored. `—` means unavailable; known zero
+not billed tokens, cost or turns saved. Digest supplies savings for 1d, 7d and 30d.
+Choose a [global range](activity.md#live-board) in Usage, Activity or settings.
+Shorter ranges still show observed tokens. Savings are unavailable at those ranges.
+The old `workspace.digest_window` key is ignored. `—` means unavailable; known zero
 is `0`. Partial sums show `(N of M)` included members.
 The Measure Digest table sums the agents it counts and follows with the estimate only
 when it fits whole (the short `Est. avoided` form first); it is absent while
@@ -84,13 +83,11 @@ layer within unread/waiting/other groups. Unreported data stays unknown.
 Usage sits above the body panes and shows
 the selected window and total. Independent Range and Time per bar dropdowns use Enter to
 open/pick, arrows to navigate and Esc to close; the current choice is checked.
-Range offers 1h, 6h, 1d, 7d and 30d. Time per bar offers Automatic, 5m, 15m,
-30m, 1h, 2h, 6h, 12h and 1d, hiding intervals longer than the range. The button
-shows the time represented by one bar, such as `2h per bar (auto)`. Choices exceeding
-720 bars stay visible but disabled, with the minimum time per bar explained in the
-menu footer. Automatic picks the finest interval fitting the plot width and 720;
+Range uses the [global choices](activity.md#live-board). Time per bar offers
+Automatic and whole intervals that fit the selected range and 720-bar limit.
+Short ranges below 1h use one-minute bars. Automatic picks the finest interval fitting the plot width and 720;
 fixed choices survive resize. Range changes keep a valid fixed interval or choose the closest
-admitted one. These authored choices are saved per view layer, separately from
+admitted one. Only Time per bar is saved per view layer, separately from
 configured token-meter windows. Long ranges use retained Core observations;
 history before collection is unknown, and gaps are never filled with zero.
 Muted TOK and % of all headings label the numeric tracks; quota retains its
@@ -121,8 +118,7 @@ on explicit message focus; Escape returns to rows and retains the draft.
 Retired Digest status/usage/report switches and ordering are reported without
 rewriting authored config.
 
-Digest uses one tab-wide 1d/7d/30d Range for the chart, list and selected-agent totals,
-independently of the Agents TOK range. `[` and `]` step through it. The top chart shows
+Activity follows the global range. The top chart shows
 observed TOK above estimated avoided input; missing buckets are gray dots, never measured
 zero. Time per bar only combines whole source buckets (hourly for 1d, daily for 7d/30d).
 `u` switches window totals between TOK and list-price equivalent; the chart stays TOK and

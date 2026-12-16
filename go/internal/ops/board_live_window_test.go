@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -12,13 +13,14 @@ import (
 func TestActivityLiveWindow(t *testing.T) {
 	path, c := viewFixture(t, "# preserve me\n[board]\nlive_board=true\n")
 	a := sceneBoard(t, boardLooks()[0].look)
-	for i, label := range []string{"60s", "5m", "10m", "30m", "1h", "60s"} {
+	for i, label := range []string{"1h", "60s", "5m", "10m", "30m", "1h", "60s"} {
 		prefs, err := c.WorkspacePreferences()
 		if err != nil {
 			t.Fatal(err)
 		}
 		a.snapshot().setPreferences(prefs)
-		if a.liveWindowLabel() != label || a.liveWindow() != []TokenWindow{60000, 300000, 600000, 1800000, 3600000, 60000}[i] {
+		a.syncChartRange()
+		if a.liveWindowLabel() != label || a.liveWindow() != []TokenWindow{3600000, 60000, 300000, 600000, 1800000, 3600000, 60000}[i] {
 			t.Fatalf("window %d = %s, %d", i, a.liveWindowLabel(), a.liveWindow())
 		}
 		if _, err := c.saveLiveSetting(prefs, "board.live_window", prefs.LiveWindow.Next()); err != nil {
@@ -60,6 +62,7 @@ func TestActivityLiveWindowKey(t *testing.T) {
 	for _, tab := range []OpsTab{TabActivity, TabAgents} {
 		a := sceneBoard(t, boardLooks()[0].look)
 		a.snapshot().Preferences.LiveBoardOff = false
+		a.syncChartRange()
 		a.selectTab(tab)
 		a.key(plainKey(tui.CharKey('W')))
 		if len(a.jobs) != 1 {
@@ -74,7 +77,7 @@ func TestActivityLiveWindowKey(t *testing.T) {
 }
 
 func TestPulseDropdownAndRapidKeys(t *testing.T) {
-	path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+	path, _ := viewFixture(t, "[board]\nlive_board=true\nlive_window='60s'\n")
 	core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
 printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
 	a := liveScene(t, "live-flow", boardLooks()[0].look)
@@ -135,7 +138,7 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 func TestActivityLiveWindowWalk(t *testing.T) {
 	for _, width := range []uint16{160, 100, 80, 60} {
 		t.Run(strconv.Itoa(int(width)), func(t *testing.T) {
-			path, _ := viewFixture(t, "[board]\nlive_board=true\n")
+			path, _ := viewFixture(t, "[board]\nlive_board=true\nlive_window='60s'\n")
 			core := fakeTMT(t, `[ "$*" = "config show --json" ] || exit 1
 printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`config.toml"}}'`)
 			a := liveScene(t, "live-flow", boardLooks()[0].look)
@@ -164,7 +167,10 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 						}
 					}
 				}
-				check("TOK / "+label, "HISTORY 1h")
+				check("TOK / "+label, "Reading exchange traffic")
+				if a.flow.traffic != nil || a.flow.total != 0 {
+					t.Fatal("old range survived")
+				}
 				if width >= 100 {
 					check("AGENTS / "+label, "BURN / "+label)
 					a.key(plainKey(tui.CharKey('4')))
@@ -235,6 +241,129 @@ func TestActivityLiveSettingsScope(t *testing.T) {
 		windowShown := picker.entry("board.live_window") != nil
 		if picker.entry("board.live_board") == nil || windowShown != (scope == nil) {
 			t.Fatalf("unexpected live controls for squad scope=%t", scope != nil)
+		}
+	}
+}
+
+// Drive the same painted Usage hit as a user, then run the read lane with a
+// window-specific reply. A late answer must never repopulate the old graph.
+func TestGlobalRangeThroughBoardFlow(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	draw := func() string {
+		frame := tui.EmptyBuffer(tui.NewRect(0, 0, 210, 53))
+		a.renderFrame(frame)
+		lines, _ := encodeFrame(frame)
+		return strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
+	}
+	click := func(r tui.Rect) {
+		t.Helper()
+		if r.IsEmpty() {
+			t.Fatal("missing range trigger")
+		}
+		b.Input(tui.MouseInputEvent(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: r.X, Row: r.Y}))
+	}
+	draw()
+	old, ok := a.flowJob(time.Now())
+	if !ok {
+		t.Fatal("no initial read")
+	}
+	for _, tc := range []struct {
+		index      int
+		label      string
+		step, span uint64
+	}{
+		{1, "5m", 5000, 300000}, {2, "10m", 10000, 600000}, {3, "30m", 30000, 1800000}, {4, "1h", 60000, 3600000},
+		{5, "3h", 1800000, 10800000}, {6, "6h", 1800000, 21600000}, {7, "1d", 1800000, 86400000}, {8, "7d", 1800000, 604800000}, {9, "30d", 1800000, 2592000000}, {0, "60s", 1000, 60000},
+	} {
+		draw()
+		click(a.chart.controlHits["range"])
+		draw()
+		if a.menu == nil {
+			t.Fatal("Usage menu did not open")
+		}
+		click(a.menu.surface.state.frame.List.Geometry[tc.index].Visible)
+		if s := draw(); !strings.Contains(s, "Usage · last "+tc.label) || !strings.Contains(s, "TOK / "+tc.label) || !strings.Contains(s, "ACTIVITY "+tc.label) || a.flow.traffic != nil {
+			t.Fatalf("range %s: %.1800s", tc.label, s)
+		}
+		if tc.index == 1 {
+			stale, _ := recordingTMT(t, `{"kinds":["talk","reply"],"bucketMs":1000,"observedAtMs":60000,"sinceMs":0,"rows":[]}`)
+			b.Apply(old.Run(stale))
+			if a.flow.traffic != nil || a.flow.failed {
+				t.Fatal("late 60s sample was accepted")
+			}
+		}
+		b.Input(tui.KeyInputEvent(tui.CharKey('3'), 0))
+		draw()
+		job, ok := a.flowJob(time.Now())
+		if !ok {
+			t.Fatal("no fresh read", tc.label)
+		}
+		row := func(kind string, n int) any {
+			return Obj("bucketStartMs", Num(tc.span), "senderIdentityId", "first", "recipientIdentityId", "second", "kind", kind, "count", Num(n))
+		}
+		rows := []any{row("talk", tc.index+2), row("reply", 1)}
+		kinds := []any{"talk", "reply"}
+		label := tc.label
+		if tc.span > liveHourMS {
+			rows = append(rows, row("result", 777), row("ack", 333))
+			kinds = append(kinds, "result", "ack")
+			label = "~" + label
+		}
+		core, path := recordingTMT(t, Encode(Obj("kinds", kinds, "bucketMs", Num(tc.step), "sinceMs", Num(0), "observedAtMs", Num(tc.span), "rows", rows)))
+		b.Apply(job.Run(core))
+		raw, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(raw), `"operation":"board.flow"`) || !strings.Contains(string(raw), `"window":"`+tc.label+`"`) {
+			t.Fatal(string(raw), err)
+		}
+		n := strconv.Itoa(tc.index + 3)
+		for _, view := range []flowView{flowLines, flowGlobe} {
+			a.flow.view = view
+			s := draw()
+			for _, want := range []string{"MESSAGES / " + label, "LIVE " + label, n + " messages", "HOT ROUTES " + label, "MSG " + label + " " + n, "#first", "#second"} {
+				if !strings.Contains(s, want) {
+					t.Fatalf("missing %q in %.1800s", want, s)
+				}
+			}
+			if len(a.pulse.routes) != 1 || a.flow.total != uint64(tc.index+3) || len(a.flow.flights) > 0 {
+				t.Fatalf("wrong graph %s %d %d", tc.label, len(a.pulse.routes), a.flow.total)
+			}
+		}
+		b.Input(tui.KeyInputEvent(tui.CharKey('2'), 0))
+		if s := draw(); !strings.Contains(s, "Range "+tc.label+" ▾") || tc.span < 86400000 && !strings.Contains(s, "Savings unavailable for "+tc.label) {
+			t.Fatalf("Activity %s %.900s", tc.label, s)
+		}
+		b.Input(tui.KeyInputEvent(tui.CharKey('1'), 0))
+	}
+}
+
+func TestFreshBoardUsesHourUntilSavedRange(t *testing.T) {
+	for _, tc := range []struct{ config, label string }{{"", "1h"}, {"[board]\nlive_window='60s'\n", "60s"}, {"[board]\nlive_window='7d'\n", "7d"}} {
+		_, c := viewFixture(t, tc.config)
+		prefs, err := c.WorkspacePreferences()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := sceneBoard(t, boardLooks()[0].look)
+		a.snapshot().setPreferences(prefs)
+		a.syncChartRange()
+		b := &BoardSession{app: a}
+		for _, tab := range "123" {
+			b.Input(tui.KeyInputEvent(tui.CharKey(tab), 0))
+			lines, _ := encodeFrame(b.Draw(160, 36))
+			s := strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
+			if !strings.Contains(s, "TOK / "+tc.label+" ▾") {
+				t.Fatalf("tab %c header: %.200s", tab, s)
+			}
+			if tab == '1' && (!strings.Contains(s, "ACTIVITY "+tc.label+" TOK "+tc.label) || !strings.Contains(s, "Usage · last "+tc.label)) {
+				t.Fatalf("Agents: %.1200s", s)
+			}
+			if tab == '2' && !strings.Contains(s, "Range "+tc.label+" ▾") {
+				t.Fatalf("Activity: %.800s", s)
+			}
+			if tab == '3' && !strings.Contains(s, "MESSAGES / "+a.flowLabel()) {
+				t.Fatalf("Flow: %.200s", s)
+			}
 		}
 	}
 }

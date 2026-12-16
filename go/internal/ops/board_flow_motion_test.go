@@ -174,7 +174,7 @@ func TestPulseFlowViewPicker(t *testing.T) {
 				case flowLines:
 					heading := "RECEIVER"
 					if w == 60 {
-						heading = "RECEIV  IN 1h"
+						heading = "RECEIV IN 60s"
 					}
 					if !bufferContains(before, heading) || !a.flow.rotate[0].IsEmpty() || a.pulse.routes[0].back != nil {
 						t.Fatal("stale view geometry")
@@ -276,8 +276,8 @@ func TestPulseGlobeDelivery(t *testing.T) {
 		a.renderFrame(base)
 		return b.capturePulse(base)
 	}
-	if !bufferContains(draw(), "No new traffic observed") || b.AnimationDelay() != 0 {
-		t.Fatal("invented live traffic")
+	if !bufferContains(draw(), "6 routes") || len(a.flow.flights) != 0 || len(a.pulse.routes) != 6 {
+		t.Fatal("live mode must keep measured routes without inventing a delivery")
 	}
 	next, err := newExchangeTraffic(0, now, []trafficFlow{{ptr("core"), ptr("infra"), 33}})
 	if err != nil || !a.flow.apply(next, now) {

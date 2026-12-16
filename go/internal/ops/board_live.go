@@ -14,14 +14,7 @@ import (
 // row flashes and count-up ease use the board's frame clock.
 
 func (w ActivityWindow) tokenWindow() TokenWindow {
-	return [...]TokenWindow{60_000, 300_000, 600_000, 1_800_000, 3_600_000}[w]
-}
-
-func (a *boardApp) activityWindowPreference() ActivityWindow {
-	if snapshot := a.snapshot(); snapshot != nil {
-		return snapshot.Preferences.ActivityWindow
-	}
-	return ActivityHour
+	return TokenWindow(chartRange[w]) * 60_000
 }
 
 // memberActivityCells is the member's twelve activity cells from its best
@@ -29,6 +22,14 @@ func (a *boardApp) activityWindowPreference() ActivityWindow {
 func (a *boardApp) memberActivityCells(id string) []*float64 {
 	if a.view == nil {
 		return nil
+	}
+	if a.liveWindow() > liveHourMS {
+		return a.retainedTrend(id, 12)
+	}
+	if m := a.history.meter; m != nil {
+		if _, _, ok := m.observation(id, a.liveWindow(), a.nowMS); ok {
+			return m.memberTrendWindow(id, a.nowMS, a.liveWindow(), 12)
+		}
 	}
 	var best []*float64
 	var bestEvidence uint64
@@ -42,16 +43,16 @@ func (a *boardApp) memberActivityCells(id string) []*float64 {
 		if meter == nil {
 			continue
 		}
-		hour, evidence, ok := meter.observation(id, 3_600_000, a.nowMS)
+		reading, evidence, ok := meter.observation(id, a.liveWindow(), a.nowMS)
 		if !ok {
 			continue
 		}
 		// Rank by (evidence, span, complete); an equal later meter keeps the first.
-		if best != nil && compareUsage(evidence, hour, bestEvidence, bestReading) <= 0 {
+		if best != nil && compareUsage(evidence, reading, bestEvidence, bestReading) <= 0 {
 			continue
 		}
-		bestEvidence, bestReading = evidence, hour
-		best = meter.memberTrendWindow(id, a.nowMS, a.activityWindowPreference().tokenWindow(), 12)
+		bestEvidence, bestReading = evidence, reading
+		best = meter.memberTrendWindow(id, a.nowMS, a.liveWindow(), 12)
 	}
 	return best
 }

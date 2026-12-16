@@ -162,7 +162,7 @@ func (a *boardApp) paintInstruments(b *tui.Buffer, r tui.Rect, u liveUsage) {
 	s := a.snapshot()
 	switch {
 	case a.flow.open:
-		third = "MESSAGES  /  1h"
+		third = "MESSAGES  /  " + a.flowLabel()
 		if a.flow.traffic != nil && !a.flow.failed {
 			value = ptr(a.flow.total)
 		}

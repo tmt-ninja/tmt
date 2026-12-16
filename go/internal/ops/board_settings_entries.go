@@ -53,11 +53,8 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 		live = "off"
 	}
 	entries = append(entries, workspaceSetting{label: "Live board: " + live})
-	for _, window := range []DigestWindow{DigestDay, DigestWeek, DigestMonth} {
-		entries = append(entries, workspaceSetting{label: "Digest window: " + window.label() + current(a.digestWindow == window)})
-	}
-	for _, tokRange := range []TokRange{TokFiveMinutes, TokTenMinutes, TokHour, TokThreeHours, TokSixHours, TokDay, TokWeek} {
-		entries = append(entries, workspaceSetting{label: "TOK range: " + tokRange.Argument() + current(a.tokRange() == tokRange)})
+	for _, minutes := range chartRange {
+		entries = append(entries, workspaceSetting{label: "Range: " + chartRangeLabel(minutes) + current(a.chart.selection.rangeMinutes == minutes)})
 	}
 	entries = append(entries, workspaceSetting{label: "Bindings · " + hostActionKey + " presets"}, workspaceSetting{label: "Launch templates…"})
 	for _, label := range []string{"Theme", "Token window", "Actions"} {

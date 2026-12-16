@@ -58,6 +58,7 @@ func (a *boardApp) sampleMeters(now uint64) {
 		}
 	}
 	a.observeBurn(burn, now)
+	a.projectActivityRing()
 }
 
 func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
@@ -83,6 +84,7 @@ func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
 			}
 			h.meter.seed(a.view.home.live.input, seeds, a.nowMS, true)
 			a.applyHistory(historyRead{seeds: seeds, reseedRecent: true})
+			a.projectActivityRing()
 		}
 	}}, true
 }

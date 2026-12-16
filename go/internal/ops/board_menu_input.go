@@ -129,6 +129,10 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.flow.view, a.flow.page, a.flow.heat.hovered = *entry.flowView, 0, flowRoute{}
 		return
 	}
+	if entry.each != nil {
+		a.chart.restoreControls(a.chart.selection.rangeMinutes, *entry.each)
+		return
+	}
 	if entry.window != nil {
 		a.chooseLiveWindow(*entry.window)
 		return
@@ -171,13 +175,8 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.deleteLabelDefinition()
 	case strings.HasPrefix(id, "label-definition:"):
 		a.openLabelDefinition(strings.TrimPrefix(id, "label-definition:"))
-	case id == "digest-window":
+	case id == "range":
 		a.openDigestWindow()
-	case strings.HasPrefix(id, "digest-window:"):
-		if w, ok := parseDigestWindow(strings.TrimPrefix(id, "digest-window:")); ok {
-			a.digestWindow = w
-			a.activityData.selected = -1
-		}
 	case id == "estimate-basis":
 		a.openEstimateBasis()
 	case id == "activity-checklist":

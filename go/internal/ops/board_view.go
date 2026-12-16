@@ -125,6 +125,9 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	if a.chart != nil {
+		a.chart.controlHits = nil
+	}
 	a.pulse = boardPulse{numbers: a.pulse.numbers, rail: a.pulse.rail}
 	if buffer.Area.Height < 24 || !a.motionEnabled() || satSub64(a.nowMS, a.pulse.rail.start) >= a.pulse.rail.duration {
 		a.pulse.rail = pulseRail{}

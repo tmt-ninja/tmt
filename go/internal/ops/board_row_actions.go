@@ -97,7 +97,7 @@ func (a *boardApp) openRowActions() {
 func (a *boardApp) showRowActions() {
 	if a.tab == TabActivity && !a.loading && a.input == nil && !a.searching {
 		a.menu = &boardMenu{title: "Actions", entries: []boardMenuEntry{
-			{id: "digest-window", label: "Digest window…"},
+			{id: "range", label: "Range…"},
 			{id: "estimate-basis", label: "Estimate basis…"},
 			{id: "activity-checklist", label: "Checklist"},
 		}}

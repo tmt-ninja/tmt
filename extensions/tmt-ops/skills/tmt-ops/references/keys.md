@@ -5,11 +5,11 @@ Read when you need the terminal's return key, scrolling back in a member's termi
 ## Inspect board settings
 
 `?` shows the keys with the workspace settings rows below them, and `,` opens the same
-panel on the first settings row: Auto/Side/Stack, Motion, Live board, Digest window, TOK range, Bindings,
+panel on the first settings row: Auto/Side/Stack, Motion, Live board, Range, Bindings,
 Launch templates, Theme, Token window, Actions, Panels and, with a squad selected,
 `Squad settings: <squad>`. On the keys, ↑↓ and PgUp/PgDn read and ↓ past the end reaches
 the rows; on the rows, ↑↓ choose and ↑ on the first one reads again. Enter on a value row
-(layout, Digest window, TOK range) applies it and the panel stays open with `(current)`
+(layout, Range) applies it and the panel stays open with `(current)`
 moved, so several can be set in a row. Enter on a row that opens a dialog (Theme, Panels,
 Bindings, Launch templates, Actions, Squad settings) opens it above the panel; its Esc or
 an outside press closes just that dialog and shows the panel again on the same row. Esc,
