@@ -9,7 +9,6 @@
   "files": {
     "binding-reconciliation.e2e.test.ts": 1,
     "claude-channel.e2e.test.ts": 137,
-    "codex-channel.e2e.test.ts": 60,
     "completion.e2e.test.ts": 18,
     "direct-session.e2e.test.ts": 19,
     "driver-consent.e2e.test.ts": 2,
