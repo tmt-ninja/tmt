@@ -20,7 +20,7 @@ const keptReplyLimit = 64
 
 // Native storage/requests/kept.rs::PROJECTION prefers a request final to its
 // linked capture, and separately shows captures pinned directly by the owner.
-const keptAnswers = `WITH kept AS (
+const keptReplyProjection = `WITH kept AS (
 	SELECT a.request_id AS key,a.recipient_identity_id AS member_id,
 		'request' AS source,f.submitted_at_ms AS at_ms,f.body AS body,0 AS truncated
 	FROM request_attempts a JOIN request_responses f ON f.request_id=a.request_id
@@ -32,20 +32,11 @@ const keptAnswers = `WITH kept AS (
 		AND NOT EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
 	UNION ALL
 	SELECT 'rsp_'||sequence,identity_id,'terminal',ended_ms,text,truncated
-	FROM recent_responses WHERE kept_owner_identity_id=?1`
-
-func keptReplyProjection(r records) (string, error) {
-	present, err := sentPinTable(r, false)
-	if err != nil {
-		return "", err
-	}
-	if present {
-		return keptAnswers + `
-        UNION ALL SELECT 'msg_'||request_id, member_id, 'sent', at_ms, body, 0
-        FROM kept_messages WHERE owner_id=?1)`, nil
-	}
-	return keptAnswers + ")", nil
-}
+	FROM recent_responses WHERE kept_owner_identity_id=?1
+	UNION ALL
+	SELECT 'msg_'||request_id,member_id,'sent',at_ms,body,0
+	FROM kept_messages WHERE owner_id=?1
+)`
 
 func (s *Storage) ListKeptReplies(ctx context.Context, owner core.IdentityID, member *core.IdentityID, before *core.KeptReplyCursor, limit uint32) (core.KeptReplyPage, error) {
 	if !canonicalBindingID(string(owner)) || (member != nil && !canonicalBindingID(string(*member))) ||
@@ -63,11 +54,7 @@ func (s *Storage) ListKeptReplies(ctx context.Context, owner core.IdentityID, me
 
 	var page core.KeptReplyPage
 	err := s.transact(ctx, true, func(r records) error {
-		projection, err := keptReplyProjection(r)
-		if err != nil {
-			return err
-		}
-		items, err := scanRows(r, projection+`
+		items, err := scanRows(r, keptReplyProjection+`
 			SELECT key,member_id,source,at_ms,substr(body,1,160)
 			FROM kept WHERE (?2 IS NULL OR member_id=?2)
 				AND (?3 IS NULL OR (at_ms,key)<(?3,?4))
@@ -105,11 +92,7 @@ func (s *Storage) ReadKeptReply(ctx context.Context, owner core.IdentityID, key 
 	var detail *core.KeptReplyDetail
 	err := s.transact(ctx, true, func(r records) error {
 		item := core.KeptReplyDetail{Key: key}
-		projection, err := keptReplyProjection(r)
-		if err != nil {
-			return err
-		}
-		err = r.one(projection+` SELECT member_id,source,at_ms,body,truncated FROM kept WHERE key=?2`,
+		err := r.one(keptReplyProjection+` SELECT member_id,source,at_ms,body,truncated FROM kept WHERE key=?2`,
 			owner, key).Scan(&item.MemberID, &item.Source, &item.AtMs, &item.Text, &item.Truncated)
 		if err == nil && !utf8.ValidString(item.Text) {
 			return errors.New("invalid UTF-8 in stored kept reply")
@@ -130,9 +113,6 @@ func (s *Storage) RemoveKeptReply(ctx context.Context, owner core.IdentityID, ke
 	var removed bool
 	err := s.transact(ctx, false, func(r records) error {
 		if request, ok := strings.CutPrefix(key, "msg_"); ok {
-			if present, err := sentPinTable(r, false); err != nil || !present {
-				return err
-			}
 			result, err := r.exec("DELETE FROM kept_messages WHERE owner_id=? AND request_id=?", owner, request)
 			if err != nil {
 				return err
@@ -327,11 +307,7 @@ func keepReply(r records, owner core.IdentityID, key string, now uint64, pin fun
 		return core.KeptReplyAdd{Outcome: core.KeptReplyAdded, Item: item}, err
 	}
 	var room bool
-	count, err := keptReplyCountSQL(r)
-	if err != nil {
-		return core.KeptReplyAdd{}, err
-	}
-	if err := r.one("SELECT "+count+" < ?4",
+	if err := r.one("SELECT "+keptReplyCountSQL+" < ?4",
 		owner, now, int64(now)-core.ResponseAcceptanceWindowMs, keptReplyBudget).Scan(&room); err != nil {
 		return core.KeptReplyAdd{}, err
 	}
@@ -362,11 +338,7 @@ func keepReply(r records, owner core.IdentityID, key string, now uint64, pin fun
 
 func keptReplyItem(r records, owner core.IdentityID, key string) (*core.KeptReplyItem, error) {
 	item := core.KeptReplyItem{Key: key}
-	projection, err := keptReplyProjection(r)
-	if err != nil {
-		return nil, err
-	}
-	err = r.one(projection+` SELECT member_id,source,at_ms,substr(body,1,160) FROM kept WHERE key=?2`,
+	err := r.one(keptReplyProjection+` SELECT member_id,source,at_ms,substr(body,1,160) FROM kept WHERE key=?2`,
 		owner, key).Scan(&item.MemberID, &item.Source, &item.AtMs, &item.Excerpt)
 	if err == nil && !utf8.ValidString(item.Excerpt) {
 		return nil, errors.New("invalid UTF-8 in stored kept reply excerpt")
@@ -397,9 +369,6 @@ func keepSentMessage(r records, owner core.IdentityID, request string, now uint6
 		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotYours}, nil
 	}
 	return keepReply(r, owner, key, now, func() (sql.Result, error) {
-		if _, err := sentPinTable(r, true); err != nil {
-			return nil, err
-		}
 		return r.exec(`INSERT INTO kept_messages(owner_id,request_id,member_id,at_ms,body)
         SELECT originator_identity_id,request_id,recipient_identity_id,prepared_at_ms,message_text
         FROM request_attempts WHERE request_id=? AND originator_identity_id=?`, request, owner)
