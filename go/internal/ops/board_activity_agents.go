@@ -82,19 +82,8 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 	if at := slices.Index(visible, selected); at >= 0 && a.follow {
 		a.revealTableRange(PaneRows, at, at+1, area)
 	}
-	var ids []string
-	var total *uint64
-	for _, row := range rows {
-		if row.Target.Kind == TargetMember {
-			ids = append(ids, row.Target.Identity)
-			if row.Usage != nil {
-				if total == nil {
-					total = new(uint64)
-				}
-				*total += *row.Usage
-			}
-		}
-	}
+	projection := &a.activityData.projection
+	ids, total := projection.ids, projection.total
 	a.showTable(b, PaneRows, area, len(visible), func(body tui.Rect, offset int) {
 		for y := body.Y; y < body.Bottom() && offset < len(visible); y++ {
 			index := visible[offset]
@@ -116,10 +105,11 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 				row.Usage = total
 			}
 			value := activityTokens(row.Usage)
-			if row.Usage != nil && slices.ContainsFunc(who, func(id string) bool {
-				_, partial := activityUsage(a.activityData.rows[id])
-				return partial
-			}) {
+			partial := projection.partial
+			if target.Kind != TargetDigestAll && row.Usage != nil {
+				_, partial = activityUsage(a.activityData.rows[target.Identity])
+			}
+			if row.Usage != nil && partial {
 				value = "≥" + value
 			}
 			state := "—"
@@ -143,7 +133,16 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 				switch i {
 				case 3:
 					style = a.role(clistyle.RoleDim)
-					fields[i] = a.activitySpark(who, int(r.Width))
+					width := int(r.Width)
+					if target.Kind == TargetDigestAll {
+						if projection.sparkWidth != width {
+							projection.spark = a.activitySpark(ids, width)
+							projection.sparkWidth = width
+						}
+						fields[i] = projection.spark
+					} else {
+						fields[i] = a.activitySpark(who, width)
+					}
 				case 4:
 					style = a.role(clistyle.RoleWorking)
 				case 5:
@@ -265,7 +264,7 @@ func (a *boardApp) activitySpark(ids []string, width int) string {
 				continue
 			}
 			at := i * width / len(points)
-			cells[at] = ptr(valueOrZero(cells[at]) + p.inputTokens + p.outputTokens)
+			addBucket(&cells[at], p.inputTokens+p.outputTokens)
 			peak = max(peak, *cells[at])
 		}
 	}

@@ -26,7 +26,6 @@ type counterField struct {
 	partial              bool
 	requested            bool
 	visible, nextVisible bool
-	last                 *rateReading
 }
 
 func (f *counterField) settle(target *uint64) {
@@ -89,20 +88,18 @@ func (c *homeCounters) live(key string, reading *rateReading, reduced bool, now 
 		field = &counterField{}
 		c.fields[key] = field
 	}
-	decrease := field.last != nil && reading != nil && reading.tokens < field.last.tokens
 	field.requested = true
 	field.partial = reading != nil && reading.partial
-	var target *uint64
-	if reading != nil {
+	if reading == nil {
+		field.settle(nil)
+		return field
+	}
+	target := field.target
+	if target == nil || *target != reading.tokens {
 		target = ptr(reading.tokens)
 	}
+	decrease := field.target != nil && reading.tokens < *field.target
 	field.retarget(target, reduced || decrease || !field.visible, now, 800)
-	if reading != nil {
-		copy := *reading
-		field.last = &copy
-	} else {
-		field.last = nil
-	}
 	return field
 }
 

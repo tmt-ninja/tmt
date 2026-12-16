@@ -113,8 +113,30 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	}
 }
 
-func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
+// An observed zero is a value. Only a missing bucket stays nil.
+func addBucket(dst **uint64, n uint64) {
+	if *dst == nil {
+		*dst = new(uint64)
+	}
+	**dst += n
+}
+
+// Bucket sums follow the activity projection and the current Digest sample.
+// Width, selection and focus affect only the final scene.
+type activityBarProjection struct {
+	status         *digestStatus
+	stale, matches bool
+	data           sparkData
+}
+
+func (a *boardApp) activityBarData() sparkData {
 	d := &a.activityData
+	members := a.rows()
+	status, stale, _ := a.labels.digest()
+	p := d.projection.bars
+	if p != nil && p.status == status && p.stale == stale && p.matches == a.digestMatches() {
+		return p.data
+	}
 	pending := d.rows == nil || d.window != a.digestWindow
 	n := a.activityBars()
 	if pending {
@@ -127,8 +149,7 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 		rows[i].muted = true
 	}
 	if !pending {
-		status, stale, _ := a.labels.digest()
-		for _, row := range a.rows() {
+		for _, row := range members {
 			id := row.Target.Identity
 			if row.Target.Kind != TargetMember {
 				continue
@@ -138,7 +159,7 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 					break
 				}
 				if p.complete || p.inputTokens+p.outputTokens > 0 {
-					rows[0].values[i] = ptr(valueOrZero(rows[0].values[i]) + p.inputTokens + p.outputTokens)
+					addBucket(&rows[0].values[i], p.inputTokens+p.outputTokens)
 				}
 				if !a.digestMatches() || status == nil || stale {
 					continue
@@ -149,7 +170,7 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 				}
 				for _, bin := range s.series {
 					if bin.fromMS == p.fromMS && bin.toMS == p.toMS && bin.tokens != nil {
-						rows[1].values[i] = ptr(valueOrZero(rows[1].values[i]) + *bin.tokens)
+						addBucket(&rows[1].values[i], *bin.tokens)
 					}
 				}
 			}
@@ -168,6 +189,14 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 		}
 	}
 	data := sparkData{rows: rows, nameWidth: 8, buckets: n, noData: pending}
+	d.projection.bars = &activityBarProjection{status, stale, a.digestMatches(), data}
+	return data
+}
+
+func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
+	d := &a.activityData
+	data := a.activityBarData()
+	rows, n, pending := data.rows, data.buckets, data.noData
 	scene, err := newSparkScene(data, r.Width, 0, max(1, sparkScale(rows)), false)
 	if err != nil {
 		return

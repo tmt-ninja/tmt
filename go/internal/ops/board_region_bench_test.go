@@ -15,7 +15,8 @@ import (
 // clock. The common frame buffer allocation and terminal diff are excluded.
 // Regions overlap (e.g. Digest in Measure), so these timings are not additive.
 func TestBoardRegionCosts(t *testing.T) {
-	for _, n := range []int{10, 200} {
+	baseline := map[string]float64{}
+	for _, n := range []int{10, 200, 1000} {
 		look := boardLooks()[0].look
 		a := liveScene(t, "live-providers", look)
 		flows := make([][3]uint64, n)
@@ -70,9 +71,17 @@ func TestBoardRegionCosts(t *testing.T) {
 			allocs := testing.AllocsPerRun(15, step)
 			// Leave room for changes in visible decoration, while catching a
 			// return to formatting the hidden rows on every frame.
-			ceilings := map[string]float64{"Checklist": 100, "Checklist page": 800, "Composer": 250, "Activity": 4000, "Measure": 3600, "Digest": 3200}
+			ceilings := map[string]float64{"Tree": 5600, "Lines": 750, "3D Globe": 850, "Checklist": 100, "Checklist page": 800, "Composer": 250, "Activity": 4000, "Measure": 3600, "Digest": 3200}
 			if limit, ok := ceilings[region]; ok && allocs > limit {
 				t.Errorf("%s at %d: %.0f allocations exceed %.0f", region, n, allocs, limit)
+			}
+			if _, guarded := ceilings[region]; guarded {
+				if n == 200 {
+					baseline[region] = allocs
+				}
+				if n == 1000 && allocs > baseline[region]+100 {
+					t.Errorf("%s hidden rows added %.0f allocations", region, allocs-baseline[region])
+				}
 			}
 			t.Logf("%-16s %3d %.3f ms %.0f allocs", region, n, float64(elapsed)/float64(time.Millisecond)/float64(frames), allocs)
 		}
@@ -171,8 +180,20 @@ func TestRegionInputRevisions(t *testing.T) {
 	if len(rows) != 11 || &a.rows()[0] != &rows[0] {
 		t.Fatal("activity projection")
 	}
+	a.activityBarData()
+	bars := a.activityData.projection.bars
+	visible := a.activityVisibleRows()
+	a.activityBarData()
+	if bars == nil || a.activityData.projection.bars != bars || len(visible) == 0 || &visible[0] != &a.activityVisibleRows()[0] {
+		t.Fatal("activity aggregates rebuilt without a change")
+	}
+	a.activityData.failed = true
+	if len(a.activityVisibleRows()) != len(rows) || a.activityData.projection.bars != nil {
+		t.Fatal("failed read kept stale filter or bars")
+	}
+	a.activityData.failed = false
 	a.workspace.Query = "no matches here"
-	if len(a.rows()) != 1 {
+	if len(a.rows()) != 1 || a.activityData.projection.total != nil || len(a.activityVisibleRows()) != 1 {
 		t.Fatal("stale query")
 	}
 	a.workspace.Query = ""
@@ -197,6 +218,16 @@ func TestRegionInputRevisions(t *testing.T) {
 	if len(routes.history) != 2 || routes.history[0].count != 12 || f.projectRoutes() != routes {
 		t.Fatal("route projection")
 	}
+	bands := routes.heatBands(2, 1)
+	if bands.pages != 2 || len(bands.rows) != 2 || &bands.rows[0] != &routes.heatBands(2, 1).rows[0] || routes.heatBands(2, 2).pages != 1 {
+		t.Fatal("heat layout did not follow viewport")
+	}
+	a.overviewSummary()
+	squad := &a.snapshot().Roster.Squads[0]
+	ranked := a.rankedExchanges(squad, f.traffic)
+	if len(ranked) == 0 || &ranked[0] != &a.rankedExchanges(squad, f.traffic)[0] || &ranked[0] == &a.rankedExchanges(squad, nil)[0] {
+		t.Fatal("exchange ranking did not follow traffic")
+	}
 	plot := tui.NewRect(2, 3, 80, 30)
 	g := f.globeLayout(plot, false)
 	if g != f.globeLayout(plot, false) || len(g.node) != 3 {
@@ -214,5 +245,41 @@ func TestRegionInputRevisions(t *testing.T) {
 	f.apply(a.usageReport.exchange, meteredNow+1000)
 	if f.projectRoutes() == routes {
 		t.Fatal("stale routes after traffic sample")
+	}
+}
+
+func TestGroupChanges(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	measureExchanges(t, a, 2, nil)
+	populateFinal(t, a)
+	a.history.meter = a.meters["product"]
+	a.rosterGen = 1
+	a.snapshot().Preferences.LiveWindow = ActivityHour
+	a.syncChartRange()
+	squad := &a.snapshot().Roster.Squads[0]
+	lead := squad.Members[1]
+	squad.Lead = &lead
+	squad.Members = append(squad.Members, lead)
+	g := a.group(squad)
+	if len(g.ids) != 3 || g.strip[0].id != lead || a.group(squad) != g {
+		t.Fatal("expected unique members with lead first")
+	}
+	a.clock.begin()
+	p := a.squadReadings(squad)
+	if !p.known || !p.values[0].known || a.squadReadings(squad) != p {
+		t.Fatal("expected stable readings")
+	}
+	delete(a.history.meter.rate.members, lead)
+	if !a.clock.due(a.nowMS + 1) {
+		t.Fatal("meter change did not schedule repaint")
+	}
+	next := a.squadReadings(squad)
+	if next.values[0].known || !next.partial || next.total != p.total-p.values[0].reading.tokens {
+		t.Fatal("stale aggregate after loss of member reading")
+	}
+	squad.Members = squad.Members[:1]
+	a.rosterGen++
+	if len(a.group(squad).strip) != 1 {
+		t.Fatal("stale roster")
 	}
 }

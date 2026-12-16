@@ -161,13 +161,20 @@ func (a *boardApp) paintMessageHistory(b *tui.Buffer, x, y uint16, ink tui.Style
 	b.SetString(x+24, y, spark, ink)
 }
 
-func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total uint64) {
-	h := &a.flow.heat
-	h.area = r
-	h.hits = map[tui.Rect]flowRoute{}
-	detail := min(52, max(30, int(r.Width)/3))
-	available := int(r.Width) - 18 - detail
-	cap, height := max(1, available/11), int(r.Height)-1
+// One traffic projection owns the heat bands for the last viewport.
+// Live and history share these rows, independently of the graph mode.
+type heatLayout struct {
+	columns, height, pages int
+	rows                   []string
+	targets                [][]string
+}
+
+func (routes *flowRoutes) heatBands(cap, height int) *heatLayout {
+	h := &routes.heat
+	if h.columns == cap && h.height == height {
+		return h
+	}
+	edges := routes.history
 	var rows []string
 	var targets [][]string
 	bands := map[string]int{}
@@ -198,6 +205,21 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, edges []flowEdge, total 
 	for _, cols := range targets {
 		h.pages += (len(cols) + cap - 1) / cap
 	}
+	h.columns, h.height, h.rows, h.targets = cap, height, rows, targets
+	return h
+}
+
+func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, total uint64) {
+	edges := routes.history
+	h := &a.flow.heat
+	h.area = r
+	h.hits = map[tui.Rect]flowRoute{}
+	detail := min(52, max(30, int(r.Width)/3))
+	available := int(r.Width) - 18 - detail
+	cap, height := max(1, available/11), int(r.Height)-1
+	layout := routes.heatBands(cap, height)
+	h.pages = layout.pages
+	rows, targets := layout.rows, layout.targets
 	h.page = min(h.page, h.pages-1)
 	band, page := 0, h.page
 	for page >= (len(targets[band])+cap-1)/cap {

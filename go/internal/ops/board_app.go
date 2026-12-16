@@ -51,6 +51,7 @@ type boardApp struct {
 	usageCache usageProjection
 	rosterGen  uint64
 	tree       treeProjection
+	groups     groupProjections
 	overview   overviewProjection
 	keyTable   bindingProjection
 

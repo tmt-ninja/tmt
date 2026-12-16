@@ -144,10 +144,23 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 	}
 }
 
-// renderExchanges is the "Exchanges · <range>" section; it returns the
-// rows it took, with one blank row after.
-func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *OpsSquad) uint16 {
-	snapshot, look := a.snapshot(), a.look
+// The overview projection already tracks roster, scope and hidden rooms.
+// Only a different room or traffic sample changes the ranking inside it.
+type exchangeRanking struct {
+	room    string
+	traffic *exchangeTraffic
+	ranked  []exchangeParticipant
+}
+
+func (a *boardApp) rankedExchanges(squad *OpsSquad, traffic *exchangeTraffic) []exchangeParticipant {
+	room := ""
+	if squad != nil {
+		room = squad.RoomID
+	}
+	if p := a.overview.exchanges; p != nil && p.room == room && p.traffic == traffic {
+		return p.ranked
+	}
+	snapshot := a.snapshot()
 	var ids []string
 	if squad != nil {
 		ids = squad.Members
@@ -169,11 +182,20 @@ func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *Ops
 			participants = append(participants, exchangeParticipant{id, member.Name})
 		}
 	}
+	ranked := byTraffic(participants, traffic)
+	a.overview.exchanges = &exchangeRanking{room, traffic, ranked}
+	return ranked
+}
+
+// renderExchanges is the "Exchanges · <range>" section; it returns the
+// rows it took, with one blank row after.
+func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *OpsSquad) uint16 {
+	look := a.look
 	traffic := a.flow.traffic
 	if report := a.reportFor(a.tokRange()); traffic == nil && report != nil {
 		traffic = report.exchange
 	}
-	ranked := byTraffic(participants, traffic)
+	ranked := a.rankedExchanges(squad, traffic)
 	var selected *string
 	if target := a.workspace.Selected; target != nil && target.Kind == TargetMember {
 		selected = &target.Identity

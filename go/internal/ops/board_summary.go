@@ -16,6 +16,7 @@ type overviewProjection struct {
 	summary                      overviewSummary
 	ids                          []string
 	matrix                       matrixProjection
+	exchanges                    *exchangeRanking
 }
 
 // The Overview summary (overview/summary.rs): counts over the held roster

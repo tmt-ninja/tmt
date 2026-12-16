@@ -270,7 +270,7 @@ func dispatchIO(err error) *SquadError { return newError("SQUAD_DISPATCH_IO", er
 // must hold the same bytes.
 func (i *dispatchIntent) journal(config *Config) (string, *SquadError) {
 	directory := filepath.Join(filepath.Dir(config.Path()), "board-dispatches")
-	if err := os.MkdirAll(directory, 0o777); err != nil {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return "", dispatchIO(err)
 	}
 	path := filepath.Join(directory, i.operation+".json")
