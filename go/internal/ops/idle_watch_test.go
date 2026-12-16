@@ -145,3 +145,61 @@ func TestAnIdleScanRunsOnceAMinuteAndNeverAtTheFirstLook(t *testing.T) {
 		}
 	}
 }
+
+// A row's pending exempts an idle member only for pendingExpiry alert
+// thresholds: past that it is likely stale, and the lead hears of it with
+// the pending named. state = hold stays exempt however long (#7850).
+func TestAStalePendingStopsExemptingAndHoldNeverDoes(t *testing.T) {
+	zone := time.FixedZone("", 8*3600)
+	since := int64(idleNow - 10*3_600_000)
+	after := idleSetting.After.Milliseconds()
+	expiry := uint64(since + pendingExpiry*after)
+	pending := map[string]string{"pending": "#7320 green; review and #7317 rebase gate"}
+	cases := []struct {
+		name   string
+		fields map[string]string
+		now    uint64
+		alerts bool
+	}{
+		{"fresh pending", pending, expiry - 1, false},
+		{"stale pending", pending, expiry, true},
+		{"hold", map[string]string{"state": "hold"}, uint64(idleNow), false},
+		{"hold with stale pending", map[string]string{"state": "hold", "pending": "x"}, expiry, false},
+		{"no pending", nil, uint64(since + after), true},
+	}
+	for _, c := range cases {
+		members := []*Member{idleLead(idleSince(since)), idleWorker(c.fields, idleSince(since))}
+		found := noticesAt(members, idleSetting, c.now, zone)
+		if (len(found) == 1) != c.alerts || len(found) > 1 {
+			t.Fatalf("%s: %d alerts, want alert %v", c.name, len(found), c.alerts)
+		}
+		if !c.alerts {
+			continue
+		}
+		stale := strings.Contains(found[0].body, "may be stale")
+		if c.fields["pending"] != "" != stale {
+			t.Fatalf("%s: alert names a stale pending = %v:\n%s", c.name, stale, found[0].body)
+		}
+		if p := c.fields["pending"]; p != "" && !strings.Contains(found[0].body, Encode(p)) {
+			t.Fatalf("%s: alert does not quote the pending:\n%s", c.name, found[0].body)
+		}
+	}
+}
+
+// A Codex seat idle at its prompt, as Core lists it (a codex resume and a
+// session activity Core moved to idle on the turn's end), alerts its lead.
+func TestACodexSeatIdleAtItsPromptAlertsItsLead(t *testing.T) {
+	since := int64(idleNow - 9*3_600_000)
+	listed, err := Decode([]byte(`{"id":"w1","name":"infra-codex","lifetime":"saved","presence":"active","pane":"%27",
+		"session":{"activity":{"state":"idle","sinceMs":` + formatUint(uint64(since)) + `,"lastActivityMs":` + formatUint(uint64(since)) + `,"providers":{}},"unbound":false},
+		"resume":{"driver":"codex","mode":"embedded","model":"gpt-6.3-astra"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex := idleNamed("w1", "infra-codex", false, map[string]string{"state": "working"}, nil)
+	codex.Seen = listed
+	found := noticesAt([]*Member{idleLead(idleSince(since)), codex}, idleSetting, uint64(idleNow), time.UTC)
+	if len(found) != 1 || found[0].recipientID != "l1" || !strings.Contains(found[0].body, "infra-codex has been idle since") {
+		t.Fatalf("%#v", found)
+	}
+}

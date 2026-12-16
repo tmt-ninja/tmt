@@ -122,7 +122,15 @@ type idleException string
 type idleOver struct {
 	sinceMS  uint64
 	excepted idleException
+	// stalePending: the row's pending held the alert back longer than
+	// pendingExpiry thresholds, so it alerts anyway and names it.
+	stalePending bool
 }
+
+// pendingExpiry is how many alert thresholds a row's pending exempts an
+// idle member for. A pending that outlives it is likely stale (#7850);
+// state = hold stays exempt: it is a deliberate park.
+const pendingExpiry = 4
 
 type idleWaiting struct {
 	senders  map[string]bool
@@ -154,8 +162,11 @@ func assessIdle(member *Member, setting IdleAlert, nowMS uint64, sleeping map[st
 	over := idleOver{sinceMS: since}
 	pending, hasPending := member.Fields["pending"]
 	state, hasState := member.Fields["state"]
+	pendingSet := hasPending && strings.TrimSpace(pending) != ""
+	// Past the expiry a pending no longer exempts; the other reasons still do.
+	stale := pendingSet && nowMS-since >= pendingExpiry*uint64(setting.After/time.Millisecond)
 	switch {
-	case hasPending && strings.TrimSpace(pending) != "":
+	case pendingSet && !stale:
 		over.excepted = "pending"
 	case waiting.senders[member.ID]:
 		over.excepted = "waitingOnYou"
@@ -166,6 +177,7 @@ func assessIdle(member *Member, setting IdleAlert, nowMS uint64, sleeping map[st
 	case !waiting.complete:
 		return idleOver{}, false
 	}
+	over.stalePending = stale && over.excepted == ""
 	return over, true
 }
 

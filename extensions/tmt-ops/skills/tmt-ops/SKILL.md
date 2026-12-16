@@ -122,7 +122,8 @@ tmt ops squad delete <squad> --yes                # move agents to Common pool a
   notes but exclude them from rows and row `fields`; `note` remains reserved
   and cannot be reused by a field provider or bound column.
 - `pending` is the one decision the member needs from the user. Keep it short
-  and clear it when it's resolved.
+  and clear it when it's resolved: it holds back idle alerts only for four
+  times the squad's idle threshold.
 - Field names are `[a-z][a-z0-9_-]*`. Values are one line of at most 1024
   bytes. `field=` removes a field.
 - `set` applies its pairs in order and reports what it applied. After a
