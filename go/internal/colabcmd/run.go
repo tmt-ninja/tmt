@@ -69,7 +69,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
 			return 0
 		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, archive, unarchive, share, design, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, archive, unarchive, retention, share, design, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, stderr: stderr, app: app, json: slices.Contains(args, "--json")}

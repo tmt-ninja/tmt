@@ -77,10 +77,10 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if !slices.Contains(args, "--yes") {
 			return errors.New("COLAB_CONFIRMATION_REQUIRED")
 		}
-		return c.archive(ctx, args[0], args[1:])
+		return c.pagePolicy(ctx, args[0], args[1:])
 	}
-	if len(args) > 0 && (args[0] == "archive" || args[0] == "unarchive") {
-		return c.archive(ctx, args[0], args[1:])
+	if len(args) > 0 && (args[0] == "archive" || args[0] == "unarchive" || args[0] == "retention") {
+		return c.pagePolicy(ctx, args[0], args[1:])
 	}
 	if len(args) > 0 && args[0] == "share" {
 		return c.share(ctx, args[1:])
