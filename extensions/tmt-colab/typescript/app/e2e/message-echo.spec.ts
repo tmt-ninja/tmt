@@ -17,6 +17,31 @@ import {
   actions as attachmentActions,
   fixture as attachmentFixture,
 } from '../test/attachment-page.js';
+/** Pages of tests whose cases run as steps, each case with one load. */
+const stepped = new WeakSet<Page>();
+/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
+ * fixture mount. */
+async function load(page: Page) {
+  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
+}
 const fixture = '/test/annotation-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -27,7 +52,7 @@ async function run(page: Page, method: string, argument?: unknown) {
 
 /** The reply or Chat composer inside its real host, which shows a sent message at once. */
 async function mount(page: Page, surface: string, mode = 'accepted') {
-  await page.goto('/');
+  await load(page);
   await run(page, 'setSurface', surface);
   await run(page, 'setAgents', [{ ...destination(), agentName: 'alpha' }]);
   await run(page, 'setCreator', false);
@@ -42,90 +67,22 @@ async function mount(page: Page, surface: string, mode = 'accepted') {
 const echo = (page: Page) => page.getByTestId('comment-echo');
 const send = (page: Page) => page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
 
-for (const surface of ['reply', 'chat'])
-  for (const width of [390, 1440])
-    for (const theme of ['light', 'dark'] as const)
-      test(`${surface} agent send has a stable turn and no transient problem at ${width} ${theme}`, async ({
-        page,
-      }) => {
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ colorScheme: theme });
-        const input = await mount(page, surface);
-        await input.pressSequentially('@alpha A stable message.');
-        await run(page, 'holdAskPublication');
-        await page.evaluate(() => {
-          const frames: {
-            y: number;
-            height: number;
-            composerY: number;
-            problem: boolean;
-            placeholders: number;
-            echo: boolean;
-            verified: number;
-          }[] = [];
-          let frame = 0;
-          const sample = () => {
-            const turn = document.querySelector(
-              '[data-testid="comment-echo"], [data-testid="comment-entry"]',
-            );
-            const composer = document.querySelector('.annotation-compose');
-            if (turn && composer) {
-              const box = turn.getBoundingClientRect();
-              frames.push({
-                y: box.y,
-                height: box.height,
-                composerY: composer.getBoundingClientRect().y,
-                problem: !!document.querySelector('[data-tone="problem"]'),
-                placeholders: document.querySelectorAll('[data-testid="chat-agent-placeholder"]')
-                  .length,
-                echo: turn.getAttribute('data-testid') === 'comment-echo',
-                verified: document.querySelectorAll('[data-testid="comment-entry"]').length,
-              });
-            }
-            frame = requestAnimationFrame(sample);
-          };
-          frame = requestAnimationFrame(sample);
-          (window as typeof window & { stopSendFrames?: () => typeof frames }).stopSendFrames =
-            () => {
-              cancelAnimationFrame(frame);
-              return frames;
-            };
-        });
-        await input.press('Enter');
-        await expect(echo(page)).toHaveCount(1);
-        const before = (await echo(page).boundingBox())!;
-        const composeBefore = (await page.locator('.annotation-compose').boundingBox())!;
-        await page.screenshot({
-          path: capturePath(`send-${surface}-pending-${width}-${theme}.png`),
-        });
-        await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(1);
-        await run(page, 'publishRecorded');
-        // The signed intent has arrived but its state publication is still in flight.
-        await expect(page.locator('[data-tone="problem"]')).toHaveCount(0);
-        await expect(echo(page)).toHaveCount(1);
-        await run(page, 'releaseAskPublication');
-        await expect(page.getByTestId('comment-entry')).toHaveCount(1);
-        await expect(echo(page)).toHaveCount(0);
-        await expect(page.getByTestId('ask-entry')).toHaveAttribute(
-          'data-ledger-state',
-          'accepted',
-        );
-        if (surface === 'chat')
-          await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
-            'alpha is working on a reply',
-          );
-        else await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
-        const after = (await page.getByTestId('comment-entry').boundingBox())!;
-        const composeAfter = (await page.locator('.annotation-compose').boundingBox())!;
-        await page.screenshot({
-          path: capturePath(`send-${surface}-settled-${width}-${theme}.png`),
-        });
-        expect(after.y).toBeCloseTo(before.y, 0);
-        expect(after.height).toBeCloseTo(before.height, 0);
-        expect(composeAfter.y).toBeCloseTo(composeBefore.y, 0);
-        const frames = await page.evaluate(() => {
-          const state = window as typeof window & {
-            stopSendFrames?: () => {
+test('an agent send has a stable turn and no transient problem on each surface, width and theme', async ({
+  page,
+}) => {
+  test.setTimeout(8 * 30_000);
+  stepped.add(page);
+  for (const surface of ['reply', 'chat'])
+    for (const width of [390, 1440])
+      for (const theme of ['light', 'dark'] as const)
+        await test.step(`${surface} ${width} ${theme}`, async () => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: theme });
+          const input = await mount(page, surface);
+          await input.pressSequentially('@alpha A stable message.');
+          await run(page, 'holdAskPublication');
+          await page.evaluate(() => {
+            const frames: {
               y: number;
               height: number;
               composerY: number;
@@ -133,21 +90,94 @@ for (const surface of ['reply', 'chat'])
               placeholders: number;
               echo: boolean;
               verified: number;
-            }[];
-          };
-          const frames = state.stopSendFrames!();
-          delete state.stopSendFrames;
-          return frames;
+            }[] = [];
+            let frame = 0;
+            const sample = () => {
+              const turn = document.querySelector(
+                '[data-testid="comment-echo"], [data-testid="comment-entry"]',
+              );
+              const composer = document.querySelector('.annotation-compose');
+              if (turn && composer) {
+                const box = turn.getBoundingClientRect();
+                frames.push({
+                  y: box.y,
+                  height: box.height,
+                  composerY: composer.getBoundingClientRect().y,
+                  problem: !!document.querySelector('[data-tone="problem"]'),
+                  placeholders: document.querySelectorAll('[data-testid="chat-agent-placeholder"]')
+                    .length,
+                  echo: turn.getAttribute('data-testid') === 'comment-echo',
+                  verified: document.querySelectorAll('[data-testid="comment-entry"]').length,
+                });
+              }
+              frame = requestAnimationFrame(sample);
+            };
+            frame = requestAnimationFrame(sample);
+            (window as typeof window & { stopSendFrames?: () => typeof frames }).stopSendFrames =
+              () => {
+                cancelAnimationFrame(frame);
+                return frames;
+              };
+          });
+          await input.press('Enter');
+          await expect(echo(page)).toHaveCount(1);
+          const before = (await echo(page).boundingBox())!;
+          const composeBefore = (await page.locator('.annotation-compose').boundingBox())!;
+          await page.screenshot({
+            path: capturePath(`send-${surface}-pending-${width}-${theme}.png`),
+          });
+          await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(1);
+          await run(page, 'publishRecorded');
+          // The signed intent has arrived but its state publication is still in flight.
+          await expect(page.locator('[data-tone="problem"]')).toHaveCount(0);
+          await expect(echo(page)).toHaveCount(1);
+          await run(page, 'releaseAskPublication');
+          await expect(page.getByTestId('comment-entry')).toHaveCount(1);
+          await expect(echo(page)).toHaveCount(0);
+          await expect(page.getByTestId('ask-entry')).toHaveAttribute(
+            'data-ledger-state',
+            'accepted',
+          );
+          if (surface === 'chat')
+            await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+              'alpha is working on a reply',
+            );
+          else
+            await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
+          const after = (await page.getByTestId('comment-entry').boundingBox())!;
+          const composeAfter = (await page.locator('.annotation-compose').boundingBox())!;
+          await page.screenshot({
+            path: capturePath(`send-${surface}-settled-${width}-${theme}.png`),
+          });
+          expect(after.y).toBeCloseTo(before.y, 0);
+          expect(after.height).toBeCloseTo(before.height, 0);
+          expect(composeAfter.y).toBeCloseTo(composeBefore.y, 0);
+          const frames = await page.evaluate(() => {
+            const state = window as typeof window & {
+              stopSendFrames?: () => {
+                y: number;
+                height: number;
+                composerY: number;
+                problem: boolean;
+                placeholders: number;
+                echo: boolean;
+                verified: number;
+              }[];
+            };
+            const frames = state.stopSendFrames!();
+            delete state.stopSendFrames;
+            return frames;
+          });
+          expect(frames.length).toBeGreaterThan(0);
+          for (const frame of frames) {
+            expect(frame.problem).toBe(false);
+            expect(frame.y).toBeCloseTo(before.y, 0);
+            expect(frame.height).toBeCloseTo(before.height, 0);
+            expect(frame.composerY, JSON.stringify(frame)).toBeCloseTo(composeBefore.y, 0);
+            if (surface === 'chat') expect(frame.placeholders).toBe(1);
+          }
         });
-        expect(frames.length).toBeGreaterThan(0);
-        for (const frame of frames) {
-          expect(frame.problem).toBe(false);
-          expect(frame.y).toBeCloseTo(before.y, 0);
-          expect(frame.height).toBeCloseTo(before.height, 0);
-          expect(frame.composerY, JSON.stringify(frame)).toBeCloseTo(composeBefore.y, 0);
-          if (surface === 'chat') expect(frame.placeholders).toBe(1);
-        }
-      });
+});
 
 for (const surface of ['reply', 'chat']) {
   test(`${surface}: the sent message shows in the frame the composer clears, with no busy words or grey`, async ({

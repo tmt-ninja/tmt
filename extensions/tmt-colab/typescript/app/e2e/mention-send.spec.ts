@@ -2,6 +2,31 @@ import { expect, test, type Page } from '@playwright/test';
 import { messageSendCopy } from '../src/message-send-refusal.js';
 import { capturePath } from './captures.js';
 import { destination, id } from '../test/ask-fixtures.js';
+/** Pages of tests whose cases run as steps, each case with one load. */
+const stepped = new WeakSet<Page>();
+/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
+ * fixture mount. */
+async function load(page: Page) {
+  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
+  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
+  // records (local, session or device storage), no selection or hover, no explicit theme, at the
+  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
+  if (stepped.has(page) && page.url() !== 'about:blank') {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
+      window.scrollTo(0, 0);
+      delete document.documentElement.dataset.theme;
+    });
+  } else await page.goto('/');
+}
 const fixture = '/test/annotation-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -24,7 +49,7 @@ async function mount(
     agents?: typeof agents;
   } = {},
 ) {
-  await page.goto('/');
+  await load(page);
   await run(page, 'setSurface', options.surface ?? 'annotation');
   await run(page, 'setAgents', options.agents ?? agents);
   await run(page, 'setCreator', options.creator ?? false);
@@ -36,35 +61,43 @@ async function mount(
     await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
   return input;
 }
-for (const surface of ['annotation', 'reply', 'chat']) {
-  test(`${surface}: no mention posts exactly one comment and zero Asks`, async ({ page }) => {
-    const input = await mount(page, { surface });
-    await input.pressSequentially('Plain <script>note</script>.');
-    await input.press('Enter');
-    await expect
-      .poll(() => run(page, 'proof'))
-      .toMatchObject({ writes: 1, preparations: 0, commits: 1, sends: [] });
-  });
-}
-for (const ending of [' ', ',', 'Enter']) {
-  test(`typed exact name binds on ${ending} and dispatches once`, async ({ page }) => {
-    const input = await mount(page);
-    await input.pressSequentially('@alpha');
-    if (ending === 'Enter') {
+test('no mention posts exactly one comment and zero Asks on each surface', async ({ page }) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const surface of ['annotation', 'reply', 'chat']) {
+    await test.step(`${surface}`, async () => {
+      const input = await mount(page, { surface });
+      await input.pressSequentially('Plain <script>note</script>.');
       await input.press('Enter');
-      await expect(input).toHaveText('@alpha ', { useInnerText: true });
-      expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
-      await input.press('Enter');
-    } else {
-      await input.pressSequentially(`${ending}Explain.`);
-      await page
-        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
-        .click();
-    }
-    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-    expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 1, commits: 1 });
-  });
-}
+      await expect
+        .poll(() => run(page, 'proof'))
+        .toMatchObject({ writes: 1, preparations: 0, commits: 1, sends: [] });
+    });
+  }
+});
+test('typed exact name binds on space, comma or Enter and dispatches once', async ({ page }) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const ending of [' ', ',', 'Enter']) {
+    await test.step(`ending ${JSON.stringify(ending)}`, async () => {
+      const input = await mount(page);
+      await input.pressSequentially('@alpha');
+      if (ending === 'Enter') {
+        await input.press('Enter');
+        await expect(input).toHaveText('@alpha ', { useInnerText: true });
+        expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
+        await input.press('Enter');
+      } else {
+        await input.pressSequentially(`${ending}Explain.`);
+        await page
+          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+          .click();
+      }
+      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+      expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 1, commits: 1 });
+    });
+  }
+});
 test('one Send fans out once per UUID, including offline, with one recorded comment', async ({
   page,
 }) => {
@@ -468,36 +501,40 @@ test('a new Chat Send clears local failures from the prior message', async ({ pa
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
 
-for (const surface of ['annotation', 'reply', 'chat']) {
-  for (const key of ['Enter', 'Tab']) {
-    test(`${surface}: @ then Down and ${key} chooses the second agent without sending`, async ({
-      page,
-    }) => {
-      const input = await mount(page, { surface });
-      await input.pressSequentially('@');
-      const choices = page.getByRole('option');
-      await expect(choices).toHaveCount(2);
-      await expect(choices.first()).toHaveAttribute('data-active', 'true');
-      await input.press('ArrowDown');
-      await expect(choices.nth(1)).toHaveAttribute('data-active', 'true');
-      await input.press(key);
-      await expect(input).toHaveText('@beta ', { useInnerText: true });
-      await expect(input).toHaveAttribute('aria-expanded', 'false');
-      await expect(input).toBeFocused();
-      expect(await run(page, 'proof')).toMatchObject({
-        writes: 0,
-        preparations: 0,
-        commits: 0,
-        sends: [],
+test('@ then Down and Enter or Tab chooses the second agent without sending on each surface', async ({
+  page,
+}) => {
+  test.setTimeout(6 * 30_000);
+  stepped.add(page);
+  for (const surface of ['annotation', 'reply', 'chat']) {
+    for (const key of ['Enter', 'Tab']) {
+      await test.step(`${surface} ${key}`, async () => {
+        const input = await mount(page, { surface });
+        await input.pressSequentially('@');
+        const choices = page.getByRole('option');
+        await expect(choices).toHaveCount(2);
+        await expect(choices.first()).toHaveAttribute('data-active', 'true');
+        await input.press('ArrowDown');
+        await expect(choices.nth(1)).toHaveAttribute('data-active', 'true');
+        await input.press(key);
+        await expect(input).toHaveText('@beta ', { useInnerText: true });
+        await expect(input).toHaveAttribute('aria-expanded', 'false');
+        await expect(input).toBeFocused();
+        expect(await run(page, 'proof')).toMatchObject({
+          writes: 0,
+          preparations: 0,
+          commits: 0,
+          sends: [],
+        });
+        await input.press('Enter');
+        await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+        const proof = await run(page, 'proof');
+        expect(proof).toMatchObject({ writes: 1, preparations: 1, commits: 1 });
+        expect(proof.sends[0].agentId).toBe(agents[1].agent);
       });
-      await input.press('Enter');
-      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-      const proof = await run(page, 'proof');
-      expect(proof).toMatchObject({ writes: 1, preparations: 1, commits: 1 });
-      expect(proof.sends[0].agentId).toBe(agents[1].agent);
-    });
+    }
   }
-}
+});
 
 test('mention arrows wrap, Home/End jump, and reopening highlights the first choice', async ({
   page,
@@ -574,44 +611,52 @@ test('an open ambiguous-name list accepts the highlighted UUID without sending',
   expect((await run(page, 'proof')).sends[0].agentId).toBe(agents[1].agent);
 });
 
-for (const phase of ['reconnecting', 'ended'] as const) {
-  test(`connection ${phase} retains its guidance and the pre-record failure reference`, async ({
-    page,
-  }) => {
-    const input = await mount(page, { mode: 'write-failure' });
-    await input.fill('@beta note');
-    await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-      'Send to beta (offline) · Enter to send',
-    );
-    await run(page, 'setConnection', phase);
-    const message =
-      phase === 'reconnecting' ? 'Reconnecting…' : 'Access to this page has ended. Pair again.';
-    await expect(page.locator('.annotation-hint[role="status"]')).toContainText(message);
-    await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText(
-      'Send to beta (offline) · Enter to send',
-    );
-    await expect(
-      page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
-    await input.press('Enter');
-    expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
-    await expect(input).toHaveText('@beta note', { useInnerText: true });
-    await run(page, 'setConnection', 'connected');
-    await input.fill('Keep this failed draft.');
-    await run(page, 'holdWrite');
-    await input.press('Enter');
-    await expect.poll(() => run(page, 'proof')).toMatchObject({ writes: 1 });
-    await run(page, 'setConnection', phase);
-    await run(page, 'releaseWrite');
-    await expect(page.locator('.annotation-hint[role="status"]')).toContainText(message);
-    await expect(page.getByRole('alert')).toContainText('Not sent. Your draft is kept; try again.');
-    await expect(page.getByRole('alert')).toContainText('(ref S12)');
-    await expect(input).toHaveText('Keep this failed draft.');
-    expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 0, sends: [] });
-    await run(page, 'setConnection', 'connected');
-    await expect(page.getByRole('alert')).toContainText('Not sent. Your draft is kept; try again.');
-  });
-}
+test('a reconnecting or ended connection retains its guidance and the pre-record failure reference', async ({
+  page,
+}) => {
+  test.setTimeout(2 * 30_000);
+  stepped.add(page);
+  for (const phase of ['reconnecting', 'ended'] as const) {
+    await test.step(`${phase}`, async () => {
+      const input = await mount(page, { mode: 'write-failure' });
+      await input.fill('@beta note');
+      await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
+        'Send to beta (offline) · Enter to send',
+      );
+      await run(page, 'setConnection', phase);
+      const message =
+        phase === 'reconnecting' ? 'Reconnecting…' : 'Access to this page has ended. Pair again.';
+      await expect(page.locator('.annotation-hint[role="status"]')).toContainText(message);
+      await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText(
+        'Send to beta (offline) · Enter to send',
+      );
+      await expect(
+        page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+      ).toBeDisabled();
+      await input.press('Enter');
+      expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
+      await expect(input).toHaveText('@beta note', { useInnerText: true });
+      await run(page, 'setConnection', 'connected');
+      await input.fill('Keep this failed draft.');
+      await run(page, 'holdWrite');
+      await input.press('Enter');
+      await expect.poll(() => run(page, 'proof')).toMatchObject({ writes: 1 });
+      await run(page, 'setConnection', phase);
+      await run(page, 'releaseWrite');
+      await expect(page.locator('.annotation-hint[role="status"]')).toContainText(message);
+      await expect(page.getByRole('alert')).toContainText(
+        'Not sent. Your draft is kept; try again.',
+      );
+      await expect(page.getByRole('alert')).toContainText('(ref S12)');
+      await expect(input).toHaveText('Keep this failed draft.');
+      expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 0, sends: [] });
+      await run(page, 'setConnection', 'connected');
+      await expect(page.getByRole('alert')).toContainText(
+        'Not sent. Your draft is kept; try again.',
+      );
+    });
+  }
+});
 
 for (const surface of ['annotation', 'chat']) {
   for (const [kind, reference] of [
@@ -723,24 +768,28 @@ test('empty explicit submit keeps Send disabled without an alert', async ({ page
   await expect(page.getByRole('button', { name: 'Comment', exact: true })).toBeDisabled();
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
 });
-for (const surface of ['annotation', 'reply', 'chat'])
-  test(`${surface}: an empty notice slot leaves no gap above the text`, async ({ page }) => {
-    const input = await mount(page, { surface });
-    await expect(page.locator('.annotation-notice-slot')).toBeHidden();
-    const gap = await input.evaluate((node) => {
-      const surface = node.closest('.rich-input-surface')!;
-      const field = node.getBoundingClientRect().top;
-      const children = [...surface.children].filter((child) => !child.contains(node));
-      const above = children.filter((child) => {
-        const box = child.getBoundingClientRect();
-        return (
-          box.height > 0 && box.bottom <= field && getComputedStyle(child).position !== 'absolute'
-        );
+test('an empty notice slot leaves no gap above the text on each surface', async ({ page }) => {
+  test.setTimeout(3 * 30_000);
+  stepped.add(page);
+  for (const surface of ['annotation', 'reply', 'chat'])
+    await test.step(`${surface}`, async () => {
+      const input = await mount(page, { surface });
+      await expect(page.locator('.annotation-notice-slot')).toBeHidden();
+      const gap = await input.evaluate((node) => {
+        const surface = node.closest('.rich-input-surface')!;
+        const field = node.getBoundingClientRect().top;
+        const children = [...surface.children].filter((child) => !child.contains(node));
+        const above = children.filter((child) => {
+          const box = child.getBoundingClientRect();
+          return (
+            box.height > 0 && box.bottom <= field && getComputedStyle(child).position !== 'absolute'
+          );
+        });
+        return above.map((child) => child.className);
       });
-      return above.map((child) => child.className);
+      expect(gap).toEqual([]);
     });
-    expect(gap).toEqual([]);
-  });
+});
 for (const surface of ['annotation', 'chat'])
   for (const [width, theme] of [
     [1440, 'light'],

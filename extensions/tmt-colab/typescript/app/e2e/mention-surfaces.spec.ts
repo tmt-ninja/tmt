@@ -99,10 +99,18 @@ for (const width of [1440, 390])
       // Each state and surface gets a new React root and Remote double in the loaded fixture.
       for (const state of ['default', 'multi', 'unknown', 'checking'])
         await test.step(state, async () => {
-          // A new tab's empty storage: the last state's panel and thread-seen records do not carry over.
-          await page.evaluate(() => {
+          // A new tab's empty storage, selection and hover: the last state's panel and thread-seen
+          // records do not carry over.
+          await page.mouse.move(0, 0);
+          await page.evaluate(async () => {
             localStorage.clear();
             sessionStorage.clear();
+            await new Promise<void>((resolve, reject) => {
+              const request = indexedDB.deleteDatabase('tmt-colab');
+              request.onsuccess = () => resolve();
+              request.onerror = () => reject(request.error);
+            });
+            getSelection()?.removeAllRanges();
           });
           const proof: Record<string, unknown> = {};
           let chat: Awaited<ReturnType<typeof appearance>> | undefined;

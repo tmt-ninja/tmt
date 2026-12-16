@@ -16,13 +16,22 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function mount(page: Page, mode: 'home' | 'page' = 'home') {
-  // A later mount in the same test replaces the fixture's root in place, with a new tab's storage.
+  // A later mount in the same test replaces the fixture's root in place, with a new tab's storage,
+  // selection and hover.
   if (page.url() === 'about:blank') await page.goto('/');
-  else
-    await page.evaluate(() => {
+  else {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
       localStorage.clear();
       sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
     });
+  }
   await page.evaluate(async (mode) => {
     const fixture = '/test/quick-switcher-browser.tsx';
     await (await import(/* @vite-ignore */ fixture)).mount(mode);

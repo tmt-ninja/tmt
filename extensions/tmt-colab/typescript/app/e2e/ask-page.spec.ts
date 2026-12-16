@@ -1764,7 +1764,22 @@ for (const width of [1440, 390])
     // At the end of the scroll the added heading is also the current one, so the phone bar's
     // toggle names it too: the row is the exact name.
     await expect(outline.getByRole('button', { name: 'Added section', exact: true })).toBeVisible();
-    if (width === 390) await expect(toggle).toContainText('Added section');
+    if (width === 390) {
+      // The outline can list the heading before the frame grows to fit it; once the frame has
+      // grown, the page is no longer at its end. Scroll to the grown page's end, so the end rule
+      // is what decides the current heading (#7832).
+      const added = page
+        .frameLocator('#ask-page-fixture iframe')
+        .getByRole('heading', { name: 'Added section' });
+      await expect
+        .poll(async () => {
+          const [box, frameBox] = [await added.boundingBox(), await frame.boundingBox()];
+          return !!box && !!frameBox && box.y + box.height <= frameBox.y + frameBox.height + 0.5;
+        })
+        .toBe(true);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect(toggle).toContainText('Added section');
+    }
     if (width === 1440) {
       // An open menu is never restored on load.
       await run(page, 'mount');
