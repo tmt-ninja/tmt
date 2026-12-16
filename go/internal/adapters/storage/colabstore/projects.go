@@ -279,6 +279,22 @@ func (s *Store) SetProject(ctx context.Context, name, action, value string) erro
 		return ErrProjectNotFound
 	}
 	switch action {
+	case "rename", "delete":
+		if action == "rename" {
+			if name == value || !ValidProject(value) {
+				return ErrInvalid
+			}
+			if err = mergeProject(ctx, tx, name, value); err != nil {
+				return err
+			}
+		} else if value != "" {
+			return ErrInvalid
+		}
+		for _, q := range []string{"DELETE FROM project_pins WHERE name=?", "DELETE FROM page_projects WHERE project=?", "DELETE FROM projects WHERE name=?", "DELETE FROM project_meta WHERE name=?"} {
+			if _, err = tx.ExecContext(ctx, q, name); err != nil {
+				return err
+			}
+		}
 	case "prefix":
 		err = setPrefix(ctx, tx, name, value)
 	case "repo", "clear-repo":
@@ -333,4 +349,62 @@ func setPrefix(ctx context.Context, tx *sql.Tx, name, prefix string) error {
 	}
 	_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO work_counters(prefix,next) VALUES(?,1)", prefix)
 	return err
+}
+
+// A rename onto a new name moves the Work settings. A merge keeps the
+// destination settings, the union of pages and the earlier pin position.
+func mergeProject(ctx context.Context, tx *sql.Tx, from, to string) error {
+	added, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO projects(name) VALUES (?)", to)
+	if err != nil {
+		return err
+	}
+	n, err := added.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 1 {
+		if _, err = tx.ExecContext(ctx, "UPDATE project_meta SET name=? WHERE name=?", to, from); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO page_projects(page,project) SELECT page,? FROM page_projects WHERE project=?", to, from); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_pins(name,seq) SELECT ?,seq FROM project_pins WHERE name=?
+ ON CONFLICT(name) DO UPDATE SET seq=MIN(project_pins.seq,excluded.seq)`, to, from)
+	return err
+}
+
+func (s *Store) SetProjectPins(ctx context.Context, names []string) error {
+	if len(names) > 20 {
+		return ErrCapacity
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "DELETE FROM project_pins"); err != nil {
+		return err
+	}
+	for i, name := range names {
+		if !ValidProject(name) || slices.Contains(names[:i], name) {
+			return ErrInvalid
+		}
+		result, err := tx.ExecContext(ctx, "INSERT INTO project_pins(name,seq) SELECT name,? FROM projects WHERE name=?", i+1, name)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrProjectNotFound
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO project_pin_choice(chosen) VALUES(1)"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
