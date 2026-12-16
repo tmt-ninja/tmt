@@ -90,6 +90,16 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 		if verb == "icon" && args[0] == "--clear" {
 			body["icon"] = nil
 		}
+	case "creator":
+		// The creator new question drafts name; attributed to this editor.
+		if len(args) != 1 {
+			return colabstore.ErrInvalid
+		}
+		identity, err := c.identity(strings.TrimSpace(args[0]))
+		if err != nil {
+			return err
+		}
+		kind, action, body["agent"] = "creator", "creator.set", identity
 	case "convert":
 		kind = "conversion"
 		if slices.Equal(args, []string{"--yes"}) {

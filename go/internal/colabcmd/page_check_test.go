@@ -72,3 +72,18 @@ func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 		t.Fatal(written["warnings"])
 	}
 }
+
+// page creator sets the creator new question drafts name.
+func TestPageCreatorSetsTheCreator(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.stdin = strings.NewReader("<p>Creator</p>")
+	id := run("page", "create", "--html", "--reason", "Creator", "--layout", "column", "--title", "Creator", "--file", "-", "--no-open")["pageId"].(string)
+	const agent = "10000000-0000-4000-8000-000000000777"
+	if out := run("page", "creator", id, agent); out["changed"] != true {
+		t.Fatal(out)
+	}
+	creator, _ := run("page", "read", id)["creator"].(object)
+	if a, _ := creator["agent"].(object); a["id"] != agent {
+		t.Fatal(creator)
+	}
+}
