@@ -8,6 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
 // page check validates reference grammar alone; with --page, references to
@@ -169,5 +174,90 @@ func TestUnifiedDiffPublication(t *testing.T) {
 	c.stdin = strings.NewReader("@@ -2 +2 @@\n <p>Keep</p>\n")
 	if noop := run("page", "patch", id, "--diff", "-"); noop["changed"] != false || noop["revision"] != now["revision"] {
 		t.Fatal(noop)
+	}
+}
+
+func TestPatchRetryRequiresConfirmedStaleBase(t *testing.T) {
+	for _, tc := range []struct {
+		guarded  bool
+		err      error
+		attempts int
+	}{
+		{false, serve.ErrStaleBase, 4}, {true, serve.ErrStaleBase, 1},
+		{false, colabstore.ErrConflict, 1}, {false, serve.ErrUnavailable, 1}, {false, errPatchConflict, 1},
+	} {
+		seen := map[string]bool{}
+		_, _, err := publishPatch(t.Context(), tc.guarded, func(op string) (*colabstore.Outcome, error) {
+			if seen[op] {
+				t.Fatal("reused rejected operation")
+			}
+			seen[op] = true
+			return nil, tc.err
+		})
+		if err != tc.err || len(seen) != tc.attempts {
+			t.Fatal(tc, err, seen)
+		}
+	}
+}
+
+func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name, find, replace, want string
+		guarded                   bool
+		err                       error
+	}{
+		{"merge", "</p>", "</p><p>Peer</p>", "<p>Final</p><p>Peer</p>", false, nil},
+		{"overlap", "Draft", "Peer", "<p>Peer</p>", false, colabstore.ErrConflict},
+		{"fenced", "</p>", "</p><p>Peer</p>", "<p>Draft</p><p>Peer</p>", true, serve.ErrStaleBase},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, run := testLocalCommand(t)
+			ctx := t.Context()
+			c.stdin = strings.NewReader("<p>Draft</p>")
+			id := run("page", "create", "--html", "--reason", "Review", "--layout", "column", "--file", "-", "--title", "Race", "--no-open")["pageId"].(string)
+			s, err := serve.Bind(ctx, c.root, c.exe, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- s.Run(ctx, "attached") }()
+			defer func() {
+				s.Stop()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			attempts := 0
+			op, out, err := publishPatch(ctx, tc.guarded, func(op string) (*colabstore.Outcome, error) {
+				attempts++
+				return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+					next, err := replaceAnchors(v.Content["html"].(string), []string{"Draft"}, []string{"Final"})
+					if err != nil {
+						return nil, err
+					}
+					prepared, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Source: next})
+					if err == nil && attempts == 1 {
+						// A second CLI commits after this snapshot was signed, before
+						// the socket receives it. No scheduler or timing assumptions.
+						run("page", "patch", id, "--find", tc.find, "--replace", tc.replace)
+					}
+					return prepared, err
+				})
+			})
+			wantAttempts := 2
+			if tc.guarded {
+				wantAttempts = 1
+			}
+			if err != tc.err || attempts != wantAttempts {
+				t.Fatal(attempts, out, err)
+			}
+			got := run("page", "read", id)
+			if got["source"] != tc.want {
+				t.Fatal(got)
+			}
+			if err == nil && (out == nil || out.Key.OperationID != op || got["revision"] != out.Revision) {
+				t.Fatal(op, out, got)
+			}
+		})
 	}
 }

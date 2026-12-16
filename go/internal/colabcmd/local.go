@@ -34,6 +34,19 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "work" {
 		return c.order(ctx, args[1:])
 	}
+
+	if len(args) > 1 && (args[0] == "ls" || args[0] == "list") && slices.Contains(args[1:], "--deleted") {
+		if !c.json || len(args) != 2 {
+			return errInputInvalid
+		}
+		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			out, err := o.Store.DeletedPages(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			return c.print(out)
+		})
+	}
 	if len(args) > 0 && args[0] == "resource" {
 		return c.resource(ctx, args[1:])
 	}
@@ -88,6 +101,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "share" {
 		return c.share(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "design" {
+		return c.design(ctx, args[1:])
 	}
 	if len(args) > 0 && args[0] == "template" {
 		return c.template(ctx, args[1:])
@@ -176,6 +192,19 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 		}
 		args = args[:1]
+	}
+	var thread string
+	if len(args) > 2 && args[0] == "threads" {
+		switch {
+		case len(args) == 4 && args[2] == "--thread":
+			thread = args[3]
+		case len(args) == 3 && strings.HasPrefix(args[2], "--thread="):
+			thread = strings.TrimPrefix(args[2], "--thread=")
+		}
+		if !colabmodel.ValidGeneratedID(thread) {
+			return errInputInvalid
+		}
+		args = args[:2]
 	}
 	// --legacy reads the frozen HTML a converted page of blocks retains.
 	var selection readSelection
@@ -273,6 +302,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		}
 		if args[0] == "threads" {
 			conversations := v.Conversations()
+			if thread != "" && !selectThread(&conversations, thread) {
+				return errors.New("COLAB_STATE_MISSING")
+			}
 			if c.json {
 				return c.print(conversations)
 			}
@@ -281,6 +313,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		}
 		if meta, _ := v.Content["meta"].(object); selection.active() && !selection.legacy && meta["pageType"] != nil {
 			return colabstore.ErrInvalid
+		}
+		if selection.out != "" {
+			return c.writeSource(v, id, source, selection)
 		}
 		if !c.json && selection.active() {
 			return c.selectedSource(source, nil, selection)

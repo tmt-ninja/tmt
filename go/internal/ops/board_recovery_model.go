@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -87,7 +88,18 @@ type recoveryPlan struct {
 	identity       *recoveryIdentity
 }
 
+type recoveryMember struct {
+	capturedMember
+	cwd *string
+}
+
+type recoveryMemberResult struct {
+	name, status, message string
+	retry, tail           *string
+}
+
 type recoveryPreview struct {
+	members      []recoveryMember // non-nil for the built-in host, even when empty
 	name         *string
 	digest       string
 	socket       string
@@ -130,6 +142,8 @@ type recoveryRevival struct {
 }
 
 type recoveryRestore struct {
+	members        []recoveryMemberResult
+	fresh          bool
 	name           *string
 	digest         string
 	layoutOnly     bool
@@ -266,4 +280,82 @@ func validSnapshotName(name string) bool {
 		return false
 	}
 	return strings.IndexFunc(name, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') }) < 0
+}
+
+// Built-in previews and results share the same host, selector and digest.
+// Core emits one row per recorded identity, in capture order. A partial
+// result can exit zero when members only need the user's attention.
+func builtinRecovery(doc *Object, job recoveryJob, success bool) (*recoveryOutcome, *SquadError) {
+	version, _ := U64(doc.Get("version"))
+	name := optionalString(doc.Get("name"))
+	digest := str(doc, "digest")
+	rows, ok := Arr(doc.Get("members"))
+	if version != 1 || !sameStore(doc, job.store) || doc.Get("name") != nil && name == nil ||
+		!sameOptional(name, job.name) || !validDigest(digest) || !ok {
+		return nil, recoveryInvalid()
+	}
+	if job.kind == recoveryJobShow {
+		captured, ok := U64(doc.Get("capturedAtMs"))
+		if !ok {
+			return nil, recoveryInvalid()
+		}
+		p := &recoveryPreview{name: name, digest: digest, capturedAtMs: captured, members: make([]recoveryMember, 0, len(rows))}
+		seen := map[string]bool{}
+		for _, row := range rows {
+			id, _ := Str(Path(row, "identityId"))
+			label, ok := Str(Path(row, "name"))
+			action, _ := Str(Path(row, "action"))
+			dir := Path(row, "cwd")
+			cwd := optionalString(dir)
+			if id == "" || seen[id] || !ok || dir != nil && cwd == nil || !slices.Contains(recoveryMemberActions, action) {
+				return nil, recoveryInvalid()
+			}
+			seen[id] = true
+			p.members = append(p.members, recoveryMember{capturedMember{identity: id, name: label, action: action}, cwd})
+		}
+		return &recoveryOutcome{preview: p}, nil
+	}
+	fresh, ok := doc.Get("fresh").(bool)
+	failures, hasFailures := Arr(doc.Get("failures"))
+	if !ok || fresh != job.fresh || digest != job.digest || !hasFailures || len(rows) != len(job.members) {
+		return nil, recoveryInvalid()
+	}
+	r := &recoveryRestore{name: name, digest: digest, fresh: fresh, status: str(doc, "status"), members: make([]recoveryMemberResult, 0, len(rows))}
+	for _, failure := range failures {
+		text, ok := Str(failure)
+		if !ok {
+			return nil, recoveryInvalid()
+		}
+		r.failures = append(r.failures, text)
+	}
+	failed, partial := false, false
+	for i, row := range rows {
+		id, _ := Str(Path(row, "identityId"))
+		label, ok := Str(Path(row, "name"))
+		status, _ := Str(Path(row, "status"))
+		message, hasMessage := Str(Path(row, "message"))
+		// Preview may report a renamed identity; restore uses the captured name.
+		if id != job.members[i].identity || !ok || !hasMessage {
+			return nil, recoveryInvalid()
+		}
+		switch status {
+		case "failed":
+			failed, partial = true, true
+		case "needs_you":
+			partial = true
+		case "skipped", "started":
+		default:
+			return nil, recoveryInvalid()
+		}
+		retry, tail := Path(row, "retry"), Path(row, "tail")
+		m := recoveryMemberResult{label, status, message, optionalString(retry), optionalString(tail)}
+		if retry != nil && m.retry == nil || tail != nil && m.tail == nil {
+			return nil, recoveryInvalid()
+		}
+		r.members = append(r.members, m)
+	}
+	if success == failed || partial && r.status != "partial" || !partial && r.status != "completed" {
+		return nil, recoveryInvalid()
+	}
+	return &recoveryOutcome{restored: r}, nil
 }

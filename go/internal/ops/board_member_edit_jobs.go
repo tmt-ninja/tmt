@@ -27,16 +27,23 @@ func (c *Config) ensureCurrent() *SquadError {
 	return nil
 }
 
-// saveWorkspacePreferences is config/workspace.rs save_workspace_preferences.
-// Panel policies are written by the panels picker; a change to them here
-// is refused rather than written partially.
-func (c *Config) saveWorkspacePreferences(expected, next OpsPreferences) *SquadError {
+func (c *Config) checkWorkspacePreferences(expected OpsPreferences) *SquadError {
 	current, err := c.WorkspacePreferences()
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(current, expected) {
 		return invalidConfig("Workspace preferences changed; reload before saving.")
+	}
+	return nil
+}
+
+// saveWorkspacePreferences is config/workspace.rs save_workspace_preferences.
+// Panel policies are written by the panels picker; a change to them here
+// is refused rather than written partially.
+func (c *Config) saveWorkspacePreferences(expected, next OpsPreferences) *SquadError {
+	if err := c.checkWorkspacePreferences(expected); err != nil {
+		return err
 	}
 	if len(next.Hidden) > 1024 {
 		return invalidConfig("Hidden squads require canonical room UUIDs, at most 1024.")

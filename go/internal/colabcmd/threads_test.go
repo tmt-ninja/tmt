@@ -61,6 +61,18 @@ func TestThreadResolveAndReopenPublishOneStatusEach(t *testing.T) {
 		t.Fatal("thread missing", threads)
 		return page.Thread{}
 	}
+	for _, only := range []string{thread, chat} {
+		rows := run("threads", id[:8], "--thread", only)["threads"].([]any)
+		if len(rows) != 1 || rows[0].(object)["id"] != only {
+			t.Fatal(rows)
+		}
+	}
+	if err := c.local(t.Context(), []string{"threads", id, "--thread=" + newID()}); err == nil || err.Error() != "COLAB_STATE_MISSING" {
+		t.Fatal(err)
+	}
+	if err := c.local(t.Context(), []string{"threads", id, "--thread", thread[:8]}); !errors.Is(err, errInputInvalid) {
+		t.Fatal(err)
+	}
 	resolved := run("threads", "resolve", id[:8], thread)
 	action, _ := resolved["action"].(object)
 	if resolved["changed"] != true || resolved["operationId"] == nil || resolved["resolved"] != true || action["actor"] != "agent" || action["previous"] != nil {
@@ -172,5 +184,20 @@ fi
 	run("resource", "unpin", id, key)
 	if row := ls()["resources"].([]any)[0].(object); row["group"] != "github" || row["key"] != key || row["title"] != "Owner" || len(row["metadata"].(object)) != 1 {
 		t.Fatal(row)
+	}
+}
+
+func TestSelectedThreadKeepsOnlyItsOwnAndRelatedBatchAsks(t *testing.T) {
+	c := page.Conversations{
+		Threads: []page.Thread{{Id: "other"}, {Id: "chosen", Comments: []page.Comment{{Writer: "A", Id: "one"}}}},
+		Asks: []page.Ask{
+			{Thread: "chosen", OperationID: "direct"},
+			{Thread: "other", Writer: "A", MessageIDs: []string{"two", "one"}, OperationID: "batch"},
+			{Thread: "other", Writer: "B", MessageIDs: []string{"one", "two"}},
+			{Thread: "other", Writer: "A", MessageIDs: []string{"one"}},
+		},
+	}
+	if !selectThread(&c, "chosen") || len(c.Asks) != 2 || c.Asks[0].OperationID != "direct" || c.Asks[1].OperationID != "batch" {
+		t.Fatal(c)
 	}
 }

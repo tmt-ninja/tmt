@@ -7,6 +7,10 @@ package ops
 
 // perform runs one bound action on the selection.
 func (a *boardApp) perform(action *Action) {
+	if uiIs(action, "UsageControls") && a.usagePanelHidden() {
+		a.say("Usage chart is hidden by the panel policy.")
+		return
+	}
 	if action.UI != nil {
 		if !a.orchBound(action.UI.action, false) {
 			a.workspaceAction(action.UI.action)

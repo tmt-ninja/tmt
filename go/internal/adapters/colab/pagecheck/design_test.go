@@ -36,13 +36,12 @@ func TestCatalog(t *testing.T) {
 	readJSON(t, root+bundle, &b)
 	c.System, c.Version, c.Hash, c.Prefix = b.System, b.Version, b.Hash, b.Prefix
 	c.Components = map[string]map[string]property{}
-	c.Tokens = tokenName.FindAllString(b.TokensCSS, -1)
+	styles := []string{b.TokensCSS}
 	for _, component := range b.Components {
 		c.Components[component.Tag] = component.Props
-		c.Tokens = append(c.Tokens, tokenName.FindAllString(component.CSS, -1)...)
+		styles = append(styles, component.CSS)
 	}
-	slices.Sort(c.Tokens)
-	c.Tokens = slices.Compact(c.Tokens)
+	c.Tokens = ReleaseTokens(styles...)
 	if *updateCatalog {
 		raw, err := json.MarshalIndent(c, "", "  ")
 		if err != nil {

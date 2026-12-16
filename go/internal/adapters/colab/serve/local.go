@@ -58,7 +58,7 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 			}
 			expected, ok := colabmodel.Decimal(m.Revision, false)
 			payload, err := json.Marshal(object{"pageId": m.Page})
-			if err != nil || !ok || m.Payload != encode(payload) || m.Actor != "" {
+			if err != nil || !ok || m.Payload != encode(payload) || (m.Actor != "" && m.Operation != "page.delete") {
 				return colabstore.ErrConflict
 			}
 			digest, err := colabmodel.LocalTransitionDigest(m.Space, m.ID, expected, m.Page, m.Operation, payload)
@@ -109,7 +109,7 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 		return "", nil, err
 	}
 	if s != nil {
-		value, e := s.manage(ctx, raw)
+		value, e := s.manage(ctx, raw, "")
 		if e != nil {
 			return "", nil, e
 		}

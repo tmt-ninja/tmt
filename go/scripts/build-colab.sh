@@ -20,6 +20,7 @@ cp cmd/tmt-colab/main.go "$stage/"
 cp -R "$app" "$stage/app"
 # The skill and its references print from the executable, as the archive installs them.
 cp -R ../extensions/tmt-colab/skills "$stage/skills"
+cp ../design/systems/tmt-gui/generated/bundle.json "$stage/design.json"
 ui=../design/browser-ui/generated
 src=../extensions/tmt-colab/typescript/app/src
 cp "$ui/brand-mark-static.svg" "$stage/brand.svg"
@@ -35,7 +36,7 @@ package main
 
 import "embed"
 
-//go:embed all:app chrome.css brand.svg skills
+//go:embed all:app chrome.css brand.svg skills design.json
 var files embed.FS
 
 func init() { app = files }

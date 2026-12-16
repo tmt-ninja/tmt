@@ -192,6 +192,11 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 		}
 		return c.print(unchanged)
 	}
+	if verb == "delete" {
+		if label := serve.PublisherLabel(c.core, c.stop.Load); label != nil {
+			m.Actor = *label
+		}
+	}
 	return c.submitTransition(ctx, m, verb)
 }
 

@@ -389,7 +389,6 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			return err
 		}
 	}
-	operation := newID()
 	publisher := serve.PublisherLabel(c.core, c.stop.Load)
 	var findings []pagecheck.Finding
 	var removed, base int
@@ -445,16 +444,18 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		edit.PublisherAgent = publisher
 		return edit, nil
 	}
-	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		edit, e := change(v)
-		if e != nil {
-			return nil, e
-		}
-		// Answers whose question this edit changes need a fresh answer.
-		if reopened, e = o.ReopenedQuestions(ctx, v, edit.Source); e != nil {
-			return nil, e
-		}
-		return o.PrepareContent(ctx, v, w, operation, edit)
+	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*colabstore.Outcome, error) {
+		return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+			edit, e := change(v)
+			if e != nil {
+				return nil, e
+			}
+			// Answers whose question this edit changes need a fresh answer.
+			if reopened, e = o.ReopenedQuestions(ctx, v, edit.Source); e != nil {
+				return nil, e
+			}
+			return o.PrepareContent(ctx, v, w, operation, edit)
+		})
 	})
 	if err != nil {
 		return err
@@ -473,11 +474,27 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	return c.print(receipt)
 }
 
+// Only a verified stale-base receipt proves the previous attempt wrote
+// nothing. Re-evaluate the original patch on a fresh fold and use a new
+// operation ID for the new payload. A revision fence forbids rebasing.
+func publishPatch(ctx context.Context, guarded bool, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
+	for retries := 0; ; retries++ {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+		id := newID()
+		out, err := publish(id)
+		if guarded || retries == 3 || !errors.Is(err, serve.ErrStaleBase) {
+			return id, out, err
+		}
+	}
+}
+
 // Source search returns exact line bytes that can be used in a fenced patch.
 type readSelection struct {
-	legacy         bool
-	pattern, lines string
-	context        int
+	legacy              bool
+	pattern, lines, out string
+	context             int
 }
 
 func (s readSelection) active() bool { return s.pattern != "" || s.lines != "" }
@@ -486,22 +503,28 @@ func parseReadSelection(args []string) (readSelection, error) {
 	var s readSelection
 	seen := map[string]bool{}
 	for len(args) > 0 {
-		key := args[0]
+		key, value, joined := strings.Cut(args[0], "=")
 		args = args[1:]
 		if seen[key] {
 			return s, colabstore.ErrInvalid
 		}
 		seen[key] = true
-		if key == "--legacy" {
+		if key == "--legacy" && !joined {
 			s.legacy = true
 			continue
 		}
-		if len(args) == 0 || args[0] == "" {
+		if !joined {
+			if len(args) == 0 {
+				return s, colabstore.ErrInvalid
+			}
+			value, args = args[0], args[1:]
+		}
+		if value == "" {
 			return s, colabstore.ErrInvalid
 		}
-		value := args[0]
-		args = args[1:]
 		switch key {
+		case "--out":
+			s.out = value
 		case "--grep":
 			if len(value) > 4096 || !utf8.ValidString(value) {
 				return s, colabstore.ErrInvalid
@@ -522,7 +545,7 @@ func parseReadSelection(args []string) (readSelection, error) {
 			return s, colabstore.ErrInvalid
 		}
 	}
-	if seen["--context"] && !seen["--grep"] || seen["--grep"] && seen["--lines"] {
+	if seen["--context"] && !seen["--grep"] || seen["--grep"] && (seen["--lines"] || seen["--out"]) {
 		return s, colabstore.ErrInvalid
 	}
 	return s, nil

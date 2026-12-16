@@ -27,7 +27,10 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 		r := colabmodel.ManagementRequest{Space: f.Space(), Page: id(1), ExpectedRevision: c.Revision, OperationID: op, Operation: "page.share", Payload: raw, SenderDevice: id(2), IssuedAt: issued, ExpiresAt: issued + 60_000}
 		// Display-only operations name no revision.
 		if len(operation) == 1 {
-			r.Operation, r.ExpectedRevision = operation[0], ""
+			r.Operation = operation[0]
+			if r.Operation == "page.projects" || r.Operation == "page.pin" {
+				r.ExpectedRevision = ""
+			}
 		}
 		input, err := r.Encode()
 		must(t, err)
@@ -97,6 +100,16 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	// Another device's context cannot carry this device's request.
 	f.register(t, 3)
 	f.request(t, "POST", BrowserManagementPath, body, device(t, 3), 403)
+	f.request(t, "POST", BrowserManagementPath, envelope(id(67), object{"pageId": id(1)}, sign, now, "page.delete"), device(t, 2), 200)
+	list, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key)
+	must(t, err)
+	if len(list.Deleted) != 1 {
+		t.Fatal(list)
+	}
+	if by := list.Deleted[0].By; by == nil || by.Kind != "device" || by.ID == nil || *by.ID != id(2) {
+		t.Fatal(by)
+	}
+
 }
 
 func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
@@ -174,24 +187,6 @@ func (f *fixture) setTeam(t *testing.T, target, team string) {
 	must(t, err)
 }
 
-func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
-	members := orderMembers{"open": {}, "unknown": nil, "new": {}}
-	old := []string{"unknown", "gone", "open"}
-	got, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: "open"})
-	if err != nil || !slices.Equal(got, []string{"unknown", "new", "open"}) {
-		t.Fatal(got, err)
-	}
-	for _, before := range []string{"unknown", "gone"} {
-		if _, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: before}); err == nil {
-			t.Fatal(before)
-		}
-	}
-	got, err = members.move(old, OrderRequest{Item: "open", Position: "before", Before: "open"})
-	if err != nil || !slices.Equal(got, old) {
-		t.Fatal(got, err)
-	}
-}
-
 func TestPagePinOverPrivateManagement(t *testing.T) {
 	f := start(t)
 	f.create(t)
@@ -218,5 +213,50 @@ func TestPagePinOverPrivateManagement(t *testing.T) {
 		if c.Pages[0].Pinned != pin {
 			t.Fatal(c.Pages[0])
 		}
+	}
+}
+
+func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
+	members := orderMembers{"open": {}, "unknown": nil, "new": {}}
+	old := []string{"unknown", "gone", "open"}
+	got, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: "open"})
+	if err != nil || !slices.Equal(got, []string{"unknown", "new", "open"}) {
+		t.Fatal(got, err)
+	}
+	for _, before := range []string{"unknown", "gone"} {
+		if _, err := members.move(old, OrderRequest{Item: "new", Position: "before", Before: before}); err == nil {
+			t.Fatal(before)
+		}
+	}
+	got, err = members.move(old, OrderRequest{Item: "open", Position: "before", Before: "open"})
+	if err != nil || !slices.Equal(got, old) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestTemplateSaveAdmission(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const source = `<tmt-question data-id="` + id + `" data-agent="editor"></tmt-question>`
+	meta := object{"creator": object{"agent": object{"name": "editor"}}}
+	if err := templateQuestions(source, meta); err == nil || err.Error() != "COLAB_QUESTION_UNREGISTERED" {
+		t.Fatal(err)
+	}
+	q := object{"id": id}
+	meta["questions"] = []any{q}
+	if err := templateQuestions(source, meta); err != nil {
+		t.Fatal(err)
+	}
+	q["agent"] = object{"name": "other"}
+	if err := templateQuestions(source, meta); err == nil || err.Error() != "COLAB_QUESTION_AGENT_MISMATCH" {
+		t.Fatal(err)
+	}
+	if got := templateDescription(" Title\n  here "); got != "Title here" {
+		t.Fatal(got)
+	}
+	if got := templateDescription(strings.Repeat("界", 67)); got != strings.Repeat("界", 66) {
+		t.Fatal(got)
+	}
+	if got := templateRules("<!-- first\n rule --><!--   --><!--second--><!--open"); !slices.Equal(got, []string{"first rule", "second"}) {
+		t.Fatal(got)
 	}
 }

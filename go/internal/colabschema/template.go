@@ -17,10 +17,8 @@ func validTemplateMetadata(kind string, value any) bool {
 				return false
 			}
 		}
-		description, ok := plainProjectionText(mark["description"], 200)
-		return ok && strings.TrimFunc(description, func(point rune) bool {
-			return point == 0xfeff || unicode.IsSpace(point)
-		}) == description
+		description, ok := mark["description"].(string)
+		return ok && ValidTemplateDescription(description)
 	case "fromTemplate":
 		mark, ok := closedObject(value, []string{"name"}, []string{"revision"})
 		if !ok || !validTemplateName(mark["name"]) {
@@ -74,3 +72,12 @@ func BuiltInTemplates() []struct{ Name, Layout, Summary string } {
 
 // TemplateSelector admits a configured template name or page ID.
 func TemplateSelector(text string) bool { return validTemplateName(text) }
+
+const TemplateDescriptionBytes = 200
+
+func ValidTemplateDescription(text string) bool {
+	_, ok := plainProjectionText(text, TemplateDescriptionBytes)
+	return ok && strings.TrimFunc(text, func(point rune) bool {
+		return point == 0xfeff || unicode.IsSpace(point)
+	}) == text
+}

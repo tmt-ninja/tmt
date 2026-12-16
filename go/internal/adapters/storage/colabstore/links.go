@@ -241,7 +241,7 @@ func (s *Store) rotateIn(ctx context.Context, tx *sql.Tx, key *Keyring, pages []
 			if outcome != nil || change == nil {
 				return nil, ErrInvalid
 			}
-			data, e := s.applyTransition(ctx, tx, key, p, st, change)
+			data, e := s.applyTransition(ctx, tx, key, p, st, change, nil)
 			outcome = data
 			return data, e
 		})

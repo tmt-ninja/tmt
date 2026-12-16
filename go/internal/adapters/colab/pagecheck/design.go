@@ -231,3 +231,13 @@ func nearest(value, prefix string, candidates []string) string {
 	}
 	return match
 }
+
+// ReleaseTokens names the CSS properties a page can read from a release.
+func ReleaseTokens(styles ...string) []string {
+	tokens := []string{}
+	for _, style := range styles {
+		tokens = append(tokens, tokenName.FindAllString(style, -1)...)
+	}
+	slices.Sort(tokens)
+	return slices.Compact(tokens)
+}

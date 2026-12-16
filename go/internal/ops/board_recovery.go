@@ -18,8 +18,7 @@ import (
 // The Workspace snapshots window (board/recovery): the inventory, a
 // snapshot's preview, save and delete, the restore review and its result.
 // Core alone owns recovery: reads, saves and restores join with the input
-// port's lane, which hands their outcomes here. The built-in host's member
-// previews and results join with the built-in member reader.
+// port's lane, which hands their outcomes here.
 
 type recoveryScreen int
 
@@ -62,6 +61,7 @@ type recoveryController struct {
 	selected     *string
 	preview      *recoveryPreview
 	layoutOnly   bool
+	fresh        bool
 	confirmation bool
 	// pending names a running Core job: "read", "save", "remove" or "restore".
 	pending    string
@@ -186,7 +186,7 @@ func (c *recoveryController) rows(now uint64) []recoveryRow {
 			recoveryRow{"refresh", "Refresh inventory", false},
 			recoveryRow{"close", "Close", false})
 	case recoveryPreviewScreen:
-		rows = []recoveryRow{{"mode", "Restore mode: " + recoveryMode(c.layoutOnly), false},
+		rows = []recoveryRow{{"mode", "Restore mode: " + c.restoreMode(), false},
 			{"review", "Review restore…", c.preview == nil || c.pending != ""}}
 	case recoveryConfirm:
 		rows = []recoveryRow{{"cancel", "Cancel", false}, {"confirm", "Restore", c.pending != ""}}
@@ -267,7 +267,7 @@ func (c *recoveryController) notes() []string {
 			notes = append(notes, "16 named snapshots retained; explicitly delete a named save before saving another.")
 		}
 		if c.preview != nil {
-			notes = append(notes, "Selected "+selectedLabel()+" · captured "+recoveryCaptured(c.preview.capturedAtMs), c.preview.counts())
+			notes = append(notes, "Selected "+selectedLabel()+" · captured "+recoveryCaptured(c.preview.capturedAtMs), c.preview.countsFor(c.fresh))
 		}
 	case recoverySave:
 		notes = append(notes, "Save latest capture — keeps the latest automatic snapshot under a name; it does not take a new capture.")
@@ -285,18 +285,22 @@ func (c *recoveryController) notes() []string {
 		notes = append(notes, "This removes the named save only. It does not remove Latest or any live resource.")
 	case recoveryPreviewScreen, recoveryConfirm:
 		if p := c.preview; p != nil {
-			candidates := 0
-			for _, pane := range p.panePlans {
-				if pane.action == "resumable" || pane.action == "relaunch_command" {
-					candidates++
+			notes = append(notes, "Snapshot: "+selectedLabel()+" · captured "+recoveryCaptured(p.capturedAtMs), "Digest: "+p.digest, "Mode: "+c.restoreMode(), p.countsFor(c.fresh))
+			if p.members != nil {
+				notes = append(notes, "Core starts members one at a time through tmt resume. Running members are left alone. Each start has 20 seconds, with 2 minutes total. Check the results for retry commands.")
+			} else {
+				candidates := 0
+				for _, pane := range p.panePlans {
+					if pane.action == "resumable" || pane.action == "relaunch_command" {
+						candidates++
+					}
 				}
+				start := "Full-mode pane candidates: " + strconv.Itoa(candidates) + "; existing-session skips and live rechecks still apply."
+				if c.layoutOnly {
+					start = "No agents or commands will start (layout only)."
+				}
+				notes = append(notes, start, "Restores only into the original tmux server. Existing sessions are skipped; nothing is overwritten, retried or rolled back. Live changes can still change what happens.")
 			}
-			start := "Full-mode pane candidates: " + strconv.Itoa(candidates) + "; existing-session skips and live rechecks still apply."
-			if c.layoutOnly {
-				start = "No agents or commands will start (layout only)."
-			}
-			notes = append(notes, "Snapshot: "+selectedLabel()+" · captured "+recoveryCaptured(p.capturedAtMs), "Digest: "+p.digest, "Mode: "+recoveryMode(c.layoutOnly), p.counts(), start,
-				"Restores only into the original tmux server. Existing sessions are skipped; nothing is overwritten, retried or rolled back. Live changes can still change what happens.")
 			if c.screen == recoveryPreviewScreen {
 				notes = append(notes, c.detailNotes()...)
 			} else {
@@ -305,10 +309,14 @@ func (c *recoveryController) notes() []string {
 		}
 	case recoveryResults:
 		if p := c.preview; p != nil {
-			notes = append(notes, "Showing "+p.counts()+" as it is now (digest "+p.digest+"). The earlier restore result is unchanged.")
+			notes = append(notes, "Showing "+p.countsFor(c.fresh)+" as it is now (digest "+p.digest+"). The earlier restore result is unchanged.")
 		}
 		if r := c.restored; r != nil {
-			notes = append(notes, "Restore "+r.status+" · "+recoveryMode(r.layoutOnly)+" · digest "+r.digest)
+			mode := recoveryMode(r.layoutOnly)
+			if r.members != nil {
+				mode = memberMode(r.fresh)
+			}
+			notes = append(notes, "Restore "+r.status+" · "+mode+" · digest "+r.digest)
 			notes = append(notes, c.detailNotes()...)
 		}
 		if c.unknown != nil {
@@ -581,6 +589,15 @@ func recoveryResultNotes(r *recoveryRestore) []string {
 		}
 		return recoverySafe(*value)
 	}
+	for _, m := range r.members {
+		notes = append(notes, recoveryStatus(m.status)+" · member "+recoverySafe(m.name)+": "+recoverySafe(m.message))
+		if m.retry != nil {
+			notes = append(notes, "  retry: "+recoverySafe(*m.retry))
+		}
+		if m.tail != nil {
+			notes = append(notes, "  output: "+recoverySafe(*m.tail))
+		}
+	}
 	for _, s := range r.sessions {
 		line := recoveryStatus(s.action) + " · session " + recoverySafe(s.name) + " (" + recoverySafe(s.recorded) + ") · " + text(s.native, "no native ID")
 		if s.restoredAs != nil {
@@ -628,6 +645,62 @@ func recoveryResultNotes(r *recoveryRestore) []string {
 	sort.Strings(keys)
 	for _, failure := range keys {
 		notes = append(notes, fmt.Sprintf("%s Unknown · %s (%d occurrences)", clistyle.MarkWarning.Symbol(), recoverySafe(failure), counts[failure]))
+	}
+	return notes
+}
+
+func memberMode(fresh bool) string {
+	if fresh {
+		return "New conversation — start each eligible member fresh"
+	}
+	return "Resume — continue each member's remembered conversation"
+}
+
+func (c *recoveryController) restoreMode() string {
+	if c.preview != nil && c.preview.members != nil {
+		return memberMode(c.fresh)
+	}
+	return recoveryMode(c.layoutOnly)
+}
+
+func (m recoveryMember) startsFresh(fresh bool) bool {
+	return fresh && (m.action == "resumable" || m.action == "no_remembered_session" || m.action == "stale_requires_retry")
+}
+
+func (p *recoveryPreview) countsFor(fresh bool) string {
+	if p.members == nil {
+		return p.counts()
+	}
+	start, live, need := 0, 0, 0
+	for _, m := range p.members {
+		switch {
+		case m.startsFresh(fresh) || m.action == "resumable":
+			start++
+		case m.action == "live":
+			live++
+		case m.action != "ended":
+			need++
+		}
+	}
+	verb := "resume"
+	if fresh {
+		verb = "start fresh"
+	}
+	return fmt.Sprintf("%d members · %d to %s · %d running · %d need you", len(p.members), start, verb, live, need)
+}
+
+func memberDetails(members []recoveryMember, fresh bool) []string {
+	notes := make([]string, 0, len(members))
+	for _, m := range members {
+		folder := "folder unknown"
+		if m.cwd != nil {
+			folder = recoverySafe(*m.cwd)
+		}
+		action := recoveryMemberAction(m.action)
+		if m.startsFresh(fresh) {
+			action = "Will start a new conversation"
+		}
+		notes = append(notes, "Member "+recoverySafe(m.name)+" · "+action+" · "+folder)
 	}
 	return notes
 }

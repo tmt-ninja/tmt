@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"slices"
 	"strings"
 	"time"
 )
@@ -19,40 +18,13 @@ var recoveryMemberActions = []string{"resumable", "ended", "no_remembered_sessio
 // builtinMembers is recovery/load.rs builtin_members: the built-in
 // capture's members (`workspace show --host pty`).
 func builtinMembers(core *Core) ([]capturedMember, *SquadError) {
-	invalid := func() *SquadError {
-		return newError("SQUAD_WORKSPACE_INVALID", "Workspace returned an unsupported or inconsistent document.")
-	}
-	value, err := core.JSON("workspace", "show", "--host", "pty")
+	out, err := runRecoveryJob(core, recoveryJob{kind: recoveryJobShow, store: &recoveryStore{builtin: true}})
 	if err != nil {
 		return nil, err
 	}
-	if failure, ok := Path(value, "error").(*Object); ok {
-		code, okCode := Str(failure.Get("code"))
-		message, okMessage := Str(failure.Get("message"))
-		if !okCode || !okMessage {
-			return nil, invalid()
-		}
-		return nil, newError(code, message)
-	}
-	version, _ := U64(Path(value, "version"))
-	host, _ := Str(Path(value, "host"))
-	digest, _ := Str(Path(value, "digest"))
-	_, hasCaptured := U64(Path(value, "capturedAtMs"))
-	entries, okMembers := Arr(Path(value, "members"))
-	if version != 1 || host != "pty" || Path(value, "name") != nil || !validDigest(digest) || !hasCaptured || !okMembers {
-		return nil, invalid()
-	}
 	var members []capturedMember
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		identity, okIdentity := Str(Path(entry, "identityId"))
-		name, okName := Str(Path(entry, "name"))
-		action, okAction := Str(Path(entry, "action"))
-		if !okIdentity || !okName || !okAction || identity == "" || seen[identity] || !slices.Contains(recoveryMemberActions, action) {
-			return nil, invalid()
-		}
-		seen[identity] = true
-		members = append(members, capturedMember{identity: identity, name: name, action: action})
+	for _, m := range out.preview.members {
+		members = append(members, m.capturedMember)
 	}
 	return members, nil
 }
