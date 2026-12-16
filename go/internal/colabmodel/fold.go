@@ -83,14 +83,15 @@ type grant struct {
 	revoked         bool
 }
 type Authority struct {
-	Space, Page string
-	Head        StatementHead
-	Policy      PagePolicy
-	policies    []PagePolicy
-	reductions  []reduction
-	seals       []VerifiedStatement
-	issuers     map[[2]string][]grant
-	revoked     map[string]VerifiedStatement
+	Space, Page  string
+	Head         StatementHead
+	Policy       PagePolicy
+	lastRelevant uint64
+	policies     []PagePolicy
+	reductions   []reduction
+	seals        []VerifiedStatement
+	issuers      map[[2]string][]grant
+	revoked      map[string]VerifiedStatement
 }
 
 // VerifiedLog separates space-wide chain verification from the page-specific
@@ -150,10 +151,38 @@ func (v *VerifiedLog) Fold(page string) (*Authority, error) {
 		if a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
 			return nil, ErrInvalid
 		}
+		if named := statementPage(s.Payload); named == "" || named == page {
+			a.lastRelevant = s.Head.Revision
+		}
 		a.Head = s.Head
 		a.policies = append(a.policies, a.Policy)
 	}
 	return a, nil
+}
+
+// Only a statement confined to one other page can be unrelated.
+// Membership, device and link changes always require fresh admission.
+func statementPage(payload any) string {
+	switch p := payload.(type) {
+	case StatementEpochAdvance:
+		return p.PageID
+	case StatementPageShare:
+		return p.PageID
+	case StatementPageHistory:
+		return p.PageID
+	case StatementRetention:
+		return p.PageID
+	case StatementPage:
+		return p.PageID
+	default:
+		return ""
+	}
+}
+
+// UnrelatedSince matches the bounded owner-append window. The verified
+// chain is contiguous, so the last relevant revision covers every gap.
+func (a *Authority) UnrelatedSince(cited uint64) bool {
+	return cited > 0 && cited <= a.Head.Revision && a.Head.Revision-cited <= 256 && cited >= a.lastRelevant
 }
 
 func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {

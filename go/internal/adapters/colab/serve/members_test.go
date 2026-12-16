@@ -43,11 +43,14 @@ func TestBrowserMemberChangesFollowTheOwnerPolicy(t *testing.T) {
 		must(t, err)
 		manage("member.add", object{"memberId": member, "role": "viewer", "signKey": encode(public), "encKey": encode(enc.PublicKey().Bytes()), "pages": []any{id(1)}})
 	}
-	epoch := authority().Policy.Epoch
+	initial := authority()
+	epoch := initial.Policy.Epoch
 	// Shared history: the member joins the retained epochs, no rotation.
 	add(id(70))
 	if a := authority(); a.Policy.Epoch != epoch {
 		t.Fatal("shared join rotated", a.Policy.Epoch)
+	} else if a.UnrelatedSince(initial.Head.Revision) {
+		t.Fatal("member enrollment treated as unrelated")
 	} else if g, ok := a.Principal("member", id(70)); !ok || g.Role != "viewer" || g.Revoked {
 		t.Fatal("not added", g)
 	}

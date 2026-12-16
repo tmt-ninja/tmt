@@ -162,8 +162,13 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[:1]
 	}
 	// --legacy reads the frozen HTML a converted page of blocks retains.
-	legacy := len(args) == 3 && args[0] == "read" && args[2] == "--legacy"
-	if legacy {
+	var selection readSelection
+	if len(args) > 2 && args[0] == "read" {
+		var err error
+		selection, err = parseReadSelection(args[2:])
+		if err != nil {
+			return err
+		}
 		args = args[:2]
 	}
 	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
@@ -247,7 +252,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
-		if meta, _ := v.Content["meta"].(object); legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
+		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
 			return colabstore.ErrInvalid
 		}
 		if args[0] == "threads" {
@@ -257,6 +262,12 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 			_, err = io.WriteString(c.out, conversations.Markdown())
 			return err
+		}
+		if meta, _ := v.Content["meta"].(object); selection.active() && !selection.legacy && meta["pageType"] != nil {
+			return colabstore.ErrInvalid
+		}
+		if !c.json && selection.active() {
+			return c.selectedSource(source, nil, selection)
 		}
 		if !c.json && args[0] == "read" {
 			_, err = io.WriteString(c.out, source)
@@ -282,6 +293,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 			if value, ok := meta[key]; ok {
 				out[key] = value
 			}
+		}
+		if selection.active() {
+			return c.selectedSource(source, out, selection)
 		}
 		return c.print(out)
 	})

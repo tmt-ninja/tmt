@@ -352,3 +352,32 @@ func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
 		t.Fatal("missing new owner epoch")
 	}
 }
+
+func TestOwnerAnnotationAfterUnrelatedPageCreation(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	ctx := t.Context()
+	snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+	must(t, err)
+	header := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+	update, err := colabmodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("annotation"))
+	must(t, err)
+	hash, err := update.Hash()
+	must(t, err)
+	f.managePage(t, id(10), "page.create", object{"pageId": id(10), "title": "Elsewhere", "source": "other"})
+	f.send(t, c, "append", object{"streamId": id(4), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(update.Bytes())})
+	if got := receive(t, c, "receipt"); got["envelopeHash"] != encode(hash[:]) {
+		t.Fatal(got)
+	}
+	if got := receive(t, c, "broadcast"); got["envelope"] != encode(update.Bytes()) {
+		t.Fatal(got)
+	}
+	after, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+	must(t, err)
+	if after.Authority.Head.Revision != snap.Authority.Head.Revision+1 || after.Streams[id(4)].Hash != hash {
+		t.Fatal("missing signed annotation")
+	}
+}

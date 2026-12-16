@@ -137,3 +137,40 @@ func TestOpenDescribesALaunchInRustsWords(t *testing.T) {
 		t.Fatal(row, warning)
 	}
 }
+
+func TestReadLiteralContextFeedsAnExactRangePatch(t *testing.T) {
+	c, run := testLocalCommand(t)
+	const source = "head\r\nélan\nmiddle\nélan\ntail\n"
+	c.stdin = strings.NewReader(source)
+	id := run("page", "create", "--html", "--reason", "Review", "--layout", "column", "--title", "Example", "--file", "-", "--no-open")["pageId"].(string)
+	found := run("page", "read", id, "--grep", "élan", "--context", "1")
+	blocks := found["blocks"].([]any)
+	if len(blocks) != 1 || found["matches"] != float64(2) || found["source"] != nil || blocks[0].(object)["source"] != source {
+		t.Fatal(found)
+	}
+	match := run("page", "read", id, "--grep", "middle\nélan")["blocks"].([]any)[0].(object)
+	slice := run("page", "read", id, "--lines", "3:4")
+	const selected = "middle\nélan\n"
+	if slice["source"] != selected || match["lineStart"] != float64(3) || match["lineEnd"] != float64(4) || match["rangeSha256"] != slice["rangeSha256"] || slice["rangeSha256"] != fmt.Sprintf("%x", sha256.Sum256([]byte(selected))) {
+		t.Fatal(match, slice)
+	}
+	if literal := run("page", "read", id, "--grep", ".*"); literal["matches"] != float64(0) || len(literal["blocks"].([]any)) != 0 {
+		t.Fatal(literal)
+	}
+	c.stdin = strings.NewReader("changed\n")
+	run("page", "patch", id, "--lines", "3:4", "--range-sha256", slice["rangeSha256"].(string), "--file", "-")
+	if got := run("page", "read", id)["source"]; got != "head\r\nélan\nchanged\ntail\n" {
+		t.Fatal(got)
+	}
+}
+
+func TestSourceSearchRefusesInvalidAndExcessiveRequests(t *testing.T) {
+	for _, args := range [][]string{{"--grep", ""}, {"--context", "1"}, {"--grep", "x", "--context", "1001"}, {"--lines", "1:2", "--grep", "x"}, {"--grep", strings.Repeat("x", 4097)}} {
+		if _, err := parseReadSelection(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+	if _, _, err := (readSelection{pattern: "a"}).blocks(strings.Repeat("a", 1001)); !errors.Is(err, errReadLimit) {
+		t.Fatal(err)
+	}
+}

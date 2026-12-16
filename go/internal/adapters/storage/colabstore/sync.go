@@ -104,10 +104,12 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 		cert, err := b.chain.Certificate()
 		issued, valid := colabmodel.Decimal(cert.MembershipRevision, false)
 		cited, ok := colabmodel.Decimal(h.Context.MembershipRevision, false)
-		if err == nil && valid && ok && issued <= cited && cited < a.Head.Revision {
+		if err != nil || !valid || !ok || cited < issued || cited >= a.Head.Revision {
+			return 0, nil, ErrDenied
+		}
+		if !a.UnrelatedSince(cited) {
 			return 0, nil, ErrResync
 		}
-		return 0, nil, ErrDenied
 	}
 	if checkpoint {
 		accepted, err := s.commitCheckpoint(ctx, tx, e, nil)
