@@ -502,15 +502,19 @@ export function useBlockEditing(
   const pageTree = useMemo(() => new BlockTree(records), [records]);
   const pageRef = useRef(pageTree);
   pageRef.current = pageTree;
+  // A batch the view shows already is in `records`: it is not drawn on top again.
+  const drawing = useMemo(
+    () =>
+      blocked
+        ? []
+        : pending.filter(
+            (batch) => batch.shownAt === undefined || seq === undefined || batch.shownAt > seq,
+          ),
+    [blocked, pending, seq],
+  );
   /** The page as drawn: the serve's blocks with this tab's batches on their way applied. A batch
    * the serve would refuse is left out. */
   const tree = useMemo(() => {
-    // A batch the view shows already is in `records`: it is not drawn on top again.
-    const drawing = blocked
-      ? []
-      : pending.filter(
-          (batch) => batch.shownAt === undefined || seq === undefined || batch.shownAt > seq,
-        );
     let drawn: readonly BlockRecord[] = records;
     for (const batch of drawing)
       try {
@@ -519,7 +523,7 @@ export function useBlockEditing(
         // Drawn without it; the serve refuses it too, and the page stays as it shows.
       }
     return drawing.length ? new BlockTree(drawn) : pageTree;
-  }, [records, pending, pageTree, seq, blocked]);
+  }, [records, drawing, pageTree]);
   const treeRef = useRef(tree);
   treeRef.current = tree;
   // A batch the page's view shows now is the page's own: it is no longer drawn on top (#6249).
@@ -532,6 +536,11 @@ export function useBlockEditing(
     );
   }, [seq, pending]);
   const [editing, setEditing] = useState<Editing>();
+  // Undo can reopen a paragraph before the preceding conversion lands. Until the restore is
+  // in the page's view, older snapshots may still show its original text or its tombstone.
+  const restoringEditor =
+    editing !== undefined &&
+    drawing.some((batch) => batch.ops.some((op) => op.op === 'restore' && op.id === editing.id));
   const sync = useRef<BlockTextSync | undefined>(undefined);
   const caret = useRef(0);
   const version = useRef(0);
@@ -860,6 +869,7 @@ export function useBlockEditing(
     if (
       current &&
       previous &&
+      !restoringEditor &&
       previousPage.visible(previous.id) &&
       !pageTree.visible(previous.id) &&
       !current.cell &&
@@ -1011,7 +1021,7 @@ export function useBlockEditing(
   // The page's text for the focused block moved: merge it into what the editor shows.
   useEffect(() => {
     const current = sync.current;
-    if (!current) return;
+    if (!current || restoringEditor) return;
     // The serve's page, not the drawn one: the focused text merges with what others wrote, and this
     // tab's own batches settle through `BlockTextSync`.
     const text = drawnText(pageTree, current);
@@ -1027,7 +1037,7 @@ export function useBlockEditing(
     if (arriving.current === current.id) arriving.current = undefined;
     show(current, current.remote(text, caret.current, seq));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageTree]);
+  }, [pageTree, restoringEditor]);
 
   /** Start editing `id`, the caret at `at` (where a click landed on its text) or at its end. */
   const focus = useCallback(
@@ -2174,7 +2184,6 @@ export function useBlockEditing(
           restored.text?.startsWith('--- ') &&
           removed?.type === 'divider'
         ) {
-          arriving.current = restored.id;
           open(new BlockTextSync(restored.id, restored.text), '--- '.length);
           setSelection(undefined);
         } else if (
