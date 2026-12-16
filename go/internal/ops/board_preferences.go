@@ -486,16 +486,23 @@ func defaultPreferences() OpsPreferences {
 	return OpsPreferences{Hidden: map[string]bool{}, TokRange: TokHour, ActivityWindow: ActivityHour, LiveWindow: ActivityHour, Labels: defaultLabels()}
 }
 
+// Paint only reads the fallback policies. Editors build their own mutable
+// order and hidden set with defaultPanels.
+var (
+	overviewDefaults = defaultPanels(overviewPanelKind)
+	digestDefaults   = defaultPanels(digestPanelKind)
+)
+
 func (p OpsPreferences) overviewPanels() Panels {
 	if p.OverviewPanels == nil {
-		return defaultPanels(overviewPanelKind)
+		return overviewDefaults
 	}
 	return p.OverviewPanels.Effective()
 }
 
 func (p OpsPreferences) digestPanels() Panels {
 	if p.DigestPanels == nil {
-		return defaultPanels(digestPanelKind)
+		return digestDefaults
 	}
 	return p.DigestPanels.Effective()
 }

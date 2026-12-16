@@ -135,6 +135,56 @@ func firstRuneOf(text string) (rune, bool) {
 	return r, true
 }
 
+// Names are byte-exact. Search longer spellings first, and reject ties
+// between identities even if one spelling is a legacy ID.
+type mentionName struct {
+	key, id          string
+	legacyOnly, bare bool
+}
+
+func indexMentionNames(agents map[string]inventoryAgent) map[byte][]mentionName {
+	names := make(map[byte][]mentionName)
+	for id, agent := range agents {
+		if key := agent.canonical; key != "" {
+			bare := strings.IndexFunc(key, func(c rune) bool { return unicode.IsNumber(c) || c == '-' || c == '_' }) >= 0
+			names[key[0]] = append(names[key[0]], mentionName{key: key, id: id, bare: bare})
+		}
+		if id != "" {
+			names[id[0]] = append(names[id[0]], mentionName{key: id, id: id, legacyOnly: true})
+		}
+	}
+	for _, group := range names {
+		slices.SortFunc(group, func(a, b mentionName) int { return len(b.key) - len(a.key) })
+	}
+	return names
+}
+
+func (inventory *boardInventory) matchMention(tail string, bare, legacy bool) (mentionName, bool) {
+	if tail == "" {
+		return mentionName{}, false
+	}
+	if inventory.names == nil {
+		inventory.names = indexMentionNames(inventory.agents)
+	}
+	var best mentionName
+	for _, candidate := range inventory.names[tail[0]] {
+		if len(candidate.key) < len(best.key) {
+			break
+		}
+		if bare && !candidate.bare || candidate.legacyOnly && !legacy || !strings.HasPrefix(tail, candidate.key) {
+			continue
+		}
+		if after, ok := firstRuneOf(tail[len(candidate.key):]); ok && wordRune(after) {
+			continue
+		}
+		if best.key != "" && best.id != candidate.id {
+			return mentionName{}, false
+		}
+		best = candidate
+	}
+	return best, best.key != ""
+}
+
 // resolveMentions finds the members and terminals a text names: a bare
 // identity UUID, tmt/terminal/<id>, tmt/<name>, @name and #tmt:<name>.
 func resolveMentions(text string, inventory *boardInventory) []resolvedMention {
@@ -143,11 +193,6 @@ func resolveMentions(text string, inventory *boardInventory) []resolvedMention {
 	}
 	var found []resolvedMention
 	end := 0
-	ids := make([]string, 0, len(inventory.agents))
-	for id := range inventory.agents {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
 	for start, r := range text {
 		if start < end {
 			continue
@@ -192,36 +237,11 @@ func resolveMentions(text string, inventory *boardInventory) []resolvedMention {
 		if !legacy && hasBefore && (wordRune(before) || before == '@' || mention && strings.ContainsRune("/.~", before)) {
 			continue
 		}
-		tail := text[start+prefix:]
-		type candidate struct {
-			length int
-			id     string
-		}
-		var matches []candidate
-		for _, id := range ids {
-			agent := inventory.agents[id]
-			keys := []string{agent.canonical, ""}
-			if legacy {
-				keys[1] = id
-			}
-			for _, key := range keys {
-				after, hasAfter := firstRuneOf(strings.TrimPrefix(tail, key))
-				if key == "" || prefix == 0 && strings.IndexFunc(key, func(c rune) bool { return unicode.IsNumber(c) || c == '-' || c == '_' }) < 0 ||
-					!strings.HasPrefix(tail, key) || hasAfter && wordRune(after) {
-					continue
-				}
-				matches = append(matches, candidate{len(key), id})
-			}
-		}
-		slices.SortStableFunc(matches, func(a, b candidate) int { return b.length - a.length })
-		if len(matches) == 0 {
+		best, ok := inventory.matchMention(text[start+prefix:], prefix == 0, legacy)
+		if !ok {
 			continue
 		}
-		best := matches[0]
-		if slices.ContainsFunc(matches, func(other candidate) bool { return other.length == best.length && other.id != best.id }) {
-			continue
-		}
-		end = start + prefix + best.length
+		end = start + prefix + len(best.key)
 		name := text[start:end]
 		if legacy {
 			name = sanitize(inventory.agents[best.id].name)

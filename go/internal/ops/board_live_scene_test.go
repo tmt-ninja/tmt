@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +120,11 @@ func TestPulseFlowMotion(t *testing.T) {
 	a.nowMS = now + 300
 	start := draw()
 	path := a.pulse.routes[0].path
+	if start.Content[path[0]].Symbol != "●" {
+		t.Fatal("packet did not launch")
+	}
 	mid, end := b.Animate(now+600), b.Animate(now+880)
-	if b.AnimationDelay() != 33*time.Millisecond || start.Content[path[0]].Symbol != "●" || mid.Content[path[300*len(path)/567]].Symbol != "●" || end.Content[path[len(path)-1]].Symbol != "●" {
+	if b.AnimationDelay() != 33*time.Millisecond || mid.Content[path[300*len(path)/567]].Symbol != "●" || end.Content[path[len(path)-1]].Symbol != "●" {
 		t.Fatal("packet did not travel to receiver")
 	}
 	after := b.Animate(now + 910)
@@ -521,10 +525,11 @@ func TestPulseUsageSweepAndAge(t *testing.T) {
 			}
 			bar := a.pulse.bars[0].area
 			before := *a.pulse.base.At(bar.X, bar.Y)
+			launch := *first.At(bar.X, bar.Y)
 			moved := false
 			for dt := uint64(60); dt <= 1440; dt += 60 {
 				next := b.Animate(start + dt)
-				if *first.At(bar.X, bar.Y) != *next.At(bar.X, bar.Y) {
+				if launch != *next.At(bar.X, bar.Y) {
 					moved = true
 					break
 				}
@@ -743,5 +748,36 @@ func TestActivityFlowLatePreview(t *testing.T) {
 	click(route)
 	if a.flow.heat.pinned == (flowRoute{}) {
 		t.Fatal("the route must accept clicks again after the dialog closes")
+	}
+}
+
+func TestPulseReplayAllocations(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	const now = meteredNow + 1000
+	a.nowMS = now
+	base := tui.EmptyBuffer(tui.NewRect(0, 0, 200, 60))
+	a.renderFrame(base)
+	first := b.capturePulse(base)
+	second := b.Animate(now + 200)
+	if first == base || second == base || len(tui.Diff(first, second)) == 0 {
+		t.Fatal("the two frames must show distinct moving currents")
+	}
+	previous := append([]tui.BufferCell(nil), second.Content...)
+	third := b.Animate(now + 400)
+	if &third.Content[0] != &first.Content[0] || !slices.Equal(previous, second.Content) {
+		t.Fatal("replay must reuse the older frame without changing the previous frame")
+	}
+	at := uint64(now + 400)
+	allocs := testing.AllocsPerRun(30, func() {
+		at += 60
+		b.Animate(at)
+	})
+	t.Logf("200x60 Flow allocations per replay: %.0f", allocs)
+	if allocs > 0 {
+		t.Fatalf("steady replay allocated %.0f times", allocs)
+	}
+	if len(tui.Diff(base, b.Animate(now+5300))) != 0 || b.AnimationDelay() != 0 {
+		t.Fatal("expired currents must return to the unchanged content frame")
 	}
 }

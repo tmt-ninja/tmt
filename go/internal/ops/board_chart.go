@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"sort"
@@ -69,10 +70,19 @@ func (i chartInterval) complete() bool {
 	return i.scopeComplete && i.identities > 0 && i.completeIDs == i.identities && !i.overflow
 }
 
+// A replacement series discards its projection. Only provider labels and
+// quota visibility can change the uninspected rows of a held grid.
+type chartProjection struct {
+	selection chartSelection
+	display   chartDisplay
+	data      sparkData
+}
+
 type observedSeries struct {
-	drivers []string
-	grid    chartGrid
-	buckets []chartInterval
+	projection *chartProjection
+	drivers    []string
+	grid       chartGrid
+	buckets    []chartInterval
 }
 
 // projectSeries is rate::series::project: interval totals over the held
@@ -426,8 +436,23 @@ func chartSummary(observed *observedSeries, minutes uint32) string {
 	return fmt.Sprintf("Usage · last %s · %s tok", chartRangeLabel(minutes), reading)
 }
 
+// sparkRows returns shared rows. Viewport slicing and styling belong to
+// the painter's copy. Hovering a bucket leaves the overview intact.
+func (a *boardApp) sparkRows(inspected *chartInterval) sparkData {
+	series, selection := a.chart.observed, a.chart.selection
+	display := a.chartDisplay()
+	if inspected != nil {
+		return chartSparkData(series, selection, display, inspected)
+	}
+	p := series.projection
+	if p == nil || p.selection != selection || !maps.Equal(p.display.names, display.names) || !maps.Equal(p.display.drivers, display.drivers) {
+		series.projection = &chartProjection{selection: selection, display: display, data: chartSparkData(series, selection, display, nil)}
+	}
+	return series.projection.data
+}
+
 // chartSparkData is project::spark_rows over the display series.
-func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay, inspected ...*chartInterval) sparkData {
+func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay, inspected *chartInterval) sparkData {
 	drivers := append([]string(nil), observed.drivers...)
 	for driver := range display.drivers {
 		if !slices.Contains(drivers, driver) {
@@ -472,9 +497,9 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 		names = append(names, nil)
 	}
 	partial := false
-	if len(inspected) > 0 && inspected[0] != nil {
+	if inspected != nil {
 		// An inspected bucket's own totals; a lower bound reads with "~".
-		reading := inspected[0]
+		reading := inspected
 		total, parts, sum = nil, reading.providers, new(big.Int)
 		if reading.tokens != nil {
 			total = reading.tokens
@@ -620,7 +645,7 @@ func (a *boardApp) refreshChart(now uint64) {
 
 func (a *boardApp) resolveChart(width uint16, now uint64) {
 	a.refreshChart(now)
-	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay()), a.tab == TabAgents && a.quotasVisible())
+	plot, _ := sparkPlotLayout(width, a.sparkRows(nil), a.tab == TabAgents && a.quotasVisible())
 	a.chart.viewport = plot
 	if next := a.chart.each.resolve(a.chart.selection.rangeMinutes, plot); next != a.chart.selection {
 		a.chart.selection = next
@@ -632,7 +657,7 @@ func (a *boardApp) resolveChart(width uint16, now uint64) {
 // reserveOverviewRows holds room for the providers once seen.
 func (a *boardApp) reserveOverviewRows() uint16 {
 	chart := a.chart
-	data := chartSparkData(chart.observed, chart.selection, a.chartDisplay())
+	data := a.sparkRows(nil)
 	displayed := uint16(min(max(len(data.rows), 1), maxRememberedRows))
 	first := uint16(2)
 	if len(chart.remembered) > 0 {
@@ -720,7 +745,7 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 		return
 	}
 	a.refreshChart(now)
-	data := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay())
+	data := a.sparkRows(nil)
 	painted := uint16(1)
 	if !a.view.historyPending && area.Width >= 40 {
 		if plot, _ := sparkPlotLayout(area.Width, data, a.tab == TabAgents && a.quotasVisible()); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
@@ -747,7 +772,10 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 		title = chartReadout(*inspected, a.zone())
 	}
 	a.chartHeader(buffer, area, title)
-	rows := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay(), inspected)
+	rows := a.sparkRows(inspected)
+	if inspected == nil {
+		rows.rows = slices.Clone(rows.rows)
+	}
 	_, quotaWidth := sparkPlotLayout(area.Width, rows, a.tab == TabAgents && a.quotasVisible())
 	var quotas []*tui.Line
 	for _, row := range rows.rows {

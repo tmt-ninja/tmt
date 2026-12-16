@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"sort"
 	"strings"
 )
@@ -283,8 +284,19 @@ func (s OpsKeyScope) name() string {
 
 const hostActionKey = "z"
 
-// defaultBindings is the workspace's default keys for scope.
-func defaultBindings(scope OpsKeyScope) Bindings {
+// Default actions and their tables are immutable. WorkspaceKeys copies
+// entries before applying host or section overrides.
+var workspaceDefaults = func() [ScopeOrchestration + 1]Bindings {
+	var tables [ScopeOrchestration + 1]Bindings
+	for _, scope := range allKeyScopes {
+		tables[scope] = buildDefaultBindings(scope)
+	}
+	return tables
+}()
+
+func defaultBindings(scope OpsKeyScope) Bindings { return workspaceDefaults[scope] }
+
+func buildDefaultBindings(scope OpsKeyScope) Bindings {
 	var entries [][2]string
 	switch scope {
 	case ScopeOrchestration:
@@ -373,6 +385,30 @@ func admitWorkspaceAction(action *Action, path string) *SquadError {
 type WorkspaceKeys struct {
 	Bindings Bindings
 	Sources  map[string]string
+}
+
+// bindingProjection owns the unfiltered table. Settings can replace entries
+// in place, so identity of the containing map is insufficient.
+type bindingProjection struct {
+	tab       OpsTab
+	scope     OpsKeyScope
+	target    bool
+	input     WorkspaceKeys
+	effective Bindings
+}
+
+func (p *bindingProjection) resolve(keys WorkspaceKeys, tab OpsTab, scope OpsKeyScope, target bool, build func() Bindings) Bindings {
+	if p.effective != nil && p.tab == tab && p.scope == scope && p.target == target &&
+		(p.input.Sources == nil) == (keys.Sources == nil) &&
+		maps.Equal(p.input.Bindings, keys.Bindings) && maps.Equal(p.input.Sources, keys.Sources) {
+		return p.effective
+	}
+	*p = bindingProjection{
+		tab: tab, scope: scope, target: target,
+		input:     WorkspaceKeys{Bindings: maps.Clone(keys.Bindings), Sources: maps.Clone(keys.Sources)},
+		effective: build(),
+	}
+	return p.effective
 }
 
 // WorkspaceKeys layers [bind], the host's table and a section's bindings

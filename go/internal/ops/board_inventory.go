@@ -14,6 +14,7 @@ import (
 // mention candidates join with Talk.
 type boardInventory struct {
 	agents map[string]inventoryAgent
+	names  map[byte][]mentionName
 	err    *string
 	// candidates are the mention picker's agents, sorted by label, kind and id.
 	candidates []tui.Candidate
@@ -72,6 +73,7 @@ func inventoryFromListed(listed *Object) boardInventory {
 		inventory.agents[id] = agent
 		candidates["agent:"+id] = tui.Candidate{ID: "agent:" + id, Kind: "agent", Label: name, Insertion: mentionTrigger + agent.mention()}
 	}
+	inventory.names = indexMentionNames(inventory.agents)
 	for _, candidate := range candidates {
 		inventory.candidates = append(inventory.candidates, candidate)
 	}

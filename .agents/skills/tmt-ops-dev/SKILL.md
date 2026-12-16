@@ -45,6 +45,12 @@ files. `board_menu.go` owns the action menu. `board_reload.go` and
 `board_resume.go` handle [reload](references/board.md#reload-in-place).
 `run` owns the terminal and worker lifecycle. Paint and input do no I/O.
 
+Derive board rows, bindings and message layout from held inputs. Reuse
+unchanged projections and test invalidation on edits, inventory changes
+and resize. Bin meter samples in one pass. Expire cached results at the
+next five-second slot or an earlier history cutoff. Route periodic Flow
+reads through the shared board API session.
+
 The [TUI skill](../tmt-tui/SKILL.md) owns drawing and parity. Surface changes
 preserve captured cells, styles, hits and list bytes unless the lead approves
 a decoded delta before recording.

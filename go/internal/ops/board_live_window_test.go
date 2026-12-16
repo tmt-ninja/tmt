@@ -367,3 +367,43 @@ func TestFreshBoardUsesHourUntilSavedRange(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentsFlowUsesOneReadSession(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	b.Draw(200, 60)
+	if a.tab != TabAgents || a.flow.open {
+		t.Fatal("expected the Agents strip without the Flow graph")
+	}
+	log := t.TempDir() + "/reads"
+	t.Setenv("SESSION_LOG", log)
+	reader := fakeTMT(t, `echo "$*" >> "$SESSION_LOG"
+[ "$*" = "api --session" ] || exit 1
+n=0
+while read -r request; do
+ case "$request" in
+ *'"operation":"board.flow"'*'"window":"60s"'*)
+ n=$((n+1))
+ printf '{"kinds":["talk","reply"],"bucketMs":1000,"observedAtMs":60000,"sinceMs":0,"rows":[{"bucketStartMs":59000,"senderIdentityId":"one","recipientIdentityId":"two","kind":"talk","count":%d}]}\n' "$n" ;;
+ *) exit 2 ;;
+ esac
+done`).BoardReader()
+	t.Cleanup(func() {
+		if err := reader.CloseReader(); err != nil {
+			t.Error(err)
+		}
+	})
+	for want := uint64(1); want <= 2; want++ {
+		job, ok := a.flowJob(a.flow.next)
+		if !ok {
+			t.Fatal("no read at deadline")
+		}
+		b.Apply(job.Run(reader))
+		if a.flow.failed || a.flow.total != want {
+			t.Fatalf("Agents strip reports %d messages, want %d", a.flow.total, want)
+		}
+	}
+	if raw, err := os.ReadFile(log); err != nil || string(raw) != "api --session\n" {
+		t.Fatalf("expected one shared session, got %q (%v)", raw, err)
+	}
+}

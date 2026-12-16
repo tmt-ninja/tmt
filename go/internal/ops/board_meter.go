@@ -93,17 +93,37 @@ func (m *boardMeter) memberTrend(id string, now uint64, bars int) []*float64 {
 	return m.rate.memberTrend(id, now, 3_600_000, bars)
 }
 
+// Each member holds only the most recently displayed window and geometry.
+type activityProjection struct {
+	generation, slot, openStart uint64
+	window                      TokenWindow
+	known                       bool
+	cells                       []*float64
+}
+
 // memberTrendWindow keeps cells on interval boundaries, with observed
 // activity in the open rightmost cell.
 func (m *boardMeter) memberTrendWindow(id string, now uint64, window TokenWindow, cells int) []*float64 {
 	cellMS := uint64(window) / uint64(cells)
 	openStart := now / cellMS * cellMS
 	openEnd := satSub64(openStart+cellMS, rateSlotMS)
+	member := m.rate.members[id]
+	if member == nil {
+		return make([]*float64, cells)
+	}
+	known := member.reporter && !member.blocked && member.previous != nil && member.previous.complete &&
+		member.began != nil && *member.began <= openStart && member.sampled != nil
+	p := &member.activity
+	if p.generation == member.generation && p.window == window && p.slot == now/rateSlotMS &&
+		p.openStart == openStart && p.known == known && len(p.cells) == cells {
+		return p.cells
+	}
 	trend := m.rate.memberActivity(id, openEnd, window, cells)
-	if trend[cells-1] == nil && m.rate.memberOpenKnown(id, openStart, now) {
+	if trend[cells-1] == nil && known && !member.hasGap(openStart, now) {
 		zero := 0.0
 		trend[cells-1] = &zero
 	}
+	*p = activityProjection{generation: member.generation, slot: now / rateSlotMS, openStart: openStart, window: window, known: known, cells: trend}
 	return trend
 }
 

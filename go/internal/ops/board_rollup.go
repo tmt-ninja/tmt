@@ -1,6 +1,9 @@
 package ops
 
-import "sort"
+import (
+	"iter"
+	"sort"
+)
 
 // Bounded closed windows from Core's retained tier (rate/history/rollup.rs)
 // and the rate's retained view of them (rate.rs seed_retained). The
@@ -100,19 +103,20 @@ func (r *boardRate) seedRetained(input rateInput, seeds map[string]*rollupSeed, 
 	}
 }
 
-// providerTokensIn is a bucket's verified provider portions; splits is the
-// map that owns it, the recent ring's or its retained view's.
-func providerTokensIn(bucket rateBucket, splits map[uint64]map[uint16]uint64) map[uint16]uint64 {
-	portions := map[uint16]uint64{}
-	if bucket.provider.kind == 1 {
-		portions[bucket.provider.driver] += bucket.tokens
-	}
-	if bucket.provider == providerMixed && bucket.slot != nil {
-		for id, tokens := range splits[*bucket.slot] {
-			portions[id] += tokens
+// providerTokensIn reads verified portions from either ring without building
+// a temporary map for each single-provider bucket.
+func providerTokensIn(bucket rateBucket, splits map[uint64]map[uint16]uint64) iter.Seq2[uint16, uint64] {
+	return func(yield func(uint16, uint64) bool) {
+		if bucket.provider.kind == 1 {
+			yield(bucket.provider.driver, bucket.tokens)
+		} else if bucket.provider == providerMixed && bucket.slot != nil {
+			for driver, tokens := range splits[*bucket.slot] {
+				if !yield(driver, tokens) {
+					return
+				}
+			}
 		}
 	}
-	return portions
 }
 
 // historyRead is one history response for the home meters

@@ -13,6 +13,11 @@ of Ops and of terminal acquisition. `go/internal/archtest` checks package
 boundaries, and the [Ops surface map](../tmt-ops-dev/SKILL.md) identifies
 the board owners. Run the parity checks in the development reference below.
 
+Keep the last displayed frame intact through the next diff. Replay motion
+from an untouched base into alternating outputs. Guard warmed Draw and
+Animate paths with `testing.AllocsPerRun` on a visible, changing scene.
+Verify motion, expiry and resize alongside the allocation ceiling.
+
 ## Terminal screen
 
 `TerminalScreen` in `go/internal/tui` feeds program output into `go/internal/vt100`.

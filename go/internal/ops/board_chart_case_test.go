@@ -1381,3 +1381,29 @@ func dragOverBranch(t *testing.T, app *boardApp, size [2]uint16) {
 		}
 	}
 }
+
+func TestChartProjectionSurvivesScrollAndInspection(t *testing.T) {
+	a := chartCase(t, "usage-middle", boardLooks()[0].look, 160)
+	overview := a.sparkRows(nil)
+	if len(overview.rows) == 0 || overview.buckets <= a.chart.viewport {
+		t.Fatal("expected a scrollable provider chart")
+	}
+	first := overview.rows[0]
+	a.chart.scroll(overview.buckets, 2)
+	frame := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 51))
+	a.renderFrame(frame)
+	again := a.sparkRows(nil)
+	if &overview.rows[0] != &again.rows[0] || len(again.rows[0].values) != overview.buckets || first.providerStyle != again.rows[0].providerStyle {
+		t.Fatal("viewport paint replaced or mutated the full series")
+	}
+	bucket := &a.chart.observed.buckets[0]
+	inspected := a.sparkRows(bucket)
+	if &inspected.rows[0] == &again.rows[0] || &a.sparkRows(nil).rows[0] != &again.rows[0] {
+		t.Fatal("inspection must leave the shared overview intact")
+	}
+	a.chart.restoreControls(5, 0)
+	a.refreshChart(a.nowMS)
+	if short := a.sparkRows(nil); short.buckets == overview.buckets {
+		t.Fatal("range change kept the previous grid")
+	}
+}

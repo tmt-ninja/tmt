@@ -778,3 +778,59 @@ func TestChatScrollAndJumpInput(t *testing.T) {
 		prev = frame
 	}
 }
+
+func TestTranscriptReusesUnchangedMarkdown(t *testing.T) {
+	a := timelineSetup(t, boardLooks()[0].look, jumpDocument(2), false)
+	drawTimeline(a)
+	const body = "Question 0 about the release"
+	var session *convSession
+	for _, s := range a.conversation.sessions {
+		if s.rendered != nil && s.rendered.bodiesByText[body] != nil {
+			session = s
+			break
+		}
+	}
+	if session == nil {
+		t.Fatal("initial question missing")
+	}
+	first := session.rendered.bodiesByText[body]
+	applyTimeline(t, a, jumpDocument(3))
+	drawTimeline(a)
+	if session.rendered.bodiesByText[body] != first || session.rendered.bodiesByText["Question 2 about the release"] == nil {
+		t.Fatal("new answer should preserve earlier Markdown and add the new turn")
+	}
+	a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 126, 50)))
+	if resized := session.rendered.bodiesByText[body]; resized == nil || resized == first {
+		t.Fatal("width change did not rewrap the original question")
+	}
+}
+
+func TestIndexedMentionBoundaries(t *testing.T) {
+	row := func(id, name string) any { return Obj("id", id, "name", name, "canonicalName", name) }
+	inventory := inventoryFromListed(Obj("identities", []any{
+		row("one", "alpha"), row("two", "alpha.beta-1"), row("three", "dup"), row("four", "dup"), row("five", "團隊-5"),
+	}))
+	found := resolveMentions("alpha @alpha.beta-1 @dup #tmt:one 團隊-5。 @alpha2 @alpha", &inventory)
+	if len(found) != 4 || found[0].identity != "two" || found[1].name != "alpha" || found[2].identity != "five" || found[3].identity != "one" {
+		t.Fatalf("ambiguous, legacy or longest name resolved incorrectly: %+v", found)
+	}
+}
+
+func TestConversationDrawAllocations(t *testing.T) {
+	a := conversationFixture(t, boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	if !bufferContains(b.Draw(200, 60), "worker line 089") {
+		t.Fatal("expected an open conversation")
+	}
+	var frame *tui.Buffer
+	allocs := testing.AllocsPerRun(10, func() {
+		frame = b.Draw(200, 60)
+	})
+	t.Logf("200x60 conversation allocations per Draw: %.0f", allocs)
+	if allocs > 4800 {
+		t.Fatalf("steady conversation Draw allocated %.0f times", allocs)
+	}
+	if !bufferContains(frame, "worker line 089") {
+		t.Fatal("conversation lost on repeated Draw")
+	}
+}
