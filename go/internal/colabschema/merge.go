@@ -16,8 +16,12 @@ type Hunk struct {
 // myers uses the same deletion-first tie break in both directions.
 // Above the edit-distance budget the whole middle is a single replacement.
 func myers(a, b []rune) []byte {
+	return boundedDiff(a, b, 1024, 0)
+}
+func boundedDiff[T comparable](a, b []T, distance, budget int) []byte {
+	steps := 0
 	n, m := len(a), len(b)
-	limit := min(n+m, 1024)
+	limit := min(n+m, distance)
 	if n-m > limit || m-n > limit {
 		return nil
 	}
@@ -42,6 +46,7 @@ func myers(a, b []rune) []byte {
 		trace = append(trace, slices.Clone(v[off-d-1:off+d+2]))
 		for k := -d; k <= d; k += 2 {
 			x, _ := pick(v, off+k, k)
+			steps++
 			if x < 0 {
 				v[off+k] = -1
 				continue
@@ -49,7 +54,11 @@ func myers(a, b []rune) []byte {
 			y := x - k
 			for x < n && y < m && a[x] == b[y] {
 				x++
+				steps++
 				y++
+			}
+			if budget > 0 && steps > budget {
+				return nil
 			}
 			v[off+k] = x
 			if x != n || y != m {

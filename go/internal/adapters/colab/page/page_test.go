@@ -480,3 +480,31 @@ func TestDocumentSaveRequiresCreatorProofAndCommitsSourceWithDescriptors(t *test
 		t.Fatal("empty list retained")
 	}
 }
+
+func TestLockPublicationFencesPreparedContent(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	base := f.read(t)
+	patch, err := f.PrepareContent(ctx, base, f.local, id(30), colabdecoder.ContentEdit{Source: "obsolete"})
+	check(t, err)
+	records, err := base.LockRecords(f.other.ID, nil, Object{"id": id(31), "name": "Other"}, Object{"whole": true}, id(32))
+	check(t, err)
+	acquire, err := f.PrepareOwn(ctx, base, f.other, id(33), records)
+	check(t, err)
+	f.commit(t, acquire, colabstore.New)
+	raw, _, err := f.Commit(ctx, patch)
+	check(t, err)
+	current := f.read(t)
+	if !bytes.Contains(raw, []byte("COLAB_STALE_BASE")) || current.Content["html"] != "first" || current.EditLocks()[0]["lockId"] != id(32) {
+		t.Fatal(string(raw), current.EditLocks())
+	}
+	records, err = current.LockRecords(f.local.ID, []string{id(32)}, nil, nil, "")
+	check(t, err)
+	release, err := f.PrepareOwn(ctx, current, f.local, id(34), records)
+	check(t, err)
+	f.commit(t, release, colabstore.New)
+	locks := f.read(t).EditLocks()
+	if len(locks) != 1 || locks[0]["released"] != true || locks[0]["revision"] != "2" || locks[0]["senderDevice"] != f.local.ID {
+		t.Fatal(locks)
+	}
+}
