@@ -88,13 +88,21 @@ async function mount(
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
   // One load per test: each later mount replaces the fixture's root, router and shell in place,
-  // with the storage a new tab would have.
+  // with the storage (web and IndexedDB), selection and hover a new tab would have.
   if (page.url() === 'about:blank') await page.goto('/');
-  else
-    await page.evaluate(() => {
+  else {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
       localStorage.clear();
       sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
     });
+  }
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(
     async ({ theme, size, hash }) => {

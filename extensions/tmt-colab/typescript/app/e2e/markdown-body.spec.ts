@@ -48,12 +48,21 @@ async function open(
       document.documentElement.dataset.theme = value;
     }, theme);
     await page.goto('/');
-  } else
-    // A later mount replaces the fixture's root and Remote double, with a new tab's storage.
-    await page.evaluate(() => {
+  } else {
+    // A later mount replaces the fixture's root and Remote double, with a new tab's storage,
+    // selection and hover.
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
       localStorage.clear();
       sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
     });
+  }
   await run(page, 'mount');
   await run(page, 'conversation', { surface, state: 'replied', reply: replyText });
   const host = page.locator('#ask-page-fixture');

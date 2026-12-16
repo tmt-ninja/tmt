@@ -11,13 +11,21 @@ async function run(page: Page, method: string, argument?: unknown) {
 }
 async function mount(page: Page, question: object) {
   // One load per test: a later mount replaces the fixture's root and Remote double in place, with
-  // the storage a new tab would have.
+  // the storage (web and IndexedDB), selection and hover a new tab would have.
   if (page.url() === 'about:blank') await page.goto('/');
-  else
-    await page.evaluate(() => {
+  else {
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
       localStorage.clear();
       sessionStorage.clear();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('tmt-colab');
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      getSelection()?.removeAllRanges();
     });
+  }
   await run(page, 'mount', {});
   await run(page, 'question', question);
   await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');

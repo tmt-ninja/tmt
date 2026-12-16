@@ -373,10 +373,18 @@ for (const width of [1440, 390])
         await expect(page.getByTestId('comment-thread')).toBeVisible();
       });
       await test.step('export rows: named downloads and one close', async () => {
-        // A new tab's storage and scroll: the Comments case left its panel record and scrolled.
-        await page.evaluate(() => {
+        // A new tab's storage, selection, hover and scroll: the Comments case left its panel
+        // record and scrolled.
+        await page.mouse.move(0, 0);
+        await page.evaluate(async () => {
           localStorage.clear();
           sessionStorage.clear();
+          await new Promise<void>((resolve, reject) => {
+            const request = indexedDB.deleteDatabase('tmt-colab');
+            request.onsuccess = () => resolve();
+            request.onerror = () => reject(request.error);
+          });
+          getSelection()?.removeAllRanges();
           window.scrollTo(0, 0);
         });
         const attachmentName = `LongExportAttachment${'x'.repeat(140)}.txt`;
