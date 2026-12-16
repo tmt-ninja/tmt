@@ -556,3 +556,127 @@ func TestBlockTextMarksTakeCheckedValues(t *testing.T) {
 		t.Fatal("detached an attachment the page does not list")
 	}
 }
+
+func TestBlockTableCommands(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	table := run("block", "insert", id, "--type", "table", "--props", `{"columns":[{"id":"a","name":"Item"}]}`)["blockIds"].([]any)[0].(string)
+	edit := func(args ...string) object { return run(append([]string{"block", "table", id, table}, args...)...) }
+	columns := func() []any {
+		return run("block", "get", id, table)["block"].(object)["props"].(object)["columns"].([]any)
+	}
+	edit("add-column", "--column", "b", "--name", "State", "--width", "narrow", "--hide-narrow", "--first")
+	if col := columns()[0].(object); col["id"] != "b" || col["hideNarrow"] != true || col["width"] != "narrow" {
+		t.Fatal(col)
+	}
+	edit("rename-column", "--column", "b", "--name", "Status")
+	edit("move-column", "--column", "b", "--after", "a")
+	if col := columns()[1].(object); col["name"] != "Status" {
+		t.Fatal(col)
+	}
+	added := edit("add-row", "--cell", "a=**Ship**", "--cell", "b=x=y")
+	row := added["blockIds"].([]any)[0].(string)
+	if op := added["ops"].([]any)[0].(object); op["id"] != row || op["op"] != "table.add-row" {
+		t.Fatal(added)
+	}
+	path := filepath.Join(t.TempDir(), "base")
+	if got := run("block", "get", id, row, "--cell=a", "--write-text", path)["block"].(object)["base"]; got != "Ship" {
+		t.Fatal(got)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "Ship" {
+		t.Fatal(string(b), err)
+	}
+	edit("set-cell", "--row", row, "--column", "a", "--text", "**Ready**", "--base-file", path, "--no-markdown")
+	for col, want := range map[string]string{"a": "**Ready**", "b": "x=y"} {
+		if got := run("block", "get", id, row, "--cell", col)["block"].(object)["base"]; got != want {
+			t.Fatal(got)
+		}
+	}
+	before := run("block", "list", id)["revision"]
+	if err := c.local(t.Context(), []string{"block", "table", id, table, "set-cell", "--column", "a", "--row", row}); !errors.Is(err, errInputInvalid) {
+		t.Fatal(err)
+	}
+	if run("block", "ls", id)["revision"] != before {
+		t.Fatal("invalid cell write changed page")
+	}
+	edit("remove-row", "--row", row)
+	edit("remove-column", "--column", "b")
+	if len(columns()) != 1 || len(run("block", "ls", id)["blocks"].([]any)) != 1 {
+		t.Fatal("row or column still visible")
+	}
+}
+
+func TestBlockPlacementAndTextFiles(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Outline", "--no-open")["pageId"].(string)
+	first := run("block", "insert", id, "--type", "paragraph", "--text", "Start")["blockIds"].([]any)[0].(string)
+	c.stdin = strings.NewReader("Next\nline")
+	next := run("block", "insert", id, "--type", "paragraph", "--text-file", "-", "--first")["blockIds"].([]any)[0].(string)
+	check := func(want string) {
+		t.Helper()
+		if got := run("block", "ls", id)["blocks"].([]any)[0].(object)["id"]; got != want {
+			t.Fatal(got)
+		}
+	}
+	check(next)
+	run("block", "move", id, first, "--first")
+	check(first)
+	run("block", "retype", id, next, "--level=3", "--type", "heading")
+	path := filepath.Join(t.TempDir(), "text")
+	b := run("block", "get", id, next, "--write-text="+path)["block"].(object)
+	if b["type"] != "heading" || b["props"].(object)["level"] != float64(3) || b["base"] != "Next\nline" {
+		t.Fatal(b)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != b["base"] {
+		t.Fatal(string(raw), err)
+	}
+	for _, args := range [][]string{
+		{"insert", "--type", "row"}, {"insert", "--type", "bad"}, {"insert", "--type", "paragraph", "--text", "x", "--text-file", path},
+		{"move", first, "--after", next, "--first"}, {"move", first, "--first", "--after", next},
+		{"retype", first, "--type", "heading", "--level", "1"}, {"retype", first, "--type", "todo", "--level", "2"},
+		{"table", first, "unknown"}, {"table", first, "add-column", "--width", "wide", "--column", "x", "--name", "X"},
+		{"table", first, "add-row", "--cell", "missing"},
+	} {
+		if _, err := c.blockOps(args[0], args[1:]); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+func TestQuestionReaskRecordsRound(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	q := run("block", "insert", id, "--type", "question", "--text", "Where?", "--props", `{"kind":"short","description":"Pick a place."}`)["blockIds"].([]any)[0].(string)
+	file := filepath.Join(t.TempDir(), "round.json")
+	write := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("question", "handle", id, q)
+	args := []string{"question", "reask", id, q, "--file", file}
+	write(`{"title":"When?","description":"Pick a time."}`)
+	receipt := run(args...)
+	if op := receipt["ops"].([]any)[0].(object); op["op"] != "reask" || op["id"] != q {
+		t.Fatal(op)
+	}
+	if question := run("question", "ls", id)["questions"].([]any)[0].(object); question["id"] != q || question["state"] != "open" || question["title"] != "When?" {
+		t.Fatal(question)
+	}
+	b := run("block", "get", id, q)["block"].(object)
+	props := b["props"].(object)
+	old := props["rounds"].([]any)[0].(object)
+	if b["base"] != "When?" || props["description"] != "Pick a time." || props["round"] != float64(2) || old["title"] != "Where?" || old["description"] != "Pick a place." {
+		t.Fatal(b)
+	}
+	for _, raw := range []string{`{}`, `{"title":"Lost","state":"answered"}`, `{"round":4}`, `{"kind":"invalid"}`} {
+		write(raw)
+		if err := c.local(t.Context(), args); err == nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+	if run("block", "get", id, q)["revision"] != receipt["revision"] {
+		t.Fatal("refused round changed page")
+	}
+}

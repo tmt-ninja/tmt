@@ -709,3 +709,10 @@ func topicDigits(id string) string {
 
 // RichBlock reports a block type whose text may carry marks.
 func RichBlock(kind string) bool { return blockTypes[kind].rich }
+
+// InsertableBlock reports whether kind is admitted as a standalone block.
+// Rows are created only by table operations.
+func InsertableBlock(kind string) bool {
+	_, ok := blockTypes[kind]
+	return ok
+}
