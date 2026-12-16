@@ -181,7 +181,8 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	var findings []pagecheck.Finding
 	var removed, base int
 	var large bool
-	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
+	var reopened []string
+	change := func(v *page.View) (colabdecoder.ContentEdit, error) {
 		var edit colabdecoder.ContentEdit
 		meta, _ := v.Content["meta"].(object)
 		source, ok := v.Content["html"].(string)
@@ -226,6 +227,17 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		base = len(source)
 		edit.PublisherAgent = publisher
 		return edit, nil
+	}
+	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		edit, e := change(v)
+		if e != nil {
+			return nil, e
+		}
+		// Answers whose question this edit changes need a fresh answer.
+		if reopened, e = o.ReopenedQuestions(ctx, v, edit.Source); e != nil {
+			return nil, e
+		}
+		return o.PrepareContent(ctx, v, w, operation, edit)
 	})
 	if err != nil {
 		return err
@@ -237,5 +249,9 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		warnings = append(warnings, object{"code": "large-patch", "message": fmt.Sprintf("This patch replaced %d of %d source bytes (more than half). Prefer smaller anchored patches; use several unique ranges in one commit.", removed, base)})
 	}
 	receipt["warnings"] = warnings
+	if len(reopened) > 0 && receipt["changed"] == true {
+		receipt["reopenedQuestions"] = reopened
+		receipt["questionHint"] = "A fresh answer is needed for " + strings.Join(reopened, ", ") + ". The previous answer applies to an earlier version."
+	}
 	return c.print(receipt)
 }
