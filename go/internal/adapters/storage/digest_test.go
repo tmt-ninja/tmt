@@ -769,3 +769,91 @@ func TestDigestWakeHandoffIsExactAndSurvivesPasteSettlement(t *testing.T) {
 	}
 	assertOpen(bindingOwnerID, false)
 }
+
+// BenchmarkDigestTickReads measures the two ordered batch reads in a steady
+// Digest observation, with a published auto policy and no messages due.
+func BenchmarkDigestTickReads(b *testing.B) {
+	for _, size := range []int{1, 32, 256} {
+		b.Run(fmt.Sprintf("members=%d", size), func(b *testing.B) {
+			ctx := b.Context()
+			s := testStorage(b)
+			q := core.DigestIdentityQuery{NowMs: 60000}
+			err := s.transact(ctx, false, func(r records) error {
+				if _, err := digestTables(r, true); err != nil {
+					return err
+				}
+				for n := range size {
+					id := core.IdentityID(fmt.Sprintf("020b1600-4d94-4f36-91e0-%012d", n))
+					name := fmt.Sprintf("agent-%d", n)
+					if err := r.Identities().Insert(core.Identity{ID: id, Name: core.Name(name), CanonicalName: name, Lifetime: "saved"}, 1000); err != nil {
+						return err
+					}
+					q.IdentityIDs = append(q.IdentityIDs, id)
+				}
+				return nil
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := s.SyncReceiving(ctx, core.DigestReceivingWrite{Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingAuto}}); err != nil {
+				b.Fatal(err)
+			}
+			for _, id := range q.IdentityIDs {
+				if _, err := s.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: id, OwnerID: id, SetterID: id, NowMs: 1000, UntilMs: 120000}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				policies, err := s.ReadPolicies(ctx, q)
+				if err != nil || len(policies) != size {
+					b.Fatal("policy batch", err)
+				}
+				stats, err := s.ReadStats(ctx, q)
+				if err != nil || len(stats) != size {
+					b.Fatal("stats batch", err)
+				}
+				for i, row := range stats {
+					if row.IdentityID != q.IdentityIDs[i] || row.DueCount != 0 || policies[i].Policy == nil {
+						b.Fatal("incorrect observation", row)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDigestStatsRechecksSchemaAndKeepsMemberCountersSeparate(t *testing.T) {
+	parallelStorageFixture(t)
+	s := bindingFixture(t)
+	ctx := t.Context()
+	request, _ := seedDigestRequest(t, s, 1, false)
+	q := core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOtherID, bindingOwnerID, bindingOwnerID}, NowMs: 11000}
+	for _, id := range q.IdentityIDs[:2] {
+		if _, err := s.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: id, OwnerID: id, SetterID: id, UntilMs: 30000, NowMs: q.NowMs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(due uint64) {
+		t.Helper()
+		got, err := s.ReadStats(ctx, q)
+		if err != nil || len(got) != 3 || got[0].IdentityID != bindingOtherID || got[0].HeldCount != 0 || got[1].IdentityID != bindingOwnerID || got[1].HeldCount != 1 || got[1].DueCount != due || !reflect.DeepEqual(got[1], got[2]) {
+			t.Fatalf("want owner due count %d, got %+v, %v", due, got, err)
+		}
+	}
+	check(0)
+	if _, err := s.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: q.NowMs}); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	// The next read must see both a newly installed priority schema and
+	// the low-priority deferral. A later incompatible change must fail closed.
+	editResumeFixture(t, s, digestSchemaV1)
+	editResumeFixture(t, s, "INSERT INTO digest_priorities VALUES (?,'low','low',20000)", request)
+	check(0)
+	q.NowMs = 20000
+	check(1)
+	editResumeFixture(t, s, "DROP INDEX digest_rule_events_window")
+	_, err := s.ReadStats(ctx, q)
+	requireRequestFailure(t, err, "DIGEST_STORAGE_INCOMPATIBLE", 1)
+}
