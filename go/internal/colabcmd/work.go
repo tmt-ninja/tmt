@@ -290,7 +290,9 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 		req.PageType, req.Layout = "", object{"kind": "column"}
 		req.Source = "<h1>" + htmlEscaper.Replace(title) + "</h1>\n"
 	}
-	created, err := c.commitCreation(ctx, req)
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	req.ObserveCaller(c.core, door, c.stop.Load)
+	created, err := c.commitCreation(ctx, req, door)
 	if err != nil {
 		return err
 	}

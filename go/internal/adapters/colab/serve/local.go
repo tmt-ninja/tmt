@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -41,7 +42,16 @@ func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) err
 // Manage selects the writer once. In particular an uncertain IPC outcome
 // never triggers a second submission under the local lock.
 func Manage(ctx context.Context, root, exe string, m Management) (string, []byte, error) {
+	return ManageWithAssets(ctx, root, exe, m, nil)
+}
+
+// ManageWithAssets supplies packaged templates only to the offline owner.
+// A running server admits creations against its own embedded assets.
+func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree fs.FS) (string, []byte, error) {
 	s, err := openOwner(ctx, root, exe, false)
+	if s != nil && tree != nil {
+		s.app = &App{embedded: tree}
+	}
 	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
 		return "", nil, err
 	}

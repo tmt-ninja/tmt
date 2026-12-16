@@ -241,3 +241,70 @@ func TestTemplateShowSaved(t *testing.T) {
 		t.Fatal(changed)
 	}
 }
+
+func TestCreateFromTemplate(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.app = templateAssets(t)
+	const agent = "10000000-0000-4000-8000-000000000777"
+	base := []string{"page", "create", "--title", "Copy", "--html", "--reason", "Weekly", "--no-open"}
+	first := run(append(base, "--creator", agent)...)
+	if first["template"] != "starter" || first["templateDefault"] != true || first["layout"] != "column" {
+		t.Fatal(first)
+	}
+	id := first["pageId"].(string)
+	original := run("page", "read", id)
+	mark, _ := original["fromTemplate"].(object)
+	qs, _ := original["questions"].([]any)
+	if mark["name"] != "starter" || len(qs) == 0 || !strings.Contains(original["source"].(string), agent) {
+		t.Fatal(mark, qs)
+	}
+	run("template", "save", id, "--name", "weekly")
+	run("template", "default", "weekly")
+	for _, tpl := range colabschema.BuiltInTemplates() {
+		got := run(append(base, "--template", tpl.Name)...)
+		if got["template"] != tpl.Name || got["layout"] != tpl.Layout || got["templateDefault"] != nil {
+			t.Fatal(got)
+		}
+	}
+	serveLocalCommand(t, c)
+	for _, args := range [][]string{nil, {"--template", id[:8]}} {
+		got := run(append(base, args...)...)
+		read := run("page", "read", got["pageId"].(string))
+		from, _ := read["fromTemplate"].(object)
+		entries, _ := read["questions"].([]any)
+		if got["template"] != "weekly" || from["revision"] != page.TemplateRevision(original["source"].(string)) || read["template"] != nil || strings.Contains(read["source"].(string), agent) || len(entries) != len(qs) {
+			t.Fatal(from, entries)
+		}
+		for i, v := range entries {
+			q := v.(object)
+			if q["id"] != qs[i].(object)["id"] || q["agent"] != nil || q["state"] != "open" {
+				t.Fatal(q)
+			}
+		}
+	}
+}
+
+func TestTemplateOwnerRechecksCopy(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.app = templateAssets(t)
+	id := run("page", "create", "--html", "--title", "Report", "--reason", "Test", "--template", "report", "--no-open")["pageId"].(string)
+	run("template", "save", id, "--name", "mine")
+	for _, name := range []string{"starter", "mine"} {
+		req := serve.Create{Page: newID(), Title: "Copy"}
+		if err := c.startTemplate(t.Context(), &req, name); err != nil {
+			t.Fatal(err)
+		}
+		req.Source += "<!-- changed -->"
+		if _, err := c.commitCreation(t.Context(), req, serve.Door{}); err == nil {
+			t.Fatal("accepted changed source", name)
+		}
+		if _, err := c.pageID(t.Context(), req.Page); err == nil {
+			t.Fatal("copy survived refusal")
+		}
+	}
+	for _, args := range [][]string{{"--template", "starter"}, {"--html", "--reason", "Test", "--template", "starter", "--layout", "column"}, {"--html", "--reason", "Test", "--template", "starter", "--file", "-"}} {
+		if err := c.local(t.Context(), append([]string{"page", "create", "--title", "Invalid"}, args...)); err == nil {
+			t.Fatal(args)
+		}
+	}
+}

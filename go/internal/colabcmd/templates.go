@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
+
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -166,47 +167,8 @@ func (c *command) saveTemplate(ctx context.Context, selector string, args []stri
 	return c.print(out)
 }
 
-// Built-ins are staged from the same HTML sources as Rust. The generated
-// starter supplies style, but the layout owns the frame and examples.
 func (c *command) builtInSource(name string) (string, error) {
-	if c.app == nil {
-		return "", serve.ErrUnavailable
-	}
-	raw, err := fs.ReadFile(c.app, "templates/"+name+".html")
-	if err != nil {
-		return "", err
-	}
-	guide, err := fs.ReadFile(c.app, "skills/tmt-colab/references/page-style.md")
-	if err != nil {
-		return "", err
-	}
-	const frame = "  body {\n    max-width: 1280px;\n    margin: 0 auto;\n    padding: 16px;\n  }\n"
-	_, region, marked := strings.Cut(string(guide), "<!-- BEGIN generated page style -->")
-	_, block, opened := strings.Cut(region, "```html\n")
-	starter, _, closed := strings.Cut(block, "```")
-	style, _, examples := strings.Cut(starter, "<!-- Examples to copy")
-	if !marked || !opened || !closed || !examples || !strings.Contains(style, frame) {
-		return "", serve.ErrUnavailable
-	}
-	source := strings.ReplaceAll(string(raw), "{{style}}", strings.TrimRightFunc(strings.Replace(style, frame, "", 1), unicode.IsSpace))
-	var b strings.Builder
-	ids := map[string]string{}
-	for {
-		part, rest, ok := strings.Cut(source, "{{uuid:")
-		b.WriteString(part)
-		if !ok {
-			return b.String(), nil
-		}
-		key, after, ok := strings.Cut(rest, "}}")
-		if !ok || key == "" {
-			return "", serve.ErrUnavailable
-		}
-		if ids[key] == "" {
-			ids[key] = newID()
-		}
-		b.WriteString(ids[key])
-		source = after
-	}
+	return serve.BuiltInSource(c.app, name, "Your agent name", newID, "")
 }
 
 func (c *command) showTemplate(ctx context.Context, selector string) error {
@@ -300,4 +262,41 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 		_, err = fmt.Fprintf(c.stderr, "The default template %s no longer exists. Page create uses starter. Run tmt colab template default --reset.\n", clistyle.Escape(list.Gone))
 	}
 	return err
+}
+
+func (c *command) startTemplate(ctx context.Context, req *serve.Create, selector string) error {
+	row, gone, err := serve.StartTemplate(ctx, c.root, c.exe, selector)
+	if err != nil {
+		return err
+	}
+	if gone != "" && c.stderr != nil {
+		fmt.Fprintln(c.stderr, "Default template unavailable, using starter.")
+	}
+	req.Template, req.TemplatePage = row.Name, row.ID
+	req.Layout = object{"kind": row.Layout}
+	if row.ID == "" {
+		source, err := serve.BuiltInSource(c.app, row.Name, req.CreatorName(), newID, "")
+		req.Source = source
+		return err
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		v, err := o.Read(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		tpl, err := v.Template()
+		if err != nil || tpl.Name != row.Name {
+			return errors.New("COLAB_TEMPLATE_CHANGED")
+		}
+		meta, _ := v.Content["meta"].(object)
+		if meta["layout"] == nil {
+			return errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
+		}
+		req.Layout["kind"] = meta["layout"]
+		if reason := meta["layoutReason"]; reason != nil {
+			req.Layout["reason"] = reason
+		}
+		req.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, req.CreatorName())
+		return err
+	})
 }

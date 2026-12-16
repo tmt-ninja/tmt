@@ -159,3 +159,18 @@ func TestSummaryProjectionDeadlineAndOverlappingUnicode(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateAgentSourceRanges(t *testing.T) {
+	const literal = `<!-- <tmt-read data-agent=old> --><script>"<tmt-review>"</script>`
+	const source = literal + `<tmt-read title="data-agent=old" DATA-Agent='old'></tmt-read><tmt-review data-agent hidden></tmt-review><tmt-question data-id="10000000-0000-4000-8000-000000000001"></tmt-question><tmt-read data-agent="unfinished"`
+	const name = `a & "b"`
+	const want = literal + `<tmt-read title="data-agent=old" DATA-Agent="a &amp; &quot;b&quot;"></tmt-read><tmt-review data-agent="a &amp; &quot;b&quot;" hidden></tmt-review><tmt-question data-agent="a &amp; &quot;b&quot;" data-id="10000000-0000-4000-8000-000000000001"></tmt-question><tmt-read data-agent="unfinished"`
+	got, err := RewriteTemplateAgents(source, name)
+	if err != nil || got != want {
+		t.Fatal(got, err)
+	}
+	anon, err := RewriteTemplateAgents(got, "")
+	if err != nil || anon != literal+`<tmt-read title="data-agent=old"></tmt-read><tmt-review hidden></tmt-review><tmt-question data-id="10000000-0000-4000-8000-000000000001"></tmt-question><tmt-read data-agent="unfinished"` {
+		t.Fatal(anon, err)
+	}
+}
