@@ -3,7 +3,6 @@ package ops
 import (
 	"math"
 	"math/bits"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ type boardPulse struct {
 	numbers [3]pulseNumber
 	rail    pulseRail
 	base    *tui.Buffer
+	outputs [2]*tui.Buffer
 	bars    []pulseBar
 	routes  []pulseRoute
 }
@@ -345,6 +345,8 @@ func (b *BoardSession) capturePulse(frame *tui.Buffer) *tui.Buffer {
 	return b.app.replayPulse()
 }
 
+// Animate borrows a frame until the next frame has been diffed. The terminal
+// keeps the previous output while painting the current one.
 // Animate only uses held data. Counters change less often than moving
 // lights and require relayout of the aggregate digits.
 func (b *BoardSession) Animate(now uint64) *tui.Buffer {
@@ -366,18 +368,22 @@ func (b *BoardSession) Animate(now uint64) *tui.Buffer {
 
 func (a *boardApp) replayPulse() *tui.Buffer {
 	p := &a.pulse
-	out := *p.base
-	out.Content = slices.Clone(out.Content)
+	out := p.outputs[0]
+	if out == nil || out.Area != p.base.Area {
+		out = &tui.Buffer{Area: p.base.Area, Content: make([]tui.BufferCell, len(p.base.Content))}
+	}
+	p.outputs[0], p.outputs[1] = p.outputs[1], out
+	copy(out.Content, p.base.Content)
 	for _, n := range p.numbers {
 		if n.running(a.nowMS) {
-			n.paint(&out, ptr(n.value(a.nowMS)))
+			n.paint(out, ptr(n.value(a.nowMS)))
 		}
 	}
 	bright := a.role(clistyle.RoleText).WithoutModifier(tui.ModifierDim).WithModifier(tui.ModifierBold)
-	p.rail.paint(&out, a.nowMS, bright, a.role(clistyle.RoleWorking))
+	p.rail.paint(out, a.nowMS, bright, a.role(clistyle.RoleWorking))
 	for _, bar := range p.bars {
-		bar.paint(&out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
+		bar.paint(out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
 	}
-	a.paintFlowMotion(&out, bright)
-	return &out
+	a.paintFlowMotion(out, bright)
+	return out
 }

@@ -288,9 +288,12 @@ func TestPulseGlobeDelivery(t *testing.T) {
 		t.Fatal("missing live path")
 	}
 	r := a.pulse.routes[0]
+	if first.Content[r.ports[0]].Symbol != "◉" {
+		t.Fatal("send missing")
+	}
 	middle, last := b.Animate(now+270), b.Animate(now+580)
-	if first.Content[r.ports[0]].Symbol != "◉" || middle.Content[r.path[270*len(r.path)/567]].Symbol != "●" || last.Content[r.ports[1]].Symbol != "◉" {
-		t.Fatal("send, flight or arrival missing")
+	if middle.Content[r.path[270*len(r.path)/567]].Symbol != "●" || last.Content[r.ports[1]].Symbol != "◉" {
+		t.Fatal("flight or arrival missing")
 	}
 	for _, age := range []uint64{0, 270, 580} {
 		frame := b.Animate(now + age)

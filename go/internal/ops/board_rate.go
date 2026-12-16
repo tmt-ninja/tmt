@@ -1,5 +1,7 @@
 package ops
 
+import "maps"
+
 // The board's token rate (board/rate.rs): closed public history and live
 // consumption counters share one per-identity ring of five-second buckets.
 // No provider files, context-window subtraction or in-flight estimate.
@@ -127,7 +129,20 @@ type rateAttribution struct {
 	parts    map[uint16]uint64
 }
 
+// Only bucket writes advance the ring generation. A repeated observation in
+// the same slot can update the sample time without changing any chart cells.
+type rateProjection struct {
+	generation, at, through uint64
+	window                  TokenWindow
+	reading                 rateReading
+	covered                 uint64
+	evidence                bool
+}
+
 type rateMember struct {
+	generation     uint64
+	projection     rateProjection
+	activity       activityProjection
 	lastBurn       uint64 // Positive live delta only. History is never a new event.
 	previous       *rateCounter
 	blocked        bool
@@ -168,11 +183,15 @@ func (m *rateMember) observeDriver(resume any) {
 			m.currentDriver = ptr(provider.driver)
 		}
 	}
+	previous := m.account
 	m.account = nil
 	key, hasKey := Str(Path(resume, "consumption", "rateLimits", "account", "key"))
 	label, hasLabel := Str(Path(resume, "consumption", "rateLimits", "account", "label"))
 	if ok && hasKey && hasLabel && validAccountKey(key) && validAccountLabel(label) {
 		m.account = &[2]string{driver, key}
+	}
+	if (previous == nil) != (m.account == nil) || previous != nil && *previous != *m.account {
+		m.generation++
 	}
 }
 
@@ -268,15 +287,21 @@ func (m *rateMember) recorded(slice historySlice, held *[]uint16) rateAttributio
 	return rateAttribution{provider: providerMixed, parts: parts}
 }
 
-func (m *rateMember) providerTokens(bucket rateBucket) map[uint16]uint64 {
-	return providerTokensIn(bucket, m.providerSplits)
-}
-
 func (m *rateMember) reset(index int, slot uint64) {
 	if old := m.buckets[index].slot; old != nil {
 		delete(m.providerSplits, *old)
 	}
+	m.generation++
 	m.buckets[index] = rateBucket{slot: ptr(slot)}
+}
+
+func (m *rateMember) observeSlot(index int, evidence, gap bool) {
+	bucket := &m.buckets[index]
+	if evidence && !bucket.evidence || gap && !bucket.gap {
+		m.generation++
+		bucket.evidence = bucket.evidence || evidence
+		bucket.gap = bucket.gap || gap
+	}
 }
 
 func (m *rateMember) interval(sampled *uint64, now uint64, evidence, gap bool, tokens uint64, provider rateProvider, slots int) {
@@ -300,21 +325,20 @@ func (m *rateMember) interval(sampled *uint64, now uint64, evidence, gap bool, t
 		if bucket := m.buckets[index]; bucket.slot == nil || *bucket.slot != slot {
 			m.reset(index, slot)
 		}
-		m.buckets[index].evidence = m.buckets[index].evidence || evidence
-		m.buckets[index].gap = m.buckets[index].gap || gap
+		m.observeSlot(index, evidence, gap)
 	}
 	index := int(end % uint64(slots))
 	if bucket := m.buckets[index]; bucket.slot == nil || *bucket.slot != end {
 		m.reset(index, end)
 	}
-	portions := m.providerTokens(m.buckets[index])
 	bucket := &m.buckets[index]
-	bucket.evidence = bucket.evidence || evidence
-	bucket.gap = bucket.gap || gap
+	m.observeSlot(index, evidence, gap)
 	if tokens > 0 {
+		m.generation++
 		if bucket.tokens == 0 || bucket.provider == provider {
 			bucket.provider = provider
 		} else {
+			portions := maps.Collect(providerTokensIn(*bucket, m.providerSplits))
 			if provider.kind == 1 {
 				portions[provider.driver] += tokens
 			}
@@ -342,7 +366,15 @@ func (m *rateMember) reading(now uint64, window TokenWindow) (rateReading, uint6
 	windowMS := uint64(window)
 	span := min(satSub64(now, *m.began), windowMS)
 	end, count := now/rateSlotMS, windowMS/rateSlotMS
-	reading := rateReading{partial: span < windowMS, span: span}
+	p := &m.projection
+	if p.generation == m.generation && p.window == window && p.at <= now && now <= p.through {
+		reading := p.reading
+		reading.span, reading.partial = span, reading.partial || span < windowMS
+		return reading, p.covered, p.evidence
+	}
+	// A history interval may cross the rolling cutoff before the slot ends.
+	through := now + (rateSlotMS - 1 - now%rateSlotMS)
+	reading := rateReading{}
 	evidence := false
 	observed, covered := uint64(0), uint64(0)
 	for _, bucket := range m.buckets {
@@ -351,6 +383,9 @@ func (m *rateMember) reading(now uint64, window TokenWindow) (rateReading, uint6
 		}
 		cut := bucket.sourceFrom != nil && *bucket.sourceFrom < satSub64(now, windowMS)
 		if !cut {
+			if bucket.sourceFrom != nil && *bucket.sourceFrom <= now {
+				through = min(through, *bucket.sourceFrom+windowMS)
+			}
 			reading.tokens += bucket.tokens
 			evidence = evidence || bucket.tokens > 0
 		}
@@ -362,6 +397,8 @@ func (m *rateMember) reading(now uint64, window TokenWindow) (rateReading, uint6
 		observed++
 	}
 	reading.partial = reading.partial || observed < count
+	*p = rateProjection{generation: m.generation, window: window, at: now, through: through, reading: reading, covered: covered, evidence: evidence}
+	reading.span, reading.partial = span, reading.partial || span < windowMS
 	return reading, covered, evidence
 }
 
@@ -399,6 +436,7 @@ func (r *boardRate) seed(input rateInput, seeds map[string]*historySeed, now uin
 			state.previous, state.blocked = nil, true
 			continue
 		}
+		state.generation++
 		state.reporter = state.reporter || seed.reporting
 		if seed.available != nil {
 			began := *seed.available
@@ -600,53 +638,56 @@ func (r *boardRate) memberActivity(id string, now uint64, window TokenWindow, ba
 	return rateTrend(members, now, window, bars, true)
 }
 
-// memberOpenKnown is whether a continuously observed member has a known
-// empty open interval from from through now.
-func (r *boardRate) memberOpenKnown(id string, from, now uint64) bool {
-	member := r.members[id]
-	if member == nil || !member.reporter || member.blocked || member.previous == nil || !member.previous.complete ||
-		member.began == nil || *member.began > from || member.sampled == nil {
-		return false
-	}
+func (member *rateMember) hasGap(from, now uint64) bool {
 	for _, bucket := range member.buckets {
 		if bucket.gap && bucket.slot != nil && *bucket.slot >= from/rateSlotMS && *bucket.slot <= now/rateSlotMS {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func rateTrend(members []*rateMember, now uint64, window TokenWindow, bars int, wholeCells bool) []*float64 {
-	barSlots := ceilDiv(uint64(window)/rateSlotMS, uint64(bars))
-	end := now / rateSlotMS
 	trend := make([]*float64, bars)
-	for index := range bars {
-		back := uint64(bars-1-index) * barSlots
-		if back > end {
-			continue
-		}
-		last := end - back
-		first := satSub64(last, barSlots-1)
-		tokens, evidence := uint64(0), false
-		for _, member := range members {
-			for _, bucket := range member.buckets {
-				if bucket.slot == nil || *bucket.slot < first || *bucket.slot > last {
+	if bars == 0 {
+		return trend
+	}
+	barSlots := max(1, ceilDiv(uint64(window)/rateSlotMS, uint64(bars)))
+	end, from := now/rateSlotMS, satSub64(now, uint64(window))
+	// Distance from the open slot assigns each bucket to exactly one bar.
+	// Keep integer sums until all members have contributed.
+	type bin struct {
+		tokens uint64
+		value  float64
+	}
+	bins := make([]bin, bars)
+	for _, member := range members {
+		for i := range member.buckets {
+			bucket := &member.buckets[i]
+			if bucket.slot == nil || *bucket.slot > end {
+				continue
+			}
+			back := (end - *bucket.slot) / barSlots
+			if back >= uint64(bars) {
+				continue
+			}
+			if wholeCells && bucket.history {
+				first := satSub64(end-back*barSlots, barSlots-1)
+				if bucket.sourceFrom == nil || *bucket.sourceFrom < first*rateSlotMS {
 					continue
 				}
-				if wholeCells && bucket.history && (bucket.sourceFrom == nil || *bucket.sourceFrom < first*rateSlotMS) {
-					continue
-				}
-				if bucket.sourceFrom == nil || *bucket.sourceFrom >= satSub64(now, uint64(window)) {
-					tokens += bucket.tokens
-					evidence = evidence || bucket.tokens > 0
-				}
-				evidence = evidence || bucket.evidence
+			}
+			index := bars - 1 - int(back)
+			if bucket.sourceFrom == nil || *bucket.sourceFrom >= from {
+				bins[index].tokens += bucket.tokens
+			}
+			if bucket.evidence || bins[index].tokens > 0 {
+				trend[index] = &bins[index].value
 			}
 		}
-		if evidence {
-			value := float64(tokens)
-			trend[index] = &value
-		}
+	}
+	for i := range bins {
+		bins[i].value = float64(bins[i].tokens)
 	}
 	return trend
 }

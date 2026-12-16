@@ -72,3 +72,81 @@ func TestClosedSeedAndOpenLiveDeltaNeverRecountCumulativeTokens(t *testing.T) {
 		t.Fatalf("hour = %+v", hour)
 	}
 }
+
+func TestRateTrendSlidingSlotEdges(t *testing.T) {
+	// At slot 20 the three bars cover 9–12, 13–16 and 17–20.
+	slot := func(n uint64) *uint64 { return &n }
+	members := []*rateMember{
+		{buckets: []rateBucket{
+			{}, {slot: slot(8), tokens: 100}, {slot: slot(9), evidence: true},
+			{slot: slot(13), tokens: 4, history: true, sourceFrom: slot(12 * rateSlotMS)},
+			{slot: slot(17), tokens: 7}, {slot: slot(21), tokens: 100},
+		}},
+		{buckets: []rateBucket{{slot: slot(20), tokens: 2}, {slot: slot(17), tokens: 1}}},
+	}
+	check := func(now uint64, whole bool, want ...int) {
+		t.Helper()
+		got := rateTrend(members, now*rateSlotMS, 60_000, len(want), whole)
+		for i, n := range want {
+			actual := -1.0
+			if got[i] != nil {
+				actual = *got[i]
+			}
+			if actual != float64(n) {
+				t.Fatalf("slot %d whole=%v bar %d: got %v want %d (-1 unknown)", now, whole, i, actual, n)
+			}
+		}
+	}
+	check(20, true, 0, -1, 10)
+	check(20, false, 0, 4, 10)
+	check(21, true, 4, 8, 102)
+}
+
+func TestProviderTokensSingleDriverAllocations(t *testing.T) {
+	bucket := rateBucket{provider: providerDriver(3), tokens: 27}
+	var got uint64
+	allocs := testing.AllocsPerRun(100, func() {
+		got = 0
+		for driver, tokens := range providerTokensIn(bucket, nil) {
+			if driver == 3 {
+				got += tokens
+			}
+		}
+	})
+	if got != 27 || allocs != 0 {
+		t.Fatalf("single driver delivered %d tokens with %.0f allocations", got, allocs)
+	}
+}
+
+func TestMeterProjectionFreshness(t *testing.T) {
+	r := newBoardRate(60_000)
+	m := &boardMeter{rate: r}
+	member := r.member("worker")
+	member.began, member.reporter = ptr(uint64(0)), true
+	record := func(now, tokens uint64) {
+		member.interval(member.sampled, now, true, false, tokens, providerDriver(0), r.slots)
+	}
+	record(60_000, 3)
+	first := m.memberTrendWindow("worker", 60_000, 60_000, 12)
+	record(60_100, 0)
+	if same := m.memberTrendWindow("worker", 60_100, 60_000, 12); &same[0] != &first[0] {
+		t.Fatal("unchanged sample discarded the trend")
+	}
+	record(60_200, 4)
+	changed := m.memberTrendWindow("worker", 60_200, 60_000, 12)
+	if changed[11] == nil || *changed[11] != 7 || *first[11] != 3 {
+		t.Fatal("same-slot increase was stale or rewrote the prior projection")
+	}
+	next := m.memberTrendWindow("worker", 65_000, 60_000, 12)
+	if next[10] == nil || *next[10] != 7 || next[11] != nil {
+		t.Fatal("five-second slot did not advance")
+	}
+	history := &rateMember{began: ptr(uint64(0)), buckets: []rateBucket{{
+		slot: ptr(uint64(2)), history: true, evidence: true, tokens: 8, sourceFrom: ptr(uint64(5000)),
+	}}}
+	at, _, _ := history.reading(65_000, 60_000)
+	after, _, _ := history.reading(65_001, 60_000)
+	if at.tokens != 8 || after.tokens != 0 {
+		t.Fatal("history stayed visible past the rolling cutoff inside the slot")
+	}
+}

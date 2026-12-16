@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -220,6 +222,59 @@ func (w *OpsWorkspace) memberHasChildren(target OpsTarget, roster *OpsRoster) bo
 	})
 }
 
+// treeProjection holds the ordered tree before unread sorting and terminal
+// insertion. The roster owner advances generation when row content changes.
+// Fold and visibility maps are edited in place, so keep independent snapshots.
+type treeProjection struct {
+	valid            bool
+	generation       uint64
+	query            string
+	order            boardOrder
+	pool, reveal     bool
+	scope            []string
+	expanded, hidden map[string]bool
+	folded           map[OpsTarget]bool
+	placements       Placements
+	rows             []OpsTreeRow
+}
+
+func samePlacement(a, b MemberOrder) bool {
+	return slices.EqualFunc(a, b, func(x, y placementEntry) bool {
+		return x.member == y.member && sameParent(x.parent, y.parent)
+	})
+}
+
+func (p *treeProjection) project(w *OpsWorkspace, roster *OpsRoster, preferences OpsPreferences, generation uint64, draft *placementDraft) []OpsTreeRow {
+	// Lifted rows change on every move and must never enter the saved order.
+	if draft != nil {
+		return w.projectRows(roster, preferences, w.Query, false, draft)
+	}
+	order := w.treeOrder(preferences)
+	if p.valid && p.generation == generation && p.query == w.Query && p.order == order &&
+		p.pool == w.PoolExpanded && p.reveal == w.Visibility.RevealHidden && slices.Equal(p.scope, w.Visibility.Scope) &&
+		maps.Equal(p.expanded, w.Expanded) && maps.Equal(p.hidden, preferences.Hidden) &&
+		maps.Equal(p.folded, w.FoldedMembers) && maps.EqualFunc(p.placements, w.Placements, samePlacement) {
+		return p.rows
+	}
+	*p = treeProjection{
+		valid: true, generation: generation, query: w.Query, order: order, pool: w.PoolExpanded, reveal: w.Visibility.RevealHidden,
+		scope: slices.Clone(w.Visibility.Scope), expanded: maps.Clone(w.Expanded), hidden: maps.Clone(preferences.Hidden),
+		folded: maps.Clone(w.FoldedMembers), placements: maps.Clone(w.Placements),
+		rows: w.projectRows(roster, preferences, w.Query, false, nil),
+	}
+	for key, entries := range p.placements {
+		p.placements[key] = slices.Clone(entries)
+	}
+	return p.rows
+}
+
+func (w *OpsWorkspace) treeOrder(preferences OpsPreferences) boardOrder {
+	if w.order != nil {
+		return *w.order
+	}
+	return boardOrder{preferences.Sort, preferences.Reversed}
+}
+
 func (w *OpsWorkspace) rows(roster *OpsRoster, preferences OpsPreferences) []OpsTreeRow {
 	return w.projectRows(roster, preferences, w.Query, false, nil)
 }
@@ -272,10 +327,7 @@ func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences
 			squads = append(squads, squad)
 		}
 	}
-	order := boardOrder{preferences.Sort, preferences.Reversed}
-	if w.order != nil {
-		order = *w.order
-	}
+	order := w.treeOrder(preferences)
 	less := func(a, b *OpsSquad) bool {
 		compare := 0
 		switch order.agents {

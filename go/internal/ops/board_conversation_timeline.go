@@ -56,6 +56,8 @@ type convPaint struct {
 	keepable  []keepableReply
 	paneStart *int
 	nextLink  int
+	// Keep at most the last transcript while assembling its replacement.
+	previous, bodiesByText map[string]*mdMapped
 	// copy is where each row came from, for copying a selection as source;
 	// authors who wrote each message row, where the transcript knows.
 	copy    copyMap
@@ -147,7 +149,20 @@ func (p *convPaint) fenceStrip(fence mdFence) {
 // body is a message body from source; author, when known, is whom a quote
 // of its rows credits.
 func (p *convPaint) body(text string, muted bool, author string, source noteSource) (int, int) {
-	mapped := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+	// Cache only the current transcript. Geometry, links, authors and copy
+	// offsets are rebuilt per occurrence, even for duplicate message bodies.
+	mapped := p.bodiesByText[text]
+	if mapped == nil {
+		mapped = p.previous[text]
+		if mapped == nil {
+			body := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+			mapped = &body
+		}
+		if p.bodiesByText == nil {
+			p.bodiesByText = make(map[string]*mdMapped)
+		}
+		p.bodiesByText[text] = mapped
+	}
 	message := len(p.copy.messages)
 	p.copy.messages = append(p.copy.messages, sanitize(text))
 	codes := mapped.codeOrigins
@@ -210,7 +225,7 @@ func (p *convPaint) finish() *renderedTranscript {
 	if p.clock != nil {
 		deadline = p.clock.deadline
 	}
-	return &renderedTranscript{deadline: deadline, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+	return &renderedTranscript{deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
@@ -435,7 +450,7 @@ func (s *convSession) timelineCapture(response string) *sendCapture {
 
 // timelineTranscript paints the committed stream, interleaving the legacy
 // observations by their clocks.
-func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.Glyphs, inventory *boardInventory, work workReferences) *renderedTranscript {
+func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.Glyphs, inventory *boardInventory, work workReferences, previous map[string]*mdMapped) *renderedTranscript {
 	page := &timelinePage{}
 	if s.paneOutput.kind == observationObserved {
 		page = &timelinePage{coverage: s.paneOutput.page.coverage, capture: s.paneOutput.page.capture}
@@ -448,7 +463,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	// and is rebuilt once that passes.
 	clock := frameClock{}
 	clock.begin()
-	paint := &convPaint{width: width, look: look, glyphs: glyphs, readOnly: context.readOnly, inventory: inventory, work: work, originals: map[string][2]int{}, clock: &clock}
+	paint := &convPaint{previous: previous, width: width, look: look, glyphs: glyphs, readOnly: context.readOnly, inventory: inventory, work: work, originals: map[string][2]int{}, clock: &clock}
 	if page.coverage.olderDropped && s.paneOutput.kind == observationObserved && s.paneOutput.page.cursor() == nil {
 		if context.droppedAge != nil {
 			paint.notice("○ older answers not kept · at or before " + *context.droppedAge)

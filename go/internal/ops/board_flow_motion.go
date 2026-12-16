@@ -69,7 +69,7 @@ func flowRibbon(symbol string) string {
 		return symbol
 	}
 	dots := ch - 0x2800
-	return string(ch | (dots&0x1b)<<1 | (dots&0x24)>>1 | (dots&0x40)>>4 | (dots&0x80)>>2)
+	return flowBraille[dots|(dots&0x1b)<<1|(dots&0x24)>>1|(dots&0x40)>>4|(dots&0x80)>>2]
 }
 
 func (a *boardApp) paintFlowMotion(out *tui.Buffer, bright tui.Style) {

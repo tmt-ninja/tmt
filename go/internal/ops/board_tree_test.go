@@ -91,3 +91,39 @@ func TestDuplicateNamesSortByUUIDAndTheLeadIsFirst(t *testing.T) {
 		t.Fatal(targetsOf(rows))
 	}
 }
+
+func TestTreeProjectionInputs(t *testing.T) {
+	roster := treeRoster()
+	w := OpsWorkspace{Expanded: map[string]bool{"room": true}, Placements: Placements{"room": {{member: "lead"}, {member: "one"}}}}
+	prefs := defaultPreferences()
+	prefs.Hidden = map[string]bool{}
+	var projection treeProjection
+	gen := uint64(1)
+	rows := func() []OpsTreeRow { return projection.project(&w, roster, prefs, gen, nil) }
+	check := func() {
+		t.Helper()
+		if got, want := rows(), w.rows(roster, prefs); !reflect.DeepEqual(got, want) {
+			t.Fatalf("projection %+v, want %+v", got, want)
+		}
+	}
+	check()
+	if n := testing.AllocsPerRun(50, func() { rows() }); n != 0 {
+		t.Fatalf("unchanged tree allocated %.0f times", n)
+	}
+	w.Placements["room"][1].parent = ptr("lead")
+	check()
+	w.FoldedMembers = map[OpsTarget]bool{memberTarget(ptr("room"), "lead"): true}
+	check()
+	w.Query = "Alice"
+	check()
+	w.Query = ""
+	w.Expanded["room"] = false
+	check()
+	prefs.Hidden["room"] = true
+	check()
+	w.Visibility.RevealHidden = true
+	check()
+	roster.Squads[0].Name = "renamed"
+	gen++
+	check()
+}

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -47,6 +48,11 @@ type rateView struct {
 }
 
 type boardApp struct {
+	usageCache usageProjection
+	rosterGen  uint64
+	tree       treeProjection
+	keyTable   bindingProjection
+
 	view      *boardView
 	loading   bool // a switch is pending: shown != current
 	tab       OpsTab
@@ -263,14 +269,14 @@ func (a *boardApp) overviewPanels() Panels {
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.overviewPanels()
 	}
-	return defaultPanels(overviewPanelKind)
+	return overviewDefaults
 }
 
 func (a *boardApp) digestPanels() Panels {
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.digestPanels()
 	}
-	return defaultPanels(digestPanelKind)
+	return digestDefaults
 }
 
 func (a *boardApp) collapsedPanes() map[Pane]bool {
@@ -322,10 +328,11 @@ func (a *boardApp) rows() []OpsTreeRow {
 		return a.activityRows(snapshot)
 	}
 	draft := a.moving.draft()
-	rows := a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, draft)
+	rows := a.tree.project(&a.workspace, &snapshot.Roster, snapshot.Preferences, a.rosterGen, draft)
 	// Unread members lead their siblings where no saved or drafted order
 	// owns the group.
 	if unread := a.unreadIdentities(); len(unread) > 0 {
+		rows = slices.Clone(rows)
 		group := func(row OpsTreeRow) (*string, bool) {
 			if row.Target.Kind != TargetMember {
 				return nil, false
@@ -559,20 +566,24 @@ func mustParseAction(line string) *Action {
 	return action
 }
 
+var (
+	agentActions     = Bindings{"b": presetAction("cycle-activity-window")}
+	recipientActions = Bindings{"b": agentActions["b"], "enter": presetAction("talk"), hostActionKey: presetAction("jump")}
+	activityActions  = Bindings{"o": presetAction("digest"), "u": presetAction("savings-unit")}
+)
+
+func factoryActions(tab OpsTab, target bool) Bindings {
+	if tab == TabActivity {
+		return activityActions
+	}
+	if target {
+		return recipientActions
+	}
+	return agentActions
+}
+
 func (a *boardApp) factoryActions() Bindings {
-	keys := Bindings{}
-	if a.tab == TabAgents {
-		keys["b"] = mustParseAction("cycle-activity-window")
-		if a.messageTarget() != nil {
-			keys["enter"] = mustParseAction("talk")
-			keys[hostActionKey] = mustParseAction("jump")
-		}
-	}
-	if a.tab == TabActivity {
-		keys["o"] = mustParseAction("digest")
-		keys["u"] = mustParseAction("savings-unit")
-	}
-	return keys
+	return factoryActions(a.tab, a.tab == TabAgents && a.messageTarget() != nil)
 }
 
 func sameAction(a, b *Action) bool {
@@ -581,22 +592,9 @@ func sameAction(a, b *Action) bool {
 
 func (a *boardApp) effectiveBindings() Bindings {
 	scope := a.scope()
-	keys := Bindings{}
-	for event, action := range a.contextKeys(a.workspace.Selected, scope, a.selectedHost()).Bindings {
-		keys[event] = action
-	}
-	if sources := a.bindingSources(scope); sources != nil {
-		defaults := defaultBindings(scope)
-		for event, action := range a.factoryActions() {
-			source, sourced := sources[event]
-			unchanged := keys[event] == nil && defaults[event] == nil || sameAction(keys[event], defaults[event])
-			factory := event == "i" || event == hostActionKey || a.tab == TabActivity && event == "u" || a.tab == TabAgents && event == "b"
-			if unchanged && (sourced && source == "workspace default" || factory && !sourced) {
-				keys[event] = action
-			}
-		}
-	}
-	return keys
+	input := a.contextKeys(a.workspace.Selected, scope, a.selectedHost())
+	target := input.Sources != nil && a.tab == TabAgents && a.messageTarget() != nil
+	return a.keyTable.resolve(input, a.tab, scope, target)
 }
 
 func uiIs(action *Action, names ...string) bool {
@@ -613,7 +611,7 @@ func uiIs(action *Action, names ...string) bool {
 
 // bindings are the frame's active workspace keys.
 func (a *boardApp) bindings() Bindings {
-	keys := a.effectiveBindings()
+	keys := maps.Clone(a.effectiveBindings())
 	drop := func(names ...string) {
 		for event, action := range keys {
 			if uiIs(action, names...) {

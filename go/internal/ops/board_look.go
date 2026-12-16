@@ -51,9 +51,11 @@ func (l Look) keycap(selected bool) tui.Style {
 // sanitize keeps only displayable text.
 func sanitize(text string) string { return ptyprotocol.SanitizeOutput([]byte(text)) }
 
+var singleLineReplacer = strings.NewReplacer("\n", " ", "\u2028", " ", "\u2029", " ")
+
 // singleLine sanitizes a label onto one display row.
 func singleLine(text string) string {
-	return strings.NewReplacer("\n", " ", " ", " ", " ", " ").Replace(sanitize(text))
+	return singleLineReplacer.Replace(sanitize(text))
 }
 
 // fit truncates text to width display cells.

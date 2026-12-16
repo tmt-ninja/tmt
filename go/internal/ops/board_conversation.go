@@ -101,6 +101,7 @@ type keepableReply struct {
 type renderedTranscript struct {
 	// deadline: when the transcript's clock-derived text next changes.
 	deadline        uint64
+	bodiesByText    map[string]*mdMapped
 	paneStart       *int
 	width           int
 	look            Look
@@ -426,15 +427,18 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	}
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
-	changed := s.stale || rendered == nil || rendered.width != width || rendered.look != look || rendered.glyphs != glyphs ||
-		rendered.identities != inventory || rendered.generation != inventory.generation || !sameWork(rendered.work, work) ||
-		nowMS() >= rendered.deadline
-	if !changed {
+	sameInputs := rendered != nil && rendered.width == width && rendered.look == look && rendered.glyphs == glyphs &&
+		rendered.identities == inventory && rendered.generation == inventory.generation && sameWork(rendered.work, work)
+	if sameInputs && !s.stale && nowMS() < rendered.deadline {
 		a.clock.changesAt(rendered.deadline)
 		return false
 	}
-	defer func() { a.clock.changesAt(s.rendered.deadline) }()
-	transcript := s.timelineTranscript(width, look, glyphs, inventory, work)
+	var previous map[string]*mdMapped
+	if sameInputs {
+		previous = rendered.bodiesByText
+	}
+	transcript := s.timelineTranscript(width, look, glyphs, inventory, work, previous)
+	a.clock.changesAt(transcript.deadline)
 	anchorSources := slices.Clone(transcript.mapped.sources)
 	transcript.mapped.sources = make([]int, len(transcript.mapped.lines))
 	for index := range transcript.mapped.sources {

@@ -319,12 +319,21 @@ func drawFlowPath(b *tui.Buffer, x, end, top, from, to uint16, hue tui.Style) []
 	return path
 }
 
+// Share the finite braille alphabet across chart strokes and moving crests.
+var flowBraille = func() [256]string {
+	var glyphs [256]string
+	for i := range glyphs {
+		glyphs[i] = string(rune(0x2800 + i))
+	}
+	return glyphs
+}()
+
 func flowDot(cell *tui.BufferCell, px, py int, hue tui.Style) {
 	prev, _ := utf8.DecodeRuneInString(cell.Symbol)
 	if prev < 0x2800 || prev >= 0x2900 {
 		prev = 0x2800
 	}
 	bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
-	cell.SetSymbol(string(prev | bit))
+	cell.SetSymbol(flowBraille[(prev-0x2800)|bit])
 	cell.SetStyle(hue)
 }

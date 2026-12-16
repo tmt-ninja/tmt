@@ -590,21 +590,16 @@ func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) 
 
 // renderWorkspace paints the Agents body: the Usage band, the list and
 // its divider; the conversation pane joins with agents_focus.
-func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
-	if a.tab == TabActivity {
-		a.renderActivity(buffer, area)
-		return
-	}
-	if whole, ok := a.agentsBody(area); ok && a.tab == TabAgents && whole.placement.conversation == nil && a.composerProjection() != nil {
-		// Without a conversation pane the composer takes the body's last rows.
-		height := min(composerRows(a.composerProjection().text, satSub16(area.Width, composerGutter*2), composerPadded(a.screen.Height)), area.Height)
-		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-height, satSub16(area.Width, composerGutter*2), height)
-		a.inputBand = &band
-		area.Height -= height
-	}
-	layout, ok := a.agentsBody(area)
-	if !ok || a.tab != TabAgents {
-		return
+func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout agentsBody) {
+	if layout.placement.conversation == nil {
+		if composer := a.composerProjection(); composer != nil {
+			// Without a conversation pane the composer takes the body's last rows.
+			height := min(composerRows(composer.text, satSub16(area.Width, composerGutter*2), composerPadded(a.screen.Height)), area.Height)
+			band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-height, satSub16(area.Width, composerGutter*2), height)
+			a.inputBand = &band
+			area.Height -= height
+			layout, _ = a.agentsBody(area)
+		}
 	}
 	a.renderUsagePanel(buffer, layout.usage, a.nowMS)
 	if layout.usage.Height > 1 && a.overviewPanels().Shown(OverviewMonitor) {

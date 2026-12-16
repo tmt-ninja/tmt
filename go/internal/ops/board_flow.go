@@ -199,7 +199,7 @@ func (a *boardApp) flowJob(now time.Time) (LaneJob, bool) {
 	f.reading = true
 	return LaneJob{work: func(core *Core) func(*boardApp) {
 		start := time.Now()
-		doc, err := core.APIWithin("board.flow", Obj("window", window.liveLabel()), 2*time.Second)
+		doc, err := core.BoardAPI().APIWithin("board.flow", Obj("window", window.liveLabel()), 2*time.Second)
 		var result *exchangeTraffic
 		var buckets []uint64
 		if err == nil {

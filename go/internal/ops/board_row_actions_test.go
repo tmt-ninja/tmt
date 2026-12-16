@@ -139,3 +139,24 @@ func TestBoardRowActionsStaleTarget(t *testing.T) {
 		t.Fatal("stale choice reached another row")
 	}
 }
+
+func TestBindingProjectionSettings(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	keys := WorkspaceKeys{Bindings: Bindings{"R": mustParseAction("refresh")}, Sources: map[string]string{}}
+	a.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*a.workspace.Selected: {ScopeMember: keys}}
+	var p bindingProjection
+	resolve := func() Bindings {
+		return p.resolve(keys, a.tab, ScopeMember, true)
+	}
+	if got := resolve(); got["R"] != keys.Bindings["R"] || got["b"] == nil {
+		t.Fatal("expected section override and factory range key")
+	}
+	if n := testing.AllocsPerRun(50, func() { resolve() }); n != 0 {
+		t.Fatalf("unchanged binding table allocated %.0f times", n)
+	}
+	keys.Bindings["R"] = mustParseAction("help")
+	keys.Sources["b"] = "section"
+	if got := resolve(); got["R"] != keys.Bindings["R"] || got["b"] != nil {
+		t.Fatal("in-place binding and source edits must invalidate the table")
+	}
+}
