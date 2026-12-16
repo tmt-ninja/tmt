@@ -44,8 +44,7 @@ func savedAgents(ctx context.Context, core string) ([]savedAgent, error) {
 			Retired            bool
 		}
 	}
-	out, failure := invoke.Run(invoke.Request{Program: core, Args: []string{"ls", "--json"}, Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 4 << 20}, func() bool { return ctx.Err() != nil })
-	if failure != nil || !out.Status.Success() || json.Unmarshal(out.Stdout, &list) != nil || list.Identities == nil {
+	if err := readIdentities(ctx, core, &list); err != nil || list.Identities == nil {
 		return nil, errIdentities
 	}
 	var person struct{ Person *struct{ IdentityID string } }
@@ -338,4 +337,43 @@ func syncFailed(report object) bool {
 		}
 	}
 	return false
+}
+
+func readIdentities(ctx context.Context, core string, list any) error {
+	out, failure := invoke.Run(invoke.Request{Program: core, Args: []string{"ls", "--json"}, Deadline: time.Now().Add(5 * time.Second), MaxStreamBytes: 4 << 20}, func() bool { return ctx.Err() != nil })
+	if failure != nil || !out.Status.Success() || json.Unmarshal(out.Stdout, list) != nil {
+		return errIdentities
+	}
+	return nil
+}
+
+// LockPresence validates the whole public roster before absence can count
+// as retirement. A foreign writer may have identities unknown to this Core.
+func LockPresence(ctx context.Context, core string) (map[string]string, error) {
+	var list struct {
+		Identities []struct {
+			ID, Presence string
+			Session      struct{ Activity struct{ State string } }
+		}
+	}
+	if err := readIdentities(ctx, core, &list); err != nil || list.Identities == nil {
+		return nil, errIdentities
+	}
+	states := map[string]string{}
+	for _, row := range list.Identities {
+		if !colabmodel.ValidCoreID(row.ID) || states[row.ID] != "" {
+			return nil, errIdentities
+		}
+		switch row.Presence {
+		case "active":
+			if row.Session.Activity.State == "ended" {
+				row.Presence = "ended"
+			}
+		case "offline", "unknown":
+		default:
+			return nil, errIdentities
+		}
+		states[row.ID] = row.Presence
+	}
+	return states, nil
 }

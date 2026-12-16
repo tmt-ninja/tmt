@@ -389,7 +389,9 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			return err
 		}
 	}
-	publisher := serve.PublisherLabel(c.core, c.stop.Load)
+	caller, publisher := serve.EditCaller(c.core, c.stop.Load)
+	agent := os.Getenv("TMT_AGENT") != ""
+	var automatic, release []string
 	var findings []pagecheck.Finding
 	var removed, base int
 	var large bool
@@ -445,8 +447,24 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		return edit, nil
 	}
 	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*colabstore.Outcome, error) {
+		if agent && caller != "" {
+			acquired, e := c.acquirePatch(ctx, id, caller, *publisher, revision, finds)
+			if e != nil {
+				return nil, e
+			}
+			if acquired.Changed {
+				automatic = append(automatic, acquired.Locks[0]["lockId"].(string))
+				if guarded {
+					revision = acquired.Revision
+				}
+			}
+		}
 		return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 			edit, e := change(v)
+			if e != nil {
+				return nil, e
+			}
+			release, e = c.patchLocks(ctx, v, w.ID, id, caller, v.Content["html"].(string), edit.Source, agent)
 			if e != nil {
 				return nil, e
 			}
@@ -458,10 +476,11 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		})
 	})
 	if err != nil {
-		return err
+		return c.releasePatch(ctx, id, automatic, nil, err)
 	}
 	receipt := object{"operationId": operation, "pageId": id, "revision": out.Revision, "changed": out.Status == "committed"}
 	publicationReceipt(receipt, out)
+	c.releasePatch(ctx, id, release, receipt, nil)
 	warnings := findingsJSON(findings)
 	if large && receipt["changed"] == true {
 		warnings = append(warnings, object{"code": "large-patch", "message": fmt.Sprintf("This patch replaced %d of %d source bytes (more than half). Prefer smaller anchored patches; use several unique ranges in one commit.", removed, base)})

@@ -128,6 +128,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[1:]
 		if len(args) >= 2 {
 			switch args[0] {
+			case "lock", "unlock":
+				return c.pageLock(ctx, args[0], args[1], args[2:])
 			case "layout", "write":
 				return c.pageEdit(ctx, args[0], args[1], args[2:])
 			case "compact":
@@ -257,6 +259,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		meta, _ := v.Content["meta"].(object)
 		epoch, head := v.ReadHead()
 		out := object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": meta, "blocks": v.Content["blocks"], "usage": usage, "state": manualState(meta), "epoch": epoch, "membershipHead": head}
+		if locks := c.visibleLocks(ctx, v, local); len(locks) > 0 {
+			out["editLocks"] = locks
+		}
 		out["questionStates"], err = o.QuestionStates(ctx, v, false)
 		if err != nil {
 			return err
