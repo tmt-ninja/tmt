@@ -521,7 +521,11 @@ func (c *claudeWorld) unknown() {
 		if transition != nil {
 			value = "'ended'"
 		}
-		c.mutate("UPDATE bindings SET runtime_state='unknown',last_transition=" + value + " WHERE identity_id=(SELECT id FROM identities WHERE name='UnknownProvider')")
+		// The live provider can still be committing its automatic reply.
+		// Match the Docker fixture's better-sqlite3 default lock wait on
+		// this private setup connection only.
+		c.mutate("PRAGMA busy_timeout = 5000",
+			"UPDATE bindings SET runtime_state='unknown',last_transition="+value+" WHERE identity_id=(SELECT id FROM identities WHERE name='UnknownProvider')")
 		msg := "channel with Unknown provider transition " + value
 		requireSubset(c.t, c.jsonCommand("talk", "UnknownProvider", msg, "--detach"), map[string]any{"status": "sent", "pane": s.pane})
 		s.withinFive("channel", "content", msg)
