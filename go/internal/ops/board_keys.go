@@ -455,7 +455,6 @@ func (a *boardApp) workspaceSelect(index int) {
 	}
 	target := rows[min(max(index, 0), len(rows)-1)].Target
 	a.workspace.Selected = &target
-	a.syncNotesPage()
 	a.follow = true
 }
 

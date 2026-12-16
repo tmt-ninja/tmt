@@ -702,6 +702,10 @@ func (a *boardApp) overviewDemand(width, height uint16, now uint64) uint16 {
 		return 0
 	}
 	a.resolveChart(width, now)
+	// The live dashboard already shows provider usage above the workspace.
+	if a.tab == TabAgents && a.instruments(a.screen) {
+		return 1
+	}
 	rows := a.reserveOverviewRows()
 	if width >= 40 && height >= rows+7 {
 		return rows
@@ -720,12 +724,33 @@ func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) 
 		{id: "range", text: " Range " + chartRangeLabel(a.chart.selection.rangeMinutes) + " ▾ ", gap: "  ", actionable: true},
 		{id: "each", text: " " + each + " ▾ ", gap: " ", actionable: true},
 	}
-	width := 0
-	for _, choice := range choices {
-		width += clistyle.DisplayWidth(choice.text) + clistyle.DisplayWidth(choice.gap)
+	choiceWidth := func() int {
+		width := 0
+		for _, choice := range choices {
+			width += clistyle.DisplayWidth(choice.text + choice.gap)
+		}
+		return width
 	}
+	width := choiceWidth()
 	rows := min(area.Height, 1)
 	a.chart.controlHits = map[string]tui.Rect{}
+	if clistyle.DisplayWidth(title)+width+1 > int(area.Width) && a.instruments(a.screen) && a.tab == TabAgents {
+		choices[1].text = " " + interval + "/bar ▾ "
+		width = choiceWidth()
+		if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
+			choices[0].text = " " + chartRangeLabel(a.chart.selection.rangeMinutes) + " ▾ "
+			width = choiceWidth()
+		}
+		// The first dropdown still shows the window in a narrow split.
+		if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
+			if _, reading, ok := strings.Cut(strings.TrimPrefix(title, "Usage · last "), " · "); ok {
+				title = "Usage · " + reading
+				if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
+					title = reading
+				}
+			}
+		}
+	}
 	if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
 		whole := tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: rows}
 		tui.PaintLeft(buffer, whole, tui.StyledLine(fit(title, int(area.Width)), a.role(clistyle.RoleMuted)))
@@ -745,8 +770,19 @@ func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) 
 	} else {
 		tui.PaintLeft(buffer, titleArea, tui.StyledLine(fit(title, int(titleArea.Width)), a.role(clistyle.RoleMuted)))
 	}
-	for _, hit := range a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, inputFieldStyle(a.look, false), a.chart.dropdown != nil) {
+	idle := inputFieldStyle(a.look, false)
+	toolbar := a.tab == TabAgents && a.instruments(a.screen)
+	if toolbar {
+		idle = a.role(clistyle.RoleText)
+	}
+	for _, hit := range a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, idle, a.chart.dropdown != nil) {
 		a.chart.controlHits[hit.id] = hit.area
+		if toolbar && !a.modalOpen() && hit.area.Width >= 2 {
+			buffer.SetStyle(tui.NewRect(hit.area.Right()-2, hit.area.Y, 1, 1), a.role(clistyle.RoleAccent))
+		}
+		if !a.modalOpen() && !a.searching && a.toolbarHover == hit.area {
+			buffer.SetStyle(hit.area, a.look.keycap(true).WithModifier(tui.ModifierUnderlined))
+		}
 	}
 }
 

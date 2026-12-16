@@ -315,7 +315,7 @@ func buildDefaultBindings(scope OpsKeyScope) Bindings {
 			{"down", "scroll-down"}, {"j", "scroll-down"}, {"pageup", "scroll-page-up"}, {"pagedown", "scroll-page-down"},
 			{"home", "scroll-top"}, {"end", "scroll-bottom"}, {"tab", "next-pane"}, {"backtab", "next-pane"}, {"?", "help"},
 			{"q", "quit"}, {"ctrl-r", "refresh"}, {",", "settings"}, {"enter", "talk"}, {"o", "open"}, {"D", "digest"},
-			{"c", "timers"}, {"ctrl-l", "member-checklist"}, {"T", "pane-talk"}, {"M", "pane-measure"}, {"ctrl-g", "member-back"},
+			{"c", "timers"}, {"ctrl-l", "member-checklist"}, {"T", "pane-talk"}, {"ctrl-g", "member-back"},
 			{"ctrl-k", "keep-reply"},
 		}
 	default:
@@ -324,7 +324,7 @@ func buildDefaultBindings(scope OpsKeyScope) Bindings {
 			{"pageup", "page-up"}, {"pagedown", "page-down"}, {"home", "first"}, {"end", "last"}, {"]", "digest-details"},
 			{"enter", "inspect"}, {"double-click", "inspect"}, {"/", "search"}, {"?", "help"}, {"q", "quit"}, {"tab", "next-pane"},
 			{"backtab", "next-pane"}, {"ctrl-r", "refresh"}, {"ctrl-g", "member-back"}, {",", "settings"}, {"c", "timers"},
-			{"T", "pane-talk"}, {"M", "pane-measure"}, {"u", "unread"}, {"l", "member-label"}, {"esc", "clear-scope"},
+			{"T", "pane-talk"}, {"u", "unread"}, {"l", "member-label"}, {"esc", "clear-scope"},
 			{"h", "reveal-hidden"},
 		}
 	}

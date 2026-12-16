@@ -10,6 +10,95 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestAgentsToolbarSearchAndMenus(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	draw := func(w uint16) *tui.Buffer {
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, w, 42))
+		a.renderFrame(b)
+		return b
+	}
+	mouse := func(k tui.MouseEventKind, r tui.Rect) {
+		if r.IsEmpty() {
+			t.Fatal("missing control")
+		}
+		a.mouse(tui.MouseEvent{Kind: k, Button: tui.MouseLeft, Column: r.Right() - 1, Row: r.Y})
+	}
+	for _, w := range []uint16{210, 160, 120, 100, 210} {
+		b := draw(w)
+		layout, _ := a.agentsBody(a.workspaceBody(a.screen))
+		top := layout.usage
+		first, second := a.chart.controlHits["range"], a.chart.controlHits["each"]
+		search := a.searchHit
+		if search.Y != top.Y || second.Y != top.Y || first.Y != top.Y || first.Right() >= second.X || second.Right()+2 > search.X {
+			t.Fatalf("controls overlap at %d: %v %v %v", w, first, second, search)
+		}
+		top.Height = 3
+		lines := snapshotSurface(b, "toolbar", top).text
+		t.Logf("%d columns\n%s", w, lines)
+		rows := strings.Split(lines, "\n")
+		if len(rows) < 3 || !strings.Contains(rows[0], "Search") || strings.Contains(rows[0], "Squads") ||
+			strings.TrimSpace(rows[1]) != "" || !strings.Contains(rows[2], "SQUAD") {
+			t.Fatal(lines)
+		}
+		for _, r := range []tui.Rect{first, second, search} {
+			mouse(tui.MouseMoved, r)
+			if !draw(w).At(r.X, r.Y).Modifier.Contains(tui.ModifierUnderlined) {
+				t.Fatalf("missing hover %v", r)
+			}
+		}
+	}
+	for _, id := range []string{"range", "each"} {
+		draw(210)
+		mouse(tui.MouseDown, a.chart.controlHits[id])
+		if a.menu == nil || (id == "each") != (a.menu.title == "Time per bar") {
+			t.Fatalf("wrong menu for %s", id)
+		}
+		pressKey(a, tui.KeyEsc, 0)
+	}
+	draw(210)
+	mouse(tui.MouseDown, a.searchHit)
+	if !a.searching {
+		t.Fatal("search not focused")
+	}
+	typeText(a, "worker")
+	pressKey(a, tui.KeyEnter, 0)
+	filtered := draw(160)
+	field := snapshotSurface(filtered, "filter", a.searchHit).text
+	if !strings.Contains(field, "worker") || !strings.Contains(field, " of ") || !strings.Contains(field, "×") {
+		t.Fatalf("incomplete filter: %q", field)
+	}
+	if a.workspace.Query != "worker" || a.searchClear.IsEmpty() {
+		t.Fatal("committed filter missing")
+	}
+	mouse(tui.MouseDown, a.searchClear)
+	if a.workspace.Query != "" || a.searching {
+		t.Fatal("filter not cleared")
+	}
+}
+
+func TestAgentsSingleUsageRow(t *testing.T) {
+	a := liveScene(t, "live-providers", boardLooks()[0].look)
+	for _, width := range []uint16{210, 120, 100, 210} {
+		screen := screenOf(a, width, 42)
+		layout, _ := a.agentsBody(a.workspaceBody(a.screen))
+		list := layout.placement.list
+		if layout.usage.Height != 1 || list == nil || list.Y != layout.usage.Bottom() || !strings.Contains(screen, "Usage ·") || !strings.Contains(screen, " tok") || (width != 120 && !strings.Contains(screen, "ACTIVITY")) {
+			t.Fatal(screen)
+		}
+		for _, id := range []string{"range", "each"} {
+			if hit := a.chart.controlHits[id]; hit.IsEmpty() || hit.Y != layout.usage.Y {
+				t.Fatalf("missing %s on %d columns: %s", id, width, screen)
+			}
+		}
+	}
+	a.snapshot().Preferences.LiveBoardOff = true
+	screenOf(a, 210, 42)
+	layout, _ := a.agentsBody(a.workspaceBody(a.screen))
+	if layout.usage.Height <= 1 {
+		t.Fatal("full chart lost without the live dashboard")
+	}
+}
+
 func TestActivityLiveWindow(t *testing.T) {
 	path, c := viewFixture(t, "# preserve me\n[board]\nlive_board=true\n")
 	a := sceneBoard(t, boardLooks()[0].look)

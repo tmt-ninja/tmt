@@ -236,7 +236,11 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		matched, total := a.workspace.searchCounts(&snapshot.Roster, snapshot.Preferences)
 		totals = tui.StyledLine(strconv.Itoa(matched)+" of "+strconv.Itoa(total)+" agents", look.role(clistyle.RoleMuted))
 	}
-	a.paintControlsRule(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: ruleHeight})
+	// When Search shares the Usage row, leave the old section rule empty
+	// so the controls and column labels have a full row between them.
+	if a.searchHit.IsEmpty() {
+		a.paintControlsRule(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: ruleHeight})
+	}
 	a.paintAgentsHeader(buffer, tui.Rect{X: area.X, Y: area.Y + ruleHeight, Width: area.Width, Height: headerHeight}, slots)
 	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
 	rows := a.rows()
@@ -573,7 +577,11 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout age
 			layout, _ = a.agentsBody(area)
 		}
 	}
-	a.renderUsagePanel(buffer, layout.usage, a.nowMS)
+	if layout.placement.list != nil && layout.usage.Height == 1 && layout.usage.Width >= 45 && a.instruments(a.screen) {
+		a.paintListToolbar(buffer, layout.usage)
+	} else {
+		a.renderUsagePanel(buffer, layout.usage, a.nowMS)
+	}
 	if layout.usage.Height > 1 && a.overviewPanels().Shown(OverviewMonitor) {
 		// The Agents/Usage resize boundary's minimum: native records it after
 		// the band paints, so its Auto interval is the frame's last word.

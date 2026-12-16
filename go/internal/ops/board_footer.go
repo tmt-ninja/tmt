@@ -301,10 +301,6 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(note, a.role(clistyle.RoleMuted)))
 		area = tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
 	}
-	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist && a.focused() == PaneReplies && a.err == nil {
-		tui.PaintLeft(buffer, area, paintHints(a.notesHints(c, int(area.Width)), a.look, clistyle.RoleMuted))
-		return
-	}
 	// A message or label without a band of its own edits on the key line.
 	if input := a.input; input != nil && (input.compose == composeTalk || a.labelDraft != nil && a.labelDraft.field != "") && a.inputBand == nil && a.err == nil {
 		prompt := input.prompt + " › "
@@ -622,9 +618,9 @@ func (a *boardApp) notesHints(c *notesController, width int) []keyHint {
 	if c.selectedHasLink(&a.notes) {
 		hints = append(hints, keyHint{"⏎", "open"})
 	}
-	hints = append(hints, keyHint{"n", "add"}, keyHint{"e", "edit"}, keyHint{"x", "delete"}, keyHint{"Shift+↑↓", "move"})
+	hints = append(hints, keyHint{"x", "delete"}, keyHint{"Shift+↑↓", "move"})
 	if c.selectedCanReference(a) {
 		hints = append(hints, keyHint{"#", "reference"})
 	}
-	return fitHints(hints, []keyHint{{"Esc", "back"}}, width)
+	return fitHints(hints, nil, width)
 }

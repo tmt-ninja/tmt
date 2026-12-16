@@ -2,16 +2,13 @@ package ops
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // The selected conversation's checklist: its keys and writes
 // (board/conversation_checklist/overlay.rs). The items and the unsent form
-// stay in notesState; this owns the cursor and the one-line notice. On the
-// Agents tab it is the Checklist page of the right pane; elsewhere it is a
-// modal sheet.
+// stay in notesState. This owns the dialog, cursor and notice.
 
 type notesController struct {
 	key   checklistKey
@@ -31,7 +28,10 @@ type notesController struct {
 	// hovered is the link under the pointer: its item and which of the
 	// item's links it is.
 	hovered *notesLinkRef
-	askHit  *tui.Rect
+	dialog  tui.DialogState
+	hits    tui.DialogHits
+	buttons []tui.Button
+	hot     *tui.Rect
 	closed  bool
 }
 
@@ -82,6 +82,7 @@ func (c *notesController) modalOuter() *tui.Rect { return c.ui.outer() }
 
 func (c *notesController) invalidate() {
 	c.kindHits, c.linkHits = nil, nil
+	c.hits, c.hot = tui.DialogHits{}, nil
 	c.ui.frame = nil
 }
 
@@ -97,6 +98,13 @@ func (c *notesController) linkAt(x, y uint16) *notesLinkHit {
 // movePointer follows the pointer over the links; true when the
 // highlighted link changed.
 func (c *notesController) movePointer(x, y uint16) bool {
+	c.hot = nil
+	for _, r := range c.hits.Buttons {
+		if r != nil && r.Contains(tui.Position{X: x, Y: y}) {
+			c.hot = r
+			break
+		}
+	}
 	var next *notesLinkRef
 	if hit := c.linkAt(x, y); hit != nil {
 		ref := hit.notesLinkRef
@@ -192,9 +200,79 @@ func (c *notesController) write(a *boardApp, change notesChange) bool {
 	return ok
 }
 
+func (c *notesController) ask(a *boardApp) {
+	if key := a.conversationChecklistKey(); key == nil || *key != c.key {
+		c.say("The selected agent changed. Reopen the checklist.")
+		return
+	}
+	a.askChecklistUpdate()
+}
+
+// The dialog owns its buttons and dismissal. The editor and list keep
+// their existing key handling, including Enter on a link and Shift+arrows.
+func (c *notesController) dialogEvent(a *boardApp, event tui.Event) bool {
+	var input tui.DialogInput
+	draft := a.notes.draft(c.key)
+	switch event.Kind {
+	case tui.EventMouse:
+		if c.hits.Outer.IsEmpty() {
+			return true
+		}
+		input = c.dialog.Mouse(event.Mouse, c.hits, c.buttons)
+	case tui.EventKey:
+		if draft != nil || c.deleting != nil {
+			return false
+		}
+		input = c.dialog.Key(tui.DialogList, event.Key, nil, c.buttons)
+	}
+	switch input.Kind {
+	case tui.DialogInputCancel:
+		c.close(&a.notes)
+		c.closed = true
+	case tui.DialogInputChoose:
+		if input.Index == len(c.buttons)-1 {
+			if c.deleting != nil {
+				c.deleting = nil
+				c.invalidate()
+				return true
+			}
+			c.close(&a.notes)
+			c.closed = true
+		} else if draft != nil || c.deleting != nil {
+			if draft != nil {
+				c.form(a, tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEnter}, 0))
+			} else {
+				c.delete(a, *c.deleting)
+			}
+		} else {
+			switch input.Index {
+			case 0:
+				c.ask(a)
+			case 1:
+				c.begin(a, addNotesDraft())
+			case 2:
+				c.edit(a, c.items(&a.notes, nil))
+			}
+		}
+		c.dialog = tui.DialogState{}
+		c.invalidate()
+	default:
+		return false
+	}
+	return true
+}
+
 func (c *notesController) event(a *boardApp, event tui.Event) {
 	if event.Kind == tui.EventResize {
 		c.invalidate()
+		return
+	}
+	if event.Kind == tui.EventKey && event.Key.Kind != tui.KeyRelease && event.Key.Modifiers == tui.KeyModControl && event.Key.Code == tui.CharKey('l') && a.ctrlLIsChecklist() {
+		c.close(&a.notes)
+		c.closed = true
+		return
+	}
+	if a.tab == TabAgents && c.dialogEvent(a, event) {
 		return
 	}
 	if a.notes.draft(c.key) != nil {
@@ -221,7 +299,7 @@ func (c *notesController) event(a *boardApp, event tui.Event) {
 		char := key.Code.Kind == tui.KeyChar && notesPlain(key)
 		switch {
 		case char && key.Code.Char == 'U':
-			a.askChecklistUpdate()
+			c.ask(a)
 			return
 		case key.Code.Kind == tui.KeyEsc, char && key.Code.Char == 'q':
 			c.closed = true
@@ -262,10 +340,6 @@ func (c *notesController) event(a *boardApp, event tui.Event) {
 	}
 	if event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseDown && event.Mouse.Button == tui.MouseLeft {
 		at := tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}
-		if c.askHit != nil && c.askHit.Contains(at) {
-			a.askChecklistUpdate()
-			return
-		}
 		// A press on a link opens it; the rest of the row still chooses it.
 		if hit := c.linkAt(at.X, at.Y); hit != nil && hit.url != "" && slices.ContainsFunc(items, func(row notesRow) bool { return string(row.id) == hit.row }) {
 			c.ui.list.Select(hit.row)
@@ -587,9 +661,6 @@ func (a *boardApp) addToNotes(seed notesSeed) {
 	}
 	a.menu = nil
 	a.notesOverlay = controller
-	if a.tab == TabAgents {
-		a.rightTab, a.focus = RightChecklist, 1
-	}
 }
 
 func (a *boardApp) openNotes() { a.openNotesWith(false) }
@@ -612,9 +683,6 @@ func (a *boardApp) openNotesWith(keepInput bool) {
 		draft.reopened = !draft.untouched()
 	}
 	a.notesOverlay = newNotesController(*key)
-	if a.tab == TabAgents {
-		a.rightTab, a.focus = RightChecklist, 1
-	}
 }
 
 func (a *boardApp) openChecklistItem(key checklistKey, id ChecklistID) {
@@ -687,23 +755,6 @@ func (a *boardApp) closeNotesPage() {
 	}
 }
 
-// syncNotesPage keeps the Checklist page on the selected member's list.
-func (a *boardApp) syncNotesPage() {
-	if a.rightTab != RightChecklist {
-		return
-	}
-	key := a.conversationChecklistKey()
-	if key == nil {
-		a.closeNotesPage()
-		a.rightTab = RightTalk
-		return
-	}
-	if a.notesOverlay == nil || a.notesOverlay.key != *key {
-		a.closeNotesPage()
-		a.notesOverlay = newNotesController(*key)
-	}
-}
-
 // notesEvent routes an event to the checklist; false when none is open.
 func (a *boardApp) notesEvent(event tui.Event) bool {
 	controller := a.notesOverlay
@@ -714,14 +765,11 @@ func (a *boardApp) notesEvent(event tui.Event) bool {
 	controller.event(a, event)
 	if !controller.closed {
 		a.notesOverlay = controller
-	} else if a.rightTab == RightChecklist {
-		a.rightTab = RightTalk
 	}
 	return true
 }
 
-// notesModal: the checklist is a modal sheet off the Checklist page.
-func (a *boardApp) notesModal() bool { return a.notesOverlay != nil && a.rightTab != RightChecklist }
+func (a *boardApp) notesModal() bool { return a.notesOverlay != nil }
 
 // sendChecklistAsk asks the member, by chat, to go over its checklist.
 func (a *boardApp) sendChecklistAsk(sender, recipient, squad, name string) {
@@ -747,13 +795,10 @@ func (a *boardApp) selectRightTab(tab rightTab) {
 	if a.tab != TabAgents || a.rightTab == tab {
 		return
 	}
-	if a.rightTab == RightChecklist {
-		a.closeNotesPage()
-	}
 	a.rightTab = tab
 }
 
-// notesKey routes ^L from the composer and the Checklist page's keys.
+// notesKey opens the checklist without dropping the composer draft.
 func (a *boardApp) notesKey(key tui.KeyEvent) bool {
 	ctrlL := key.Code == tui.CharKey('l') && key.Modifiers == tui.KeyModControl
 	if a.input != nil && ctrlL && a.conversationChecklistKey() != nil && a.ctrlLIsChecklist() {
@@ -762,18 +807,7 @@ func (a *boardApp) notesKey(key tui.KeyEvent) bool {
 			return true
 		}
 	}
-	if a.rightTab != RightChecklist || a.notesOverlay == nil || a.focused() != PaneReplies {
-		return false
-	}
-	if !a.notesOverlay.ownsTyping(&a.notes) && key.Code.Kind == tui.KeyChar && strings.ContainsRune("TMUu", key.Code.Char) {
-		if name, ok := eventName(key); ok {
-			if action := a.bindings()[name]; action != nil {
-				a.perform(action)
-				return true
-			}
-		}
-	}
-	return a.notesEvent(tui.Event{Kind: tui.EventKey, Key: key})
+	return false
 }
 
 // openChecklistLink is a checklist caption's menu: Open in checklist.

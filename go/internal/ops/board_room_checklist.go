@@ -1577,7 +1577,6 @@ func (a *boardApp) openRoomChecklist(room string) {
 		return
 	}
 	a.workspace.Selected = &target
-	a.syncNotesPage()
 	if a.selectionVisible() {
 		a.openChecklist()
 	}

@@ -80,9 +80,11 @@ with an explanation. In confirmation, `c copy command` copies one shell-quoted
 command line and keeps the board open; the confirmation starts on Cancel, and Esc or Cancel
 closes just it without starting anything, back on Resume here or Move here. Authored sort changes the current
 layer within unread/waiting/other groups. Unreported data stays unknown.
-Usage sits above the body panes and shows
-the selected window and total. Independent Range and Time per bar dropdowns use Enter to
-open/pick, arrows to navigate and Esc to close; the current choice is checked.
+With the live dashboard visible, the Squads toolbar combines the Usage total,
+Range, Time per bar and Search. Labels shorten as the list narrows. Without the
+dashboard, the full provider chart below appears when space permits. Use Enter
+to open either dropdown or pick a value, arrows to navigate and Esc to close.
+The current choice is checked.
 Range uses the [global choices](activity.md#live-board). Time per bar offers
 Automatic and whole intervals that fit the selected range and 720-bar limit.
 Short ranges below 1h use one-minute bars. Automatic picks the finest interval fitting the plot width and 720;
@@ -287,7 +289,7 @@ The Agents footer shows keys for the selected row.
 On a member row: `↑↓←→ move  ⏎ chat  n new  r rename  m move  x close  / search  ? help  q quit`.
 The selected member's name row shows its effective jump key, for example `z open`, when
 available and there is room after the name. Authored bindings win; unavailable hints are
-hidden. Talk, Measure and Checklist remain available through their keys and right-pane tabs.
+hidden. Talk has a Checklist button. Member details remain available from row actions.
 Squad, Common pool and Hidden group rows show their own keys. Narrow widths drop whole row
 keys from the right and keep search, help and quit; every other key still works and is listed in `?`.
 While the reply pane is focused, its selection guidance takes that line.
@@ -330,14 +332,14 @@ shows a hidden squad. The read-only full monitor values remain under Measure's
 Observed values control and named action, including UUID, memberships and long
 values; `r` does not open that reader.
 
-A squad member's Checklist chip follows Talk / Measure in the right pane. `C` opens
-that member's Checklist; from a focused chat input, `Ctrl+L` opens it and Esc returns
-to the same draft and caret. The page groups non-archived items into Todo and Done,
-with counts, dimmed completed items, and a separate line for each link. `U` asks the
-member to update the checklist. Its waiting and updated states last for this board
+Click Checklist in the Talk heading or below the input, or press `Ctrl+L`.
+The dialog keeps the draft and caret. Press Esc or `Ctrl+L` or click outside to close.
+Open and completed items appear under Todo and Done with counts and separate link lines.
+Click Ask for update or press `U` to ask the member to review the checklist via chat.
+The button stays in place while scrolling. Waiting and updated states last for this board
 session; updated means the matching request received a final reply. Authored bindings
 keep precedence. `↑↓`/`jk` choose, Enter opens the selected item’s link when present,
-`a` adds and `e` edits inline, `d` deletes after confirmation,
+`n` adds and `e` edits inline, `x` deletes after confirmation,
 and `Shift+↑↓` moves an item. Esc keeps an unsent form. A retired member's list reads
 but takes no writes.
 
@@ -348,7 +350,7 @@ activity and failed reads are explicit; the board never infers a change from the
 These lines describe activity and grant no reply, request-source or unread authority.
 Adding from a conversation selection or link opens a prefilled inline Checklist form;
 `↑↓` changes fields and `←→` changes its Todo/Link kind.
-Authored bindings use `member-checklist` (default `C` in member/Reader scopes; `N` stays create-squad).
+Authored bindings use `member-checklist` (default `Ctrl+L` in member and Reader scopes).
 This is a breaking rename before launch: replace the former `member-notes` action;
 it has no alias and receives the ordinary unknown-action notice. The private identity
 `tmt notes` command is separate.
@@ -385,8 +387,8 @@ Remote's result line. That browser gets
 Remote's one-time read-only connection offer, which is Remote's behaviour of the
 command, not a pairing Ops starts. When Remote is missing or stopped, the status line
 names the command to run (`tmt extension install remote`, or the one Remote
-suggests); Ops never installs, starts or pairs anything itself. `T` and `M` select
-Talk and Measure directly. An authored `overview`, `overview-view` or `overview-filter` binding gets a
+suggests); Ops never installs, starts or pairs anything itself. `T` returns to Talk.
+An authored `overview`, `overview-view` or `overview-filter` binding gets a
 located retirement notice and is not applied.
 Default `z` jumps through the observed tmux binding only from a tmux invoker; on a
 built-in member it opens that member full screen instead, and Ctrl-g leads back. Herdr focus is unavailable. Standalone `z` opens the shared conversation and Esc returns.

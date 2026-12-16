@@ -146,12 +146,13 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.clock.begin()
 	a.inputCaret = nil
 	a.composerActions = composerActionHits{}
+	a.searchHit, a.searchClear = tui.Rect{}, tui.Rect{}
 	a.composerUnreadHit = nil
 	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
-	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits, a.rightTabHits = nil, nil, nil, nil, nil
+	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits = nil, nil, nil, nil
 	a.workspaceActions = nil
 	a.counters.begin()
 	a.beginScrollFrame()
@@ -257,7 +258,11 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	a.renderMemberSession(buffer, body)
 	a.renderOfflineResume(buffer, body)
 	if a.notesModal() {
-		a.notesOverlay.render(a, buffer, a.look, body)
+		if a.tab == TabAgents {
+			a.notesOverlay.renderDialog(a, buffer, body)
+		} else {
+			a.notesOverlay.render(a, buffer, a.look, body)
+		}
 	}
 	a.renderRecovery(buffer, body)
 	a.renderOrchWhy(buffer, body)
