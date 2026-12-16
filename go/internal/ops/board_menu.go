@@ -57,6 +57,7 @@ type boardMenuEntry struct {
 	// id names the choice for the input port.
 	id        string
 	rowAction *rowAction
+	work      *workReference
 }
 
 type boardMenu struct {

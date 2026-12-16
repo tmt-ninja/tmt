@@ -147,3 +147,39 @@ esac`)
 		}
 	}
 }
+
+func TestRowDestinationHints(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		fields *Object
+		want   bool
+	}{
+		{"open", Obj(), false},
+		{"open", Obj("link", "https://example.test/"), true},
+		{"open", Obj("link", "file:///tmp/doc"), false},
+		{"copy {task}", Obj(), false},
+		{"copy {task}", Obj("task", "two words"), true},
+		{"open https://example.test/{task}", Obj("task", "ready"), true},
+		{"open https://example.test/{task}", Obj("task", "two words"), false},
+	} {
+		a := sceneBoard(t, boardLooks()[0].look)
+		action := mustParseAction(tc.action)
+		keys := Bindings{"enter": action}
+		a.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*a.workspace.Selected: {ScopeMember: {Bindings: keys}}}
+		a.selectedRow().Set("fields", tc.fields)
+		hints, ok := a.agentsLine(400)
+		shown := slices.ContainsFunc(hints, func(h keyHint) bool { return h.key == "⏎" })
+		a.openRowActions()
+		offered := slices.ContainsFunc(a.menu.entries, func(e boardMenuEntry) bool { return e.rowAction != nil && e.rowAction.action == action })
+		if !ok || shown != tc.want || offered != tc.want {
+			t.Fatalf("%s %s want %v hints %v offered %v", tc.action, Encode(tc.fields), tc.want, hints, offered)
+		}
+		if !tc.want {
+			pressKey(a, tui.KeyEsc, 0)
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.TakeJobs()) != 0 || a.notice == nil || !strings.HasPrefix(a.notice.text, action.Verb+":") {
+				t.Fatal("explicit shortcut did not explain unavailable action")
+			}
+		}
+	}
+}

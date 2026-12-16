@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // One Colab owner-list read for Talk references and Agents ticket chips
@@ -375,4 +377,108 @@ func (a *boardApp) offerWorkRead() {
 		snapshot, needsUpdate := readWork(core)
 		return func(a *boardApp) { a.work.apply(time.Now(), snapshot, needsUpdate) }
 	})
+}
+
+// A refresh between opening the menu and pressing Enter must not retarget it.
+func (a *boardApp) openWorkPage(target workReference) {
+	current := a.work.references().get(target.number)
+	if current == nil || current.page != target.page || current.block != target.block {
+		a.say("This Work reference changed or became unavailable.")
+		return
+	}
+	opener := a.linkOpener()
+	if opener == nil {
+		a.say("No browser here: copy the reference")
+		return
+	}
+	a.submitAct("Opening Colab…", func(core *Core) (string, *SquadError) {
+		link, notice, err := target.openLink(core)
+		if err != nil {
+			return "", newError(err.Code, singleLine(err.Message))
+		}
+		if err := openLink(link, opener); err != nil {
+			return "", newError("SQUAD_ACTION_FAILED", err.Error())
+		}
+		return notice, nil
+	})
+}
+
+// The extension may report a refusal on stderr, or Core may wrap it in
+// the regular stdout error envelope. Both attempts share one deadline.
+func colabOpen(core *Core, page, block string, deadline time.Time) (any, *SquadError) {
+	args := []string{"colab", "open", page}
+	if block != "" {
+		args = append(args, "--block", block)
+	}
+	left := time.Until(deadline)
+	if left <= 0 {
+		return nil, unavailable("Colab did not respond in time.")
+	}
+	result, err := core.finish(append(args, "--json"), nil, left, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	if !result.success && len(result.stdout) == 0 {
+		if failure, err := Decode(result.stderr); err == nil {
+			return nil, resourceError(Obj("error", failure))
+		}
+	}
+	return coreDocument(result)
+}
+
+func (r workReference) openLink(core *Core) (string, string, *SquadError) {
+	refuse := func(reason string) (string, string, *SquadError) {
+		return "", "", newError("SQUAD_ACTION_REFUSED", reason)
+	}
+	if !canonicalIdentity(r.page) {
+		return refuse("The Colab page ID is unavailable.")
+	}
+	block := r.block
+	if block != "" && !validAnchor(block) {
+		return refuse("The Colab block ID is unavailable.")
+	}
+	deadline := time.Now().Add(workWithin)
+	notice := "Opened Colab page."
+	value, err := colabOpen(core, r.page, block, deadline)
+	if block != "" {
+		notice = "Opened Colab block."
+		if err != nil {
+			first, _, _ := strings.Cut(err.Message, "\n")
+			legacy := err.Code == "COLAB_INPUT_INVALID" && first == "error: unexpected argument '--block' found"
+			if legacy || err.Code == "COLAB_NOT_STRUCTURED" {
+				block = ""
+				notice = "Opened Colab page."
+				if legacy {
+					notice = "Opened the page; this Colab cannot open a section"
+				}
+				value, err = colabOpen(core, r.page, block, deadline)
+			}
+		}
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if Path(value, "pageId") != r.page {
+		return refuse("Colab did not confirm the selected page.")
+	}
+	if Path(value, "running") != true {
+		return refuse("Colab is stopped · run tmt colab serve to open pages.")
+	}
+	link, ok := Str(Path(value, "link"))
+	if !ok {
+		link, ok = Str(Path(value, "shortLink"))
+	}
+	if !ok {
+		return refuse("No Colab link · check serve and pairing.")
+	}
+	if _, err := webLink(link); err != nil {
+		return refuse("Colab did not return a valid web link.")
+	}
+	if block != "" {
+		_, fragment, _ := strings.Cut(link, "#")
+		if fragment != "anchor=block-"+block {
+			return refuse("Colab did not confirm the selected block.")
+		}
+	}
+	return link, notice, nil
 }
