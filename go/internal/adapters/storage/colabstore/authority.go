@@ -217,7 +217,7 @@ type EpochChange struct {
 	Baseline *colabmodel.ObjectEnvelope
 }
 
-func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string) ([]byte, error) {
+func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor) ([]byte, error) {
 	if !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
@@ -241,7 +241,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
-	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch)
+	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch, by)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	return outcome, tx.Commit()
 }
 
-func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange) ([]byte, error) {
+func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, by *DeleteActor) ([]byte, error) {
 	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
@@ -354,6 +354,14 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 			return nil, ErrInvalid
 		}
 		switch v.Header.Operation {
+		case "page.delete":
+			if by == nil {
+				return nil, ErrInvalid
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO page_deletions(page,revision,at_ms,actor_kind,actor) VALUES(?,?,?,?,?)", page, v.Head.Revision, s.now().UnixMilli(), by.Kind, by.ID); err != nil {
+				return nil, err
+			}
+			fallthrough
 		case "page.archive":
 			if _, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page); err != nil {
 				return nil, err
@@ -469,7 +477,7 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
-	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil)
+	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object) ([]byte, error) {
+func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object, by *colabstore.DeleteActor) ([]byte, error) {
 	a := v.snapshot.Authority
 	if action == "page.share" {
 		if len(body) != 1 {
@@ -48,12 +48,12 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 	if err != nil {
 		return nil, err
 	}
-	return o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation)
+	return o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation, by)
 }
 
 func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now uint64) ([]byte, error) {
 	return o.rotate(ctx, v, now, func(statement *colabmodel.StatementEnvelope, change *colabstore.EpochChange) ([]byte, error) {
-		return o.Store.Transition(ctx, o.Key, v.snapshot, statement, change, operation)
+		return o.Store.Transition(ctx, o.Key, v.snapshot, statement, change, operation, nil)
 	})
 }
 

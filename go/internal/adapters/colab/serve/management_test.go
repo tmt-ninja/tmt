@@ -27,7 +27,10 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 		r := colabmodel.ManagementRequest{Space: f.Space(), Page: id(1), ExpectedRevision: c.Revision, OperationID: op, Operation: "page.share", Payload: raw, SenderDevice: id(2), IssuedAt: issued, ExpiresAt: issued + 60_000}
 		// Display-only operations name no revision.
 		if len(operation) == 1 {
-			r.Operation, r.ExpectedRevision = operation[0], ""
+			r.Operation = operation[0]
+			if r.Operation == "page.projects" || r.Operation == "page.pin" {
+				r.ExpectedRevision = ""
+			}
 		}
 		input, err := r.Encode()
 		must(t, err)
@@ -97,6 +100,16 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	// Another device's context cannot carry this device's request.
 	f.register(t, 3)
 	f.request(t, "POST", BrowserManagementPath, body, device(t, 3), 403)
+	f.request(t, "POST", BrowserManagementPath, envelope(id(67), object{"pageId": id(1)}, sign, now, "page.delete"), device(t, 2), 200)
+	list, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key)
+	must(t, err)
+	if len(list.Deleted) != 1 {
+		t.Fatal(list)
+	}
+	if by := list.Deleted[0].By; by == nil || by.Kind != "device" || by.ID == nil || *by.ID != id(2) {
+		t.Fatal(by)
+	}
+
 }
 
 func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {

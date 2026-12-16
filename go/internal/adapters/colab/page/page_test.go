@@ -329,10 +329,10 @@ func TestTransitionReplayAndPolicy(t *testing.T) {
 	if !bytes.Equal(first, again) || f.read(t).snapshot.Authority.Policy.Epoch != 2 {
 		t.Fatal("rotated on replay")
 	}
-	if _, err = f.Transition(ctx, base, id(9), "page.archive", nil); err == nil {
+	if _, err = f.Transition(ctx, base, id(9), "page.archive", nil, nil); err == nil {
 		t.Fatal("reused operation")
 	}
-	_, err = f.Transition(ctx, f.read(t), id(10), "page.share", Object{"mode": "public"})
+	_, err = f.Transition(ctx, f.read(t), id(10), "page.share", Object{"mode": "public"}, nil)
 	check(t, err)
 	if !f.read(t).snapshot.Authority.Policy.Public {
 		t.Fatal("share lost")
@@ -347,13 +347,13 @@ func TestTransitionReplayAndPolicy(t *testing.T) {
 	if len(receipt.Statements) != 2 || len(receipt.WrapLists) != 1 || len(receipt.WrapLists[0]) != 3 {
 		t.Fatal("incomplete epoch receipt")
 	}
-	_, err = f.Transition(ctx, f.read(t), id(12), "page.archive", nil)
+	_, err = f.Transition(ctx, f.read(t), id(12), "page.archive", nil, nil)
 	check(t, err)
 	inactive := f.read(t)
 	if _, err = f.PrepareContent(ctx, inactive, f.local, id(13), colabdecoder.ContentEdit{Source: "forbidden"}); err == nil {
 		t.Fatal("archived page writable")
 	}
-	_, err = f.Transition(ctx, inactive, id(14), "page.unarchive", nil)
+	_, err = f.Transition(ctx, inactive, id(14), "page.unarchive", nil, nil)
 	check(t, err)
 	f.write(t, f.local, 15, "restored", nil)
 }

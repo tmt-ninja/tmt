@@ -35,6 +35,19 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "work" {
 		return c.order(ctx, args[1:])
 	}
+
+	if len(args) > 1 && (args[0] == "ls" || args[0] == "list") && slices.Contains(args[1:], "--deleted") {
+		if !c.json || len(args) != 2 {
+			return errInputInvalid
+		}
+		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			out, err := o.Store.DeletedPages(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			return c.print(out)
+		})
+	}
 	if len(args) > 0 && args[0] == "resource" {
 		return c.resource(ctx, args[1:])
 	}

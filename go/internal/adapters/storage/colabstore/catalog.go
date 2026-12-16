@@ -397,3 +397,76 @@ func catalogNames(ctx context.Context, tx *sql.Tx, query string, args ...any) ([
 	}
 	return names, rows.Err()
 }
+
+type DeleteActor struct {
+	Kind string  `json:"kind"`
+	ID   *string `json:"id"`
+}
+type DeletedPage struct {
+	colabmodel.Deletion
+	At *int64       `json:"deletedAt,omitempty"`
+	By *DeleteActor `json:"by,omitempty"`
+}
+type DeletedListing struct {
+	Space   string                     `json:"spaceId"`
+	Head    colabmodel.PublicationHead `json:"membershipHead"`
+	Deleted []DeletedPage              `json:"deleted"`
+}
+
+// DeletedPages takes the order and revision from the verified log. Local
+// audit data can annotate an existing tombstone, never create one.
+func (s *Store) DeletedPages(ctx context.Context, key *Keyring) (*DeletedListing, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	log, err := readMembership(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	head := log.Head()
+	deleted, err := readDeletions(ctx, tx, log.Deletions())
+	if err != nil {
+		return nil, err
+	}
+	result := &DeletedListing{
+		Space: key.space,
+		Head: colabmodel.PublicationHead{
+			Revision:      strconv.FormatUint(head.Revision, 10),
+			StatementHash: b64(head.Hash[:]),
+		},
+		Deleted: deleted,
+	}
+	return result, tx.Commit()
+}
+
+func readDeletions(ctx context.Context, tx *sql.Tx, signed []colabmodel.Deletion) ([]DeletedPage, error) {
+	deleted := make([]DeletedPage, len(signed))
+	index := make(map[string]int, len(signed))
+	for i, d := range signed {
+		index[d.PageID] = i
+		deleted[i].Deletion = d
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT page,revision,at_ms,actor_kind,actor FROM page_deletions")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, rev string
+		var at int64
+		var by DeleteActor
+		if err := rows.Scan(&id, &rev, &at, &by.Kind, &by.ID); err != nil {
+			return nil, err
+		}
+		if i, ok := index[id]; ok && deleted[i].Revision == rev {
+			deleted[i].At = &at
+			deleted[i].By = &by
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return deleted, nil
+}

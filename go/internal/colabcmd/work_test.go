@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -89,6 +90,102 @@ func TestSubpageCreateAttachAndSummary(t *testing.T) {
 	}
 	if _, err := call("subpage", "create", parent, "--title", "two\nlines"); err == nil {
 		t.Fatal("multi-line title accepted")
+	}
+}
+
+func TestListStateAndExpiry(t *testing.T) {
+	c, run := testLocalCommand(t)
+	setting := func(args ...string) any {
+		t.Helper()
+		buf := c.out.(*bytes.Buffer)
+		buf.Reset()
+		if err := c.settings(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		var value object
+		if err := json.Unmarshal(buf.Bytes(), &value); err != nil {
+			t.Fatal(err)
+		}
+		return value["pageExpiryDays"]
+	}
+	if setting("page-expiry") != float64(180) {
+		t.Fatal("missing default")
+	}
+	if _, err := os.Stat(c.root + "/colab"); !os.IsNotExist(err) {
+		t.Fatal("read created state", err)
+	}
+	for _, args := range [][]string{{"agent-pages"}, {"open", "yes"}, {"page-expiry", "0"}, {"page-expiry", "3651"}, {"page-expiry", "+1"}, {"bogus", "off"}} {
+		if err := c.settings(t.Context(), args); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	create := func(title string) string {
+		return run("page", "create", "--title", title, "--project", "Plan", "--no-open")["pageId"].(string)
+	}
+	a, b, d := create("First"), create("Second"), create("Third")
+	run("page", "state", b, "in-progress")
+	run("page", "state", d, "done")
+	for state, id := range map[string]string{"todo": a, "in-progress": b, "done": d} {
+		out := run("list", "--project=Plan", "--state", state, "--work")
+		rows := out["pages"].([]any)
+		if len(rows) != 1 || rows[0].(object)["pageId"] != id || rows[0].(object)["state"] != state || len(out["stateUnavailable"].([]any)) != 0 {
+			t.Fatal(out)
+		}
+	}
+	for _, args := range [][]string{{"ls", "--state", "open"}, {"ls", "--expiring", "--expiring"}, {"ls", "--state=done", "--state", "todo"}} {
+		if err := c.local(t.Context(), args); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	expiring := func() []any { return run("ls", "--expiring", "--archived")["pages"].([]any) }
+	if len(expiring()) != 0 {
+		t.Fatal("default expires within a week")
+	}
+	setting("page-expiry", "7")
+	if setting("page-expiry") != float64(7) || len(expiring()) != 3 {
+		t.Fatal("seven-day setting ignored")
+	}
+	retain := func(id string, days any) {
+		raw, err := json.Marshal(object{"pageId": id, "days": days})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{ID: newID(), Page: id, Operation: "retention.set", Payload: base64.RawURLEncoding.EncodeToString(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	retain(a, nil)
+	retain(b, 1)
+	run("archive", d, "--yes")
+	if got := run("ls", "--archived", "--state=done"); fmt.Sprint(got["stateUnavailable"]) != fmt.Sprint([]string{d}) || len(got["pages"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+	for _, settingValue := range []string{"7", "off", "default"} {
+		setting("page-expiry", settingValue)
+		rows := expiring()
+		if len(rows) != 1 {
+			t.Fatal(settingValue, rows)
+		}
+		row := rows[0].(object)
+		if row["pageId"] != b || row["archiveAfterDays"] != float64(1) || row["archiveAtMs"].(float64)-row["lastActivityAtMs"].(float64) != dayMS {
+			t.Fatal(row)
+		}
+	}
+}
+
+func TestArchiveDeadline(t *testing.T) {
+	days, active := uint64(7), int64(123)
+	p := colabstore.CatalogPage{Activity: &active}
+	r := listRow(p, &days)
+	if !r.expiring(active+7*dayMS) || r.expiring(active+7*dayMS-1) || !r.expiring(active+9*dayMS) {
+		t.Fatal(r)
+	}
+	huge := uint64(colabmodel.MaxTimestamp)
+	for _, p := range []colabstore.CatalogPage{{}, {Activity: &active, Archived: true}, {Activity: &active, RetentionSet: true}, {Activity: &active, RetentionSet: true, Retention: &huge}} {
+		if r := listRow(p, &days); r.Due != nil {
+			t.Fatal(r)
+		}
 	}
 }
 
@@ -200,11 +297,33 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if err := c.local(t.Context(), []string{"delete", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
+	if got := run("ls", "--deleted")["deleted"].([]any); len(got) != 0 {
+		t.Fatal(got)
+	}
 	out := run("delete", id, "--yes")
 	if out["pageId"] != id || out["membershipHead"] == nil || out["storage"] != "pending" {
 		t.Fatal(out)
 	}
+	list := run("ls", "--deleted")
+	rows := list["deleted"].([]any)
+	if len(rows) != 1 || len(list["spaceId"].(string)) == 0 || fmt.Sprint(list["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
+		t.Fatal(list, out)
+	}
+	row := rows[0].(object)
+	by := row["by"].(object)
+	if len(row) != 4 || row["pageId"] != id || row["revision"] != out["membershipHead"].(object)["revision"] || row["deletedAt"].(float64) <= 0 || by["kind"] != "cli" || by["id"] != nil || len(by) != 2 {
+		t.Fatal(row)
+	}
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+echo '{"identity":{"name":"second-caller"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
 	c.json = false
+	if err := c.local(t.Context(), []string{"ls", "--deleted"}); !errors.Is(err, errInputInvalid) {
+		t.Fatal("missing JSON", err)
+	}
 	c.out.(*bytes.Buffer).Reset()
 	if err := c.local(t.Context(), []string{"delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string)}); err != nil || !strings.Contains(c.out.(*bytes.Buffer).String(), "File data will be freed when Remote reconnects.") {
 		t.Fatal("human delete", err, c.out)
@@ -214,6 +333,9 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	again := run("delete", id, "--yes", "--operation-id", out["operationId"].(string), "--expected-revision", out["expectedRevision"].(string))
 	if again["pageId"] != id || again["storage"] != "pending" || fmt.Sprint(again["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
 		t.Fatal("repeated delete", again, out)
+	}
+	if got := run("list", "--deleted"); fmt.Sprint(got) != fmt.Sprint(list) {
+		t.Fatal("replay changed audit", got)
 	}
 	for _, row := range run("ls", "--archived")["pages"].([]any) {
 		if p := row.(object); p["pageId"] == id && p["deleted"] != true && p["archived"] != true {
@@ -378,98 +500,34 @@ func TestWorkOrderNumberedTodo(t *testing.T) {
 	}
 }
 
-func TestListStateAndExpiry(t *testing.T) {
+func TestDeletedListSignedOrderAndCaller(t *testing.T) {
 	c, run := testLocalCommand(t)
-	setting := func(args ...string) any {
-		t.Helper()
-		buf := c.out.(*bytes.Buffer)
-		buf.Reset()
-		if err := c.settings(t.Context(), args); err != nil {
-			t.Fatal(err)
-		}
-		var value object
-		if err := json.Unmarshal(buf.Bytes(), &value); err != nil {
-			t.Fatal(err)
-		}
-		return value["pageExpiryDays"]
-	}
-	if setting("page-expiry") != float64(180) {
-		t.Fatal("missing default")
-	}
-	if _, err := os.Stat(c.root + "/colab"); !os.IsNotExist(err) {
-		t.Fatal("read created state", err)
-	}
-	for _, args := range [][]string{{"agent-pages"}, {"open", "yes"}, {"page-expiry", "0"}, {"page-expiry", "3651"}, {"page-expiry", "+1"}, {"bogus", "off"}} {
-		if err := c.settings(t.Context(), args); !errors.Is(err, errInputInvalid) {
-			t.Fatal(args, err)
+	for _, flag := range []string{"--deleted", "--state", "--expiring", "--archived", "--work", "--project"} {
+		if err := c.local(t.Context(), []string{"ls", flag, "--deleted"}); !errors.Is(err, errInputInvalid) {
+			t.Fatal(flag, err)
 		}
 	}
-	create := func(title string) string {
-		return run("page", "create", "--title", title, "--project", "Plan", "--no-open")["pageId"].(string)
+	a := run("page", "create", "--title", "First", "--no-open")["pageId"].(string)
+	b := run("page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	if a < b {
+		a, b = b, a
 	}
-	a, b, d := create("First"), create("Second"), create("Third")
-	run("page", "state", b, "in-progress")
-	run("page", "state", d, "done")
-	for state, id := range map[string]string{"todo": a, "in-progress": b, "done": d} {
-		out := run("list", "--project=Plan", "--state", state, "--work")
-		rows := out["pages"].([]any)
-		if len(rows) != 1 || rows[0].(object)["pageId"] != id || rows[0].(object)["state"] != state || len(out["stateUnavailable"].([]any)) != 0 {
-			t.Fatal(out)
-		}
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+echo '{"identity":{"name":"editor"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"ls", "--state", "open"}, {"ls", "--expiring", "--expiring"}, {"ls", "--state=done", "--state", "todo"}} {
-		if err := c.local(t.Context(), args); !errors.Is(err, errInputInvalid) {
-			t.Fatal(args, err)
-		}
+	first := run("delete", a, "--yes")
+	second := run("delete", b, "--yes")
+	rows := run("ls", "--deleted")["deleted"].([]any)
+	if len(rows) != 2 {
+		t.Fatal(rows)
 	}
-	expiring := func() []any { return run("ls", "--expiring", "--archived")["pages"].([]any) }
-	if len(expiring()) != 0 {
-		t.Fatal("default expires within a week")
-	}
-	setting("page-expiry", "7")
-	if setting("page-expiry") != float64(7) || len(expiring()) != 3 {
-		t.Fatal("seven-day setting ignored")
-	}
-	retain := func(id string, days any) {
-		raw, err := json.Marshal(object{"pageId": id, "days": days})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{ID: newID(), Page: id, Operation: "retention.set", Payload: base64.RawURLEncoding.EncodeToString(raw)})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	retain(a, nil)
-	retain(b, 1)
-	run("archive", d, "--yes")
-	if got := run("ls", "--archived", "--state=done"); fmt.Sprint(got["stateUnavailable"]) != fmt.Sprint([]string{d}) || len(got["pages"].([]any)) != 0 {
-		t.Fatal(got)
-	}
-	for _, settingValue := range []string{"7", "off", "default"} {
-		setting("page-expiry", settingValue)
-		rows := expiring()
-		if len(rows) != 1 {
-			t.Fatal(settingValue, rows)
-		}
-		row := rows[0].(object)
-		if row["pageId"] != b || row["archiveAfterDays"] != float64(1) || row["archiveAtMs"].(float64)-row["lastActivityAtMs"].(float64) != dayMS {
-			t.Fatal(row)
-		}
-	}
-}
-
-func TestArchiveDeadline(t *testing.T) {
-	days, active := uint64(7), int64(123)
-	p := colabstore.CatalogPage{Activity: &active}
-	r := listRow(p, &days)
-	if !r.expiring(active+7*dayMS) || r.expiring(active+7*dayMS-1) || !r.expiring(active+9*dayMS) {
-		t.Fatal(r)
-	}
-	huge := uint64(colabmodel.MaxTimestamp)
-	for _, p := range []colabstore.CatalogPage{{}, {Activity: &active, Archived: true}, {Activity: &active, RetentionSet: true}, {Activity: &active, RetentionSet: true, Retention: &huge}} {
-		if r := listRow(p, &days); r.Due != nil {
-			t.Fatal(r)
+	for i, receipt := range []object{first, second} {
+		row := rows[i].(object)
+		if row["pageId"] != receipt["pageId"] || row["revision"] != receipt["membershipHead"].(object)["revision"] || row["by"].(object)["id"] != "editor" {
+			t.Fatal(row, receipt)
 		}
 	}
 }
