@@ -277,7 +277,8 @@ export function checkReleaseParity(manifest, { read, publicationGates = GATES })
   for (const [gate, entry] of Object.entries(manifest.publicationGates))
     checkCoverage(entry, `publication:${gate}`, read);
   sameKeys(
-    Object.fromEntries(INCIDENTS.map((issue) => [issue, true])),
+    // #7912 covers both release indexing and a separate deferred dispatch incident.
+    Object.fromEntries([...INCIDENTS, '7912-deferred'].map((issue) => [issue, true])),
     manifest.incidents,
     'release incidents'
   );
