@@ -287,7 +287,7 @@ func Compact(ctx context.Context, root, exe, id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.owner.CompactPage(ctx, v, s.local)
+	return s.owner.CompactPage(ctx, v, s.local, nil)
 }
 
 // filesRemovePath asks the running owner to free a deleted page's file data.

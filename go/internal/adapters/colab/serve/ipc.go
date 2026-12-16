@@ -542,9 +542,18 @@ func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string
 	if !ok || cp.Sequence != seq {
 		return
 	}
+	s.notifyCheckpoint(cp)
+}
+
+// notifyCheckpoint sends only the signed cut identity under the hub lock.
+// A subscriber learns the contents through verified catch-up.
+func (s *Server) notifyCheckpoint(cp colabstore.Envelope) {
+	sc := scope{s.Space(), cp.Stream.Page, number(cp.Stream.Epoch)}
 	for q := range s.peers {
 		if q.scope == sc && q.subscribed {
-			_ = q.send(sc, "checkpoint", object{"streamId": stream, "namespace": string(ns), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])})
+			if err := q.send(sc, "checkpoint", object{"streamId": cp.Stream.ID, "namespace": string(cp.Namespace), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])}); err != nil {
+				q.conn.CloseNow()
+			}
 		}
 	}
 }
@@ -557,16 +566,9 @@ func (s *Server) announceCheckpoints(ctx context.Context, page, stream string) {
 	if err != nil || snap.Streams[stream] == nil {
 		return
 	}
-	sc := scope{snap.Authority.Space, page, number(snap.Authority.Policy.Epoch)}
 	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
-		cp, ok := snap.Streams[stream].Checkpoints[ns]
-		if !ok {
-			continue
-		}
-		for q := range s.peers {
-			if q.scope == sc && q.subscribed {
-				_ = q.send(sc, "checkpoint", object{"streamId": stream, "namespace": string(ns), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])})
-			}
+		if cp, ok := snap.Streams[stream].Checkpoints[ns]; ok {
+			s.notifyCheckpoint(cp)
 		}
 	}
 }

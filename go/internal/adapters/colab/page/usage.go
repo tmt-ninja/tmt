@@ -68,7 +68,9 @@ func (v *View) Usage(local string) (Usage, error) {
 	return u, nil
 }
 
-func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer) (Object, error) {
+// CompactPage reports each committed pair from the verified post-write
+// snapshot. Later streams can fail independently of an earlier commit.
+func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer, notify func(colabstore.Envelope)) (Object, error) {
 	a := v.snapshot.Authority
 	if !a.Policy.Writable() || v.snapshot.Frozen {
 		return nil, colabstore.ErrDenied
@@ -111,6 +113,19 @@ func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer) (Object, err
 		v, err = o.Read(ctx, a.Page)
 		if err != nil {
 			return nil, err
+		}
+		if notify != nil {
+			stored := v.snapshot.Streams[id]
+			if stored == nil {
+				return nil, ErrInvalid
+			}
+			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+				cp, ok := stored.Checkpoints[ns]
+				if !ok || cp.Sequence != st.Last {
+					return nil, ErrInvalid
+				}
+				notify(cp)
+			}
 		}
 	}
 	if len(left) > 0 {

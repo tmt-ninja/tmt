@@ -1,10 +1,12 @@
 package serve
 
 import (
-	"github.com/coder/websocket"
 	"os"
 	"testing"
 
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -74,6 +76,54 @@ func TestACLICompactionAnnouncesTheServesCheckpoints(t *testing.T) {
 	}
 	got := receive(t, conn, "checkpoint")
 	if got["streamId"] != f.local.ID || got["seq"] == nil {
+		t.Fatal(got)
+	}
+}
+
+// A browser requests a page combine, which folds another device's stream
+// under the owner's key. The reader and requester must see both cuts before
+// the compact reply, so neither relies on a stale page revision.
+func TestPageCombineNotifiesSubscribersBeforeReply(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.register(t, 5)
+	ctx := t.Context()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	writer := page.Writer{ID: id(4), Seed: [32]byte{4}}
+	op := id(70)
+	msg := object{"version": 1, "kind": "edit-request", "operationId": op, "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("new")), "source": "new"}
+	pub, err := f.owner.PrepareOwn(ctx, v, writer, op, []page.Record{{Root: "intents", Key: op, Value: msg}})
+	must(t, err)
+	_, accepted, err := f.owner.Commit(ctx, pub)
+	must(t, err)
+	if accepted != colabstore.New {
+		t.Fatal("missing writer update")
+	}
+	a, b := f.dial(t, 4), f.dial(t, 5)
+	f.hello(t, a, 4)
+	f.hello(t, b, 5)
+	f.send(t, a, "compact", object{})
+	for _, tab := range []*websocket.Conn{a, b} {
+		for _, stream := range []string{f.local.ID, writer.ID} {
+			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+				got := receive(t, tab, "checkpoint")
+				snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+				must(t, err)
+				cp, ok := snap.Streams[stream].Checkpoints[ns]
+				if !ok || got["streamId"] != stream || got["namespace"] != string(ns) || got["seq"] != number(cp.Sequence) || got["envelopeHash"] != encode(cp.Hash[:]) {
+					t.Fatal("notice disagrees with stored checkpoint", got)
+				}
+				f.send(t, tab, "ack", object{"cursors": []any{}})
+			}
+		}
+	}
+	if got := receive(t, a, "compactresult"); got["report"].(object)["compacted"] != true {
+		t.Fatal(got)
+	}
+	f.send(t, a, "compact", object{})
+	if got := receive(t, a, "compactresult"); got["report"].(object)["compacted"] != false {
 		t.Fatal(got)
 	}
 }
