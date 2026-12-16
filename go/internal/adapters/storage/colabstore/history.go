@@ -3,6 +3,10 @@ package colabstore
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // DiscardHistory replaces one writer's content history with a rebuilt
@@ -79,4 +83,54 @@ func cmpErr(err, fallback error) error {
 func digestOf(b []byte) []byte {
 	sum := sha256.Sum256(b)
 	return sum[:]
+}
+
+// ReadGeneration fences multi-step previews on a single-connection, read-only
+// store. Any commit by another connection invalidates a pending estimate.
+func (s *Store) ReadGeneration(ctx context.Context) (int64, error) {
+	var generation int64
+	err := s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&generation)
+	return generation, err
+}
+
+// LocalWriterID derives the ID without registering a device during a preview.
+func (k *Keyring) LocalWriterID() (string, error) {
+	if k.closed {
+		return "", ErrDenied
+	}
+	id, seed, _, err := colabmodel.LocalWriter(k.seed, k.space)
+	clear(seed[:])
+	return id, err
+}
+
+type HistoryDiscard struct {
+	Checkpoints     int64 `json:"checkpoints"`
+	CheckpointBytes int64 `json:"checkpointBytes"`
+	Updates         int64 `json:"updates"`
+	UpdateBytes     int64 `json:"updateBytes"`
+}
+
+func (s *Store) HistoryDependencies(ctx context.Context, page string) (cloud bool, pinned string, seq uint64, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cloud_page_rows WHERE page=?)", page).Scan(&cloud)
+	if err != nil || cloud {
+		return
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT stream,seq FROM checkpoints WHERE page=? AND namespace='content' AND pinned=1 AND payload IS NOT NULL ORDER BY epoch,stream,seq LIMIT 1", page).Scan(&pinned, &seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
+func (s *Store) HistoryDiscardSize(ctx context.Context, stream Stream, through uint64) (*HistoryDiscard, error) {
+	var d HistoryDiscard
+	const where = " WHERE page=? AND epoch=? AND stream=? AND seq<=? AND namespace='content' AND payload IS NOT NULL"
+	args := []any{stream.Page, stream.epochKey(), stream.ID, sequence(through)}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(length(payload)),0) FROM checkpoints"+where, args...).Scan(&d.Checkpoints, &d.CheckpointBytes); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(length(payload)),0) FROM receipts"+where, args...).Scan(&d.Updates, &d.UpdateBytes); err != nil {
+		return nil, err
+	}
+	return &d, nil
 }

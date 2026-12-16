@@ -183,7 +183,11 @@ func (c *command) cleanPage(ctx context.Context, selector string) error {
 	if err != nil {
 		return err
 	}
-	r := rows[0]
+	return c.printCleanup(rows[0], nil)
+}
+
+func (c *command) printCleanup(r serve.CleanupPage, preview *page.HistoryPreview) error {
+	var err error
 	if r.Error != nil {
 		msg := r.Error.Message
 		if r.Freed.History != nil && *r.Freed.History > 0 {
@@ -199,15 +203,83 @@ func (c *command) cleanPage(ctx context.Context, selector string) error {
 	if c.json {
 		return c.print(struct {
 			serve.CleanupPage
-			Detail string `json:"skipDetail,omitempty"`
-		}{r, detail})
+			Detail  string               `json:"skipDetail,omitempty"`
+			Preview *page.HistoryPreview `json:"historyPreview,omitempty"`
+		}{r, detail, preview})
 	}
 	if r.Skipped != nil {
 		if _, err = fmt.Fprintln(c.out, "skipped ", *r.Skipped); err == nil && detail != "" {
 			_, err = fmt.Fprintln(c.out, detail)
 		}
+	} else if r.DryRun {
+		_, err = fmt.Fprintf(c.out, "would free %s  page unchanged\n", storageSize(r.Freeable["history"]))
 	} else {
 		_, err = fmt.Fprintf(c.out, "reclaimed  %s  page unchanged\n", measuredSize(r.Freed.History))
 	}
+	if err != nil || preview == nil {
+		return err
+	}
+	return c.printPreview(preview)
+}
+
+func (c *command) previewPage(ctx context.Context, selector string, args []string) error {
+	var file string
+	var dry bool
+	for len(args) > 0 {
+		switch {
+		case args[0] == "--dry-run" && !dry:
+			dry = true
+		case args[0] == "--source" && file == "" && len(args) > 1 && args[1] != "" && !strings.HasPrefix(args[1], "--"):
+			file = args[1]
+			args = args[1:]
+		case strings.HasPrefix(args[0], "--source=") && file == "" && args[0] != "--source=":
+			file = strings.TrimPrefix(args[0], "--source=")
+		default:
+			return errInputInvalid
+		}
+		args = args[1:]
+	}
+	if !dry {
+		return errInputInvalid
+	}
+	id, err := c.pageID(ctx, selector)
+	if err != nil {
+		return err
+	}
+	var source *string
+	if file != "" {
+		text, err := readSource(c.stdin, file)
+		if err != nil {
+			return err
+		}
+		source = &text
+	}
+	r, p, err := serve.PreviewCleanup(ctx, c.root, c.exe, id, source)
+	if err != nil {
+		return err
+	}
+	return c.printCleanup(r, p)
+}
+
+func (c *command) printPreview(p *page.HistoryPreview) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Stored page now: %d compressed bytes.\n", p.Before)
+	if p.Blocked != nil {
+		fmt.Fprintf(&b, "Preview unavailable: %s\n", *p.Blocked)
+	} else {
+		fmt.Fprintf(&b, "Candidate: %d compressed bytes, %d bytes of headroom.\n", *p.After, *p.Headroom)
+		if p.Rewrites != nil {
+			fmt.Fprintf(&b, "About %d whole rewrites of the current source at similar compression (estimate).\n", *p.Rewrites)
+		}
+		d := p.Discard
+		fmt.Fprintf(&b, "Would discard %d content checkpoints (%d bytes) and %d content updates (%d bytes).\n", d.Checkpoints, d.CheckpointBytes, d.Updates, d.UpdateBytes)
+		fmt.Fprintln(&b, "Existing sharing recipients affected: 0.")
+		if *p.Changes {
+			fmt.Fprintln(&b, "History would change from shared to current. Future link readers and members would start at the new cut.")
+		}
+		fmt.Fprintln(&b, p.Detail)
+		fmt.Fprintln(&b, p.Loss)
+	}
+	_, err := fmt.Fprint(c.out, b.String())
 	return err
 }
