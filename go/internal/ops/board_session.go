@@ -329,6 +329,9 @@ func (b *BoardSession) ClockConfig() *Config { return b.config }
 
 func (b *BoardSession) Quit() bool { return b.app.quit }
 
+// Fresh reports a loaded view: the board finished its first load.
+func (b *BoardSession) Fresh() bool { return b.app.view != nil && !b.app.loading }
+
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
 

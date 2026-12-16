@@ -197,7 +197,7 @@ func (t *BoardTrace) Drawn(board *BoardSession) {
 		t.timingEvent("first_frame", "draw", time.Since(t.start), "ok", 0)
 		t.first = true
 	}
-	if t.timing != nil && board.app.view != nil && !board.app.loading {
+	if board.Fresh() {
 		t.timingEvent("fresh_board", "draw", time.Since(t.start), "ok", t.loadID)
 		t.fresh = true
 	}

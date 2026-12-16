@@ -208,10 +208,11 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		return nil, 1, problem
 	}
 	board.RegisterPane(core)
-	clock := startBoardClock(core, board.ClockConfig())
+	gate := &clockGate{}
+	clock := startBoardClock(core, board.ClockConfig(), gate)
 	reader := core.BoardReader()
 	actions, reads, runs := StartLane(core), StartReadLane(reader), StartLane(core)
-	status := session(board, tty, signals, actions, reads, runs, trace)
+	status := session(board, tty, signals, actions, reads, runs, trace, gate)
 	started = time.Now()
 	actions.Close()
 	reads.Close()
@@ -229,7 +230,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	return board, status, problem
 }
 
-func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace) int {
+func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace, gate *clockGate) int {
 	in, out, keyboard := tty.in, tty.out, &tty.keyboard
 	shift, links := ops.BoardTerminalFeatures()
 	output := boardOutput{hyperlinks: links}
@@ -285,12 +286,21 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 				return err
 			}
 			trace.Drawn(board)
+			gate.drawn(board.Fresh())
+			// The timing trace shows when the Core clock child started
+			// against the board's keys and frames.
+			if started, ok := gate.takeSpawned(); ok {
+				trace.Stage("clock.feed", started, true)
+			}
 			// The painted frame decides the selected conversation's read.
 			reads.Submit(board.ReadJobs()...)
 			return nil
 		},
-		pulse:         write,
-		apply:         func(event tui.Event) { trace.Input(board, event) },
+		pulse: write,
+		apply: func(event tui.Event) {
+			gate.typed(time.Now())
+			trace.Input(board, event)
+		},
 		submitActions: actions.Submit,
 		submitRuns:    runs.Submit,
 		reload:        reload,

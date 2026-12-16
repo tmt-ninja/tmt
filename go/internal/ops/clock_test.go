@@ -123,3 +123,23 @@ func TestClockProjectionNamesEachUnconfirmedJob(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A board holds the clock's Core work back until it is ready: no child
+// starts while Ready reports false, and the first ready beat starts one.
+func TestAHeldClockStartsItsChildOnlyOnceReady(t *testing.T) {
+	feed := &fakeFeed{reports: []*Object{tickReport(1)}}
+	loop, spawned := loopFor([]*fakeFeed{feed}, true, false, 6)
+	beat, startedAt := 0, 0
+	wait := loop.Wait
+	loop.Wait = func() bool { beat++; return wait() }
+	loop.Ready = func() bool { return beat >= 3 }
+	spawn := loop.Spawn
+	loop.Spawn = func(core *Core, continuous bool) (ClockFeed, *SquadError) {
+		startedAt = beat
+		return spawn(core, continuous)
+	}
+	_, err := ServeClock(&Core{}, &Config{path: t.TempDir() + "/ops.toml"}, loop)
+	if err != nil || *spawned != 1 || startedAt != 3 || feed.stops != 1 {
+		t.Fatalf("err=%v spawned=%d startedAt=%d stops=%d", err, *spawned, startedAt, feed.stops)
+	}
+}
