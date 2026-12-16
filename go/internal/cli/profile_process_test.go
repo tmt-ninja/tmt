@@ -208,25 +208,16 @@ func TestConcurrentRoleProcess(t *testing.T) {
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		caller, _ := w.paneCaller()
 		caller.jsonCommand("name", "Concurrent")
-		committed := make([]map[string]any, 4)
-		t.Run("writers", func(t *testing.T) {
-			for i, letter := range []string{"A", "B", "C", "D"} {
-				t.Run(letter, func(t *testing.T) {
-					t.Parallel()
-					// A parallel subtest may wait for a slot past the world's
-					// setup budget (w.ctx) on a busy shard; each command keeps
-					// its own 10 s bound.
-					writer := *w
-					writer.t, writer.ctx = t, t.Context()
-					content := strings.Repeat(letter, 4096) + "\n" + letter
-					doc := writer.jsonCommand("role", "set", content, "--identity", "Concurrent")
-					if doc["role"].(map[string]any)["content"] != content {
-						t.Fatalf("wrong profile for writer %s", letter)
-					}
-					committed[i] = doc
-				})
+		var writers [][]string
+		for _, letter := range []string{"A", "B", "C", "D"} {
+			writers = append(writers, []string{"role", "set", strings.Repeat(letter, 4096) + "\n" + letter, "--identity", "Concurrent"})
+		}
+		committed := w.jsonCommands(writers...)
+		for i, doc := range committed {
+			if doc["role"].(map[string]any)["content"] != writers[i][2] {
+				t.Fatalf("wrong profile for writer %d", i)
 			}
-		})
+		}
 		final := w.jsonCommand("role", "show", "--identity", "Concurrent")
 		if !slices.ContainsFunc(committed, func(doc map[string]any) bool { return reflect.DeepEqual(doc, final) }) {
 			t.Fatal("final role differs from every writer receipt")

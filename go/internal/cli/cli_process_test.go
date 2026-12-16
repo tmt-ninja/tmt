@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,17 +127,48 @@ func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *c
 
 func (w *cliProcessWorld) run(args ...string) ports.Bounded {
 	w.t.Helper()
+	res, err := w.runBounded(args)
+	if err != nil {
+		w.t.Fatalf("%v: %v", args, err)
+	}
+	return res
+}
+
+// runBounded runs one bounded CLI process; it never touches w.t, so concurrent
+// callers may use it from their own goroutines.
+func (w *cliProcessWorld) runBounded(args []string) (ports.Bounded, error) {
 	env := make([]string, 0, len(w.env))
 	for key, value := range w.env {
 		env = append(env, key+"="+value)
 	}
 	slices.Sort(env)
-	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: w.sandbox, Env: env,
+	return clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.executable, Args: args, Dir: w.sandbox, Env: env,
 		Timeout: 10 * time.Second, MaxOut: 1 << 20})
-	if err != nil {
-		w.t.Fatalf("%v: %v", args, err)
+}
+
+// jsonCommands runs every argument list at once, each in its own process,
+// and returns their JSON documents in order. The processes start together
+// in this test, never as parallel subtests that wait for a -parallel slot
+// while the world's budget runs.
+func (w *cliProcessWorld) jsonCommands(commands ...[]string) []map[string]any {
+	w.t.Helper()
+	results := make([]ports.Bounded, len(commands))
+	errs := make([]error, len(commands))
+	var wg sync.WaitGroup
+	for i, args := range commands {
+		wg.Go(func() { results[i], errs[i] = w.runBounded(append(slices.Clone(args), "--json")) })
 	}
-	return res
+	wg.Wait()
+	docs := make([]map[string]any, len(commands))
+	for i, result := range results {
+		if errs[i] != nil {
+			w.t.Fatalf("%q: %v", commands[i], errs[i])
+		}
+		if result.ExitCode != 0 || result.Signal != 0 || result.Truncated || len(result.Stderr) != 0 || json.Unmarshal(result.Stdout, &docs[i]) != nil || docs[i] == nil {
+			w.t.Fatalf("%q: exit %d stdout %q stderr %q", commands[i], result.ExitCode, result.Stdout, result.Stderr)
+		}
+	}
+	return docs
 }
 
 func (w *cliProcessWorld) requireNoTmux() {
