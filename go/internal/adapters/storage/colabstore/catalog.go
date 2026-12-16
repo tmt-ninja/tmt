@@ -50,15 +50,16 @@ type CatalogPage struct {
 	Updated   *int64  `json:"lastUpdateAtMs"`
 }
 type Catalog struct {
-	Token    string        `json:"listToken"`
-	All      []PageID      `json:"pageIds"`
-	Space    string        `json:"spaceId"`
-	Owner    string        `json:"ownerKey"`
-	Revision string        `json:"revision"`
-	IDs      []string      `json:"-"`
-	Pages    []CatalogPage `json:"pages"`
-	Projects []string      `json:"projects"`
-	Pins     ProjectPins   `json:"projectPins"`
+	StatementHash string        `json:"-"`
+	Token         string        `json:"listToken"`
+	All           []PageID      `json:"pageIds"`
+	Space         string        `json:"spaceId"`
+	Owner         string        `json:"ownerKey"`
+	Revision      string        `json:"revision"`
+	IDs           []string      `json:"-"`
+	Pages         []CatalogPage `json:"pages"`
+	Projects      []string      `json:"projects"`
+	Pins          ProjectPins   `json:"projectPins"`
 }
 
 func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
@@ -83,6 +84,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 			return nil, err
 		}
 		c.Revision = a.PublicationHead().Revision
+		c.StatementHash = b64(a.Head.Hash[:])
 	}
 	progress, token, err := pageProgress(ctx, tx, c.Revision)
 	if err != nil {

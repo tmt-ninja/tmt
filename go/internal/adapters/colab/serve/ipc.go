@@ -313,7 +313,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 			// A narrowing also revokes links and advances epochs: the
 			// acknowledgment is the head its last statement made.
 			return managementAck(m.ID, json.RawMessage(data))
-		case "page.history", "page.archive", "page.unarchive", "page.delete":
+		case "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set":
 			return transitionAck(m.ID, data)
 		}
 	}

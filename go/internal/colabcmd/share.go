@@ -149,6 +149,9 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
 	if !c.json {
+		if m.Operation == "retention.set" {
+			return c.retentionReceipt(m, ack.MembershipHead)
+		}
 		if _, err = fmt.Fprintln(c.out, m.Page, description); err != nil || ack.Storage == "" {
 			return err
 		}
@@ -162,8 +165,8 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 	return c.print(out)
 }
 
-func (c *command) archive(ctx context.Context, verb string, args []string) error {
-	var selector, operation, revision string
+func (c *command) pagePolicy(ctx context.Context, verb string, args []string) error {
+	var selector, operation, revision, days string
 	yes := false
 	for len(args) > 0 {
 		arg := args[0]
@@ -174,21 +177,23 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 		case arg == "--operation-id" && operation == "" && len(args) > 0:
 			operation, args = args[0], args[1:]
 			if !colabmodel.ValidGeneratedID(operation) {
-				return colabstore.ErrInvalid
+				return errInputInvalid
 			}
 		case arg == "--expected-revision" && revision == "" && len(args) > 0:
 			revision, args = args[0], args[1:]
 			if _, ok := colabmodel.Decimal(revision, false); !ok {
-				return colabstore.ErrInvalid
+				return errInputInvalid
 			}
 		case selector == "" && arg != "" && !strings.HasPrefix(arg, "-"):
 			selector = arg
+		case verb == "retention" && days == "" && selector != "" && arg != "":
+			days = arg
 		default:
-			return colabstore.ErrInvalid
+			return errInputInvalid
 		}
 	}
 	if selector == "" {
-		return colabstore.ErrInvalid
+		return errInputInvalid
 	}
 	var m serve.Management
 	var unchanged object
@@ -204,6 +209,22 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 		}
 		if err != nil {
 			return err
+		}
+		action := "page." + verb
+		fields := object{"pageId": id}
+		if verb == "retention" {
+			if days == "" {
+				return c.readRetention(catalog, id)
+			}
+			action = "retention.set"
+			fields["days"] = nil
+			if days != "forever" {
+				n, ok := colabmodel.Decimal(days, false)
+				if !ok || n > colabmodel.MaxTimestamp {
+					return errInputInvalid
+				}
+				fields["days"] = n
+			}
 		}
 		if revision == "" {
 			revision = catalog.Revision
@@ -225,15 +246,18 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 		if operation == "" {
 			operation = newID()
 		}
-		payload, err := json.Marshal(object{"pageId": id})
+		payload, err := json.Marshal(fields)
 		if err != nil {
 			return err
 		}
-		m = serve.Management{Space: catalog.Space, Page: id, Revision: revision, ID: operation, Operation: "page." + verb, Payload: base64.RawURLEncoding.EncodeToString(payload)}
+		m = serve.Management{Space: catalog.Space, Page: id, Revision: revision, ID: operation, Operation: action, Payload: base64.RawURLEncoding.EncodeToString(payload)}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if verb == "retention" && days == "" {
+		return nil
 	}
 	if unchanged != nil {
 		if !c.json {

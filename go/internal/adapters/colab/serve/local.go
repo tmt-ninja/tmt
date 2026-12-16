@@ -63,11 +63,24 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 				replay, err = recordedShare(ctx, o, m)
 				return err
 			}
-			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" {
+			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" && m.Operation != "retention.set" {
 				return colabstore.ErrConflict
 			}
 			expected, ok := colabmodel.Decimal(m.Revision, false)
-			payload, err := json.Marshal(object{"pageId": m.Page})
+			fields := object{"pageId": m.Page}
+			if m.Operation == "retention.set" {
+				raw, valid := colabmodel.Binary(m.Payload, 16<<10)
+				if !valid {
+					return colabstore.ErrConflict
+				}
+				value, err := colabmodel.DecodeStatementPayload(m.Operation, raw)
+				retention, valid := value.(colabmodel.StatementRetention)
+				if err != nil || !valid || retention.PageID != m.Page {
+					return colabstore.ErrConflict
+				}
+				fields["days"] = retention.Days
+			}
+			payload, err := json.Marshal(fields)
 			if err != nil || !ok || m.Payload != encode(payload) || (m.Actor != "" && m.Operation != "page.delete") {
 				return colabstore.ErrConflict
 			}
