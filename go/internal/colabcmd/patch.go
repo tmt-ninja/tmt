@@ -389,7 +389,6 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			return err
 		}
 	}
-	operation := newID()
 	publisher := serve.PublisherLabel(c.core, c.stop.Load)
 	var findings []pagecheck.Finding
 	var removed, base int
@@ -445,16 +444,18 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		edit.PublisherAgent = publisher
 		return edit, nil
 	}
-	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		edit, e := change(v)
-		if e != nil {
-			return nil, e
-		}
-		// Answers whose question this edit changes need a fresh answer.
-		if reopened, e = o.ReopenedQuestions(ctx, v, edit.Source); e != nil {
-			return nil, e
-		}
-		return o.PrepareContent(ctx, v, w, operation, edit)
+	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*colabstore.Outcome, error) {
+		return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+			edit, e := change(v)
+			if e != nil {
+				return nil, e
+			}
+			// Answers whose question this edit changes need a fresh answer.
+			if reopened, e = o.ReopenedQuestions(ctx, v, edit.Source); e != nil {
+				return nil, e
+			}
+			return o.PrepareContent(ctx, v, w, operation, edit)
+		})
 	})
 	if err != nil {
 		return err
@@ -471,6 +472,22 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		receipt["questionHint"] = "A fresh answer is needed for " + strings.Join(reopened, ", ") + ". The previous answer applies to an earlier version."
 	}
 	return c.print(receipt)
+}
+
+// Only a verified stale-base receipt proves the previous attempt wrote
+// nothing. Re-evaluate the original patch on a fresh fold and use a new
+// operation ID for the new payload. A revision fence forbids rebasing.
+func publishPatch(ctx context.Context, guarded bool, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
+	for retries := 0; ; retries++ {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+		id := newID()
+		out, err := publish(id)
+		if guarded || retries == 3 || !errors.Is(err, serve.ErrStaleBase) {
+			return id, out, err
+		}
+	}
 }
 
 // Source search returns exact line bytes that can be used in a fenced patch.
