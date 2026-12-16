@@ -320,6 +320,9 @@ func (c *command) reclaim(ctx context.Context, selector string, args []string) e
 	if len(args) == 0 {
 		return c.cleanPage(ctx, selector)
 	}
+	if slices.Contains(args, "--dry-run") {
+		return c.previewPage(ctx, selector, args)
+	}
 	discard, yes := slices.Contains(args, "--discard-content-history"), slices.Contains(args, "--yes")
 	if len(args) != 2 || !discard || !yes {
 		if discard && !yes && len(args) == 1 {

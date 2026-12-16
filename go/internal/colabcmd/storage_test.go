@@ -156,3 +156,67 @@ func TestStorageCleanupPartialResults(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPageReclaimPreview(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.stdin = strings.NewReader("<p>Keep this.</p>")
+	id := run("page", "create", "--html", "--reason", "Preview", "--layout", "column", "--title", "Preview", "--file", "-", "--no-open")["pageId"].(string)
+	run("page", "title", id, "Retained")
+	before := run("page", "read", id)
+	usage := run("storage")["pages"]
+	db := filepath.Join(c.root, "colab", "space.db")
+	original, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := run("page", "reclaim", id, "--dry-run")
+	p := preview["historyPreview"].(object)
+	if preview["dryRun"] != true || p["blocked"] != nil || p["writeFits"] != nil || p["changesHistoryPolicy"] != true || p["estimatedWholeRewrites"] == nil || p["discard"].(object)["updates"].(float64) < 1 {
+		t.Fatal(preview)
+	}
+	c.stdin = strings.NewReader("<p>Proposed rewrite.</p>")
+	proposed := run("page", "reclaim", id, "--source", "-", "--dry-run")["historyPreview"].(object)
+	if proposed["writeFits"] != true || proposed["afterGzipBytes"] != p["afterGzipBytes"] {
+		t.Fatal(proposed, p)
+	}
+	file := filepath.Join(t.TempDir(), "candidate.html")
+	if err := os.WriteFile(file, []byte("<p>From file.</p>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var human bytes.Buffer
+	cmd := command{root: c.root, exe: c.exe, core: c.core, out: &human}
+	if err := cmd.local(t.Context(), []string{"page", "reclaim", id, "--dry-run", "--source=" + file}); err != nil || !strings.Contains(human.String(), "The supplied source fits the candidate.") || !strings.Contains(human.String(), "Would discard") {
+		t.Fatal(err, human.String())
+	}
+	if !reflect.DeepEqual(usage, run("storage")["pages"]) || !reflect.DeepEqual(before, run("page", "read", id)) {
+		t.Fatal("preview changed stored page")
+	}
+	if data, err := os.ReadFile(db); err != nil || !bytes.Equal(original, data) {
+		t.Fatal("preview changed database", err)
+	}
+	actual := run("page", "reclaim", id, "--discard-content-history", "--yes")
+	if actual["beforeGzipBytes"] != p["beforeGzipBytes"] || actual["afterGzipBytes"] != p["afterGzipBytes"] {
+		t.Fatal(actual, p)
+	}
+}
+
+func TestPreviewBlockedAndInvalidInputs(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Blocks", "--no-open")["pageId"].(string)
+	serveLocalCommand(t, c)
+	for _, args := range [][]string{{"--source", "-"}, {"--dry-run", "--yes"}, {"--dry-run", "--discard-content-history", "--yes"}, {"--source", "--dry-run"}, {"--dry-run", "--dry-run"}} {
+		if err := c.local(t.Context(), append([]string{"page", "reclaim", id}, args...)); err == nil {
+			t.Fatal(args)
+		}
+	}
+	check := func(reason string) {
+		t.Helper()
+		p := run("page", "reclaim", id, "--dry-run")["historyPreview"].(object)
+		if p["blocked"] != reason || p["discard"] != nil || p["afterGzipBytes"] != nil || p["writeFits"] != nil {
+			t.Fatal(p)
+		}
+	}
+	check("This preview supports HTML pages only.")
+	run("archive", id)
+	check("Page is archived or deleted.")
+}
