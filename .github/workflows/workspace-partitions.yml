@@ -186,7 +186,7 @@ jobs:
   aggregate:
     name: Verify exact workspace test identities
     needs: [producer, consumers]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -225,7 +225,10 @@ product or tmux fixture.
 
 Each main push selects full CI only after a bounded read admits its SHA as current
 main. Newer pushes cancel older main runs. A cancelled run provides no verification
-evidence for its SHA. The selector checks for one successful
+evidence for its SHA. Collectors stop on workflow cancellation. The failure watch
+ignores cancelled main CI runs even if a collector failed during teardown. An
+individual job cancellation in an active run still fails verification.
+The selector checks for one successful
 `ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
 ambiguous or incomplete evidence runs the work again. Only successful matching
 jobs qualify. Except for independent notices, reuse requires full scope proven by

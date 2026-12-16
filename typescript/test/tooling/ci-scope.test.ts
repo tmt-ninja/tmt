@@ -735,7 +735,16 @@ describe('complete trusted-main verification', () => {
     expect([...needs.matchAll(/^      - (.+)$/gm)].map((match) => match[1]).sort()).toEqual(
       [...MAIN_FULL_JOBS].sort()
     );
-    expect(complete).toContain('always()');
+    for (const id of [
+      'code-quality',
+      'unit-tests',
+      'docker-e2e',
+      'native-install-gate',
+      'complete-main',
+      'notify-main-failure',
+    ]) {
+      expect(job(id), id).toMatch(/^    if: \$\{\{ !cancelled\(\) && /m);
+    }
     expect(complete).toContain("github.event_name == 'push'");
     expect(complete).toContain("github.ref == 'refs/heads/main'");
     expect(complete).toContain("needs.changes.outputs.main_full_admitted == 'true'");
@@ -3678,9 +3687,9 @@ describe('required CI gate', () => {
       expect(rustGatePasses(scope, expectedFor('full'), 'true')).toBe(false)
     );
     describe('job condition', () => {
-      // Evaluates the job's `if:` for the changes outputs, supporting only the `always()` and
+      // Evaluates the job's `if:` for the changes outputs, supporting only the `!cancelled()` and
       // `needs.changes.outputs.<name> != '<literal>'` terms that the condition is made of.
-      const jobRuns = (outputs: Record<string, string>) => {
+      const jobRuns = (outputs: Record<string, string>, cancelled = false) => {
         const workflow = readFileSync(
           fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
           'utf8'
@@ -3691,13 +3700,16 @@ describe('required CI gate', () => {
         const terms = condition.split(' && ');
         expect(terms.length).toBeGreaterThan(1);
         return terms.every((term) => {
-          if (term === 'always()') return true;
+          if (term === '!cancelled()') return !cancelled;
           const match = /^needs\.changes\.outputs\.(\w+) != '(\w+)'$/.exec(term);
           if (!match) throw new Error(`Unsupported condition term: ${term}`);
           return (outputs[match[1]] ?? '') !== match[2];
         });
       };
 
+      it('stops on workflow cancellation even after full admission', () => {
+        expect(jobRuns({ native_scope: 'full', verify: 'true' }, true)).toBe(false);
+      });
       it('skips a superseded main run, whose workers were skipped with verify=false', () => {
         expect(jobRuns({ native_scope: 'full', verify: 'false' })).toBe(false);
       });
@@ -4316,7 +4328,7 @@ describe('required CI gate', () => {
     }
     for (const name of ['code-quality', 'docker-e2e', 'native-install-gate']) {
       const body = workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
-      expect(body).toContain("always() && needs.changes.outputs.verify != 'false'");
+      expect(body).toContain("!cancelled() && needs.changes.outputs.verify != 'false'");
     }
   });
   it('normalizes every CI cache consumer and Colab through one install owner before restore', () => {
@@ -4668,7 +4680,7 @@ describe('required CI gate', () => {
         "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
       );
     expect(job('unit-tests')).toContain(
-      "if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
+      "if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') }}"
     );
     expect(job('packed-native-install')).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
@@ -4812,7 +4824,7 @@ describe('required CI gate', () => {
     );
     // Like the other gates, only for verification events: a seeding run has no gate to satisfy.
     expect(e2eGate).toContain(
-      "if: ${{ always() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
+      "if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
     );
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
