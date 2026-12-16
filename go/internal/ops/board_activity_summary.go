@@ -107,7 +107,9 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	if activityCharted(r) {
 		a.paintActivityBars(b, tui.NewRect(r.X, r.Y+2, r.Width, 5))
 	}
-	a.paintAllowance(b, tui.NewRect(r.X, r.Bottom()-1, r.Width, 1))
+	if a.digestPanels().Shown(DigestSubscriptions) {
+		a.paintAllowance(b, tui.NewRect(r.X, r.Bottom()-1, r.Width, 1))
+	}
 	if !l.budgets.IsEmpty() {
 		a.paintActivityBudgets(b, l.budgets)
 	}

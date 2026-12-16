@@ -215,6 +215,7 @@ type boardApp struct {
 	work workState
 	// themePicker is the open theme preview.
 	themePicker *themePicker
+	panels      *panelsPicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
 	// idleAlertHover is the squad whose idle-alert cell is under the
@@ -274,13 +275,24 @@ func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {
 }
 
 func (a *boardApp) overviewPanels() Panels {
+	if p := a.panels; p != nil && p.draft.kind == overviewPanelKind {
+		return p.draft
+	}
 	if snapshot := a.snapshot(); snapshot != nil {
-		return snapshot.Preferences.overviewPanels()
+		policy := snapshot.Preferences.overviewPanels()
+		// An explicit Talk focus temporarily reveals the configured-off side.
+		if a.focused() == PaneReplies && a.rightTab == RightTalk {
+			policy.sideShown = true
+		}
+		return policy
 	}
 	return overviewDefaults
 }
 
 func (a *boardApp) digestPanels() Panels {
+	if p := a.panels; p != nil && p.draft.kind == digestPanelKind {
+		return p.draft
+	}
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.digestPanels()
 	}
