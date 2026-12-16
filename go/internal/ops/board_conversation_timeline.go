@@ -382,7 +382,26 @@ func (s *convSession) committedTime(block committedBlock, page *timelinePage) *u
 	return nil
 }
 
+func (s *convSession) keptMark(key string) keepReplyMark {
+	if key != "" && slices.Contains(s.keptKeys, key) {
+		return keepKept
+	}
+	return 0
+}
+
+func (p *convPaint) sentMessage(request string, start int) {
+	if !strings.HasPrefix(request, "req_") {
+		return
+	}
+	key := "msg_" + request
+	p.original(key, start)
+	p.keepable = append(p.keepable, keepableReply{key: key, start: start, end: len(p.lines), sent: true})
+}
+
 func (s *convSession) requestKeepReplyMark(request string) keepReplyMark {
+	if s.keptMark("msg_"+request) != 0 {
+		return keepKept
+	}
 	if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == request }); at >= 0 {
 		return s.sent[at].keepReply
 	}
@@ -404,6 +423,7 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 	if mark == 0 && entry.ticket.keepReply {
 		mark = keepPending
 	}
+	start := len(paint.lines)
 	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
 	reference := "local send"
 	if request := entry.request(); request != nil {
@@ -411,6 +431,9 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 	}
 	started := entry.startedMS
 	paint.body(entry.ticket.text, false, context.reader, noteSource{kind: "message", author: context.reader, atMS: &started, reference: reference})
+	if request := entry.request(); request != nil {
+		paint.sentMessage(*request, start)
+	}
 	s.timelineStatus(paint, entry)
 	if slices.ContainsFunc(s.sent, func(send restoredSend) bool {
 		return entry.requestIs(send.request) && send.capture != nil && send.capture.state == captureNoAnswer
@@ -563,11 +586,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				sameSender := previousSender != nil && previousSender.identity != nil && sameOptional(previousSender.identity, input.sender.identity)
 				start := len(paint.lines)
-				if !sameSender {
-					mark := keepReplyMark(0)
-					if own {
-						mark = s.requestKeepReplyMark(input.request)
-					}
+				mark := keepReplyMark(0)
+				if own {
+					mark = s.requestKeepReplyMark(input.request)
+				}
+				if !sameSender || mark == keepKept || mark == keepPending || mark == keepNotKept {
+					sameSender = false
 					var stamp *uint64
 					for _, next := range inputs[inputIndex:] {
 						if next.kind != timelineInputKind || next.id != entry.id && (input.sender.identity == nil || !sameOptional(next.input.sender.identity, input.sender.identity)) {
@@ -593,6 +617,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 						paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 					}
 					paint.original(input.request, start)
+					if own {
+						paint.sentMessage(input.request, start)
+					}
 				} else {
 					paint.caption("○ input text unavailable")
 				}
@@ -695,26 +722,16 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 			keepKey = *request
 		}
 	}
-	kept := slices.ContainsFunc(s.keptKeys, func(held string) bool {
-		return held == keepKey || slices.ContainsFunc(entry.acknowledgements, func(ack timelineAcknowledgement) bool {
-			return ack.request == held && context.viewer != nil && ack.identity == *context.viewer
-		})
-	})
-	mark := keepReplyMark(0)
-	if kept {
-		mark = keepKept
-	}
-	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
-	// Blank cells between the end of the names and the time span.
-	header := paint.lines[start]
-	cells, namesEnd := 0, 0
-	for _, span := range header.Spans[:max(len(header.Spans)-1, 0)] {
-		if trimmed := strings.TrimRight(span.Content, " "); trimmed != "" {
-			namesEnd = cells + clistyle.DisplayWidth(trimmed)
+	// A passthrough capture can be pinned by its canonical request key.
+	for _, ack := range entry.acknowledgements {
+		if context.viewer != nil && ack.identity == *context.viewer && s.keptMark(ack.request) != 0 {
+			keepKey = ack.request
+			break
 		}
-		cells += span.Width()
 	}
-	free, headerWidth := cells-namesEnd, header.Width()
+	mark := s.keptMark(keepKey)
+	kept := mark == keepKept
+	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
 	if text == nil {
 		paint.caption("○ reply text unavailable")
 		return
@@ -742,12 +759,9 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	}
 	// Only the viewer's own replies can be kept.
 	if !muted && keepKey != "" {
-		stampCells := 0
-		if spans := paint.lines[start].Spans; len(spans) > 0 {
-			stampCells = spans[len(spans)-1].Width()
-		}
-		paint.keepable = append(paint.keepable, keepableReply{key: keepKey, start: start, end: len(paint.lines), buttonEnd: max(headerWidth-stampCells, 0),
-			free: free, atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
+		paint.originals[keepKey] = [2]int{start, len(paint.lines)}
+		paint.keepable = append(paint.keepable, keepableReply{response: entry.responseID, key: keepKey, start: start, end: len(paint.lines),
+			atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
 	}
 }
 
@@ -1062,11 +1076,12 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 	case legacyInput:
 		send := event.send
 		start := len(paint.lines)
-		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, 0, "request "+send.request)
+		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, s.requestKeepReplyMark(send.request), "request "+send.request)
 		paint.inputs = append(paint.inputs, send.request)
 		at := send.atMS
 		paint.body(send.text, false, context.reader, noteSource{kind: "message", author: context.reader, atMS: &at, reference: "request " + send.request})
 		paint.original(send.request, start)
+		paint.sentMessage(send.request, start)
 		if send.truncated {
 			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 		}
@@ -1084,7 +1099,8 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		s.timelineTerminalSend(paint, event.terminal)
 	case legacyCapture:
 		capture := event.capture
-		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
+		messageStart := len(paint.lines)
+		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", &capture.endedMS), false, s.keptMark(event.request), "captured request "+event.request)
 		ended := capture.endedMS
 		start, end := paint.body(capture.text, false, "", noteSource{kind: "turn output", author: context.name, atMS: &ended, reference: "request " + event.request})
 		span := bodySpan{start: start, end: end, legacySource: true, kind: bodyTurn}
@@ -1096,6 +1112,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		}
 		paint.bodies = append(paint.bodies, span)
 		paint.truncated(capture.truncated)
+		s.legacyKeep(paint, event.request, messageStart, capture.text, &capture.endedMS)
 	case legacyReply:
 		reply := event.reply
 		asked := reply.key != nil && reply.key.kind == exchangeAsked
@@ -1112,8 +1129,17 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		if reply.key != nil {
 			anchor = "request " + reply.key.request
 		}
-		paint.header(sender, recipient, stamp, false, 0, anchor)
 		acquired := reply.acquired && reply.source
+		key := ""
+		if acquired && reply.key != nil && context.viewer != nil && reply.key.sender == *context.viewer {
+			if answer {
+				key = reply.key.request
+			} else if asked {
+				key = "msg_" + reply.key.request
+			}
+		}
+		messageStart := len(paint.lines)
+		paint.header(sender, recipient, stamp, false, s.keptMark(key), anchor)
 		var source noteSource
 		if acquired && reply.key != nil {
 			source = noteSource{kind: "message", author: reply.from, atMS: reply.atMS, reference: "request " + reply.key.request}
@@ -1122,6 +1148,13 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 			}
 		}
 		start, end := paint.body(reply.body, false, "", source)
+		if key != "" {
+			if asked {
+				paint.sentMessage(reply.key.request, messageStart)
+			} else {
+				s.legacyKeep(paint, key, messageStart, reply.body, reply.atMS)
+			}
+		}
 		span := bodySpan{start: start, end: end, legacySource: acquired, kind: bodyFinal}
 		if acquired && reply.key != nil {
 			key := *reply.key
@@ -1144,7 +1177,11 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		if item.endedMS > 0 {
 			ended = &item.endedMS
 		}
-		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", ended), false, 0, event.anchor)
+		key := ""
+		if item.responseID != nil {
+			key = *item.responseID
+		}
+		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", ended), false, s.keptMark(key), event.anchor)
 		observation := "observation " + itoa(event.index+1)
 		if item.responseID != nil {
 			observation = "response " + *item.responseID
@@ -1155,7 +1192,15 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, kind: bodyTurn})
 		paint.truncated(item.truncated)
 		if item.responseID != nil {
-			paint.original(*item.responseID, start)
+			s.legacyKeep(paint, *item.responseID, start, item.text, ended)
 		}
 	}
+}
+
+func (s *convSession) legacyKeep(p *convPaint, key string, start int, text string, at *uint64) {
+	if key == "" {
+		return
+	}
+	p.originals[key] = [2]int{start, len(p.lines)}
+	p.keepable = append(p.keepable, keepableReply{key: key, start: start, end: len(p.lines), excerpt: keepableExcerpt(text), kept: s.keptMark(key) != 0, atMS: at})
 }

@@ -45,8 +45,19 @@ func resolveDispatchThreadRoot(r records, in dispatchIntent, now uint64) (*core.
 
 const keptReplyBudget = 64
 
-// The native admission budget is shared by dispatched keeps and prompt pins.
-var keptReplyCountSQL = `(
+// Sent inputs, dispatched answers and terminal pins share the same budget.
+func keptReplyCountSQL(r records) (string, error) {
+	present, err := sentPinTable(r, false)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		return "(" + answerCountSQL + " + (SELECT COUNT(*) FROM kept_messages WHERE owner_id=?1))", nil
+	}
+	return answerCountSQL, nil
+}
+
+var answerCountSQL = `(
 	(SELECT COUNT(*) FROM request_attempts a
 		WHERE a.originator_identity_id=?1 AND a.keep_reply=1 AND a.keep_removed=0 AND (
 			EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
@@ -77,7 +88,11 @@ func admitDispatchKeep(r records, sender *core.IdentityID, now uint64) error {
 		return requestFailure("KEEP_REPLY_NOT_ALLOWED", "Only a person can mark a reply to keep.", 1)
 	}
 	var room bool
-	err = r.one("SELECT "+keptReplyCountSQL+" < ?4",
+	count, err := keptReplyCountSQL(r)
+	if err != nil {
+		return err
+	}
+	err = r.one("SELECT "+count+" < ?4",
 		*sender, now, int64(now)-core.ResponseAcceptanceWindowMs, keptReplyBudget).Scan(&room)
 	if err != nil {
 		return err

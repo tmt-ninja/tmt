@@ -141,23 +141,27 @@ BEGIN UPDATE change_cursor SET value = value + 1 WHERE id = 1; END;
 // Use SQLite's own stored representation, including the exact trigger bodies.
 // Only the independent reference is cached. Recheck the live schema inside
 // each transaction so a replacement or edit cannot inherit a prior approval.
-var digestReference = sync.OnceValues(func() ([]schemaObject, error) {
-	db, err := openSQLitePool(":memory:")
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	var want []schemaObject
-	err = transactOn(context.Background(), db.BeginTx, false, func(r records) error {
-		if _, err := r.exec(digestSchemaV1); err != nil {
-			return err
+var digestReference = schemaReference(digestSchemaV1, digestObjects)
+
+func schemaReference(ddl string, objects func(records) ([]schemaObject, error)) func() ([]schemaObject, error) {
+	return sync.OnceValues(func() ([]schemaObject, error) {
+		db, err := openSQLitePool(":memory:")
+		if err != nil {
+			return nil, err
 		}
-		var err error
-		want, err = digestObjects(r)
-		return err
+		defer db.Close()
+		var want []schemaObject
+		err = transactOn(context.Background(), db.BeginTx, false, func(r records) error {
+			if _, err := r.exec(ddl); err != nil {
+				return err
+			}
+			var err error
+			want, err = objects(r)
+			return err
+		})
+		return want, err
 	})
-	return want, err
-})
+}
 
 func digestObjects(r records) ([]schemaObject, error) {
 	// Three tables, one explicit index and nine triggers, plus one row to detect extras.
@@ -167,15 +171,11 @@ func digestObjects(r records) ([]schemaObject, error) {
  OR lower(name) GLOB 'digest_priorities_advances_change_cursor_on_*'
  OR lower(name) GLOB 'digest_rule_revisions_advances_change_cursor_on_*'
  OR lower(name) GLOB 'digest_rule_events_advances_change_cursor_on_*')
- ORDER BY type,name LIMIT 14`, func(row scanner) (schemaObject, error) {
-		var o schemaObject
-		err := row.Scan(&o.kind, &o.name, &o.table, &o.definition)
-		return o, err
-	})
+ ORDER BY type,name LIMIT 14`, scanSchemaObject)
 }
 
-func digestTables(r records, create bool) (bool, error) {
-	actual, err := digestObjects(r)
+func optionalTables(r records, create bool, ddl string, objects func(records) ([]schemaObject, error), reference func() ([]schemaObject, error), code, message string) (bool, error) {
+	actual, err := objects(r)
 	if err != nil {
 		return false, err
 	}
@@ -183,20 +183,65 @@ func digestTables(r records, create bool) (bool, error) {
 		if !create {
 			return false, nil
 		}
-		if _, err := r.exec(digestSchemaV1); err != nil {
+		if _, err := r.exec(ddl); err != nil {
 			return false, err
 		}
-		actual, err = digestObjects(r)
+		actual, err = objects(r)
 		if err != nil {
 			return false, err
 		}
 	}
-	want, err := digestReference()
+	want, err := reference()
 	if err != nil {
 		return false, err
 	}
 	if !slices.Equal(actual, want) {
-		return false, requestFailure("DIGEST_STORAGE_INCOMPATIBLE", "Digest storage differs from the supported v1 definitions. No changes were applied.", 1)
+		return false, requestFailure(code, message, 1)
 	}
 	return true, nil
+}
+
+func digestTables(r records, create bool) (bool, error) {
+	return optionalTables(r, create, digestSchemaV1, digestObjects, digestReference,
+		"DIGEST_STORAGE_INCOMPATIBLE", "Digest storage differs from the supported v1 definitions. No changes were applied.")
+}
+
+// A sent pin owns its snapshot after ordinary request expiry. Provision only
+// on first use, leaving the rollback ledger and original tables unchanged.
+const sentPinSchema = `
+CREATE TABLE kept_messages (
+ owner_id TEXT NOT NULL REFERENCES identities(id),
+ request_id TEXT NOT NULL,
+ member_id TEXT NOT NULL REFERENCES identities(id),
+ at_ms INTEGER NOT NULL CHECK(at_ms BETWEEN 1 AND 9007199254740991),
+ body TEXT NOT NULL,
+ PRIMARY KEY(owner_id,request_id)
+) STRICT;
+CREATE TRIGGER kept_messages_advances_change_cursor_on_insert AFTER INSERT ON kept_messages
+BEGIN UPDATE change_cursor SET value=value+1 WHERE id=1; END;
+CREATE TRIGGER kept_messages_advances_change_cursor_on_update AFTER UPDATE ON kept_messages
+WHEN OLD.owner_id IS NOT NEW.owner_id OR OLD.request_id IS NOT NEW.request_id
+ OR OLD.member_id IS NOT NEW.member_id OR OLD.at_ms IS NOT NEW.at_ms OR OLD.body IS NOT NEW.body
+BEGIN UPDATE change_cursor SET value=value+1 WHERE id=1; END;
+CREATE TRIGGER kept_messages_advances_change_cursor_on_delete AFTER DELETE ON kept_messages
+BEGIN UPDATE change_cursor SET value=value+1 WHERE id=1; END;
+`
+
+func sentPinObjects(r records) ([]schemaObject, error) {
+	return scanRows(r, `SELECT type,name,tbl_name,sql FROM main.sqlite_schema WHERE sql IS NOT NULL
+ AND (tbl_name COLLATE NOCASE='kept_messages' OR lower(name) GLOB 'kept_messages_advances_change_cursor_on_*')
+ ORDER BY type,name LIMIT 5`, scanSchemaObject)
+}
+
+func scanSchemaObject(row scanner) (schemaObject, error) {
+	var o schemaObject
+	err := row.Scan(&o.kind, &o.name, &o.table, &o.definition)
+	return o, err
+}
+
+var sentPinReference = schemaReference(sentPinSchema, sentPinObjects)
+
+func sentPinTable(r records, create bool) (bool, error) {
+	return optionalTables(r, create, sentPinSchema, sentPinObjects, sentPinReference,
+		"KEEP_STORAGE_INCOMPATIBLE", "Unsupported kept message storage.")
 }

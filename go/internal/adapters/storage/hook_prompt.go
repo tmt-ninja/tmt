@@ -227,12 +227,16 @@ func attachPromptInputs(r records, id core.IdentityID, batch string, now uint64)
 }
 
 func reservePromptKeep(r records, owner core.IdentityID, batch string, now uint64) error {
-	_, err := r.exec(`UPDATE capture_batches SET kept_owner_identity_id=?1
+	count, err := keptReplyCountSQL(r)
+	if err != nil {
+		return err
+	}
+	_, err = r.exec(`UPDATE capture_batches SET kept_owner_identity_id=?1
 		WHERE id=?4 AND closed_ms IS NULL
 			AND EXISTS (SELECT 1 FROM identities i JOIN identity_metadata m ON m.identity_id=i.id
 				WHERE i.id=?1 AND i.retired_at_ms IS NULL AND m.key='user' AND m.value='true')
 			AND NOT EXISTS (SELECT 1 FROM capture_entries e WHERE e.batch_id=?4 AND e.kind='input')
-			AND `+keptReplyCountSQL+` < ?5`, owner, now, int64(now)-core.ResponseAcceptanceWindowMs, batch, keptReplyBudget)
+			AND `+count+` < ?5`, owner, now, int64(now)-core.ResponseAcceptanceWindowMs, batch, keptReplyBudget)
 	return err
 }
 

@@ -314,6 +314,18 @@ Only the user's explicit confirmation queues a bounded, one-shot
 the closure owner. An uncertain result leaves a check-the-terminal message and
 the board never replays it.
 
+In one-to-one Talk, Ctrl+K in the composer marks the next answer for Keep.
+In the reader, click a message or select text within it, then use Ctrl+K or
+the right-click Actions menu to keep or unkeep that message. Hover reveals
+the Keep button and highlights the message. Keyboard selection uses the same
+cue, reversed without color. A kept message always shows a clickable flag
+that unpins it. K still opens
+the recent-answer picker. The Kept strip shows the sender. Up at the top
+enters the strip, Enter jumps, Space previews and x unpins. Keep selections
+follow Core keys across redraws. Text alone cannot identify a message.
+[Kept replies](../../../../contracts/extension-api.md#kept-replies) defines
+ownership, retention and the shared limit.
+
 A member's Talk composer recognizes `!`/`！` and `!!`/`！！` on the first
 non-empty line. Shift+Enter and paste keep scripts editable. Core admits the whole
 script over the same dedicated command session used by standalone Run. The

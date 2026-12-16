@@ -205,6 +205,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		until(code, func() bool { return bytes.Contains(seen, []byte(code)) })
 	}
 	sequence("\x1b[?1049h")
+	sequence("\x1b[?1003h") // button-free motion for Talk hover
 	// A cursor move can leave the space between the words untouched.
 	// Require both words together on one rendered row.
 	until("Common pool", func() bool {
@@ -232,6 +233,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("q did not leave the board within 10s")
 	}
+	sequence("\x1b[?1003l") // restore mouse tracking before leaving the screen
 	sequence("\x1b[?1049l") // the terminal was given back
 	if n := bytes.Count(seen, []byte(beginFrame)); n < 2 || n != bytes.Count(seen, []byte(endFrame)) {
 		t.Fatal("expected complete synchronized opening and board updates")

@@ -58,3 +58,15 @@ func TestKPicksARecentReplyAndEnterKeepsItThroughCore(t *testing.T) {
 		t.Fatal("Esc closes the picker")
 	}
 }
+
+func TestOldCoreSentRefusalPreservesAnswerPicker(t *testing.T) {
+	a := keepCase(t, "kept-reply-keep-hover", boardLooks()[0].look)
+	a.finishedKeptAdd(sceneMember, "msg_req_12345678-1111-4111-8111-111111111111", nil, newError("API_INPUT_INVALID", "unsupported key"))
+	if a.notice == nil || !a.notice.failed || !a.keepMessageCapable() {
+		t.Fatal("older Core should refuse only the sent pin")
+	}
+	a.key(tui.KeyEvent{Code: tui.CharKey('K'), Modifiers: tui.KeyModShift, Kind: tui.KeyPress})
+	if a.kept.picker == nil {
+		t.Fatal("lost existing answer picker")
+	}
+}

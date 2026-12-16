@@ -85,15 +85,16 @@ type feedbackSpan struct {
 	sequence   uint64
 }
 
-// keepableReply is one of the agent's replies the viewer can keep.
+// keepableReply describes one selectable message and its Core key.
 type keepableReply struct {
+	// A linked capture retains its response identity when Core canonicalizes its pin.
+	response   string
 	key        string
 	start, end int
-	buttonEnd  int
-	free       int
 	atMS       *uint64
 	excerpt    string
 	kept       bool
+	sent       bool
 }
 
 // renderedTranscript is the session's painted transcript and the inputs
@@ -644,10 +645,22 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		a.scrolls[PaneReplies] = a.scrollOffset(PaneReplies)
 	}
 	keepable := session.rendered.keepable
-	hovered := a.hoveredKeepable(keepable)
 	highlight := session.keptHighlight(a)
-	if highlight == nil && hovered != nil {
-		highlight = &[2]int{hovered.start, hovered.end}
+	if interactive && a.keepMessageCapable() {
+		key := ""
+		if a.kept.hover != nil {
+			key = *a.kept.hover
+		} else if a.input == nil && a.focused() == PaneReplies {
+			key = a.selectedKeepKey()
+		}
+		if key != "" {
+			for _, message := range keepable {
+				if message.key == key {
+					highlight = &[2]int{message.start, message.end}
+					break
+				}
+			}
+		}
 	}
 	sources := session.rendered.mapped.sources
 	offset, shown := a.showExchange(buffer, body, lines, earlierKey, func(index int, line tui.Line) tui.Line {
@@ -658,11 +671,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		return session.keptLine(source, line, highlight, body.Width, look)
 	})
 	if interactive {
-		var hoveredKey *string
-		if hovered != nil {
-			hoveredKey = &hovered.key
-		}
-		a.kept.keepHits = a.keepHitsFor(buffer, keepable, hoveredKey, body, offset, min(offset+shown, len(lines)))
+		a.kept.keepHits = a.keepHitsFor(buffer, keepable, lines, body, offset, min(offset+shown, len(lines)))
 		a.paintTranscriptLinks(buffer, body, offset, shown, session.rendered.mapped.mentions, identity)
 	}
 	a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
@@ -762,6 +771,15 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	}
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
+	}
+	if key := a.selectedKeepKey(); key != "" {
+		if binding := a.composerKeepReplyKey(); binding != "" {
+			hint := binding + " " + a.keepLabel(key) + " · right-click Actions"
+			if a.conversation.selection.hasRange() {
+				hint += " · y copy · q quote"
+			}
+			return hint + " · Esc clear"
+		}
 	}
 	if selection := a.conversation.selection; selection != nil && selection.hasRange() {
 		return "select text to copy · y copy · q quote · Esc clear"
