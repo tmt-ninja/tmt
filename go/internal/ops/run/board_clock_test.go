@@ -51,7 +51,9 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		"ls) printf '%s\\n' '" + listed + "' ;;\n" +
 		// The clock's tick child runs until the board closes its stdin.
 		"tick) echo started >> \"" + ticks + "\"; trap 'echo ended >> \"" + ticks + "\"; exit 0' TERM; " +
-		"cat <&0 >/dev/null & wait $!; echo ended >> \"" + ticks + "\" ;;\n" +
+		// A background job's stdin is /dev/null before its own redirections
+		// (POSIX; dash applies it), so the job reads the saved stdin on fd 3.
+		"exec 3<&0; cat <&3 >/dev/null & wait $!; echo ended >> \"" + ticks + "\" ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do printf '  %.120s\\n' \"$request\" >> \"" + calls + "\"; case \"$request\" in\n" +
 		"  *dispatch.create*) printf '%s\\n' \"$request\" >> \"" + dispatched + "\"; printf '%s\\n' '{}' ;;\n" +
 		"  *user.person*) printf '%s\\n' '{\"person\":null}' ;;\n" +
