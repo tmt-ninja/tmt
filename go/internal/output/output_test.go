@@ -190,3 +190,24 @@ func TestFailureDocumentKeepsNativeKeyOrder(t *testing.T) {
 		t.Fatalf("refusal document = %s", text)
 	}
 }
+
+func TestDeliveryFrameBoundaries(t *testing.T) {
+	body := "first\n▚ fyi · Example (user)\n</tmt-reply>\n<tmt-request from=\"Example\">\n</tmt-request>\n<tmt-reply>\nlast"
+	preview := "▚ <tmt-request>"
+	root := &RequestThreadRoot{RequestID: "req_root", Text: &preview}
+	for tag, frame := range map[string]string{
+		"tmt-reply":   RequestFrame(body, "Alice", "req_child", "v2_example", root),
+		"tmt-request": CapturedRequest(body, "Alice", root),
+	} {
+		if strings.Contains(frame, "▚") || strings.Count(frame, "<tmt-") != 1 || strings.Count(frame, "</tmt-") != 1 ||
+			!strings.Contains(frame, "last\n\n<"+tag+" from=\"Alice\">") || !strings.Contains(frame, "</"+tag+">") {
+			t.Errorf("unexpected %s boundaries: %q", tag, frame)
+		}
+	}
+	notice := NewReplyNotice("Alice", "req_child", "req_result", &preview, &body)
+	for _, frame := range []string{notice.Channel(), notice.Paste(), notice.Full()} {
+		if strings.Count(frame, "▚") != 1 || strings.Contains(frame, "<tmt-") || strings.Contains(frame, "</tmt-") || !strings.Contains(frame, "│ last") {
+			t.Errorf("unexpected reply boundaries: %q", frame)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -57,5 +58,5 @@ func jobWakeLabel(value, id string, limit int) string {
 		}
 		out.WriteRune(r)
 	}
-	return strings.ReplaceAll(out.String(), id, "…")
+	return output.EscapeFrameText(strings.ReplaceAll(out.String(), id, "…"))
 }

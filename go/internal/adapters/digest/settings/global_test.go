@@ -115,3 +115,17 @@ func TestGlobalSettingsKeepAbsentAndExistingNoOpsWhileUsingTheNativeLock(t *test
 		t.Fatalf("changed settings did not publish native mode 0600: %v, %v", afterChange, err)
 	}
 }
+
+func TestGlobalSettingsCreatePrivateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "settings")
+	if _, failure := SaveGlobal(t.Context(), filepath.Join(dir, "digest.toml"), GlobalEdit{Mode: "off"}); failure != nil {
+		t.Fatal(failure)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0700 {
+		t.Fatalf("directory mode %o", mode)
+	}
+}

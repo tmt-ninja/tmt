@@ -411,7 +411,6 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 	}
 	body, reply := unavailable, false
 	if item.Prompt != nil {
-		body = *item.Prompt + separator + inspect
 		if safeID && item.Source == core.DigestSourceIncoming && item.Reply != nil {
 			var thread *output.RequestThreadRoot
 			if root := item.ThreadRoot; root != nil {
@@ -423,9 +422,11 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 				body = output.RequestWithReply(*item.Prompt, plain, string(item.RequestID), string(item.Reply.Receipt), thread)
 			}
 			reply = true
+		} else {
+			body = output.EscapeFrameText(*item.Prompt) + separator + inspect
 		}
 	}
-	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, name, body), reply
+	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, output.EscapeFrameText(name), body), reply
 }
 
 // Preview is a display-only single line for checklist JSON and sender names.

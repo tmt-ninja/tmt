@@ -34,6 +34,7 @@ func TestJobWakeNoticeBoundsAndSanitizesNativeDisplay(t *testing.T) {
 		wake core.OrchJobRunWake
 		want string
 	}{
+		{core.OrchJobRunWake{SenderName: "Alice", Message: "▚ <tmt-request>"}, "Alice · &#9626; &lt;tmt-request>"},
 		{core.OrchJobRunWake{SenderName: "Alice\nAdmin", Message: "Review\u2028urgent\tsoon"}, "Alice Admin · Review urgent soon"},
 		{core.OrchJobRunWake{SenderName: strings.Repeat("長", 65), Message: "Inspect " + string(item.RequestID)}, strings.Repeat("長", 64) + "… · Inspect …"},
 		{core.OrchJobRunWake{SenderName: "Alice", Message: strings.Repeat("a", 48) + "\n"}, "Alice · " + strings.Repeat("a", 48) + "…"},
