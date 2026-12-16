@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "product": "ops",
   "channel": "alpha",
-  "version": "0.1.0-alpha.399",
-  "tag": "tmt-ops-v0.1.0-alpha.399",
+  "version": "0.1.0-alpha.400",
+  "tag": "tmt-ops-v0.1.0-alpha.400",
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-ops-v0.1.0-alpha.399/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-ops-v0.1.0-alpha.400/tmt-release-record.json",
     "size": 1295,
-    "sha256": "55250b3bbf952b5c421b3194b5c92f6f61b6487df72d9a338b321184d7684b14"
+    "sha256": "6373d9166d8bf416275921d7267a02d08ef82b118a8216191fc6787ebba09cab"
   }
 }
