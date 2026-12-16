@@ -140,6 +140,42 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 	if !decided[[2]string{editor.writer.ID, id(61)}] {
 		t.Fatal(decided)
 	}
+	// Metadata requests: the owner answers each with a published result
+	// bound to the exact request. A stale target is refused as stale; an
+	// identity Core cannot verify (no Core here) is refused as unverified.
+	result := func(op string) object {
+		t.Helper()
+		for i := 0; ; i++ {
+			v, err := f.owner.Read(t.Context(), id(1))
+			must(t, err)
+			messages, _ := v.Own[f.local.ID]["messages"].(object)
+			if r, ok := messages[editor.writer.ID+":"+op+":edit-result"].(object); ok {
+				return r
+			}
+			if i == 50 {
+				t.Fatal("no edit result for", op)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	creator := func(op string, target object) object {
+		return object{"version": 2, "kind": "edit-request", "operationId": op, "action": "creator.set", "body": object{"selector": "reviewer"}, "target": target}
+	}
+	stale := creator(id(63), object{"creator": object{"agent": object{"id": id(9), "name": "someone"}}, "creationRecipient": nil})
+	must(t, store(editor, id(63), stale))
+	got := result(id(63))
+	if r := got["result"].(object); r["state"] != "rejected" || r["code"] != "COLAB_STALE_BASE" {
+		t.Fatal(got)
+	}
+	canonical, err := canonicalJSON(stale)
+	must(t, err)
+	if sum := sha256.Sum256(canonical); got["requestSha256"] != encode(sum[:]) || got["writer"] != editor.writer.ID {
+		t.Fatal(got)
+	}
+	must(t, store(editor, id(64), creator(id(64), object{"creator": nil, "creationRecipient": nil})))
+	if r := result(id(64))["result"].(object); r["code"] != "COLAB_IDENTITY_UNVERIFIED" {
+		t.Fatal(r)
+	}
 	// A request made on the old base, without hunks, conflicts.
 	must(t, store(editor, id(62), request(id(62), digest([]byte("first")), "<p>late</p>")))
 	f.applyEditRequests(t.Context(), sc)

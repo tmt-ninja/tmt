@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -26,7 +27,7 @@ type editRequest struct {
 // saves it as the root-local writer. Each request is decided once
 // (applied, conflict or refused) and the decision is kept, so a restart
 // never applies one twice. A link that may no longer edit is refused.
-// Version 2 metadata requests are not ported yet and stay undecided.
+// Version 2 metadata requests are settled by settleMetadata.
 func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
 	epoch, ok := colabmodel.Decimal(sc.Epoch, false)
 	if !ok || !s.admit() {
@@ -48,14 +49,25 @@ func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
 		return
 	}
 	var pending []editRequest
+	var metadata []metadataRequest
+	owners := ownerDevices(snap)
 	for writer, own := range v.Own {
 		intents, _ := own["intents"].(object)
 		for key, raw := range intents {
 			record, _ := raw.(object)
-			if record["kind"] != "edit-request" || decided[[2]string{writer, key}] {
+			if record["kind"] != "edit-request" {
 				continue
 			}
-			if version, _ := json.Marshal(record["version"]); string(version) != "1" {
+			version, _ := json.Marshal(record["version"])
+			// A metadata request stays due until the owner's result is
+			// published, even once decided.
+			if string(version) == "2" {
+				if !resultPublished(v, owners, outcomeKey(writer, key)) {
+					metadata = append(metadata, metadataRequest{writer, key, record})
+				}
+				continue
+			}
+			if string(version) != "1" || decided[[2]string{writer, key}] {
 				continue
 			}
 			r := editRequest{writer: writer, operation: key}
@@ -87,6 +99,19 @@ func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
 	})
 	if len(pending) > editRequestBatch {
 		pending = pending[:editRequestBatch]
+	}
+	slices.SortFunc(metadata, func(a, b metadataRequest) int {
+		return strings.Compare(a.writer+"/"+a.operation, b.writer+"/"+b.operation)
+	})
+	for i, r := range metadata {
+		if i == editRequestBatch {
+			break
+		}
+		if s.settleMetadata(ctx, sc, snap, v, epoch, r) {
+			if v, err = s.owner.Read(ctx, sc.Page); err != nil {
+				return
+			}
+		}
 	}
 	for _, r := range pending {
 		state := s.settleEditRequest(ctx, sc, snap, v, r)
