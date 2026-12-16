@@ -9,8 +9,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 )
@@ -210,4 +215,155 @@ func SetDefaultTemplate(ctx context.Context, root string, row TemplateRow, remov
 		return json.Marshal(fields)
 	})
 	return changed, err
+}
+
+func templateRules(source string) []string {
+	rules := []string{}
+	for {
+		_, after, ok := strings.Cut(source, "<!--")
+		if !ok {
+			break
+		}
+		comment, rest, ok := strings.Cut(after, "-->")
+		if !ok {
+			break
+		}
+		if text := strings.Join(strings.Fields(comment), " "); text != "" {
+			rules = append(rules, text)
+		}
+		source = rest
+	}
+	return rules
+}
+
+func templateDescription(title string) string {
+	line := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, title)
+	line = strings.Join(strings.Fields(line), " ")
+	end := min(len(line), colabschema.TemplateDescriptionBytes)
+	for end < len(line) && !utf8.RuneStart(line[end]) {
+		end--
+	}
+	return strings.TrimSpace(line[:end])
+}
+
+// Copies must not acquire questions that the source page never registered.
+// Check ignored blocks too, using the same parsed source as page check.
+func templateQuestions(source string, meta object) error {
+	report, err := pagecheck.Check(source)
+	if err != nil {
+		return err
+	}
+	entries := map[string]object{}
+	questions, _ := meta["questions"].([]any)
+	for _, raw := range questions {
+		q, _ := raw.(object)
+		id, _ := q["id"].(string)
+		entries[id] = q
+	}
+	creator, _ := meta["creator"].(object)
+	agent, _ := creator["agent"].(object)
+	if agent == nil {
+		if recipient, ok := meta["creationRecipient"].(object); ok {
+			agent = object{"id": recipient["agentId"], "name": meta["originalAuthor"]}
+		}
+	}
+	for _, block := range report.QuestionSources {
+		if !pagecheck.ValidQuestionID(block.ID) {
+			continue
+		}
+		q := entries[block.ID]
+		if q == nil {
+			return errors.New("COLAB_QUESTION_UNREGISTERED")
+		}
+		target, _ := q["agent"].(object)
+		if target == nil {
+			target = agent
+		}
+		if who := strings.TrimSpace(block.Agent); who != "" && who != target["name"] && who != target["id"] {
+			return errors.New("COLAB_QUESTION_AGENT_MISMATCH")
+		}
+	}
+	return nil
+}
+
+// SaveTemplate serializes competing names across pages. Publish checks
+// the edited revision again at the offline owner or the live socket.
+func SaveTemplate(ctx context.Context, root, exe, id, op, name string, desc *string) (object, error) {
+	lock, err := colabstore.AcquireTemplateLock(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	var description, layout string
+	var rules int
+
+	out, err := Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		meta, _ := v.Content["meta"].(object)
+		if meta["pageType"] != nil {
+			return nil, errors.New("COLAB_TEMPLATE_UNSUPPORTED")
+		}
+		if !colabschema.TemplateSelector(name) {
+			return nil, errors.New("COLAB_TEMPLATE_NAME_INVALID")
+		}
+		for _, builtin := range colabschema.BuiltInTemplates() {
+			if name == builtin.Name {
+				return nil, errors.New("COLAB_TEMPLATE_NAME_RESERVED")
+			}
+		}
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range catalog.Pages {
+			if row.ID == id {
+				continue
+			}
+			other, err := o.Read(ctx, row.ID)
+			if err != nil {
+				return nil, err
+			}
+			otherMeta, _ := other.Content["meta"].(object)
+			mark, _ := otherMeta["template"].(object)
+			if mark["name"] == name {
+				return nil, errors.New("COLAB_TEMPLATE_NAME_TAKEN")
+			}
+		}
+		src, _ := v.Content["html"].(string)
+		if err := templateQuestions(src, meta); err != nil {
+			return nil, err
+		}
+		layout, _ = meta["layout"].(string)
+		if layout == "" {
+			return nil, errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
+		}
+		mark, _ := meta["template"].(object)
+		switch {
+		case desc != nil:
+			description = *desc
+		case mark != nil:
+			description, _ = mark["description"].(string)
+		default:
+			title, _ := meta["title"].(string)
+			description = templateDescription(title)
+		}
+		if !colabschema.ValidTemplateDescription(description) {
+			return nil, errors.New("COLAB_TEMPLATE_DESCRIPTION_INVALID")
+		}
+		rules = len(templateRules(src))
+		if current, err := v.Template(); err == nil && current.Name == name && current.Description == description {
+			return nil, nil
+		}
+		edit := object{"kind": "template", "action": "template.set", "body": object{"name": name, "description": description}}
+		attribute(edit, w.ID)
+		return o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: edit})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return object{"pageId": id, "name": name, "description": description, "layout": layout, "rules": rules, "revision": out.Revision, "changed": out.Status == "committed"}, nil
 }

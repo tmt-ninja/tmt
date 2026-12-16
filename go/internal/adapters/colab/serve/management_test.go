@@ -191,3 +191,30 @@ func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestTemplateSaveAdmission(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	const source = `<tmt-question data-id="` + id + `" data-agent="editor"></tmt-question>`
+	meta := object{"creator": object{"agent": object{"name": "editor"}}}
+	if err := templateQuestions(source, meta); err == nil || err.Error() != "COLAB_QUESTION_UNREGISTERED" {
+		t.Fatal(err)
+	}
+	q := object{"id": id}
+	meta["questions"] = []any{q}
+	if err := templateQuestions(source, meta); err != nil {
+		t.Fatal(err)
+	}
+	q["agent"] = object{"name": "other"}
+	if err := templateQuestions(source, meta); err == nil || err.Error() != "COLAB_QUESTION_AGENT_MISMATCH" {
+		t.Fatal(err)
+	}
+	if got := templateDescription(" Title\n  here "); got != "Title here" {
+		t.Fatal(got)
+	}
+	if got := templateDescription(strings.Repeat("界", 67)); got != strings.Repeat("界", 66) {
+		t.Fatal(got)
+	}
+	if got := templateRules("<!-- first\n rule --><!--   --><!--second--><!--open"); !slices.Equal(got, []string{"first rule", "second"}) {
+		t.Fatal(got)
+	}
+}

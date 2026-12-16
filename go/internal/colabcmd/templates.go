@@ -13,11 +13,14 @@ import (
 )
 
 func (c *command) template(ctx context.Context, args []string) error {
+	if len(args) > 1 && args[0] == "save" {
+		return c.saveTemplate(ctx, args[1], args[2:])
+	}
 	if len(args) < 1 || len(args) > 2 {
 		return colabstore.ErrInvalid
 	}
 	if len(args) == 1 {
-		if args[0] != "ls" && args[0] != "default" {
+		if args[0] != "ls" && args[0] != "list" && args[0] != "default" {
 			return colabstore.ErrInvalid
 		}
 		listing, err := serve.ListTemplates(ctx, c.root, c.exe)
@@ -94,4 +97,64 @@ func (c *command) templateDefault(row serve.TemplateRow, gone string, changed bo
 		result["changed"] = true
 	}
 	return c.print(result)
+}
+
+func (c *command) saveTemplate(ctx context.Context, selector string, args []string) error {
+	options := map[string]string{}
+	for len(args) > 0 {
+		key, value, joined := strings.Cut(args[0], "=")
+		args = args[1:]
+		if _, duplicate := options[key]; duplicate || key != "--name" && key != "--description" {
+			return errInputInvalid
+		}
+		if !joined {
+			if len(args) == 0 {
+				return errInputInvalid
+			}
+			value, args = args[0], args[1:]
+		}
+		options[key] = value
+	}
+	name, ok := options["--name"]
+	if !ok {
+		return errInputInvalid
+	}
+	var id, short string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err = resolvePage(catalog, selector)
+		short = catalog.ShortID(id)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var desc *string
+	if value, ok := options["--description"]; ok {
+		desc = &value
+	}
+	out, err := serve.SaveTemplate(ctx, c.root, c.exe, id, newID(), name, desc)
+	if err != nil {
+		return err
+	}
+	if !c.json {
+		if out["changed"] == true {
+			_, err = fmt.Fprintf(c.out, "Saved page %s as template %s\n", short, name)
+		} else {
+			_, err = fmt.Fprintf(c.out, "Page %s is already template %s\n", short, name)
+		}
+		if err != nil {
+			return err
+		}
+		noun := "comments"
+		if out["rules"] == 1 {
+			noun = "comment"
+		}
+		_, err = fmt.Fprintf(c.out, "  rules     %d block %s\n  layout    %s\ntmt colab page create --html --reason \"<why HTML>\" --title \"Week 43\" --template %s\n", out["rules"], noun, out["layout"], name)
+		return err
+	}
+	return c.print(out)
 }
