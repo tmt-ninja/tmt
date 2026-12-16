@@ -1341,3 +1341,51 @@ func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
 		t.Fatal("publication changed the source")
 	}
 }
+
+func TestBrowserSaveCombinesBeforeExactCapCLIFollowup(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	const limit = 2 << 20
+	distinct := func(label string, n int) string {
+		var b strings.Builder
+		for i := 0; b.Len() < n; i++ {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", label, i)))
+			fmt.Fprintf(&b, "%x", sum)
+		}
+		return "<p>" + b.String()[:n-7] + "</p>"
+	}
+	cli := func(source string, op int) {
+		t.Helper()
+		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(op), func(*page.View) (colabdecoder.ContentEdit, error) {
+			return colabdecoder.ContentEdit{Source: source}, nil
+		})
+		must(t, err)
+	}
+	save := func(before, after string, op int) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(after))
+		ref := fmt.Sprintf("%x", hash)
+		f.send(t, c, "save", object{"operationId": id(op), "baseSha256": digest([]byte(before)), "sourceSha256": encode(hash[:]), "source": object{"objectId": ref}})
+		for i := 0; i*chunkSize < len(after); i++ {
+			f.send(t, c, "chunk", object{"objectId": ref, "envelopeHash": encode(hash[:]), "count": (len(after) + chunkSize - 1) / chunkSize, "index": i, "bytes": encode([]byte(after[i*chunkSize : min(len(after), (i+1)*chunkSize)]))})
+		}
+		if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+	}
+	a := distinct("cli", limit-4096)
+	cli(a, 71)
+	b := distinct("browser", limit-2048)
+	save(a, b, 72)
+	full := b[:len(b)-4] + strings.Repeat("n", 2048) + "</p>"
+	save(b, full, 73)
+	edited := strings.Replace(full, "nnnn", "EDIT", 1)
+	cli(edited, 74)
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if len(edited) != limit || v.Content["html"] != edited {
+		t.Fatal("wrong source after exact-cap CLI follow-up")
+	}
+}

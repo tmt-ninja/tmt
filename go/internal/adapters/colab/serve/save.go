@@ -277,10 +277,22 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 	if edit.Receipt != nil && out.Status == "committed" {
 		result["receipt"] = edit.Receipt
 	}
+	if accepted != colabstore.New || out.Status != "committed" {
+		return reply(result)
+	}
+	committed = true
+	// Capture the signed interval before combining drops the covered updates.
+	// The next CLI edit can start as soon as the browser sees the receipt.
+	snap, readErr := s.owner.Store.Snapshot(ctx, s.owner.Key, f.Page)
+	combined := f.Type == "save" && s.combineLocal(ctx, f.Page)
 	err = reply(result)
-	if accepted == colabstore.New && out.Status == "committed" {
-		committed = true
-		s.announce(ctx, pub.Manifest())
+	if readErr != nil {
+		s.disconnect(f.Page)
+		return err
+	}
+	s.announceSnapshot(ctx, pub.Manifest(), snap)
+	if combined {
+		s.announceCheckpoints(ctx, f.Page, s.local.ID)
 	}
 	return err
 }
@@ -288,9 +300,16 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 // Announce only the committed interval, including the writer certificate
 // needed by tabs that have never seen this root's CLI device.
 func (s *Server) announce(ctx context.Context, m colabmodel.Manifest) {
-	sc := scope{m.SpaceID, m.PageID, m.Epoch}
 	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
-	if err != nil || snap.Devices[m.StreamID] == nil || snap.Streams[m.StreamID] == nil {
+	if err != nil {
+		s.disconnect(m.PageID)
+		return
+	}
+	s.announceSnapshot(ctx, m, snap)
+}
+func (s *Server) announceSnapshot(ctx context.Context, m colabmodel.Manifest, snap *colabstore.PageSnapshot) {
+	sc := scope{m.SpaceID, m.PageID, m.Epoch}
+	if snap.Devices[m.StreamID] == nil || snap.Streams[m.StreamID] == nil {
 		s.disconnect(sc.Page)
 		return
 	}

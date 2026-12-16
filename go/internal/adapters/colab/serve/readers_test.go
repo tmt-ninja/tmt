@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,4 +207,24 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 		t.Fatal("a removed link's socket stayed open", err)
 	}
 	f.session(t, r, 403)
+}
+
+func TestPublicReaderDeniesAppendBeforeDecodingEnvelope(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "public"})
+	post := func(path string, body object) object {
+		raw := f.request(t, "POST", path, wire(t, body), nil, 200)
+		var out object
+		must(t, json.Unmarshal(raw, &out))
+		return out
+	}
+	challenge := post(readerChallengePath, object{"kind": "public", "page": id(1), "space": f.Space()})
+	session := post(readerSessionPath, object{"kind": "public", "challengeId": challenge["challengeId"]})
+	c := f.dialReader(t, session["token"].(string))
+	msg := object{"version": 1, "space": f.Space(), "page": id(1), "epoch": session["epoch"], "type": "append", "streamId": session["principal"], "seq": "1", "envelopeHash": encode(make([]byte, 32)), "envelope": object{"objectId": strings.Repeat("0", 64)}}
+	must(t, c.Write(t.Context(), websocket.MessageText, wire(t, msg)))
+	if got := receive(t, c, "error"); got["code"] != "DENIED" {
+		t.Fatal(got)
+	}
 }

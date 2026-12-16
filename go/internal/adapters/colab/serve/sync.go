@@ -326,12 +326,16 @@ func (p *peer) acknowledge() error {
 func (p *peer) handle(ctx context.Context, f frame) error {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
-	if err := p.admit(ctx, f.scope); err != nil {
-		return err
-	}
 	if p.reader != "" {
-		// A reader session reads. It never stores, saves or publishes; its
-		// object requests bind a reader context the channel refuses writes for.
+		session, err := s.checkReader(ctx, p.reader, f.scope)
+		if err != nil {
+			return err
+		}
+		// Public readers never append, regardless of the envelope encoding.
+		if f.Type == "append" && session.chain == nil {
+			return colabstore.ErrDenied
+		}
+		// Object requests bind a reader context the channel refuses writes for.
 		if f.Type == "object" {
 			return p.objectRequest(ctx, f)
 		}
@@ -363,6 +367,9 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 			return err
 		}
 		return colabstore.ErrDenied
+	}
+	if err := p.admit(ctx, f.scope); err != nil {
+		return err
 	}
 	if (p.partial != nil && f.Type != "ack") || f.Type == "chunk" {
 		return p.chunk(ctx, f)

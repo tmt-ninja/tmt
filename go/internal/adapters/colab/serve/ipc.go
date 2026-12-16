@@ -474,13 +474,18 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 // combineOwnTail is best effort: the write is already durable, and the next
 // write tries again. Open pages are told which checkpoints it stored.
 func (s *Server) combineOwnTail(ctx context.Context, page string) {
-	v, err := s.owner.Read(ctx, page)
-	if err != nil {
-		return
-	}
-	if combined, err := s.owner.CombineOwnTail(ctx, v, s.local); err == nil && combined {
+	if s.combineLocal(ctx, page) {
 		s.announceCheckpoints(ctx, page, s.local.ID)
 	}
+}
+
+func (s *Server) combineLocal(ctx context.Context, page string) bool {
+	v, err := s.owner.Read(ctx, page)
+	if err != nil {
+		return false
+	}
+	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
+	return err == nil && combined
 }
 
 // announceCheckpoint names a browser's newly stored checkpoint once it is
