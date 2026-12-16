@@ -1,0 +1,2054 @@
+{
+  "GeneratedFrom": [
+    "extensions/tmt-colab/rust/tmt-colab/src/page_check/page_ui.json",
+    "extensions/tmt-colab/contracts/vectors/page-elements-v1.json",
+    "design/systems/shared-attributes.json",
+    "design/systems/finding-texts.json",
+    "design/systems/tmt-gui/generated/bundle.json"
+  ],
+  "Classes": [
+    "tmt-ui-action",
+    "tmt-ui-action-label",
+    "tmt-ui-action-mark",
+    "tmt-ui-actions",
+    "tmt-ui-attention-dot",
+    "tmt-ui-avatar",
+    "tmt-ui-avatar-stack",
+    "tmt-ui-banner",
+    "tmt-ui-banner-head",
+    "tmt-ui-banner-row",
+    "tmt-ui-brand",
+    "tmt-ui-busy-dot",
+    "tmt-ui-busy-mark",
+    "tmt-ui-caption",
+    "tmt-ui-card",
+    "tmt-ui-card-head",
+    "tmt-ui-card-meta",
+    "tmt-ui-card-title",
+    "tmt-ui-chart",
+    "tmt-ui-chart-area",
+    "tmt-ui-chart-bar",
+    "tmt-ui-chart-cell",
+    "tmt-ui-chart-cell-self",
+    "tmt-ui-chart-cell-sum",
+    "tmt-ui-chart-cursor",
+    "tmt-ui-chart-data",
+    "tmt-ui-chart-empty",
+    "tmt-ui-chart-frame",
+    "tmt-ui-chart-grid",
+    "tmt-ui-chart-guide",
+    "tmt-ui-chart-legend",
+    "tmt-ui-chart-legend-item",
+    "tmt-ui-chart-legend-label",
+    "tmt-ui-chart-legend-value",
+    "tmt-ui-chart-level-1",
+    "tmt-ui-chart-level-2",
+    "tmt-ui-chart-level-3",
+    "tmt-ui-chart-level-4",
+    "tmt-ui-chart-level-5",
+    "tmt-ui-chart-line",
+    "tmt-ui-chart-matrix",
+    "tmt-ui-chart-matrix-column",
+    "tmt-ui-chart-matrix-corner",
+    "tmt-ui-chart-matrix-edge",
+    "tmt-ui-chart-matrix-name",
+    "tmt-ui-chart-matrix-row",
+    "tmt-ui-chart-matrix-viewport",
+    "tmt-ui-chart-plot",
+    "tmt-ui-chart-readout",
+    "tmt-ui-chart-reference",
+    "tmt-ui-chart-s0",
+    "tmt-ui-chart-s1",
+    "tmt-ui-chart-s2",
+    "tmt-ui-chart-s3",
+    "tmt-ui-chart-s4",
+    "tmt-ui-chart-s5",
+    "tmt-ui-chart-s6",
+    "tmt-ui-chart-s7",
+    "tmt-ui-chart-scroll",
+    "tmt-ui-chart-seats",
+    "tmt-ui-chart-slot",
+    "tmt-ui-chart-slot-1",
+    "tmt-ui-chart-slot-2",
+    "tmt-ui-chart-slot-3",
+    "tmt-ui-chart-slot-4",
+    "tmt-ui-chart-slot-none",
+    "tmt-ui-chart-strip",
+    "tmt-ui-chart-strip-date",
+    "tmt-ui-chart-strip-ends",
+    "tmt-ui-chart-strip-label",
+    "tmt-ui-chart-strip-legend",
+    "tmt-ui-chart-strip-row",
+    "tmt-ui-chart-strips",
+    "tmt-ui-chart-swatch",
+    "tmt-ui-chart-swatch-reference",
+    "tmt-ui-chart-tick",
+    "tmt-ui-chart-tip",
+    "tmt-ui-chart-tip-label",
+    "tmt-ui-chart-tip-left",
+    "tmt-ui-chart-tip-row",
+    "tmt-ui-chart-tip-title",
+    "tmt-ui-chart-title",
+    "tmt-ui-chart-value",
+    "tmt-ui-checkbox",
+    "tmt-ui-checkbox-label",
+    "tmt-ui-chip",
+    "tmt-ui-chip-label",
+    "tmt-ui-chips",
+    "tmt-ui-chips-add",
+    "tmt-ui-chips-option",
+    "tmt-ui-chips-search",
+    "tmt-ui-chips-status",
+    "tmt-ui-chips-surface",
+    "tmt-ui-choice",
+    "tmt-ui-choice-description",
+    "tmt-ui-choice-hint",
+    "tmt-ui-choice-text",
+    "tmt-ui-choices",
+    "tmt-ui-choices-legend",
+    "tmt-ui-code",
+    "tmt-ui-command",
+    "tmt-ui-command-copy",
+    "tmt-ui-command-feedback",
+    "tmt-ui-command-text",
+    "tmt-ui-count",
+    "tmt-ui-count-chip",
+    "tmt-ui-dialog",
+    "tmt-ui-dialog-actions",
+    "tmt-ui-dialog-body",
+    "tmt-ui-dialog-confirm-mark",
+    "tmt-ui-dialog-header",
+    "tmt-ui-disclosure",
+    "tmt-ui-drawer",
+    "tmt-ui-drawer-actions",
+    "tmt-ui-drawer-body",
+    "tmt-ui-drawer-caption",
+    "tmt-ui-drawer-header",
+    "tmt-ui-drawer-header-actions",
+    "tmt-ui-drawer-heading",
+    "tmt-ui-drawer-notice",
+    "tmt-ui-facts",
+    "tmt-ui-field",
+    "tmt-ui-field-control",
+    "tmt-ui-field-description",
+    "tmt-ui-field-error",
+    "tmt-ui-field-label",
+    "tmt-ui-glyph",
+    "tmt-ui-glyph-tile",
+    "tmt-ui-header",
+    "tmt-ui-heading",
+    "tmt-ui-heading-suffix",
+    "tmt-ui-icon",
+    "tmt-ui-icon-action",
+    "tmt-ui-icon-action-control",
+    "tmt-ui-icon-action-icon",
+    "tmt-ui-icon-action-tooltip",
+    "tmt-ui-icon-action-tooltip-label",
+    "tmt-ui-list",
+    "tmt-ui-list-actions",
+    "tmt-ui-list-columns",
+    "tmt-ui-list-description",
+    "tmt-ui-list-label",
+    "tmt-ui-list-leading",
+    "tmt-ui-list-meta",
+    "tmt-ui-list-row",
+    "tmt-ui-list-state",
+    "tmt-ui-list-table",
+    "tmt-ui-list-table-row",
+    "tmt-ui-list-title",
+    "tmt-ui-list-updated",
+    "tmt-ui-manage-dialog",
+    "tmt-ui-mark",
+    "tmt-ui-menu",
+    "tmt-ui-menu-description",
+    "tmt-ui-menu-detail",
+    "tmt-ui-menu-field-label",
+    "tmt-ui-menu-heading",
+    "tmt-ui-menu-item",
+    "tmt-ui-menu-label",
+    "tmt-ui-menu-leading-icon",
+    "tmt-ui-menu-meta",
+    "tmt-ui-menu-reason",
+    "tmt-ui-menu-surface",
+    "tmt-ui-menu-trigger",
+    "tmt-ui-menu-trigger-wrapper",
+    "tmt-ui-menu-value",
+    "tmt-ui-meter",
+    "tmt-ui-meter-fill",
+    "tmt-ui-module-menu",
+    "tmt-ui-module-menu-item",
+    "tmt-ui-module-menu-items",
+    "tmt-ui-module-menu-label",
+    "tmt-ui-notice",
+    "tmt-ui-notice-actions",
+    "tmt-ui-notice-body",
+    "tmt-ui-notice-eyebrow",
+    "tmt-ui-notice-heading",
+    "tmt-ui-notice-mark",
+    "tmt-ui-notification",
+    "tmt-ui-notification-heading",
+    "tmt-ui-notification-line",
+    "tmt-ui-notification-quote",
+    "tmt-ui-notification-status",
+    "tmt-ui-notification-tag",
+    "tmt-ui-notification-waiting",
+    "tmt-ui-notifications",
+    "tmt-ui-page",
+    "tmt-ui-page-head",
+    "tmt-ui-page-subtitle",
+    "tmt-ui-page-title",
+    "tmt-ui-pager",
+    "tmt-ui-pager-position",
+    "tmt-ui-panel",
+    "tmt-ui-radio",
+    "tmt-ui-rail",
+    "tmt-ui-rail-add",
+    "tmt-ui-rail-alert",
+    "tmt-ui-rail-bottom",
+    "tmt-ui-rail-disclosure",
+    "tmt-ui-rail-drag",
+    "tmt-ui-rail-filter",
+    "tmt-ui-rail-foot",
+    "tmt-ui-rail-group-action",
+    "tmt-ui-rail-group-text-action",
+    "tmt-ui-rail-item",
+    "tmt-ui-rail-items",
+    "tmt-ui-rail-label",
+    "tmt-ui-rail-menu-row",
+    "tmt-ui-rail-pairing",
+    "tmt-ui-rail-pairing-dot",
+    "tmt-ui-rail-row-action",
+    "tmt-ui-rail-row-actions",
+    "tmt-ui-rail-search",
+    "tmt-ui-rail-search-section",
+    "tmt-ui-rail-settings",
+    "tmt-ui-rail-sub",
+    "tmt-ui-rail-sub-children",
+    "tmt-ui-rail-sub-group",
+    "tmt-ui-rail-sub-item",
+    "tmt-ui-rail-sub-items",
+    "tmt-ui-rail-theme",
+    "tmt-ui-rail-tip",
+    "tmt-ui-scope-scrim",
+    "tmt-ui-search-field",
+    "tmt-ui-section",
+    "tmt-ui-section-heading",
+    "tmt-ui-shell",
+    "tmt-ui-shell-bar",
+    "tmt-ui-shell-brand",
+    "tmt-ui-shell-brand-machine",
+    "tmt-ui-shell-brand-word",
+    "tmt-ui-shell-close",
+    "tmt-ui-shell-content",
+    "tmt-ui-shell-count",
+    "tmt-ui-shell-counts",
+    "tmt-ui-shell-icon",
+    "tmt-ui-shell-loading",
+    "tmt-ui-shell-main",
+    "tmt-ui-shell-open",
+    "tmt-ui-shell-open-dot",
+    "tmt-ui-shell-open-mark",
+    "tmt-ui-shell-open-word",
+    "tmt-ui-stat",
+    "tmt-ui-stat-caption",
+    "tmt-ui-stat-number",
+    "tmt-ui-stat-value",
+    "tmt-ui-state-mark",
+    "tmt-ui-stats",
+    "tmt-ui-status",
+    "tmt-ui-status-tile",
+    "tmt-ui-status-tile-dot",
+    "tmt-ui-status-tile-label",
+    "tmt-ui-status-tile-value",
+    "tmt-ui-status-tiles",
+    "tmt-ui-subheader",
+    "tmt-ui-subheader-actions",
+    "tmt-ui-subheader-text",
+    "tmt-ui-swap",
+    "tmt-ui-tab",
+    "tmt-ui-tab-count",
+    "tmt-ui-tab-label",
+    "tmt-ui-tab-list",
+    "tmt-ui-tab-mark",
+    "tmt-ui-tab-panel",
+    "tmt-ui-table",
+    "tmt-ui-table-compact-meta",
+    "tmt-ui-table-group",
+    "tmt-ui-table-group-count",
+    "tmt-ui-table-group-toggle",
+    "tmt-ui-table-mono",
+    "tmt-ui-table-quiet",
+    "tmt-ui-table-scroll",
+    "tmt-ui-table-select",
+    "tmt-ui-tabs",
+    "tmt-ui-tabs-header",
+    "tmt-ui-tabs-status",
+    "tmt-ui-tag",
+    "tmt-ui-title",
+    "tmt-ui-toggle",
+    "tmt-ui-toggle-indicator",
+    "tmt-ui-topbar",
+    "tmt-ui-topbar-actions",
+    "tmt-ui-topbar-controls",
+    "tmt-ui-topbar-navigation",
+    "tmt-ui-topbar-status",
+    "tmt-ui-topbar-title",
+    "tmt-ui-topbar-title-chips",
+    "tmt-ui-topbar-title-current",
+    "tmt-ui-topbar-title-prefix",
+    "tmt-ui-visually-hidden",
+    "tmt-ui-wordmark"
+  ],
+  "Icons": [
+    "archive",
+    "archive-restore",
+    "arrow-down",
+    "arrow-left",
+    "arrow-right",
+    "arrow-up",
+    "arrow-up-down",
+    "arrow-up-right",
+    "at-sign",
+    "ban",
+    "bell",
+    "bell-off",
+    "bookmark",
+    "bot",
+    "calendar",
+    "calendar-clock",
+    "chart-column",
+    "chart-line",
+    "chart-pie",
+    "check",
+    "check-check",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevron-up",
+    "chevrons-up-down",
+    "circle",
+    "circle-alert",
+    "circle-check",
+    "circle-dot",
+    "circle-help",
+    "circle-slash",
+    "circle-x",
+    "clipboard",
+    "clipboard-check",
+    "clock",
+    "code",
+    "columns-3",
+    "copy",
+    "corner-down-right",
+    "database",
+    "diamond",
+    "download",
+    "ellipsis",
+    "external-link",
+    "eye",
+    "eye-off",
+    "file",
+    "file-code",
+    "file-image",
+    "file-text",
+    "flag",
+    "folder",
+    "folder-open",
+    "funnel",
+    "git-branch",
+    "globe",
+    "hash",
+    "hourglass",
+    "house",
+    "image",
+    "info",
+    "layers",
+    "layout-grid",
+    "link",
+    "list",
+    "list-checks",
+    "loader-circle",
+    "lock",
+    "lock-open",
+    "mail",
+    "maximize-2",
+    "menu",
+    "message-circle",
+    "message-square",
+    "minimize-2",
+    "minus",
+    "moon",
+    "mouse-pointer-2",
+    "move-right",
+    "octagon-alert",
+    "paperclip",
+    "pause",
+    "pencil",
+    "pin",
+    "pin-off",
+    "play",
+    "plus",
+    "redo-2",
+    "refresh-cw",
+    "rotate-ccw",
+    "rotate-cw",
+    "rows-3",
+    "save",
+    "search",
+    "send",
+    "settings",
+    "share-2",
+    "shield-check",
+    "sliders-horizontal",
+    "square",
+    "square-kanban",
+    "sun",
+    "table",
+    "tag",
+    "terminal",
+    "thumbs-down",
+    "thumbs-up",
+    "timer",
+    "trash-2",
+    "triangle-alert",
+    "undo-2",
+    "upload",
+    "user",
+    "user-round",
+    "users",
+    "x"
+  ],
+  "Elements": [
+    "tmt-icon",
+    "tmt-slot",
+    "tmt-question",
+    "tmt-questions",
+    "tmt-review",
+    "tmt-read",
+    "tmt-thread-ref"
+  ],
+  "Names": [
+    "class",
+    "id",
+    "style",
+    "slot",
+    "title",
+    "lang",
+    "dir",
+    "hidden",
+    "tabindex",
+    "role"
+  ],
+  "Prefixes": [
+    "data-",
+    "aria-"
+  ],
+  "Tokens": [
+    "--tmt-ui-action-border-width",
+    "--tmt-ui-attention-dot-ring-width",
+    "--tmt-ui-attention-dot-size",
+    "--tmt-ui-brand-mark-tile",
+    "--tmt-ui-caption-line-height",
+    "--tmt-ui-caption-size",
+    "--tmt-ui-card-padding",
+    "--tmt-ui-card-title-line-height",
+    "--tmt-ui-card-title-size",
+    "--tmt-ui-card-title-weight",
+    "--tmt-ui-color-accent",
+    "--tmt-ui-color-accent-fill",
+    "--tmt-ui-color-accent-strong",
+    "--tmt-ui-color-annotation-on-action",
+    "--tmt-ui-color-annotation-rule",
+    "--tmt-ui-color-annotation-rule-selected",
+    "--tmt-ui-color-blocked",
+    "--tmt-ui-color-disabled-text",
+    "--tmt-ui-color-edge",
+    "--tmt-ui-color-focus",
+    "--tmt-ui-color-focus-destructive",
+    "--tmt-ui-color-link",
+    "--tmt-ui-color-mark-blue",
+    "--tmt-ui-color-mark-brown",
+    "--tmt-ui-color-mark-green",
+    "--tmt-ui-color-mark-grey",
+    "--tmt-ui-color-mark-orange",
+    "--tmt-ui-color-mark-pink",
+    "--tmt-ui-color-mark-purple",
+    "--tmt-ui-color-mark-red",
+    "--tmt-ui-color-mark-yellow",
+    "--tmt-ui-color-mention-person",
+    "--tmt-ui-color-on-accent",
+    "--tmt-ui-color-review",
+    "--tmt-ui-color-seat-1",
+    "--tmt-ui-color-seat-2",
+    "--tmt-ui-color-seat-3",
+    "--tmt-ui-color-seat-4",
+    "--tmt-ui-color-seat-5",
+    "--tmt-ui-color-seat-6",
+    "--tmt-ui-color-secondary",
+    "--tmt-ui-color-selected-text",
+    "--tmt-ui-color-selection-edge",
+    "--tmt-ui-color-series-1",
+    "--tmt-ui-color-series-2",
+    "--tmt-ui-color-series-3",
+    "--tmt-ui-color-series-4",
+    "--tmt-ui-color-series-5",
+    "--tmt-ui-color-series-6",
+    "--tmt-ui-color-series-7",
+    "--tmt-ui-color-text",
+    "--tmt-ui-color-text-action",
+    "--tmt-ui-color-waiting",
+    "--tmt-ui-color-working",
+    "--tmt-ui-command-gap",
+    "--tmt-ui-command-padding",
+    "--tmt-ui-command-size",
+    "--tmt-ui-control-size",
+    "--tmt-ui-control-size-l",
+    "--tmt-ui-dialog-confirm-mark-size",
+    "--tmt-ui-dialog-narrow-width",
+    "--tmt-ui-dialog-wide-width",
+    "--tmt-ui-dialog-width",
+    "--tmt-ui-dock-width",
+    "--tmt-ui-eyebrow-gap",
+    "--tmt-ui-eyebrow-size",
+    "--tmt-ui-eyebrow-tracking",
+    "--tmt-ui-eyebrow-weight",
+    "--tmt-ui-field-border-width",
+    "--tmt-ui-floating-action-size",
+    "--tmt-ui-focus-width",
+    "--tmt-ui-font-body",
+    "--tmt-ui-font-display",
+    "--tmt-ui-font-mono",
+    "--tmt-ui-header-action-line-height",
+    "--tmt-ui-header-action-size",
+    "--tmt-ui-header-action-weight",
+    "--tmt-ui-header-compact-height",
+    "--tmt-ui-header-compact-max-width",
+    "--tmt-ui-header-compact-padding-inline",
+    "--tmt-ui-header-gap",
+    "--tmt-ui-header-height",
+    "--tmt-ui-header-icon-size",
+    "--tmt-ui-header-icon-stroke",
+    "--tmt-ui-header-mark-line-height",
+    "--tmt-ui-header-mark-size",
+    "--tmt-ui-header-mark-weight",
+    "--tmt-ui-header-padding-inline",
+    "--tmt-ui-header-title-line-height",
+    "--tmt-ui-header-title-size",
+    "--tmt-ui-header-title-weight",
+    "--tmt-ui-header-wide-height",
+    "--tmt-ui-header-wide-padding-inline",
+    "--tmt-ui-header-wordmark-line-height",
+    "--tmt-ui-header-wordmark-size",
+    "--tmt-ui-header-wordmark-weight",
+    "--tmt-ui-indicator-width",
+    "--tmt-ui-module-menu-width",
+    "--tmt-ui-motion-base",
+    "--tmt-ui-motion-ease-in",
+    "--tmt-ui-motion-ease-out",
+    "--tmt-ui-motion-fast",
+    "--tmt-ui-motion-pulse",
+    "--tmt-ui-motion-rise",
+    "--tmt-ui-motion-scale",
+    "--tmt-ui-notice-border-width",
+    "--tmt-ui-notice-heading-gap",
+    "--tmt-ui-notice-heading-line-height",
+    "--tmt-ui-notice-mark-gap",
+    "--tmt-ui-notice-padding",
+    "--tmt-ui-overlay-blur",
+    "--tmt-ui-page-body-size",
+    "--tmt-ui-page-compact-body-size",
+    "--tmt-ui-page-compact-padding-block",
+    "--tmt-ui-page-compact-padding-inline",
+    "--tmt-ui-page-padding-block",
+    "--tmt-ui-page-padding-inline",
+    "--tmt-ui-page-subtitle-compact-size",
+    "--tmt-ui-page-subtitle-gap",
+    "--tmt-ui-page-subtitle-size",
+    "--tmt-ui-page-title-compact-size",
+    "--tmt-ui-page-title-compact-tracking",
+    "--tmt-ui-page-title-line-height",
+    "--tmt-ui-page-title-size",
+    "--tmt-ui-page-title-tracking",
+    "--tmt-ui-page-title-weight",
+    "--tmt-ui-panel-card-gap",
+    "--tmt-ui-panel-card-width",
+    "--tmt-ui-panel-header-gap",
+    "--tmt-ui-panel-layer",
+    "--tmt-ui-panel-sheet-gap",
+    "--tmt-ui-panel-sheet-max-height",
+    "--tmt-ui-radius-badge",
+    "--tmt-ui-radius-card",
+    "--tmt-ui-radius-field",
+    "--tmt-ui-radius-menu",
+    "--tmt-ui-radius-pill",
+    "--tmt-ui-rail-brand-after",
+    "--tmt-ui-rail-brand-gap",
+    "--tmt-ui-rail-brand-height",
+    "--tmt-ui-rail-brand-padding-inline",
+    "--tmt-ui-rail-count-padding-block",
+    "--tmt-ui-rail-count-size",
+    "--tmt-ui-rail-group-height",
+    "--tmt-ui-rail-icon-size",
+    "--tmt-ui-rail-item-gap",
+    "--tmt-ui-rail-item-height",
+    "--tmt-ui-rail-item-padding-block",
+    "--tmt-ui-rail-item-padding-inline",
+    "--tmt-ui-rail-item-size",
+    "--tmt-ui-rail-padding-bottom",
+    "--tmt-ui-rail-padding-inline",
+    "--tmt-ui-rail-padding-top",
+    "--tmt-ui-rail-sub-height",
+    "--tmt-ui-rail-sub-indent",
+    "--tmt-ui-rail-sub-padding-block",
+    "--tmt-ui-rail-sub-padding-inline",
+    "--tmt-ui-rail-sub-size",
+    "--tmt-ui-rail-width",
+    "--tmt-ui-rail-wordmark-size",
+    "--tmt-ui-rail-wordmark-tracking",
+    "--tmt-ui-rail-wordmark-weight",
+    "--tmt-ui-ref-amber-dark",
+    "--tmt-ui-ref-amber-light",
+    "--tmt-ui-ref-amber-soft-dark",
+    "--tmt-ui-ref-amber-soft-light",
+    "--tmt-ui-ref-blocked-dark",
+    "--tmt-ui-ref-blocked-light",
+    "--tmt-ui-ref-blocked-soft-dark",
+    "--tmt-ui-ref-blocked-soft-light",
+    "--tmt-ui-ref-bone",
+    "--tmt-ui-ref-green-dark",
+    "--tmt-ui-ref-green-light",
+    "--tmt-ui-ref-green-soft-dark",
+    "--tmt-ui-ref-green-soft-light",
+    "--tmt-ui-ref-ink-600",
+    "--tmt-ui-ref-ink-700",
+    "--tmt-ui-ref-ink-800",
+    "--tmt-ui-ref-ink-850",
+    "--tmt-ui-ref-ink-900",
+    "--tmt-ui-ref-ink-950",
+    "--tmt-ui-ref-paper-0",
+    "--tmt-ui-ref-paper-100",
+    "--tmt-ui-ref-paper-200",
+    "--tmt-ui-ref-paper-300",
+    "--tmt-ui-ref-paper-50",
+    "--tmt-ui-ref-paper-75",
+    "--tmt-ui-ref-radius-card",
+    "--tmt-ui-ref-radius-step",
+    "--tmt-ui-ref-red-400",
+    "--tmt-ui-ref-red-500",
+    "--tmt-ui-ref-red-600",
+    "--tmt-ui-ref-scrim-dark",
+    "--tmt-ui-ref-scrim-light",
+    "--tmt-ui-ref-shadow-dark",
+    "--tmt-ui-ref-shadow-dark-soft",
+    "--tmt-ui-ref-shadow-light",
+    "--tmt-ui-ref-shadow-light-soft",
+    "--tmt-ui-ref-size-1",
+    "--tmt-ui-ref-size-2",
+    "--tmt-ui-ref-size-3",
+    "--tmt-ui-ref-size-4",
+    "--tmt-ui-ref-size-5",
+    "--tmt-ui-ref-size-6",
+    "--tmt-ui-ref-size-7",
+    "--tmt-ui-ref-size-8",
+    "--tmt-ui-ref-size-9",
+    "--tmt-ui-ref-space-1",
+    "--tmt-ui-ref-space-2",
+    "--tmt-ui-ref-space-3",
+    "--tmt-ui-ref-space-4",
+    "--tmt-ui-ref-space-5",
+    "--tmt-ui-ref-space-6",
+    "--tmt-ui-ref-stone-300",
+    "--tmt-ui-ref-stone-400",
+    "--tmt-ui-ref-stone-600",
+    "--tmt-ui-ref-violet-dark",
+    "--tmt-ui-ref-violet-light",
+    "--tmt-ui-ref-violet-soft-dark",
+    "--tmt-ui-ref-violet-soft-light",
+    "--tmt-ui-ref-white",
+    "--tmt-ui-row-height",
+    "--tmt-ui-rule-width",
+    "--tmt-ui-shadow-elevation-0",
+    "--tmt-ui-shadow-elevation-1",
+    "--tmt-ui-shadow-elevation-2",
+    "--tmt-ui-shadow-elevation-3",
+    "--tmt-ui-shadow-overlay",
+    "--tmt-ui-side-panel-width",
+    "--tmt-ui-side-rail-width",
+    "--tmt-ui-space-2xl",
+    "--tmt-ui-space-l",
+    "--tmt-ui-space-m",
+    "--tmt-ui-space-s",
+    "--tmt-ui-space-xl",
+    "--tmt-ui-space-xs",
+    "--tmt-ui-spin-duration",
+    "--tmt-ui-subheader-height",
+    "--tmt-ui-surface-annotation-action",
+    "--tmt-ui-surface-annotation-highlight",
+    "--tmt-ui-surface-annotation-highlight-hover",
+    "--tmt-ui-surface-annotation-highlight-selected",
+    "--tmt-ui-surface-annotation-panel",
+    "--tmt-ui-surface-blocked-soft",
+    "--tmt-ui-surface-code",
+    "--tmt-ui-surface-command",
+    "--tmt-ui-surface-disabled",
+    "--tmt-ui-surface-field",
+    "--tmt-ui-surface-highlight-blue",
+    "--tmt-ui-surface-highlight-brown",
+    "--tmt-ui-surface-highlight-green",
+    "--tmt-ui-surface-highlight-grey",
+    "--tmt-ui-surface-highlight-orange",
+    "--tmt-ui-surface-highlight-pink",
+    "--tmt-ui-surface-highlight-purple",
+    "--tmt-ui-surface-highlight-red",
+    "--tmt-ui-surface-highlight-yellow",
+    "--tmt-ui-surface-hover",
+    "--tmt-ui-surface-mention-agent",
+    "--tmt-ui-surface-mention-person",
+    "--tmt-ui-surface-paper",
+    "--tmt-ui-surface-rail",
+    "--tmt-ui-surface-review-soft",
+    "--tmt-ui-surface-rule",
+    "--tmt-ui-surface-rule-soft",
+    "--tmt-ui-surface-scrim",
+    "--tmt-ui-surface-selection",
+    "--tmt-ui-surface-sheet",
+    "--tmt-ui-surface-topic",
+    "--tmt-ui-surface-waiting-soft",
+    "--tmt-ui-surface-working-soft",
+    "--tmt-ui-tab-indicator-width",
+    "--tmt-ui-toggle-gap",
+    "--tmt-ui-toggle-indicator-border-width",
+    "--tmt-ui-toggle-indicator-size",
+    "--tmt-ui-type-body-line-height",
+    "--tmt-ui-type-body-size",
+    "--tmt-ui-type-caption-line-height",
+    "--tmt-ui-type-caption-size",
+    "--tmt-ui-type-code-line-height",
+    "--tmt-ui-type-code-size",
+    "--tmt-ui-type-display-line-height",
+    "--tmt-ui-type-display-size",
+    "--tmt-ui-type-display-tracking",
+    "--tmt-ui-type-display-weight",
+    "--tmt-ui-type-h1-line-height",
+    "--tmt-ui-type-h1-size",
+    "--tmt-ui-type-h1-tracking",
+    "--tmt-ui-type-h1-weight",
+    "--tmt-ui-type-h2-line-height",
+    "--tmt-ui-type-h2-size",
+    "--tmt-ui-type-h2-tracking",
+    "--tmt-ui-type-h2-weight",
+    "--tmt-ui-type-h3-line-height",
+    "--tmt-ui-type-h3-size",
+    "--tmt-ui-type-h3-weight",
+    "--tmt-ui-type-h4-line-height",
+    "--tmt-ui-type-h4-size",
+    "--tmt-ui-type-h4-weight",
+    "--tmt-ui-type-label-line-height",
+    "--tmt-ui-type-label-size",
+    "--tmt-ui-type-small-line-height",
+    "--tmt-ui-type-small-size"
+  ],
+  "System": "tmt-gui",
+  "Version": "0.1.0",
+  "Hash": "sha256-f58be98ea32a78d38d6ece95a1269cc2f0481fb077dd695dd32ede6be494943b",
+  "Prefix": "tmt-ui",
+  "Components": {
+    "tmt-ui-action": {
+      "busy": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "variant": {
+        "enum": [
+          "text",
+          "primary",
+          "secondary",
+          "destructive",
+          "ghost"
+        ]
+      }
+    },
+    "tmt-ui-alert": {
+      "heading": {
+        "type": "string"
+      },
+      "variant": {
+        "enum": [
+          "default",
+          "destructive"
+        ]
+      }
+    },
+    "tmt-ui-badge": {
+      "variant": {
+        "enum": [
+          "default",
+          "secondary",
+          "outline",
+          "ghost",
+          "destructive",
+          "link"
+        ]
+      }
+    },
+    "tmt-ui-block": {
+      "handle": {
+        "type": "boolean"
+      },
+      "kind": {
+        "enum": [
+          "heading",
+          "text",
+          "quote",
+          "divider",
+          "list-item",
+          "todo",
+          "table",
+          "card",
+          "callout",
+          "code"
+        ]
+      },
+      "label": {
+        "type": "string"
+      },
+      "readonly": {
+        "type": "boolean"
+      },
+      "selected": {
+        "type": "boolean"
+      },
+      "state": {
+        "enum": [
+          "idle",
+          "hover",
+          "selected",
+          "dragging"
+        ]
+      }
+    },
+    "tmt-ui-block-document": {},
+    "tmt-ui-block-mention": {
+      "href": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-block-menu": {
+      "active": {
+        "type": "string"
+      },
+      "hint-labels": {
+        "type": "string"
+      },
+      "hints": {
+        "type": "boolean"
+      },
+      "items": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "insert",
+          "actions"
+        ]
+      },
+      "label": {
+        "type": "string"
+      },
+      "placement": {
+        "enum": [
+          "below",
+          "above",
+          "sheet"
+        ]
+      }
+    },
+    "tmt-ui-block-toast": {
+      "shortcut": {
+        "type": "string"
+      },
+      "undo": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-brand-mark": {},
+    "tmt-ui-browser-avatar": {
+      "decorative": {
+        "type": "boolean"
+      },
+      "kind": {
+        "enum": [
+          "person",
+          "agent"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "size": {
+        "enum": [
+          "m",
+          "s"
+        ]
+      }
+    },
+    "tmt-ui-browser-checkbox": {
+      "checked": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "indeterminate": {
+        "type": "boolean"
+      }
+    },
+    "tmt-ui-browser-chips": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-browser-command": {
+      "text": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-browser-tabs": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-busy-mark": {},
+    "tmt-ui-button": {
+      "busy": {
+        "type": "boolean"
+      },
+      "busy-label": {
+        "type": "string"
+      },
+      "collapse-label": {
+        "type": "string"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "size": {
+        "enum": [
+          "default",
+          "xs",
+          "sm",
+          "lg"
+        ]
+      },
+      "variant": {
+        "enum": [
+          "default",
+          "outline",
+          "secondary",
+          "ghost",
+          "destructive",
+          "link"
+        ]
+      }
+    },
+    "tmt-ui-callout": {
+      "heading": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "tone": {
+        "enum": [
+          "working",
+          "waiting",
+          "review",
+          "blocked"
+        ]
+      }
+    },
+    "tmt-ui-card": {
+      "description": {
+        "type": "string"
+      },
+      "heading": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-card-block": {
+      "collapsed": {
+        "type": "boolean"
+      },
+      "collapsible": {
+        "type": "boolean"
+      },
+      "heading": {
+        "type": "string"
+      },
+      "meta": {
+        "type": "string"
+      },
+      "variant": {
+        "enum": [
+          "card",
+          "section"
+        ]
+      }
+    },
+    "tmt-ui-card-meter": {
+      "heading": {
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-chart": {
+      "label": {
+        "type": "string"
+      },
+      "values": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-chart-block": {
+      "categories": {
+        "type": "string"
+      },
+      "decimals": {
+        "enum": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ]
+      },
+      "kind": {
+        "enum": [
+          "bar",
+          "stacked-bar",
+          "meter"
+        ]
+      },
+      "label": {
+        "type": "string"
+      },
+      "max": {
+        "type": "string"
+      },
+      "series": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-checkbox": {
+      "checked": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-chips": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-choice": {
+      "checked": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "type": {
+        "enum": [
+          "radio",
+          "checkbox"
+        ]
+      }
+    },
+    "tmt-ui-code-block": {
+      "copied": {
+        "type": "boolean"
+      },
+      "filename": {
+        "type": "string"
+      },
+      "language": {
+        "type": "string"
+      },
+      "variant": {
+        "enum": [
+          "block",
+          "command"
+        ]
+      }
+    },
+    "tmt-ui-command": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-component-docs": {
+      "page": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-count-chip": {
+      "count": {
+        "type": "string"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "pressed": {
+        "type": "boolean"
+      },
+      "tone": {
+        "enum": [
+          "neutral",
+          "attention"
+        ]
+      }
+    },
+    "tmt-ui-data-table": {
+      "columns": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "rows": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-dialog": {
+      "heading": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-dialog-drawer-panel": {
+      "kind": {
+        "enum": [
+          "dialog",
+          "drawer",
+          "panel"
+        ]
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-disclosure": {
+      "divided": {
+        "type": "boolean"
+      },
+      "summary": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-divider-block": {},
+    "tmt-ui-document-tabs": {
+      "current": {
+        "type": "string"
+      },
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-dropdown-menu": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-ds-scope": {
+      "height": {
+        "type": "string"
+      },
+      "width": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-editorial": {},
+    "tmt-ui-empty": {
+      "description": {
+        "type": "string"
+      },
+      "heading": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-field": {
+      "label": {
+        "type": "string"
+      },
+      "placeholder": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-floating": {
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-foundation": {
+      "page": {
+        "enum": [
+          "colour",
+          "type",
+          "spacing",
+          "radius",
+          "motion",
+          "elevation",
+          "brand"
+        ]
+      }
+    },
+    "tmt-ui-header": {
+      "caption": {
+        "type": "string"
+      },
+      "heading": {
+        "type": "string"
+      },
+      "product": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-heading-block": {
+      "level": {
+        "enum": [
+          "2",
+          "3"
+        ]
+      }
+    },
+    "tmt-ui-icon-action": {
+      "busy": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "expanded": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "pressed": {
+        "type": "boolean"
+      },
+      "variant": {
+        "enum": [
+          "text",
+          "primary",
+          "secondary",
+          "destructive"
+        ]
+      }
+    },
+    "tmt-ui-image-block": {
+      "files": {
+        "type": "string"
+      },
+      "images": {
+        "type": "string"
+      },
+      "layout": {
+        "enum": [
+          "carousel",
+          "grid",
+          "single"
+        ]
+      },
+      "size": {
+        "enum": [
+          "s",
+          "m",
+          "l"
+        ]
+      },
+      "variant": {
+        "enum": [
+          "image",
+          "file"
+        ]
+      }
+    },
+    "tmt-ui-input": {
+      "disabled": {
+        "type": "boolean"
+      },
+      "placeholder": {
+        "type": "string"
+      },
+      "type": {
+        "enum": [
+          "text",
+          "email",
+          "password",
+          "search"
+        ]
+      }
+    },
+    "tmt-ui-list": {
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-list-item": {
+      "indent": {
+        "enum": [
+          "0",
+          "1",
+          "2"
+        ]
+      },
+      "marker": {
+        "enum": [
+          "bullet",
+          "number"
+        ]
+      },
+      "number": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-menu": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "trigger": {
+        "enum": [
+          "text",
+          "icon"
+        ]
+      }
+    },
+    "tmt-ui-message-row": {
+      "action": {
+        "type": "string"
+      },
+      "author": {
+        "type": "string"
+      },
+      "detail": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "delivered",
+          "sending",
+          "failed",
+          "unsent"
+        ]
+      }
+    },
+    "tmt-ui-mockup-block": {
+      "height": {
+        "type": "string"
+      },
+      "lock": {
+        "type": "string"
+      },
+      "preset": {
+        "enum": [
+          "auto",
+          "390",
+          "1440",
+          "custom"
+        ]
+      },
+      "system": {
+        "type": "string"
+      },
+      "theme": {
+        "enum": [
+          "light",
+          "dark",
+          "both"
+        ]
+      },
+      "toolbar-labels": {
+        "type": "string"
+      },
+      "width": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-notice": {
+      "heading": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "tone": {
+        "enum": [
+          "waiting",
+          "blocked",
+          "working",
+          "review",
+          "muted"
+        ]
+      }
+    },
+    "tmt-ui-notifications": {
+      "label": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-overview": {
+      "description": {
+        "type": "string"
+      },
+      "heading": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-page-list": {
+      "live": {
+        "type": "boolean"
+      },
+      "rows": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-page-row": {
+      "href": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "waiting",
+          "blocked"
+        ]
+      },
+      "tags": {
+        "type": "string"
+      },
+      "unread": {
+        "type": "boolean"
+      },
+      "updated": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-page-view": {
+      "columns": {
+        "type": "string"
+      },
+      "density": {
+        "enum": [
+          "compact",
+          "comfortable"
+        ]
+      },
+      "filters": {
+        "type": "string"
+      },
+      "group-by": {
+        "enum": [
+          "state",
+          "project",
+          "owner",
+          "none"
+        ]
+      },
+      "label": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "string"
+      },
+      "rows": {
+        "type": "string"
+      },
+      "selectable": {
+        "type": "boolean"
+      },
+      "selected": {
+        "type": "string"
+      },
+      "sort": {
+        "enum": [
+          "updated",
+          "title"
+        ]
+      },
+      "state": {
+        "enum": [
+          "auto",
+          "loading",
+          "empty",
+          "error"
+        ]
+      }
+    },
+    "tmt-ui-pager": {
+      "count": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-pattern": {
+      "page": {
+        "enum": [
+          "list-row",
+          "empty-state",
+          "status-line",
+          "tabs-row",
+          "list-controls",
+          "dense-table",
+          "fab-window",
+          "add-dialog",
+          "needs-you",
+          "work-band",
+          "sending-rows",
+          "loading-error",
+          "confirm-notify",
+          "blocks-document",
+          "blocks-insert",
+          "blocks-menu",
+          "blocks-drag",
+          "blocks-delete",
+          "blocks-selection",
+          "shell",
+          "page-layouts",
+          "responsive"
+        ]
+      }
+    },
+    "tmt-ui-popover": {
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-question-block": {
+      "agent": {
+        "type": "string"
+      },
+      "answer": {
+        "type": "string"
+      },
+      "choices": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "single",
+          "multiple",
+          "short"
+        ]
+      },
+      "label": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "waiting",
+          "answered",
+          "dismissed"
+        ]
+      }
+    },
+    "tmt-ui-quote-block": {},
+    "tmt-ui-rich-input": {
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "placeholder": {
+        "type": "string"
+      },
+      "shape": {
+        "enum": [
+          "single",
+          "multi"
+        ]
+      }
+    },
+    "tmt-ui-section": {
+      "divided": {
+        "type": "boolean"
+      },
+      "heading": {
+        "type": "string"
+      },
+      "variant": {
+        "enum": [
+          "label",
+          "title"
+        ]
+      }
+    },
+    "tmt-ui-select": {
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-separator": {
+      "orientation": {
+        "enum": [
+          "horizontal",
+          "vertical"
+        ]
+      }
+    },
+    "tmt-ui-sheet": {
+      "heading": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-shell": {
+      "items": {
+        "type": "string"
+      },
+      "open": {
+        "type": "boolean"
+      }
+    },
+    "tmt-ui-skeleton": {
+      "height": {
+        "type": "string"
+      },
+      "width": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-status-line": {
+      "items": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-status-tile": {
+      "label": {
+        "type": "string"
+      },
+      "numeric": {
+        "type": "boolean"
+      },
+      "tone": {
+        "enum": [
+          "waiting",
+          "blocked",
+          "working",
+          "review",
+          "muted",
+          "info"
+        ]
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-surface": {
+      "level": {
+        "enum": [
+          "paper",
+          "sheet",
+          "raised",
+          "overlay",
+          "modal"
+        ]
+      }
+    },
+    "tmt-ui-switch": {
+      "checked": {
+        "type": "boolean"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "size": {
+        "enum": [
+          "default",
+          "sm"
+        ]
+      }
+    },
+    "tmt-ui-table": {
+      "columns": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "rows": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-table-block": {
+      "columns": {
+        "type": "string"
+      },
+      "density": {
+        "enum": [
+          "roomy",
+          "compact"
+        ]
+      },
+      "hide-narrow": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "rows": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-tabs": {
+      "items": {
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-text-block": {
+      "tone": {
+        "enum": [
+          "default",
+          "muted"
+        ]
+      }
+    },
+    "tmt-ui-textarea": {
+      "disabled": {
+        "type": "boolean"
+      },
+      "placeholder": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-todo": {
+      "assignee": {
+        "type": "string"
+      },
+      "checked": {
+        "type": "boolean"
+      },
+      "due": {
+        "type": "string"
+      },
+      "indent": {
+        "enum": [
+          "0",
+          "1",
+          "2"
+        ]
+      },
+      "overdue": {
+        "type": "boolean"
+      }
+    },
+    "tmt-ui-toggle": {
+      "disabled": {
+        "type": "boolean"
+      },
+      "label": {
+        "type": "string"
+      },
+      "pressed": {
+        "type": "boolean"
+      }
+    },
+    "tmt-ui-tooltip": {
+      "label": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-tree": {
+      "current": {
+        "type": "string"
+      },
+      "filter-from": {
+        "type": "string"
+      },
+      "filter-label": {
+        "type": "string"
+      },
+      "items": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "open": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-visually-hidden": {},
+    "tmt-ui-work-band": {
+      "done": {
+        "type": "string"
+      },
+      "pages": {
+        "type": "string"
+      },
+      "stage": {
+        "type": "string"
+      },
+      "total": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-bundle": {
+      "editable": {
+        "type": "boolean"
+      },
+      "number": {
+        "type": "string"
+      },
+      "page": {
+        "type": "string"
+      },
+      "tickets": {
+        "type": "string"
+      },
+      "work": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-done-chart": {
+      "cells": {
+        "type": "string"
+      },
+      "period": {
+        "enum": [
+          "today",
+          "week",
+          "month"
+        ]
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-field-chips": {
+      "blocked": {
+        "type": "string"
+      },
+      "next": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "parent": {
+        "type": "string"
+      },
+      "priority": {
+        "enum": [
+          "normal",
+          "high"
+        ]
+      },
+      "pull": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "working",
+          "waiting-ci",
+          "waiting-release",
+          "blocked",
+          "needs-you",
+          "possibly-stalled",
+          "discussing",
+          "done",
+          "unknown",
+          "unchecked"
+        ]
+      },
+      "status-label": {
+        "type": "string"
+      },
+      "subpages": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-next-line": {
+      "titles": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-overview": {
+      "counts": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-ratio": {
+      "counts": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    },
+    "tmt-ui-work-row": {
+      "label": {
+        "type": "string"
+      },
+      "next": {
+        "type": "string"
+      },
+      "number": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "priority": {
+        "enum": [
+          "normal",
+          "high"
+        ]
+      },
+      "state": {
+        "enum": [
+          "working",
+          "waiting-ci",
+          "waiting-release",
+          "blocked",
+          "needs-you",
+          "possibly-stalled",
+          "discussing",
+          "done",
+          "unknown",
+          "unchecked"
+        ]
+      },
+      "time": {
+        "type": "string"
+      },
+      "words": {
+        "type": "string"
+      }
+    }
+  },
+  "Codes": {
+    "ds-not-pinned": {
+      "Message": "\u003c{tag}\u003e needs the page to pin a design system (\u003cmeta name=\"tmt-ds\"\u003e).",
+      "Fix": {}
+    },
+    "ds-prefix-mismatch": {
+      "Message": "The tag belongs to another design system.",
+      "Fix": {
+        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt colab design show {system}.",
+        "near": "Did you mean \u003c{near}\u003e?"
+      }
+    },
+    "ds-scope-unsized": {
+      "Message": "A data-tmt-ds-scope stage has no height of its own, so it draws nothing.",
+      "Fix": {
+        "list": "Give \u003c{tag}\u003e a height in its style attribute, for example style=\"width:390px;height:844px\", or in a .class or #id rule of the page's \u003cstyle\u003e; auto does not count. Or remove data-tmt-ds-scope."
+      }
+    },
+    "invalid-ds-prop": {
+      "Message": "The component does not accept this attribute or value.",
+      "Fix": {
+        "allowed": "\u003c{tag}\u003e received {prop}=\"{value}\". Choose one of {allowed}.",
+        "boolean": "\u003c{tag}\u003e received {prop}=\"{value}\". Use the bare attribute, an empty value or \"{prop}\", or remove it.",
+        "unknown": "Remove the unknown {prop} attribute from \u003c{tag}\u003e or choose a prop listed by tmt colab design show {system}."
+      }
+    },
+    "unknown-ds-component": {
+      "Message": "The pinned system has no component with this tag.",
+      "Fix": {
+        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt colab design show {system}.",
+        "near": "Did you mean \u003c{near}\u003e?"
+      }
+    },
+    "unknown-ds-release": {
+      "Message": "This build does not carry the pinned release.",
+      "Fix": {
+        "lock": "Use the lockMeta from tmt colab design show {system}, or follow its draft."
+      }
+    },
+    "unknown-ds-token": {
+      "Message": "The pinned system has no token with this name.",
+      "Fix": {
+        "list": "\u003c{tag}\u003e uses {token}. Use a token listed by tmt colab design show {system}.",
+        "near": "\u003c{tag}\u003e uses {token}. Did you mean {near}?"
+      }
+    }
+  }
+}

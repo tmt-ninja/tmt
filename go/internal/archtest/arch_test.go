@@ -374,13 +374,33 @@ func goldmarkPackage(imp string) bool {
 	return false
 }
 
+// Colab's offline HTML template parser (#6938, Core OK 12-16).
+// Keep the exception out of the module-wide prefix list.
+func pageCheckImport(pkg, imp string) bool {
+	return pkg == "internal/adapters/colab/pagecheck" && (imp == "golang.org/x/net/html" || imp == "golang.org/x/net/html/atom")
+}
+
+func TestPageCheckImportScope(t *testing.T) {
+	const owner = "internal/adapters/colab/pagecheck"
+	for _, imp := range []string{"golang.org/x/net/html", "golang.org/x/net/html/atom"} {
+		if !pageCheckImport(owner, imp) || pageCheckImport("internal/adapters/colab/page", imp) || pageCheckImport(owner+"/child", imp) {
+			t.Errorf("incorrect parser scope for %s", imp)
+		}
+	}
+	for _, imp := range []string{"golang.org/x/net", "golang.org/x/net/html/charset", "golang.org/x/net/html/atom/sub"} {
+		if pageCheckImport(owner, imp) {
+			t.Errorf("unexpected parser dependency %s", imp)
+		}
+	}
+}
+
 func TestApprovedDependencies(t *testing.T) {
 	for _, f := range load(t) {
 		for _, imp := range f.imports {
 			if stdlib(imp) {
 				continue
 			}
-			ok := false
+			ok := pageCheckImport(f.pkg, imp)
 			for _, allowed := range allowedModules {
 				if strings.HasPrefix(imp, allowed) {
 					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/colabmodel") {
