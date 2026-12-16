@@ -95,6 +95,7 @@
       ],
       "selectedBy": [
         "typescript/test/e2e/ops.e2e.test.ts",
+        "typescript/test/e2e/ops-chat.e2e.test.ts",
         "typescript/test/e2e/ops-reminder.e2e.test.ts",
         "typescript/test/native/ops.test.ts"
       ],
@@ -106,7 +107,12 @@
           "native-installation.test.ts",
           "uninstall.test.ts"
         ],
-        "e2eFiles": ["ops.e2e.test.ts", "ops-reminder.e2e.test.ts", "claude-channel.e2e.test.ts"],
+        "e2eFiles": [
+          "ops.e2e.test.ts",
+          "ops-chat.e2e.test.ts",
+          "ops-reminder.e2e.test.ts",
+          "claude-channel.e2e.test.ts"
+        ],
         "unitTests": true
       },
       "predecessor": "squad",
