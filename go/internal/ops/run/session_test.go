@@ -216,6 +216,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		}
 		return false
 	})
+	sequence("\x1b[?1004h")
 	requests := bytes.Count(seen, []byte(mouseReports))
 	if _, err := master.Write([]byte("??")); err != nil {
 		t.Fatal(err)
@@ -233,6 +234,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		t.Fatal("q did not leave the board within 10s")
 	}
 	sequence("\x1b[?1049l") // the terminal was given back
+	sequence("\x1b[?1004l")
 	if n := bytes.Count(seen, []byte(beginFrame)); n < 2 || n != bytes.Count(seen, []byte(endFrame)) {
 		t.Fatal("expected complete synchronized opening and board updates")
 	}

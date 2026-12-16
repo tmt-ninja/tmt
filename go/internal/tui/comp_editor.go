@@ -64,8 +64,9 @@ type Editor struct {
 	preferredColumn *int
 	folds           []Fold
 	nextFold        uint64
-	cachedWidth     uint16
-	cachedLines     *[]EditorLine
+	// The composer measures at full width and then reserves columns
+	// for the overflow hint. Keep both geometries until the next edit.
+	layouts [2]editorWrap
 }
 
 // NewEditor creates an Editor initialized with text and caret at end.
@@ -162,7 +163,7 @@ func (e *Editor) InsertFolded(value, label string, maxBytes int) bool {
 			Expanded: false,
 		})
 		sort.Slice(e.folds, func(i, j int) bool { return e.folds[i].Source.Start < e.folds[j].Source.Start })
-		e.cachedLines = nil
+		e.layouts = [2]editorWrap{}
 	}
 	return true
 }
@@ -175,7 +176,7 @@ func (e *Editor) RelabelFold(source ByteRange, label string) bool {
 				return false
 			}
 			e.folds[i].Label = label
-			e.cachedLines = nil
+			e.layouts = [2]editorWrap{}
 			return true
 		}
 	}
@@ -198,7 +199,7 @@ func (e *Editor) SetExpanded(id uint64, expanded bool) bool {
 	for i := range e.folds {
 		if e.folds[i].ID == id {
 			e.folds[i].Expanded = expanded
-			e.cachedLines = nil
+			e.layouts = [2]editorWrap{}
 			if !expanded && e.folds[i].Source.Contains(e.cursor) {
 				e.cursor = e.folds[i].Source.Start
 			}
@@ -210,7 +211,7 @@ func (e *Editor) SetExpanded(id uint64, expanded bool) bool {
 }
 
 func (e *Editor) replace(r ByteRange, value string) {
-	e.cachedLines = nil
+	e.layouts = [2]editorWrap{}
 	kept := e.folds[:0]
 	for _, f := range e.folds {
 		if f.Source.End <= r.Start {
@@ -467,17 +468,25 @@ func (e *Editor) Place(width uint16, row, column int, selecting bool) {
 	e.preferredColumn = nil
 }
 
+type editorWrap struct {
+	width uint16
+	lines *[]EditorLine
+}
+
 // Layout hard-wraps text without dropping spaces, caching geometry per width.
 func (e *Editor) Layout(width uint16) EditorLayout {
 	if width < 1 {
 		width = 1
 	}
-	if e.cachedLines == nil || e.cachedWidth != width {
-		built := e.buildLines(width)
-		e.cachedLines = &built
-		e.cachedWidth = width
+	if e.layouts[0].width != width {
+		next := e.layouts[1]
+		if next.width != width {
+			built := e.buildLines(width)
+			next = editorWrap{width, &built}
+		}
+		e.layouts[0], e.layouts[1] = next, e.layouts[0]
 	}
-	lines := *e.cachedLines
+	lines := *e.layouts[0].lines
 	row := sort.Search(len(lines), func(i int) bool { return lines[i].Start > e.cursor })
 	if row > 0 {
 		row--
@@ -489,7 +498,7 @@ func (e *Editor) Layout(width uint16) EditorLayout {
 		}
 		col += cell.Width
 	}
-	return EditorLayout{Lines: e.cachedLines, Cursor: [2]int{row, col}}
+	return EditorLayout{Lines: e.layouts[0].lines, Cursor: [2]int{row, col}}
 }
 
 func (e *Editor) buildLines(width uint16) []EditorLine {

@@ -385,6 +385,7 @@ func (w answerWalk) step(core *Core) (*ackCompleted, *answerWalk, string) {
 
 // unreadSession is the writer and the answer bodies the reader painted.
 type unreadSession struct {
+	unfocused          bool
 	writer             unreadWriter
 	local              unreadLocal
 	painted, displayed []answerBody
@@ -414,11 +415,10 @@ func (s *convSession) paintedAnswers(a *boardApp, member string, from, to int) [
 	rendered := s.rendered
 	for row := from; row < to && row < len(rendered.anchorSources); row++ {
 		original := rendered.anchorSources[row]
-		index := slices.IndexFunc(rendered.timelineSpans, func(span bodySpan) bool { return original >= span.start && original < span.end })
-		if index < 0 {
+		span := rendered.answerAt(original)
+		if span == nil {
 			continue
 		}
-		span := rendered.timelineSpans[index]
 		kind := answerKindOf(span.kind)
 		if span.acknowledgements != nil {
 			for _, key := range span.acknowledgements {
@@ -461,7 +461,7 @@ func (s *convSession) paintedAnswers(a *boardApp, member string, from, to int) [
 // unreadDrawn feeds the writer what a drawn frame showed: only the reader
 // holding focus marks an answer seen (controller.rs unread_drawn).
 func (a *boardApp) unreadDrawn() {
-	if a.loading {
+	if a.loading || a.unread.unfocused {
 		return
 	}
 	// The Unread overlay paints answers itself and feeds the writer.

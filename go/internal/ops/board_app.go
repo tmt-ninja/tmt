@@ -51,6 +51,7 @@ type boardApp struct {
 	usageCache usageProjection
 	rosterGen  uint64
 	tree       treeProjection
+	overview   overviewProjection
 	keyTable   bindingProjection
 
 	view      *boardView
@@ -332,6 +333,9 @@ func (a *boardApp) rows() []OpsTreeRow {
 	// Unread members lead their siblings where no saved or drafted order
 	// owns the group.
 	if unread := a.unreadIdentities(); len(unread) > 0 {
+		if draft == nil && maps.Equal(unread, a.tree.unread) {
+			return a.withSavedRows(a.withTerminalRows(a.tree.prioritized))
+		}
 		rows = slices.Clone(rows)
 		group := func(row OpsTreeRow) (*string, bool) {
 			if row.Target.Kind != TargetMember {
@@ -366,6 +370,9 @@ func (a *boardApp) rows() []OpsTreeRow {
 				})
 			}
 			start = end
+		}
+		if draft == nil {
+			a.tree.unread, a.tree.prioritized = unread, rows
 		}
 	}
 	return a.withSavedRows(a.withTerminalRows(rows))

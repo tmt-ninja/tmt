@@ -110,7 +110,11 @@ type renderedTranscript struct {
 	generation      uint64
 	work            workReferences
 	mapped          mdMapped
-	anchorText      string
+	anchors         []string
+	starts          map[string]int
+	keepIndex       map[string]int
+	entryIDs        map[string]bool
+	newCount        int
 	anchorSources   []int
 	timelineSpans   []bodySpan
 	timelineInputs  []string
@@ -138,7 +142,6 @@ type transcriptContext struct {
 	enabled, readOnly bool
 	name              string
 	exchanges         exchangesState
-	outputAges        []string
 	finalAges         []string
 	sentAges          []string
 	reader            string
@@ -151,7 +154,7 @@ type transcriptContext struct {
 
 func (c transcriptContext) equal(other transcriptContext) bool {
 	return c.enabled == other.enabled && c.readOnly == other.readOnly && c.name == other.name && c.exchanges == other.exchanges &&
-		slices.Equal(c.outputAges, other.outputAges) && slices.Equal(c.finalAges, other.finalAges) && slices.Equal(c.sentAges, other.sentAges) &&
+		slices.Equal(c.finalAges, other.finalAges) && slices.Equal(c.sentAges, other.sentAges) &&
 		c.reader == other.reader && sameOptional(c.viewer, other.viewer) && c.member == other.member && sameOptional(c.droppedAge, other.droppedAge) &&
 		c.activity.equal(other.activity)
 }
@@ -163,10 +166,11 @@ type convSession struct {
 	rendered *renderedTranscript
 	// stale: content changed after rendered was built; pointer events keep
 	// the last painted frame until the next prepare (#4344).
-	stale  bool
-	follow bool
-	seen   map[string]bool
-	change convChange
+	stale    bool
+	follow   bool
+	seen     map[string]bool
+	viewport transcriptViewport
+	change   convChange
 	// outgoing are this session's sends; beforeSend the question before the
 	// first, tail a question that arrived after them.
 	outgoing       []*outgoingEntry
@@ -204,10 +208,8 @@ func (s *convSession) setFollow(follow bool) {
 	if follow {
 		s.seen, s.keptAnchor = nil, nil
 	} else if s.seen == nil && s.rendered != nil {
-		s.seen = map[string]bool{}
-		for _, entry := range s.rendered.timelineEntries {
-			s.seen[entry] = true
-		}
+		s.seen = s.rendered.entryIDs
+		s.rendered.newCount = 0
 	}
 }
 
@@ -439,13 +441,9 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	}
 	transcript := s.timelineTranscript(width, look, glyphs, inventory, work, previous)
 	a.clock.changesAt(transcript.deadline)
-	anchorSources := slices.Clone(transcript.mapped.sources)
-	transcript.mapped.sources = make([]int, len(transcript.mapped.lines))
-	for index := range transcript.mapped.sources {
-		transcript.mapped.sources[index] = index
-	}
+	transcript.indexWindow(s.seen)
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
-	transcript.anchorSources, transcript.generation = anchorSources, inventory.generation
+	transcript.anchorSources, transcript.generation = transcript.mapped.sources, inventory.generation
 	s.rendered = transcript
 	s.stale = false
 	return true
@@ -616,8 +614,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	// A terminal send's card asks for its own answer (#7184).
 	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
 		session.terminal.send(session.reply.key.request) == nil
-	rebuilt := (refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0) && session.prepare(a, int(area.Width))
-	if session.rendered == nil {
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.rendered == nil {
 		session.prepare(a, int(area.Width))
 	}
 	sendNow := session.sendNowRequest()
@@ -640,11 +637,11 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	}
 	if session.follow {
 		a.scrolls[PaneReplies] = len(lines)
-	} else if switched || rebuilt {
-		a.scrolls[PaneReplies] = a.scrollOffset(PaneReplies)
+	} else if switched || session.viewport.rendered != session.rendered {
+		a.scrolls[PaneReplies] = session.viewport.restore(session.rendered, a.scrollOffset(PaneReplies))
 	}
 	keepable := session.rendered.keepable
-	hovered := a.hoveredKeepable(keepable)
+	hovered := a.hoveredKeepable(session.rendered)
 	highlight := session.keptHighlight(a)
 	if highlight == nil && hovered != nil {
 		highlight = &[2]int{hovered.start, hovered.end}
@@ -657,15 +654,20 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		}
 		return session.keptLine(source, line, highlight, body.Width, look)
 	})
+	if switched || session.viewport.rendered != session.rendered || session.viewport.row != offset {
+		session.viewport.selectRow(session.rendered, offset)
+	}
 	if interactive {
 		var hoveredKey *string
 		if hovered != nil {
 			hoveredKey = &hovered.key
 		}
-		a.kept.keepHits = a.keepHitsFor(buffer, keepable, hoveredKey, body, offset, min(offset+shown, len(lines)))
+		a.kept.keepHits = a.keepHitsFor(buffer, visibleKeepable(keepable, offset, offset+shown), hoveredKey, body, offset, min(offset+shown, len(lines)))
 		a.paintTranscriptLinks(buffer, body, offset, shown, session.rendered.mapped.mentions, identity)
 	}
-	a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
+	if interactive && a.kept.picker == nil {
+		a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
+	}
 	if picker := a.kept.picker; picker != nil && picker.member == id {
 		paintKeepPicker(buffer, picker, body, look, a.glyphs())
 	}
@@ -815,6 +817,11 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	atBottom := responseArea != nil && session.rendered != nil &&
 		a.scrollOffset(pane)+scrollViewport(*responseArea, len(session.rendered.mapped.lines)) >= len(session.rendered.mapped.lines)
 	session.setFollow(step.bottom || forward && atBottom)
+	// A resize or an older page may rebuild before the next paint. Apply
+	// the scroll to the same rows the input was issued against.
+	if !session.follow && session.rendered != nil && session.viewport.row != a.scrollOffset(pane) {
+		session.viewport.selectRow(session.rendered, a.scrollOffset(pane))
+	}
 	if session.follow {
 		session.change = changeCurrent
 	}

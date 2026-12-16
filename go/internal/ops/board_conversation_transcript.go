@@ -1,7 +1,5 @@
 package ops
 
-import "slices"
-
 // Pane output and the transcript's context (board/conversation/transcript.rs).
 
 // loadingDelayMS: pending history shows nothing for 400 ms, then a line.
@@ -84,6 +82,13 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 	}
 	changed := !session.paneOutput.equal(observation) || session.paneFailure != failure
 	if !failed || session.paneOutput.kind != observationObserved {
+		// A prepended page contains history, never a new arrival for Jump.
+		if read.before != nil && session.seen != nil && observation.kind == observationObserved && observation.page.timeline != nil && read.held != nil && read.held.timeline != nil {
+			entries := observation.page.timeline.entries
+			for _, entry := range entries[:max(0, len(entries)-len(read.held.timeline.entries))] {
+				session.seen[entry.id] = true
+			}
+		}
 		session.paneOutput = observation
 	}
 	session.paneFailure = failure
@@ -104,31 +109,14 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 	}
 	id, _ := Str(row.Get("id"))
 	now := nowMS()
-	var outputAges []string
-	if s.paneOutput.kind == observationObserved {
-		page := s.paneOutput.page
-		items := slices.Clone(page.items)
-		if page.timeline != nil {
-			for _, entry := range page.timeline.entries {
-				if item, ok := page.timeline.responses[entry.responseID]; entry.kind == timelineFinal && ok {
-					items = append(items, item)
-				}
-			}
-		}
-		for _, item := range items {
-			var ended *uint64
-			if item.endedMS > 0 {
-				ended = &item.endedMS
-			}
-			outputAges = append(outputAges, a.clock.stamp("", ended))
-		}
-	}
+	// Timeline headers report their own age deadlines at rebuild. Walking
+	// every retained answer here would repeat that work on every scroll.
 	readOnly := s.change != changeCurrent
 	if projection := a.composerProjection(); projection == nil || !(projection.key != nil) {
 		readOnly = true
 	}
 	context := transcriptContext{enabled: a.paneOutputEnabled() && canonicalIdentity(id), readOnly: readOnly, name: singleLine(name),
-		outputAges: outputAges, viewer: a.viewerID(), member: id, reader: "you", exchanges: s.exchanges(a, agent),
+		viewer: a.viewerID(), member: id, reader: "you", exchanges: s.exchanges(a, agent),
 		activity: a.notesPresentationOf(id)}
 	if a.view != nil && a.view.me != nil {
 		context.reader = *a.view.me

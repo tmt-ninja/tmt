@@ -49,10 +49,27 @@ func matrixEstimate(savings savingsSummary, complete bool) [3]*string {
 	return [3]*string{amount(tokens, savings.included), amount(percent, savings.percent.included), amount(cost, savings.cost.included)}
 }
 
-func (a *boardApp) matrixTokens(ids []string, complete bool) *string {
+type matrixProjection struct {
+	height uint16
+	rows   []digestMatrixRow
+	usage  map[string]rateReading
+}
+
+func (p *matrixProjection) current(a *boardApp, ids []string) bool {
+	for _, id := range ids {
+		reading, ok := a.memberUsageNow(id)
+		old, known := p.usage[id]
+		if ok != known || ok && (old.tokens != reading.tokens || old.partial != reading.partial) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *matrixProjection) matrixTokens(ids []string, complete bool) *string {
 	total, known, partial := uint64(0), 0, !complete
 	for _, id := range ids {
-		if reading, ok := a.overviewMemberUsage(id); ok {
+		if reading, ok := p.usage[id]; ok {
 			total, known = total+reading.tokens, known+1
 			partial = partial || reading.partial
 		} else {
@@ -66,15 +83,42 @@ func (a *boardApp) matrixTokens(ids []string, complete bool) *string {
 }
 
 func (a *boardApp) projectDigestMatrix(height uint16) digestMatrix {
-	snapshot := a.snapshot()
 	summary := a.overviewSummary()
-	visible := a.workspace.Visibility.memberIDs(&snapshot.Roster, snapshot.Preferences)
-	var ids []string
-	for _, id := range sortedKeys(snapshot.Roster.Members) {
-		if visible == nil || visible[id] {
-			ids = append(ids, id)
+	ids := a.overview.ids
+	p := &a.overview.matrix
+	if p.rows == nil || p.height != height || !p.current(a, ids) {
+		*p = matrixProjection{height: height, usage: make(map[string]rateReading, len(ids))}
+		for _, id := range ids {
+			if u, ok := a.memberUsageNow(id); ok {
+				p.usage[id] = u
+			}
+		}
+		p.rows = a.digestMatrixRows(p, summary, ids)
+	}
+	// Track the actual readings shown without three clock callbacks per member.
+	shown := *p
+	a.markAt("", func() string {
+		if !shown.current(a, ids) {
+			return "changed"
+		}
+		return ""
+	})
+	rows := p.rows
+	destination := "Digest for all"
+	if a.input == nil {
+		bindings := a.bindings()
+		for _, event := range sortedEvents(bindings) {
+			if uiIs(bindings[event], "Activity") {
+				destination = keyLabel(event) + " Digest for all"
+				break
+			}
 		}
 	}
+	return digestMatrix{rows: rows, note: "all + top " + strconv.Itoa(len(rows)-1) + " by TOK · " + destination}
+}
+
+func (a *boardApp) digestMatrixRows(p *matrixProjection, summary overviewSummary, ids []string) []digestMatrixRow {
+	snapshot := a.snapshot()
 	status, stale, held := a.labels.digest()
 	var digest *digestStatus
 	if held && !stale {
@@ -111,14 +155,14 @@ func (a *boardApp) projectDigestMatrix(height uint16) digestMatrix {
 	}
 	// The fixed caption is 24h; another supplier window never relabels it.
 	estimate := matrixEstimate(summarizeSavings(status, stale, held, ids, DigestDay), summary.complete)
-	rows := []digestMatrixRow{{name: "all", values: [digestMetrics]*string{allMode, allHeld, a.matrixTokens(ids, summary.complete), estimate[0], estimate[1], estimate[2]}}}
+	rows := []digestMatrixRow{{name: "all", values: [digestMetrics]*string{allMode, allHeld, p.matrixTokens(ids, summary.complete), estimate[0], estimate[1], estimate[2]}}}
 	type rankedID struct {
 		id     string
 		tokens uint64
 	}
 	var ranked []rankedID
 	for _, id := range ids {
-		if reading, ok := a.overviewMemberUsage(id); ok {
+		if reading, ok := p.usage[id]; ok {
 			ranked = append(ranked, rankedID{id, reading.tokens})
 		}
 	}
@@ -133,7 +177,7 @@ func (a *boardApp) projectDigestMatrix(height uint16) digestMatrix {
 		}
 		return x.id < y.id
 	})
-	for _, entry := range ranked[:min(len(ranked), digestMatrixAgents(height))] {
+	for _, entry := range ranked[:min(len(ranked), digestMatrixAgents(p.height))] {
 		var mode, heldCount *string
 		if digest != nil {
 			if member, ok := digest.members[entry.id]; ok {
@@ -152,19 +196,9 @@ func (a *boardApp) projectDigestMatrix(height uint16) digestMatrix {
 		}
 		estimate := matrixEstimate(summarizeSavings(status, stale, held, []string{entry.id}, DigestDay), true)
 		rows = append(rows, digestMatrixRow{name: snapshot.Roster.Members[entry.id].Name,
-			values: [digestMetrics]*string{mode, heldCount, a.matrixTokens([]string{entry.id}, true), estimate[0], estimate[1], estimate[2]}})
+			values: [digestMetrics]*string{mode, heldCount, p.matrixTokens([]string{entry.id}, true), estimate[0], estimate[1], estimate[2]}})
 	}
-	destination := "Digest for all"
-	if a.input == nil {
-		bindings := a.bindings()
-		for _, event := range sortedEvents(bindings) {
-			if uiIs(bindings[event], "Activity") {
-				destination = keyLabel(event) + " Digest for all"
-				break
-			}
-		}
-	}
-	return digestMatrix{rows: rows, note: "all + top " + strconv.Itoa(len(rows)-1) + " by TOK · " + destination}
+	return rows
 }
 
 func digestMatrixWidths(width uint16, rows []digestMatrixRow) (int, [digestMetrics]int, bool) {

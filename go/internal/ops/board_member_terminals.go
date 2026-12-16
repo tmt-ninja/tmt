@@ -198,6 +198,9 @@ func (a *boardApp) selectedTerminal() (string, *terminalRow) {
 
 // withTerminalRows puts each member's terminal rows under its row, unless folded.
 func (a *boardApp) withTerminalRows(rows []OpsTreeRow) []OpsTreeRow {
+	if len(a.terminals.members) == 0 {
+		return rows
+	}
 	spliced := make([]OpsTreeRow, 0, len(rows))
 	for _, row := range rows {
 		spliced = append(spliced, row)

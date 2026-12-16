@@ -588,14 +588,12 @@ func (s *convSession) keptLine(source int, line tui.Line, highlight *[2]int, wid
 	return painted
 }
 
-func (a *boardApp) hoveredKeepable(keepable []keepableReply) *keepableReply {
+func (a *boardApp) hoveredKeepable(r *renderedTranscript) *keepableReply {
 	if a.kept.hover == nil {
 		return nil
 	}
-	for index := range keepable {
-		if keepable[index].key == *a.kept.hover && !keepable[index].kept {
-			return &keepable[index]
-		}
+	if index, ok := r.keepIndex[*a.kept.hover]; ok && !r.keepable[index].kept {
+		return &r.keepable[index]
 	}
 	return nil
 }

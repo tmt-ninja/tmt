@@ -155,13 +155,27 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 		c.template = &notesTemplate{key, compilePicker(notesFile, notesMarkup(escaped, width, formOnly), notesSchema())}
 		c.ui.scene, c.ui.frame = nil, nil
 	}
-	list := notesListRows(items)
-	c.ui.reconcile(list)
+	list := c.cache.list
+	if !c.cache.reconciled {
+		c.ui.reconcile(list)
+		c.cache.reconciled = true
+	}
 	c.takeReveal(items)
 	if _, ok := c.ui.list.Selected(); !ok && len(list) > 0 {
 		c.ui.list.Select(list[0].ID)
 	}
 	selected, _ := c.ui.list.Selected()
+	// The modal clears its entire outer rectangle before painting. Reuse
+	// only that opaque area, never the live board underneath it.
+	cacheable := draft == nil && c.deleting == nil && c.notice == nil && c.reveal == nil && read && summary.counts != nil && summary.unavailable == nil && !a.notes.writing(c.key)
+	if cacheable {
+		sheet := c.cache.sheet
+		if sheet != nil && sheet.frame == c.ui.frame && sheet.template == c.template && sheet.look == look && sheet.body == body.Intersect(buffer.Area) && sheet.scroll == c.ui.list.Scroll && sheet.selected == selected && sheet.focus == c.ui.listFocus {
+			copyNotesArea(buffer, sheet.cells, sheet.cells.Area)
+			return
+		}
+	}
+	c.cache.sheet = nil
 	rows := []any{}
 	for _, row := range items {
 		cursor := ""
@@ -235,6 +249,12 @@ func (c *notesController) render(a *boardApp, buffer *tui.Buffer, look Look, bod
 	if !formOnly {
 		c.ui.render(notesFile, c.template.template, data, buffer, look, body)
 		c.paintLinks(buffer, look, items, selected)
+		if cacheable && c.ui.frame != nil {
+			area := c.ui.frame.Areas.Outer.Intersect(buffer.Area)
+			cells := tui.EmptyBuffer(area)
+			copyNotesArea(cells, buffer, area)
+			c.cache.sheet = &notesSheet{frame: c.ui.frame, template: c.template, look: look, body: body.Intersect(buffer.Area), scroll: c.ui.list.Scroll, selected: selected, focus: c.ui.listFocus, cells: cells}
+		}
 		return
 	}
 	c.ui.renderModal(notesFile, c.template.template, data, buffer, look, body)
@@ -474,76 +494,18 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 		tui.PaintLeft(buffer, statusArea, tui.StyledLine(fit(status, int(statusArea.Width)), look.role(clistyle.RoleWaiting)))
 		area.Height--
 	}
-	todo := 0
-	for _, item := range items {
-		if !item.completed {
-			todo++
+	visual := c.cache.visual
+	if draft != nil || visual == nil || c.cache.width != area.Width {
+		visual = c.wrapPage(items, loaded, draft, area.Width, &a.clock)
+		if draft == nil {
+			c.cache.visual, c.cache.width = visual, area.Width
 		}
 	}
-	done := len(items) - todo
-	var visual []notesVisual
-	for _, section := range []struct {
-		heading   string
-		count     int
-		completed bool
-	}{{"Todo", todo, false}, {"Done", done, true}} {
-		if !loaded && section.completed {
-			continue
-		}
-		if loaded {
-			visual = append(visual, notesVisual{kind: visualHeading, text: section.heading, count: section.count})
-		} else {
-			visual = append(visual, notesVisual{kind: visualForm, text: "Reading the checklist…", role: clistyle.RoleMuted})
-		}
-		if loaded && !section.completed && section.count == 0 && draft == nil {
-			visual = append(visual, notesVisual{kind: visualEmpty})
-		}
-		if !section.completed && draft != nil && (!draft.aim.edit || !containsNotesRow(items, draft.aim.item)) {
-			visual = appendNotesForm(visual, draft, c.notice, &a.clock)
-		}
-		for i := range items {
-			item := &items[i]
-			if item.completed != section.completed {
-				continue
-			}
-			if draft != nil && draft.aim.edit && draft.aim.item == item.id {
-				if draft.differsFromOriginal(item.title, item.reference) {
-					visual = append(visual, notesVisual{kind: visualForm, text: "  Current: " + singleLine(item.title), role: clistyle.RoleMuted})
-				}
-				visual = appendNotesForm(visual, draft, c.notice, &a.clock)
-				continue
-			}
-			bylineWidth := 0
-			if item.byline != "" {
-				bylineWidth = clistyle.DisplayWidth(item.byline) + 2
-			}
-			available := max(int(area.Width)-5, 0)
-			reserved := 0
-			if bylineWidth+8 <= available {
-				reserved = bylineWidth
-			}
-			width := uint16(max(available-reserved, 1))
-			title := singleLine(item.title)
-			cursor := 0
-			for index, line := range tui.TextLines(title, width, tui.WrapFlow()) {
-				text := strings.TrimRight(line, " ")
-				start := cursor
-				if offset := strings.Index(title[cursor:], text); offset >= 0 {
-					start = cursor + offset
-				}
-				cursor = min(start+len(text), len(title))
-				visual = append(visual, notesVisual{kind: visualItem, item: item, text: text, start: start, first: index == 0})
-			}
-			if item.reference != nil {
-				width := uint16(max(int(area.Width)-7, 1))
-				for index, line := range tui.TextLines(item.address, width, tui.WrapFlow()) {
-					visual = append(visual, notesVisual{kind: visualLink, item: item, text: strings.TrimRight(line, " "), first: index == 0})
-				}
-			}
-		}
+	list := c.cache.list
+	if !c.cache.reconciled {
+		c.ui.reconcile(list)
+		c.cache.reconciled = true
 	}
-	list := notesListRows(items)
-	c.ui.reconcile(list)
 	c.takeReveal(items)
 	selected, _ := c.ui.list.Selected()
 	var selectedRange *tui.LineRange
@@ -735,4 +697,109 @@ func surfaceValue(pairs ...any) map[string]any {
 		value[pairs[index].(string)] = pairs[index+1]
 	}
 	return value
+}
+
+type notesSheet struct {
+	frame    *tui.FrameMap
+	template *notesTemplate
+	look     Look
+	body     tui.Rect
+	scroll   tui.ScrollState
+	selected string
+	focus    bool
+	cells    *tui.Buffer
+}
+
+func copyNotesArea(dst, src *tui.Buffer, area tui.Rect) {
+	if area.IsEmpty() {
+		return
+	}
+	for y := area.Y; y < area.Bottom(); y++ {
+		to, _ := dst.IndexOf(area.X, y)
+		from, _ := src.IndexOf(area.X, y)
+		copy(dst.Content[to:to+int(area.Width)], src.Content[from:from+int(area.Width)])
+	}
+}
+
+type notesProjection struct {
+	sheet      *notesSheet
+	preview    *ChecklistPreview
+	deadline   uint64
+	rows       []notesRow
+	list       []tui.ListRow
+	reconciled bool
+	width      uint16
+	visual     []notesVisual
+}
+
+func (c *notesController) wrapPage(items []notesRow, loaded bool, draft *notesDraft, widthCells uint16, clock *frameClock) []notesVisual {
+	todo := 0
+	for _, item := range items {
+		if !item.completed {
+			todo++
+		}
+	}
+	done := len(items) - todo
+	var visual []notesVisual
+	for _, section := range []struct {
+		heading   string
+		count     int
+		completed bool
+	}{{"Todo", todo, false}, {"Done", done, true}} {
+		if !loaded && section.completed {
+			continue
+		}
+		if loaded {
+			visual = append(visual, notesVisual{kind: visualHeading, text: section.heading, count: section.count})
+		} else {
+			visual = append(visual, notesVisual{kind: visualForm, text: "Reading the checklist…", role: clistyle.RoleMuted})
+		}
+		if loaded && !section.completed && section.count == 0 && draft == nil {
+			visual = append(visual, notesVisual{kind: visualEmpty})
+		}
+		if !section.completed && draft != nil && (!draft.aim.edit || !containsNotesRow(items, draft.aim.item)) {
+			visual = appendNotesForm(visual, draft, c.notice, clock)
+		}
+		for i := range items {
+			item := &items[i]
+			if item.completed != section.completed {
+				continue
+			}
+			if draft != nil && draft.aim.edit && draft.aim.item == item.id {
+				if draft.differsFromOriginal(item.title, item.reference) {
+					visual = append(visual, notesVisual{kind: visualForm, text: "  Current: " + singleLine(item.title), role: clistyle.RoleMuted})
+				}
+				visual = appendNotesForm(visual, draft, c.notice, clock)
+				continue
+			}
+			bylineWidth := 0
+			if item.byline != "" {
+				bylineWidth = clistyle.DisplayWidth(item.byline) + 2
+			}
+			available := max(int(widthCells)-5, 0)
+			reserved := 0
+			if bylineWidth+8 <= available {
+				reserved = bylineWidth
+			}
+			width := uint16(max(available-reserved, 1))
+			title := singleLine(item.title)
+			cursor := 0
+			for index, line := range tui.TextLines(title, width, tui.WrapFlow()) {
+				text := strings.TrimRight(line, " ")
+				start := cursor
+				if offset := strings.Index(title[cursor:], text); offset >= 0 {
+					start = cursor + offset
+				}
+				cursor = min(start+len(text), len(title))
+				visual = append(visual, notesVisual{kind: visualItem, item: item, text: text, start: start, first: index == 0})
+			}
+			if item.reference != nil {
+				width := uint16(max(int(widthCells)-7, 1))
+				for index, line := range tui.TextLines(item.address, width, tui.WrapFlow()) {
+					visual = append(visual, notesVisual{kind: visualLink, item: item, text: strings.TrimRight(line, " "), first: index == 0})
+				}
+			}
+		}
+	}
+	return visual
 }

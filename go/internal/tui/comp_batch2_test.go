@@ -1056,3 +1056,29 @@ func TestPaintFramesTheTitleAndLeftAlignsButtonsWithTheCursorFocusedAtEveryDepth
 		}
 	}
 }
+
+func TestEditorAlternatingWrapWidths(t *testing.T) {
+	e := NewEditor("alpha bravo charlie")
+	wide, narrow := e.Layout(10), e.Layout(8)
+	e.moveTo(2, true)
+	if got := e.Layout(10); got.Lines != wide.Lines || got.Cursor == wide.Cursor || e.Layout(8).Lines != narrow.Lines {
+		t.Fatal("selection must move the caret without rewrapping either width")
+	}
+	if !e.InsertFolded("one\ntwo\nthree", "paste", 256) {
+		t.Fatal("fold insertion")
+	}
+	for _, width := range []uint16{10, 8} {
+		l := e.Layout(width)
+		if l.Lines == wide.Lines || l.Lines == narrow.Lines || len(*l.Lines) != 1 {
+			t.Fatal("folded edit left stale layout")
+		}
+	}
+	if !e.ToggleFold() {
+		t.Fatal("expand")
+	}
+	for _, width := range []uint16{10, 8, 14} {
+		if len(*e.Layout(width).Lines) < 3 {
+			t.Fatal("expanded text missing")
+		}
+	}
+}

@@ -1,0 +1,74 @@
+package ops
+
+import "sort"
+
+// The painter already has one anchor per visual row. Keep those rows and
+// index the stable message headers once instead of splitting text on scroll.
+func (r *renderedTranscript) indexWindow(seen map[string]bool) {
+	r.keepIndex = make(map[string]int, len(r.keepable))
+	for i, item := range r.keepable {
+		r.keepIndex[item.key] = i
+	}
+	r.starts = make(map[string]int)
+	for i, key := range r.anchors {
+		if key != "" {
+			r.starts[key] = i
+		}
+	}
+	r.entryIDs = make(map[string]bool, len(r.timelineEntries))
+	for _, id := range r.timelineEntries {
+		r.entryIDs[id] = true
+		if seen != nil && !seen[id] {
+			r.newCount++
+		}
+	}
+}
+
+// A viewport belongs to the conversation, including while another member
+// is selected. Walk back from its first row to the nearest message header.
+type transcriptViewport struct {
+	rendered *renderedTranscript
+	row      int
+	key      string
+	delta    int
+}
+
+func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
+	*v = transcriptViewport{rendered: r, row: row}
+	for i := min(row, len(r.anchors)-1); i >= 0; i-- {
+		if key := r.anchors[i]; key != "" {
+			v.key, v.delta = key, row-i
+			break
+		}
+	}
+}
+
+func (v transcriptViewport) restore(r *renderedTranscript, fallback int) int {
+	if v.rendered == nil {
+		return fallback
+	}
+	if start, ok := r.starts[v.key]; ok {
+		return start + v.delta
+	}
+	return v.row
+}
+
+// Bodies are emitted in paint order, with headers and gaps between them.
+func (r *renderedTranscript) answerAt(row int) *bodySpan {
+	spans := r.timelineSpans
+	i := sort.Search(len(spans), func(i int) bool { return spans[i].end > row })
+	if i < len(spans) && spans[i].start <= row {
+		return &spans[i]
+	}
+	return nil
+}
+
+// The picker needs the full list. Only visible rows can accept clicks.
+func visibleKeepable(items []keepableReply, from, to int) []keepableReply {
+	start := sort.Search(len(items), func(i int) bool { return items[i].end > from })
+	end := start
+	for end < len(items) && items[end].start < to {
+		end++
+	}
+	return items[start:end]
+}

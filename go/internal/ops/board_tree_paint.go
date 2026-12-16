@@ -197,6 +197,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		if target.Kind != TargetMember {
 			return 0
 		}
+		if a.moving.draft() == nil && a.tree.valid {
+			return a.tree.squadCounts[target.Identity]
+		}
 		return len(squadsOf(&snapshot.Roster, target.Identity))
 	}
 	bound := a.work.bindings(&snapshot.Roster)

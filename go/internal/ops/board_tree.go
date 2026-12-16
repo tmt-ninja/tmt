@@ -226,6 +226,9 @@ func (w *OpsWorkspace) memberHasChildren(target OpsTarget, roster *OpsRoster) bo
 // insertion. The roster owner advances generation when row content changes.
 // Fold and visibility maps are edited in place, so keep independent snapshots.
 type treeProjection struct {
+	squadCounts      map[string]int
+	unread           map[string]bool
+	prioritized      []OpsTreeRow
 	valid            bool
 	generation       uint64
 	query            string
@@ -261,6 +264,12 @@ func (p *treeProjection) project(w *OpsWorkspace, roster *OpsRoster, preferences
 		scope: slices.Clone(w.Visibility.Scope), expanded: maps.Clone(w.Expanded), hidden: maps.Clone(preferences.Hidden),
 		folded: maps.Clone(w.FoldedMembers), placements: maps.Clone(w.Placements),
 		rows: w.projectRows(roster, preferences, w.Query, false, nil),
+	}
+	p.squadCounts = make(map[string]int, len(roster.Members))
+	for _, squad := range roster.Squads {
+		for _, id := range squad.Members {
+			p.squadCounts[id]++
+		}
 	}
 	for key, entries := range p.placements {
 		p.placements[key] = slices.Clone(entries)

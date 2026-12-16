@@ -14,7 +14,8 @@ import (
 // modal sheet.
 
 type notesController struct {
-	key checklistKey
+	key   checklistKey
+	cache notesProjection
 	// deleting is the item asked to delete; Enter does it, Esc keeps it.
 	deleting *ChecklistID
 	// notice is one line for the last thing that went wrong, in Core's
@@ -112,10 +113,19 @@ func (c *notesController) movePointer(x, y uint16) bool {
 // items are the open items as the list shows them; a painted list reports
 // its ages to clock, input passes nil.
 func (c *notesController) items(notes *notesState, clock *frameClock) []notesRow {
-	if preview := notes.preview(c.key); preview != nil {
-		return notesRows(preview, nowMS(), clock)
+	preview := notes.preview(c.key)
+	now := nowMS()
+	if c.cache.preview != preview || now >= c.cache.deadline {
+		var local frameClock
+		local.begin()
+		var rows []notesRow
+		if preview != nil {
+			rows = notesRows(preview, now, &local)
+		}
+		c.cache = notesProjection{preview: preview, rows: rows, deadline: local.deadline, list: notesListRows(rows)}
 	}
-	return nil
+	clock.changesAt(c.cache.deadline)
+	return c.cache.rows
 }
 
 // notesListRows: an item's row is its own UUID.

@@ -64,14 +64,85 @@ func (f *liveFlow) globePage(edges []flowEdge, height uint16) ([]flowEdge, []str
 	return page, ids
 }
 
-func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, edges []flowEdge, sent, received map[string]uint64, live bool) {
+// Only the node geometry is stable. Age, trace, labels and flights are
+// painted from the current frame even when the camera has not moved.
+type globeLayout struct {
+	plot                  tui.Rect
+	live                  bool
+	page, pages, rotation int
+	edges                 []flowEdge
+	points                map[string]globePosition
+	node                  map[string]tui.Position
+	occupied              map[tui.Position]bool
+	names                 [2][]string
+	letters               map[string]string
+}
+
+func (f *liveFlow) globeLayout(plot tui.Rect, live bool) *globeLayout {
+	routes := f.projectRoutes()
+	g := routes.globe
+	if g != nil && g.plot == plot && g.live == live && g.page == f.page && g.rotation == f.rotation {
+		f.pages = g.pages
+		return g
+	}
+	edges := routes.history
+	if live {
+		edges = routes.live
+	}
+	edges, ids := f.globePage(edges, plot.Height)
+	angle := float64(f.rotation) * math.Pi / 12
+	points := map[string]globePosition{}
+	node := map[string]tui.Position{}
+	occupied := map[tui.Position]bool{}
+	// The golden angle spreads sorted identities over equal-area bands.
+	for i, id := range ids {
+		lat := math.Asin(2*(float64(i)+0.5)/float64(len(ids)) - 1)
+		p := globePoint(lat, float64(i)*math.Pi*(3-math.Sqrt(5))+angle)
+		points[id] = p
+		at := p.project(plot)
+		// Keep a two-cell node and its identity marker together.
+		at.X = min(at.X, plot.Right()-2)
+		for shift := uint16(0); shift < plot.Width; shift++ {
+			x := plot.X + (at.X-plot.X+shift)%plot.Width
+			if x+1 < plot.Right() && !occupied[tui.Position{X: x, Y: at.Y}] && !occupied[tui.Position{X: x + 1, Y: at.Y}] {
+				at.X = x
+				break
+			}
+		}
+		node[id] = at
+		occupied[at], occupied[tui.Position{X: at.X + 1, Y: at.Y}] = true, true
+	}
+	// Divide by projected x before sorting vertically. The two legends
+	// stay balanced even when a rotation moves several nodes across x=0.
+	order := slices.Clone(ids)
+	slices.SortStableFunc(order, func(l, r string) int { return int(node[l].X) - int(node[r].X) })
+	names := [2][]string{order[:len(order)/2], order[len(order)/2:]}
+	for _, half := range names {
+		slices.SortStableFunc(half, func(l, r string) int { return int(node[l].Y) - int(node[r].Y) })
+	}
+	letters := make(map[string]string, len(ids))
+	for i, id := range ids {
+		letters[id] = string(globeLabels[i])
+	}
+	routes.globe = &globeLayout{plot: plot, live: live, page: f.page, pages: f.pages, rotation: f.rotation, edges: edges, points: points, node: node, occupied: occupied, names: names, letters: letters}
+	return routes.globe
+}
+
+func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[string]uint64, live bool) {
 	takeTop(&r, 1)
 	title := takeTop(&r, 1)
 	f := &a.flow
-	edges, ids := f.globePage(edges, r.Height)
+	side := min(uint16(25), r.Width/4)
+	plot := tui.NewRect(r.X+side, r.Y, r.Width-2*side, r.Height)
+	if diameter := int(plot.Height) * 11 / 5; int(plot.Width) > diameter {
+		plot.X += (plot.Width - uint16(diameter)) / 2
+		plot.Width = uint16(diameter)
+	}
+	layout := f.globeLayout(plot, live)
+	edges := layout.edges
 	pick := f.heat.selected()
 	tracing := false
-	hint := fmt.Sprintf("%d agents   ·   %d routes   ‹ %d/%d ›", len(ids), len(edges), f.page+1, f.pages)
+	hint := fmt.Sprintf("%d agents   ·   %d routes   ‹ %d/%d ›", len(layout.node), len(edges), f.page+1, f.pages)
 	for _, e := range edges {
 		if e.flowRoute == pick {
 			tracing = true
@@ -84,12 +155,6 @@ func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 	}
 	b.SetString(title.X, title.Y, clistyle.Fit(hint, int(title.Width), clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleMuted))
 	angle := float64(a.flow.rotation) * math.Pi / 12
-	side := min(uint16(25), r.Width/4)
-	plot := tui.NewRect(r.X+side, r.Y, r.Width-2*side, r.Height)
-	if diameter := int(plot.Height) * 11 / 5; int(plot.Width) > diameter {
-		plot.X += (plot.Width - uint16(diameter)) / 2
-		plot.Width = uint16(diameter)
-	}
 	dim := a.role(clistyle.RoleDim).WithModifier(tui.ModifierDim)
 	dot := func(p globePosition, ink tui.Style) {
 		x, y := p.pixel(plot)
@@ -116,40 +181,15 @@ func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 		t := 2 * math.Pi * float64(i) / float64(steps)
 		dot(globePosition{radius * math.Cos(t), radius * math.Sin(t), 0}, rim)
 	}
-	points := map[string]globePosition{}
-	node := map[string]tui.Position{}
-	occupied := map[tui.Position]bool{}
-	// The golden angle spreads sorted identities over equal-area bands.
-	for i, id := range ids {
-		lat := math.Asin(2*(float64(i)+0.5)/float64(len(ids)) - 1)
-		p := globePoint(lat, float64(i)*math.Pi*(3-math.Sqrt(5))+angle)
-		points[id] = p
-		at := p.project(plot)
-		// Keep a two-cell node and its identity marker together.
-		at.X = min(at.X, plot.Right()-2)
-		for shift := uint16(0); shift < plot.Width; shift++ {
-			x := plot.X + (at.X-plot.X+shift)%plot.Width
-			if x+1 < plot.Right() && !occupied[tui.Position{X: x, Y: at.Y}] && !occupied[tui.Position{X: x + 1, Y: at.Y}] {
-				at.X = x
-				break
-			}
-		}
-		node[id] = at
-		occupied[at], occupied[tui.Position{X: at.X + 1, Y: at.Y}] = true, true
-	}
-	// Divide by projected x before sorting vertically. The two legends
-	// stay balanced even when a rotation moves several nodes across x=0.
-	order := slices.Clone(ids)
-	slices.SortStableFunc(order, func(l, r string) int { return int(node[l].X) - int(node[r].X) })
-	for sideIndex, names := range [][]string{order[:len(order)/2], order[len(order)/2:]} {
-		slices.SortStableFunc(names, func(l, r string) int { return int(node[l].Y) - int(node[r].Y) })
+	points, node, occupied := layout.points, layout.node, layout.occupied
+	for sideIndex, names := range layout.names {
 		x := r.X
 		if sideIndex == 1 {
 			x = r.Right() - side
 		}
 		for j, id := range names {
 			y := r.Y + uint16((2*j+1)*int(r.Height)/(2*len(names)))
-			letter := string(globeLabels[slices.Index(ids, id)])
+			letter := layout.letters[id]
 			style := a.harnessStyle(id)
 			mark := "◆"
 			nodeStyle := style.WithoutModifier(tui.ModifierDim)

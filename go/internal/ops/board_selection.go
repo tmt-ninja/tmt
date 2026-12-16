@@ -314,13 +314,11 @@ func (a *boardApp) authorAt(key sessionKey, name string, line int) string {
 	source := rendered.mapped.sources[line]
 	if source < len(rendered.anchorSources) {
 		original := rendered.anchorSources[source]
-		for _, span := range rendered.timelineSpans {
-			if original >= span.start && original < span.end && span.source != nil {
-				if author, ok := a.quoteAuthor(span.source.lead); ok {
-					return author
-				}
-				return name
+		if span := rendered.answerAt(original); span != nil && span.source != nil {
+			if author, ok := a.quoteAuthor(span.source.lead); ok {
+				return author
 			}
+			return name
 		}
 	}
 	if source < len(rendered.authors) && rendered.authors[source] != "" {

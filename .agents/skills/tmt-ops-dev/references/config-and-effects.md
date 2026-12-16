@@ -54,6 +54,12 @@ and reveals Core's current template. Core stores none of these overrides. The
 [public host template contract](../../../../contracts/driver-protocol-v1.md#launch-templates)
 owns slot syntax and bounds; display/copy and execution use the same frozen argv.
 
+The Go reader indexes message anchors and answer spans when rebuilding the
+transcript. Scroll and selection reuse those rows. An older page restores the
+current viewport by message and row offset, including moves during the read.
+Automatic acknowledgment requires a painted answer body in the interactive
+viewport. Terminal focus loss and the Kept picker suspend that admission.
+
 Core owns unread attention revisions. The ordered acknowledgment lane sends only
 `requests.ack` pairs admitted by painted answer bodies or explicit Mark read; no
 normal read writes an Ops watermark. Failures retain unread evidence and retry only

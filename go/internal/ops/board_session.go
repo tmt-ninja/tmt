@@ -297,6 +297,9 @@ func (b *BoardSession) TakesText() bool {
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
+	if event.Kind == tui.EventFocusLost || event.Kind == tui.EventFocusGained {
+		b.app.unread.unfocused = event.Kind == tui.EventFocusLost
+	}
 	if r := b.registration; r != nil && (event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventFocusGained || event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseDown) && time.Since(r.used) >= time.Second {
 		r.touch()
 	}
