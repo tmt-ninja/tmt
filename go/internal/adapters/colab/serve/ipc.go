@@ -483,6 +483,25 @@ func (s *Server) combineOwnTail(ctx context.Context, page string) {
 	}
 }
 
+// announceCheckpoint names a browser's newly stored checkpoint once it is
+// the stream's latest paired checkpoint in its namespace, as Rust's
+// announce_checkpoint does; the caller holds the hub.
+func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string, ns colabstore.Namespace, seq uint64) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
+	if err != nil || snap.Streams[stream] == nil {
+		return
+	}
+	cp, ok := snap.Streams[stream].Checkpoints[ns]
+	if !ok || cp.Sequence != seq {
+		return
+	}
+	for q := range s.peers {
+		if q.scope == sc && q.subscribed {
+			_ = q.send(sc, "checkpoint", object{"streamId": stream, "namespace": string(ns), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])})
+		}
+	}
+}
+
 // announceCheckpoints names one writer's stored checkpoints to every
 // subscribed page socket; the caller holds the hub. The notice grants
 // nothing: no cut or cursor moves.

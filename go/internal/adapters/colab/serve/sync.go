@@ -466,6 +466,11 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	if accepted == colabstore.New && !checkpoint {
 		s.broadcast(ctx, f.scope, e, nil)
 	}
+	// A stored checkpoint is announced to every page socket, never broadcast:
+	// peers hold the updates it covers and only learn its cut.
+	if accepted == colabstore.New && checkpoint {
+		s.announceCheckpoint(ctx, f.scope, f.Stream, e.Namespace, seq)
+	}
 	s.hub.Unlock()
 	// A projection failure cannot undo the durable append. The list
 	// retries missed bindings on its next verified fold.
