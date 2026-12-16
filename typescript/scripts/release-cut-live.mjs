@@ -52,7 +52,7 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
       });
     }
   };
-  const api = (path, method = 'GET', fields = [], reconciliation = false) => {
+  const api = (path, method = 'GET', fields = [], reconciliation = false, timeoutMs = 10_000) => {
     if (method !== 'GET' && ref !== 'refs/heads/main')
       throw new Error('Release cut writes are main-only.');
     const output = command(
@@ -61,7 +61,7 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
       {
         cwd: ROOT,
         env: { ...process.env, GH_TOKEN: token },
-        timeoutMs: 10_000,
+        timeoutMs,
       },
       reconciliation
     );
@@ -118,12 +118,24 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
       ])?.workflow_run_id;
       if (!Number.isSafeInteger(id) || id < 1)
         throw new Error('Colab dispatch returned no run ID.');
-      const run = retryReleaseRead(() => api(`actions/runs/${id}`), {
-        label: 'Colab dispatch readback',
-      });
-      if (run?.id !== id || !isColabCutRun(run, cut))
-        throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
-      return id;
+      // A newly created run can be readable before its identity fields settle.
+      // Retry only the returned ID, never the dispatch or the captured cut.
+      const end = Date.now() + 15_000;
+      return retryReleaseRead(
+        () => {
+          const remaining = end - Date.now();
+          if (remaining <= 0) throw new Error(`Colab run ${id} readback deadline exceeded.`);
+          const run = api(`actions/runs/${id}`, 'GET', [], false, Math.min(10_000, remaining));
+          if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
+          if (run?.id !== id || !isColabCutRun(run, cut))
+            throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
+          return id;
+        },
+        {
+          label: 'Colab dispatch readback',
+          retryIf: () => Date.now() < end,
+        }
+      );
     },
     dispatch: (product, tag) => {
       if (!tag || !tag.startsWith(releasePolicy(product).tagPrefix))

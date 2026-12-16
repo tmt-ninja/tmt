@@ -1314,7 +1314,67 @@ describe('live release cut lifecycle', () => {
       expect(control.ok).toBe(true);
     }
   });
-  it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id'])(
+  it.each(['display_title', 'head_sha'])(
+    'rechecks an unsettled Colab %s without dispatching again',
+    (field) => {
+      const cut = 'a'.repeat(40);
+      const calls: string[] = [];
+      const execute = (_command: string, args: string[]) => {
+        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        calls.push(route);
+        const response = colabResponse(route, args, cut);
+        if (!response) throw new Error(`unexpected request ${route}`);
+        return calls.length === 2
+          ? JSON.stringify({ ...JSON.parse(response), [field]: '' })
+          : response;
+      };
+      const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+      try {
+        const client = createCutClient(
+          { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+          execute
+        );
+        expect(client.dispatchColab(cut)).toBe(902);
+        expect(calls).toEqual([
+          'actions/workflows/colab-browser.yml/dispatches',
+          'actions/runs/902',
+          'actions/runs/902',
+        ]);
+      } finally {
+        wait.mockRestore();
+      }
+    }
+  );
+  it('bounds the Colab readback even if a late response matches', () => {
+    const cut = 'a'.repeat(40);
+    let clock = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, ms) => {
+      clock += ms ?? 0;
+      return 'timed-out';
+    });
+    const limits: number[] = [];
+    try {
+      const client = createCutClient(
+        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+        (_command, args, options) => {
+          const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+          const response = colabResponse(route, args, cut);
+          if (!response) throw new Error(`unexpected request ${route}`);
+          if (route.endsWith('/dispatches')) return response;
+          limits.push(options.timeoutMs);
+          clock += options.timeoutMs;
+          return limits.length === 1 ? '{}' : response;
+        }
+      );
+      expect(() => client.dispatchColab(cut)).toThrow('readback deadline exceeded');
+      expect(limits).toEqual([10_000, 4_000]);
+    } finally {
+      wait.mockRestore();
+      now.mockRestore();
+    }
+  });
+  it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id', 'wrong-title'])(
     'refuses Colab dispatch %s before creating any draft',
     async (bad) => {
       const f = fixture();
@@ -1327,13 +1387,22 @@ describe('live release cut lifecycle', () => {
         if (bad === 'wrong-sha') run.head_sha = 'b'.repeat(40);
         if (bad === 'wrong-event') run.event = 'push';
         if (bad === 'wrong-id') run.id = 901;
+        if (bad === 'wrong-title') run.display_title = 'Colab browser';
         return JSON.stringify(run);
       });
       f.client.dispatchColab = createCutClient(
         { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
         execute
       ).dispatchColab;
-      await expect(runReleaseCuts({ ...f, live: true })).rejects.toThrow(/Colab/);
+      const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+      try {
+        await expect(runReleaseCuts({ ...f, live: true })).rejects.toThrow(/Colab/);
+      } finally {
+        wait.mockRestore();
+      }
+      expect(execute.mock.calls.filter(([, args]) => args.includes('GET'))).toHaveLength(
+        bad === 'no-id' ? 0 : 3
+      );
       expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
       expect(f.client.draft).not.toHaveBeenCalled();
       expect(f.client.dispatch).not.toHaveBeenCalled();
