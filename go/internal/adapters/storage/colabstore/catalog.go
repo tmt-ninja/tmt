@@ -463,3 +463,12 @@ func readDeletions(ctx context.Context, tx *sql.Tx, signed []colabmodel.Deletion
 	}
 	return deleted, nil
 }
+
+// UnusedAttachments reads the recorded clocks without starting a grace
+// period or changing any object. A nil time means no recorded objects.
+func (s *Store) UnusedAttachments(ctx context.Context, page string) (int64, *int64, error) {
+	var bytes int64
+	var since *int64
+	err := s.db.QueryRowContext(ctx, "SELECT coalesce(sum(payload_bytes),0), min(since_ms) FROM attachment_unreferenced WHERE page=?", page).Scan(&bytes, &since)
+	return bytes, since, err
+}
