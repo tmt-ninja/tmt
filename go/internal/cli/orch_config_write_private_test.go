@@ -124,6 +124,31 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 	}
 }
 
+func TestTalkRouteRefusalMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	launcher := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
+	}
+	steps := [][]string{
+		{"<publish digest>"},
+		{"orch", "plan", "add", "--file", "paused.json", "--yes", "--json"},
+		{"talk", "Bob", "private message", "--identity", "Alice", "--detach", "--json"},
+	}
+	results := runOrchParitySteps(t, ctx, runtimes, steps, true, map[string]string{
+		"paused.json": strings.Replace(orchPlanFixture(1, true, "Paused", 1), `"state":"focus"`, `"sending":"paused"`, 1),
+	})
+	compareOrchParity(t, steps, results)
+	for _, want := range []string{"status=5", "ORCH_ROUTE_RESTRICTED", "Not sent: the sender may not message other agents right now (plan 22222222-2222-4222-8222-222222222222). Nothing reached Bob and nothing was stored.", "orch route allow", "<req-1>"} {
+		if !strings.Contains(results["go"][2], want) {
+			t.Errorf("missing %q in %s", want, results["go"][2])
+		}
+	}
+}
+
 // orchPlanFixture is a native plan candidate document.
 func orchPlanFixture(revision int, enabled bool, name string, priority int) string {
 	return `{"id":"22222222-2222-4222-8222-222222222222","name":"` + name + `","revision":` + strconv.Itoa(revision) +

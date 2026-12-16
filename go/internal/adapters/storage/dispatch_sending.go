@@ -29,12 +29,15 @@ func readDispatchSending(r records, in dispatchIntent, cal digestCalendar, now u
 	if in.kind != core.RequestKindRequest || in.origin == core.RequestOriginAutomation || in.originator.IdentityID == nil {
 		return nil, nil
 	}
-	from := *in.originator.IdentityID
+	return readAgentSending(r, *in.originator.IdentityID, in.recipients, cal, now)
+}
+
+func readAgentSending(r records, from core.IdentityID, recipients []core.IdentityID, cal digestCalendar, now uint64) (*roomSendingPolicy, error) {
 	person, err := digestIsUser(r, from)
 	if err != nil || person {
 		return nil, err
 	}
-	for _, to := range in.recipients {
+	for _, to := range recipients {
 		person, err := digestIsUser(r, to)
 		if err != nil {
 			return nil, err
@@ -79,14 +82,9 @@ func (p *roomSendingPolicy) isLead(id core.IdentityID) bool {
 	return active && slices.Contains(p.snapshot.Leads, id)
 }
 
-func (p *roomSendingPolicy) admit(r records, to core.IdentityID, cal digestCalendar, now uint64) (roomSendingDecision, error) {
-	var decision roomSendingDecision
+func (p *roomSendingPolicy) route(to core.IdentityID, now uint64) (core.OrchSendingRoute, core.OrchSendingEvidence) {
 	if p == nil {
-		return decision, nil
-	}
-	person, err := digestIsUser(r, to)
-	if err != nil || person {
-		return decision, err
+		return core.OrchSendingAllowed, core.OrchSendingEvidence{}
 	}
 	evidence := core.OrchSendingEvidence{
 		AtMs: now, SenderIsLead: p.isLead(p.from), RecipientIsLead: p.isLead(to),
@@ -97,7 +95,19 @@ func (p *roomSendingPolicy) admit(r records, to core.IdentityID, cal digestCalen
 			break
 		}
 	}
-	route := core.ResolveOrchSending(p.sender, core.OrchEffective{}, evidence).Route
+	return core.ResolveOrchSending(p.sender, core.OrchEffective{}, evidence).Route, evidence
+}
+
+func (p *roomSendingPolicy) admit(r records, to core.IdentityID, cal digestCalendar, now uint64) (roomSendingDecision, error) {
+	var decision roomSendingDecision
+	if p == nil {
+		return decision, nil
+	}
+	person, err := digestIsUser(r, to)
+	if err != nil || person {
+		return decision, err
+	}
+	route, evidence := p.route(to, now)
 	if route == core.OrchSendingRestricted {
 		decision.acceptance = core.DispatchRestricted
 		return decision, nil

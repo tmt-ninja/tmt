@@ -1,6 +1,7 @@
 package remotestore
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -129,5 +130,33 @@ func TestRemoteNameRefusalBeforeTouchPreservesSettings(t *testing.T) {
 	}
 	if b, err := os.ReadFile(file); err != nil || string(b) != string(before) {
 		t.Error("refusal changed settings")
+	}
+}
+
+func TestConfirmStopDistinguishesLeaseTimeoutFromSuccessor(t *testing.T) {
+	root := t.TempDir()
+	dir, path, err := openRemoteDirectory(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	lease, err := takeServeLease(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	var e *remoteprotocol.Error
+	if err := ConfirmStop(ctx, root); !errors.As(err, &e) || e.Code != "REMOTE_STOP_TIMEOUT" || e.Message != "Shutdown was requested, but Remote did not release its lifecycle lease within the stop deadline." {
+		t.Errorf("timeout: %v", err)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "control.sock"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmStop(t.Context(), root); !errors.As(err, &e) || e.Code != "REMOTE_STOP_UNCONFIRMED" {
+		t.Errorf("successor: %v", err)
 	}
 }

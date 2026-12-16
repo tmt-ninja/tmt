@@ -10,7 +10,8 @@ type RequestFailure struct {
 	Reason          string
 	Stage           string
 	Suggestion      string
-	CurrentRevision *uint64 // Set by the attention writer on a revision conflict.
+	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.
+	Sending         *OrchEffectiveField[OrchSending] // Policy evidence for a rejected talk route.
 }
 
 func (f *RequestFailure) Error() string {

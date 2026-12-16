@@ -24,6 +24,13 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 	_, socketSet := inv.options["socket"]
 	builtin, implicit := hostSet, false
 	if !hostSet && !socketSet {
+		selection, failure := app.externalFocusSelection(ctx, root)
+		if failure != nil {
+			return failure
+		}
+		if selection.Caller != nil {
+			return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", "The selected host does not support workspace recovery; phase 1 supports tmux only.", 1)
+		}
 		lookup := app.caller.lookup
 		if lookup == nil {
 			lookup = invoke.LookupEnv
@@ -54,12 +61,12 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		}
 		return app.runWorkspacePreview(ctx, root, inv)
 	case "restore":
-		if builtin && !inv.has("layout-only") {
+		// Explicit --host conflicts with --layout-only in the grammar.
+		// Implicit builtin selection follows the same member restore as Rust.
+		if builtin {
 			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
 		}
-		if !builtin {
-			return app.runWorkspaceRestore(ctx, root, inv, stderr)
-		}
+		return app.runWorkspaceRestore(ctx, root, inv, stderr)
 	}
 	return nil
 }

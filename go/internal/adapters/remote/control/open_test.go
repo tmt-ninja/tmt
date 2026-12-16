@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func (o *offers) Request(_ context.Context, q any) (map[string]jsontext.Value, e
 func TestOpenSuppressionNeverCreatesAnOffer(t *testing.T) {
 	c := &offers{}
 	for _, options := range []OpenOptions{{Open: true, NoOpen: true}, {Setting: true}, {Setting: true, Terminal: true, JSON: true}, {Terminal: true}, {Terminal: true, Setting: true, Agent: true}, {Terminal: true, Setting: true, CI: true}, {Terminal: true, Setting: true, Linux: true}, {Terminal: true, Setting: true, SSH: true}} {
-		options.Launch = func(string) bool { t.Fatal("launched"); return false }
+		options.Launch = func(string) error { t.Fatal("launched"); return nil }
 		r, err := OpenPage(t.Context(), c, "/p/abcd", options)
 		if err != nil || r.State != "skipped" || r.Link != loopback+"/p/abcd" {
 			t.Error(r, err)
@@ -59,7 +60,7 @@ func TestOpenKeepsSecretsPrivateAndCancelsOnlyTheMatchingOffer(t *testing.T) {
 				c.link += "x"
 			}
 			calls := 0
-			r, err := OpenPage(t.Context(), c, "/colab", OpenOptions{Open: true, JSON: true, Launch: func(link string) bool {
+			r, err := OpenPage(t.Context(), c, "/colab", OpenOptions{Open: true, JSON: true, Launch: func(link string) error {
 				calls++
 				want := c.link
 				if mode == "busy" {
@@ -68,7 +69,10 @@ func TestOpenKeepsSecretsPrivateAndCancelsOnlyTheMatchingOffer(t *testing.T) {
 				if link != want {
 					t.Error("wrong target")
 				}
-				return mode != "failure"
+				if mode == "failure" {
+					return errors.New("opener failed")
+				}
+				return nil
 			}})
 			wire, _ := json.Marshal(r)
 			if strings.Contains(string(wire), secret) || err != nil && strings.Contains(err.Error(), secret) {
