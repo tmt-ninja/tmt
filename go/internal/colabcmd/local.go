@@ -12,13 +12,14 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func newID() string {
@@ -116,11 +117,17 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[1:]
 		if len(args) >= 2 {
 			switch args[0] {
+			case "layout", "write":
+				return c.pageEdit(ctx, args[0], args[1], args[2:])
 			case "compact":
-				if len(args) != 2 || !colabmodel.ValidGeneratedID(args[1]) {
+				if len(args) != 2 {
 					return colabstore.ErrInvalid
 				}
-				result, err := serve.Compact(ctx, c.root, c.exe, args[1])
+				id, err := c.expandPageID(ctx, args[1])
+				if err != nil {
+					return err
+				}
+				result, err := serve.Compact(ctx, c.root, c.exe, id)
 				if err != nil {
 					return err
 				}
@@ -301,6 +308,153 @@ func (c *command) local(ctx context.Context, args []string) error {
 	})
 }
 
+// Full IDs can go straight to operations which check page existence.
+func (c *command) expandPageID(ctx context.Context, selector string) (string, error) {
+	if colabmodel.ValidGeneratedID(selector) {
+		return selector, nil
+	}
+	return c.pageID(ctx, selector)
+}
+
+// Resolve once, including tombstones in prefix matching. The publishing
+// owner rechecks the current snapshot using only the full ID.
+func (c *command) pageID(ctx context.Context, selector string) (string, error) {
+	var id string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		id, err = resolvePage(catalog, selector)
+		return err
+	})
+	return id, err
+}
+
+// The retired write command accepts its original options for diagnostics.
+// Its file operand must never be opened, including when it names stdin.
+func (c *command) pageEdit(ctx context.Context, verb, selector string, args []string) error {
+	var kind string
+	flags := map[string]string{}
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if verb == "layout" && kind == "" && !strings.HasPrefix(arg, "--") {
+			if arg == "" {
+				return errInputInvalid
+			}
+			kind = arg
+			continue
+		}
+		key, value, joined := strings.Cut(arg, "=")
+		if _, dup := flags[key]; dup {
+			return errInputInvalid
+		}
+		switch {
+		case verb == "write" && key == "--strict" && !joined:
+			flags[key] = "true"
+			continue
+		case key == "--expected-revision", verb == "write" && key == "--file", verb == "layout" && key == "--reason":
+		default:
+			return errInputInvalid
+		}
+		if !joined {
+			if len(args) == 0 || strings.HasPrefix(args[0], "--") {
+				return errInputInvalid
+			}
+			value, args = args[0], args[1:]
+		}
+		flags[key] = value
+	}
+	revision, guarded := flags["--expected-revision"]
+	if guarded && (!strings.HasPrefix(revision, "v1:") || !colabmodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
+		return errInputInvalid
+	}
+	if verb == "write" {
+		if flags["--file"] == "" {
+			return errInputInvalid
+		}
+		if _, err := c.pageID(ctx, selector); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: Existing pages must use `tmt colab page patch`. Read `tmt colab skill editing` for anchored edits; create a new page with `page create --html --file`. Nothing was written.", errInputInvalid)
+	}
+	reason, given := flags["--reason"]
+	reason = strings.TrimSpace(reason)
+	switch kind {
+	case "canvas":
+		if reason == "" {
+			return fmt.Errorf("%w: A canvas page draws its own frame, so say why: --layout canvas --reason \"<one line>\".", errInputInvalid)
+		}
+		if !colabschema.ValidMetaValue("layoutReason", reason) {
+			return fmt.Errorf("%w: The reason is one line of text, at most 1024 bytes, without control characters.", errInputInvalid)
+		}
+	case "column", "full":
+		if given {
+			return fmt.Errorf("%w: --reason belongs to a canvas page; column and full pages need none.", errInputInvalid)
+		}
+	default:
+		return errInputInvalid
+	}
+	id, err := c.expandPageID(ctx, selector)
+	if err != nil {
+		return err
+	}
+	return c.setLayout(ctx, id, kind, reason, revision)
+}
+
+func (c *command) setLayout(ctx context.Context, id, kind, reason, revision string) error {
+	layout := object{"kind": kind}
+	operation := newID()
+	receipt := object{"layout": kind}
+	if reason != "" {
+		layout["reason"], receipt["layoutReason"] = reason, reason
+	}
+	publisher := serve.PublisherLabel(c.core, c.stop.Load)
+	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		if revision != "" && revision != v.Revision {
+			return nil, serve.ErrStaleBase
+		}
+		meta, _ := v.Content["meta"].(object)
+		switch meta["pageType"] {
+		case "blocks":
+			return nil, errors.New("COLAB_STRUCTURED_PAGE")
+		case "shell":
+			return nil, fmt.Errorf("%w: This is a dashboard. Read it with `tmt colab dashboard read PAGE --json`.", errInputInvalid)
+		}
+		source, ok := v.Content["html"].(string)
+		if !ok {
+			return nil, colabstore.ErrInvalid
+		}
+		if meta["layout"] == kind && meta["layoutReason"] == layout["reason"] {
+			return nil, nil
+		}
+		return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Source: source, PublisherAgent: publisher, Layout: layout})
+	})
+	if errors.Is(err, serve.ErrStaleBase) {
+		return errors.New("COLAB_STALE_BASE")
+	}
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.structuredReceipt(id, operation, out, nil, receipt)
+	}
+	title := "PAGE LAYOUT SET"
+	if out.Status == "unchanged" {
+		title = "PAGE UNCHANGED"
+	}
+	if kind == "column" {
+		kind = "column (max 1280 px)"
+	}
+	detail := ""
+	if reason != "" {
+		detail = "\n  reason    " + reason
+	}
+	_, err = fmt.Fprintf(c.out, "%s\n  page      %s\n  layout    %s%s\n  revision  %s\n", title, id, kind, detail, out.Revision)
+	return err
+}
+
 func (c *command) create(ctx context.Context, args []string, pageType string) error {
 	fields := map[string]string{}
 	invalid := errors.New("invalid page creation options")
@@ -333,7 +487,10 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	}
 	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
 	if fields["--html"] != "" {
-		if fields["--structured"] != "" || reason == "" || len(reason) > 1024 || strings.IndexFunc(reason, unicode.IsControl) >= 0 || kind != "canvas" && kind != "full" && kind != "column" {
+		if !colabschema.ValidMetaValue("layoutReason", reason) {
+			return fmt.Errorf("%w: For a block page, omit --html and add content with tmt colab block batch. To create HTML, give --reason with one line of text (at most 1024 bytes).", errInputInvalid)
+		}
+		if fields["--structured"] != "" || !colabschema.ValidMetaValue("layout", kind) {
 			return invalid
 		}
 		req.PageType = ""

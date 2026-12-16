@@ -85,6 +85,9 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 		}
 		body[verb] = strings.TrimSpace(args[0])
 		if verb == "state" {
+			if !colabschema.ValidMetaValue("pageState", args[0]) {
+				return errInputInvalid
+			}
 			kind = "pagestate"
 		}
 		if verb == "icon" && args[0] == "--clear" {
@@ -127,6 +130,9 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 				if len(args) == 0 {
 					return colabstore.ErrInvalid
 				}
+				if key == "priority" && !colabschema.ValidMetaValue(key, args[0]) {
+					return errInputInvalid
+				}
 				value := strings.TrimSpace(args[0])
 				if key == "owner" || key == "agent" {
 					identity, err := c.identity(value)
@@ -142,6 +148,10 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 		}
 	default:
 		return colabstore.ErrInvalid
+	}
+	id, err := c.expandPageID(ctx, id)
+	if err != nil {
+		return err
 	}
 	return c.structured(ctx, id, revision, kind, action, body, object{})
 }

@@ -174,3 +174,103 @@ func TestSourceSearchRefusesInvalidAndExcessiveRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLayoutPreservesHTMLAndChecksRevision(t *testing.T) {
+	c, run := testLocalCommand(t)
+	const source = "<h1>Outline</h1>\n"
+	c.stdin = strings.NewReader(source)
+	created := run("page", "create", "--html", "--title", "Plan", "--file", "-", "--layout", "column", "--reason", "Custom table", "--no-open")
+	id := created["pageId"].(string)
+	read := func() object { return run("page", "read", id) }
+	before := read()
+	if created["layoutReason"] != nil || before["meta"].(object)["layoutReason"] != nil {
+		t.Fatal(created)
+	}
+	canvas := run("page", "layout", id[:8], "canvas", "--reason", "  Board  ", "--expected-revision", before["revision"].(string))
+	if canvas["pageId"] != id || canvas["layoutReason"] != "Board" || canvas["changed"] != true || canvas["revision"] == before["revision"] {
+		t.Fatal(canvas)
+	}
+	stored := read()
+	if meta := stored["meta"].(object); stored["source"] != source || meta["layout"] != "canvas" || meta["layoutReason"] != "Board" || stored["revision"] != canvas["revision"] {
+		t.Fatal(stored)
+	}
+	if same := run("page", "layout", id, "canvas", "--reason=Board"); same["revision"] != canvas["revision"] || same["changed"] != false {
+		t.Fatal(same)
+	}
+	for _, args := range [][]string{{"canvas"}, {"canvas", "--reason", "x\ny"}, {"canvas", "--reason", strings.Repeat("é", 513)}, {"full", "--reason", ""}, {"column", "--reason", "Board"}, {"other"}, {"full", "--expected-revision", "bad"}} {
+		if err := c.local(t.Context(), append([]string{"page", "layout", id}, args...)); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	if err := c.local(t.Context(), []string{"page", "layout", id, "canvas", "--reason", "Board", "--expected-revision", before["revision"].(string)}); err == nil || err.Error() != "COLAB_STALE_BASE" {
+		t.Fatal(err)
+	}
+	if read()["revision"] != canvas["revision"] {
+		t.Fatal("refusal changed revision")
+	}
+	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	defer func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	full := run("page", "layout", id, "full", "--expected-revision="+canvas["revision"].(string))
+	after := read()
+	if meta := after["meta"].(object); full["changed"] != true || after["source"] != source || meta["layout"] != "full" || meta["layoutReason"] != nil || after["revision"] != full["revision"] {
+		t.Fatal(full, after)
+	}
+	if compact := run("page", "compact", id[:8]); compact["pageId"] != id || read()["source"] != source {
+		t.Fatal(compact)
+	}
+}
+
+func TestPageWriteRefusesBeforeInput(t *testing.T) {
+	c, run := testLocalCommand(t)
+	input := strings.NewReader("never read")
+	c.stdin = input
+	for _, kind := range []string{"canvas", "full", "column"} {
+		err := c.local(t.Context(), []string{"page", "create", "--title", "Refused", "--html", "--layout", kind, "--file", "-"})
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "--reason") {
+			t.Fatal(kind, err)
+		}
+	}
+	id := run("page", "create", "--title", "Notes", "--no-open")["pageId"].(string)
+	before := run("page", "read", id)["revision"].(string)
+	for _, file := range []string{"-", filepath.Join(t.TempDir(), "absent")} {
+		err := c.local(t.Context(), []string{"page", "write", id[:8], "--file", file, "--strict", "--expected-revision", before})
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "tmt colab page patch") {
+			t.Fatal(err)
+		}
+	}
+	if err := c.local(t.Context(), []string{"page", "write", newID(), "--file=-"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
+		t.Fatal(err)
+	}
+	if err := c.local(t.Context(), []string{"page", "layout", id, "column"}); err == nil || err.Error() != "COLAB_STRUCTURED_PAGE" {
+		t.Fatal(err)
+	}
+	if input.Len() != len("never read") || run("page", "read", id)["revision"] != before {
+		t.Fatal("refusal consumed input or wrote the page")
+	}
+}
+
+func TestPageEnumsBeforePublication(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := newID()
+	for _, args := range [][]string{{"page", "state", id, "open"}, {"page", "state", id, " done "}, {"page", "set", id, "--priority", "urgent"}, {"page", "set", id, "--priority", " high "}} {
+		if err := c.local(t.Context(), args); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	id = run("page", "create", "--title", "Roadmap", "--no-open")["pageId"].(string)
+	run("page", "state", id[:8], "in-progress")
+	run("page", "set", id[:8], "--priority", "low")
+	if meta := run("page", "read", id)["meta"].(object); meta["pageState"] != "in-progress" || meta["priority"] != "low" {
+		t.Fatal(meta)
+	}
+}
