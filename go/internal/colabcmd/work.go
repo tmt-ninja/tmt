@@ -315,9 +315,11 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 
-// reclaim discards a page's content history: the current page is kept and
-// the edits and deleted text behind it can no longer be recovered.
+// Only the explicit confirmed form can discard content history.
 func (c *command) reclaim(ctx context.Context, selector string, args []string) error {
+	if len(args) == 0 {
+		return c.cleanPage(ctx, selector)
+	}
 	discard, yes := slices.Contains(args, "--discard-content-history"), slices.Contains(args, "--yes")
 	if len(args) != 2 || !discard || !yes {
 		if discard && !yes && len(args) == 1 {

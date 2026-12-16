@@ -3,9 +3,11 @@ package colabcmd
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -30,6 +32,9 @@ func storageTitle(u *colabstore.Usage) string {
 }
 
 func (c *command) storage(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "reclaim" || len(args) == 2 && args[0] == "reclaim" && args[1] == "--dry-run" {
+		return c.cleanSpace(ctx, len(args) == 2)
+	}
 	if len(args) != 0 {
 		return errInputInvalid
 	}
@@ -76,4 +81,133 @@ func (c *command) storage(ctx context.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+type cleanupFailure struct {
+	report  any
+	message string
+}
+
+func (e *cleanupFailure) Error() string { return e.message }
+
+func measuredSize(n *int64) string {
+	if n == nil {
+		return "unknown"
+	}
+	return storageSize(*n)
+}
+
+func (c *command) cleanSpace(ctx context.Context, dry bool) error {
+	var ids []string
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		for _, p := range catalog.Pages {
+			ids = append(ids, p.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	rows, err := serve.Cleanup(ctx, c.root, c.exe, ids, dry)
+	report, err := spaceSummary(rows, dry, err)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.print(report)
+	}
+	if dry {
+		_, err = fmt.Fprintf(c.out, "would free %s across %d pages; nothing visible changes\n", storageSize(report.Freeable["history"]), len(rows))
+	} else {
+		_, err = fmt.Fprintf(c.out, "reclaimed %s across %d pages; pages unchanged\n", measuredSize(report.Freed.History), len(rows))
+	}
+	return err
+}
+
+type spaceCleanup struct {
+	Version  int                 `json:"version"`
+	DryRun   bool                `json:"dryRun"`
+	Pages    []serve.CleanupPage `json:"pages"`
+	Freeable map[string]int64    `json:"freeable"`
+	Freed    serve.CleanupBytes  `json:"freed"`
+	Before   *serve.CleanupBytes `json:"freedBeforeUnknown,omitempty"`
+	Error    *serve.CleanupError `json:"error,omitempty"`
+}
+
+func spaceSummary(rows []serve.CleanupPage, dry bool, uncertain error) (*spaceCleanup, error) {
+	var estimate int64
+	freed := serve.CleanupBytes{History: new(int64)}
+	for _, r := range rows {
+		if r.Freeable["history"] > math.MaxInt64-estimate {
+			return nil, colabstore.ErrInvalid
+		}
+		estimate += r.Freeable["history"]
+		switch {
+		case r.Freed.History == nil:
+			freed.History = nil
+		case freed.History != nil:
+			if *r.Freed.History > math.MaxInt64-*freed.History {
+				return nil, colabstore.ErrInvalid
+			}
+			*freed.History += *r.Freed.History
+		}
+	}
+	report := &spaceCleanup{Version: 1, DryRun: dry, Pages: rows, Freeable: map[string]int64{"history": estimate, "files": 0}, Freed: freed}
+	var msg string
+	if uncertain != nil {
+		report.Before = &freed
+		report.Freed = serve.CleanupBytes{}
+		msg = fmt.Sprintf("Cleanup stopped after %d completed pages (freed %s); the current page outcome is unknown: %v", len(rows), measuredSize(freed.History), uncertain)
+	} else if len(rows) > 0 && rows[len(rows)-1].Error != nil {
+		msg = fmt.Sprintf("Cleanup stopped after %d pages. Freed %s before the error. Pages are unchanged.", len(rows), measuredSize(freed.History))
+	}
+	if msg != "" {
+		report.Error = &serve.CleanupError{Code: "COLAB_UNAVAILABLE", Message: msg}
+		return nil, &cleanupFailure{report, msg}
+	}
+	return report, nil
+}
+
+const sharedHistoryNote = "This page retains edit history for future collaborators. Combining changes keeps deleted text inside the checkpoint. Freeing those bytes would require explicitly discarding old content history."
+
+func (c *command) cleanPage(ctx context.Context, selector string) error {
+	id, err := c.pageID(ctx, selector)
+	if err != nil {
+		return err
+	}
+	rows, err := serve.Cleanup(ctx, c.root, c.exe, []string{id}, false)
+	if err != nil {
+		return err
+	}
+	r := rows[0]
+	if r.Error != nil {
+		msg := r.Error.Message
+		if r.Freed.History != nil && *r.Freed.History > 0 {
+			msg += " Freed " + measuredSize(r.Freed.History) + " before the error."
+		}
+		r.Error.Message = msg + " The page is unchanged."
+		return &cleanupFailure{r, r.Error.Message}
+	}
+	var detail string
+	if r.Skipped != nil && *r.Skipped == "shared-history" {
+		detail = sharedHistoryNote
+	}
+	if c.json {
+		return c.print(struct {
+			serve.CleanupPage
+			Detail string `json:"skipDetail,omitempty"`
+		}{r, detail})
+	}
+	if r.Skipped != nil {
+		if _, err = fmt.Fprintln(c.out, "skipped ", *r.Skipped); err == nil && detail != "" {
+			_, err = fmt.Fprintln(c.out, detail)
+		}
+	} else {
+		_, err = fmt.Fprintf(c.out, "reclaimed  %s  page unchanged\n", measuredSize(r.Freed.History))
+	}
+	return err
 }

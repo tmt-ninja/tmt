@@ -134,6 +134,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			}
 			return 1
 		}
+		var reclaim *cleanupFailure
+		if errors.As(err, &reclaim) {
+			code = "COLAB_UNAVAILABLE"
+			if c.json {
+				json.NewEncoder(stderr).Encode(reclaim.report)
+				return 1
+			}
+		}
 		var conflict *orderConflict
 		if errors.As(err, &conflict) {
 			code = "COLAB_ORDER_CONFLICT"

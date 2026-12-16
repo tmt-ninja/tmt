@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
@@ -51,13 +52,45 @@ func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body 
 	if !reclaim {
 		return usage
 	}
-	freed := object{"history": int64(0), "files": 0}
-	report := object{"version": 1, "page": req.Page, "dryRun": *req.DryRun, "freeable": usage.Freeable, "freed": freed, "kept": []string{"comments", "threads", "archive"}, "skipped": usage.Skipped}
-	if *req.DryRun {
-		respond(w, 200, report)
-		return nil
+	report := cleanupEstimate(usage, *req.DryRun)
+	if !*req.DryRun {
+		s.combineStorage(ctx, usage, v, &report, until)
+		s.owner.Store.ReclaimFreePages(ctx)
 	}
 	status := 200
+	if report.Error != nil {
+		status = 503
+	}
+	respond(w, status, report)
+	return nil
+}
+
+type CleanupBytes struct {
+	Files   int64  `json:"files"`
+	History *int64 `json:"history"`
+}
+
+type CleanupError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type CleanupPage struct {
+	DryRun   bool             `json:"dryRun"`
+	Error    *CleanupError    `json:"error,omitempty"`
+	Freeable map[string]int64 `json:"freeable"`
+	Freed    CleanupBytes     `json:"freed"`
+	Kept     []string         `json:"kept"`
+	Page     string           `json:"page"`
+	Skipped  *string          `json:"skipped"`
+	Version  int              `json:"version"`
+}
+
+func cleanupEstimate(usage *colabstore.Usage, dry bool) CleanupPage {
+	return CleanupPage{Version: 1, Page: usage.Page, DryRun: dry, Freeable: usage.Freeable, Freed: CleanupBytes{History: new(int64)}, Kept: []string{"comments", "threads", "archive"}, Skipped: usage.Skipped}
+}
+
+func (s *Server) combineStorage(ctx context.Context, usage *colabstore.Usage, v *page.View, report *CleanupPage, until time.Time) {
 	if usage.Skipped == nil {
 		// Never discard history here. Merge only admitted owner streams and
 		// announce each durable pair just like the explicit compact operation.
@@ -65,32 +98,29 @@ func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body 
 		combined, combineErr := s.owner.CompactPage(combine, v, s.local, s.notifyCheckpoint)
 		cancel()
 		if combineErr != nil {
-			report["error"] = object{"code": "COLAB_UNAVAILABLE", "message": "Cleanup stopped before all streams could be processed."}
+			report.Error = &CleanupError{Code: "COLAB_UNAVAILABLE", Message: "Cleanup stopped before all streams could be processed."}
 		} else if combined["compacted"] != true {
-			report["skipped"] = "not-combined"
+			reason := "not-combined"
+			report.Skipped = &reason
 			if combined["skipped"] == "nothing-to-combine" {
-				report["skipped"] = "no-tail"
+				reason = "no-tail"
 			}
 		}
 		// The combine may have committed a prefix. Measure again even on error,
 		// without treating a failed measurement as a zero saving.
-		after, measureErr := s.owner.Store.Usage(ctx, s.owner.Key, req.Page)
+		after, measureErr := s.owner.Store.Usage(ctx, s.owner.Key, usage.Page)
 		if measureErr != nil {
-			freed["history"] = nil
+			report.Freed.History = nil
 			if combineErr == nil {
-				report["error"] = object{"code": "COLAB_UNAVAILABLE", "message": "Cleanup completed, but its freed bytes could not be measured."}
+				report.Error = &CleanupError{Code: "COLAB_UNAVAILABLE", Message: "Cleanup completed, but its freed bytes could not be measured."}
 			}
 		} else {
-			freed["history"] = max(usage.Content+usage.History-after.Content-after.History, 0)
+			*report.Freed.History = max(usage.Content+usage.History-after.Content-after.History, 0)
 		}
-		if report["error"] != nil {
-			s.disconnect(req.Page)
-			status = 503
+		if report.Error != nil {
+			s.disconnect(usage.Page)
 		}
 	}
-	s.owner.Store.ReclaimFreePages(ctx)
-	respond(w, status, report)
-	return nil
 }
 
 // Optional Remote reads happen after the writer lock is released.
@@ -193,4 +223,81 @@ func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usa
 	title, _ := meta["title"].(string)
 	u.Title = &title
 	return u, v, nil
+}
+
+// Cleanup uses one writer for the entire batch. It never repeats a request
+// after an uncertain socket outcome. A failed page with a known outcome
+// remains in the returned prefix.
+func Cleanup(ctx context.Context, root, exe string, ids []string, dry bool) ([]CleanupPage, error) {
+	pages := make([]CleanupPage, 0, len(ids))
+	if !dry {
+		s, err := openOwner(ctx, root, exe, false)
+		if err == nil {
+			defer s.release()
+			for _, id := range ids {
+				u, v, err := storagePage(ctx, s.owner, id)
+				if err != nil {
+					return pages, err
+				}
+				item := cleanupEstimate(u, false)
+				s.combineStorage(ctx, u, v, &item, time.Now().Add(4*colabdecoder.Deadline))
+				pages = append(pages, item)
+				if item.Error != nil {
+					return pages, nil
+				}
+			}
+			s.owner.Store.ReclaimFreePages(ctx)
+			return pages, nil
+		}
+		if !errors.Is(err, colabstore.ErrAlreadyServing) {
+			return pages, err
+		}
+	}
+	for _, id := range ids {
+		body, err := json.Marshal(object{"version": 1, "page": id, "dryRun": dry})
+		if err != nil {
+			return pages, err
+		}
+		code, raw, err := Post(ctx, root, local+"reclaim", body)
+		if dry && len(pages) == 0 && errors.Is(err, ErrNotServing) {
+			err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+				for _, id := range ids {
+					u, _, err := storagePage(ctx, o, id)
+					if err != nil {
+						return err
+					}
+					pages = append(pages, cleanupEstimate(u, true))
+				}
+				return nil
+			})
+			return pages, err
+		}
+		if err != nil {
+			return pages, err
+		}
+		var item CleanupPage
+		if strict(raw, &item) != nil || !item.valid(code, id, dry) {
+			return pages, ErrUnavailable
+		}
+		pages = append(pages, item)
+		if item.Error != nil {
+			break
+		}
+	}
+	return pages, nil
+}
+
+func (p CleanupPage) valid(code int, id string, dry bool) bool {
+	if p.Page != id || p.Version != 1 || p.DryRun != dry || !slices.Equal(p.Kept, []string{"comments", "threads", "archive"}) {
+		return false
+	}
+	estimate, ok := p.Freeable["history"]
+	files, hasFiles := p.Freeable["files"]
+	if !ok || estimate < 0 || !hasFiles || files != 0 || p.Freed.Files != 0 || p.Freed.History != nil && *p.Freed.History < 0 {
+		return false
+	}
+	if p.Error != nil {
+		return !dry && code == 503 && p.Error.Code == "COLAB_UNAVAILABLE"
+	}
+	return code == 200 && p.Freed.History != nil && (!dry || *p.Freed.History == 0)
 }
