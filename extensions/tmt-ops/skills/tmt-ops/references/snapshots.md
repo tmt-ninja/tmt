@@ -12,26 +12,31 @@ switches stores. The list reads Core's Latest capture and named saves for that
 store. Selecting or opening a preview is read-only. The dialog keys are those of Add agent
 above; Backspace never steps back.
 
-A built-in preview lists each recorded member with what restore would do (resume,
-running and left alone, or needs you) and its folder. Its restore mode is Resume or
-New conversation; Core starts members one at a time through `tmt resume` and lists
-each one's result, with the exact retry command where one applies.
-Preview includes capture time, digest, topology, pane directories and literal
-recorded argv. Long detail is scrollable and paged; text never becomes a command.
+A built-in preview lists each member, its folder and the planned action.
+Resume is the default. Choose New conversation to start eligible members
+fresh, including those with stale or missing conversation history. Running
+and ended members are left alone. Core starts members one at a time through
+`tmt resume`. The result lists each outcome and any retry command.
+
+A tmux preview includes capture time, digest, topology, pane directories and
+literal recorded argv. Long details are scrollable and paged. Displayed text
+never becomes a command.
 Save latest capture copies the published capture under an explicit name; it does
 not capture the current layout. Delete removes only a confirmed named save.
 
-Restore defaults to Layout only. Full mode can request eligible agent resume and
-recorded TMT command startup. Review shows the exact socket, name, digest and mode;
-Confirm submits that selection once using Core's digest guard. Existing sessions
-skip. A changed or missing snapshot requires fresh review. Enlarge the terminal
-when the exact target and Cancel/Confirm cannot fit readably.
+On tmux, restore defaults to Layout only. Full mode can request eligible agent resume and
+recorded TMT command startup. Existing sessions are skipped.
+
+Review shows the host or socket, snapshot, digest and mode. Confirm submits
+that selection once using Core's digest guard. A changed or missing snapshot
+requires fresh review. Enlarge the terminal when the exact target and
+Cancel/Confirm cannot fit readably.
 
 The result preserves session/window/pane mappings and each startup outcome.
 Startup requested does not prove a conversation resumed. Partial or Unknown
 results retain their explanation; created resources remain, with no automatic
 retry or rollback. Closing retains submitted work and its result. Inspect the
-original socket and live resources before deciding a further action. An open
+built-in members or original tmux resources before deciding a further action. An open
 snapshot view, pending command or retained Unknown result defers board reload.
 
 Old squad tabs, Left/Right tab navigation, tab reorder/pick/hide, factory views and
