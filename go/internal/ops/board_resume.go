@@ -280,7 +280,7 @@ func (a *boardApp) restorePending() {
 // reloadBlocked: replacing the process now would lose something open or
 // awaited (app/carry.rs reload_blocked).
 func (a *boardApp) reloadBlocked() bool {
-	return a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 || a.input != nil || a.form != nil ||
+	return a.rowTool != nil || a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 || a.input != nil || a.form != nil ||
 		a.searching || a.modal || a.settings != nil || a.panels != nil || a.themePicker != nil || a.quotaDetails != nil || a.help != nil || a.menu != nil ||
 		a.labelDraft != nil || a.moving != nil || a.namePrompt != nil || a.confirm != nil || a.terminalKeys != nil ||
 		a.recovery != nil && (a.recovery.active || a.recovery.pending != "" || a.recovery.unknown != nil) ||

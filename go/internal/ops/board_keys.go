@@ -193,6 +193,10 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 
 // overlayKey is a key for the shown overlay, if one owns it.
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
+	if a.rowTool != nil {
+		a.rowDialogEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	}
 	esc := key.Code.Kind == tui.KeyEsc
 	switch {
 	case a.memberSession != nil:

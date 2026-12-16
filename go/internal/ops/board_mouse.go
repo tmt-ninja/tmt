@@ -382,6 +382,10 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 
 // overlayMouse: a shown dialog takes every press.
 func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
+	if a.rowTool != nil {
+		a.rowDialogEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if a.memberSession != nil {
 		a.memberSessionEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return true

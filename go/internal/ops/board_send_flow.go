@@ -179,6 +179,10 @@ func (a *boardApp) submitTalk() {
 		a.say(a.unknownSender())
 		return
 	}
+	if !a.quotesCurrent(*input.target, input) {
+		a.say("The response source changed. Nothing sent. Draft retained.")
+		return
+	}
 	squad, _ := a.targetSquad(*input.target)
 	input.to, input.squad = name, squad
 	shownSquad := squad
