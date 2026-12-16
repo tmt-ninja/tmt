@@ -73,6 +73,62 @@ function seedRemote(link, version, run) {
   };
 }
 
+// Exercise both installed versions against one private store. Use the retained
+// executable directly for rollback so the installer never selects an older version.
+export function seedColab(link, version, run) {
+  const retained = fs.realpathSync(link);
+  const json = (binary, ...args) => JSON.parse(run(binary, [...args, '--json']));
+  const checkVersion = (binary, expected) =>
+    assert.equal(run(binary, ['--version']).trim(), `colab ${expected}`);
+  checkVersion(retained, version);
+  const title = 'Colab upgrade proof';
+  const { pageId } = json(
+    retained,
+    'page',
+    'create',
+    '--structured',
+    '--no-open',
+    '--title',
+    title
+  );
+  assert.ok(typeof pageId === 'string' && pageId.length > 0);
+  const expected = [];
+  let revision;
+  const insert = (binary, text) => {
+    const receipt = json(binary, 'block', 'insert', pageId, '--type', 'paragraph', '--text', text);
+    assert.equal(receipt.blockIds.length, 1);
+    const [id] = receipt.blockIds;
+    assert.ok(typeof id === 'string' && id.length > 0);
+    assert.ok(typeof receipt.revision === 'string' && receipt.revision.length > 0);
+    assert.notEqual(receipt.revision, revision);
+    revision = receipt.revision;
+    expected.push({ id, text });
+  };
+  const read = (binary) => {
+    const page = json(binary, 'block', 'ls', pageId);
+    assert.equal(page.pageId, pageId);
+    assert.equal(page.title, title);
+    assert.equal(page.revision, revision, 'Colab revision changed on reopen');
+    assert.deepEqual(
+      page.blocks.map(({ id, text }) => ({ id, text: text.s })),
+      expected
+    );
+  };
+  insert(retained, 'Before upgrade');
+  return (candidateVersion) => {
+    const candidate = fs.realpathSync(link);
+    assert.notEqual(candidate, retained);
+    checkVersion(link, candidateVersion);
+    read(link);
+    insert(link, 'After upgrade');
+    checkVersion(retained, version);
+    read(retained);
+    insert(retained, 'After rollback');
+    read(link);
+    assert.equal(fs.realpathSync(link), candidate);
+  };
+}
+
 export async function verifyExtensionUpgrade(values, runCommand = runPackedCommand) {
   const { product, target } = values;
   // The archive under release is strict; the previous release and the CLI driver are published
@@ -115,11 +171,12 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
     });
   });
   await withNativeArtifact(values['driver-archive'], driverArtifact, async (driverSource) => {
-    const transition = product === 'remote' && process.env.TMT_REMOTE_CANDIDATE === 'true';
-    // Leave room for the Remote control socket on Darwin.
+    const remoteTransition = product === 'remote' && process.env.TMT_REMOTE_CANDIDATE === 'true';
+    const seed = product === 'colab' ? seedColab : remoteTransition ? seedRemote : undefined;
+    // Leave room for local extension sockets on Darwin.
     const root = fs.realpathSync(
       fs.mkdtempSync(
-        transition ? '/tmp/tmt remote ' : path.join(os.tmpdir(), "tmt extension's upgrade ")
+        seed ? `/tmp/tmt ${product} ` : path.join(os.tmpdir(), "tmt extension's upgrade ")
       )
     );
     try {
@@ -174,8 +231,8 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assert.equal(installedVersion(), previous.version);
       assert.equal(releases(), 1);
 
-      const rollback = transition
-        ? seedRemote(path.join(prefix, 'bin', 'tmt-remote'), previous.version, (binary, args) =>
+      const rollback = seed
+        ? seed(path.join(prefix, 'bin', `tmt-${product}`), previous.version, (binary, args) =>
             runCommand(binary, args, {
               cwd: root,
               env: { ...env, TMT_EXECUTABLE: driver },
@@ -203,7 +260,8 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assert.match(downgrade.error.message, /downgrade/);
       assert.equal(installedVersion(), current.version);
       assert.equal(releases(), 2);
-      if (rollback) console.log(`Remote rollback verified (${target})`);
+      if (remoteTransition) console.log(`Remote rollback verified (${target})`);
+      if (product === 'colab') console.log(`Colab rollback verified (${target})`);
       console.log(
         `Extension upgrade verified: ${product} ${previous.version} -> ${current.version} (${target})`
       );

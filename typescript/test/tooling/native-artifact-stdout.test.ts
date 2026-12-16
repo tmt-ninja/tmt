@@ -356,3 +356,35 @@ describe('native artifact stdout', () => {
     expect(accepted.stderr).toContain('notice diagnostics');
   });
 });
+
+it('prepares the Colab output directory even when it builds before the CLI', () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab fresh output ')));
+  roots.push(root);
+  const output = path.join(root, 'go/bin/tmt-colab');
+  const app = path.join(root, 'app');
+  mkdirSync(app);
+  tool(
+    app,
+    'go',
+    `test "$1" = build
+    while [ "$1" != -o ]; do shift; done
+    test "$2" = "$EXPECTED_OUTPUT"
+    printf 'built' > "$2"`
+  );
+  const result = spawnSync(
+    'sh',
+    [path.resolve('../go/scripts/build-colab.sh'), app, 'go/bin/tmt-colab', '1.0.0'],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GOOS: 'linux',
+        PATH: `${app}:${process.env.PATH}`,
+        EXPECTED_OUTPUT: output,
+      },
+      encoding: 'utf8',
+    }
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(readFileSync(output, 'utf8')).toBe('built');
+});

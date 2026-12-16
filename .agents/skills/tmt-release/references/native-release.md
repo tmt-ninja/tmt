@@ -217,6 +217,12 @@ and appends the browser notices to the target's Go notices. Verify the complete
 skills tree and `TMT-USES.json`, then compare the mounted app with an independent
 build. A historical cut without the Colab Go version file keeps its Cargo producer.
 
+On each upgrade host, the installed predecessor writes a block page. The candidate
+reads it and appends a block. Run the retained predecessor directly to read both
+edits and append a third, then reopen with the candidate. Check exact revisions,
+block IDs and text at each handoff. The candidate stays selected throughout and
+the installer must still refuse a downgrade.
+
 ### Remote archives
 
 Go Remote uses the `tmt-remote-v` tag, `go/internal/remotecmd/VERSION` and
