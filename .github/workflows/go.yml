@@ -826,7 +826,7 @@ jobs:
                   "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
                   # Extension archives use the driver at its own product path.
                   "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
-                  "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/go/bin/fixtures/recording-cli-fixture,readonly",
                   "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                   # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                   "--env", "TMT_PERFORMANCE_BASELINE=1",
@@ -1033,9 +1033,7 @@ jobs:
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
               cargo build --locked -p tmt-colab --bins
-              cargo build --locked -p tmt-test-support --example recording-cli-fixture
               cp target/debug/tmt-colab /fixtures/
-              cp target/debug/examples/recording-cli-fixture /fixtures/
             '
       - uses: actions/setup-go@v5
         with:
@@ -1053,6 +1051,9 @@ jobs:
           fixture="$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-digest"
           go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
           test "$("$fixture" --version)" = "digest $version"
+      - name: Build the Go recording driver for extension upgrades
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/fixtures/recording-cli-fixture" ./test/fixtures/recording-cli-fixture
       - name: Build the Go Herdr fixture
         run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture/tmt-driver-herdr" ./cmd/tmt-driver-herdr
       - name: Build the Go storage probe

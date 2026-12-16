@@ -367,7 +367,7 @@ Cargo wrapper gets `TMT_NATIVE_PRODUCT=colab` and rejects a build without an
 absolute existing `TMT_COLAB_APP_DIR`. Fixture checks (no Docker, no release build):
 
 ```sh
-(cd rust && cargo build --locked -p tmt-test-support --example colab-runtime-fixture)
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/colab-runtime-fixture ./test/fixtures/colab-runtime-fixture)
 (cd typescript && corepack pnpm@10.33.0 exec vp test run --config vitest.config.ts test/tooling/colab-runtime-proof.test.ts test/tooling/native-runtime-proof.test.ts test/tooling/cli-process.test.ts test/tooling/native-artifact-stdout.test.ts test/tooling/native-cargo.test.ts test/tooling/native-release-policy.test.ts test/tooling/plan-release-builds.test.ts test/tooling/verify-public-install.test.ts test/tooling/release-workflow.test.ts)
 (cd typescript && corepack pnpm@10.33.0 check:tooling)
 sh -n scripts/build-native-artifact.sh && sh -n scripts/native-cargo.sh
@@ -380,7 +380,7 @@ the archive proof (`colab-runtime-proof.mjs`) reads it. Adding a top-level file 
 file; the Colab app CI job runs `node typescript/scripts/verify-colab-app-entries.mjs` on the real
 build so a mismatch fails the pull request, not the release.
 
-The fixture binary comes from `rust/target/debug/examples/colab-runtime-fixture` or an
+The fixture binary comes from `go/bin/fixtures/colab-runtime-fixture` or an
 absolute `TMT_TEST_COLAB_FIXTURE`; tests select defects by `--fixture-variant` and
 never compile during execution. The packed runtime proof checks the mounted fallback,
 embedded assets and notices; packed commands keep the 2 MiB stdout bound.

@@ -536,7 +536,7 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
     'sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy'
   );
   expect(aggregate).toContain('needs: [producer, consumers]');
-  expect(aggregate).toContain('if: always()');
+  expect(aggregate).toMatch(/^    if: \$\{\{ !cancelled\(\) \}\}$/m);
   expect(aggregate).toContain('test "$PRODUCER_RESULT" = success');
   expect(aggregate).toContain('test "$CONSUMERS_RESULT" = success');
   expect(aggregate).toContain('workspace-nextest.mjs aggregate');
@@ -751,7 +751,7 @@ it('keeps Ops on common setup plus Go and architecture while full scope owns the
   const consumers = workflow.split('\n  consumers:\n')[1].split('\n  aggregate:')[0];
   expect(consumers).toContain("    if: inputs.scope == 'full'\n");
   const aggregate = workflow.split('\n  aggregate:\n')[1];
-  expect(aggregate).toContain('if: always()');
+  expect(aggregate).toMatch(/^    if: \$\{\{ !cancelled\(\) \}\}$/m);
   expect(aggregate).toContain('test "$PRODUCER_RESULT" = success');
   expect(aggregate).toContain('if [ "$SCOPE" = full ]; then test "$CONSUMERS_RESULT" = success');
   expect(aggregate).toContain('elif [ "$SCOPE" = ops ]; then test "$CONSUMERS_RESULT" = skipped');

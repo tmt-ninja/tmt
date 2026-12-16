@@ -148,6 +148,9 @@ export function failureSignature(run, jobs) {
     .digest('hex');
 }
 function readsFailureJobs(run) {
+  // Main CI supersedes older pushes. Their collectors can fail during teardown.
+  if (run.event === 'push' && run.head_branch === 'main' && run.path === '.github/workflows/ci.yml')
+    return run.conclusion === 'failure';
   return run.conclusion === 'failure' || run.conclusion === 'cancelled';
 }
 

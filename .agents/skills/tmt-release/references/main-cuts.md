@@ -171,9 +171,8 @@ keeping the minimal CLI verifier image independent. Preserve complete readiness 
 publication and fixture-owned GitHub output/summary destinations.
 
 For wiring changes, build the nativecompat Go CLI and the Go helper above.
-Build Herdr and the `colab-runtime-fixture` example in the worktree's
-Cargo target. Set absolute
-`TMT_TEST_COLAB_FIXTURE` when the target differs from `rust/target`. Then run:
+Stage the Go Herdr driver at `rust/target/debug/tmt-driver-herdr` as in CI and
+build the [Colab verifier peer](installation-fixtures.md#process-fixture-builds). Then run:
 
 ```sh
 (cd typescript && corepack pnpm@10.33.0 exec vp test run --config vitest.config.ts test/tooling/native-release-policy.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-version-injection.test.ts test/tooling/project-release.test.ts test/tooling/native-artifact-stdout.test.ts test/tooling/native-artifact-policy.test.ts test/tooling/native-runtime-proof.test.ts test/tooling/colab-runtime-proof.test.ts test/tooling/native-cargo.test.ts test/tooling/plan-release-builds.test.ts test/tooling/verify-public-install.test.ts test/tooling/release-workflow.test.ts)

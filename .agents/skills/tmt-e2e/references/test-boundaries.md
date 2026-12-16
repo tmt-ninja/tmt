@@ -127,11 +127,10 @@ cleanup after uncatchable parent death and must assert no leftover child.
 The E2E image builds the Go `claude-hook-fixture` from `go/test/fixtures`
 and copies it under the Claude and Codex hook-runtime aliases.
 
-The `colab-runtime-fixture` example owns embedded tiny app bytes and selectable
-defects; tooling scenarios own assertions. Its signal-hook dev dependency owns
-SIGTERM cleanup. The `recording-cli-fixture` example owns synthetic extension
-upgrade delegation with serde_json fixture configuration; release TOML edits
-remain with the private release tool. Build and select them using the
+The Go `colab-runtime-fixture` owns embedded tiny app bytes, selectable
+defects and SIGTERM cleanup. Tooling scenarios own assertions. The Go
+`recording-cli-fixture` delegates synthetic extension upgrades using JSON
+configuration. Release TOML edits remain with the private release tool. Build and select them using the
 [installation fixtures](../../tmt-release/references/installation-fixtures.md).
 Tiny fixtures prove sensitivity, never actual archive delivery.
 

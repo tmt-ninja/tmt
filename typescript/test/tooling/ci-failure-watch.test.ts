@@ -132,6 +132,37 @@ describe('finished-run coverage and ETag observations', () => {
     expect(f.calls.filter((c) => c.etag === '"fixture"')).toHaveLength(3);
     expect(Object.values(second.state.alerts)[0].count).toBe(1);
   });
+  it.each(['cancelled', 'failure'])(
+    'uses the main CI run conclusion over collector noise (%s)',
+    (conclusion) => {
+      const main = run({
+        id: 49716159315,
+        html_url: 'https://github.com/tmt-ninja/tmt/actions/runs/49716159315',
+        event: 'push',
+        head_branch: 'main',
+        conclusion,
+      });
+      const f = apiFor([main], [], false, [
+        {
+          id: 1,
+          name: 'Native Rust workspace tests / Verify exact workspace test identities',
+          conclusion: 'failure',
+        },
+        { id: 2, name: 'Execute partition 2', conclusion: 'cancelled' },
+      ]);
+      const state = newWatchState(now);
+      state.cursor = iso(now - 60_000);
+      const cycle = collectWatchCycle({ repo: 'tmt-ninja/tmt', api: f.api, routing, now, state });
+      const out = effects();
+      deliverWatchAlerts(cycle.state, out, now);
+      const expected = conclusion === 'failure' ? 1 : 0;
+      expect(out.calls.filter((call) => call.startsWith('talk:'))).toHaveLength(expected);
+      expect(f.calls.filter((call) => call.endpoint.includes('/jobs?'))).toHaveLength(expected);
+      expect(cycle.state.seen['49716159315:1']).toBe(Date.parse(main.updated_at));
+      expect(cycle.state.green).toEqual({});
+    }
+  );
+
   it.each([
     { conclusion: 'failure', notifies: true },
     { conclusion: 'timed_out', notifies: true },
@@ -139,7 +170,7 @@ describe('finished-run coverage and ETag observations', () => {
   ])(
     'reads a cancelled attempt once and alerts only on failed jobs ($conclusion)',
     ({ conclusion, notifies }) => {
-      const cancelled = run({ conclusion: 'cancelled', event: 'push', head_branch: 'main' });
+      const cancelled = run({ conclusion: 'cancelled' });
       const f = apiFor([cancelled], [], true, [
         { ...jobs[0], conclusion },
         { id: 2, name: 'Colab browser', conclusion: 'cancelled' },

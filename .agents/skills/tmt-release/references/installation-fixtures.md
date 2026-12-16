@@ -20,9 +20,13 @@ publish its version.
 Build the Go CLI and Herdr independently. The process job may receive these as
 verified same-run artifacts. Extension archive cases also need `tmt-ops`,
 `tmt-remote`, `tmt-colab` and `tmt-digest` for the selected scenarios.
-Colab's verifier needs `cargo build --locked -p tmt-test-support --example
-colab-runtime-fixture`. Explicitly bind the selected binaries to the fixture
-environment.
+Build the Colab verifier peer on the host before the tooling tests:
+
+```sh
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/colab-runtime-fixture ./test/fixtures/colab-runtime-fixture)
+```
+
+Use an absolute `TMT_TEST_COLAB_FIXTURE` for a different output path.
 
 ## Synthetic preparation version
 
@@ -53,11 +57,11 @@ Extension-upgrade proofs use one native recording driver on macOS and Linux.
 Build it before running `test/native/extension-upgrade-proof.test.ts`:
 
 ```sh
-cargo build --locked --manifest-path rust/Cargo.toml -p tmt-test-support --example recording-cli-fixture
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/recording-cli-fixture ./test/fixtures/recording-cli-fixture)
 (cd typescript && corepack pnpm exec vp test run --config test/native/vitest.config.ts test/native/extension-upgrade-proof.test.ts)
 ```
 
-The example is selected from `rust/target/debug/examples/recording-cli-fixture`,
+The driver is selected from `go/bin/fixtures/recording-cli-fixture`,
 matching the host architecture.
 Build it for any selected native extension-upgrade proof. The synthetic driver archive's
 `NATIVE-INSTALL.md` contains JSON with absolute `executable` and `log` fixture

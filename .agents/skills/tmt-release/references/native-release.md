@@ -362,10 +362,7 @@ inspection or a longer deadline). Both native-process CI scopes build it. The sy
 driver archive's `NATIVE-INSTALL.md` holds fixture JSON with absolute `executable` and `log`
 paths; it is fixture configuration, not shipped installation guidance.
 
-```sh
-cargo build --locked --manifest-path rust/Cargo.toml -p tmt-test-support --example recording-cli-fixture
-(cd typescript && corepack pnpm exec vp test run --config test/native/vitest.config.ts test/native/extension-upgrade-proof.test.ts)
-```
+See [recording driver build and proof](installation-fixtures.md#native-recording-driver).
 
 Offline composition (an internal entry point, not in help or completion), always with a
 task-owned prefix and matching archive. Set `checkout_tmt` to the absolute path

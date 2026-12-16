@@ -735,7 +735,16 @@ describe('complete trusted-main verification', () => {
     expect([...needs.matchAll(/^      - (.+)$/gm)].map((match) => match[1]).sort()).toEqual(
       [...MAIN_FULL_JOBS].sort()
     );
-    expect(complete).toContain('always()');
+    for (const id of [
+      'code-quality',
+      'unit-tests',
+      'docker-e2e',
+      'native-install-gate',
+      'complete-main',
+      'notify-main-failure',
+    ]) {
+      expect(job(id), id).toMatch(/^    if: \$\{\{ !cancelled\(\) && /m);
+    }
     expect(complete).toContain("github.event_name == 'push'");
     expect(complete).toContain("github.ref == 'refs/heads/main'");
     expect(complete).toContain("needs.changes.outputs.main_full_admitted == 'true'");
@@ -1292,8 +1301,12 @@ describe('CI area selection', () => {
     const workflow = (name: string) =>
       readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     const pairing = workflow('remote-pairing');
-    const process = workflow('ci');
-    for (const source of [pairing, process]) {
+    const ci = workflow('ci');
+    const lint = ci.split('\n  native-clippy:\n')[1]!.split('\n  native-workspace-tests:')[0]!;
+    const process = ci
+      .split('\n  native-process-build:\n')[1]!
+      .split('\n  native-process-shard-1:')[0]!;
+    for (const source of [pairing, lint]) {
       expect(source).toContain(
         'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
       );
@@ -1302,20 +1315,25 @@ describe('CI area selection', () => {
       expect(source).toContain('.Action == "pass" and .Test == $row');
     }
     const restore = process.indexOf('Restore the reviewed development source before process tests');
-    const checkout = process.indexOf('Check out the locked Rust Remote store peer');
     expect(restore).toBeGreaterThanOrEqual(0);
-    expect(checkout).toBeGreaterThan(restore);
-    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(checkout);
-    const colab = process.indexOf('Reopen private Colab stores across Go and Rust');
+    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(restore);
+    expect(process).not.toContain('remote-reference');
+    expect(lint).not.toContain('inject-release-version');
+    const checkout = lint.indexOf('Check out the locked Rust Remote store peer');
+    expect(checkout).toBeGreaterThan(lint.indexOf('Set up Go for store parity'));
+    const colab = lint.indexOf('Reopen private Colab stores across Go and Rust');
+    expect(lint.indexOf('Read the declared minimum Rust version')).toBeGreaterThan(
+      lint.indexOf('Verify Rust and Go can reopen')
+    );
     expect(colab).toBeGreaterThan(checkout);
-    const reopen = process.slice(colab, process.indexOf('Verify Rust and Go can reopen'));
+    const reopen = lint.slice(colab, lint.indexOf('Verify Rust and Go can reopen'));
     expect(reopen).toContain('remote-reference/rust/target/debug/examples/colab_store_peer');
     expect(reopen).toContain(
       'cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer'
     );
     expect(reopen).toContain('Rust-to-Go Go-to-Rust');
     expect(reopen).toContain('.Action == "pass" and .Test == $row');
-    expect(process).toContain('Go_then_Rust Rust_then_Go');
+    expect(lint).toContain('Go_then_Rust Rust_then_Go');
     expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
   });
@@ -3678,9 +3696,9 @@ describe('required CI gate', () => {
       expect(rustGatePasses(scope, expectedFor('full'), 'true')).toBe(false)
     );
     describe('job condition', () => {
-      // Evaluates the job's `if:` for the changes outputs, supporting only the `always()` and
+      // Evaluates the job's `if:` for the changes outputs, supporting only the `!cancelled()` and
       // `needs.changes.outputs.<name> != '<literal>'` terms that the condition is made of.
-      const jobRuns = (outputs: Record<string, string>) => {
+      const jobRuns = (outputs: Record<string, string>, cancelled = false) => {
         const workflow = readFileSync(
           fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
           'utf8'
@@ -3691,13 +3709,16 @@ describe('required CI gate', () => {
         const terms = condition.split(' && ');
         expect(terms.length).toBeGreaterThan(1);
         return terms.every((term) => {
-          if (term === 'always()') return true;
+          if (term === '!cancelled()') return !cancelled;
           const match = /^needs\.changes\.outputs\.(\w+) != '(\w+)'$/.exec(term);
           if (!match) throw new Error(`Unsupported condition term: ${term}`);
           return (outputs[match[1]] ?? '') !== match[2];
         });
       };
 
+      it('stops on workflow cancellation even after full admission', () => {
+        expect(jobRuns({ native_scope: 'full', verify: 'true' }, true)).toBe(false);
+      });
       it('skips a superseded main run, whose workers were skipped with verify=false', () => {
         expect(jobRuns({ native_scope: 'full', verify: 'false' })).toBe(false);
       });
@@ -4191,16 +4212,26 @@ describe('required CI gate', () => {
       'cp "go/bin/$TARGET/tmt" "go/bin/$TARGET/tmt-driver-herdr" "$release/version.txt" "$stage/"'
     );
     expect(runtime).toContain(
-      "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture"
+      'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture'
     );
-    expect(runtime).toContain('cp "$release/examples/colab-runtime-fixture" "$stage/examples/"');
+    expect(runtime).toContain('name: go-tooling-fixtures-${{ matrix.target }}');
+    expect(runtime).toContain(
+      'go/bin/fixtures/runtime-caller-fixture\n            go/bin/fixtures/colab-runtime-fixture'
+    );
+    expect(runtime).not.toMatch(
+      /install-ci-rust|rust-cache|musl-tools|cargo build|stage\/examples/
+    );
     const tooling = workflow.split('\n  unit-tooling:\n')[1].split('\n  unit-release:\n')[0];
     expect(tooling).toContain('name: runtime-x86_64-unknown-linux-musl');
     expect(tooling).toContain('path: rust/target/debug');
     expect(tooling).toContain(
       'chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr'
     );
-    expect(tooling).toContain('../rust/target/debug/examples/colab-runtime-fixture');
+    expect(tooling).toContain('name: go-tooling-fixtures-x86_64-unknown-linux-musl');
+    expect(tooling).toContain('path: go/bin/fixtures');
+    expect(tooling).toContain(
+      'chmod +x ../go/bin/fixtures/runtime-caller-fixture ../go/bin/fixtures/colab-runtime-fixture'
+    );
     expect(tooling).toContain('mv ../rust/target/debug/tmt ../go/bin/tmt');
     const workspace = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -4306,7 +4337,7 @@ describe('required CI gate', () => {
     }
     for (const name of ['code-quality', 'docker-e2e', 'native-install-gate']) {
       const body = workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
-      expect(body).toContain("always() && needs.changes.outputs.verify != 'false'");
+      expect(body).toContain("!cancelled() && needs.changes.outputs.verify != 'false'");
     }
   });
   it('normalizes every CI cache consumer and Colab through one install owner before restore', () => {
@@ -4320,7 +4351,6 @@ describe('required CI gate', () => {
       'native-clippy',
       'native-process-build',
       'msrv',
-      'native-runtime-build',
     ];
     const workspace = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -4351,9 +4381,6 @@ describe('required CI gate', () => {
     }
     expect(workflow).toContain('steps: &native-runtime-build-steps');
     expect(workflow).toContain('steps: *native-runtime-build-steps');
-    expect(workflow).toContain(
-      "install-ci-rust.sh 1.97.0 --profile minimal --target '${{ matrix.target }}'"
-    );
     expect(
       (workflow + workspace).match(
         /install-ci-rust\.sh 1\.97\.0 --profile minimal --component rustfmt,clippy/g
@@ -4662,7 +4689,7 @@ describe('required CI gate', () => {
         "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
       );
     expect(job('unit-tests')).toContain(
-      "if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
+      "if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') }}"
     );
     expect(job('packed-native-install')).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
@@ -4806,7 +4833,7 @@ describe('required CI gate', () => {
     );
     // Like the other gates, only for verification events: a seeding run has no gate to satisfy.
     expect(e2eGate).toContain(
-      "if: ${{ always() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
+      "if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
     );
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
@@ -4869,7 +4896,14 @@ describe('required CI gate', () => {
       steps(job(worker))
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
         .map((step) => step.name);
-    expect(scoped('native-clippy', 'full')).toEqual(['Lint workspace']);
+    expect(scoped('native-clippy', 'full')).toEqual([
+      'Lint workspace',
+      'Set up Go for store parity',
+      'Check out the locked Rust Remote store peer',
+      'Cache locked store peer dependencies',
+      'Reopen private Colab stores across Go and Rust',
+      "Verify Rust and Go can reopen each other's Remote stores",
+    ]);
     expect(scoped('native-clippy', 'ops')).toEqual([]);
     expect(job('native-workspace-tests')).toContain(
       'uses: ./.github/workflows/workspace-partitions.yml'
@@ -4879,9 +4913,6 @@ describe('required CI gate', () => {
     );
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
-      'Check out the locked Rust Remote store peer',
-      'Reopen private Colab stores across Go and Rust',
-      "Verify Rust and Go can reopen each other's Remote stores",
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
     const goFixtures = steps(job('native-process-build')).find(
@@ -4889,7 +4920,7 @@ describe('required CI gate', () => {
     );
     expect(goFixtures?.scope).toBeUndefined();
     expect(goFixtures?.body).toContain(
-      'go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture'
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture'
     );
     const digestFixture = steps(job('native-process-build')).find(
       (step) => step.name === 'Build Go Digest for TypeScript fixtures'
@@ -4927,13 +4958,23 @@ describe('required CI gate', () => {
           `${scope} native process fixtures must build ${product} in debug`
         ).toBe(true);
       }
-      expect(
-        debugBuilds.some((args) =>
-          /(?:^|\s)-p\s+tmt-test-support\s+--example\s+recording-cli-fixture(?=\s|$)/.test(args)
-        ),
-        `${scope} native process fixtures must build the native recording driver`
-      ).toBe(true);
+      expect(debugBuilds.join(' ')).not.toContain('recording-cli-fixture');
     }
+    const parity = readFileSync(
+      new URL('../../../.github/workflows/go.yml', import.meta.url),
+      'utf8'
+    );
+    expect(parity).toContain(
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/fixtures/recording-cli-fixture" ./test/fixtures/recording-cli-fixture'
+    );
+    expect(parity).toContain(
+      "source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/go/bin/fixtures/recording-cli-fixture,readonly"
+    );
+    expect(parity).toContain('            fixtures/recording-cli-fixture\n');
+    for (const consumer of [workflow, parity])
+      expect(consumer).not.toMatch(
+        /--example (recording-cli|colab-runtime)-fixture|debug\/examples\/(recording-cli|colab-runtime)-fixture/
+      );
     expect(job('native-clippy')).toContain('shared-key: native-rust');
     expect(job('native-clippy')).toContain('save-if: false');
     const workspaceWorkflow = readFileSync(
@@ -4950,9 +4991,20 @@ describe('required CI gate', () => {
     // The process job seeds its existing dev/release builds in an isolated main-only cache.
     const processCache = job('native-process-build');
     expect(processCache).toContain('shared-key: native-process-rust');
+    const peerCache = job('native-clippy')
+      .split('Cache locked store peer dependencies')[1]!
+      .split('Reopen private Colab stores')[0]!;
+    expect(peerCache).toContain(
+      'workspaces: remote-reference/rust\n          shared-key: native-process-store-peers'
+    );
+    const saves = [...(processCache + peerCache).matchAll(/^ {10}save-if: (.+)$/gm)].map(
+      (match) => match[1]
+    );
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toBe(saves[0]);
     expect(processCache).not.toContain('shared-key: native-rust');
-    expect(processCache).not.toMatch(/cache-workspace-crates:|cache-on-failure:/);
-    const save = /^ {10}save-if: (.+)$/m.exec(processCache)?.[1];
+    expect(processCache + peerCache).not.toMatch(/cache-workspace-crates:|cache-on-failure:/);
+    const save = saves[0];
     expect(save).toBeDefined();
     const evaluateSave = new Function(
       'needs',
