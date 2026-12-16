@@ -44,6 +44,7 @@ api) input=$(cat)
   *rooms.roster*) printf '%s\n' '{"room":`+room+`,"members":[{"id":"`+sceneMember+`","name":"worker","lifetime":"saved","status":null,"metadata":{}}]}' ;;
   *user.identity*) printf '%s\n' '{"identityId":"33333333-3333-4333-8333-333333333333","name":"Owner"}' ;;
   *consumption.limits*) printf '%s\n' '`+limits+`' ;;
+  *board.config*) printf '%s\n' '{"paths":{"global":"`+filepath.Join(t.TempDir(), "config.toml")+`"}}' ;;
   *) printf '%s\n' '{}' ;;
   esac ;;
 *) exit 9 ;;

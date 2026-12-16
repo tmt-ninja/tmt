@@ -159,7 +159,7 @@ func (e sessionEvidence) compact() string {
 	return "—"
 }
 
-func (e sessionEvidence) lines(now uint64, last *uint64) []string {
+func (e sessionEvidence) lines(now uint64, last *uint64, clock *frameClock) []string {
 	host := "unavailable"
 	if e.host != nil {
 		host = *e.host
@@ -196,7 +196,7 @@ func (e sessionEvidence) lines(now uint64, last *uint64) []string {
 	}
 	activity := "unavailable"
 	if last != nil {
-		activity = requestAge(now, *last) + " ago"
+		activity = clock.age(now, *last) + " ago"
 	}
 	lines = append(lines, "Last activity: "+activity)
 	if e.err != nil {

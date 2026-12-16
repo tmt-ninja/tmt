@@ -972,7 +972,7 @@ func (a *boardApp) keptExpandedLines(detail *keptDetail, memberName string, widt
 	const indent = 5
 	look := a.look
 	bodyWidth := max(int(width)-indent, 1)
-	lines := []tui.Line{tui.StyledLine(fit("     "+sanitize(memberName)+" · "+requestAge(now, detail.atMS), int(width)), look.role(clistyle.RoleMuted))}
+	lines := []tui.Line{tui.StyledLine(fit("     "+sanitize(memberName)+" · "+a.clock.age(now, detail.atMS), int(width)), look.role(clistyle.RoleMuted))}
 	links := [][]paintedLink{nil}
 	body := detail.text
 	if detail.truncated {
@@ -1063,7 +1063,7 @@ func (a *boardApp) paintKeptReplies(buffer *tui.Buffer, body tui.Rect, member st
 		if showUnpin {
 			budget = max(int(row.Width)-(unpinWidth+2), 0)
 		}
-		text := fit(marker+requestAge(now, item.atMS)+"  "+sanitize(item.excerpt), budget)
+		text := fit(marker+a.clock.age(now, item.atMS)+"  "+sanitize(item.excerpt), budget)
 		style := look.role(clistyle.RoleText)
 		switch {
 		case selected && a.kept.focused && !a.kept.unpinFocused:

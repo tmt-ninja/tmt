@@ -269,6 +269,8 @@ func (a *boardApp) terminalSendsShown(agent string) terminalShown {
 	for _, send := range sends {
 		if send.waiting(now) {
 			waiting[send.request] = terminalMinutesLeft(send, now)
+			a.clock.untilCeil(now, send.expiresAtMS, 60_000)
+			a.clock.changesAt(send.expiresAtMS)
 		}
 	}
 	return terminalShown{sends: sends, answering: a.terminalSendState.answering, refusals: maps.Clone(a.terminalSendState.refusals),
@@ -538,7 +540,7 @@ func (s *convSession) timelineTerminalSend(paint *convPaint, send terminalSend) 
 	if waiting {
 		at = send.atMS
 	}
-	paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("", &at), false, 0, "request "+send.request)
+	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("", &at), false, 0, "request "+send.request)
 	if waiting {
 		s.terminalSendCard(paint, send, place, minutes)
 	} else {

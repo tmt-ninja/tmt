@@ -35,6 +35,16 @@ func TestBoardRawConsecutiveEscapes(t *testing.T) {
 
 func rawBoardEvents(t *testing.T, raw string) []tui.Event {
 	t.Helper()
+	var got []tui.Event
+	for _, batch := range rawBoardReads(t, raw) {
+		got = append(got, batch...)
+	}
+	return got
+}
+
+// rawBoardReads is what readInput sends for raw written before it reads.
+func rawBoardReads(t *testing.T, raw string) [][]tui.Event {
+	t.Helper()
 	in, out, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -44,13 +54,33 @@ func rawBoardEvents(t *testing.T, raw string) []tui.Event {
 		t.Fatal(err)
 	}
 	out.Close()
-	events := make(chan tui.Event, 8)
-	go readInput(in, events, nil)
-	var got []tui.Event
-	for event := range events {
-		got = append(got, event)
+	reads := make(chan []tui.Event, 8)
+	go readInput(in, reads, nil)
+	var got [][]tui.Event
+	for batch := range reads {
+		got = append(got, batch)
 	}
 	return got
+}
+
+// A committed IME string is one read: it reaches the loop as one batch of
+// its characters, in order, so the loop can paint it as one frame.
+func TestOneReadOfCJKTextIsOneBatch(t *testing.T) {
+	const text = "中文輸入法一次送出字"
+	reads := rawBoardReads(t, text)
+	if len(reads) != 1 {
+		t.Fatalf("one read arrived as %d batches", len(reads))
+	}
+	var typed []rune
+	for _, event := range reads[0] {
+		if event.Kind != tui.EventKey || event.Key.Code.Kind != tui.KeyChar || event.Key.Modifiers != tui.KeyModNone {
+			t.Fatalf("decoded %+v, want plain characters", event)
+		}
+		typed = append(typed, event.Key.Code.Char)
+	}
+	if string(typed) != text {
+		t.Fatalf("batch typed %q, want %q", string(typed), text)
+	}
 }
 
 func TestBoardRawNewlineKeysStayDistinctFromSubmitAndPaste(t *testing.T) {
@@ -106,7 +136,10 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		"config) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
-		"api) while read -r request || [ -n \"$request\" ]; do printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}'; done ;;\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
+		"  *board.config*) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
+		"  esac; done ;;\n" +
 		"*) exit 9 ;;\nesac\n"
 	// Hosted keys already configured: no first-run guide over the board.
 	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
@@ -204,7 +237,16 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	}
 
 	var milestones []string
+	loops := 0
 	for _, row := range traceRecords(t, timing) {
+		if row.Event == "loop" {
+			// The session's frame count: the opening board, Help open and
+			// closed, and the Ctrl-R refresh each paint at least once.
+			if loops++; row.Draws < 3 {
+				t.Fatalf("the loop record counts %d frames", row.Draws)
+			}
+			continue
+		}
 		if row.Event == "stage" {
 			if strings.HasPrefix(row.Stage, "startup.") {
 				milestones = append(milestones, row.Stage)
@@ -212,6 +254,9 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		} else {
 			milestones = append(milestones, row.Event)
 		}
+	}
+	if loops != 1 {
+		t.Fatalf("%d loop records", loops)
 	}
 	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.Config::load,first_frame,fresh_board" {
 		t.Fatalf("startup order %s", got)
@@ -275,7 +320,10 @@ func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
 	}
 }
 
-type traceRow struct{ Event, Stage, Key, Modifiers, Effect, Status string }
+type traceRow struct {
+	Event, Stage, Key, Modifiers, Effect, Status string
+	Draws                                        int
+}
 
 func traceRecords(t *testing.T, path string) []traceRow {
 	t.Helper()

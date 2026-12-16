@@ -281,6 +281,15 @@ func (b *BoardSession) Cursor() *tui.Position { return b.app.inputCaret }
 // SetKeyboardEnhanced updates the composer's newline hint.
 func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = on }
 
+// TakesText says plain text typed now edits a draft or the search field,
+// with no terminal, modal or framed pane taking it (board/mod.rs
+// apply_ready_events batchable), so a run of it may share one frame.
+func (b *BoardSession) TakesText() bool {
+	a := b.app
+	return (a.input != nil || a.searching) && !a.isFramed() && !a.typingSelectedTerminal() &&
+		!a.providerAnswer.ownsTyping() && !a.modalOpen()
+}
+
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
@@ -371,7 +380,14 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	}
 	return jobs
 }
-func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
+
+// Apply takes a lane's finished event; it reports whether anything visible
+// changed, so an unchanged read paints nothing.
+func (b *BoardSession) Apply(event BoardEvent) bool {
+	b.app.Apply(event)
+	return !event.unchanged
+}
+
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
 
 // Reload is the next read of the shown view for the read lane; false
@@ -458,7 +474,8 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	config, err := LoadConfig(core)
+	api := core.BoardAPI()
+	config, err := LoadBoardConfig(api)
 	if err != nil {
 		return nil, err
 	}
@@ -466,6 +483,7 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	// board.members lacks the live host and session evidence ls has (#7868).
 	listed, listedErr := core.JSON("ls")
 	me, _, err := ResolveYou(core)
 	if err != nil {

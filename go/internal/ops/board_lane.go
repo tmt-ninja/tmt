@@ -18,6 +18,9 @@ type LaneJob struct {
 	work     func(core *Core) func(a *boardApp)
 	// stream is work that hands the loop updates while it runs.
 	stream func(core *Core, emit func(func(a *boardApp))) func(a *boardApp)
+	// unseen: the result only keeps the job's own books (a view-state
+	// save); applying it changes nothing on screen.
+	unseen bool
 }
 
 // Progress is the notice shown while the job runs; empty for quiet work.
@@ -34,11 +37,15 @@ func (j LaneJob) RunEmitting(core *Core, emit func(BoardEvent)) BoardEvent {
 	case j.work == nil:
 		return BoardEvent{}
 	}
-	return BoardEvent{apply: j.work(core)}
+	return BoardEvent{apply: j.work(core), unchanged: j.unseen}
 }
 
-// BoardEvent is a finished job's result for the loop.
-type BoardEvent struct{ apply func(a *boardApp) }
+// BoardEvent is a finished job's result for the loop. unchanged: a read
+// that heard exactly what it heard last time.
+type BoardEvent struct {
+	apply     func(a *boardApp)
+	unchanged bool
+}
 
 // submit queues a job for the loop to hand to the lane.
 func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardApp)) {

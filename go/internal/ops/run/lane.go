@@ -22,14 +22,20 @@ type Lane struct {
 }
 
 // StartLane starts the lane's goroutine.
-func StartLane(core *ops.Core) *Lane {
+func StartLane(core *ops.Core) *Lane { return startLane(core, nil) }
+
+// StartReadLane starts the reads lane: a read that hears what it heard on
+// its previous run comes back marked unchanged, so it paints no frame.
+func StartReadLane(core *ops.Core) *Lane { return startLane(core, ops.NewReadMemo()) }
+
+func startLane(core *ops.Core, memo *ops.ReadMemo) *Lane {
 	l := &Lane{jobs: make(chan ops.LaneJob), events: make(chan ops.BoardEvent, 1), done: make(chan struct{}),
 		wake: make(chan struct{}, 1)}
 	reader := core.Cancellable(l.cancelled.Load)
 	go func() {
 		defer close(l.done)
 		for job := range l.jobs {
-			event := job.RunEmitting(reader, func(update ops.BoardEvent) {
+			event := job.RunRemembered(reader, memo, func(update ops.BoardEvent) {
 				if !l.cancelled.Load() {
 					l.events <- update
 				}

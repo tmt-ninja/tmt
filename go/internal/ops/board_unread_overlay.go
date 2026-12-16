@@ -520,10 +520,10 @@ func (o *unreadOverlay) buildDetail(a *boardApp, actor string, width int) ([]tui
 		return nil, [2]int{}
 	}
 	now := nowMS()
-	age := ageStamp(requestAge(now, answer.answeredAtMS))
+	age := ageStamp(a.clock.age(now, answer.answeredAtMS))
 	stamp := "in turn · " + age
 	if a.localZone != nil {
-		stamp = "in turn · " + timeIn(answer.answeredAtMS, now, a.localZone) + " · " + age
+		stamp = "in turn · " + a.clock.timeIn(answer.answeredAtMS, now, a.localZone) + " · " + age
 	}
 	lines := []tui.Line{exchangeHeader(exchangeSender{name: a.memberLabel(answer.member)}, "you", stamp, false, width, look)}
 	prompt := "request text unavailable"
@@ -615,7 +615,7 @@ func (o *unreadOverlay) renderList(buffer *tui.Buffer, a *boardApp, actor string
 		line := tui.LineFromSpans(
 			tui.StyledSpan(pointer, look.role(clistyle.RoleAccent).Patch(rowBackground)),
 			tui.StyledSpan(clistyle.Fit(mark, 8, clistyle.AlignLeft, clistyle.TruncateEnd)+" ", look.role(markRole).Patch(rowBackground)),
-			tui.StyledSpan(requestAge(now, answer.answeredAtMS)+" · ", look.role(clistyle.RoleDim).Patch(rowBackground)),
+			tui.StyledSpan(a.clock.age(now, answer.answeredAtMS)+" · ", look.role(clistyle.RoleDim).Patch(rowBackground)),
 		)
 		preview = clistyle.Fit(preview, max(int(area.Width)-line.Width(), 0), clistyle.AlignLeft, clistyle.TruncateEnd)
 		line.Spans = append(line.Spans, tui.StyledSpan(preview, look.role(clistyle.RoleText).Patch(rowBackground)))

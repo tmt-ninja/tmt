@@ -212,9 +212,10 @@ func RoomWindow(core *Core, squad *Squad) (*Window, *SquadError) {
 	return requestWindow(func(input *Object) (any, *SquadError) { return core.API("requests.list", input) }, Obj("roomId", squad.RoomID))
 }
 
-// Inbox reads the user's inbox, up to the window's size.
+// Inbox reads the user's inbox, up to the window's size (board.inbox: the
+// `inbox` page, read on the API session without acknowledging anything).
 func Inbox(core *Core, me string) (*Window, *SquadError) {
-	inbox, err := core.JSON("inbox", "--identity", me, "--limit", strconv.Itoa(requestPage*requestPages))
+	inbox, err := core.API("board.inbox", Obj("identityId", me, "limit", Num(requestPage*requestPages)))
 	if err != nil {
 		return nil, err
 	}

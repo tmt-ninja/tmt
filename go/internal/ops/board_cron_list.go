@@ -239,7 +239,7 @@ func (a *boardApp) paintCronList(buffer *tui.Buffer, body tui.Rect) {
 		case "on":
 			if len(v.NextMS) > 0 {
 				if zone := a.cron.cron.zones[v.Job.Schedule.s.Zone()]; zone != nil {
-					next = timeIn(uint64(v.NextMS[0]), a.nowMS, zone)
+					next = a.clock.timeIn(uint64(v.NextMS[0]), a.nowMS, zone)
 				}
 			}
 		}

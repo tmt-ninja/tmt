@@ -24,6 +24,8 @@ type pulseRoute struct {
 func (a *boardApp) addFlowRoute(path []int, edge flowEdge, live, subdued bool) {
 	r := pulseRoute{key: edge.flowRoute, path: path}
 	if !a.flow.failed && !subdued && satSub64(a.nowMS, a.flow.sampled) < 5000 {
+		// The route's motion ends five seconds after the sample.
+		a.clock.changesAt(a.flow.sampled + 5000)
 		r.sample, r.flight = a.flow.sampled, a.flow.flights[edge.flowRoute]
 		r.level = min(8, bits.Len64(edge.count)-1)
 		// Keep a route's color and phase stable as names move up the rankings.

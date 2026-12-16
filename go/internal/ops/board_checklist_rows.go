@@ -31,7 +31,7 @@ type notesRow struct {
 
 // notesRows are the nonarchived items, open before completed, each in
 // stored order.
-func notesRows(preview *ChecklistPreview, nowMS uint64) []notesRow {
+func notesRows(preview *ChecklistPreview, nowMS uint64, clock *frameClock) []notesRow {
 	var rows []notesRow
 	for _, view := range preview.Current.Items {
 		item := view.Item
@@ -41,7 +41,7 @@ func notesRows(preview *ChecklistPreview, nowMS uint64) []notesRow {
 		row := notesRow{id: item.ID, link: item.Content.Reference != nil, title: item.Content.Title, completed: item.Complete,
 			reference: item.Content.Reference}
 		if item.Added != nil {
-			row.byline = notesWho(preview, *item.Added) + " · " + requestAge(nowMS, item.Added.AtMS)
+			row.byline = notesWho(preview, *item.Added) + " · " + clock.age(nowMS, item.Added.AtMS)
 		}
 		if item.Content.Reference != nil {
 			row.address = notesAddress(*item.Content.Reference)

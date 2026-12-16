@@ -42,6 +42,7 @@ func (a *boardApp) heldHoverHint() string {
 		if m.oldestHeldAgeMS != nil && m.statsObservedAtMS != nil {
 			age := *m.oldestHeldAgeMS
 			age += min(^uint64(0)-age, satSub64(a.nowMS, *m.statsObservedAtMS))
+			a.clock.since(a.nowMS, a.nowMS-min(age, a.nowMS), ageUnit(age))
 			text += " · oldest " + requestAge(age, 0) + " ago"
 		}
 		if m.nextSendAtMS != nil {

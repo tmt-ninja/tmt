@@ -551,7 +551,7 @@ func (s *viewSession) tick(a *boardApp, now time.Time) (LaneJob, bool) {
 	}
 	s.queued, s.attempted = true, now
 	state, path := current, s.path
-	return LaneJob{work: func(*Core) func(a *boardApp) {
+	return LaneJob{unseen: true, work: func(*Core) func(a *boardApp) {
 		bytes := state.bytes()
 		var err error
 		if bytes == nil {

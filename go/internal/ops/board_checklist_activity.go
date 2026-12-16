@@ -182,7 +182,7 @@ type noteSource struct {
 	reference string
 }
 
-func (s noteSource) label() string {
+func (s noteSource) label(clock *frameClock) string {
 	switch s.kind {
 	case "":
 		return "source unavailable"
@@ -191,7 +191,7 @@ func (s noteSource) label() string {
 	}
 	at := "time unavailable"
 	if s.atMS != nil {
-		at = requestAge(nowMS(), *s.atMS) + " ago"
+		at = clock.age(nowMS(), *s.atMS) + " ago"
 	}
 	return s.author + " · " + s.kind + " · " + at
 }
@@ -290,7 +290,7 @@ func (a *boardApp) notesPresentationOf(member string) *notesPresentation {
 				action = verb
 			}
 			presentation.rows = append(presentation.rows, notesActivityRow{event.ID, event.AtMS,
-				"≡ " + label(actor, "an agent") + " · checklist · " + action + " · " + ageStamp(requestAge(now, event.AtMS))})
+				"≡ " + label(actor, "an agent") + " · checklist · " + action + " · " + ageStamp(a.clock.age(now, event.AtMS))})
 		}
 	}
 	switch facts.gap {

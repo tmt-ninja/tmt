@@ -14,18 +14,6 @@ import (
 // The transcript over Core's committed stream and the legacy observations
 // (board/conversation/timeline.rs, timeline/legacy.rs, committed.rs).
 
-// entryStamp is a known source clock as presentation; it never orders.
-func entryStamp(label string, atMS *uint64) string {
-	if atMS == nil {
-		return label
-	}
-	age := ageStamp(requestAge(nowMS(), *atMS))
-	if label == "" {
-		return age
-	}
-	return label + " · " + age
-}
-
 type bodyKind int
 
 const (
@@ -50,6 +38,7 @@ type bodySpan struct {
 
 // convPaint accumulates the transcript's rows.
 type convPaint struct {
+	clock     *frameClock
 	width     int
 	look      Look
 	glyphs    clistyle.Glyphs
@@ -217,7 +206,11 @@ func (p *convPaint) finish() *renderedTranscript {
 	for index := range sources {
 		sources[index] = index
 	}
-	return &renderedTranscript{paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+	deadline := uint64(clockNever)
+	if p.clock != nil {
+		deadline = p.clock.deadline
+	}
+	return &renderedTranscript{deadline: deadline, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchorText: strings.Join(p.anchors, "\n"), timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
@@ -396,7 +389,7 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 	if mark == 0 && entry.ticket.keepReply {
 		mark = keepPending
 	}
-	paint.header(exchangeSender{name: context.reader, you: true}, context.name, entryStamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
+	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
 	reference := "local send"
 	if request := entry.request(); request != nil {
 		reference = "request " + *request
@@ -451,7 +444,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	context := s.context
-	paint := &convPaint{width: width, look: look, glyphs: glyphs, readOnly: context.readOnly, inventory: inventory, work: work, originals: map[string][2]int{}}
+	// The transcript is kept between frames: it holds its own clock deadline
+	// and is rebuilt once that passes.
+	clock := frameClock{}
+	clock.begin()
+	paint := &convPaint{width: width, look: look, glyphs: glyphs, readOnly: context.readOnly, inventory: inventory, work: work, originals: map[string][2]int{}, clock: &clock}
 	if page.coverage.olderDropped && s.paneOutput.kind == observationObserved && s.paneOutput.page.cursor() == nil {
 		if context.droppedAge != nil {
 			paint.notice("○ older answers not kept · at or before " + *context.droppedAge)
@@ -565,7 +562,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 							break
 						}
 					}
-					paint.header(exchangeSender{name: sender, you: own}, context.name, entryStamp("", stamp), !own, mark, "input "+entry.id)
+					paint.header(exchangeSender{name: sender, you: own}, context.name, paint.clock.stamp("", stamp), !own, mark, "input "+entry.id)
 				}
 				sender0 := input.sender
 				previousSender = &sender0
@@ -692,7 +689,7 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	if kept {
 		mark = keepKept
 	}
-	paint.header(exchangeSender{name: context.name}, context.reader, entryStamp(stamp, at), muted, mark, "reply "+entry.id)
+	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
 	// Blank cells between the end of the names and the time span.
 	header := paint.lines[start]
 	cells, namesEnd := 0, 0
@@ -1072,7 +1069,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		s.timelineTerminalSend(paint, event.terminal)
 	case legacyCapture:
 		capture := event.capture
-		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
+		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
 		ended := capture.endedMS
 		start, end := paint.body(capture.text, false, "", noteSource{kind: "turn output", author: context.name, atMS: &ended, reference: "request " + event.request})
 		span := bodySpan{start: start, end: end, legacySource: true, kind: bodyTurn}
@@ -1092,7 +1089,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		if asked {
 			sender, recipient = exchangeSender{name: context.reader, you: true}, context.name
 		}
-		stamp := entryStamp("", reply.atMS)
+		stamp := paint.clock.stamp("", reply.atMS)
 		if at := slices.IndexFunc(s.finals, func(held convReply) bool { return sameReplySource(held, reply) }); at >= 0 && s.change != changeCurrent && at < len(context.finalAges) {
 			stamp = context.finalAges[at]
 		}
@@ -1132,7 +1129,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		if item.endedMS > 0 {
 			ended = &item.endedMS
 		}
-		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", ended), false, 0, event.anchor)
+		paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp("in turn", ended), false, 0, event.anchor)
 		observation := "observation " + itoa(event.index+1)
 		if item.responseID != nil {
 			observation = "response " + *item.responseID

@@ -99,6 +99,8 @@ type keepableReply struct {
 // renderedTranscript is the session's painted transcript and the inputs
 // it was built for.
 type renderedTranscript struct {
+	// deadline: when the transcript's clock-derived text next changes.
+	deadline        uint64
 	paneStart       *int
 	width           int
 	look            Look
@@ -364,7 +366,7 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 		activity := projected.Activity.Activity
 		observation = &activity
 	}
-	s.observeProgress(name, observation, nowMS(), a.motionAllowed(target))
+	s.observeProgress(name, observation, nowMS(), a.motionAllowed(target), &a.clock)
 	s.correlateLoaded(a, sanitize(name))
 	s.transcriptContext(a, row, detail.agent)
 }
@@ -425,10 +427,13 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	changed := s.stale || rendered == nil || rendered.width != width || rendered.look != look || rendered.glyphs != glyphs ||
-		rendered.identities != inventory || rendered.generation != inventory.generation || !sameWork(rendered.work, work)
+		rendered.identities != inventory || rendered.generation != inventory.generation || !sameWork(rendered.work, work) ||
+		nowMS() >= rendered.deadline
 	if !changed {
+		a.clock.changesAt(rendered.deadline)
 		return false
 	}
+	defer func() { a.clock.changesAt(s.rendered.deadline) }()
 	transcript := s.timelineTranscript(width, look, glyphs, inventory, work)
 	anchorSources := slices.Clone(transcript.mapped.sources)
 	transcript.mapped.sources = make([]int, len(transcript.mapped.lines))
@@ -524,7 +529,11 @@ func (a *boardApp) conversationSpinner(target OpsTarget) *string {
 		session.refreshingMS = &now
 	}
 	if now < *session.refreshingMS+uint64(spinnerDelay.Milliseconds()) {
+		a.clock.changesAt(*session.refreshingMS + uint64(spinnerDelay.Milliseconds()))
 		return nil
+	}
+	if a.motionAllowed(target) {
+		a.clock.spins(now)
 	}
 	glyph := feedbackGlyph(now, a.motionAllowed(target))
 	return &glyph

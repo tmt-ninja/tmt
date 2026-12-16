@@ -51,6 +51,12 @@ func LoadConfig(core *Core) (*Config, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	return configFrom(shown)
+}
+
+// configFrom reads ops.toml beside Core's reported global config and takes
+// its resolved theme.
+func configFrom(shown any) (*Config, *SquadError) {
 	path, err := configPath(shown)
 	if err != nil {
 		return nil, err

@@ -136,6 +136,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.pulse.numbers = [3]pulseNumber{}
 	}
 	a.counters.tick(a.nowMS)
+	a.clock.begin()
 	a.inputCaret = nil
 	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
@@ -156,7 +157,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.links.beginFrame()
 	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
-	defer a.counters.finish()
+	defer a.counters.finish(&a.clock)
 	if a.isFramed() {
 		a.renderMemberFrame(buffer)
 		return
@@ -175,6 +176,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	full := a.instruments(area)
 	if full || a.flow.open {
 		usage = a.liveUsageAt(a.nowMS)
+		a.clock.shown(usage.text(), func(at uint64) string { return a.liveUsageAt(at).text() })
 	}
 	if full {
 		body = a.workspaceBody(area)

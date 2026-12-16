@@ -120,7 +120,7 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 			if item.endedMS > 0 {
 				ended = &item.endedMS
 			}
-			outputAges = append(outputAges, entryStamp("", ended))
+			outputAges = append(outputAges, a.clock.stamp("", ended))
 		}
 	}
 	readOnly := s.change != changeCurrent
@@ -134,7 +134,7 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 		context.reader = *a.view.me
 	}
 	for _, reply := range s.finals {
-		stamp := ageStamp(reply.ageAt(now))
+		stamp := ageStamp(reply.ageAt(&a.clock, now))
 		if s.change != changeCurrent && s.reply != nil && sameReplySource(*s.reply, reply) {
 			if s.change == changeNewOutput {
 				stamp += " · new output"
@@ -147,17 +147,17 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 	for _, send := range s.sent {
 		capture := ""
 		if send.capture != nil && send.capture.state == captureAnswered {
-			capture = entryStamp("", &send.capture.endedMS)
+			capture = a.clock.stamp("", &send.capture.endedMS)
 		}
 		at := send.atMS
-		context.sentAges = append(context.sentAges, entryStamp("", &at)+" / "+capture)
+		context.sentAges = append(context.sentAges, a.clock.stamp("", &at)+" / "+capture)
 	}
 	for _, entry := range s.outgoing {
 		at := entry.startedMS
-		context.sentAges = append(context.sentAges, entryStamp("", &at))
+		context.sentAges = append(context.sentAges, a.clock.stamp("", &at))
 	}
 	if s.paneOutput.kind == observationObserved && s.paneOutput.page.coverage.droppedThroughMS != nil {
-		age := ageStamp(requestAge(now, *s.paneOutput.page.coverage.droppedThroughMS))
+		age := ageStamp(a.clock.age(now, *s.paneOutput.page.coverage.droppedThroughMS))
 		context.droppedAge = &age
 	}
 	if !s.context.equal(context) {
@@ -193,5 +193,6 @@ func (s *convSession) exchanges(a *boardApp, agent *finalsKey) exchangesState {
 	if now >= *s.pendingSinceMS+loadingDelayMS {
 		return exchangesPendingLoading
 	}
+	a.clock.changesAt(*s.pendingSinceMS + loadingDelayMS)
 	return exchangesPendingQuiet
 }

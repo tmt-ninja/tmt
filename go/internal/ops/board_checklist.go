@@ -643,13 +643,13 @@ func (s *notesState) observeAskFinals(sender, recipient string, replies []*Objec
 	}
 }
 
-func (s *notesState) askCaption(recipient, name string, nowMS uint64) string {
+func (s *notesState) askCaption(recipient, name string, nowMS uint64, clock *frameClock) string {
 	ask := s.asks[recipient]
 	switch {
 	case ask == nil:
 		return "U  Ask " + name + " to update"
 	case ask.updatedMS != nil:
-		return "✓ updated " + requestAge(nowMS, *ask.updatedMS) + " ago"
+		return "✓ updated " + clock.age(nowMS, *ask.updatedMS) + " ago"
 	case ask.request != "":
 		return "◆ asked · waiting"
 	}

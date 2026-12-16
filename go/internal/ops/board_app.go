@@ -248,6 +248,8 @@ type boardApp struct {
 	ink       []tui.Rect
 	tinted    bool
 	nowMS     uint64
+	// clock is when the painted frame's time-dependent text next changes.
+	clock frameClock
 }
 
 func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {

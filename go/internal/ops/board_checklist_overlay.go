@@ -109,10 +109,11 @@ func (c *notesController) movePointer(x, y uint16) bool {
 	return true
 }
 
-// items are the open items as the list shows them.
-func (c *notesController) items(notes *notesState) []notesRow {
+// items are the open items as the list shows them; a painted list reports
+// its ages to clock, input passes nil.
+func (c *notesController) items(notes *notesState, clock *frameClock) []notesRow {
 	if preview := notes.preview(c.key); preview != nil {
-		return notesRows(preview, nowMS())
+		return notesRows(preview, nowMS(), clock)
 	}
 	return nil
 }
@@ -190,7 +191,7 @@ func (c *notesController) event(a *boardApp, event tui.Event) {
 		c.form(a, event)
 		return
 	}
-	items := c.items(&a.notes)
+	items := c.items(&a.notes, nil)
 	c.ui.reconcile(notesListRows(items))
 	if event.Kind == tui.EventKey {
 		key := event.Key
@@ -307,7 +308,7 @@ func (c *notesController) referenceSelection(notes *notesState) (*ChecklistCurre
 }
 
 func (c *notesController) selectedHasLink(notes *notesState) bool {
-	row := c.selected(c.items(notes))
+	row := c.selected(c.items(notes, nil))
 	return row != nil && row.reference != nil
 }
 

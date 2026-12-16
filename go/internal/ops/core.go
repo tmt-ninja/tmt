@@ -20,6 +20,8 @@ type Core struct {
 	// The reminder hook owns a single deadline and process group for all calls.
 	deadline time.Time
 	reader   *boardAPIReader
+	// heard, on a read job's Core, sums what it asked Core and heard back.
+	heard *readEcho
 }
 
 const (
@@ -140,6 +142,11 @@ func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env in
 		Program: c.executable, Args: argv, Input: input, Deadline: deadline,
 		MaxStreamBytes: coreOutputLimit, Launch: launch,
 	}, c.stop)
+	if err == nil {
+		c.heard.process(argv, input, output.Stdout, output.Stderr, output.Status.Code)
+	} else {
+		c.heard.exchange(nil, nil, false)
+	}
 	if err != nil {
 		// An inherited child can still be running after a pipe or output
 		// failure. Do not disarm the watchdog and leave it behind.
@@ -318,7 +325,9 @@ func (c *Core) readFrame(request *Object, timeout time.Duration) (any, *SquadErr
 		}
 		r.channel = channel
 	}
-	frame, err := r.channel.Exchange([]byte(Encode(request)), deadline, c.stop)
+	sent := []byte(Encode(request))
+	frame, err := r.channel.Exchange(sent, deadline, c.stop)
+	c.heard.exchange(sent, frame, err == nil)
 	if err != nil {
 		r.checkCleanup(err)
 		c.CloseReader()
