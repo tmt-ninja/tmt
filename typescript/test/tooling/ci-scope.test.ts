@@ -4801,7 +4801,13 @@ describe('required CI gate', () => {
         const preflight = allSteps.find(
           (step) => step.name === 'Verify runner-provided Buildx for fallback'
         )!;
-        expect(preflight.body).toContain('run: docker buildx version');
+        expect(preflight.body).toContain('id: direct-buildkit');
+        expect(preflight.body).toMatch(
+          /docker buildx version\s+bash \.github\/actions\/setup-docker-mirror\/pull-buildkit\.sh/
+        );
+        expect(fallback.body).toContain(
+          'driver-opts: image=${{ steps.direct-buildkit.outputs.image }}'
+        );
         expect(preflight.body).not.toContain('continue-on-error: true');
         const condition =
           file === 'ci.yml'
