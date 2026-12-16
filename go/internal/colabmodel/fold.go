@@ -410,7 +410,13 @@ func (a *Authority) PagePrincipals(kind string) []PagePrincipal {
 		}
 		g := history[len(history)-1]
 		if slices.Contains(g.pages, a.Page) {
-			out = append(out, PagePrincipal{k[1], g.role, slices.Clone(g.pages), g.revoked})
+			// Revocation clears the live role. Inspection still identifies
+			// the last role the owner assigned to this principal.
+			role := g.role
+			for i := len(history) - 2; g.revoked && role == "" && i >= 0; i-- {
+				role = history[i].role
+			}
+			out = append(out, PagePrincipal{k[1], role, slices.Clone(g.pages), g.revoked})
 		}
 	}
 	slices.SortFunc(out, func(a, b PagePrincipal) int { return strings.Compare(a.ID, b.ID) })

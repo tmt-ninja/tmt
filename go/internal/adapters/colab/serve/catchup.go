@@ -32,15 +32,26 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		return nil
 	}
 	positions, err := p.cursors(ctx, f, epoch)
-	if err != nil || f.Type == "ack" {
+	if err != nil {
 		return err
 	}
+	if f.Type == "ack" {
+		return p.acknowledge()
+	}
+	w := &p.output
+	w.Lock()
+	if w.active && (len(w.pending) != 0 || p.scope != f.scope) {
+		w.Unlock()
+		return colabstore.ErrResync
+	}
+	credit := frameWindow - w.outstanding
+	w.active = false
+	w.Unlock()
 	p.subscribed = false
 	p.scope = f.scope
 	// The client admits at most eight outstanding frames, including
 	// chunks. Keep the snapshot local and release the hub while waiting
 	// for credit so a stalled tab cannot block writers or other peers.
-	credit := 8
 	send := func(sc scope, kind string, fields object) error {
 		if credit == 0 {
 			if err := p.awaitCatchupAck(ctx, sc, epoch); err != nil {
@@ -237,6 +248,10 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 			return err
 		}
 	}
+	w.Lock()
+	w.active = true
+	w.outstanding = frameWindow - credit
+	w.Unlock()
 	p.subscribed = true
 	return nil
 }

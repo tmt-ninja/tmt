@@ -88,6 +88,8 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 		must(t, err)
 		var fields object
 		must(t, json.Unmarshal(raw, &fields))
+		// Live frames, including receipts, consume the same credit as catch-up.
+		send("ack", object{"cursors": []any{}})
 		return fields
 	}
 	// store sends the request over the link session, as the browser does.

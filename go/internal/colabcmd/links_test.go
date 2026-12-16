@@ -93,6 +93,25 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	if _, _, err := a.LinkReader(second, now); err != nil {
 		t.Fatal("replacement does not read", err)
 	}
+	for _, verb := range []string{"ls", "list"} {
+		listed := run("share", "link", verb, id[:8])
+		rows := listed["links"].([]any)
+		if len(listed) != 3 || listed["pageId"] != id || listed["membershipHead"].(object)["statementHash"] != reset["membershipHead"].(object)["statementHash"] || len(rows) != 2 {
+			t.Fatal("wrong page or membership head")
+		}
+		seen := map[string]bool{}
+		for _, raw := range rows {
+			row := raw.(object)
+			pages := row["pages"].([]any)
+			if len(row) != 4 || row["role"] != "viewer" || len(pages) != 1 || pages[0] != id {
+				t.Fatal("unexpected public link fields")
+			}
+			seen[row["id"].(string)] = row["revoked"].(bool)
+		}
+		if !seen[link] || seen[next] || len(seen) != 2 {
+			t.Fatal("listing lost replacement or revocation")
+		}
+	}
 	removed := run("share", "link", "remove", id, next, "--yes")
 	if removed["readerPath"] != nil || removed["linkId"] != next {
 		t.Fatal(removed)

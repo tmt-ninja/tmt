@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -125,7 +126,22 @@ type transfer struct {
 	data         []byte
 	deadline     time.Time
 }
+
+// The browser acknowledges each wire frame after ordered admission, including
+// partial chunks. A live publication can span many more frames than the
+// admission window. Never wait for an ACK while holding the shared hub.
+const frameWindow = 8
+
+type deliveryWindow struct {
+	sync.Mutex
+	active      bool
+	outstanding int
+	pending     [][]byte
+	bytes       int
+}
+
 type peer struct {
+	output         deliveryWindow
 	objects        mountedObjects
 	mintBatch      bool
 	server         *Server
@@ -218,13 +234,13 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		}
 		// A request already in flight can cross RESYNC_REQUIRED. It must
 		// not mutate the page while the client catches up on a new socket.
-		if needsHello && f.Type != "hello" {
+		if needsHello && f.Type != "hello" && f.Type != "ack" {
 			err = colabstore.ErrResync
 		} else {
 			ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
 			err = p.handle(ctx, f)
 			cancel()
-			if err == nil {
+			if err == nil && f.Type == "hello" {
 				needsHello = false
 			}
 		}
@@ -262,9 +278,49 @@ func (p *peer) send(sc scope, kind string, fields object) error {
 	if err != nil || len(raw) > frameLimit {
 		return colabstore.ErrCapacity
 	}
+	w := &p.output
+	w.Lock()
+	defer w.Unlock()
+	if w.active {
+		if w.outstanding == frameWindow {
+			// One signed publication can carry 200 envelopes and 4 MiB of
+			// updates, with two layers of base64 and per-entry proofs.
+			if len(w.pending) >= 1024 || w.bytes+len(raw) > 12<<20 {
+				p.conn.CloseNow()
+				return colabstore.ErrCapacity
+			}
+			w.pending = append(w.pending, raw)
+			w.bytes += len(raw)
+			return nil
+		}
+		w.outstanding++
+	}
+	return p.writeFrame(raw)
+}
+
+func (p *peer) writeFrame(raw []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	return p.conn.Write(ctx, websocket.MessageText, raw)
+}
+
+// Called only after authority, scope and cursor validation.
+func (p *peer) acknowledge() error {
+	w := &p.output
+	w.Lock()
+	defer w.Unlock()
+	if !w.active || w.outstanding == 0 {
+		return colabstore.ErrInvalid
+	}
+	if len(w.pending) == 0 {
+		w.outstanding--
+		return nil
+	}
+	raw := w.pending[0]
+	w.pending[0] = nil
+	w.pending = w.pending[1:]
+	w.bytes -= len(raw)
+	return p.writeFrame(raw)
 }
 
 func (p *peer) handle(ctx context.Context, f frame) error {
@@ -308,7 +364,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		return colabstore.ErrDenied
 	}
-	if p.partial != nil || f.Type == "chunk" {
+	if (p.partial != nil && f.Type != "ack") || f.Type == "chunk" {
 		return p.chunk(ctx, f)
 	}
 	switch f.Type {

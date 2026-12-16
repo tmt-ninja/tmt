@@ -202,6 +202,27 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 		return colabstore.ErrInvalid
 	}
 	verb, selector, args := args[0], args[1], args[2:]
+	if verb == "ls" || verb == "list" {
+		if len(args) != 0 || yes {
+			return colabstore.ErrInvalid
+		}
+		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			catalog, err := o.Store.Catalog(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			id, err := resolvePage(catalog, selector)
+			if err != nil {
+				return err
+			}
+			v, err := o.Read(ctx, id)
+			if err != nil {
+				return err
+			}
+			detail := v.ManagementDetail()
+			return c.print(object{"pageId": id, "membershipHead": detail["membershipHead"], "links": detail["links"]})
+		})
+	}
 	var link, role, linkID string
 	if verb == "remove" || verb == "reset" {
 		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) {

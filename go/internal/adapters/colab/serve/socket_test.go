@@ -1212,3 +1212,132 @@ func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testin
 		t.Fatal("unverified membership head")
 	}
 }
+
+// A single CLI publication can exceed the browser's entire receive window.
+// Withhold credit for its first eight frames, then admit one frame at a time.
+func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	c.SetReadLimit(frameLimit)
+	f.hello(t, c, 4)
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	ack := func() { f.send(t, c, "ack", object{"cursors": []any{}}) }
+	ack()
+	var source strings.Builder
+	for i := range 24576 {
+		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
+		fmt.Fprintf(&source, "%x", sum)
+	}
+	// The serve combines this wide batch before the command returns.
+	// Retain the signed entries as the oracle for the pre-compaction frames.
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	pub, err := f.owner.PrepareContent(t.Context(), v, f.local, id(71), colabdecoder.ContentEdit{Source: source.String()})
+	must(t, err)
+	body, err := pub.LocalWrite()
+	must(t, err)
+	done := make(chan error, 1)
+	go func() {
+		code, _, err := Post(t.Context(), f.root, local+"page-publish", body)
+		if err == nil && code != 200 {
+			err = fmt.Errorf("publish status %d", code)
+		}
+		done <- err
+	}()
+	var frames []object
+	read := func() object {
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		_, raw, err := c.Read(ctx)
+		must(t, err)
+		var msg object
+		must(t, json.Unmarshal(raw, &msg))
+		return msg
+	}
+	for range frameWindow {
+		frames = append(frames, read())
+	}
+	select {
+	case err := <-done:
+		must(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled reader blocked publication")
+	}
+	f.hub.Lock()
+	var pending int
+	for p := range f.peers {
+		p.output.Lock()
+		pending = len(p.output.pending)
+		p.output.Unlock()
+	}
+	f.hub.Unlock()
+	if pending == 0 {
+		t.Fatal("no backpressure on wide publication")
+	}
+	for range pending {
+		ack()
+		frames = append(frames, read())
+	}
+	for range frameWindow {
+		ack()
+	}
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	var job struct {
+		SignedJob colabmodel.SignedJob
+		Packet    string
+	}
+	must(t, json.Unmarshal(body, &job))
+	packet, ok := colabmodel.Binary(job.Packet, job.SignedJob.Manifest.PacketBytes)
+	if !ok {
+		t.Fatal("invalid publication packet")
+	}
+	public := colabmodel.SigningPublicKey(f.local.Seed)
+	updates, err := job.SignedJob.Verify(packet, public[:])
+	must(t, err)
+	for i, env := range updates {
+		entry := job.SignedJob.Manifest.Entries[i]
+		if len(frames) == 0 || frames[0]["type"] != "broadcast" || frames[0]["seq"] != entry.Seq || frames[0]["envelopeHash"] != entry.EnvelopeHash {
+			t.Fatal("missing or reordered publication", entry.Seq)
+		}
+		envelope := frames[0]["envelope"]
+		frames = frames[1:]
+		data := env.Bytes()
+		if len(data) <= chunkSize {
+			if envelope != encode(data) {
+				t.Fatal("changed inline envelope", entry.Seq)
+			}
+			continue
+		}
+		count := (len(data) + chunkSize - 1) / chunkSize
+		for n := range count {
+			if len(frames) == 0 || frames[0]["type"] != "chunk" || frames[0]["index"] != float64(n) || frames[0]["count"] != float64(count) || frames[0]["envelopeHash"] != entry.EnvelopeHash || frames[0]["objectId"] != envelope.(object)["objectId"] {
+				t.Fatal("incorrect chunk", entry.Seq, n)
+			}
+			if frames[0]["bytes"] != encode(data[n*chunkSize:min((n+1)*chunkSize, len(data))]) {
+				t.Fatal("changed bytes", entry.Seq, n)
+			}
+			frames = frames[1:]
+		}
+	}
+	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+		cp, ok := snap.Streams[f.local.ID].Checkpoints[ns]
+		if !ok || len(frames) == 0 || frames[0]["type"] != "checkpoint" || frames[0]["namespace"] != string(ns) || frames[0]["envelopeHash"] != encode(cp.Hash[:]) {
+			t.Fatal("missing paired checkpoint notice", ns)
+		}
+		frames = frames[1:]
+	}
+	if len(frames) != 0 {
+		t.Fatal("extra frames", len(frames))
+	}
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	v, err = f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != source.String() {
+		t.Fatal("publication changed the source")
+	}
+}
