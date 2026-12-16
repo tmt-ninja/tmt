@@ -62,7 +62,15 @@ func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcom
 	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
 	publicationReceipt(receipt, out)
 	if blocksReceipt != nil {
-		receipt["ops"], receipt["droppedHunks"] = blocksReceipt.Ops, blocksReceipt.Dropped
+		receipt["ops"] = blocksReceipt.Ops
+		if ids, ok := receipt["blockIds"].([]string); ok {
+			for _, op := range blocksReceipt.Ops {
+				if op["op"] == "insert" || op["op"] == "table.add-row" {
+					ids = append(ids, op["id"])
+				}
+			}
+			receipt["blockIds"], receipt["droppedHunks"] = ids, blocksReceipt.Dropped
+		}
 	}
 	return c.print(receipt)
 }
@@ -169,6 +177,9 @@ func (c *command) selectAgent(selector string) (object, bool, error) {
 }
 
 func (c *command) question(ctx context.Context, verb, selector string, args []string) error {
+	if verb == "reask" {
+		return c.reask(ctx, selector, args)
+	}
 	if (verb == "ls" || verb == "list") && len(args) == 0 {
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 			catalog, err := o.Store.Catalog(ctx, o.Key)
@@ -269,4 +280,43 @@ func publicationReceipt(receipt object, out *colabstore.Outcome) {
 		receipt["streamId"], receipt["count"] = out.Key.StreamID, out.Count
 		receipt["seq"], receipt["envelopeHash"] = out.Position.Seq, out.Position.Hash
 	}
+}
+
+// Reasking edits a structured question in place. The block owner records
+// the previous round and validates the merged props before publication.
+func (c *command) reask(ctx context.Context, id string, args []string) error {
+	if len(args) == 2 && strings.HasPrefix(args[1], "--file=") {
+		args = []string{args[0], "--file", strings.TrimPrefix(args[1], "--file=")}
+	}
+	if len(args) != 3 || args[1] != "--file" || args[2] == "-" {
+		return errInputInvalid
+	}
+	raw, err := readSource(c.stdin, args[2])
+	if err != nil {
+		return err
+	}
+	value, err := decodeInput(raw)
+	fields, ok := value.(object)
+	if err != nil || !ok {
+		return colabstore.ErrInvalid
+	}
+	invalid := fmt.Errorf("%w: A round file is JSON with any of title, description, kind, choices and other. Nothing was written.", errInputInvalid)
+	if len(fields) == 0 {
+		return invalid
+	}
+	op := object{"op": "reask", "id": args[0]}
+	for key, value := range fields {
+		switch key {
+		case "title":
+			op["text"] = value
+			delete(fields, key)
+		case "kind", "description", "choices", "other":
+		default:
+			return invalid
+		}
+	}
+	if len(fields) > 0 {
+		op["props"] = fields
+	}
+	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": []any{op}}, object{})
 }

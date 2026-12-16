@@ -7,8 +7,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func decodeInput(s string) (any, error) {
@@ -99,7 +100,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	op := object{"op": verb}
 	switch verb {
 	case "insert":
-	case "move", "delete", "restore", "text", "retype", "reask", "props":
+	case "table", "move", "delete", "restore", "text", "retype", "reask", "props":
 		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) && !isReference(args[0]) {
 			return nil, colabstore.ErrInvalid
 		}
@@ -108,10 +109,30 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	default:
 		return nil, colabstore.ErrInvalid
 	}
+	if verb == "table" {
+		if len(args) == 0 {
+			return nil, errInputInvalid
+		}
+		op["action"], args = args[0], args[1:]
+	}
 	for len(args) > 0 {
 		// --key=value is the same as --key value, for a value that starts with --.
 		if name, value, joined := strings.Cut(args[0], "="); joined && strings.HasPrefix(name, "--") {
 			args = append([]string{name, value}, args[1:]...)
+		}
+		if args[0] == "--first" && (verb == "insert" || verb == "move" || verb == "table") {
+			if _, dup := op["after"]; dup {
+				return nil, errInputInvalid
+			}
+			op["after"], args = nil, args[1:]
+			continue
+		}
+		if args[0] == "--hide-narrow" && verb == "table" {
+			if op["hideNarrow"] != nil {
+				return nil, errInputInvalid
+			}
+			op["hideNarrow"], args = true, args[1:]
+			continue
 		}
 		if args[0] == "--clear" && verb == "text" {
 			if _, dup := op["clear"]; dup {
@@ -120,7 +141,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			op["clear"], args = true, args[1:]
 			continue
 		}
-		if args[0] == "--no-markdown" && *markdown && (verb == "insert" || verb == "text") {
+		if args[0] == "--no-markdown" && *markdown && (verb == "insert" || verb == "text" || verb == "table") {
 			*markdown, args = false, args[1:]
 			continue
 		}
@@ -163,7 +184,35 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		}
 		args = args[2:]
 		switch key {
-		case "id", "type", "text", "parent", "after", "cell", "find", "replace":
+		case "row", "column", "name", "width":
+			if verb != "table" || key == "width" && value != "auto" && value != "narrow" {
+				return nil, errInputInvalid
+			}
+			op[key] = value
+		case "cell":
+			switch verb {
+			case "text":
+				op[key] = value
+			case "table":
+				name, text, ok := strings.Cut(value, "=")
+				if !ok || name == "" {
+					return nil, errInputInvalid
+				}
+				cells, _ := op["cells"].(object)
+				if cells == nil {
+					cells = object{}
+					op["cells"] = cells
+				}
+				cells[name] = text
+			default:
+				return nil, errInputInvalid
+			}
+		case "level":
+			if verb != "retype" || value != "2" && value != "3" {
+				return nil, errInputInvalid
+			}
+			op[key] = json.Number(value)
+		case "id", "type", "text", "parent", "after", "find", "replace":
 			op[key] = value
 		case "mark", "value", "from", "to":
 			if verb != "text" {
@@ -176,11 +225,18 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 				return nil, err
 			}
 			op[key] = v
-		case "file", "base-file":
-			if verb != "text" {
-				return nil, colabstore.ErrInvalid
+		case "text-file", "file", "base-file":
+			var k string
+			switch {
+			case verb == "insert" && key == "text-file":
+				k = "text"
+			case verb == "text" && key == "file":
+				k = "set"
+			case key == "base-file" && (verb == "text" || verb == "table" && op["action"] == "set-cell"):
+				k = "base"
+			default:
+				return nil, errInputInvalid
 			}
-			k := map[string]string{"file": "set", "base-file": "base"}[key]
 			if _, ok := op[k]; ok {
 				return nil, colabstore.ErrInvalid
 			}
@@ -191,6 +247,27 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			op[k] = v
 		default:
 			return nil, colabstore.ErrInvalid
+		}
+	}
+	switch verb {
+	case "table":
+		if err := tableOperation(op); err != nil {
+			return nil, err
+		}
+	case "insert":
+		kind, _ := op["type"].(string)
+		if !colabschema.InsertableBlock(kind) {
+			return nil, errInputInvalid
+		}
+	case "retype":
+		switch op["type"] {
+		case "heading":
+		case "paragraph", "list", "todo", "callout", "code":
+			if op["level"] != nil {
+				return nil, fmt.Errorf("%w: --level goes with --type heading.", errInputInvalid)
+			}
+		default:
+			return nil, errInputInvalid
 		}
 	}
 	if verb == "text" && (op["mark"] != nil || op["clear"] != nil) {
@@ -244,7 +321,27 @@ func (c *command) block(ctx context.Context, args []string) error {
 		return colabstore.ErrInvalid
 	}
 	verb, id := args[0], args[1]
-	if (verb == "get" || verb == "link") && len(args) == 3 || verb == "ls" {
+	if verb == "list" {
+		verb = "ls"
+	}
+	if verb == "get" && len(args) >= 3 || verb == "link" && len(args) == 3 || verb == "ls" {
+		opts := map[string]string{}
+		if verb == "get" {
+			for tail := args[3:]; len(tail) > 0; {
+				key, value, joined := strings.Cut(tail[0], "=")
+				tail = tail[1:]
+				if _, dup := opts[key]; dup || key != "--cell" && key != "--write-text" {
+					return errInputInvalid
+				}
+				if !joined {
+					if len(tail) == 0 || strings.HasPrefix(tail[0], "--") {
+						return errInputInvalid
+					}
+					value, tail = tail[0], tail[1:]
+				}
+				opts[key] = value
+			}
+		}
 		all, topics := slices.Contains(args[2:], "--all"), slices.Contains(args[2:], "--topics")
 		if verb == "ls" {
 			for _, arg := range args[2:] {
@@ -298,7 +395,16 @@ func (c *command) block(ctx context.Context, args []string) error {
 			}
 			shown := maps.Clone(b)
 			text, _ := shown["text"].(object)
+			if col, ok := opts["--cell"]; ok {
+				cells, _ := shown["cells"].(object)
+				text, _ = cells[col].(object)
+			}
 			base, _ := text["s"].(string)
+			if path, ok := opts["--write-text"]; ok {
+				if err := os.WriteFile(path, []byte(base), 0600); err != nil {
+					return err
+				}
+			}
 			shown["id"], shown["base"], shown["depth"] = key, base, 0
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
 		})
@@ -308,19 +414,19 @@ func (c *command) block(ctx context.Context, args []string) error {
 		if len(args) != 3 || !colabmodel.ValidGeneratedID(args[2]) {
 			return errInputInvalid
 		}
-		return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": []any{}, "attachments": object{"remove": []any{args[2]}}}, object{})
+		return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": []any{}, "attachments": object{"remove": []any{args[2]}}}, object{"blockIds": []string{}})
 	}
 	ops, err := c.blockOps(verb, args[2:])
 	if err != nil {
 		return err
 	}
-	ids := []string{}
+
 	for _, raw := range ops {
 		op, ok := raw.(object)
 		if !ok {
 			return colabstore.ErrInvalid
 		}
-		if op["op"] == "insert" || op["op"] == "table.add-row" {
+		if op["op"] == "insert" {
 			if _, exists := op["id"]; !exists {
 				op["id"] = newID()
 			}
@@ -328,10 +434,9 @@ func (c *command) block(ctx context.Context, args []string) error {
 			if !colabmodel.ValidGeneratedID(key) {
 				return colabstore.ErrInvalid
 			}
-			ids = append(ids, key)
 		}
 	}
-	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": ids})
+	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": []string{}})
 }
 
 func isReference(value string) bool {
@@ -413,5 +518,42 @@ func markFormat(op object) error {
 		delete(op, key)
 	}
 	op["format"] = format
+	return nil
+}
+
+// tableOperation turns the flat CLI flags into the schema's table operation.
+func tableOperation(op object) error {
+	var required []string
+	switch op["action"] {
+	case "add-row":
+		if _, given := op["row"]; !given {
+			op["row"] = newID()
+		}
+	case "remove-row":
+		required = []string{"row"}
+	case "set-cell":
+		required = []string{"row", "column", "text"}
+	case "add-column", "rename-column":
+		required = []string{"column", "name"}
+	case "move-column", "remove-column":
+		required = []string{"column"}
+	default:
+		return errInputInvalid
+	}
+	for _, key := range required {
+		if _, given := op[key]; !given {
+			return fmt.Errorf("%w: %s needs --%s.", errInputInvalid, op["action"], key)
+		}
+	}
+	if op["action"] == "add-column" {
+		column := object{"id": op["column"]}
+		for _, key := range []string{"name", "width", "hideNarrow"} {
+			if v, ok := op[key]; ok {
+				column[key] = v
+				delete(op, key)
+			}
+		}
+		op["column"] = column
+	}
 	return nil
 }
