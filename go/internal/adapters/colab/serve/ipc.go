@@ -288,7 +288,13 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
 	}
 	if err == nil {
-		s.refreshPeers(ctx, "")
+		// Archiving changes editing rights without ending read access or
+		// changing the epoch. Reopen only this page on the new policy.
+		var resyncPage string
+		if m.Operation == "page.archive" || m.Operation == "page.unarchive" {
+			resyncPage = m.Page
+		}
+		s.refreshPeers(ctx, "", resyncPage)
 		switch m.Operation {
 		case "page.share":
 			// A narrowing also revokes links and advances epochs: the
@@ -304,7 +310,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) 
 // refreshPeers runs under the hub lock after membership changes. A link
 // can rotate more pages than the request names. Tell remaining paired
 // owners to reopen on the new epoch instead of resuming their old cursors.
-func (s *Server) refreshPeers(ctx context.Context, revoked string) {
+func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string) {
 	for p := range s.peers {
 		if revoked != "" && p.device.ID == revoked {
 			p.conn.CloseNow()
@@ -315,9 +321,11 @@ func (s *Server) refreshPeers(ctx context.Context, revoked string) {
 		}
 		err := p.admit(ctx, p.scope)
 		if err == nil {
-			continue
-		}
-		if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
+			if p.scope.Page != resyncPage {
+				continue
+			}
+			_ = p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"})
+		} else if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
 			_ = p.send(p.scope, "error", object{"code": "STALE_EPOCH"})
 		}
 		p.conn.CloseNow()
@@ -461,7 +469,7 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if err != nil {
 		return nil, err
 	}
-	s.refreshPeers(ctx, "")
+	s.refreshPeers(ctx, "", "")
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
 		return nil, colabstore.ErrInvalid
@@ -507,7 +515,7 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 	if err != nil {
 		return nil, err
 	}
-	s.refreshPeers(ctx, "")
+	s.refreshPeers(ctx, "", "")
 	return managementAck(m.ID, json.RawMessage(data))
 }
 

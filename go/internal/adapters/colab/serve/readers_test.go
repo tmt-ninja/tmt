@@ -272,6 +272,37 @@ func TestNarrowingOtherPageEndsIdleLinkReader(t *testing.T) {
 	f.session(t, r, 403)
 }
 
+func TestArchiveAndRestoreResyncOnlyTheAffectedPage(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.managePage(t, id(10), "page.create", object{"pageId": id(10), "title": "Other", "source": "other"})
+	for _, action := range []string{"page.archive", "page.unarchive"} {
+		tabs := []*websocket.Conn{f.dial(t, 4), f.dial(t, 4)}
+		for _, c := range tabs {
+			f.hello(t, c, 4)
+			f.send(t, c, "usage", object{})
+			receive(t, c, "usageresult")
+		}
+		f.managePage(t, id(10), action, object{"pageId": id(10)})
+		for _, c := range tabs {
+			f.send(t, c, "usage", object{})
+			receive(t, c, "usageresult")
+		}
+		f.manage(t, action, object{"pageId": id(1)})
+		for _, c := range tabs {
+			if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" || got["page"] != id(1) {
+				t.Fatal(action, got)
+			}
+		}
+		snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+		must(t, err)
+		if snap.Authority.Policy.Archived != (action == "page.archive") {
+			t.Fatal("wrong stored policy after", action)
+		}
+	}
+}
+
 func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
 	f := start(t)
 	f.create(t)
