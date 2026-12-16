@@ -10,8 +10,7 @@ import (
 
 // The Workspace snapshots window's jobs, input and results (board/recovery
 // mod.rs, input.rs and load.rs). Input emits typed jobs; Core owns every
-// effect, and the lane runs them. Built-in member previews and restores
-// join with the built-in member reader.
+// effect, and the lane runs them.
 
 type recoveryJobKind int
 
@@ -30,6 +29,8 @@ type recoveryJob struct {
 	name       *string
 	digest     string
 	layoutOnly bool
+	fresh      bool
+	members    []recoveryMember
 }
 
 func (j recoveryJob) writes() bool {
@@ -47,7 +48,9 @@ func (j recoveryJob) argv() []string {
 	}
 	if j.kind == recoveryJobRestore {
 		argv = append(argv, "--expect", j.digest)
-		if j.layoutOnly {
+		if j.fresh {
+			argv = append(argv, "--fresh")
+		} else if j.layoutOnly {
 			argv = append(argv, "--layout-only")
 		}
 	}
@@ -91,14 +94,16 @@ func runRecoveryJob(core *Core, job recoveryJob) (*recoveryOutcome, *SquadError)
 	var value any
 	success := true
 	if job.kind == recoveryJobRestore {
-		// Core's layout phase has its own 30s budget; permit the result and cleanup.
-		document, ok, err := core.JSONFinished(job.argv(), 60*time.Second)
+		// Allow time for reporting after Core's 30s layout or 2m member budget.
+		within := 60 * time.Second
+		if job.store.builtin {
+			within = 150 * time.Second
+		}
+		document, ok, err := core.JSONFinished(job.argv(), within)
 		if err != nil {
 			return nil, err
 		}
 		value, success = document, ok
-	} else if job.kind == recoveryJobShow && job.store != nil && job.store.builtin {
-		return nil, newError("SQUAD_NOT_PORTED", "Built-in member previews are not available in this build yet; tmt workspace show --host pty lists them.")
 	} else {
 		document, err := core.JSON(job.argv()...)
 		if err != nil {
@@ -119,6 +124,9 @@ func runRecoveryJob(core *Core, job recoveryJob) (*recoveryOutcome, *SquadError)
 		return nil, recoveryInvalid()
 	}
 	version, _ := U64(document.Get("version"))
+	if job.store != nil && job.store.builtin && (job.kind == recoveryJobShow || job.kind == recoveryJobRestore) {
+		return builtinRecovery(document, job, success)
+	}
 	switch job.kind {
 	case recoveryJobList:
 		inventory := decodeRecoveryInventory(document)
@@ -189,9 +197,6 @@ func runRecoveryJob(core *Core, job recoveryJob) (*recoveryOutcome, *SquadError)
 			return nil, recoveryInvalid()
 		}
 		return &recoveryOutcome{removed: true}, nil
-	}
-	if job.store.builtin {
-		return nil, newError("SQUAD_NOT_PORTED", "Built-in member restores are not available in this build yet.")
 	}
 	if !job.layoutOnly && document.Get("revival") == nil {
 		return nil, recoveryInvalid()
@@ -316,6 +321,9 @@ func (c *recoveryController) shown(preview *recoveryPreview) {
 		}
 	}
 	c.details, c.detailPage, c.preview = recoveryTopology(preview), 0, preview
+	if preview.members != nil {
+		c.details = memberDetails(preview.members, c.fresh)
+	}
 }
 
 // stepList moves the list selection to the next snapshot below.
@@ -340,8 +348,12 @@ func (c *recoveryController) selection() *recoveryJob {
 	if c.preview == nil || entry == nil || !sameOptional(entry.selector(), c.preview.name) {
 		return nil
 	}
-	return &recoveryJob{kind: recoveryJobRestore, store: &recoveryStore{socket: c.preview.socket}, name: c.preview.name,
-		digest: c.preview.digest, layoutOnly: c.layoutOnly}
+	store := recoveryStore{socket: c.preview.socket, builtin: c.preview.members != nil}
+	if c.store == nil || *c.store != store || c.preview.digest != entry.digest {
+		return nil
+	}
+	return &recoveryJob{kind: recoveryJobRestore, store: &store, name: c.preview.name,
+		digest: c.preview.digest, layoutOnly: !store.builtin && c.layoutOnly, fresh: store.builtin && c.fresh, members: c.preview.members}
 }
 
 // close hides the window; open shows it again where it was.
@@ -414,7 +426,11 @@ func (c *recoveryController) loaded(task *recoveryTask, outcome *recoveryOutcome
 			c.screen = recoveryList
 		} else {
 			c.screen, c.restored, c.formFocus = recoveryResults, nil, true
-			text := err.Code + ": " + err.Message + ". Inspect the original socket and live resources before deciding any further action; no automatic retry."
+			target := "the original socket and live resources"
+			if task.job.store.builtin {
+				target = "the built-in members"
+			}
+			text := err.Code + ": " + err.Message + ". Inspect " + target + " before deciding any further action; no automatic retry."
 			c.unknown = &text
 		}
 		// One fresh read after a restore failure.
@@ -447,7 +463,11 @@ func (c *recoveryController) loaded(task *recoveryTask, outcome *recoveryOutcome
 	case outcome.restored != nil:
 		c.screen, c.details, c.detailPage, c.formFocus = recoveryResults, recoveryResultNotes(outcome.restored), 0, true
 		c.restored, c.preview, c.unknown = outcome.restored, nil, nil
-		c.notice = "Created resources remain. Startup requested is not conversation confirmed; nothing is rolled back or retried."
+		if outcome.restored.members != nil {
+			c.notice = "Running members were left alone. Nothing is retried automatically."
+		} else {
+			c.notice = "Created resources remain. Startup requested is not conversation confirmed; nothing is rolled back or retried."
+		}
 	}
 	return nil
 }
@@ -480,7 +500,13 @@ func (c *recoveryController) choose(id string) *recoveryTask {
 		}
 		c.panel, c.formFocus = newPickerState(nil), true
 	case id == "mode":
-		c.layoutOnly, c.confirmation = !c.layoutOnly, false
+		c.confirmation = false
+		if c.preview != nil && c.preview.members != nil {
+			c.fresh = !c.fresh
+			c.details = memberDetails(c.preview.members, c.fresh)
+		} else {
+			c.layoutOnly = !c.layoutOnly
+		}
 	case id == "review" && c.task == nil:
 		if c.confirmation = c.selection() != nil; c.confirmation {
 			c.screen, c.panel = recoveryConfirm, newPickerState(nil)
