@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"io"
 	"os"
 	"slices"
@@ -115,6 +116,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 	if len(args) >= 2 && args[0] == "patch" {
 		return c.patch(ctx, args[1], args[2:])
+	}
+	if len(args) >= 2 && args[0] == "check" {
+		return c.pageCheck(ctx, args[1:])
 	}
 	if len(args) == 0 {
 		return errors.New("missing page command")
@@ -272,7 +276,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			return invalid
 		}
 		switch name {
-		case "--html", "--structured", "--no-open", "--open":
+		case "--html", "--structured", "--no-open", "--open", "--strict":
 			fields[name] = "true"
 		case "--title", "--layout", "--reason", "--file", "--project":
 			if len(args) == 0 {
@@ -285,6 +289,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		}
 	}
 	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType, Project: fields["--project"]}
+	var checks pagecheck.Report
 	if _, named := fields["--project"]; named && !colabstore.ValidProject(req.Project) {
 		return errors.New("Invalid project name.")
 	}
@@ -309,7 +314,17 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			return err
 		}
 		req.Source = raw
-	} else if reason != "" || kind != "" || file != "" {
+		// A new page has no attachments yet: every reference is unresolved.
+		report, err := pagecheck.Check(raw)
+		if err != nil {
+			return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
+		}
+		report.ResolveReferences(make([]int, len(report.References)))
+		if fields["--strict"] != "" && len(report.Findings) > 0 {
+			return checkRefused(report, reportJSON(report, len(raw)), "The page")
+		}
+		checks = report
+	} else if reason != "" || kind != "" || file != "" || fields["--strict"] != "" {
 		return invalid
 	}
 	if fields["--open"] != "" && fields["--no-open"] != "" {
@@ -324,6 +339,8 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	if fields["--open"] != "" && out["link"] != nil {
 		out["opened"] = serve.Launch(c.core, c.stop.Load, out["path"].(string)) == nil
 	}
+	out["warnings"] = findingsJSON(checks.Findings)
+	out["hints"] = reportJSON(checks, 0)["hints"]
 	return c.print(out)
 }
 

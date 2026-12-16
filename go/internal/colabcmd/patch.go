@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"io"
 	"os"
 	"sort"
@@ -117,7 +118,13 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	}
 	flags := map[string]string{}
 	var finds, replacements []string
+	strict := false
 	for len(args) > 0 {
+		if args[0] == "--strict" && !strict {
+			strict = true
+			args = args[1:]
+			continue
+		}
 		if len(args) < 2 {
 			return errPatch
 		}
@@ -171,6 +178,9 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	}
 	operation := newID()
 	publisher := serve.PublisherLabel(c.core, c.stop.Load)
+	var findings []pagecheck.Finding
+	var removed, base int
+	var large bool
 	out, err := serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		var edit colabdecoder.ContentEdit
 		meta, _ := v.Content["meta"].(object)
@@ -201,6 +211,19 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		if len(edit.Source) > 2<<20 {
 			return edit, colabstore.ErrCapacity
 		}
+		// The markup check the write prints as warnings, or refuses on
+		// under --strict before anything is committed.
+		report, e := pagecheck.Check(edit.Source)
+		if e != nil {
+			return edit, colabstore.ErrCapacity
+		}
+		report.ResolveReferences(documentMatches(v, report.References))
+		if strict && len(report.Findings) > 0 {
+			return edit, checkRefused(report, reportJSON(report, len(edit.Source)), "The page")
+		}
+		findings = report.Findings
+		removed, large = largeRewrite(source, edit.Source)
+		base = len(source)
 		edit.PublisherAgent = publisher
 		return edit, nil
 	})
@@ -209,5 +232,10 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	}
 	receipt := object{"operationId": operation, "pageId": id, "revision": out.Revision, "changed": out.Status == "committed"}
 	publicationReceipt(receipt, out)
+	warnings := findingsJSON(findings)
+	if large && receipt["changed"] == true {
+		warnings = append(warnings, object{"code": "large-patch", "message": fmt.Sprintf("This patch replaced %d of %d source bytes (more than half). Prefer smaller anchored patches; use several unique ranges in one commit.", removed, base)})
+	}
+	receipt["warnings"] = warnings
 	return c.print(receipt)
 }

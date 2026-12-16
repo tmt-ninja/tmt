@@ -85,6 +85,18 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.As(err, &diagrams) {
 			code = "COLAB_INPUT_INVALID"
 		}
+		// A page check refusal carries its whole report, on stdout as Rust
+		// prints it, so a script reads the findings with the error.
+		var checked *checkRefusal
+		if errors.As(err, &checked) {
+			if c.json {
+				checked.report["error"] = object{"code": checked.code, "message": checked.message}
+				json.NewEncoder(stdout).Encode(checked.report)
+			} else {
+				fmt.Fprintln(stderr, checked.code+":", checked.message)
+			}
+			return 1
+		}
 		if c.json {
 			failure := object{"code": code, "message": msg}
 			if diagrams != nil {
