@@ -319,6 +319,143 @@ describe('complete trusted-main verification', () => {
     }
   });
 
+  it('reuses only complete successful merge-group jobs bound to this main SHA', () => {
+    const run = {
+      id: 100,
+      event: 'merge_group',
+      path: '.github/workflows/ci.yml',
+      head_branch: 'gh-readonly-queue/main/pr-12-base',
+      head_sha: context.sha,
+      run_attempt: 1,
+      status: 'completed',
+      conclusion: 'success',
+    };
+    const names = [
+      'Go checks',
+      'Native dependency notices',
+      'Native process shard 1/2',
+      'Native process shard 2/2',
+      'Unit tests',
+      'Retained tooling tests',
+      'Shell and release subprocess tests',
+      'Packed install (Linux glibc + musl arm64)',
+      'Packed install (Linux glibc + musl x64)',
+      'Docker E2E',
+      'Docker E2E shard 1/3',
+      'Docker E2E shard 2/3',
+      'Docker E2E shard 3/3',
+    ];
+    const rows = names.map((name) => ({
+      name,
+      run_id: 100,
+      head_sha: context.sha,
+      status: 'completed',
+      conclusion: 'success',
+    }));
+    function read(candidate = run, jobs = rows, count = jobs.length) {
+      const output = capture();
+      runCiScope(['main-admit'], {
+        cwd: '/unused',
+        env: {
+          GITHUB_REPOSITORY: context.repository,
+          GITHUB_EVENT_NAME: 'push',
+          GITHUB_REF: context.ref,
+          GITHUB_SHA: context.sha,
+        },
+        stdout: output,
+        stderr: capture(),
+        request(route) {
+          if (route === 'git/ref/heads/main') return { object: { sha: context.sha } };
+          if (
+            route ===
+            `actions/workflows/ci.yml/runs?event=merge_group&head_sha=${context.sha}&per_page=2`
+          )
+            return { total_count: 1, workflow_runs: [candidate] };
+          if (route === 'actions/runs/100/attempts/1/jobs?per_page=100')
+            return { total_count: count, jobs };
+          throw new Error('no evidence');
+        },
+      });
+      return /^reused=(.*)$/m.exec(output.text())![1];
+    }
+    const reused = read();
+    const ids = [
+      'go-checks',
+      'native-notices',
+      'native-process-shard-1',
+      'native-process-shard-2',
+      'unit-tooling',
+      'unit-release',
+      'packed-native-install',
+      'docker-e2e',
+      'docker-e2e-shard-1',
+      'docker-e2e-shard-2',
+      'docker-e2e-shard-3',
+    ];
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/ci.yml', import.meta.url),
+      'utf8'
+    );
+    for (const id of MAIN_FULL_JOBS) {
+      const job = workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
+      const condition = /^    if: (.*)$/m.exec(job)?.[1] ?? '';
+      expect(condition.includes('outputs.reused'), id).toBe(ids.includes(id));
+      if (ids.includes(id)) {
+        expect(condition).toContain(`!contains(needs.changes.outputs.reused, '|${id}|')`);
+        if (id !== 'docker-e2e')
+          expect(workflow).toContain(
+            `needs.${id}.result == 'skipped' && contains(needs.changes.outputs.reused, '|${id}|') && 'success' || needs.${id}.result`
+          );
+      }
+    }
+    expect(reused.split('|').filter(Boolean).sort()).toEqual(ids.sort());
+    for (const change of [
+      { head_sha: 'b'.repeat(40) },
+      { event: 'push' },
+      { path: 'another.yml' },
+      { conclusion: 'failure' },
+      { status: 'in_progress' },
+      { head_branch: 'main' },
+      { run_attempt: 2 },
+    ])
+      expect(read({ ...run, ...change })).toBe('');
+    expect(read(run, rows, 101)).toBe('');
+    expect(read(run, rows.slice(1))).toBe('|native-notices|');
+    expect(read(run, [...rows, rows[2]])).not.toContain('|native-process-shard-1|');
+    for (const change of [
+      { head_sha: 'b'.repeat(40) },
+      { run_id: 101 },
+      { conclusion: 'failure' },
+      { conclusion: 'cancelled' },
+      { conclusion: 'skipped' },
+      { status: 'queued' },
+    ]) {
+      const partial = read(
+        run,
+        rows.map((row) => ({
+          ...row,
+          ...(row.name === 'Unit tests' || row.name.endsWith('arm64)') || row.name.endsWith('2/3')
+            ? change
+            : {}),
+        }))
+      );
+      expect(partial).not.toMatch(/unit-|packed-|docker-/);
+    }
+    const needs = completeNeeds();
+    needs.changes.outputs!.reused = reused;
+    for (const id of ids) needs[id].result = 'skipped';
+    expect(mainFullGatePasses(context, needs)).toBe(true);
+    for (const id of MAIN_FULL_JOBS) {
+      for (const result of ['failure', 'cancelled', ids.includes(id) ? 'success' : 'skipped'])
+        expect(mainFullGatePasses(context, { ...needs, [id]: { ...needs[id], result } }), id).toBe(
+          false
+        );
+    }
+    needs.changes.outputs!.reused += '|go-tests|';
+    needs['go-tests'].result = 'skipped';
+    expect(mainFullGatePasses(context, needs)).toBe(false);
+  });
+
   it('wires main admission and aggregate through injected reads and explicit outputs', () => {
     const env = {
       GITHUB_REPOSITORY: context.repository,
@@ -393,6 +530,30 @@ describe('complete trusted-main verification', () => {
       })
     ).toThrow(uncertain);
     expect(writes).toBe(1);
+  });
+
+  it('retries a timed-out jobs read inside the visibility budget but never retries a POST', () => {
+    let reads = 0;
+    let writes = 0;
+    const timeout = Object.assign(new Error('gh timeout'), { code: 'ETIMEDOUT' });
+    expect(() =>
+      notifyMainFullFailure(
+        context,
+        (route, method) => {
+          if (route.startsWith('actions/')) {
+            if (++reads === 1) throw timeout;
+            return { total_count: 1, jobs: [job(1, 'failure')] };
+          }
+          if (method === 'POST') {
+            writes++;
+            throw timeout;
+          }
+          return [];
+        },
+        { sleep: () => {} }
+      )
+    ).toThrow('gh timeout');
+    expect([reads, writes]).toEqual([2, 1]);
   });
 
   it('recovers an initially empty attempt-2 inventory and names the unacquired cancelled job (#6071)', () => {
@@ -615,7 +776,9 @@ describe('complete trusted-main verification', () => {
     expect(workflow).toContain(
       "'ci-main-verification' || format('ci-{0}', github.event.pull_request.number || github.ref)"
     );
-    expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(workflow).toContain(
+      "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
+    );
     expect(workflow).toContain(
       "if: steps.event.outputs.verify != 'true' && github.event_name != 'push'"
     );
@@ -639,8 +802,6 @@ describe('complete trusted-main verification', () => {
     expect(targets('native-runtime-build-macos')).toEqual(['aarch64-apple-darwin']);
     expect(targets('packed-native-install')).toEqual([
       'aarch64-unknown-linux-musl',
-      'aarch64-unknown-linux-musl',
-      'x86_64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
     ]);
     expect(targets('packed-native-install-macos')).toEqual(['aarch64-apple-darwin']);
@@ -701,7 +862,9 @@ describe('native dependency notices selection', () => {
     expect(quality).not.toContain('native-notices');
     expect(native).toMatch(/needs:[\s\S]*native-notices,/);
     expect(native).toContain('NOTICES_SELECTED: ${{ needs.changes.outputs.native_notices }}');
-    expect(native).toContain('NOTICES_RESULT: ${{ needs.native-notices.result }}');
+    expect(native).toContain(
+      "NOTICES_RESULT: ${{ needs.native-notices.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-notices|') && 'success' || needs.native-notices.result }}"
+    );
     expect(native).toContain('gate "$NOTICES_SELECTED" "$NOTICES_RESULT"');
     expect(notices).toContain(
       "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_notices == 'true'"
@@ -1052,7 +1215,7 @@ describe('CI area selection', () => {
       expect(leaf).toContain(`pnpm --filter @tmt/browser-ui --fail-if-no-match ${command}`);
     expect(leaf).toContain('test/tooling/browser-ui-boundary.test.ts');
     expect(leaf).not.toMatch(/continue-on-error|\n\s+if:/);
-    const unit = ci.split('\n  unit-tooling:\n')[1].split('\n  unit-shell:\n')[0];
+    const unit = ci.split('\n  unit-tooling:\n')[1].split('\n  unit-release:\n')[0];
     const install = 'pnpm --filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts';
     const admitsGuardInputs = (text: string): boolean => {
       const step = text
@@ -3485,9 +3648,10 @@ describe('required CI gate', () => {
           fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
           'utf8'
         );
-        const start = workflow.indexOf('\n  native-rust:\n');
+        const start = workflow.indexOf('\n  native-install-gate:\n');
         const condition = /^ {4}if: \$\{\{ (.*) \}\}$/m.exec(workflow.slice(start))?.[1] ?? '';
-        const terms = condition.split(' && ');
+        const step = /id: rust\n +if: (.*)/.exec(workflow.slice(start))![1];
+        const terms = [...condition.split(' && '), step];
         expect(terms.length).toBeGreaterThan(1);
         return terms.every((term) => {
           if (term === 'always()') return true;
@@ -3683,11 +3847,13 @@ describe('required CI gate', () => {
     ]);
     expect(macBuild.match(/- target: (.+)/g)).toEqual(['- target: aarch64-apple-darwin']);
     expect(packed.match(/- label: (.+)/g)).toEqual([
-      '- label: Linux glibc x64',
-      '- label: Linux glibc arm64',
-      '- label: Linux musl x64',
-      '- label: Linux musl arm64',
+      '- label: Linux glibc + musl x64',
+      '- label: Linux glibc + musl arm64',
     ]);
+    expect(packed).toContain('scripts/run-native-verification.sh');
+    expect(packed).toContain('docker run --rm --init --network none');
+    expect(packed).not.toContain('matrix.container');
+    expect(packed.match(/if: runner.os == 'Linux'/g)).toHaveLength(4);
     expect(macPacked.match(/- label: (.+)/g)).toEqual(['- label: macOS arm64']);
     expect(macBuild).toContain(
       "if: needs.changes.outputs.macos == 'true' && needs.changes.outputs.native_scope == 'full'"
@@ -3829,11 +3995,11 @@ describe('required CI gate', () => {
     );
     const job = (id: string) => workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
     const tooling = job('unit-tooling'),
-      shell = job('unit-shell'),
+      shell = job('unit-release'),
       release = job('unit-release'),
       gate = job('unit-tests');
-    for (const [group, name] of Object.entries(UNIT_CONSUMER_NAMES))
-      expect(job(`unit-${group}`)).toContain(`name: ${name}\n`);
+    expect(tooling).toContain(`name: ${UNIT_CONSUMER_NAMES.tooling}\n`);
+    expect(shell).toContain('name: Shell and release subprocess tests');
     for (const consumer of [tooling, shell]) {
       expect(consumer).toContain('needs: [changes, native-runtime-build]');
       expect(consumer).toContain('runs-on: ubuntu-latest');
@@ -3845,7 +4011,7 @@ describe('required CI gate', () => {
     expect(tooling).not.toContain('unit-test-consumers.mjs collect');
     expect(tooling).toContain('pnpm test:run --project=tooling --maxWorkers=3');
     expect(shell).toContain('pnpm test:run --project=shell --maxWorkers=1');
-    expect(release).toContain('needs: changes\n');
+    expect(release).toContain('needs: [changes, native-runtime-build]');
     expect(release).toContain('runs-on: ubuntu-latest');
     expect(release).toContain('timeout-minutes: 15');
     expect(release).toContain('pnpm test:run --project=release --maxWorkers=2');
@@ -3866,7 +4032,7 @@ describe('required CI gate', () => {
       expect(gate).toContain(`name: unit-${group}-\${{ github.run_id }}`);
     }
     expect(gate).toContain(
-      'needs: [changes, unit-tooling, unit-shell, unit-release, go-checks, go-tests, go-race]'
+      'needs: [changes, unit-tooling, unit-release, go-checks, go-tests, go-race]'
     );
     expect(job('changes')).toContain(
       'go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}'
@@ -3876,8 +4042,10 @@ describe('required CI gate', () => {
       ['GO_CHECKS', 'needs.go-checks.result'],
       ['GO_TESTS', 'needs.go-tests.result'],
       ['GO_RACE', 'needs.go-race.result'],
-    ])
-      expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
+    ]) {
+      expect(gate).toContain(`${expression} }}`);
+      expect(gate).toContain(`${variable}: \${{ ${expression}`);
+    }
     const script = gate
       .split('Require the selected Go suites')[1]!
       .split('run: |')[1]!
@@ -3915,10 +4083,12 @@ describe('required CI gate', () => {
     }
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
-      ['SHELL_RESULT', 'needs.unit-shell.result'],
+      ['SHELL_RESULT', 'needs.unit-release.result'],
       ['RELEASE_RESULT', 'needs.unit-release.result'],
-    ])
-      expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
+    ]) {
+      expect(gate).toContain(`${expression} }}`);
+      expect(gate).toContain(`${variable}: \${{ ${expression}`);
+    }
     expect(gate).toContain('node scripts/unit-test-consumers.mjs results');
     expect(gate).toContain(
       'unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" "$RUNNER_TEMP/unit-release"'
@@ -3961,7 +4131,7 @@ describe('required CI gate', () => {
       "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture"
     );
     expect(runtime).toContain('cp "$release/examples/colab-runtime-fixture" "$stage/examples/"');
-    const tooling = workflow.split('\n  unit-tooling:\n')[1].split('\n  unit-shell:\n')[0];
+    const tooling = workflow.split('\n  unit-tooling:\n')[1].split('\n  unit-release:\n')[0];
     expect(tooling).toContain('name: runtime-x86_64-unknown-linux-musl');
     expect(tooling).toContain('path: rust/target/debug');
     expect(tooling).toContain(
@@ -3992,12 +4162,12 @@ describe('required CI gate', () => {
     );
     const codeQuality = workflow.slice(
       workflow.indexOf('\n  code-quality:\n'),
-      workflow.indexOf('\n  native-rust:\n')
+      workflow.indexOf('\n  native-install-gate:\n')
     );
     const native = workflow.slice(workflow.indexOf('\n  native-install-gate:\n'));
 
     expect(codeQuality).toContain('needs: changes');
-    expect(native).toContain('native-rust');
+    expect(native).toContain('ci-scope.mjs gate-rust');
     expect(native).toContain('unit-tests');
     expect(native).toContain('docker-e2e');
     expect(native).toContain('native-runtime-build');
@@ -4086,7 +4256,7 @@ describe('required CI gate', () => {
       'colab-chrome',
       'native-clippy',
       'native-process-build',
-      'native-msrv',
+      'msrv',
       'native-runtime-build',
     ];
     const workspace = readFileSync(
@@ -4102,12 +4272,16 @@ describe('required CI gate', () => {
     expect(workspace).toContain('install-ci-rust.sh 1.97.0 --profile minimal');
     expect(workflow).not.toContain('add-rust-environment-hash-key: false');
     for (const name of sites) {
-      const body = workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
+      const jobText = workflow
+        .split(`\n  ${name === 'msrv' ? 'native-clippy' : name}:\n`)[1]
+        .split(/\n {2}[a-z0-9-]+:\n/)[0];
+      const body =
+        name === 'msrv' ? jobText.split('Read the declared minimum Rust version')[1] : jobText;
       const install = body.indexOf('sh scripts/install-ci-rust.sh ');
       expect(install, name).toBeGreaterThan(0);
       expect(install, name).toBeLessThan(body.indexOf('uses: Swatinem/rust-cache@'));
       expect(body).toContain(
-        name === 'native-msrv'
+        name === 'msrv'
           ? 'install-ci-rust.sh "$MSRV" --profile minimal'
           : 'install-ci-rust.sh 1.97.0 --profile minimal'
       );
@@ -4420,7 +4594,7 @@ describe('required CI gate', () => {
     expect(job('native-runtime-build')).toContain(
       "if: needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true'"
     );
-    for (const consumer of ['unit-tooling', 'unit-shell', 'unit-release'])
+    for (const consumer of ['unit-tooling', 'unit-release'])
       expect(job(consumer)).toContain(
         "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
       );
@@ -4434,23 +4608,25 @@ describe('required CI gate', () => {
       "scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}"
     );
     // The Rust job runs for every native scope, the E2E job for every native scope of a pull request.
-    for (const name of ['native-clippy', 'native-workspace-tests', 'native-msrv']) {
+    for (const name of ['native-clippy', 'native-workspace-tests']) {
       expect(job(name)).toContain("if: needs.changes.outputs.native == 'true'");
     }
-    const rustGate = job('native-rust');
-    expect(rustGate.replace(/\s+/g, ' ')).toContain(
-      'needs: [changes, native-clippy, native-workspace-tests, native-process-tests, native-msrv]'
-    );
-    expect(rustGate).toContain(
-      "if: ${{ always() && needs.changes.outputs.native_scope != 'none' && needs.changes.outputs.verify != 'false' }}"
-    );
-    for (const [variable, worker] of [
-      ['CLIPPY_RESULT', 'native-clippy'],
-      ['TESTS_RESULT', 'native-workspace-tests'],
-      ['NATIVE_RESULT', 'native-process-tests'],
+    const rustGate = job('native-install-gate');
+    for (const id of [
+      'native-clippy',
+      'native-workspace-tests',
+      'native-process-build',
+      'native-process-shard-1',
+      'native-process-shard-2',
     ])
-      expect(rustGate).toContain(`${variable}: \${{ needs.${worker}.result }}`);
-    expect(rustGate).toContain('MSRV_RESULT: ${{ needs.native-msrv.result }}');
+      expect(rustGate).toContain(`        ${id},`);
+    expect(rustGate).toContain(
+      "id: rust\n        if: needs.changes.outputs.native_scope != 'none'"
+    );
+    expect(rustGate).toContain('CLIPPY_RESULT: ${{ needs.native-clippy.result }}');
+    expect(rustGate).toContain('TESTS_RESULT: ${{ needs.native-workspace-tests.result }}');
+    expect(rustGate).toContain('NATIVE_RESULT: ${{ steps.process.outcome }}');
+    expect(rustGate).toContain('MSRV_RESULT: ${{ needs.native-clippy.result }}');
     const rustVariables = {
       clippy: 'CLIPPY_RESULT',
       tests: 'TESTS_RESULT',
@@ -4459,15 +4635,16 @@ describe('required CI gate', () => {
     };
     const rustArguments = RUST_WORKERS.map((worker) => `"$${rustVariables[worker]}"`).join(' ');
     expect(rustGate).toContain(`ci-scope.mjs gate-rust "$NATIVE_SCOPE" ${rustArguments}`);
-    expect(job('native-msrv')).toContain('shared-key: native-rust-msrv');
-    expect(job('native-msrv')).toContain(
+    const msrvSteps = job('native-clippy').split('Read the declared minimum Rust version')[1]!;
+    expect(msrvSteps).toContain('shared-key: native-rust-msrv');
+    expect(msrvSteps).toContain(
       "save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}"
     );
-    expect(job('native-msrv')).toContain('["workspace"]["package"]["rust-version"]');
-    expect(job('native-msrv')).toContain('RUSTUP_TOOLCHAIN=%s');
-    expect(job('native-msrv')).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
-    expect(job('native-msrv')).not.toMatch(/install-ci-rust\.sh \d/);
-    expect(job('native-msrv')).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
+    expect(msrvSteps).toContain('["workspace"]["package"]["rust-version"]');
+    expect(msrvSteps).toContain('RUSTUP_TOOLCHAIN=%s');
+    expect(msrvSteps).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
+    expect(msrvSteps).not.toMatch(/install-ci-rust\.sh \d/);
+    expect(msrvSteps).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
     // The E2E suite is three shard jobs; only the first runs for a scoped component that
     // names E2E files. No shard runs the retired Rust adapter tests (#6938).
     // An empty file list would make the harness run every file, so it skips the job.
@@ -4559,7 +4736,9 @@ describe('required CI gate', () => {
       'needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]'
     );
     // Like the other gates, only for verification events: a seeding run has no gate to satisfy.
-    expect(e2eGate).toContain("if: ${{ always() && needs.changes.outputs.verify != 'false' }}");
+    expect(e2eGate).toContain(
+      "if: ${{ always() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
+    );
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
     expect(e2eGate).toContain('SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}');
@@ -4567,28 +4746,24 @@ describe('required CI gate', () => {
       'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
     );
     // Each required check name belongs to exactly one job, and no shard reuses one.
-    for (const required of [
-      'Code quality',
-      'Unit tests',
-      'Docker E2E',
-      'Native Rust contracts',
-      'Native package matrix',
-    ]) {
+    for (const required of ['Code quality', 'Unit tests', 'Docker E2E', 'Native package matrix']) {
       expect(workflow.match(new RegExp(`^ {4}name: ${required}$`, 'gm')), required).toHaveLength(1);
     }
     expect(workflow.match(/^ {4}name: Docker E2E shard \d\/3$/gm)).toHaveLength(3);
     expect(job('unit-tooling')).toContain(
       'name: runtime-x86_64-unknown-linux-musl\n          path: rust/target/debug'
     );
-    // Native process contracts is one fixture build, two test shards that reuse its
-    // executables without compiling, and the aggregate that keeps the required name.
+    // The package gate consumes the build and its two test shards directly.
+    expect(workflow).not.toMatch(/^  (native-process-tests|native-rust|native-msrv|unit-shell):/m);
     const processSelected =
       "needs.changes.outputs.native == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_native_tests != '')";
     expect(job('native-process-build')).toContain('needs: changes');
     expect(job('native-process-build')).toContain(`if: \${{ ${processSelected} }}`);
     expect(job('native-process-build')).toContain('timeout-minutes: 20');
     expect(job('native-process-build')).toContain('name: native-process-fixtures');
-    expect(job('native-process-shard-1')).toContain(`if: \${{ ${processSelected} }}`);
+    expect(job('native-process-shard-1')).toContain(
+      `if: \${{ ${processSelected} && !contains(needs.changes.outputs.reused, '|native-process-shard-1|') }}`
+    );
     expect(job('native-process-shard-2')).toContain(
       "if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full'"
     );
@@ -4608,11 +4783,12 @@ describe('required CI gate', () => {
       /cargo |install-ci-rust|rust-cache/
     );
     expect(job('native-process-shard-2')).toContain('steps: *native-process-shard-steps');
-    const processGate = job('native-process-tests');
+    const processGate = job('native-install-gate');
     expect(processGate).toContain(
-      'needs: [changes, native-process-build, native-process-shard-1, native-process-shard-2]'
+      "id: process\n        if: needs.changes.outputs.native_scope != 'none'"
     );
-    expect(processGate).toContain("always() && needs.changes.outputs.native == 'true'");
+    expect(processGate.indexOf('id: process')).toBeLessThan(processGate.indexOf('id: rust'));
+    expect(processGate).toContain('CONTRACT_RESULT: ${{ steps.rust.outcome }}');
     expect(processGate).toContain(
       'ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
     );
@@ -4735,7 +4911,6 @@ describe('required CI gate', () => {
       'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
     );
     for (const [variable, jobName] of [
-      ['CONTRACT_RESULT', 'native-rust'],
       ['UNIT_RESULT', 'unit-tests'],
       ['SHARD_1_RESULT', 'docker-e2e-shard-1'],
       ['SHARD_2_RESULT', 'docker-e2e-shard-2'],
@@ -4745,7 +4920,7 @@ describe('required CI gate', () => {
       ['MACOS_BUILD_RESULT', 'native-runtime-build-macos'],
       ['MACOS_MATRIX_RESULT', 'packed-native-install-macos'],
     ]) {
-      expect(gate).toContain(`${variable}: \${{ needs.${jobName}.result }}`);
+      expect(gate).toContain(`${variable}: \${{ needs.${jobName}.result`);
     }
   });
 

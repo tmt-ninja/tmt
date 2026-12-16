@@ -1199,11 +1199,7 @@ export const MAIN_FULL_JOBS = [
   'native-process-build',
   'native-process-shard-1',
   'native-process-shard-2',
-  'native-process-tests',
-  'native-msrv',
-  'native-rust',
   'unit-tooling',
-  'unit-shell',
   'unit-release',
   'go-checks',
   'go-tests',
@@ -1236,12 +1232,91 @@ export function admitMainFull(context, readMain) {
   return main === context.sha;
 }
 
+// Only jobs without main-only steps or cache writes are eligible. A successful
+// Go checks job proves full scope (Ops and none skip it). In particular, shard
+// 1 on a scoped merge group cannot stand in for the full main inventory.
+const reuseGroups = [
+  { ids: ['native-notices'], names: ['Native dependency notices'] },
+  { ids: ['go-checks'], names: ['Go checks'] },
+  // The collector already proved all three reports against one run ID. Never
+  // combine reports from different runs. Main still verifies both Go flavours.
+  {
+    ids: ['unit-tooling', 'unit-release'],
+    names: ['Retained tooling tests', 'Shell and release subprocess tests', 'Unit tests'],
+  },
+  {
+    ids: ['packed-native-install'],
+    names: ['Packed install (Linux glibc + musl x64)', 'Packed install (Linux glibc + musl arm64)'],
+  },
+  ...[1, 2].map((n) => ({
+    ids: [`native-process-shard-${n}`],
+    names: [`Native process shard ${n}/2`],
+  })),
+  {
+    ids: ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3', 'docker-e2e'],
+    names: ['Docker E2E shard 1/3', 'Docker E2E shard 2/3', 'Docker E2E shard 3/3', 'Docker E2E'],
+  },
+];
+
+function mergeGroupReuse(context, request) {
+  const runs = request(
+    `actions/workflows/ci.yml/runs?event=merge_group&head_sha=${context.sha}&per_page=2`
+  );
+  if (runs?.total_count !== 1 || runs.workflow_runs?.length !== 1) return '';
+  const [run] = runs.workflow_runs;
+  if (
+    run.head_sha !== context.sha ||
+    run.path !== '.github/workflows/ci.yml' ||
+    run.event !== 'merge_group' ||
+    !run.head_branch?.startsWith('gh-readonly-queue/main/') ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'success' ||
+    !Number.isSafeInteger(run.id) ||
+    run.id < 1 ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    run.run_attempt < 1
+  )
+    return '';
+  const { jobs, total_count } = request(
+    `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`
+  );
+  if (!Array.isArray(jobs) || jobs.length !== total_count || total_count > 100) return '';
+  const passed = (name) => {
+    const rows = jobs.filter((job) => job.name === name);
+    return (
+      rows.length === 1 &&
+      rows[0].run_id === run.id &&
+      rows[0].head_sha === context.sha &&
+      rows[0].status === 'completed' &&
+      rows[0].conclusion === 'success'
+    );
+  };
+  return reuseGroups
+    .filter(
+      (group) =>
+        group.names.every(passed) && (group.ids[0] === 'native-notices' || passed('Go checks'))
+    )
+    .flatMap((group) => group.ids)
+    .map((id) => `|${id}|`)
+    .join('');
+}
+
 /** A main full result cannot be supplied by a seed or an incomplete worker inventory. */
 export function mainFullGatePasses(context, needs) {
   if (!trustedMain(context) || !record(needs)) return false;
+  const reused = needs.changes?.outputs?.reused ?? '';
+  if (typeof reused !== 'string') return false;
+  const ids = reuseGroups
+    .filter((group) => reused.includes(`|${group.ids[0]}|`))
+    .flatMap((group) => group.ids);
   if (
+    ids.map((id) => `|${id}|`).join('') !== reused ||
     Object.keys(needs).length !== MAIN_FULL_JOBS.length ||
-    MAIN_FULL_JOBS.some((job) => !Object.hasOwn(needs, job) || needs[job]?.result !== 'success')
+    MAIN_FULL_JOBS.some(
+      (job) =>
+        !Object.hasOwn(needs, job) ||
+        needs[job]?.result !== (ids.includes(job) ? 'skipped' : 'success')
+    )
   )
     return false;
   const outputs = needs.changes.outputs;
@@ -1313,7 +1388,11 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
         if (!failed.length) throw noFailed;
         return failed;
       },
-      { label: 'Main verification job visibility', retryIf: (error) => error === noFailed, sleep }
+      {
+        label: 'Main verification job visibility',
+        retryIf: (error) => error === noFailed || error?.code === 'ETIMEDOUT',
+        sleep,
+      }
     );
   } catch (error) {
     if (error !== noFailed) throw error;
@@ -1553,6 +1632,16 @@ export function runCiScope(
     if (args[0] === 'main-admit') {
       const admitted = admitMainFull(context, () => api('git/ref/heads/main')?.object?.sha);
       stdout.write(`admitted=${admitted}\nverify=${admitted}\nmacos=${admitted}\n`);
+      if (admitted) {
+        let reused = '';
+        try {
+          reused = mergeGroupReuse(context, api);
+        } catch {
+          stderr.write('Merge-group evidence unavailable. Running complete main verification.\n');
+        }
+        stdout.write(`reused=${reused}\n`);
+        stderr.write(`Exact merge-group results reused for ${context.sha}: ${reused || 'none'}\n`);
+      }
       stderr.write(
         admitted
           ? `Complete main verification admitted at ${context.sha}.\n`

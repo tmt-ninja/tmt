@@ -84,12 +84,11 @@ CI scope, ownership, binary consumption and version inheritance are separate con
 - Workspace Rust checks retain every member, without retired product exclusions
   or producers. Remote pairing requires explicit passes for both interop directions.
 
-The required `Unit tests` context collects three parallel Vitest consumers. Retained
+The required `Unit tests` context collects three Vitest projects from two workers. Retained
 tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
-child processes. Local runs keep two. The shell project
-contains the onboarding contracts and alone installs zsh. The release project runs
-`publication-gates-script` and `release-cut-live` with two workers after selection.
-Their isolated fixtures need no runtime artifact. All three projects use one
+child processes. Local runs keep two. The second worker runs
+`publication-gates-script` and `release-cut-live` with two Vitest workers, then installs zsh
+and exercises onboarding against the downloaded Linux executable. All three projects use one
 source-file inventory. The collector requires their successful results and a
 SHA/run-bound report whose file/test/status identities exactly equal the declarations
 captured before each module executes, including expanded parameterized cases and
@@ -124,7 +123,7 @@ are read-only. Tests still run with `-count=1` on a hit.
 
 The Cargo checks cover retained Rust extension and driver inputs, including
 fmt, Clippy, workspace test/build and MSRV. In the full scope, the Clippy worker lints all workspace targets.
-MSRV reads `rust/Cargo.toml` and checks every retained package target; extension process
+The same worker reads MSRV from `rust/Cargo.toml` and checks every retained package target; extension process
 verification discovers every retained suite without a product blacklist.
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
@@ -138,7 +137,7 @@ timeout of either network phase, only Azure is removed from the verified runner-
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Native-process contracts retain a 20-minute job limit and unchanged test deadlines.
 
-`Native process contracts` gates one `Native process build` and two `Native process
+`Native package matrix` checks process and Rust results directly. Its process step gates one `Native process build` and two `Native process
 shard` jobs (#3836). The extension process build compiles its selected process fixtures once, and uploads the executables as one zstd tar; the shards download it
 and never compile. `typescript/scripts/native-shards.mjs` splits the serial suite
 with the `e2e-shards.mjs` algorithm and `typescript/scripts/native-shard-weights.json`;
@@ -169,7 +168,8 @@ runners retain default cleanup.
 `Native package matrix` requires every selected native result. Its event-derived
 `macos` flag is false for pull requests and merge groups, where both macOS build/smoke
 results must be exactly skipped, so no required check waits on macOS (#2547). Linux
-stays required. macOS coverage moved after merge: the admitted main push and weekly
+stays required. Each Linux architecture checks its downloaded executable on both
+the host and Alpine in one job. macOS coverage moved after merge: the admitted main push and weekly
 schedule run both macOS runtime builds and packed installs; each main push also triggers
 `release-rehearsal.yml` for the products it selects, in its own workflow so main verification
 never waits on macOS, whose prepare stages build, verify and upgrade-prove both Darwin targets; `release-version-injection.yml` runs its macOS hosts on main push and
@@ -218,17 +218,21 @@ product or tmux fixture.
 ## Trusted main verification
 
 Each main push selects full CI only after a bounded read admits its SHA as current
-main. An admitted run finishes without cancellation; newer pushes replace one
-pending run, while superseded events skip verification/seeding. All workers use
-the admitted SHA, including both Rules suites, native sync, notices, the Colab chrome spec, both Docker
-shards and all runtime/packed targets. PR/MG selection/required names are unchanged;
-main runs code/frontend checks while PR title/Agent steps apply only to PR/MG.
+main. Newer pushes cancel older main runs. The selector checks for one successful
+`ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
+ambiguous or incomplete evidence runs the work again. Only successful matching
+jobs qualify. Except for independent notices, reuse requires full scope proven by
+`Go checks`. Unit reports travel together with their identity verdict, Linux install
+proofs require both architectures, and Docker requires all three shards and its gate.
+Process shards qualify individually. Main still runs both Go flavours, race,
+macOS, wire checks, cache writers, the unit and native collectors and failure reporting.
 
-`Complete trusted-main verification` requires the exact worker inventory/flags;
-missing, extra, failed, cancelled or skipped work refuses. It grants no publication
+`Complete trusted-main verification` requires the exact worker inventory and flags.
+Only jobs explicitly covered by that evidence must be skipped. All other jobs must
+succeed. It grants no publication
 or cut admission. Only the main-failure job has issue-write permission: it reports
 bounded run/SHA/job evidence on #3054, checking the bot run/attempt marker before
-one POST. A complete inventory with no failed rows is reread up to three times
+one POST. Job read timeouts and inventories with no failed rows share three attempts
 inside the shared API budget; persistent absence still posts the run/SHA and gate
 dependency results with a job-rows-not-visible diagnostic under the same marker.
 Cancelled jobs without an acquired runner remain reportable. Uncertain
