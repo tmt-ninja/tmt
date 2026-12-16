@@ -26,18 +26,33 @@ const digestPending = "i.identity_id=?1 AND i.checklist_id IS NULL AND i.sequenc
 const digestUnconfirmed = "c.identity_id=?1 AND c.projection='full' AND c.state='delivered' AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL"
 
 func digestEligibilityFor(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64) (digestEligibility, error) {
+	var read digestEligibilityReader
+	return read.eligibility(r, identity, policy, cal, op, now, nil)
+}
+
+// A reader belongs to one SQLite snapshot. Validate the optional priority
+// schema only when eligibility is first needed (claimed rows skip it).
+// A single claim or preview gets its own reader.
+type digestEligibilityReader struct {
+	priorities *bool
+}
+
+func (read *digestEligibilityReader) eligibility(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64, dueThrough *uint64) (digestEligibility, error) {
 	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending}
-	present, err := digestTables(r, false)
-	if err != nil {
-		return e, err
+	if read.priorities == nil {
+		present, err := digestTables(r, false)
+		if err != nil {
+			return e, err
+		}
+		read.priorities = &present
 	}
-	e.priorities = present
+	e.priorities = *read.priorities
 	if op == core.DigestOpportunityTurnBoundary {
 		e.pending += " AND " + digestStopPending
 	}
-	if present && op == core.DigestOpportunityTurnBoundary {
+	if e.priorities && op == core.DigestOpportunityTurnBoundary {
 		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR i.source!='incoming'))"
-	} else if present && op == core.DigestOpportunityIdle {
+	} else if e.priorities && op == core.DigestOpportunityIdle {
 		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (i.source!='incoming' AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
 	}
 	user, err := digestIsUser(r, identity.ID)
@@ -68,7 +83,11 @@ func digestEligibilityFor(r records, identity *core.Identity, policy *core.Diges
 	case e.receiving.mode == core.OrchReceivingHold:
 		e.through = 0
 	case op == core.DigestOpportunityIdle && active && e.receiving.mode != core.OrchReceivingDirect:
-		e.through, _, err = digestCounters(r, identity.ID)
+		if dueThrough != nil {
+			e.through = *dueThrough
+		} else {
+			e.through, _, err = digestCounters(r, identity.ID)
+		}
 	}
 	return e, err
 }
@@ -88,12 +107,13 @@ func (s *Storage) ReadStats(ctx context.Context, q core.DigestIdentityQuery) ([]
 	if err != nil {
 		return nil, err
 	}
+	var read digestEligibilityReader
 	return digestBatch(s, ctx, q, func(r records, i *core.Identity) (core.DigestStats, error) {
-		return readDigestStats(r, i, cal, q.NowMs)
+		return read.stats(r, i, cal, q.NowMs)
 	})
 }
 
-func readDigestStats(r records, identity *core.Identity, cal digestCalendar, now uint64) (core.DigestStats, error) {
+func (read *digestEligibilityReader) stats(r records, identity *core.Identity, cal digestCalendar, now uint64) (core.DigestStats, error) {
 	id := identity.ID
 	stats := core.DigestStats{IdentityID: id, ObservedAtMs: now}
 	view, err := digestPolicyView(r, id, now)
@@ -113,11 +133,12 @@ func readDigestStats(r records, identity *core.Identity, cal digestCalendar, now
 		age := subtractUsageMs(now, *oldest)
 		stats.OldestHeldAgeMs = &age
 	}
-	_, stats.DeliveredDigests, err = digestCounters(r, id)
+	var through uint64
+	through, stats.DeliveredDigests, err = digestCounters(r, id)
 	if err != nil || view.ActiveChecklist != nil {
 		return stats, err
 	}
-	eligible, err := digestEligibilityFor(r, identity, view.Policy, cal, core.DigestOpportunityIdle, now)
+	eligible, err := read.eligibility(r, identity, view.Policy, cal, core.DigestOpportunityIdle, now, &through)
 	if err != nil {
 		return stats, err
 	}
