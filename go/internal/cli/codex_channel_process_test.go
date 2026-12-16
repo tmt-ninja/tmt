@@ -5,9 +5,11 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -663,4 +665,101 @@ func TestCodexChannelProcess(t *testing.T) {
 			})
 		})
 	}
+
+	// Ported: disabled experimental channels resume an ended channel seat
+	// with paste and preserve exact preference bytes.
+	t.Run("disabled channels resume with paste", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			set := func(enabled bool) {
+				writeFixture(t, w.config, fmt.Sprintf(`{"experimental":{"channel":%t}}`, enabled))
+			}
+			set(false)
+			refused := c.start("Disabled", "on", nil)
+			if code := refused.step.wait(); code != "1" {
+				t.Fatalf("disabled launch exit %s", code)
+			}
+			if len(refused.events(t, "started")) != 0 || len(refused.events(t, "server-started")) != 0 || len(c.records()) != 0 ||
+				!strings.Contains(c.capture(refused.pane), "Message channels require experimental.channel=true") {
+				t.Fatal("disabled channel launch was not refused cleanly")
+			}
+			set(true)
+			first := c.start("Restart", "on", nil)
+			c.ready(first)
+			retained := c.records()[0]
+			file := retained["_file"].(string)
+			bytes := mustRead(t, file)
+			info, err := os.Stat(file)
+			if err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("record mode %v %v", info, err)
+			}
+			original := field(retained, "ready.thread").(string)
+			w.mutate(`UPDATE identity_session_preferences SET remembered_harness = 'codex', runtime_mode = 'embedded',
+				provider_session_id = ` + sqlText(original) + `, driver_state_version = 1, driver_state = '{ "model" : "fixture-model" }'
+				WHERE identity_id = (SELECT id FROM identities WHERE name = 'Restart')`)
+			set(false)
+			if result := c.base.withPane(first.pane).run("resume", "Restart"); result.ExitCode != 5 {
+				t.Fatalf("resume while running %+v", result)
+			}
+			c.quit(first)
+			pids := []int64{int64(field(retained, "ready.server.pid").(float64)), int64(field(retained, "foreground.process.pid").(float64)), int64(field(retained, "launchOwner.pid").(float64))}
+			waitWithin(t, 10*time.Second, "original channel processes and lease ended", func() bool {
+				if len(c.records()) != 0 {
+					return false
+				}
+				for _, pid := range pids {
+					if w.processAlive(pid) {
+						return false
+					}
+				}
+				return true
+			})
+			// Keep the ended evidence on disk; nothing needs product recovery.
+			if err := os.WriteFile(file, bytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const query = `SELECT * FROM identity_session_preferences WHERE identity_id = (SELECT id FROM identities WHERE name = 'Restart')`
+			before := w.rows(query)
+			plain := c.resume(first, "Restart", "default", nil)
+			c.ready(plain)
+			args, _ := plain.events(t, "started")[0]["args"].([]any)
+			joined := fmt.Sprint(args...)
+			if len(plain.events(t, "thread-resume")) != 0 || !slices.Contains(args, any("resume")) || !slices.Contains(args, any(original)) ||
+				!slices.Contains(args, any("-m")) || !slices.Contains(args, any("fixture-model")) {
+				t.Fatalf("plain resume args %s", joined)
+			}
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.run("talk", "Restart", "resumed paste", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			waitWithin(t, 5*time.Second, "resumed foreground consumed paste", func() bool {
+				for _, event := range plain.events(t, "paste") {
+					if line, _ := event["line"].(string); strings.Contains(line, "resumed paste") {
+						return true
+					}
+				}
+				return false
+			})
+			if len(writes(trace, plain.pane)) == 0 || string(mustRead(t, file)) != string(bytes) {
+				t.Fatal("no paste writes, or the retained record changed")
+			}
+			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("retained record mode %v %v", info, err)
+			}
+			c.quit(plain)
+			requireJSONEqual(t, "preference after plain resume", w.rows(query), before)
+			set(true)
+			restored := c.resume(plain, "Restart", "default", nil)
+			restored.channel = true
+			c.ready(restored)
+			resumes := restored.events(t, "thread-resume")
+			if len(resumes) != 1 || resumes[0]["thread"] != original || len(restored.events(t, "paste")) != 0 {
+				t.Fatalf("restored resume %v paste %v", resumes, restored.events(t, "paste"))
+			}
+			c.quit(restored)
+			requireJSONEqual(t, "preference after restored resume", w.rows(query), before)
+			waitWithin(t, 5*time.Second, "restored enrollment retired", func() bool { return len(c.records()) == 0 })
+		})
+	})
 }
