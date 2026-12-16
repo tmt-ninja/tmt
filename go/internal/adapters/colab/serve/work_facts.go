@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -610,10 +611,12 @@ func workState(done, total int, blocked, needs bool, facts []*pullObservation, a
 const projectSettingPath = local + "project-setting"
 
 type ProjectSetting struct {
-	Space  string `json:"spaceId"`
-	Name   string `json:"name"`
-	Action string `json:"action"`
-	Value  string `json:"value"`
+	Space  string   `json:"spaceId"`
+	Name   string   `json:"name"`
+	Action string   `json:"action"`
+	Value  string   `json:"value"`
+	Page   string   `json:"pageId,omitempty"`
+	Names  []string `json:"names"`
 }
 
 func (s *Server) setProject(ctx context.Context, change ProjectSetting) error {
@@ -621,6 +624,25 @@ func (s *Server) setProject(ctx context.Context, change ProjectSetting) error {
 	defer s.writer.Unlock()
 	if change.Space != s.owner.Key.SpaceID() {
 		return colabstore.ErrDenied
+	}
+	if change.Names != nil {
+		if change.Value != "" || change.Name != "" {
+			return colabstore.ErrInvalid
+		}
+		switch change.Action {
+		case "pins":
+			if change.Page == "" {
+				return s.owner.Store.SetProjectPins(ctx, change.Names)
+			}
+		case "membership":
+			if colabmodel.ValidGeneratedID(change.Page) {
+				return s.owner.Store.SetProjects(ctx, []colabstore.ProjectChange{{Page: change.Page, Projects: change.Names}})
+			}
+		}
+		return colabstore.ErrInvalid
+	}
+	if change.Page != "" {
+		return colabstore.ErrInvalid
 	}
 	return s.owner.Store.SetProject(ctx, change.Name, change.Action, change.Value)
 }
@@ -645,7 +667,7 @@ func SetProject(ctx context.Context, root, exe string, change ProjectSetting) er
 	switch code {
 	case 200:
 		var got ProjectSetting
-		if strict(data, &got) == nil && got == change {
+		if strict(data, &got) == nil && reflect.DeepEqual(got, change) {
 			return nil
 		}
 	case 400:

@@ -3,6 +3,7 @@ package colabcmd
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,98 @@ func TestProjectSettings(t *testing.T) {
 				t.Fatal(err, buf.String())
 			}
 		})
+	}
+}
+
+func TestProjectLifecycle(t *testing.T) {
+	for _, mode := range []string{"offline", "served"} {
+		t.Run(mode, func(t *testing.T) {
+			c, run := testLocalCommand(t)
+			id := run("page", "create", "--title", "Ship", "--project", "Atlas", "--no-open")["pageId"].(string)
+			before := run("page", "read", id)
+			if mode == "served" {
+				serveLocalCommand(t, c)
+			}
+			if got := run("project", "pin", "Atlas"); got["changed"] != true || got["position"] != float64(1) {
+				t.Fatal(got)
+			}
+			if run("project", "ls")["pinsAutomatic"] != false {
+				t.Fatal("automatic pins still active")
+			}
+			p := run("project", "add", id[:8], "Nova", "Atlas", "Nova")
+			if p["pageId"] != id || p["changed"] != true || !reflect.DeepEqual(p["projects"], []any{"Atlas", "Nova"}) {
+				t.Fatal(p)
+			}
+			if got := run("project", "add", id, "Nova"); got["changed"] != false {
+				t.Fatal(got)
+			}
+			run("project", "set", "Atlas", "--repo", "team/atlas")
+			run("project", "set", "Nova", "--repo", "team/nova")
+			run("project", "pin", "Nova", "--position", "1")
+			run("project", "create", "Delta")
+			run("project", "pin", "Delta", "--position=2")
+			if got := run("project", "pin", "Delta", "--position", "2"); got["changed"] != false {
+				t.Fatal(got)
+			}
+			rows := func() map[string]object {
+				result := map[string]object{}
+				for _, v := range run("project", "list")["projects"].([]any) {
+					r := v.(object)
+					result[r["name"].(string)] = r
+				}
+				return result
+			}
+			run("archive", id)
+			if got := run("project", "rename", "Nova", "Zen"); got["pages"] != float64(1) || got["to"] != "Zen" {
+				t.Fatal(got)
+			}
+			r := rows()
+			if r["Nova"] != nil || r["Zen"]["repo"] != "team/nova" || r["Zen"]["pinned"] != float64(1) {
+				t.Fatal(r)
+			}
+			run("project", "rename", "Zen", "Atlas")
+			r = rows()
+			if len(r) != 2 || r["Atlas"]["repo"] != "team/atlas" || r["Atlas"]["pages"] != float64(1) || r["Atlas"]["pinned"] != float64(1) || r["Delta"]["pinned"] != float64(2) {
+				t.Fatal(r)
+			}
+			if got := run("project", "delete", "Atlas"); got["pages"] != float64(1) {
+				t.Fatal(got)
+			}
+			if got := run("project", "unpin", "Delta"); got["changed"] != true || got["position"] != nil {
+				t.Fatal(got)
+			}
+			if got := run("project", "unpin", "Delta"); got["changed"] != false {
+				t.Fatal(got)
+			}
+			run("unarchive", id, "--yes")
+			run("project", "add", id, "Delta")
+			if got := run("project", "rm", id, "Delta"); got["changed"] != true || !reflect.DeepEqual(got["projects"], []any{}) {
+				t.Fatal(got)
+			}
+			if got := run("project", "remove", id, "Delta"); got["changed"] != false {
+				t.Fatal(got)
+			}
+			r = rows()
+			if len(r) != 1 || r["Delta"]["pages"] != float64(0) || r["Delta"]["pinned"] != nil {
+				t.Fatal(r)
+			}
+			if got := run("page", "read", id); got["title"] != before["title"] || got["source"] != before["source"] {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestProjectRefusalsLeaveCatalogUntouched(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
+	initial := run("project", "ls")
+	for _, args := range [][]string{{"add", id, "a", "b", "c", "d", "e", "f", "g", "h"}, {"pin", "Launch", "--position", "0"}, {"pin", "Launch", "--position=2"}, {"unpin", "Launch", "--position", "1"}, {"rename", "Launch", "Launch"}, {"rename", "Launch", "bad  name"}, {"delete", "missing"}} {
+		if err := c.local(t.Context(), append([]string{"project"}, args...)); err == nil {
+			t.Fatal(args)
+		}
+		if after := run("project", "ls"); !reflect.DeepEqual(initial, after) {
+			t.Fatal(args, after)
+		}
 	}
 }

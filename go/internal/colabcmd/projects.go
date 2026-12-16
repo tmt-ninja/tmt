@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -39,6 +40,12 @@ func (c *command) project(ctx context.Context, args []string) error {
 		return c.listProjects(catalog, settings)
 	}
 	name := args[1]
+	switch args[0] {
+	case "add", "remove", "rm":
+		return c.projectMembership(ctx, catalog, args[0] == "add", name, args[2:])
+	case "pin", "unpin":
+		return c.projectPins(ctx, catalog, args[0] == "pin", name, args[2:])
+	}
 	exists := slices.Contains(catalog.Projects, name)
 	if args[0] != "create" && !exists {
 		return colabstore.ErrProjectNotFound
@@ -48,6 +55,21 @@ func (c *command) project(ctx context.Context, args []string) error {
 	rows := []clistyle.DetailField{{Label: "project", Value: name}}
 	var label, value string
 	switch {
+	case args[0] == "rename" && len(args) == 3, args[0] == "delete" && len(args) == 2:
+		change.Action = args[0]
+		if change.Action == "rename" {
+			change.Value = args[2]
+			out["to"] = args[2]
+			rows = append(rows, clistyle.DetailField{Label: "renamed to", Value: args[2]})
+		}
+		pages := 0
+		for _, p := range catalog.Pages {
+			if slices.Contains(p.Projects, name) {
+				pages++
+			}
+		}
+		out["pages"] = pages
+		label, value = "pages", strconv.Itoa(pages)
 	case args[0] == "create" && len(args) == 2:
 		change.Action = "create"
 		out["changed"] = !exists
@@ -99,6 +121,12 @@ func (c *command) project(ctx context.Context, args []string) error {
 	default:
 		return errInputInvalid
 	}
+	if err := c.submitProject(ctx, change); err != nil {
+		return err
+	}
+	return c.projectOutput(out, append(rows, clistyle.DetailField{Label: label, Value: value}))
+}
+func (c *command) submitProject(ctx context.Context, change serve.ProjectSetting) error {
 	if err := serve.SetProject(ctx, c.root, c.exe, change); err != nil {
 		switch {
 		case errors.Is(err, colabstore.ErrInvalid):
@@ -109,7 +137,7 @@ func (c *command) project(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	return c.projectOutput(out, append(rows, clistyle.DetailField{Label: label, Value: value}))
+	return nil
 }
 
 func (c *command) projectOutput(out object, rows []clistyle.DetailField) error {
@@ -159,4 +187,104 @@ func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]
 		rows = append(rows, clistyle.DetailField{Label: "pinned", Value: "automatic: your most recently used projects, until you pin one"})
 	}
 	return c.projectOutput(object{"spaceId": catalog.Space, "pinsAutomatic": catalog.Pins.Automatic, "projects": projects}, rows)
+}
+
+func (c *command) projectMembership(ctx context.Context, cat *colabstore.Catalog, add bool, selector string, names []string) error {
+	if len(names) == 0 {
+		return errInputInvalid
+	}
+	id, err := resolvePage(cat, selector)
+	if err != nil {
+		return err
+	}
+	var before []string
+	for _, p := range cat.Pages {
+		if p.ID == id {
+			before = p.Projects
+			break
+		}
+	}
+	next := make([]string, 0, len(before)+len(names))
+	for _, name := range before {
+		if add || !slices.Contains(names, name) {
+			next = append(next, name)
+		}
+	}
+	if add {
+		for _, name := range names {
+			if !colabstore.ValidProject(name) {
+				return errInputInvalid
+			}
+		}
+		next = append(next, names...)
+		slices.Sort(next)
+		next = slices.Compact(next)
+	}
+	changed := !slices.Equal(before, next)
+	status := "unchanged"
+	if changed {
+		if err = c.submitProject(ctx, serve.ProjectSetting{Space: cat.Space, Page: id, Action: "membership", Names: next}); err != nil {
+			return err
+		}
+		status = "removed"
+		if add {
+			status = "added"
+		}
+	}
+	value := strings.Join(next, ", ")
+	if len(next) == 0 {
+		value = "none"
+	}
+	return c.projectOutput(object{"spaceId": cat.Space, "pageId": id, "projects": next, "changed": changed}, []clistyle.DetailField{{Label: "page", Value: id}, {Label: "projects", Value: value}, {Label: "status", Value: status}})
+}
+
+func (c *command) projectPins(ctx context.Context, cat *colabstore.Catalog, pin bool, name string, args []string) error {
+	if !slices.Contains(cat.Projects, name) {
+		return colabstore.ErrProjectNotFound
+	}
+	shown := cat.Pins.Names
+	next := make([]string, 0, len(shown)+1)
+	for _, held := range shown {
+		if held != name {
+			next = append(next, held)
+		}
+	}
+	var position *int
+	label := "no"
+	if pin {
+		place := len(next) + 1
+		if len(args) > 0 {
+			var raw string
+			switch {
+			case len(args) == 2 && args[0] == "--position":
+				raw = args[1]
+			case len(args) == 1 && strings.HasPrefix(args[0], "--position="):
+				raw = strings.TrimPrefix(args[0], "--position=")
+			default:
+				return errInputInvalid
+			}
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > place {
+				return errInputInvalid
+			}
+			place = n
+		}
+		next = slices.Insert(next, place-1, name)
+		position = &place
+		label = fmt.Sprintf("place %d", place)
+	} else if len(args) > 0 {
+		return errInputInvalid
+	}
+	changed := !slices.Equal(next, shown) || pin && cat.Pins.Automatic
+	status := "unchanged"
+	if changed {
+		if err := c.submitProject(ctx, serve.ProjectSetting{Space: cat.Space, Action: "pins", Names: next}); err != nil {
+			return err
+		}
+		status = "unpinned"
+		if pin {
+			status = "pinned"
+		}
+	}
+	return c.projectOutput(object{"spaceId": cat.Space, "name": name, "position": position, "pinned": pin, "changed": changed}, []clistyle.DetailField{{Label: "project", Value: name}, {Label: "pinned", Value: label}, {Label: "status", Value: status}})
 }
