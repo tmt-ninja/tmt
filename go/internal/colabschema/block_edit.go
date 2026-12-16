@@ -361,9 +361,8 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 			}
 			target[field] = updated
 		case "retype":
-			types := strings.Fields("paragraph heading list todo quote callout code question")
 			to := stringOf(op["type"])
-			if !keysOf(op, "op id type props level") || !slices.Contains(types, kind) || !slices.Contains(types, to) || to == kind || has(block, "deleted") || kind == "code" && to == "question" || kind == "question" && to == "code" {
+			if !keysOf(op, "op id type props level") || !canRetype(kind, to) || has(block, "deleted") {
 				return nil, ErrInvalid
 			}
 			for k, v := range props {

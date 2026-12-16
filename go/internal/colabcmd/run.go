@@ -57,6 +57,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return 0
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		if len(args) == 2 && args[0] == "block" {
+			var names []string
+			for _, spec := range colabschema.BlockCatalog() {
+				names = append(names, spec.Name)
+			}
+			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
+			return 0
+		}
 		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
@@ -117,6 +125,15 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	return 0
 }
 func (c *command) execute(args []string) error {
+	if args[0] == "block" {
+		plain := withoutJSON(args)
+		if len(plain) > 1 && plain[1] == "types" {
+			if len(plain) != 2 {
+				return errInputInvalid
+			}
+			return c.blockTypes()
+		}
+	}
 	var options serveOptions
 	var h *extserve.Handoff
 	if args[0] == "serve" {

@@ -67,66 +67,233 @@ func propID(value any) bool {
 	return ok
 }
 
-var indentProp = propInt(0, 2)
-
-// blockTypes is the native BLOCK_TYPES table: each insertable type, its text
-// and its props. A table's rows are blocks of type `row`, checked apart.
-var blockTypes = map[string]blockType{
-	"paragraph": {true, true, map[string]propCheck{"tone": propEnum("default", "muted")}},
-	"quote":     {true, true, map[string]propCheck{}},
-	"divider":   {false, false, map[string]propCheck{}},
-	"heading": {true, true, map[string]propCheck{
-		"level": propInt(2, 3), "progress": propEnum("done", "off"), "topic": propBool,
-		"code": validTopicCode,
-	}},
-	"list": {true, true, map[string]propCheck{"style": propEnum("bullet", "number"), "indent": indentProp}},
-	"todo": {true, true, map[string]propCheck{
-		"checked": propBool, "assignee": propText(128), "due": propDate, "thread": propID, "indent": indentProp,
-	}},
-	"table": {false, false, map[string]propCheck{
-		"label": propText(256), "columns": validColumns, "header": propBool, "density": propEnum("roomy", "compact"),
-	}},
-	"card": {false, false, map[string]propCheck{
-		"variant": propEnum("card", "section"), "title": propText(256), "meta": propText(128),
-		"collapsible": propBool, "collapsed": propBool,
-	}},
-	"question": {true, false, map[string]propCheck{
-		"kind": propEnum("single", "multiple", "short"), "description": validQuestionDescription,
-		"agent": propText(128), "choices": validChoices, "other": propBool, "otherMax": propInt(1, 2000),
-		"state": propEnum("waiting", "answered", "dismissed"), "answer": propText(2000),
-		"round": propInt(2, questionRounds), "rounds": validRounds,
-	}},
-	"callout": {true, true, map[string]propCheck{
-		"tone": propEnum("working", "waiting", "review", "blocked"), "label": propText(64), "heading": propText(256),
-	}},
-	"code": {true, false, map[string]propCheck{"language": propText(32), "filename": propText(256)}},
-	"image": {false, false, map[string]propCheck{
-		"images": validImages, "files": validFiles, "layout": propEnum("carousel", "grid", "single"),
-		"size": propEnum("s", "m", "l"), "variant": propEnum("image", "file"),
-	}},
-	"mockup": {false, false, map[string]propCheck{
-		"system": propText(64), "lock": propText(64), "preset": propEnum("auto", "390", "1440", "custom"),
-		"width": propInt(1, 4000), "theme": propEnum("light", "dark", "both"), "height": propInt(0, 100_000),
-		"toolbarLabels": propText(512), "markup": validMarkup, "screens": validScreens,
-		"layout": propEnum("carousel", "grid", "single"),
-	}},
-	"work-bundle": {false, false, map[string]propCheck{
-		"page": propID, "number": propInt(1, 1<<32-1), "work": propText(2000), "editable": propBool,
-		"tickets": validTickets,
-	}},
-	"page-view": {false, false, map[string]propCheck{
-		"label": propText(128), "rows": validViewRows, "filters": validFilters, "columns": validColumnNames,
-		"sort": propEnum("updated", "title"), "limit": propInt(1, 200),
-		"groupBy": propEnum("state", "project", "owner", "none"),
-		"state":   propEnum("auto", "loading", "empty", "error"),
-		"density": propEnum("compact", "comfortable"), "selected": propText(128), "selectable": propBool,
-	}},
-	"chart": {false, false, map[string]propCheck{
-		"kind": propEnum("bar", "stacked-bar", "meter"), "title": validChartTitle, "categories": validCategories,
-		"series": validChartSeries, "max": propInt(1, 9_007_199_254_740_991), "decimals": propInt(0, 3),
-	}},
-	"diagram": {true, false, map[string]propCheck{"title": propText(128)}},
+// BlockProperty describes an insert prop alongside its admission check.
+// Required applies to new inserts. Older questions can lack descriptions.
+type BlockProperty struct {
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	Values   []string `json:"values,omitempty"`
+	Min      *uint64  `json:"min,omitempty"`
+	Max      uint64   `json:"max,omitempty"`
+	MaxBytes int      `json:"maxBytes,omitempty"`
+	Format   string   `json:"format,omitempty"`
+	Shape    string   `json:"shape,omitempty"`
+	Required bool     `json:"required,omitempty"`
+	Default  string   `json:"default,omitempty"`
+	check    propCheck
 }
+
+func (p BlockProperty) withDefault(value string) BlockProperty {
+	p.Default = value
+	return p
+}
+func (p BlockProperty) required() BlockProperty {
+	p.Required = true
+	return p
+}
+func enumField(name string, values ...string) BlockProperty {
+	return BlockProperty{Name: name, Type: "enum", Values: values, check: propEnum(values...)}
+}
+func intField(name string, low, high uint64) BlockProperty {
+	return BlockProperty{Name: name, Type: "integer", Min: &low, Max: high, check: propInt(low, high)}
+}
+func textField(name string, limit int) BlockProperty {
+	return BlockProperty{Name: name, Type: "string", MaxBytes: limit, check: propText(limit)}
+}
+func boolField(name string) BlockProperty {
+	return BlockProperty{Name: name, Type: "boolean", check: propBool}
+}
+func idField(name string) BlockProperty {
+	return BlockProperty{Name: name, Type: "uuid", check: propID}
+}
+func customField(name, shape string, check propCheck) BlockProperty {
+	return BlockProperty{Name: name, Type: "custom", Shape: shape, check: check}
+}
+
+// BlockSpec is one insertable type in command display order.
+type BlockSpec struct {
+	Name                      string
+	Purpose                   string
+	HasText, RichText         bool
+	Props                     []BlockProperty
+	ExampleProps, ExampleText string
+}
+
+// Retypeable reports membership in the text conversion group. Questions
+// have separate, more limited conversion rules.
+func Retypeable(kind string) bool {
+	switch kind {
+	case "paragraph", "heading", "list", "todo", "quote", "callout", "code":
+		return true
+	}
+	return false
+}
+
+func canRetype(from, to string) bool {
+	if from == "question" || to == "question" {
+		return from != "code" && to != "code" && (Retypeable(from) || Retypeable(to))
+	}
+	return from != to && Retypeable(from) && Retypeable(to)
+}
+
+// BlockCatalog returns fresh definitions so a caller cannot mutate the
+// admission index. Table rows are created only by table operations.
+func BlockCatalog() []BlockSpec {
+	return []BlockSpec{
+		{Name: "paragraph", Purpose: "Body prose paragraph (supports rich text marks).",
+			HasText: true, RichText: true, ExampleText: "Key update.",
+			Props: []BlockProperty{
+				enumField("tone", "default", "muted").withDefault("default"),
+			}},
+		{Name: "quote", Purpose: "A quoted passage with rich text marks.",
+			HasText: true, RichText: true, ExampleText: "A quoted passage.",
+			Props: []BlockProperty{}},
+		{Name: "divider", Purpose: "A horizontal break between parts of the document.",
+			Props: []BlockProperty{}},
+		{Name: "heading", Purpose: "Section heading (levels 2-3); starts a progress section.",
+			HasText: true, RichText: true, ExampleProps: `{"level":2}`, ExampleText: "Plan",
+			Props: []BlockProperty{
+				intField("level", 2, 3).withDefault("2"),
+				enumField("progress", "done", "off").withDefault("auto"),
+				boolField("topic").withDefault("false"),
+				customField("code", "T- plus 4 to 32 uppercase hexadecimal digits", validTopicCode),
+			}},
+		{Name: "list", Purpose: "Bulleted or numbered list item (indent 0-2).",
+			HasText: true, RichText: true, ExampleProps: `{"style":"bullet"}`, ExampleText: "First item",
+			Props: []BlockProperty{
+				enumField("style", "bullet", "number").withDefault("bullet"),
+				intField("indent", 0, 2).withDefault("0"),
+			}},
+		{Name: "todo", Purpose: "Checkable task item with optional assignee, due date, and indent.",
+			HasText: true, RichText: true, ExampleProps: `{"checked":false}`, ExampleText: "Ship release",
+			Props: []BlockProperty{
+				boolField("checked").withDefault("false"),
+				textField("assignee", 128),
+				{Name: "due", Type: "date", Format: "YYYY-MM-DD", check: propDate},
+				idField("thread"),
+				intField("indent", 0, 2).withDefault("0"),
+			}},
+		{Name: "table", Purpose: "Structured table; add rows with `block table PAGE TABLE add-row`.",
+			ExampleProps: `{"columns":[{"id":"item","name":"Item"},{"id":"owner","name":"Owner"}]}`,
+			Props: []BlockProperty{
+				textField("label", 256),
+				customField("columns", "array[{id, name, width?, hideNarrow?}]", validColumns),
+				boolField("header").withDefault("true"),
+				enumField("density", "roomy", "compact").withDefault("roomy"),
+			}},
+		{Name: "card", Purpose: "Grouped container or collapsible section holding child blocks (no nested cards).",
+			ExampleProps: `{"title":"Details","collapsible":true}`,
+			Props: []BlockProperty{
+				enumField("variant", "card", "section").withDefault("card"),
+				textField("title", 256),
+				textField("meta", 128),
+				boolField("collapsible").withDefault("false"),
+				boolField("collapsed").withDefault("false"),
+			}},
+		{Name: "question", Purpose: "Interactive question awaiting a reader's single, multiple, or short answer.",
+			HasText: true, ExampleProps: `{"kind":"single","choices":["Ship now","Wait"],"description":"The release notes are ready and CI is green. Waiting moves the release to Monday."}`, ExampleText: "Ready to ship?",
+			Props: []BlockProperty{
+				enumField("kind", "single", "multiple", "short").withDefault("single"),
+				customField("description", "text, line feeds allowed (<=2000B)", validQuestionDescription).required(),
+				textField("agent", 128),
+				customField("choices", "array[string] (<=20)", validChoices),
+				boolField("other").withDefault("false"),
+				intField("otherMax", 1, 2000),
+				enumField("state", "waiting", "answered", "dismissed").withDefault("waiting"),
+				textField("answer", 2000),
+				intField("round", 2, questionRounds),
+				customField("rounds", "array[{round,title,kind,choices?,other?,description?}] (<=9)", validRounds),
+			}},
+		{Name: "callout", Purpose: "Highlighted status or notice box with optional label and heading.",
+			HasText: true, RichText: true, ExampleProps: `{"tone":"waiting","heading":"Blocked"}`, ExampleText: "Waiting on review.",
+			Props: []BlockProperty{
+				enumField("tone", "working", "waiting", "review", "blocked"),
+				textField("label", 64),
+				textField("heading", 256),
+			}},
+		{Name: "code", Purpose: "Monospace code block with optional language and filename.",
+			HasText: true, ExampleProps: `{"language":"sh"}`, ExampleText: "tmt colab ls --json",
+			Props: []BlockProperty{
+				textField("language", 32),
+				textField("filename", 256),
+			}},
+		{Name: "image", Purpose: "Image gallery or file attachment list (https:// or colab-attachment:).",
+			ExampleProps: `{"images":[{"src":"https://example.com/preview.png","alt":"Preview"}]}`,
+			Props: []BlockProperty{
+				customField("images", "array[{src, alt?, caption?, tag?, filename?, status?}]", validImages),
+				customField("files", "array[{name, size?, type?, href?}]", validFiles),
+				enumField("layout", "carousel", "grid", "single").withDefault("single"),
+				enumField("size", "s", "m", "l").withDefault("m"),
+				enumField("variant", "image", "file").withDefault("image"),
+			}},
+		{Name: "mockup", Purpose: "Sandboxed design-system UI mockup rendered from component markup.",
+			ExampleProps: `{"system":"tmt-gui","markup":"<tmt-ui-card heading=\"Preview\"></tmt-ui-card>"}`,
+			Props: []BlockProperty{
+				textField("system", 64),
+				textField("lock", 64),
+				enumField("preset", "auto", "390", "1440", "custom").withDefault("auto"),
+				intField("width", 1, 4000),
+				enumField("theme", "light", "dark", "both"),
+				intField("height", 0, 100000),
+				textField("toolbarLabels", 512),
+				customField("markup", "string (<=64KiB markup); this or screens", validMarkup),
+				customField("screens", "1-8 {markup, label?, preset?, width?, theme?}; this or markup", validScreens),
+				enumField("layout", "carousel", "grid", "single").withDefault("carousel"),
+			}},
+		{Name: "work-bundle", Purpose: "Work item summary card linked to a page and optional GitHub tickets.",
+			ExampleProps: `{"page":"10000000-0000-4000-8000-000000000001","number":1}`,
+			Props: []BlockProperty{
+				idField("page").required(),
+				intField("number", 1, 1<<32-1),
+				textField("work", 2000),
+				boolField("editable").withDefault("false"),
+				customField("tickets", "array[{label, href}]", validTickets),
+			}},
+		{Name: "page-view", Purpose: "Embedded filtered/sorted view over pages or rows.",
+			ExampleProps: `{"label":"Open work","sort":"updated"}`,
+			Props: []BlockProperty{
+				textField("label", 128),
+				customField("rows", "array[object] (<=200, <=24KiB)", validViewRows),
+				customField("filters", "array[{field: project|state|owner, value}]", validFilters),
+				customField("columns", "array[string] (<=32)", validColumnNames),
+				enumField("sort", "updated", "title").withDefault("updated"),
+				intField("limit", 1, 200),
+				enumField("groupBy", "state", "project", "owner", "none").withDefault("none"),
+				enumField("state", "auto", "loading", "empty", "error").withDefault("auto"),
+				enumField("density", "compact", "comfortable").withDefault("comfortable"),
+				textField("selected", 128),
+				boolField("selectable").withDefault("false"),
+			}},
+		{Name: "chart", Purpose: "Data chart (bar, stacked-bar, or meter) drawn in the design system.",
+			ExampleProps: `{"kind":"bar","title":"Pass rate (%)","categories":["Mon","Tue"],"series":[{"name":"Pass","values":[625,980]}],"decimals":1}`,
+			Props: []BlockProperty{
+				enumField("kind", "bar", "stacked-bar", "meter").required(),
+				customField("title", "non-empty string (<=128B)", validChartTitle).required(),
+				customField("categories", "array[string] (1..=60)", validCategories).required(),
+				customField("series", "array[{name, values: (int|null)[]}] (1..=8)", validChartSeries).required(),
+				intField("max", 1, 9_007_199_254_740_991).withDefault("100"),
+				intField("decimals", 0, 3).withDefault("0"),
+			}},
+		{Name: "diagram", Purpose: "Mermaid diagram (flowchart, sequence, state, gantt, or class) in block text.",
+			HasText: true, ExampleProps: `{"title":"Release"}`, ExampleText: "flowchart LR\n  A[Build] --> B[Ship]",
+			Props: []BlockProperty{
+				textField("title", 128),
+			}},
+	}
+}
+
+// Admission uses indexed checks without rebuilding the display catalog.
+var blockTypes = func() map[string]blockType {
+	types := map[string]blockType{}
+	for _, spec := range BlockCatalog() {
+		checks := make(map[string]propCheck, len(spec.Props))
+		for _, p := range spec.Props {
+			checks[p.Name] = p.check
+		}
+		types[spec.Name] = blockType{spec.HasText, spec.RichText, checks}
+	}
+	return types
+}()
 
 func propsBytes(kind string) int {
 	switch kind {

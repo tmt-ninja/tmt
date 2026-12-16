@@ -19,6 +19,88 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
+func propertySummary(p colabschema.BlockProperty) string {
+	kind := p.Type
+	switch p.Type {
+	case "boolean":
+		kind = "bool"
+	case "enum":
+		kind = strings.Join(p.Values, "|")
+	case "integer":
+		kind = fmt.Sprintf("%d..%d", *p.Min, p.Max)
+	case "string":
+		kind = fmt.Sprintf("text(<=%dB)", p.MaxBytes)
+	case "date":
+		kind = p.Format
+	case "custom":
+		kind = p.Shape
+	}
+	if p.Required {
+		kind += ", required"
+	}
+	if p.Default != "" {
+		kind += ", default " + p.Default
+	}
+	return p.Name + " (" + kind + ")"
+}
+
+func blockExample(spec colabschema.BlockSpec) object {
+	cmd := "tmt colab block insert PAGE --type " + spec.Name
+	example := object{}
+	if spec.ExampleProps != "" {
+		example["props"] = json.RawMessage(spec.ExampleProps)
+		cmd += " --props '" + spec.ExampleProps + "'"
+	}
+	if spec.ExampleText != "" {
+		example["text"] = spec.ExampleText
+		if strings.Contains(spec.ExampleText, "\n") {
+			cmd += " --text $'" + strings.ReplaceAll(spec.ExampleText, "\n", `\n`) + "'"
+		} else {
+			cmd += " --text '" + spec.ExampleText + "'"
+		}
+	}
+	example["command"] = cmd + " --json"
+	return example
+}
+
+// block types is local reference material, available before Core or a
+// Colab store has been installed.
+func (c *command) blockTypes() error {
+	var types []object
+	var text strings.Builder
+	for i, spec := range colabschema.BlockCatalog() {
+		example := blockExample(spec)
+		if c.json {
+			types = append(types, object{"type": spec.Name, "purpose": spec.Purpose, "hasText": spec.HasText,
+				"richText": spec.RichText, "retypeable": colabschema.Retypeable(spec.Name), "props": spec.Props, "example": example})
+			continue
+		}
+		if i != 0 {
+			text.WriteByte('\n')
+		}
+		mode := "no text"
+		if spec.RichText {
+			mode = "rich text"
+		} else if spec.HasText {
+			mode = "plain text"
+		}
+		fmt.Fprintf(&text, "%s (%s) — %s\n", spec.Name, mode, spec.Purpose)
+		if len(spec.Props) > 0 {
+			props := make([]string, len(spec.Props))
+			for j, p := range spec.Props {
+				props[j] = propertySummary(p)
+			}
+			fmt.Fprintf(&text, "  props: %s\n", strings.Join(props, ", "))
+		}
+		fmt.Fprintf(&text, "  example: %s\n", example["command"])
+	}
+	if c.json {
+		return c.print(object{"types": types})
+	}
+	_, err := fmt.Fprint(c.out, text.String())
+	return err
+}
+
 func decodeInput(s string) (any, error) {
 	if !jsontext.Value(s).IsValid() {
 		return nil, colabstore.ErrInvalid

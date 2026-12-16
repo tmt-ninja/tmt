@@ -70,6 +70,94 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	}
 }
 
+func TestOfflineBlockTypes(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	read := func(args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := Run(args, nil, &out, &stderr, nil); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%v: %d %s", args, code, stderr.String())
+		}
+		return out.String()
+	}
+	text := read("block", "types")
+	help := read("block", "--help")
+	var catalog struct{ Types []object }
+	if err := json.Unmarshal([]byte(read("block", "types", "--json")), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, spec := range catalog.Types {
+		name := spec["type"].(string)
+		names = append(names, name)
+		cmd := spec["example"].(object)["command"].(string)
+		if !strings.Contains(text, "  example: "+cmd+"\n") || !strings.HasPrefix(cmd, "tmt colab block insert PAGE --type "+name+" ") || !strings.HasSuffix(cmd, " --json") {
+			t.Fatal(cmd)
+		}
+		if name == "heading" {
+			level := spec["props"].([]any)[0].(object)
+			if level["name"] != "level" || level["min"] != float64(2) || level["max"] != float64(3) || level["default"] != "2" || spec["richText"] != true || spec["retypeable"] != true {
+				t.Fatal(spec)
+			}
+		}
+		if name == "question" {
+			desc := spec["props"].([]any)[1].(object)
+			if desc["name"] != "description" || desc["required"] != true || spec["retypeable"] != false || spec["richText"] != false {
+				t.Fatal(spec)
+			}
+		}
+	}
+	want := "paragraph, quote, divider, heading, list, todo, table, card, question, callout, code, image, mockup, work-bundle, page-view, chart, diagram"
+	if strings.Join(names, ", ") != want || !strings.Contains(help, "Types: "+want+".") {
+		t.Fatal(names, help)
+	}
+	for _, part := range []string{"heading (rich text)", "level (2..3, default 2)", "due (YYYY-MM-DD)", "kind (bar|stacked-bar|meter, required)", `--text $'flowchart LR\n  A[Build] --> B[Ship]'`} {
+		if !strings.Contains(text, part) {
+			t.Errorf("missing %q", part)
+		}
+	}
+}
+
+func TestCatalogExamplesInsert(t *testing.T) {
+	_, run := testLocalCommand(t)
+	var out bytes.Buffer
+	if err := (&command{json: true, out: &out}).blockTypes(); err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct {
+		Types []struct {
+			Type    string
+			Example struct {
+				Props json.RawMessage
+				Text  string
+			}
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	id := run("page", "create", "--title", "Catalog", "--no-open")["pageId"].(string)
+	for _, spec := range catalog.Types {
+		args := []string{"block", "insert", id, "--type", spec.Type}
+		if spec.Example.Props != nil {
+			args = append(args, "--props", string(spec.Example.Props))
+		}
+		if spec.Example.Text != "" {
+			args = append(args, "--text", spec.Example.Text)
+		}
+		run(args...)
+	}
+	rows := run("block", "ls", id)["blocks"].([]any)
+	if len(rows) != 17 {
+		t.Fatal(len(rows))
+	}
+	for i, row := range rows {
+		if got := row.(object)["type"]; got != catalog.Types[i].Type {
+			t.Fatalf("example %d stored as %v", i, got)
+		}
+	}
+}
+
 func TestStructuredPageOfflineAndServing(t *testing.T) {
 	root, err := os.MkdirTemp("/tmp", "cb-")
 	if err != nil {
