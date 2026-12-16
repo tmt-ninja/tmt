@@ -350,7 +350,9 @@ a release cut, weekly or manual run exercises the full app, or a PR changes an e
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
-missing-native skip. Record the first three real timings on #3126; stop and report if the
+missing-native skip. On failure, each served job uploads its Playwright traces, JSON reports
+and captures as `colab-served-results-<implementation>` for seven days.
+Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 If the diff selects acceptance, adding the label does not duplicate it. Otherwise

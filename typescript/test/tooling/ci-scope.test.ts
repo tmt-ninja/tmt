@@ -5556,13 +5556,27 @@ describe('required CI gate', () => {
     );
     expect(served).toContain('test:browser "${native_specs[@]}" --list --reporter=json');
     expect(served).toContain('test:browser "${native_specs[@]}" --workers=1 --reporter=list,json');
+    const [proof, servedUpload] = served.split(
+      '      - name: Upload native served failure evidence'
+    );
     expect(
-      served
+      proof
         .trim()
         .endsWith(
           'node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"'
         )
     ).toBe(true);
+    expect(servedUpload.trim()).toBe(
+      [
+        'if: failure()',
+        '        uses: actions/upload-artifact@v4',
+        '        with:',
+        '          name: colab-served-results-${{ matrix.colab }}',
+        '          path: ${{ runner.temp }}/colab-served-results',
+        '          if-no-files-found: warn',
+        '          retention-days: 7',
+      ].join('\n')
+    );
 
     expect(served).not.toContain('colab-acceptance-shards');
     expect(served).not.toContain('continue-on-error');
