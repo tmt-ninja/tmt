@@ -148,6 +148,8 @@ type boardApp struct {
 	// composerUnreadHit the chip the last frame painted.
 	composerUnreadHover bool
 	composerUnreadHit   *composerUnreadHit
+	composerActions     composerActionHits
+	composerHover       tui.Rect
 	rowDetails          rowDetailState
 	kept                keptState
 	// conversation holds each conversation; selected is the selected read

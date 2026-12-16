@@ -566,8 +566,7 @@ func (s *convSession) keptHighlight(a *boardApp) *[2]int {
 	return &span
 }
 
-// keptLine is a transcript line, highlighted while it is the kept target
-// or the hovered reply.
+// Only a jump from Kept replies highlights the message. Hover reveals its button.
 func (s *convSession) keptLine(source int, line tui.Line, highlight *[2]int, width uint16, look Look) tui.Line {
 	line = s.feedbackLine(source, line, nowMS())
 	if highlight == nil || source < highlight[0] || source >= highlight[1] {
@@ -598,15 +597,35 @@ func (a *boardApp) hoveredKeepable(r *renderedTranscript) *keepableReply {
 	return nil
 }
 
-// keepHits are where the pointer keeps a painted reply, and the hovered
-// reply's keep button just left of its time.
+// The action belongs to the reply's last line. Use empty space at the
+// right edge, or the message gutter when the line is full.
+func replyEndButton(buffer *tui.Buffer, rows tui.Rect, label string) *tui.Rect {
+	y := rows.Bottom() - 1
+	width := uint16(clistyle.DisplayWidth(label))
+	if rows.Width > width+bodyIndent {
+		x := rows.Right() - width
+		for ; x < rows.Right(); x++ {
+			cell := buffer.At(x, y)
+			if cell.Symbol != " " || cell.Skip || cell.Bg != tui.ResetColor {
+				break
+			}
+		}
+		if x == rows.Right() {
+			return ptr(tui.NewRect(rows.Right()-width, y, width, 1))
+		}
+	}
+	if rows.Width >= bodyIndent && buffer.At(rows.X, y).Symbol == " " && buffer.At(rows.X+1, y).Symbol == " " {
+		return ptr(tui.NewRect(rows.X, y, bodyIndent, 1))
+	}
+	return nil
+}
+
 func (a *boardApp) keepHitsFor(buffer *tui.Buffer, keepable []keepableReply, hovered *string, body tui.Rect, from, to int) []keepHit {
 	if !a.keepMessageCapable() {
 		return nil
 	}
 	look := a.look
 	mark := clistyle.MarkKeepReply.Glyph(a.glyphs())
-	keepLabel := mark + " keep"
 	var hits []keepHit
 	for _, reply := range keepable {
 		if reply.kept {
@@ -616,27 +635,25 @@ func (a *boardApp) keepHitsFor(buffer *tui.Buffer, keepable []keepableReply, hov
 		if start >= end {
 			continue
 		}
-		y := body.Y + uint16(start-from)
-		rows := tui.NewRect(body.X, y, body.Width, uint16(end-start))
-		label := ""
-		switch {
-		case reply.free >= 8:
-			label = keepLabel
-		case reply.free >= 3:
-			label = mark
-		}
+		rows := tui.NewRect(body.X, body.Y+uint16(start-from), body.Width, uint16(end-start))
+		label := " " + mark + " Keep "
 		var button *tui.Rect
-		if label != "" && reply.start >= from && reply.start < to {
-			width := clistyle.DisplayWidth(label)
-			if end := reply.buttonEnd - 1; end >= width {
-				area := tui.NewRect(body.X+uint16(end-width), y, uint16(width), 1).Intersect(body)
-				if int(area.Width) == width {
-					button = &area
-				}
+		if reply.end <= to {
+			button = replyEndButton(buffer, rows, label)
+			if button != nil && button.Width == bodyIndent {
+				label = mark + " "
 			}
 		}
-		if hovered != nil && *hovered == reply.key && button != nil {
-			buffer.SetString(button.X, button.Y, label, look.role(clistyle.RoleSelection).Patch(look.role(clistyle.RoleKeycap)))
+		if hovered != nil && *hovered == reply.key {
+			// A quiet guide in the spare margin keeps text and code colours intact.
+			for row := rows.Y; row < rows.Bottom(); row++ {
+				if cell := buffer.At(rows.X, row); cell != nil && cell.Symbol == " " {
+					cell.SetStyle(look.role(clistyle.RoleTrack))
+				}
+			}
+			if button != nil {
+				buffer.SetString(button.X, button.Y, label, look.role(clistyle.RoleText).Patch(look.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold))
+			}
 		}
 		hits = append(hits, keepHit{rows: rows, button: button, key: reply.key})
 	}
@@ -1131,11 +1148,6 @@ func (a *boardApp) keepHover(event tui.MouseEvent) {
 			return
 		}
 	}
-}
-
-func hasShellPrefix(text string) bool {
-	_, _, shell := shellPrefix(text)
-	return shell
 }
 
 func sameBool(a, b *bool) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }

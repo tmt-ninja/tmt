@@ -60,6 +60,7 @@ type boardMenuEntry struct {
 }
 
 type boardMenu struct {
+	hovered   tui.Rect
 	discovery bool
 	title     string
 	entries   []boardMenuEntry
@@ -254,6 +255,9 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		menu.surface = newMenuSurface(menu.title, menu.entries, menu.anchor != nil)
 	}
 	menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
+	if !menu.hovered.IsEmpty() {
+		buffer.SetStyle(menu.hovered.Intersect(body), a.look.selection().WithModifier(tui.ModifierBold|tui.ModifierUnderlined))
+	}
 	// The keys menu hangs from its chip on a wide screen.
 	if anchor := menu.anchor; anchor != nil && menu.title == "Terminal keys" && buffer.Area.Width >= 100 && body.Y == anchor.Bottom() {
 		x := min(max(anchor.X+anchor.Width/2, body.X+1), body.Right()-2)

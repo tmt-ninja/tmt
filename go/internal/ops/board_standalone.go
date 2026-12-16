@@ -18,7 +18,7 @@ import (
 // output and the result, and a Talk run's card in the conversation.
 
 const (
-	runOutputLeftPadding = 1
+	runOutputLeftPadding = 2
 	legacyRunOutput      = "Live output needs a newer tmt."
 	runHistoryLimit      = 32
 )
@@ -70,6 +70,7 @@ type runForm struct {
 	talk    *boardInput
 	fence   bool
 	history *int
+	draft   tui.Editor
 }
 
 type runPageKind int
@@ -86,8 +87,9 @@ const (
 )
 
 type runPage struct {
-	kind runPageKind
-	form *runForm
+	copiedUntil uint64
+	kind        runPageKind
+	form        *runForm
 	// running
 	command, cwd string
 	started      time.Time
@@ -160,6 +162,8 @@ type standaloneState struct {
 	runLabel        string
 	dialog          *tui.DialogState
 	hits            tui.DialogHits
+	hovered         *tui.Rect
+	directory       tui.Rect
 	scroll          int
 	scrollEnd       int
 	liveViewport    [2]uint16
@@ -258,6 +262,8 @@ func (s *standaloneState) show(page *runPage) {
 	s.scroll, s.scrollEnd, s.liveViewport, s.followOutput = 0, 0, [2]uint16{}, false
 	s.live, s.livePartial, s.notice = nil, false, nil
 	s.hits = tui.DialogHits{}
+	s.hovered = nil
+	s.directory = tui.Rect{}
 	dialog, fields := s.presentation()
 	state := tui.NewDialogState(fields, dialog.Buttons)
 	s.dialog = &state
@@ -456,22 +462,31 @@ func (s *standaloneState) input(event tui.Event) tui.DialogInput {
 	if s.commandEditable() {
 		form := s.page.form
 		switch {
-		case event.Kind == tui.EventKey && event.Key.Modifiers == 0 && event.Key.Code.Kind == tui.KeyTab:
+		case event.Kind == tui.EventKey && event.Key.Modifiers == 0 && event.Key.Code.Kind == tui.KeyTab,
+			event.Kind == tui.EventMouse && left(event.Mouse, tui.MouseDown) && s.directory.Contains(tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}):
 			if len(form.targets) > 0 {
 				form.selected = (form.selected + 1) % len(form.targets)
-				if form.selected > len(form.targets) {
-					form.selected = 0
-				}
+				s.notice = nil
 			}
 			return ignored
 		case event.Kind == tui.EventKey && event.Key.Modifiers == 0 && event.Key.Code.Kind == tui.KeyUp:
 			index := 0
 			if form.history != nil {
 				index = *form.history + 1
+			} else {
+				form.draft = form.command
 			}
 			if index < len(s.history) {
 				form.history = &index
 				form.command = tui.NewEditor(s.history[index])
+			}
+			return ignored
+		case event.Kind == tui.EventKey && event.Key.Modifiers == 0 && event.Key.Code.Kind == tui.KeyDown && form.history != nil:
+			if *form.history == 0 {
+				form.history, form.command = nil, form.draft
+			} else {
+				*form.history--
+				form.command = tui.NewEditor(s.history[*form.history])
 			}
 			return ignored
 		case event.Kind == tui.EventPaste:
@@ -550,7 +565,7 @@ func (s *standaloneState) input(event tui.Event) tui.DialogInput {
 	}
 	if input.Kind == tui.DialogInputField {
 		if s.editing() && s.page.form.talk == nil {
-			width := max(s.hits.Content.Width, 2) - 2
+			width := max(s.hits.Content.Width, 3) - 3
 			s.page.form.command.Key(input.Key, max(width, 1), ptyprotocol.CommandLimit)
 		}
 		return ignored
@@ -568,14 +583,14 @@ func (s *standaloneState) presentation() (tui.Dialog, []tui.FieldKind) {
 		run := !form.observing && form.selected < len(form.targets) && ptyprotocol.ValidCommand(form.command.String())
 		dialog.Title, dialog.Kind = "Run command", tui.DialogForm
 		dialog.Buttons = []tui.Button{tui.PrimaryButton("Run").WithEnabled(run), tui.SecondaryButton("Cancel")}
-		dialog.Hints = "↑ history · Tab where · ⏎ run"
+		dialog.Hints = "↑↓ history · Tab directory"
 		fields = []tui.FieldKind{tui.FieldText}
 		if form.saved != nil {
 			dialog.Hints, fields = "⏎ run · Esc cancel", nil
 		}
 	case page != nil && page.kind == runPageRunning:
 		dialog.Buttons = []tui.Button{tui.PrimaryButton("Hide"), tui.SecondaryButton("Stop").WithEnabled(!page.stopping)}
-		dialog.Hints = "^C stop · Esc hide, keeps running"
+		dialog.Hints = "^C stop · Esc hide"
 	case page != nil && page.kind == runPageFinished:
 		idle := !page.keeping && !s.sendBusy()
 		_, hasRun := Str(page.result.Get("runId"))
@@ -584,15 +599,15 @@ func (s *standaloneState) presentation() (tui.Dialog, []tui.FieldKind) {
 			case resultSendButton:
 				dialog.Buttons = append(dialog.Buttons, tui.PrimaryButton(s.recipient.button).WithEnabled(idle && s.resultSend == resultReady))
 			case resultAgain:
-				dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("Run again").WithEnabled(idle))
+				dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("r Rerun").WithEnabled(idle))
 			case resultEdit:
 				_, command := Str(s.request.Get("command"))
-				dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("Edit").WithEnabled(idle && s.request != nil && command))
+				dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("e Edit").WithEnabled(idle && s.request != nil && command))
 			case resultKeep:
 				if s.recipient != nil {
 					dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("Keep").WithEnabled(idle && hasRun))
 				} else {
-					dialog.Buttons = append(dialog.Buttons, tui.PrimaryButton("Keep in list").WithEnabled(idle && hasRun))
+					dialog.Buttons = append(dialog.Buttons, tui.PrimaryButton("K Keep").WithEnabled(idle && hasRun))
 				}
 			}
 		}
@@ -608,6 +623,7 @@ func (s *standaloneState) presentation() (tui.Dialog, []tui.FieldKind) {
 	}
 	if s.outputPage() {
 		dialog.Title = ""
+		dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("c Copy output"))
 	}
 	return dialog, fields
 }
@@ -748,15 +764,10 @@ func runResultHints(talk bool, width int) string {
 		}
 		return ""
 	}
-	hints := "K keep · r run again · e edit · Esc close"
-	for clistyle.DisplayWidth(hints) > width {
-		_, rest, ok := strings.Cut(hints, " · ")
-		if !ok {
-			return ""
-		}
-		hints = rest
+	if width >= len("Esc close") {
+		return "Esc close"
 	}
-	return hints
+	return ""
 }
 
 func (s *standaloneState) lines() []string {
@@ -773,11 +784,11 @@ func (s *standaloneState) lines() []string {
 		case form.selected < len(form.targets):
 			target := form.targets[form.selected]
 			suffix := ""
-			if form.saved == nil {
+			if form.saved == nil && len(form.targets) > 1 {
 				suffix = "  ▾"
 			}
 			cwd, _ := Str(target.input.Get("cwd"))
-			where = "In  " + runTargetLine(target.label, cwd) + suffix
+			where = runTargetLine(target.label, cwd) + suffix
 		case len(form.targets) == 0:
 			where = "In  No local directory"
 		default:
@@ -804,11 +815,11 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 	form := s.editing()
 	rows := s.lines()
 	output := s.outputPage()
-	width := uint16(min(max(uint32(body.Width)*3/4, 76), 118))
+	width := uint16(min(max(uint32(body.Width)*2/3, 68), 82))
 	var area tui.ModalAreas
 	formRows := uint16(4)
 	if form {
-		formRows = 3
+		formRows = 5
 	}
 	statusRow := uint16(0)
 	if status {
@@ -817,7 +828,7 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 	if output {
 		area = dialog.Areas(body, [2]uint16{max(width, dialog.FooterWidth()), 0xffff}, status)
 	} else {
-		area = dialog.Areas(body, [2]uint16{max(dialog.FooterWidth(), 76), uint16(min(len(rows), 14)) + formRows + statusRow}, status)
+		area = dialog.Areas(body, [2]uint16{max(dialog.FooterWidth()+4, width), uint16(min(len(rows), 14)) + formRows + statusRow}, status)
 	}
 	var outputRows []runOutputLine
 	if output {
@@ -826,10 +837,25 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 			lines = capturedRunOutput(s.page.result)
 		}
 		outputRows = wrappedRunRows(lines, area.Content.Width)
-		demand := min(max(len(outputRows), 1)+5+int(statusRow), 0xffff)
+		demand := min(max(len(outputRows), 2)+5+int(statusRow), 0xffff)
 		area = dialog.Areas(body, [2]uint16{max(width, dialog.FooterWidth()), uint16(demand)}, status)
 	}
-	hits := dialog.Paint(area, s.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: a.menu == nil})
+	if output {
+		if dialog.FooterWidth() > area.Footer.Width {
+			dialog.Hints = ""
+		}
+		if dialog.FooterWidth() > area.Footer.Width {
+			dialog.Buttons[len(dialog.Buttons)-1] = tui.SecondaryButton("c Copy")
+		}
+	}
+	hits := dialog.Paint(area, s.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: a.menu == nil, Hovered: s.hovered})
+	if output && a.nowMS < s.page.copiedUntil && len(hits.Buttons) > 0 {
+		if button := hits.Buttons[len(hits.Buttons)-1]; button != nil {
+			a.clock.changesAt(s.page.copiedUntil)
+			a.paintCopied(buffer, *button)
+		}
+	}
+	s.directory = tui.Rect{}
 	if form {
 		// The position row above the buttons carries content on these pages.
 		hits.Content.Height += area.Position.Height
@@ -849,6 +875,36 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 	if output {
 		s.paintOutput(buffer, look, area, &hits, outputRows)
 	}
+	if form && hits.Content.Height >= 2 {
+		content := hits.Content
+		if content.Height >= 4 {
+			content.Y++
+			content.Height -= 2
+		}
+		rect := tui.NewRect(content.X, content.Y, content.Width, 1)
+		s.directory = rect
+		tui.PaintLeft(buffer, rect, tui.StyledLine(fit(rows[1], int(rect.Width)), look.role(clistyle.RoleMuted)))
+		rect.Y++
+		style := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack))
+		buffer.SetStyle(rect, style)
+		tui.PaintLeft(buffer, rect, tui.StyledLine(" $ ", look.role(clistyle.RoleAccent).Patch(look.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold)))
+		if rect.Width > 3 {
+			input := tui.NewRect(rect.X+3, rect.Y, rect.Width-3, 1)
+			command := &s.page.form.command
+			layout := command.Layout(input.Width)
+			cursor := layout.Paint(buffer, input, layout.Reveal(0, 1), command.Selection(), style, look.selection())
+			if s.commandEditable() {
+				hits.Fields = append(hits.Fields, input)
+				if command.IsEmpty() {
+					tui.PaintLeft(buffer, input, tui.StyledLine("Type a command", look.role(clistyle.RoleMuted).Patch(look.role(clistyle.RoleTrack))))
+				}
+				if cursor != nil && s.dialog.Focus.Kind == tui.FocusField {
+					buffer.SetStyle(tui.NewRect(cursor.X, cursor.Y, 1, 1), look.selection().WithModifier(tui.ModifierReversed))
+				}
+			}
+		}
+		rows = nil
+	}
 	content := hits.Content
 	text := look.role(clistyle.RoleText)
 	for index, line := range rows {
@@ -857,16 +913,6 @@ func (a *boardApp) renderStandalone(buffer *tui.Buffer, body tui.Rect) {
 		}
 		rect := tui.NewRect(content.X, content.Y+uint16(index), content.Width, 1)
 		tui.PaintLeft(buffer, rect, tui.StyledLine(fit(line, int(rect.Width)), text))
-		if index == 0 && form && s.page.form.saved == nil {
-			prefix := min(uint16(2), rect.Width)
-			input := tui.NewRect(rect.X+prefix, rect.Y, rect.Width-prefix, 1)
-			hits.Fields = append(hits.Fields, input)
-			command := &s.page.form.command
-			if !input.IsEmpty() && (command.IsEmpty() || ptyprotocol.ValidCommand(command.String())) {
-				layout := command.Layout(input.Width)
-				layout.Paint(buffer, input, layout.Reveal(0, 1), command.Selection(), look.role(clistyle.RoleAccent), look.selection())
-			}
-		}
 	}
 	if s.notice != nil {
 		tui.PaintLeft(buffer, area.Status, tui.StyledLine(fit(*s.notice, int(area.Status.Width)), text))
@@ -910,8 +956,8 @@ func (s *standaloneState) paintOutput(buffer *tui.Buffer, look Look, area tui.Mo
 	rest = " " + rest + " "
 	leftWidth := uint16(max(int(title.Width)-clistyle.DisplayWidth(rest), 0))
 	left := tui.NewRect(title.X, title.Y, leftWidth, title.Height)
-	tui.PaintLeft(buffer, left, tui.LineFromSpans(tui.StyledSpan(" "+mark+" ", look.role(role)), tui.StyledSpan("! ", look.role(clistyle.RoleAccent)),
-		tui.StyledSpan(fit(singleLine(command)+" ", max(int(leftWidth)-clistyle.DisplayWidth(mark)-4, 0)), look.role(clistyle.RoleCode))))
+	tui.PaintLeft(buffer, left, tui.LineFromSpans(tui.StyledSpan(" "+mark+" ", look.role(role)),
+		tui.StyledSpan(fit(singleLine(command)+" ", max(int(leftWidth)-clistyle.DisplayWidth(mark)-2, 0)), look.role(clistyle.RoleCode).WithModifier(tui.ModifierBold))))
 	right := tui.NewRect(title.X+leftWidth, title.Y, title.Width-leftWidth, title.Height)
 	tui.PaintRight(buffer, right, tui.StyledLine(fit(rest, int(right.Width)), look.role(role)))
 	content := hits.Content
@@ -928,21 +974,24 @@ func (s *standaloneState) paintOutput(buffer *tui.Buffer, look Look, area tui.Mo
 		start = end
 	}
 	s.scrollEnd = end
-	track := look.role(clistyle.RoleTrack)
+	bar := "│ "
+	if look.Depth == clistyle.NoColor {
+		bar = "| "
+	}
 	for index := 0; index < int(content.Height) && start+index < len(rows); index++ {
 		row := rows[start+index]
 		rect := tui.NewRect(content.X, content.Y+uint16(index), content.Width, 1)
-		style := look.role(clistyle.RoleCode).Patch(track)
+		style := look.role(clistyle.RoleText)
 		if row.stderr {
-			style = look.role(clistyle.RoleBlocked).Patch(track)
+			style = look.role(clistyle.RoleBlocked)
 		}
-		buffer.SetStyle(rect, style)
+		tui.PaintLeft(buffer, rect, tui.StyledLine(bar, look.role(clistyle.RoleDim)))
 		tui.PaintLeft(buffer, runOutputTextArea(rect), tui.StyledLine(row.text, style))
 	}
 	if len(rows) == 0 && content.Height > 0 {
-		style := look.role(clistyle.RoleMuted).Patch(track)
+		style := look.role(clistyle.RoleMuted)
 		rect := tui.NewRect(content.X, content.Y, content.Width, 1)
-		buffer.SetStyle(rect, style)
+		tui.PaintLeft(buffer, rect, tui.StyledLine(bar, look.role(clistyle.RoleDim)))
 		tui.PaintLeft(buffer, runOutputTextArea(rect), tui.StyledLine("No output.", style))
 	}
 	shown := min(len(rows), start+int(content.Height))
@@ -950,13 +999,9 @@ func (s *standaloneState) paintOutput(buffer *tui.Buffer, look Look, area tui.Mo
 	if len(rows) == 1 {
 		units = "line"
 	}
-	position := fmt.Sprintf("%d %s", len(rows), units)
-	switch {
-	case shown == start:
-	case end == 0:
-		position += fmt.Sprintf(" · showing 1–%d", shown)
-	default:
-		position += fmt.Sprintf(" · showing %d–%d · ↑↓ scroll", start+1, shown)
+	position := ""
+	if end > 0 && shown > start {
+		position = fmt.Sprintf("%d–%d of %d %s · ↑↓ scroll", start+1, shown, len(rows), units)
 	}
 	tui.PaintLeft(buffer, area.Position, tui.StyledLine(fit(position, int(area.Position.Width)), look.role(clistyle.RoleDim)))
 }
@@ -1113,10 +1158,41 @@ func (a *boardApp) openRunForm(member *runMember, command tui.Editor, talk *boar
 	return task
 }
 
+// copyOutput uses the captured streams without visual wrapping or UI labels.
+func (s *standaloneState) copyOutput() string {
+	if s.running() {
+		var out strings.Builder
+		for i, line := range s.live {
+			out.WriteString(line.text)
+			if i+1 < len(s.live) || !s.livePartial {
+				out.WriteByte('\n')
+			}
+		}
+		return sanitize(out.String())
+	}
+	stdout, _ := Str(s.page.result.Get("stdout"))
+	stderr, _ := Str(s.page.result.Get("stderr"))
+	if stdout != "" && stderr != "" && !strings.HasSuffix(stdout, "\n") {
+		stdout += "\n"
+	}
+	return sanitize(stdout + stderr)
+}
+
 // standaloneEvent is one event on the shown Run page.
 func (a *boardApp) standaloneEvent(event tui.Event) {
 	s := &a.standalone
 	input := s.input(event)
+	if s.outputPage() {
+		if event.Kind == tui.EventKey && event.Key.Modifiers == 0 && event.Key.Code == tui.CharKey('c') ||
+			input.Kind == tui.DialogInputChoose && input.Index == len(s.hits.Buttons)-1 {
+			if text := s.copyOutput(); text != "" {
+				a.copyJob(text, copyRunOutput)
+			} else {
+				s.notice = ptr("No output to copy.")
+			}
+			return
+		}
+	}
 	switch input.Kind {
 	case tui.DialogInputChoose:
 		if s.finished() {
@@ -1315,11 +1391,13 @@ func (a *boardApp) standaloneFinished(run uint64, result *Object, err *SquadErro
 		}
 	}
 	shown := s.shown
+	scroll, follow := s.scroll, s.followOutput && len(s.live) > 0
 	legacy := s.notice != nil && *s.notice == legacyRunOutput
 	if err != nil {
 		s.show(&runPage{kind: runPageRefused, reason: err.Message})
 	} else {
 		s.show(&runPage{kind: runPageFinished, result: result})
+		s.scroll, s.followOutput = scroll, follow
 		if s.recipient != nil && s.recipient.visibility == runPublic {
 			s.resultSend = resultQueued
 		}

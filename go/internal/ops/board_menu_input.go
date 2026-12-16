@@ -31,6 +31,7 @@ func (m *boardMenu) step(delta int) {
 
 func (a *boardApp) menuKey(key tui.KeyEvent) {
 	menu := a.menu
+	menu.hovered = tui.Rect{}
 	var chosen *boardMenuEntry
 	switch code := key.Code; {
 	case code == tui.CharKey('z') && menu.anchor != nil:
@@ -49,7 +50,7 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 			case linkFile:
 				a.filePopover(target.value, anchor)
 			case linkCommand:
-				a.commandPopover(*target.command, anchor)
+				a.showCommandMenu(*target.command, anchor, a.links.popoverTranscript)
 			}
 			return
 		}
@@ -93,6 +94,7 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 
 func (a *boardApp) menuMouse(event tui.MouseEvent) {
 	menu := a.menu
+	menu.hovered = tui.Rect{}
 	if menu.surface == nil || menu.surface.state == nil || menu.surface.state.frame == nil || menu.surface.state.frame.List == nil {
 		return
 	}
@@ -106,8 +108,8 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 		menu.step(-1)
 	case tui.MouseScrollDown:
 		menu.step(1)
-	case tui.MouseDown:
-		if event.Button != tui.MouseLeft {
+	case tui.MouseDown, tui.MouseMoved:
+		if event.Kind == tui.MouseDown && event.Button != tui.MouseLeft {
 			return
 		}
 		for index := len(list.Geometry) - 1; index >= 0; index-- {
@@ -121,6 +123,10 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 			}
 			entry, err := strconv.Atoi(strings.TrimPrefix(row.ID, "entry-"))
 			if enabled && err == nil && entry < len(menu.entries) {
+				if event.Kind == tui.MouseMoved {
+					menu.hovered = row.Visible
+					return
+				}
 				menu.selected = entry
 				a.menuKey(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEnter}})
 			}

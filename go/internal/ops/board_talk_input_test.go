@@ -14,6 +14,85 @@ func typeText(app *boardApp, text string) {
 	}
 }
 
+func TestComposerActionRetainedDraft(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.tab = TabAgents
+	app.kept.supported = ptr(true)
+	app.skills.hold(sceneMember, nil, time.Now())
+	app.composeMessage()
+	typeText(app, "draft stays")
+	pressKey(app, tui.KeyEsc, 0)
+	drawScene(app)
+	hit := app.composerActions.keep
+	if hit.IsEmpty() || app.input != nil {
+		t.Fatal("missing Keep reply on unfocused draft")
+	}
+	click := tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X, Row: hit.Y}
+	app.mouse(click)
+	if app.input == nil || !app.input.keepReply || app.input.text.String() != "draft stays" {
+		t.Fatal("click must focus the retained draft and toggle Keep reply")
+	}
+	drawScene(app)
+	click.Column = app.composerActions.keep.X
+	app.mouse(click)
+	if app.input == nil || app.input.keepReply {
+		t.Fatal("second click must turn off Keep reply")
+	}
+	app.input.text = tui.NewEditor("!! echo test")
+	pressKey(app, tui.KeyEsc, 0)
+	drawScene(app)
+	if !app.composerActions.keep.IsEmpty() {
+		t.Fatal("retained command must not offer Keep reply")
+	}
+}
+
+func TestComposerActionClicks(t *testing.T) {
+	for _, width := range []uint16{160, 80} {
+		app := sceneBoard(t, boardLooks()[0].look)
+		app.tab = TabAgents
+		app.kept.supported = ptr(true)
+		app.skills.hold(sceneMember, nil, time.Now())
+		app.composeMessage()
+		typeText(app, "draft stays")
+		draw := func() *tui.Buffer {
+			b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+			app.renderFrame(b)
+			return b
+		}
+		buf := draw()
+		hits := app.composerActions
+		if hits.keep.IsEmpty() || hits.checklist.IsEmpty() {
+			lines, _ := encodeFrame(buf)
+			t.Fatalf("%d columns: missing actions %+v\n%s", width, hits, strings.Join(lines, "\n"))
+		}
+		if width == 160 {
+			keep := snapshotSurface(buf, "keep", hits.keep).text
+			checklist := snapshotSurface(buf, "checklist", hits.checklist).text
+			if keep != app.composerKeepReplyKey()+" keep reply" || checklist != "^L checklist" {
+				t.Fatalf("click areas must match the full labels, got %q and %q", keep, checklist)
+			}
+		}
+		point := func(k tui.MouseEventKind, r tui.Rect) {
+			app.mouse(tui.MouseEvent{Kind: k, Button: tui.MouseLeft, Column: r.Right() - 1, Row: r.Y})
+		}
+		for _, r := range []tui.Rect{hits.checklist, hits.keep} {
+			point(tui.MouseMoved, r)
+			if !draw().At(r.X, r.Y).Modifier.Contains(tui.ModifierUnderlined) {
+				t.Fatalf("%d columns: missing hover on %v", width, r)
+			}
+		}
+		point(tui.MouseDown, hits.keep)
+		if app.input == nil || !app.input.keepReply || app.input.text.String() != "draft stays" {
+			t.Fatalf("%d columns: keep click changed draft or missed", width)
+		}
+		draw()
+		point(tui.MouseDown, app.composerActions.checklist)
+		if app.notesOverlay == nil || app.rightTab != RightChecklist || app.input == nil || !app.input.keepReply || app.input.text.String() != "draft stays" {
+			t.Fatalf("%d columns: checklist did not preserve draft", width)
+		}
+	}
+}
+
 func TestTalkCursorAndRetainedMention(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.references.agents = map[string]inventoryAgent{sceneMember: {name: "worker", canonical: "worker"}}

@@ -23,9 +23,9 @@ import (
 const (
 	beginFrame   = "\x1b[?2026h"
 	endFrame     = "\x1b[?2026l"
-	mouseReports = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+	mouseReports = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h"
 	enterScreen  = "\x1b[?1049h\x1b[?25l" + mouseReports + "\x1b[?1004h\x1b[?2004h\x1b[2J"
-	leaveScreen  = "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
+	leaveScreen  = "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 )
 
 // readInput decodes the terminal's bytes into events until the read

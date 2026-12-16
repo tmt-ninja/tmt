@@ -284,7 +284,7 @@ type linkTarget struct {
 }
 
 func (t linkTarget) equal(other linkTarget) bool {
-	if t.kind != other.kind || t.value != other.value || t.fence != other.fence || t.actionID != other.actionID || t.talk != other.talk || (t.command == nil) != (other.command == nil) {
+	if t.kind != other.kind || t.value != other.value || !t.fence.same(other.fence) || t.actionID != other.actionID || t.talk != other.talk || (t.command == nil) != (other.command == nil) {
 		return false
 	}
 	return t.command == nil || *t.command == *other.command

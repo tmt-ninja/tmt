@@ -122,7 +122,7 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 }
 
 // memberLinkMouse: a press opens the link under it; an inline button acts
-// on a release in the same cell.
+// on a release inside the same button.
 func (a *boardApp) memberLinkMouse(event tui.MouseEvent) bool {
 	at := tui.Position{X: event.Column, Y: event.Row}
 	switch {
@@ -146,12 +146,15 @@ func (a *boardApp) memberLinkMouse(event tui.MouseEvent) bool {
 		}
 	case event.Kind == tui.MouseDrag && event.Button == tui.MouseLeft:
 		if pressed := a.links.pressed; pressed != nil {
+			if pressed.hit.target.inlineButton() && pressed.hit.area.Contains(at) {
+				return true
+			}
 			pressed.dragged = true
 		}
 	case left(event, tui.MouseUp):
 		pressed := a.links.pressed
 		a.links.pressed = nil
-		if pressed == nil || pressed.dragged || pressed.at != at {
+		if pressed == nil || pressed.dragged || !pressed.hit.area.Contains(at) || !pressed.hit.target.inlineButton() && pressed.at != at {
 			return false
 		}
 		for _, current := range a.links.hits {
@@ -173,11 +176,17 @@ func (a *boardApp) memberLinkMouse(event tui.MouseEvent) bool {
 func (a *boardApp) openMemberLink(hit linkHit) {
 	target := hit.target
 	switch target.kind {
+	case linkFenceRun:
+		if target.talk {
+			a.runTranscriptCommand(hit.transcript, target.value, hit.clipped)
+		} else if owner := a.terminalsOwner(); owner != nil {
+			a.commandForm(*owner, target.value)
+		}
 	case linkFenceCopy:
 		a.copyFenceJob(target)
 	case linkCommand:
 		if target.command != nil {
-			a.commandPopover(*target.command, hit.area)
+			a.showCommandMenu(*target.command, hit.area, hit.transcript)
 		}
 	case linkFile:
 		a.filePopover(target.value, hit.area)

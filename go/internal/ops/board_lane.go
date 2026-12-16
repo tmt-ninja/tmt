@@ -118,11 +118,17 @@ type copyFeedback int
 const (
 	copyDestination copyFeedback = iota
 	copySelection
+	copyRunOutput
 )
 
 // copyJob is Request::Copy: the clipboard program, else tmux, else OSC 52.
 func (a *boardApp) copyJob(text string, feedback copyFeedback) {
+	a.copyThen(text, feedback, nil)
+}
+
+func (a *boardApp) copyThen(text string, feedback copyFeedback, success func(*boardApp)) {
 	program := a.clipboard
+	page := a.standalone.page
 	a.submit("Copying…", func(*Core) func(a *boardApp) {
 		copied, err := copyText(text, program, tmuxSocket())
 		return func(a *boardApp) {
@@ -135,6 +141,16 @@ func (a *boardApp) copyJob(text string, feedback copyFeedback) {
 				a.notice = &boardNotice{text: "Could not copy: " + err.Error(), failed: true}
 			default:
 				a.notice = &boardNotice{text: err.Error(), failed: true}
+			}
+			if feedback == copyRunOutput && a.standalone.page == page && a.standalone.shown {
+				if err == nil {
+					page.copiedUntil = a.nowMS + copyFlashMS
+				} else {
+					a.standalone.notice = &a.notice.text
+				}
+			}
+			if err == nil && success != nil {
+				success(a)
 			}
 		}
 	})

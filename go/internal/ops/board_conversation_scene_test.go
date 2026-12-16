@@ -726,6 +726,62 @@ func oneTurnCase(t *testing.T, scene string, look Look) *boardApp {
 	return app
 }
 
+func TestRunResultKeepsReadingPosition(t *testing.T) {
+	a := conversationFixture(t, boardLooks()[0].look)
+	drawScene(a)
+	a.scrollPane(PaneReplies, scrollStep{lines: -12})
+	drawScene(a)
+	key := *a.conversation.active
+	s := a.conversation.sessions[key]
+	before := a.scrollOffset(PaneReplies)
+	if s.follow || before == 0 {
+		t.Fatal("expected a paused reader")
+	}
+	draft := &boardInput{draftKey: &draftKey{sender: key.viewer, recipient: key.agent}, target: a.workspace.Selected, text: tui.NewEditor("! pwd"), to: "worker", squad: "product", compose: composeTalk}
+	run := uint64(1)
+	a.beginOutgoingRun(draft, "result", &run)
+	drawScene(a)
+	if s.follow || a.scrollOffset(PaneReplies) != before {
+		t.Fatalf("result moved reader from %d to %d, follow=%v", before, a.scrollOffset(PaneReplies), s.follow)
+	}
+	a.beginOutgoingRun(draft, "message", nil)
+	if !s.follow {
+		t.Fatal("sending a message must resume follow")
+	}
+}
+
+func TestChatScrollAcrossCodeBlocks(t *testing.T) {
+	a := commandReaderCase(t, boardLooks()[0].look, strings.Repeat("before\n\n```sh\necho one\n```\n\nafter\n\n", 14))
+	drawScene(a)
+	s := a.conversation.sessions[*a.conversation.active]
+	at := -1
+	for i, links := range s.rendered.mapped.mentions {
+		for _, link := range links {
+			if link.target.kind == linkFenceRun {
+				at = i + 1
+				break
+			}
+		}
+		if at >= 0 {
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatal("missing first block")
+	}
+	a.scrollPane(PaneReplies, scrollStep{top: true})
+	a.scrollPane(PaneReplies, scrollStep{lines: at})
+	drawScene(a)
+	if a.scrollOffset(PaneReplies) != at || s.follow {
+		t.Fatal("could not scroll to first block")
+	}
+	s.stale = true
+	drawScene(a)
+	if got := a.scrollOffset(PaneReplies); got != at {
+		t.Fatalf("refresh jumped from row %d to %d", at, got)
+	}
+}
+
 func TestChatScrollAndJumpInput(t *testing.T) {
 	a := conversationFixture(t, boardLooks()[0].look)
 	b := &BoardSession{app: a}
