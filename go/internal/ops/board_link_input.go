@@ -225,7 +225,7 @@ func (a *boardApp) copyFenceJob(target linkTarget) {
 // openWorkLink is a Work reference's menu: open it or copy its number.
 func (a *boardApp) openWorkLink(number string, anchor tui.Rect) {
 	references := a.work.references()
-	reference := references[number]
+	reference := references.get(number)
 	if reference == nil {
 		a.say("This Work reference is unavailable.")
 		return
@@ -238,7 +238,7 @@ func (a *boardApp) openWorkLink(number string, anchor tui.Rect) {
 	if strings.HasPrefix(number, "colab://") || strings.HasPrefix(number, "tmt/colab/") {
 		copyLabel = "Copy reference"
 	}
-	a.menu = &boardMenu{title: title, entries: []boardMenuEntry{{label: "Open in Colab", id: "work-open:" + number},
+	a.menu = &boardMenu{title: title, entries: []boardMenuEntry{{label: "Open in Colab", work: reference},
 		{label: copyLabel, kind: choiceLinkCopy, id: "link-copy:" + number}}, anchor: &anchor}
 }
 

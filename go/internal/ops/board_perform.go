@@ -7,6 +7,10 @@ package ops
 
 // perform runs one bound action on the selection.
 func (a *boardApp) perform(action *Action) {
+	if uiIs(action, "UsageControls") && a.usagePanelHidden() {
+		a.say("Usage chart is hidden by the panel policy.")
+		return
+	}
 	if action.UI != nil {
 		if !a.orchBound(action.UI.action, false) {
 			a.workspaceAction(action.UI.action)
@@ -128,13 +132,13 @@ func (a *boardApp) perform(action *Action) {
 		a.jump(id)
 		return
 	}
-	parameters := TemplateParameters{Row: row, Ops: a.parameterObservations(row)}
+
 	name, _ := Str(Path(row, "name"))
 	switch action.Verb {
 	case "run":
 		// Freeze the selected occurrence. Only Core can supply the calling
 		// board's pane, and only an explicit {board_pane} needs that read.
-		parameters.Row = mustClone(row)
+		parameters := TemplateParameters{Row: mustClone(row), Ops: a.parameterObservations(row)}
 		start := a.startProgram
 		a.submitAct("Opening…", func(core *Core) (string, *SquadError) {
 			if action.NeedsBoardPane() {
@@ -178,44 +182,50 @@ func (a *boardApp) perform(action *Action) {
 			}
 			return shown + " is already beside the board.", nil
 		})
-	case "open":
-		link := ""
-		problem := ""
-		if len(action.Args) > 0 {
-			link, problem = action.Args[0].Fill(parameters)
-		} else if value, ok := defaultLink(row); ok {
-			link = value
-		} else {
-			problem = "This row has no link field."
-		}
-		if problem == "" {
-			if _, err := webLink(link); err != nil {
-				problem = err.Error()
-			}
-		}
+	case "open", "copy":
+		value, problem := a.rowDestination(action, row)
 		if problem != "" {
-			a.say("open: " + problem + ".")
+			a.say(action.Verb + ": " + problem + ".")
+			return
+		}
+		if action.Verb == "copy" {
+			a.copyJob(value, copyDestination)
 			return
 		}
 		opener := a.opener
 		a.submitAct("Opening…", func(*Core) (string, *SquadError) {
-			if err := openLink(link, opener); err != nil {
+			if err := openLink(value, opener); err != nil {
 				return "", newError("SQUAD_ACTION_FAILED", err.Error())
 			}
-			return "Opened " + link, nil
+			return "Opened " + value, nil
 		})
-	case "copy":
-		if len(action.Args) == 0 {
-			a.say("copy: Copy needs a template.")
-			return
-		}
-		text, problem := action.Args[0].Fill(parameters)
-		if problem != "" {
-			a.say("copy: " + problem + ".")
-			return
-		}
-		a.copyJob(text, copyDestination)
 	}
+}
+
+// Hints and dispatch resolve the same template against the same occurrence.
+func (a *boardApp) rowDestination(action *Action, row *Object) (string, string) {
+	var value string
+	if len(action.Args) > 0 {
+		var problem string
+		value, problem = action.Args[0].Fill(TemplateParameters{Row: row, Ops: a.parameterObservations(row)})
+		if problem != "" {
+			return "", problem
+		}
+	} else if action.Verb == "copy" {
+		return "", "Copy needs a template."
+	} else {
+		var ok bool
+		value, ok = defaultLink(row)
+		if !ok {
+			return "", "This row has no link field."
+		}
+	}
+	if action.Verb == "open" {
+		if _, err := webLink(value); err != nil {
+			return "", err.Error()
+		}
+	}
+	return value, ""
 }
 
 // hostAdmits is overview/actions.rs host: a jump reaches only an active

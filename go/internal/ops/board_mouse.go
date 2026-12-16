@@ -105,7 +105,25 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		a.links.hovered = nil
 		a.standalone.hovered = nil
 		a.composerHover = tui.Rect{}
+		a.toolbarHover = tui.Rect{}
 		if !a.modalOpen() {
+			if a.searchHit.Contains(at) {
+				a.toolbarHover = a.searchHit
+			}
+			if a.chart != nil {
+				for _, r := range a.chart.controlHits {
+					if r.Contains(at) {
+						a.toolbarHover = r
+						break
+					}
+				}
+			}
+			for _, hit := range a.workspaceActions {
+				if hit.kind == hitMemberNotes && hit.area.Contains(at) {
+					a.composerHover = hit.area
+					break
+				}
+			}
 			for _, rect := range []tui.Rect{a.composerActions.keep, a.composerActions.checklist} {
 				if rect.Contains(at) {
 					a.composerHover = rect
@@ -133,7 +151,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			}
 		}
 		a.hoverHeld(tui.Position{X: event.Column, Y: event.Row})
-		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
+		if c := a.notesOverlay; c != nil && a.notesModal() {
 			c.movePointer(event.Column, event.Row)
 		}
 		a.keptRepliesMouse(event)
@@ -141,6 +159,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	// Only the visible lift owns the pointer.
+	if a.notesModal() && a.tab == TabAgents {
+		a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return
+	}
 	if a.moving != nil {
 		return
 	}
@@ -166,16 +188,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !a.modalOpen() && a.leaderboard.mouse(event) {
 		return
 	}
-	if c := a.notesOverlay; c != nil && a.rightTab == RightChecklist {
-		if outer := c.modalOuter(); outer != nil && outer.Contains(tui.Position{X: event.Column, Y: event.Row}) && a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event}) {
-			a.focus = 1
-			return
-		}
-	}
 	if a.providerAnswerMouse(event) {
 		return
 	}
-	if a.roomChecklistMouse(event) || a.rightTabMouse(event) || a.workspaceActionMouse(event) || a.orchMouse(event) {
+	if a.roomChecklistMouse(event) || a.workspaceActionMouse(event) || a.orchMouse(event) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
@@ -220,6 +236,21 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		a.input = nil
 		a.updateMentions()
 		a.focus = 0
+	}
+	if left(event, tui.MouseDown) && !a.modalOpen() && !a.loading && a.input == nil {
+		at := tui.Position{X: event.Column, Y: event.Row}
+		if a.searchClear.Contains(at) {
+			a.searchEditor.Clear()
+			a.searching = false
+			a.applySearch()
+			return
+		}
+		if a.searchHit.Contains(at) {
+			if !a.searching {
+				a.workspaceAction("Search")
+			}
+			return
+		}
 	}
 	if !a.modalOpen() && a.selectionMouse(event, time.Now()) {
 		return
@@ -477,6 +508,10 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 	}
 	if a.quotaDetails != nil {
 		return a.quotaDetailsMouse(event)
+	}
+	if a.panels != nil {
+		a.panelsEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
 	}
 	if p := a.themePicker; p != nil {
 		// A dialog closes on an outside press and takes it.

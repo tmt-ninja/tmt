@@ -7,6 +7,7 @@ import { releaseCutHistory } from '../../scripts/release-cut.mjs';
 import { declarationMarker } from '../../scripts/release-declaration.mjs';
 import {
   planRetention,
+  reconcileRetentionTags,
   refusedRetentionPlan,
   renderRetentionSummary,
   type RetentionRelease,
@@ -470,6 +471,65 @@ describe('fail-closed refusal', () => {
     });
     expect(result.status).toBe('advisory');
     expect(renderRetentionSummary(result)).toContain('Advisory: Drafts are invisible');
+  });
+});
+
+describe('publication between checkout and the retention catalogue', () => {
+  const tag = 'v5.0.0-alpha.836';
+  const ref = `refs/tags/${tag}`;
+  const releases = [
+    release('v5.0.0-alpha.835', 835),
+    release(tag, 836),
+    release('v5.0.0-alpha.837', 837, { draft: true }),
+  ];
+  function snapshot(remote = sha(836), stillMissing = false) {
+    const fetches: string[] = [];
+    const requests: string[] = [];
+    const execute = (command: string, args: string[], { input }: { input?: string }) => {
+      if (command === 'gh') {
+        requests.push(args.join(' '));
+        return JSON.stringify({ ref, object: { sha: remote } });
+      }
+      if (args[0] === 'cat-file') {
+        expect(input).toBe(`refs/tags/v5.0.0-alpha.835^{commit}\n${ref}^{commit}\n`);
+        const late =
+          fetches.length && !stillMissing ? `${sha(836)} commit` : `${ref}^{commit} missing`;
+        return `${sha(835)} commit\n${late}\n`;
+      }
+      if (args[0] === 'fetch') {
+        expect(args).toContain('--no-tags');
+        expect(args.slice(-2)).toEqual(['--stdin', 'origin']);
+        fetches.push(input!);
+        return '';
+      }
+      expect(args).toEqual(['rev-parse', '--verify', ref]);
+      return sha(836);
+    };
+    return {
+      fetches,
+      requests,
+      reconcile: () => reconcileRetentionTags(releases, 'tmt-ninja/tmt', execute),
+    };
+  }
+
+  it('fetches only the late published tag once and verifies its API ref', () => {
+    const f = snapshot();
+    f.reconcile();
+    expect(f.fetches).toEqual([`${ref}:${ref}\n`]);
+    expect(f.requests).toEqual([`api repos/tmt-ninja/tmt/git/ref/tags/${tag}`]);
+  });
+
+  it('refuses a missing tag after one fetch', () => {
+    const f = snapshot(sha(836), true);
+    expect(f.reconcile).toThrow('do not resolve to a commit: v5.0.0-alpha.836');
+    expect(f.fetches).toHaveLength(1);
+    expect(f.requests).toEqual([]);
+  });
+
+  it('refuses a different API ref without fetching again', () => {
+    const f = snapshot(sha(835));
+    expect(f.reconcile).toThrow(`Fetched ${ref} does not match the GitHub tag ref`);
+    expect(f.fetches).toHaveLength(1);
   });
 });
 

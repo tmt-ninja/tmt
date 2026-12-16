@@ -291,6 +291,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.recovery != nil && a.recovery.active:
 		a.recoveryEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.panels != nil:
+		a.panelsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.themePicker != nil:
 		a.themePickerEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
@@ -455,7 +458,6 @@ func (a *boardApp) workspaceSelect(index int) {
 	}
 	target := rows[min(max(index, 0), len(rows)-1)].Target
 	a.workspace.Selected = &target
-	a.syncNotesPage()
 	a.follow = true
 }
 
@@ -503,6 +505,8 @@ func (a *boardApp) workspaceAction(name string) {
 		} else {
 			a.workspaceSelect(max(at, offset) + step)
 		}
+	case "UsageControls":
+		a.openDigestWindow()
 	case "DigestDetails":
 		if a.tab == TabActivity {
 			a.openEstimateBasis()

@@ -446,7 +446,7 @@ jobs:
           test -n "$CANDIDATE_SHA"
           test "$(sha256sum "$candidate" | cut -d' ' -f1)" = "$CANDIDATE_SHA"
           install -m 0755 "$candidate" go/bin/real-binaries/tmt-colab
-      # Last: the embedded proof temporarily hides checkout dist, always restoring it on exit.
+      # The embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
           TMT_AGENT: '1'
@@ -471,6 +471,14 @@ jobs:
             pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --list --reporter=json
           pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+      - name: Upload native served failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colab-served-results-${{ matrix.colab }}
+          path: ${{ runner.temp }}/colab-served-results
+          if-no-files-found: warn
+          retention-days: 7
 
   colab-acceptance:
     name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8) / ${{ matrix.colab }}

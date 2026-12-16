@@ -62,8 +62,9 @@ type boardApp struct {
 	focus     int
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
-	modal, searching bool
-	searchEditor     tui.Editor
+	modal, searching                     bool
+	searchEditor                         tui.Editor
+	searchHit, searchClear, toolbarHover tui.Rect
 	// input is the open editor and its prompt (App.input).
 	input       *boardInput
 	err         *string
@@ -175,7 +176,6 @@ type boardApp struct {
 	// roomCountHits are the squad rows' todo counts the last paint drew.
 	roomCountHits           []roomCountHit
 	workspaceActions        []workspaceActionHit
-	rightTabHits            []rightTabHit
 	roomChecklistGeneration uint64
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab
@@ -215,6 +215,7 @@ type boardApp struct {
 	work workState
 	// themePicker is the open theme preview.
 	themePicker *themePicker
+	panels      *panelsPicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
 	// idleAlertHover is the squad whose idle-alert cell is under the
@@ -274,13 +275,24 @@ func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {
 }
 
 func (a *boardApp) overviewPanels() Panels {
+	if p := a.panels; p != nil && p.draft.kind == overviewPanelKind {
+		return p.draft
+	}
 	if snapshot := a.snapshot(); snapshot != nil {
-		return snapshot.Preferences.overviewPanels()
+		policy := snapshot.Preferences.overviewPanels()
+		// An explicit Talk focus temporarily reveals the configured-off side.
+		if a.focused() == PaneReplies && a.rightTab == RightTalk {
+			policy.sideShown = true
+		}
+		return policy
 	}
 	return overviewDefaults
 }
 
 func (a *boardApp) digestPanels() Panels {
+	if p := a.panels; p != nil && p.draft.kind == digestPanelKind {
+		return p.draft
+	}
 	if snapshot := a.snapshot(); snapshot != nil {
 		return snapshot.Preferences.digestPanels()
 	}
@@ -694,8 +706,7 @@ func actsOnMember(action *Action) bool {
 }
 
 // rowAllows is whether the selection admits an action (view/footer.rs
-// row_allows). Row templates are checked when the parameter reader is
-// ported; until then a row action needs only a row.
+// row_allows).
 func (a *boardApp) rowAllows(action *Action) bool {
 	if a.snapshot() != nil && actsOnMember(action) && a.messageTarget() == nil {
 		return false
@@ -727,6 +738,10 @@ func (a *boardApp) rowAllows(action *Action) bool {
 	}
 	if row == nil {
 		row = a.selectedRow()
+	}
+	if row != nil && (action.Verb == "open" || action.Verb == "copy") {
+		_, problem := a.rowDestination(action, row)
+		return problem == ""
 	}
 	return row != nil
 }

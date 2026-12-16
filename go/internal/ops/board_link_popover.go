@@ -247,8 +247,8 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		if command := a.links.popoverCommand; command != nil {
 			a.runTranscriptCommand(a.links.popoverTranscript, command.text, strings.Contains(command.text, "\n") || clistyle.DisplayWidth(command.shown) > popoverLine)
 		}
-	case strings.HasPrefix(id, "work-open:"):
-		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
+	case entry.work != nil:
+		a.openWorkPage(*entry.work)
 	case strings.HasPrefix(id, "unavailable:"):
 		a.say(strings.TrimPrefix(id, "unavailable:"))
 	case strings.HasPrefix(id, "checklist-item:"):

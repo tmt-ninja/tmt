@@ -187,6 +187,14 @@ func (a *boardApp) paintControlsRule(buffer *tui.Buffer, area tui.Rect) {
 	}
 	tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), tui.StyledLine(strings.Repeat("─", int(area.Width)), a.role(role)))
 	inside := tui.NewRect(area.X+min(2, area.Width), area.Y, satSub16(area.Width, 2), 1)
+	titleWidth := min(inside.Width, 8)
+	tui.PaintLeft(buffer, tui.NewRect(inside.X, inside.Y, titleWidth, inside.Height), tui.StyledLine(" Squads ", a.role(clistyle.RoleText)))
+	if width := min(satSub16(inside.Width, titleWidth+2), 34); width > 0 {
+		a.paintListSearch(buffer, tui.NewRect(inside.Right()-1-width, inside.Y, width, 1))
+	}
+}
+
+func (a *boardApp) paintListSearch(buffer *tui.Buffer, search tui.Rect) {
 	var count *string
 	if snapshot := a.snapshot(); snapshot != nil && a.workspace.Query != "" && !a.searching {
 		matched, total := 0, 0
@@ -205,14 +213,41 @@ func (a *boardApp) paintControlsRule(buffer *tui.Buffer, area tui.Rect) {
 		text := mark + strconv.Itoa(matched) + " of " + mark + strconv.Itoa(total)
 		count = &text
 	}
-	titleWidth := min(inside.Width, 8)
-	tui.PaintLeft(buffer, tui.NewRect(inside.X, inside.Y, titleWidth, inside.Height), tui.StyledLine(" Squads ", a.role(clistyle.RoleText)))
-	if searchWidth := min(satSub16(inside.Width, titleWidth+2), 34); searchWidth > 0 {
-		search := tui.NewRect(inside.Right()-1-searchWidth, inside.Y, searchWidth, min(inside.Height, 1))
-		var editor *tui.Editor
-		if a.searching {
-			editor = &a.searchEditor
-		}
-		paintSearchField(buffer, search, a.workspace.Query, editor, a.uiKey("Search", "/"), a.look, count)
+	var editor *tui.Editor
+	if a.searching {
+		editor = &a.searchEditor
 	}
+	a.searchHit = search
+	if clear := paintSearchField(buffer, search, a.workspace.Query, editor, a.uiKey("Search", "/"), a.look, count); clear != nil {
+		a.searchClear = *clear
+	}
+	if !a.modalOpen() && !a.searching && a.toolbarHover == search {
+		buffer.SetStyle(search, a.look.keycap(true).WithModifier(tui.ModifierUnderlined))
+	}
+}
+
+// The live dashboard leaves only a single Usage line. Share that row with
+// the list's search field, keeping a fixed gap between independent controls.
+func (a *boardApp) paintListToolbar(buffer *tui.Buffer, area tui.Rect) {
+	key := a.uiKey("Search", "/")
+	// Leave room for the committed query, match count and clear button.
+	searchWidth := min(max(satSub16(area.Width, 42), 12), 30)
+	idle := !a.searching && a.workspace.Query == ""
+	if idle {
+		searchWidth = min(searchWidth, uint16(10+clistyle.DisplayWidth(key)))
+	}
+	search := tui.NewRect(area.Right()-searchWidth, area.Y, searchWidth, 1)
+	area.Width -= searchWidth + 2
+	a.renderUsagePanel(buffer, area, a.nowMS)
+	if idle {
+		a.searchHit = search
+		tui.PaintRight(buffer, search, tui.LineFromSpans(
+			tui.StyledSpan(key, a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)),
+			tui.StyledSpan(" Search ", a.role(clistyle.RoleText))))
+		if !a.modalOpen() && a.toolbarHover == search {
+			buffer.SetStyle(search, a.look.keycap(true).WithModifier(tui.ModifierUnderlined))
+		}
+		return
+	}
+	a.paintListSearch(buffer, search)
 }

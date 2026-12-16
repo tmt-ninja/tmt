@@ -36,7 +36,7 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 	y, bottom := area.Y, area.Bottom()
 	focused := a.focused() == PaneReplies
 	if area.Height >= 2 {
-		top := a.paintTalkMeasure(buffer, tui.NewRect(area.X, y, area.Width, 1), selected, 0)
+		top := tui.NewRect(area.X, y, area.Width, 1)
 		title := "All agents"
 		switch {
 		case selected != nil && selected.Kind == TargetMember:

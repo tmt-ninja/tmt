@@ -1,9 +1,13 @@
 package ops
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 const (
@@ -117,5 +121,104 @@ func TestTheAgentsTabReadsColabWorkOnTheLane(t *testing.T) {
 	}
 	if progress := runJobs(t, app, core); len(progress) != 0 {
 		t.Fatalf("read again within the minute: %q", progress)
+	}
+}
+
+func TestWorkLinkChoice(t *testing.T) {
+	a := agentsWorkCase(t, boardLooks()[0].look)
+	dir := t.TempDir()
+	opened := filepath.Join(dir, "opened")
+	opener := filepath.Join(dir, "opener")
+	writeExecutable(t, opener, "#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n")
+	a.opener = []string{opener, "{url}"}
+	const link = "https://example.test/p/33333333#anchor=block-h3"
+	core := fakeTMT(t, `[ "$*" = "colab open `+workPage+` --block h3 --json" ] || exit 8
+echo '{"pageId":"`+workPage+`","running":true,"link":"`+link+`"}'`)
+	key := "colab://block/" + workPage + "/h3"
+	choose := func() {
+		a.openMemberLink(linkHit{target: linkTarget{kind: linkWork, value: key}})
+		if a.menu == nil || len(a.menu.entries) != 2 || a.menu.entries[1].kind != choiceLinkCopy {
+			t.Fatal("expected Work menu with Copy")
+		}
+	}
+	choose()
+	pressKey(a, tui.KeyEnter, 0)
+	if progress := runJobs(t, a, core); len(progress) != 1 || a.notice == nil || a.notice.text != "Opened Colab block." {
+		t.Fatalf("jobs %v notice %+v", progress, a.notice)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		raw, _ := os.ReadFile(opened)
+		if string(raw) == link {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("opener received %q", raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	choose()
+	a.work.snapshot.references[key] = &workReference{number: key, page: workPage, block: "h4"}
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.TakeJobs()) != 0 || a.notice == nil || !strings.Contains(a.notice.text, "changed") {
+		t.Fatal("a refresh redirected an open menu")
+	}
+	a.openWorkLink("tmt/colab/colab-119", tui.Rect{})
+	if a.menu == nil || a.menu.entries[0].work.page != workPage {
+		t.Fatal("number alias failed")
+	}
+	copyPath := filepath.Join(dir, "copied")
+	clipboard := filepath.Join(dir, "clipboard")
+	writeExecutable(t, clipboard, "#!/bin/sh\ncat > '"+copyPath+"'\n")
+	a.clipboard = []string{clipboard}
+	pressKey(a, tui.KeyDown, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	runJobs(t, a, core)
+	if raw, _ := os.ReadFile(copyPath); string(raw) != "tmt/colab/colab-119" {
+		t.Fatalf("copied %q", raw)
+	}
+}
+
+func TestWorkLinkResolution(t *testing.T) {
+	const page = "https://example.test/p/33333333"
+	const reply = `{"pageId":"` + workPage + `","running":true,"shortLink":"` + page + `"}`
+	for _, tc := range []struct{ name, refusal, want string }{
+		{"unstructured", `echo '{"code":"COLAB_NOT_STRUCTURED","message":"plain page"}' >&2`, "Opened Colab page."},
+		{"legacy", `echo "{\"error\":{\"code\":\"COLAB_INPUT_INVALID\",\"message\":\"error: unexpected argument '--block' found\"}}"`, "Opened the page; this Colab cannot open a section"},
+		{"missing", `echo '{"error":{"code":"COLAB_BLOCK_NOT_FOUND","message":"gone"}}'`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core := fakeTMT(t, `case "$*" in
+"colab open `+workPage+` --block h3 --json") `+tc.refusal+`; exit 1;;
+"colab open `+workPage+` --json") echo '`+reply+`';;
+*) exit 9;;
+esac`)
+			link, notice, err := (workReference{page: workPage, block: "h3"}).openLink(core)
+			if tc.want == "" {
+				if err == nil || err.Code != "COLAB_BLOCK_NOT_FOUND" || link != "" {
+					t.Fatal("missing block must not fall back")
+				}
+			} else if err != nil || link != page || notice != tc.want {
+				t.Fatalf("%q %q %v", link, notice, err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		field         string
+		value         any
+		block, reason string
+	}{
+		{"pageId", workOther, "", "selected page"},
+		{"running", false, "", "stopped"},
+		{"shortLink", nil, "", "No Colab link"},
+		{"shortLink", "file:///tmp/other", "", "valid web link"},
+		{"shortLink", page + "#anchor=block-h30", "h3", "selected block"},
+	} {
+		doc, _ := Decode([]byte(reply))
+		doc.(*Object).Set(tc.field, tc.value)
+		core := fakeTMT(t, "echo '"+Encode(doc)+"'")
+		link, _, err := (workReference{page: workPage, block: tc.block}).openLink(core)
+		if link != "" || err == nil || !strings.Contains(err.Message, tc.reason) {
+			t.Fatalf("%s got %q %v", tc.reason, link, err)
+		}
 	}
 }

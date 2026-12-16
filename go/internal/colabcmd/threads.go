@@ -2,6 +2,7 @@ package colabcmd
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -46,4 +47,31 @@ func (c *command) threadStatus(ctx context.Context, verb, selector, thread strin
 		result["operationId"], result["action"] = operation, action
 	}
 	return c.print(result)
+}
+
+// A batch ask may have replies on several threads. A message ID is
+// meaningful only in the namespace of its writer.
+func selectThread(c *page.Conversations, id string) bool {
+	c.Threads = slices.DeleteFunc(c.Threads, func(t page.Thread) bool { return t.Id != id })
+	if len(c.Threads) == 0 {
+		return false
+	}
+	comments := make(map[page.Reference]bool)
+	for _, m := range c.Threads[0].Comments {
+		comments[page.Reference{Writer: m.Writer, Id: m.Id}] = true
+	}
+	c.Asks = slices.DeleteFunc(c.Asks, func(a page.Ask) bool {
+		if a.Thread == id {
+			return false
+		}
+		if len(a.MessageIDs) > 1 {
+			for _, msg := range a.MessageIDs {
+				if comments[page.Reference{Writer: a.Writer, Id: msg}] {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return true
 }

@@ -336,6 +336,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /api/work-activity":
 		data, err := s.workActivity(ctx, device, body)
 		result(w, data, err)
+	case "POST " + orderPath:
+		var req OrderRequest
+		if strict(body, &req) != nil {
+			deny(w, 400)
+			return
+		}
+		data, err := s.workOrder(ctx, req, true)
+		if errors.Is(err, colabstore.ErrProjectNotFound) || errors.Is(err, colabstore.ErrWorkItemNotFound) {
+			err = codedError{404, err.Error(), err}
+		}
+		result(w, data, err)
 	case "POST " + local + "project-repository":
 		var change repoChange
 		if strict(body, &change) != nil {

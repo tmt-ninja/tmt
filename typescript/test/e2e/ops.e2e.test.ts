@@ -399,10 +399,8 @@ renameSync(output+'.tmp',output);
         fixture.tmux(['send-keys', '-t', shell.pane, 'Home']);
         // The detail header names the selected tree row; ▸ only indicates expansion.
         const selectedSquad = (screen: string) => {
-          const talkRow = screen.split('\n').find((line) => /\bTalk\b/.test(line));
-          return /[─━]{2,}[ \t]+(.+?)[ \t]+[─━]{2,}/.exec(
-            talkRow?.slice(talkRow.indexOf('Talk')) ?? ''
-          )?.[1];
+          const heading = screen.split('\n').find((line) => line.includes('Usage ·'));
+          return /[├┣][─━]{2,}[ \t]+(.+?)[ \t]+[─━]{2,}/.exec(heading ?? '')?.[1];
         };
         await fixture.waitForCapture(
           (screen) => selectedSquad(screen) === 'Common pool',
@@ -930,21 +928,20 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'Home', 'Right']);
       await fixture.waitForCapture((screen) => {
         const header = screen.split('\n').find((line) => line.includes('SQUAD / AGENT'));
-        const rule = screen
-          .split('\n')
-          .find((line) => line.includes('Squads') && line.includes('Search'));
-        // The conversation's title row is the body's top row, beside the Usage band.
-        const title = screen
-          .split('\n')
-          .find((line) => line.includes('Talk') && line.includes('Measure'));
+        const rows = screen.split('\n');
+        const toolbar = rows.findIndex(
+          (line) => line.includes('Usage · last 1h') && /\/[ \t]+Search/.test(line)
+        );
         return (
           header !== undefined &&
-          rule !== undefined &&
-          title !== undefined &&
+          toolbar >= 0 &&
+          rows[toolbar + 1]?.slice(0, 75).trim() === '' &&
+          rows[toolbar + 2] === header &&
           /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
-          /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(title.slice(75)) &&
+          /[─━]{2} Common pool /.test(rows[toolbar]!.slice(75)) &&
+          !screen.includes('M  Measure') &&
           /^[ \t]+├ Ben[ \t]+! unknown[ \t]/m.test(screen) &&
           /^[ \t]+└ worker[ \t]+! unknown[ \t]/m.test(screen)
         );
@@ -1666,10 +1663,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           .split('\n')
           .find((line) => /^[ \t]*[├└][^│\n]*auth-fix\b/.test(line))
           ?.split('│')[0];
-      const checklistTab = (screen: string) =>
-        screen.match(
-          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
-        )?.[1];
+      const checklistChip = (screen: string) =>
+        screen.match(/\bTalk[^\n]*\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]+[─━]+/m)?.[1];
       await fixture.waitForCapture(
         (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
         shell.pane
@@ -1685,7 +1680,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture(
         (screen) =>
           memberRow(screen)?.includes('· 1 todo') === true &&
-          checklistTab(screen) === 'Checklist 1' &&
+          checklistChip(screen) === 'Checklist 1' &&
           !screen.includes('1 todo · 0 done'),
         shell.pane
       );
@@ -1693,8 +1688,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture(
         (screen) =>
           screen.includes('Todo · 1') &&
-          screen.includes('Done · 0') &&
-          screen.includes('Finish the causal Checklist check'),
+          !screen.includes('Done ·') &&
+          screen.includes('□ Finish the causal Checklist check') &&
+          screen.includes('Ask for update'),
         shell.pane
       );
       expectJsonResult(
@@ -1727,8 +1723,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         (screen) =>
           screen.includes('Todo · 0') &&
           screen.includes('Done · 1') &&
+          screen.includes('1/1 done') &&
           screen.includes('✓ Finish the causal Checklist check') &&
-          !screen.includes('○ Finish the causal Checklist check'),
+          !screen.includes('□ Finish the causal Checklist check'),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
@@ -1737,7 +1734,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         return (
           row !== undefined &&
           !row.includes('todo') &&
-          checklistTab(screen) === 'Checklist' &&
+          checklistChip(screen) === 'Checklist' &&
           !screen.includes('0 todo · 1 done')
         );
       }, shell.pane);

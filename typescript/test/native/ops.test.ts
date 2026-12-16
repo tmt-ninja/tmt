@@ -6727,6 +6727,9 @@ describe('large board responsiveness', () => {
       const { tmux } = scratch;
       expect((await runCli(sandbox, ['identity', 'create', 'Ben', '--json'])).status).toBe(0);
       expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      // Measure is available as an authored action without a default shortcut.
+      const toml = path.join(sandbox.globalDir, 'ops.toml');
+      writeFileSync(toml, `${readOpsConfig(toml)}\n[bind]\nM = "pane-measure"\n`);
       for (let index = 0; index < 30; index += 1) {
         const name = `member-${index}`;
         expect((await runCli(sandbox, ['identity', 'create', name, '--json'])).status).toBe(0);
@@ -6830,7 +6833,7 @@ describe('large board responsiveness', () => {
             { timeout: budgetMs.tabSwitch, interval: 10 }
           );
         };
-        const switchTo = async (key: string) => {
+        const switchTo = async (key: string, heading?: string) => {
           const before = tmux(['capture-pane', '-p', '-t', pane]);
           const keyName = `Char('${key}')`;
           const prior = keyRecords().filter(
@@ -6841,10 +6844,14 @@ describe('large board responsiveness', () => {
           tmux(['send-keys', '-t', pane, key]);
           try {
             await vi.waitFor(
-              () => expect(tmux(['capture-pane', '-p', '-t', pane])).not.toBe(before),
+              () => {
+                const screen = tmux(['capture-pane', '-p', '-t', pane]);
+                expect(screen).not.toBe(before);
+                if (heading) expect(screen).toContain(heading);
+              },
               { timeout: budgetMs.tabSwitch, interval: 10 }
             );
-            if (key === 'M') await handled(keyName, prior, 'none');
+            if (heading) await handled(keyName, prior, 'none');
           } catch (error) {
             // CI-only stalls: show the board's own timing (frames, loads and
             // when the background Core clock started) and Core's clock state.
@@ -6863,9 +6870,9 @@ describe('large board responsiveness', () => {
         };
         await switchTo('2');
         await switchTo('1');
-        await switchTo('M');
-        await switchTo('M');
-        // Positive control: an explicit refresh must be distinguishable from M.
+        await switchTo('M', 'Exchanges ·');
+        await switchTo('T', 'Conversation');
+        // The refresh control must be distinguishable from either pane switch.
         const refreshes = keyRecords().filter(
           (record: { event: string; key: string; modifiers: string }) =>
             record.event === 'key_after' &&

@@ -249,6 +249,135 @@ func TestAgentHookOnlyMarksIdentityOrRoomChanges(t *testing.T) {
 	}
 }
 
+func TestSummarySetRequiresBothLines(t *testing.T) {
+	c, run := testLocalCommand(t)
+	page := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	a, b := strings.Repeat("é", 24), strings.Repeat("界", 60)
+	saved := run("summary", "set", page, "--line1", a, "--line2", b)
+	for _, args := range [][]string{{"--line1", "New"}, {"--line2", "New"}, {"--line1", a + "x", "--line2", b}, {"--line1", a, "--line2", b + "x"}} {
+		if err := c.local(t.Context(), append([]string{"summary", "set", page}, args...)); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	got := run("subpage", "ls", page)
+	summary := got["summary"].(object)
+	if got["revision"] != saved["revision"] || summary["line1"] != a || summary["line2"] != b {
+		t.Fatal(got)
+	}
+	run("summary", "set", page, "--line1", a, "--line2=")
+	if got := run("subpage", "ls", page)["summary"].(object); got["line2"] != "" || got["line1"] != a {
+		t.Fatal(got)
+	}
+}
+
+func TestWorkOrderOfflineAndServing(t *testing.T) {
+	c, run := testLocalCommand(t)
+	create := func(title string) string {
+		return run("page", "create", "--title", title, "--project", "Launch", "--no-open")["pageId"].(string)
+	}
+	one, two := create("First"), create("Second")
+	show := func() object { return run("work", "order", "show", "Launch") }
+	move := func(args ...string) object {
+		return run(append([]string{"work", "order", "move", "Launch"}, args...)...)
+	}
+	check := func(got object, rev int, want ...string) {
+		t.Helper()
+		if got["revision"] != float64(rev) || fmt.Sprint(got["items"]) != fmt.Sprint(want) {
+			t.Fatal(got, want)
+		}
+	}
+	check(show(), 0)
+	check(move(one, "--revision", "0", "--last"), 1, one)
+	listed := show()
+	detail := listed["itemDetails"].([]any)[0].(object)
+	if detail["id"] != one || detail["title"] != "First" || detail["number"] == "" {
+		t.Fatal(detail)
+	}
+	num := detail["number"].(string)
+	if unchanged := move(num, "--last", "--revision=1"); unchanged["changed"] != false {
+		t.Fatal(unchanged)
+	}
+	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	defer func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	check(move(two, "--before", num, "--revision", "1"), 2, two, one)
+	check(show(), 2, two, one)
+	var conflict *orderConflict
+	err = c.local(t.Context(), []string{"work", "order", "move", "Launch", one, "--unrank", "--revision", "1"})
+	if !errors.As(err, &conflict) || conflict.current.Revision != 2 || fmt.Sprint(conflict.current.Items) != fmt.Sprint([]string{two, one}) {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"show", "Missing"}, {"move", "Launch", "NOPE-1", "--revision", "2", "--last"}, {"move", "Launch", one, "--revision", "2", "--last", "--unrank"}, {"move", "Launch", one, "--last"}} {
+		if err := c.local(t.Context(), append([]string{"work", "order"}, args...)); err == nil {
+			t.Fatal(args)
+		}
+	}
+	check(show(), 2, two, one)
+	check(move(two, "--unrank", "--revision", "2"), 3, one)
+	check(move(two, "--last", "--revision", "3"), 4, one, two)
+	run("archive", one, "--yes")
+	check(show(), 4, two)
+	check(move(two, "--last", "--revision", "4"), 5, two)
+	run("unarchive", one, "--yes")
+	check(show(), 5, two)
+}
+
+func TestWorkOrderNumberedTodo(t *testing.T) {
+	c, run := testLocalCommand(t)
+	ctx := t.Context()
+	id := run("page", "create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
+	block := run("block", "insert", id, "--type", "todo", "--text", "Pack")["blockIds"].([]any)[0].(string)
+	item := id + ":" + block
+	// As in the browser, issue a number when displaying the todo.
+	func() {
+		key, err := colabstore.OpenKeyring(c.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer key.Close()
+		db, err := colabstore.Open(ctx, c.root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		catalog, err := db.Catalog(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordDisplay(ctx, catalog.Pages[0], "Plan", []string{block}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	run("work", "order", "move", "Launch", id, "--last", "--revision", "0")
+	run("work", "order", "move", "Launch", item, "--last", "--revision", "1")
+	show := func() []any { return run("work", "order", "show", "Launch")["itemDetails"].([]any) }
+	detail := show()[1].(object)
+	if detail["title"] != "Pack" || detail["id"] != item {
+		t.Fatal(detail)
+	}
+	run("work", "order", "move", "Launch", detail["number"].(string), "--before", id, "--revision", "2")
+	if got := show()[0].(object); got["id"] != item {
+		t.Fatal(got)
+	}
+	run("block", "props", id, block, "--set", "checked=true")
+	if got := show(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	run("block", "props", id, block, "--set", "checked=false")
+	if got := show(); len(got) != 2 || got[0].(object)["id"] != item {
+		t.Fatal(got)
+	}
+}
+
 func TestListStateAndExpiry(t *testing.T) {
 	c, run := testLocalCommand(t)
 	setting := func(args ...string) any {

@@ -8,60 +8,31 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The member's pane header (board/agents_focus/member.rs render_header,
-// talk_measure.rs paint_member_tabs) drawn from the model. Unread counts,
-// kept replies, the conversation spinner and observed provider details
-// join with S5 Talk; until then the header shows none of them.
-
-// paintMemberTabs paints Talk, Measure and the member's Checklist chip.
-func (a *boardApp) paintMemberTabs(buffer *tui.Buffer, area tui.Rect, target OpsTarget) uint16 {
-	checklist := target.Kind == TargetMember && target.HasRoom
-	label := "Checklist"
-	if checklist {
+// The conversation stays visible when opening the member checklist.
+func (a *boardApp) paintConversationHeading(buffer *tui.Buffer, area tui.Rect, target OpsTarget) {
+	var note tui.Line
+	if target.HasRoom {
+		label := "Checklist"
 		if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
 			label = checklistChip(&summary)
 		}
-	}
-	optional := func(key string) *string {
-		if key == "" {
-			return nil
+		if key := a.uiKey("MemberNotes", "ctrl-l"); key != "" {
+			label = key + "  " + label
 		}
-		return &key
-	}
-	entries := []struct {
-		label string
-		tab   rightTab
-		key   *string
-	}{
-		{"Talk", RightTalk, optional(a.uiKey("PaneTalk", "T"))},
-		{"Measure", RightMeasure, optional(a.uiKey("PaneMeasure", "M"))},
-		{label, RightChecklist, optional(a.uiKey("MemberNotes", "ctrl-l"))},
-	}
-	if !checklist {
-		entries = entries[:2]
-	}
-	var labels []string
-	var keys []*string
-	selected := len(entries)
-	for index, entry := range entries {
-		labels = append(labels, entry.label)
-		keys = append(keys, entry.key)
-		if entry.tab == a.rightTab && selected == len(entries) {
-			selected = index
+		note = tui.LineFromSpans(tui.StyledSpan(" "+label+" ", a.look.keycap(false)))
+		if hit := sectionNoteArea("Talk", note.Width(), area); hit != nil && a.selectionVisible() {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: *hit, owner: target, kind: hitMemberNotes})
+			if !a.modalOpen() && a.composerHover == *hit {
+				note.Spans[0].Style = a.look.keycap(true).WithModifier(tui.ModifierUnderlined)
+			}
 		}
 	}
-	text, hits := tabStripLine(labels, keys, selected, area, a.look, false)
-	if len(hits) != len(entries) {
-		text, hits = tabStripLine([]string{"Talk", "Measure", "Checklist"}[:len(entries)], keys, selected, area, a.look, true)
-		if len(hits) != len(entries) {
-			text, hits = tabStripLine([]string{"Talk", "Meas", "List"}[:len(entries)], keys, selected, area, a.look, true)
+	paintSectionRule(buffer, area, "Talk", note, a.focused() == PaneReplies, a.look)
+	if !a.conversation.screenMode && int(area.Width) >= sectionNeeded("Talk", note.Width())+3 {
+		if glyph := a.conversationSpinner(target); glyph != nil {
+			tui.PaintLeft(buffer, tui.NewRect(area.X+8, area.Y, 1, 1), neutralLine(*glyph, a.look))
 		}
 	}
-	tui.PaintLeft(buffer, area, text)
-	for _, hit := range hits {
-		a.addRightTabHit(hit[1].(tui.Rect), entries[hit[0].(int)].tab, &target)
-	}
-	return uint16(min(text.Width(), int(area.Width)))
 }
 
 // providerLabel is Provider::from_driver(..).label(), else the raw ID.
@@ -83,12 +54,7 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	look := a.look
 	y := area.Y
 	tab := tui.NewRect(area.X, y, area.Width, min(area.Height, 1))
-	used := a.paintMemberTabs(buffer, tab, target)
-	if a.rightTab == RightTalk && !a.conversation.screenMode && tab.Width >= used+2 {
-		if glyph := a.conversationSpinner(target); glyph != nil {
-			tui.PaintLeft(buffer, tui.NewRect(tab.X+used+1, tab.Y, 1, 1), neutralLine(*glyph, look))
-		}
-	}
+	a.paintConversationHeading(buffer, tab, target)
 	y += tab.Height
 	if y >= area.Bottom() {
 		return y
