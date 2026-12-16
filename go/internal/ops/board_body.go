@@ -5,8 +5,7 @@ import (
 )
 
 // The Agents body's geometry (board/conversation/layout.rs, app.rs
-// agents_body, app/panels.rs usage_band). Retained pane ratios join with
-// the pane-resize port; until then every split keeps its default.
+// agents_body, app/panels.rs usage_band). Only adjust a split after it fits.
 
 const (
 	listMinRows           = 3
@@ -67,6 +66,9 @@ func (a *boardApp) usageBand(area tui.Rect, below uint16) tui.Rect {
 	if !a.usagePanelHidden() && a.snapshot() != nil {
 		height = a.overviewDemand(satSub16(area.Width, 2), area.Height, a.nowMS)
 	}
+	if height > 1 && a.overviewPanels().Shown(OverviewMonitor) {
+		height = a.resize.size("agents-usage", area.Height, height, height, max(below, agentsListMinHeight))
+	}
 	fits := func(band uint16) bool { return area.Height < below || area.Height-band >= below }
 	switch {
 	case fits(height):
@@ -98,6 +100,9 @@ func (a *boardApp) agentsBody(area tui.Rect) (agentsBody, bool) {
 	columns := agentsTree(area, snapshot.Preferences.Layout, focused)
 	if _, _, side := columns.columns(); both && side {
 		column := *columns.list
+		column.Width = a.resize.size("agents-columns", area.Width-1, column.Width, listMinColumns, conversationMinColumn)
+		columns.conversation.X = column.Right() + 1
+		columns.conversation.Width = area.Right() - columns.conversation.X
 		usage := a.usageBand(column, listMinRows)
 		list := tui.NewRect(column.X, column.Y+usage.Height, column.Width, column.Height-usage.Height)
 		columns.list = &list
@@ -106,6 +111,11 @@ func (a *boardApp) agentsBody(area tui.Rect) (agentsBody, bool) {
 	usage := a.usageBand(area, listMinRows+conversationMinRows)
 	below := tui.NewRect(area.X, area.Y+usage.Height, area.Width, satSub16(area.Height, usage.Height))
 	stacked := agentsTree(below, snapshot.Preferences.Layout, focused)
+	if both && stacked.list != nil && stacked.conversation != nil {
+		stacked.list.Height = a.resize.size("agents-rows", below.Height, stacked.list.Height, listMinRows, conversationMinRows)
+		stacked.conversation.Y = stacked.list.Bottom()
+		stacked.conversation.Height = below.Bottom() - stacked.conversation.Y
+	}
 	whole := below
 	switch {
 	case stacked.list != nil && stacked.conversation != nil:

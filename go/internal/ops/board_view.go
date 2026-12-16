@@ -151,6 +151,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
 	area := buffer.Area
+	if area != a.screen || a.flow.open || !a.stripEnabled() {
+		a.resize.clear()
+	}
+	a.resize.frame = a.resize.frame[:0]
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.tabHits, a.hits, a.terminals.surface, a.roomCountHits = nil, nil, nil, nil
 	a.workspaceActions = nil
@@ -217,6 +221,11 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	if full {
 		a.paintObserved(buffer, body.Y-1)
+	}
+	if a.stripEnabled() {
+		a.resize.finish(buffer, a.look)
+	} else {
+		a.resize.clear()
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)

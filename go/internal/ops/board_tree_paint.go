@@ -585,12 +585,26 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout age
 	if layout.usage.Height > 1 && a.overviewPanels().Shown(OverviewMonitor) {
 		// The Agents/Usage resize boundary's minimum: native records it after
 		// the band paints, so its Auto interval is the frame's last word.
-		a.overviewDemand(satSub16(layout.column.Width, 1), layout.column.Height, a.nowMS)
+		minimum := a.overviewDemand(satSub16(layout.column.Width, 1), layout.column.Height, a.nowMS)
+		if list := layout.placement.list; list != nil {
+			after := uint16(agentsListMinHeight)
+			if detail := layout.placement.conversation; detail != nil && detail.X == list.X {
+				after = listMinRows + conversationMinRows
+			}
+			a.resize.record(paneBoundary{"agents-usage", tui.NewRect(list.X, list.Y, list.Width, 1), layout.usage.Height, layout.column.Height, minimum, satSub16(layout.column.Height, after)})
+		}
 	}
 	place := layout.placement
 	list, detail, split := place.columns()
 	if split {
-		paintDivider(buffer, tui.NewRect(list.Right(), detail.Y, 1, detail.Height), a.look)
+		divider := tui.NewRect(list.Right(), detail.Y, 1, detail.Height)
+		paintDivider(buffer, divider, a.look)
+		total := list.Width + detail.Width
+		a.resize.record(paneBoundary{"agents-columns", divider, list.Width, total, listMinColumns, satSub16(total, conversationMinColumn)})
+	} else if place.list != nil && place.conversation != nil {
+		detail := *place.conversation
+		total := place.list.Height + detail.Height
+		a.resize.record(paneBoundary{"agents-rows", tui.NewRect(detail.X, detail.Y, detail.Width, 1), place.list.Height, total, listMinRows, satSub16(total, conversationMinRows)})
 	}
 	if place.list != nil {
 		a.paintTree(buffer, *place.list, split)

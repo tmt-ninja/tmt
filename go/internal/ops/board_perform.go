@@ -11,6 +11,10 @@ func (a *boardApp) perform(action *Action) {
 		a.say("Usage chart is hidden by the panel policy.")
 		return
 	}
+	if uiIs(action, "ResizePane") {
+		a.resizeAction(action)
+		return
+	}
 	if action.UI != nil {
 		if !a.orchBound(action.UI.action, false) {
 			a.workspaceAction(action.UI.action)
@@ -170,9 +174,6 @@ func (a *boardApp) perform(action *Action) {
 		}
 		shown := sanitize(name)
 		a.submitAct("Swapping…", func(core *Core) (string, *SquadError) {
-			if CurrentKeyDriver() == KeyHerdr {
-				return "", newError("SQUAD_ACTION_REFUSED", "Herdr swap is not available in this build yet.")
-			}
 			swapped, err := swapInto(core, id, direction)
 			switch {
 			case err != nil:
@@ -293,6 +294,9 @@ func (a *boardApp) submitAct(progress string, work func(core *Core) (string, *Sq
 
 // swapInto is effects.rs swap on tmux: `tmt focus TARGET --into DIRECTION`.
 func swapInto(core *Core, target, direction string) (bool, *SquadError) {
+	if CurrentKeyDriver() == KeyHerdr {
+		return swapHerdr(core, target, direction)
+	}
 	result, err := core.JSON("focus", target, "--into", direction)
 	if err != nil {
 		return false, err
