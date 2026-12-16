@@ -88,10 +88,33 @@ func TestWheelReusesPaintStorage(t *testing.T) {
 	if _, ok := a.selectedJob(); ok {
 		t.Fatal("wheel requested a selected read")
 	}
+	// Measure one input and full paint per sample. Alternating direction
+	// keeps the reader moving instead of measuring a clamped viewport.
+	next := tui.MouseScrollUp
+	allocs := testing.AllocsPerRun(30, func() {
+		before := a.scrollOffset(PaneReplies)
+		wheel(next)
+		draw()
+		if a.scrollOffset(PaneReplies) == before {
+			t.Fatal("wheel did not move during allocation measurement")
+		}
+		if next == tui.MouseScrollUp {
+			next = tui.MouseScrollDown
+		} else {
+			next = tui.MouseScrollUp
+		}
+	})
+	t.Logf("160x40 live board, 100 messages: %.0f allocations per wheel frame", allocs)
+	// Allow headroom over ~950 while catching the old ~1,350 path.
+	if allocs > 1150 {
+		t.Fatalf("wheel frame allocated %.0f times, limit 1150", allocs)
+	}
+
 	old := a.columns.area
+	previousSlots := slices.Clone(a.columns.slots)
 	a.snapshot().LabelsPresent = !a.snapshot().LabelsPresent
 	draw()
-	if a.columns.labels != a.snapshot().LabelsPresent || !slices.Equal(a.columns.slots, agentsSlots(old, a.snapshot().LabelsPresent)) {
+	if slices.Equal(previousSlots, a.columns.slots) || !slices.Equal(a.columns.slots, agentsSlots(old, a.snapshot().LabelsPresent)) {
 		t.Fatal("label change kept stale columns")
 	}
 	resized := b.Draw(126, 36)
