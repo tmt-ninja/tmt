@@ -84,6 +84,58 @@ async function stopFixtureGroup(group: number): Promise<void> {
 }
 
 describe('packed command verifier', () => {
+  it('accepts only the verbatim gh 2.107.0 hint for the requested pull', () => {
+    const root = createFixture();
+    const hint = [
+      'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:',
+      '    gh event listen --resource https://github.com/tmt-ninja/tmt/pull/7916 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1',
+      '  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.',
+      '  - Add `--timeout` to stop waiting after a while, for example `--timeout 30m`; it then exits with status 8.',
+      '  - Events carry no details; read the pull request to see what changed.',
+      '  - It misses changes made before it starts, so read the pull request once it is running.',
+      '  - See `gh event listen --help` for other event types.',
+      '',
+    ].join('\n');
+    try {
+      const gh = path.join(root, 'gh');
+      writeExecutable(
+        gh,
+        `#!/bin/sh
+printf '%s' "$DIAGNOSTIC" >&2
+printf 'ok'
+exit "$STATUS"
+`
+      );
+      const endpoint = 'repos/tmt-ninja/tmt/pulls/7916';
+      const read = (diagnostic: string, args = ['api', '--method', 'GET', endpoint], status = 0) =>
+        runPackedCommand(gh, args, {
+          cwd: root,
+          env: { DIAGNOSTIC: diagnostic, STATUS: String(status) },
+        });
+      expect(read(hint)).toBe('ok');
+      expect(read(hint, ['api', endpoint])).toBe('ok');
+      expect(() => read(hint + 'warning\n')).toThrow('unexpected diagnostics: gh api: warning');
+      for (const other of [
+        'prefix ' + hint,
+        'warning\n' + hint,
+        hint + '  - unexpected diagnostic\n',
+        hint.replace('  - Events carry no details', '  - warning'),
+        hint.split('\n')[0] + '\n',
+        hint.replace('/7916 ', '/7917 '),
+      ])
+        expect(() => read(other)).toThrow('unexpected diagnostics');
+      expect(() => read(hint, ['api', '--method', 'POST', endpoint])).toThrow(
+        'unexpected diagnostics'
+      );
+      expect(() => read(hint, ['api', endpoint], 1)).toThrow('exited 1');
+      expect(() => runNode(root, `process.stderr.write(${JSON.stringify(hint)})`)).toThrow(
+        'unexpected diagnostics'
+      );
+    } finally {
+      removeFixture(root);
+    }
+  });
+
   it('excuses signal EPERM only after direct termination and a real ESRCH group probe', () => {
     const root = createFixture();
     const kill = process.kill.bind(process);
