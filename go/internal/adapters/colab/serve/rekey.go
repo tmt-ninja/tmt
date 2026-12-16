@@ -18,6 +18,18 @@ const (
 	rekeyRetry    = 10 * time.Second
 	rekeyRetryCap = time.Hour
 	rekeyBudget   = 2 * time.Minute
+	// rekeyChannelPoll re-checks for an object channel. A pass that met
+	// none read no page, so it does not count as a failure to back off
+	// from: Rust's rekeyer wakes on a new channel generation instead.
+	rekeyChannelPoll = 2 * time.Second
+)
+
+type rekeyOutcome int
+
+const (
+	rekeySettled rekeyOutcome = iota
+	rekeyWaiting
+	rekeyNoChannel
 )
 
 // nudgeRekey asks the worker to look again; cheap after any management change.
@@ -46,7 +58,10 @@ func (s *Server) rekeyLoop(ctx context.Context) func() {
 			case <-retry:
 			}
 			retry = nil
-			if s.rekeyPass(ctx) {
+			switch s.rekeyPass(ctx) {
+			case rekeyNoChannel:
+				retry = time.After(rekeyChannelPoll)
+			case rekeyWaiting:
 				retry = time.After(wait)
 				wait = min(wait*2, rekeyRetryCap)
 			}
@@ -55,16 +70,20 @@ func (s *Server) rekeyLoop(ctx context.Context) func() {
 	return func() { <-done }
 }
 
-// rekeyPass reports whether any page still waits.
-func (s *Server) rekeyPass(ctx context.Context) bool {
+// rekeyPass reports whether any page still waits, and whether that is
+// only for an object channel.
+func (s *Server) rekeyPass(ctx context.Context) rekeyOutcome {
 	client, _ := s.objects.Current()
+	if client == nil {
+		return rekeyNoChannel
+	}
 	slots, err := s.slots()
-	if client == nil || err != nil {
-		return true
+	if err != nil {
+		return rekeyWaiting
 	}
 	catalog, err := s.Catalog(ctx)
 	if err != nil {
-		return true
+		return rekeyWaiting
 	}
 	waiting := false
 	for _, row := range catalog.Pages {
@@ -73,13 +92,16 @@ func (s *Server) rekeyPass(ctx context.Context) bool {
 			continue
 		}
 		if !s.admit() {
-			return true
+			return rekeyWaiting
 		}
 		more, err := s.rekeyPage(ctx, slots, client, row.ID)
 		s.admitted.Done()
 		waiting = waiting || more || err != nil
 	}
-	return waiting
+	if waiting {
+		return rekeyWaiting
+	}
+	return rekeySettled
 }
 
 func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, client *objectchannel.Client, id string) (bool, error) {

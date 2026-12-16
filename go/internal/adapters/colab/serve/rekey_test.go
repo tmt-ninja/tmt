@@ -33,3 +33,13 @@ func TestRekeySkipsPagesThatNameAttachmentsAndRepairsOnlyTheSeenPage(t *testing.
 		t.Fatal("a referencing page was repaired", err)
 	}
 }
+
+// With no object channel a pass reads no page and asks for a short
+// re-check, never the doubling backoff of a failed re-seal.
+func TestARekeyPassWithNoChannelWaitsOnlyForTheChannel(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	if got := f.rekeyPass(t.Context()); got != rekeyNoChannel {
+		t.Fatal(got)
+	}
+}
