@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -149,10 +147,8 @@ func withOrchStore(ctx context.Context, root home.Root, run func(orchStore, uint
 func withOrchDatabase(ctx context.Context, root home.Root, run func(*storage.Storage, uint64) output.Report) output.Report {
 	store, err := storage.Open(ctx, root)
 	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return bindingFailure("STORAGE_NOT_WRITABLE", fmt.Sprintf("Could not write to the data directory %s. No orchestration operation was performed.", root.Dir), 1)
-		}
-		return bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not open orchestration storage.", 1)
+		return storageAccessFailure(root, err, "No orchestration operation was performed.",
+			bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not open orchestration storage.", 1))
 	}
 	report := run(store, uint64(time.Now().UnixMilli()))
 	if err := store.Close(); err != nil {

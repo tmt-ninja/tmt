@@ -163,7 +163,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			expected = &r.document.Baseline.ID
 		}
 		if _, err := AcceptRestoredGeneration(root, snapshot.Server.Socket, r.document.Generation.ID, expected); err != nil {
-			state.result.Failures = append(state.result.Failures, "Restored, but could not record this as the recovery choice: "+err.Error())
+			state.result.Failures = append(state.result.Failures, "Restored, but tmt could not record this as the recovery choice: "+err.Error()+". Check tmt workspace ls before restoring again.")
 		}
 	}
 	return state.result, nil

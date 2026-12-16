@@ -278,6 +278,12 @@ func (r talkReport) Human(w io.Writer) error {
 			return err
 		}
 	}
+	if r.Status == "held" {
+		if _, err := fmt.Fprintf(w, "Held %s: the talk limit for this pair is reached, so it waits for a person. Nothing reached %s. %s\n", r.RequestID, clistyle.Escape(target), clistyle.Escape(r.Suggestion)); err != nil {
+			return err
+		}
+		return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
+	}
 	if r.DigestUntilMs != nil {
 		seconds := *r.RemainingMs / 1000
 		if *r.RemainingMs%1000 != 0 {
@@ -702,6 +708,11 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	report := talkReport{
 		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID, RequestedPriority: plan.priority, Priority: prepared.Priority,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
+	}
+	if prepared.HeldForPerson {
+		report.Status, report.Notification, report.WaitingFor = "held", "held", "person"
+		report.Suggestion = "A person or a lead releases it with '" + flavor.Binary + " orch talks resume <sender> " + plan.target + "'; '" + flavor.Binary + " orch talks' lists held pairs."
+		return report
 	}
 	if prepared.DigestUntilMs != nil {
 		return report.heldByDigest(*prepared.DigestUntilMs, recipient.ID, uint64(wallClock{}.NowMs()))

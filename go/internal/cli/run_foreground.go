@@ -496,8 +496,15 @@ observeLaunch:
 		return refuse(admissionFailure)
 	}
 	if admitted != nil && child.ProcessState != nil {
-		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
-			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
+		replaced, err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe)
+		switch {
+		case storage.IsNewerSchema(err):
+			_ = warn(stderr, "command exited, but a newer "+flavor.Binary+" upgraded identity storage while it ran, so this exit was not recorded; no command was retried.")
+			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "to continue this pane's remembered session, use the current "+flavor.Binary+": "+flavor.Binary+" resume")
+		case err != nil:
+			_ = warn(stderr, "command exited, but its final state could not be stored; no command was retried.")
+		case replaced:
+			_ = warn(stderr, "command exited, but its final state was not stored because this launch no longer owns the identity's binding; no command was retried.")
 		}
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
@@ -646,28 +653,28 @@ func settleExactResume(ctx context.Context, store ports.Store, intent hookLaunch
 
 func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, driver core.DriverName, launchedPID int,
 	observe func(context.Context, int) (runtime.Observation, error),
-) error {
+) (bool, error) {
 	if closed {
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		opened, err := storage.Open(finish, root)
 		if err != nil {
-			return err
+			return false, err
 		}
-		err = settleReapedForeground(finish, opened, binding, driver, launchedPID, observe)
-		return errors.Join(err, opened.Close())
+		replaced, err := settleReapedForeground(finish, opened, binding, driver, launchedPID, observe)
+		return replaced, errors.Join(err, opened.Close())
 	}
 	return settleReapedForeground(ctx, store, binding, driver, launchedPID, observe)
 }
 
 func settleReapedForeground(ctx context.Context, store ports.Store, binding core.Binding, driver core.DriverName, launchedPID int,
 	observe func(context.Context, int) (runtime.Observation, error),
-) error {
+) (bool, error) {
 	recorded := binding.Session.Runtime
 	if recorded != nil && !reapedForegroundGone(ctx, *recorded, launchedPID, observe) {
-		return nil
+		return false, nil
 	}
-	return settleForeground(ctx, store, binding, driver)
+	return recordForegroundExit(ctx, store, binding, driver)
 }
 
 // Wait proves only the process we started exited. A distinct provider needs
@@ -689,13 +696,20 @@ func reapedForegroundGone(ctx context.Context, recorded core.ProcessIncarnation,
 }
 
 func settleForeground(ctx context.Context, store ports.Store, binding core.Binding, driver core.DriverName) error {
+	_, err := recordForegroundExit(ctx, store, binding, driver)
+	return err
+}
+
+// A lost compare-and-set is silent when a hook already ended this exact launch.
+func recordForegroundExit(ctx context.Context, store ports.Store, binding core.Binding, driver core.DriverName) (bool, error) {
 	session := binding.Session
 	if session.LaunchOwner == nil || session.Runtime == nil {
-		return errors.New("admitted foreground lacks recorded incarnations")
+		return false, errors.New("admitted foreground lacks recorded incarnations")
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return store.Write(finish, func(tx ports.StoreTx) error {
+	var replaced bool
+	err := store.Write(finish, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		expected := binding
 		codexLifecycle := driver == core.DriverCodex
@@ -756,12 +770,23 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 				}
 			}
 		}
-		_, err := repo.EndLaunch(ports.LaunchEnd{
+		written, err := repo.EndLaunch(ports.LaunchEnd{
 			Expected: expected, Owner: *session.LaunchOwner, Runtime: *session.Runtime,
 			ObservedAtMs: uint64(wallClock{}.NowMs()),
 		})
-		return err
+		if err != nil || written {
+			return err
+		}
+		current, err := repo.FindByIdentity(binding.IdentityID)
+		if err != nil {
+			return err
+		}
+		replaced = current == nil || current.ID != binding.ID || current.Session.RuntimeState != "ended" ||
+			current.Session.Runtime == nil || *current.Session.Runtime != *session.Runtime ||
+			current.Session.LaunchOwner == nil || *current.Session.LaunchOwner != *session.LaunchOwner
+		return nil
 	})
+	return replaced, err
 }
 
 func (app application) observeForeground(ctx context.Context, observer runtime.Observer, entry bindingEntry,

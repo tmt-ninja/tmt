@@ -14,6 +14,20 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
+func TestAttachLaunchDiagnostics(t *testing.T) {
+	root := seedTalkInterruptStore(t, t.Context(), t.TempDir())
+	_, recipient, _ := requestIdentitiesFixture()
+	started := pty.StartedMember{IdentityID: recipient.ID, BindingID: "old"}
+	_, failure := (application{}).attachTarget(t.Context(), root, string(recipient.ID), &started)
+	if failure == nil || failure.Code != "IDENTITY_CHANGED" || failure.Status != 5 {
+		t.Fatalf("changed binding: %+v", failure)
+	}
+	lost := errors.New("lost")
+	if attachFailure("member", lost).Code != "ATTACH_FAILED" || attachFailure("member", errors.Join(lost, pty.ErrTerminalRestore)).Code != "TERMINAL_RESTORE_FAILED" {
+		t.Fatal("terminal restoration should take precedence over connection loss")
+	}
+}
+
 func TestAttachRefusesPipesAndJSONBeforeOpeningStorage(t *testing.T) {
 	world := t.TempDir()
 	state := filepath.Join(world, "state")

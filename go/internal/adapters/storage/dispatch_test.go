@@ -379,6 +379,26 @@ func TestRoomDispatchUsesNativeRouteGrantsAndTalkLimit(t *testing.T) {
 	if err != nil || len(block.Items) != 1 || block.Items[0].Reason != "route_restricted" {
 		t.Fatalf("coalesced route refusal journal = %+v, %v", block, err)
 	}
+	editResumeFixture(t, store, "UPDATE orchestration_settings SET revision=10 WHERE id=1")
+	for range 2 {
+		if err := store.transact(ctx, false, func(r records) error { return expireAttempts(r, expires) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expiry, err := store.ReadJournal(ctx, core.OrchJournalQuery{Subject: core.OrchJournalSubject{Kind: core.OrchSubjectRequest, ID: string(heldRequest)}, NowMs: expires, Limit: 10})
+	if err != nil || len(expiry.Items) == 0 {
+		t.Fatalf("expiry: %+v %v", expiry, err)
+	}
+	e := expiry.Items[0]
+	if e.Reason != "talk_hold_expired" || e.Outcome != core.OrchOutcomeFailed || e.Action != core.OrchActionDelay || e.ActorID != nil || e.RecipientID == nil || *e.RecipientID != bindingOtherID || e.ConfigurationRevision != 10 || e.TimeZone != "UTC" || len(e.Sources) != 0 {
+		t.Fatalf("expiry entry: %+v", e)
+	}
+	var count int
+	err = store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM orchestration_talk_holds JOIN request_attempts USING(request_id)
+		JOIN orchestration_decisions ON subject_id=request_id WHERE request_id=? AND status='definitely_failed' AND reason='talk_hold_expired'`, heldRequest).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("expired hold and decision count %d: %v", count, err)
+	}
 }
 
 func TestIncomingRoomAttentionWatermarkUsesExactRetainedScope(t *testing.T) {

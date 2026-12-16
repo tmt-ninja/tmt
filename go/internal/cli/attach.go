@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ func (app application) runAttach(ctx context.Context, root home.Root, inv invoca
 	if failure := app.attachInteraction(inv.json, stdout, stderr); failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
-	entry, failure := app.attachTarget(ctx, root, inv.operands[0])
+	entry, failure := app.attachTarget(ctx, root, inv.operands[0], nil)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
@@ -65,9 +66,7 @@ func (app application) attachEntry(ctx context.Context, root home.Root, entry bi
 	})
 	name := string(entry.identity.Name)
 	if err != nil {
-		message := "Attachment lost its terminal connection. This does not prove the agent ended; inspect it before retrying: " +
-			flavor.Binary + " attach -- " + core.CommandWord(name)
-		return publish(stdout, stderr, bindingFailure("ATTACH_FAILED", message, 1), false)
+		return publish(stdout, stderr, attachFailure(name, err), false)
 	}
 	status, message := end.ExitStatus(), attachEndMessage(name, end)
 	if status == 0 {
@@ -79,6 +78,15 @@ func (app application) attachEntry(ctx context.Context, root home.Root, entry bi
 		return 1
 	}
 	return status
+}
+
+func attachFailure(name string, err error) *output.Failure {
+	if errors.Is(err, pty.ErrTerminalRestore) {
+		return bindingFailure("TERMINAL_RESTORE_FAILED", "Attachment ended, but terminal restoration failed. The member was not stopped; restore this terminal with: stty sane", 1)
+	}
+	message := "Attachment lost its terminal connection. This does not prove the agent ended; inspect it before retrying: " +
+		flavor.Binary + " attach -- " + core.CommandWord(name)
+	return bindingFailure("ATTACH_FAILED", message, 1)
 }
 
 func writeAttachResizeNotice(w io.Writer, style clistyle.Terminal, notice pty.AttachResizeNotice) error {
@@ -98,13 +106,17 @@ func writeAttachResizeNotice(w io.Writer, style clistyle.Terminal, notice pty.At
 	return nil
 }
 
-func (app application) attachTarget(ctx context.Context, root home.Root, target string) (bindingEntry, *output.Failure) {
+func (app application) attachTarget(ctx context.Context, root home.Root, target string, started *pty.StartedMember) (bindingEntry, *output.Failure) {
 	store := app.store
 	closeStore := func() error { return nil }
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return bindingEntry{}, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1)
+			effect := "No pane input occurred; retrying the identical command is safe."
+			if started != nil {
+				effect = "The member started. No pane input occurred; inspect it before attaching again, and do not repeat the launch."
+			}
+			return bindingEntry{}, storageAccessFailure(root, err, effect, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 		}
 		store, closeStore = opened, opened.Close
 	}
@@ -131,6 +143,10 @@ func (app application) attachTarget(ctx context.Context, root home.Root, target 
 	}
 	if entry.identity == nil {
 		return bindingEntry{}, bindingFailure("NAME_NOT_FOUND", fmt.Sprintf("Identity '%s' was not found.", target), 3)
+	}
+	if started != nil && (entry.binding == nil || entry.binding.ID != started.BindingID ||
+		entry.binding.PaneID != started.Pane || entry.binding.Server.Socket != started.Socket) {
+		return bindingEntry{}, bindingFailure("IDENTITY_CHANGED", "The launched member changed bindings before attachment. No pane input occurred; inspect it before attaching again.", 5)
 	}
 	if entry.binding == nil {
 		return bindingEntry{}, bindingFailure("NAME_NOT_FOUND", fmt.Sprintf("Identity '%s' is not active.", target), 3)

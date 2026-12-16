@@ -137,11 +137,26 @@ func TestTalkRouteRefusalMatchesNative(t *testing.T) {
 		{"<publish digest>"},
 		{"orch", "plan", "add", "--file", "paused.json", "--yes", "--json"},
 		{"talk", "Bob", "private message", "--identity", "Alice", "--detach", "--json"},
+		{"orch", "route", "allow", "Alice", "Bob", "--until", "1h", "--yes", "--json"},
+		{"talk", "Bob", "first", "--identity", "Alice", "--detach", "--json"},
+		{"talk", "Bob", "second", "--identity", "Alice", "--timeout", "1", "--json"},
+		{"talk", "Bob", "third", "--identity", "Alice", "--detach"},
+		{"orch", "talks", "resume", "Alice", "Bob", "--yes", "--json"},
 	}
 	results := runOrchParitySteps(t, ctx, runtimes, steps, true, map[string]string{
-		"paused.json": strings.Replace(orchPlanFixture(1, true, "Paused", 1), `"state":"focus"`, `"sending":"paused"`, 1),
+		"paused.json": strings.Replace(orchPlanFixture(1, true, "Paused", 1), `"state":"focus"`, `"sending":"paused","talkLimit":1`, 1),
 	})
 	compareOrchParity(t, steps, results)
+	rows := results["go"]
+	for _, want := range []string{"status=0", `"status":"held"`, `"notification":"held"`, `"waitingFor":"person"`, "orch talks resume"} {
+		if !strings.Contains(rows[5], want) {
+			t.Errorf("missing %q in %s", want, rows[5])
+		}
+	}
+	if !strings.Contains(rows[6], "the talk limit for this pair is reached, so it waits for a person. Nothing reached Bob.") ||
+		!strings.Contains(rows[7], `"released":["<req-3>","<req-4>"]`) {
+		t.Fatalf("hold and resume: %v", rows[6:])
+	}
 	for _, want := range []string{"status=5", "ORCH_ROUTE_RESTRICTED", "Not sent: the sender may not message other agents right now (plan 22222222-2222-4222-8222-222222222222). Nothing reached Bob and nothing was stored.", "orch route allow", "<req-1>"} {
 		if !strings.Contains(results["go"][2], want) {
 			t.Errorf("missing %q in %s", want, results["go"][2])

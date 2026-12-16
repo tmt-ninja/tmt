@@ -177,10 +177,12 @@ func (r workspaceRestoreReport) Human(w io.Writer) error {
 		fmt.Fprintf(&text, "  Pane %s opened in %s: its recorded directory %s is missing\n", fallback.Pane, fallback.Used, fallback.Wanted)
 	}
 	for _, session := range r.Sessions {
-		if session.RestoredAs == nil {
+		if r.LayoutOnly && session.RestoredAs == nil {
 			fmt.Fprintf(&text, "  %q: %s\n", session.Name, session.Action)
 		}
-		if session.RetainedBootstrap != nil {
+		if session.RetainedBootstrap != nil && session.RetainedReason != nil {
+			fmt.Fprintf(&text, "  %q: its placeholder shell %s was left in place (%s); close it yourself\n", session.Name, *session.RetainedBootstrap, *session.RetainedReason)
+		} else if r.LayoutOnly && session.RetainedBootstrap != nil {
 			fmt.Fprintf(&text, "    Bootstrap retained: %s\n", *session.RetainedBootstrap)
 		}
 	}

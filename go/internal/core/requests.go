@@ -124,6 +124,7 @@ type PreparedRequest struct {
 	AttemptID         AttemptID
 	Receipt           Receipt
 	DigestUntilMs     *uint64
+	HeldForPerson     bool
 	PreviousRequestID *RequestID
 	InjectPreamble    bool
 }

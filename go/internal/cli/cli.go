@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -156,6 +157,12 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 		}
 		if err == nil {
 			err = renderHelp(stdout, invocation.path)
+		}
+		out, _ := stdout.(*os.File)
+		if err == nil && len(invocation.path) == 0 && !invocation.json && clistyle.DetectInteraction(false, app.stdin, out, nil).Stdout {
+			if setup, ok := inspectCompletion(invocation, invoke.LookupEnv).(completionReport); ok && !setup.Installed {
+				_, err = fmt.Fprintf(stdout, "Tip: shell completion is not set up; run %s completion to see the line to add.\n", flavor.Binary)
+			}
 		}
 	case invocation.version:
 		// Native main.rs Invocation::Version: the version alone.

@@ -99,12 +99,19 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 				return requestFailure("ROOM_RECIPIENT_NOT_MEMBER", "The target is no longer a member of the selected room.", 1)
 			}
 		}
+		var policy *roomSendingPolicy
+		var decision roomSendingDecision
 		if checkRoute {
-			policy, err := readAgentSending(r, *in.Originator.IdentityID, []core.IdentityID{*in.Recipient}, calendar, now)
+			var err error
+			policy, err = readAgentSending(r, *in.Originator.IdentityID, []core.IdentityID{*in.Recipient}, calendar, now)
 			if err != nil {
 				return err
 			}
-			if route, _ := policy.route(*in.Recipient, now); route == core.OrchSendingRestricted {
+			decision, err = policy.admit(r, *in.Recipient, calendar, now)
+			if err != nil {
+				return err
+			}
+			if decision.acceptance == core.DispatchRestricted {
 				restricted = policy
 				failure := requestFailure("ORCH_ROUTE_RESTRICTED", "The sender may not message this recipient.", 5)
 				failure.Sending = &policy.sender.Sending
@@ -126,11 +133,26 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 				return err
 			}
 		}
-		hold, err := incomingDigestHold(r, in, calendar, now)
-		if err != nil {
-			return err
+		var hold *digestHoldAdmission
+		held := decision.acceptance == core.DispatchHeld
+		if held {
+			// A person must release the prepared attempt. No observer,
+			// notification, cadence reservation or digest delivery starts yet.
+			attempt.WaitActive, in.PreambleEvery = false, 0
+			enqueue, notifications = false, nil
+			// Rust talk_admission returns NeedsPerson instead of Granted.
+			decision.granted = false
+		} else {
+			hold, err = incomingDigestHold(r, in, calendar, now)
+			if err != nil {
+				return err
+			}
 		}
 		prepared, unavailable, err = prepareRequestRows(r, in, attempt, hold, enqueue, notifications)
+		if err == nil && !unavailable && (held || decision.granted) {
+			prepared.HeldForPerson = held
+			return policy.record(r, decision, core.DispatchItem{RequestID: in.RequestID, RecipientID: *in.Recipient}, now)
+		}
 		return err
 	})
 	// Journal only after preparation rolls back. A journal failure must
