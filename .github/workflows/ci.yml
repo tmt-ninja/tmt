@@ -636,8 +636,7 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/recording-cli-fixture ./test/fixtures/recording-cli-fixture)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prove source runtime contracts before release
         if: needs.changes.outputs.remote_runtime_proof == 'true' || needs.changes.outputs.colab_runtime_proof == 'true'
@@ -697,6 +696,13 @@ jobs:
           ref: 1e9574057bc952de5a39f7993209a4660060f6b6
           path: remote-reference
           persist-credentials: false
+      - name: Cache locked store peer dependencies
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: remote-reference/rust
+          shared-key: native-process-store-peers
+          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
       # The same pinned workspace contains the independent Colab store peer.
       - name: Reopen private Colab stores across Go and Rust
         if: needs.changes.outputs.native_scope == 'full'

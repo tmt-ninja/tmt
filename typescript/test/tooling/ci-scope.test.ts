@@ -4307,8 +4307,8 @@ describe('required CI gate', () => {
     );
     const cachePolicies = workflow.match(/^\s+save-if:.*$/gm) ?? [];
     const writers = cachePolicies.filter((line) => line.trim() !== 'save-if: false');
-    expect(cachePolicies).toHaveLength(5);
-    expect(writers).toHaveLength(2);
+    expect(cachePolicies).toHaveLength(6);
+    expect(writers).toHaveLength(3);
     for (const writer of writers) {
       expect(writer.trim()).toBe(
         "save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}"
@@ -4886,6 +4886,7 @@ describe('required CI gate', () => {
     expect(scoped('native-process-build', 'full')).toEqual([
       'Build independent native process fixtures',
       'Check out the locked Rust Remote store peer',
+      'Cache locked store peer dependencies',
       'Reopen private Colab stores across Go and Rust',
       "Verify Rust and Go can reopen each other's Remote stores",
     ]);
@@ -4895,7 +4896,7 @@ describe('required CI gate', () => {
     );
     expect(goFixtures?.scope).toBeUndefined();
     expect(goFixtures?.body).toContain(
-      'go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture'
+      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture'
     );
     const digestFixture = steps(job('native-process-build')).find(
       (step) => step.name === 'Build Go Digest for TypeScript fixtures'
@@ -4935,9 +4936,6 @@ describe('required CI gate', () => {
       }
       expect(debugBuilds.join(' ')).not.toContain('recording-cli-fixture');
     }
-    expect(goFixtures?.body).toContain(
-      'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/recording-cli-fixture ./test/fixtures/recording-cli-fixture'
-    );
     const parity = readFileSync(
       new URL('../../../.github/workflows/go.yml', import.meta.url),
       'utf8'
@@ -4969,9 +4967,15 @@ describe('required CI gate', () => {
     // The process job seeds its existing dev/release builds in an isolated main-only cache.
     const processCache = job('native-process-build');
     expect(processCache).toContain('shared-key: native-process-rust');
+    expect(processCache).toContain(
+      'workspaces: remote-reference/rust\n          shared-key: native-process-store-peers'
+    );
+    const saves = [...processCache.matchAll(/^ {10}save-if: (.+)$/gm)].map((match) => match[1]);
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toBe(saves[0]);
     expect(processCache).not.toContain('shared-key: native-rust');
     expect(processCache).not.toMatch(/cache-workspace-crates:|cache-on-failure:/);
-    const save = /^ {10}save-if: (.+)$/m.exec(processCache)?.[1];
+    const save = saves[0];
     expect(save).toBeDefined();
     const evaluateSave = new Function(
       'needs',

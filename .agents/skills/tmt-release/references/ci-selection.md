@@ -224,7 +224,8 @@ product or tmux fixture.
 ## Trusted main verification
 
 Each main push selects full CI only after a bounded read admits its SHA as current
-main. Newer pushes cancel older main runs. The selector checks for one successful
+main. Newer pushes cancel older main runs. A cancelled run provides no verification
+evidence for its SHA. The selector checks for one successful
 `ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
 ambiguous or incomplete evidence runs the work again. Only successful matching
 jobs qualify. Except for independent notices, reuse requires full scope proven by
@@ -262,7 +263,10 @@ main seed exports Cargo target/debug and registry. The image's Cargo commands ke
 package scope the seed cooks, or archived dependencies rebuild. Misses build cold; real compiler
 failures never retry cold. Pinned `Swatinem/rust-cache` has one main-ref writer per
 key: workspace for shared dev dependencies, process for its dev/release builds
-(`native-process-rust`), MSRV for its toolchain. The Go runtime builds need no Cargo cache.
+(`native-process-rust`), the locked Colab and Remote store peers in their separate
+checkout (`native-process-store-peers`), and MSRV for its toolchain. Both store
+checks still rebuild with `--locked` and run both directions on a cache hit.
+The Go runtime builds need no Cargo cache.
 Only admitted main-full or `verify=false` seed events write; PRs, merge groups and
 other workers restore only. The process cache is cold until its first main save.
 `ci.yml` sets `SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'`, so a throttled or stalled restore
