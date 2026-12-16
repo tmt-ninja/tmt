@@ -111,12 +111,14 @@ func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, clie
 	if err != nil {
 		return false, nil
 	}
-	// Rewriting image references needs the page checker's HTML reading,
-	// which Go has not ported: a page that names any attachment keeps its
-	// earlier-epoch files until it does.
-	content, err := json.Marshal(v.Content)
-	if err != nil || bytes.Contains(content, []byte("colab-attachment:")) {
-		return false, err
+	// An HTML page's image references are rewritten by the repair; a page
+	// of blocks that names an attachment keeps its earlier-epoch files.
+	meta, _ := v.Content["meta"].(object)
+	if _, html := v.Content["html"].(string); !html || meta["pageType"] == "blocks" {
+		content, err := json.Marshal(v.Content)
+		if err != nil || bytes.Contains(content, []byte(attachmentScheme)) {
+			return false, err
+		}
 	}
 	if _, err = v.NativeAttachment(s.local.ID); err != nil {
 		return false, nil
@@ -158,23 +160,8 @@ func (n nativePage) ReadKey(ctx context.Context, page string, ref colabmodel.Att
 	return objectchannel.Asset{Context: d.Context(), Secret: secret, Public: public}, check, nil
 }
 
-// Repair settles a swap's page references. Only pages that name no
-// attachment are re-sealed, so nothing needs rewriting: the page must still
-// be the one the swap saw.
-func (n nativePage) Repair(ctx context.Context, page, revision string, _ [32]byte, _, _ string, _ bool) error {
-	v, err := n.s.owner.Read(ctx, page)
-	if err != nil {
-		return err
-	}
-	if v.Revision != revision {
-		return objectchannel.ErrStale
-	}
-	content, err := json.Marshal(v.Content)
-	if err != nil {
-		return err
-	}
-	if bytes.Contains(content, []byte("colab-attachment:")) {
-		return objectchannel.ErrUnavailable
-	}
-	return nil
+// Repair settles a swap's page references: an HTML page's image sources
+// move to the replacement; the page must still be the one the swap saw.
+func (n nativePage) Repair(ctx context.Context, page, revision string, source [32]byte, old, newID string, short bool) error {
+	return n.s.repairPage(ctx, page, revision, source, old, newID, short)
 }

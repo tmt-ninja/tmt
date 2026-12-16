@@ -1,36 +1,45 @@
 package serve
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 )
 
-func TestRekeySkipsPagesThatNameAttachmentsAndRepairsOnlyTheSeenPage(t *testing.T) {
+// The re-seal's repair moves an HTML page's image sources to the
+// replacement, as the owner, and only on the page the swap saw.
+func TestRekeyRepairMovesImageReferencesOnlyOnTheSeenPage(t *testing.T) {
 	f := start(t)
 	f.create(t)
-	body := wire(t, Management{Space: f.Space(), Page: id(2), Revision: "2", ID: id(34), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(2), Title: "Images", Source: `<img src="colab-attachment:0123abcd">`}))})
+	const source = `<p>é</p><img src="colab-attachment:0123abcd" alt="short">🦀`
+	body := wire(t, Management{Space: f.Space(), Page: id(2), Revision: "2", ID: id(34), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(2), Title: "Images", Source: source}))})
 	if code, _, err := Post(t.Context(), f.root, ManagementPath, body); err != nil || code != 200 {
 		t.Fatal(code, err)
 	}
-	// A page naming an attachment never reaches the slots (nil here).
-	if more, err := f.rekeyPage(t.Context(), nil, nil, id(2)); more || err != nil {
-		t.Fatal(more, err)
-	}
-	v, err := f.owner.Read(t.Context(), id(1))
-	must(t, err)
 	page := nativePage{f.Server}
-	if err := page.Repair(t.Context(), id(1), v.Revision, [32]byte{}, "", "", true); err != nil {
+	read := func(n int) (string, string) {
+		v, err := f.owner.Read(t.Context(), id(n))
+		must(t, err)
+		return v.Revision, v.Content["html"].(string)
+	}
+	revision, html := read(1)
+	if err := page.Repair(t.Context(), id(1), revision, sha256.Sum256([]byte(html)), "0123abcd-0000-4000-8000-000000000001", id(77), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := page.Repair(t.Context(), id(1), "v1:"+v.Revision, [32]byte{}, "", "", true); !errors.Is(err, objectchannel.ErrStale) {
+	if err := page.Repair(t.Context(), id(1), "v1:"+revision, sha256.Sum256([]byte(html)), "", "", true); !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal("a moved page was not stale", err)
 	}
-	other, err := f.owner.Read(t.Context(), id(2))
-	must(t, err)
-	if err := page.Repair(t.Context(), id(2), other.Revision, [32]byte{}, "", "", true); !errors.Is(err, objectchannel.ErrUnavailable) {
-		t.Fatal("a referencing page was repaired", err)
+	revision, html = read(2)
+	if err := page.Repair(t.Context(), id(2), revision, [32]byte{}, "0123abcd-0000-4000-8000-000000000001", id(77), true); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal("a changed source was not stale", err)
+	}
+	if err := page.Repair(t.Context(), id(2), revision, sha256.Sum256([]byte(html)), "0123abcd-0000-4000-8000-000000000001", id(77), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := read(2); got != `<p>é</p><img src="colab-attachment:`+id(77)+`" alt="short">🦀` {
+		t.Fatal(got)
 	}
 }
 
