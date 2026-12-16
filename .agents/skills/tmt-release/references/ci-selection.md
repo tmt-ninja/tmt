@@ -301,7 +301,7 @@ feature-branch dispatches restore only.
 
 [Colab browser verification](../../../../.github/workflows/colab-browser.yml) is
 advisory on PRs and outside required aggregates. Its Linux release dispatch supplies the
-[Colab publication gate](main-cuts.md#publication-gates-and-recovery). The push trigger remains independent until live proof. There is no merge-group trigger.
+[Colab publication gate](main-cuts.md#publication-gates-and-recovery). There is no push or merge-group trigger.
 `colab_harness` selects client/model/contract vectors, its workflow, shared Cargo
 manifest/lockfile and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
 Chromium; weekly/manual runs require strict Chromium/Firefox and Linux WebKitGTK
@@ -332,17 +332,17 @@ test-ID equality before changing the split.
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
 workflow's file and suite filters. The embedded proof uses a private
 expected-byte copy of `dist` (checkout `dist` is hidden and restored by an exit trap) when
-a schedule or manual run exercises the full app, or a PR changes an exact
+a release cut, weekly or manual run exercises the full app, or a PR changes an exact
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
-Real-binary acceptance runs on main pushes, weekly/manual runs and selected PRs.
+Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 If the diff selects acceptance, adding the label does not duplicate it. Otherwise
 adding `colab-acceptance` starts the wave, including for a PR opened with the label.
 New PR heads can cancel superseded work. Label edits never interrupt acceptance.
-Main pushes keep separate SHA groups for release evidence. Served and acceptance
+Each release dispatch isolates evidence by run ID and checks the exact main SHA. Served and acceptance
 restore the same versioned Chromium cache as component specs. Eight shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
