@@ -337,9 +337,32 @@ func (b *BoardSession) AnimationDelay() time.Duration {
 	return time.Duration(wait) * time.Millisecond
 }
 
+// outputs[1] belongs to the terminal until the next diff. A new full
+// paint can overwrite the old animation base (never published) or take
+// the older output. Detach it before painting in case it becomes the base.
+func (p *boardPulse) beginPaint(area tui.Rect) *tui.Buffer {
+	frame := p.base
+	p.base = nil
+	if frame == nil {
+		frame, p.outputs[0] = p.outputs[0], nil
+	}
+	if frame == nil || frame.Area != area {
+		return tui.EmptyBuffer(area)
+	}
+	for i := range frame.Content {
+		frame.Content[i].Reset()
+	}
+	return frame
+}
+
+func (p *boardPulse) publish(frame *tui.Buffer) *tui.Buffer {
+	p.outputs[0], p.outputs[1] = p.outputs[1], frame
+	return frame
+}
+
 func (b *BoardSession) capturePulse(frame *tui.Buffer) *tui.Buffer {
 	if b.AnimationDelay() == 0 {
-		return frame
+		return b.app.pulse.publish(frame)
 	}
 	b.app.pulse.base = frame
 	return b.app.replayPulse()
@@ -358,7 +381,7 @@ func (b *BoardSession) Animate(now uint64) *tui.Buffer {
 	a.nowMS = now
 	for _, f := range a.counters.fields {
 		if f.visible && f.animation != nil && now >= f.animation.next {
-			frame := tui.EmptyBuffer(base.Area)
+			frame := a.pulse.beginPaint(base.Area)
 			a.renderFrame(frame)
 			return b.capturePulse(frame)
 		}
@@ -372,7 +395,6 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 	if out == nil || out.Area != p.base.Area {
 		out = &tui.Buffer{Area: p.base.Area, Content: make([]tui.BufferCell, len(p.base.Content))}
 	}
-	p.outputs[0], p.outputs[1] = p.outputs[1], out
 	copy(out.Content, p.base.Content)
 	for _, n := range p.numbers {
 		if n.running(a.nowMS) {
@@ -385,5 +407,5 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 		bar.paint(out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
 	}
 	a.paintFlowMotion(out, bright)
-	return out
+	return p.publish(out)
 }

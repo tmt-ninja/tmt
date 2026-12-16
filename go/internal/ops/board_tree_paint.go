@@ -192,7 +192,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	if split {
 		slotArea.Width = satSub16(slotArea.Width, 1)
 	}
-	slots := agentsSlots(slotArea, snapshot.LabelsPresent)
+	slots := a.columns.layout(slotArea, snapshot.LabelsPresent)
 	squadCount := func(target OpsTarget) int {
 		if target.Kind != TargetMember {
 			return 0

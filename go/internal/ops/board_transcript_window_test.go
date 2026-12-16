@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,6 +53,51 @@ func windowBoard(t *testing.T, n int) (*BoardSession, *convSession) {
 	}
 	a.selectedJob()
 	return b, s
+}
+
+func TestWheelReusesPaintStorage(t *testing.T) {
+	b, s := windowBoard(t, 100)
+	a := b.app
+	a.snapshot().Preferences.LiveBoardOff = false
+	a.rosterGen = 1
+	draw := func() *tui.Buffer { return b.Draw(160, 40) }
+	first := draw()
+	area := *a.conversation.responseArea
+	wheel := func(kind tui.MouseEventKind) {
+		b.Input(tui.Event{Kind: tui.EventMouse, Mouse: tui.MouseEvent{Kind: kind, Column: area.X + 3, Row: area.Y + 3}})
+	}
+	original := a.scrollOffset(PaneReplies)
+	rendered := s.rendered
+	cols := &a.columns.slots[0]
+	wheel(tui.MouseScrollUp)
+	second := draw()
+	if a.scrollOffset(PaneReplies) >= original || len(tui.Diff(first, second)) == 0 {
+		t.Fatal("wheel did not move the painted transcript")
+	}
+	held := slices.Clone(second.Content)
+	// An old terminal diff may have invalidated cells in the retired frame.
+	first.Content[0] = tui.BufferCell{Symbol: "stale", Skip: true, Modifier: tui.ModifierReversed}
+	wheel(tui.MouseScrollDown)
+	third := draw()
+	if &third.Content[0] != &first.Content[0] || !slices.Equal(second.Content, held) || third.Content[0].Skip || third.Content[0].Symbol == "stale" {
+		t.Fatal("paint must reset and reuse only the retired storage")
+	}
+	if a.scrollOffset(PaneReplies) != original || s.rendered != rendered || cols != &a.columns.slots[0] {
+		t.Fatal("wheel rebuilt the transcript or the unchanged Agents geometry")
+	}
+	if _, ok := a.selectedJob(); ok {
+		t.Fatal("wheel requested a selected read")
+	}
+	old := a.columns.area
+	a.snapshot().LabelsPresent = !a.snapshot().LabelsPresent
+	draw()
+	if a.columns.labels != a.snapshot().LabelsPresent || !slices.Equal(a.columns.slots, agentsSlots(old, a.snapshot().LabelsPresent)) {
+		t.Fatal("label change kept stale columns")
+	}
+	resized := b.Draw(126, 36)
+	if resized.Area != tui.NewRect(0, 0, 126, 36) || a.columns.area == old || !slices.Equal(a.columns.slots, agentsSlots(a.columns.area, a.columns.labels)) {
+		t.Fatal("resize kept stale frame or columns")
+	}
 }
 
 func TestTranscriptWindowCost(t *testing.T) {
