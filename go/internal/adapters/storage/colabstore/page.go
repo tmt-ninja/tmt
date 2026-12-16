@@ -33,6 +33,17 @@ type PageStream struct {
 	Anchors     map[uint64]Envelope
 }
 
+// OwnerDevice reports whether the writer certificate belongs to the owner.
+// Callers check revocation separately when admitting new writes.
+func (p *PageSnapshot) OwnerDevice(id string) bool {
+	chain := p.Devices[id]
+	if chain == nil {
+		return false
+	}
+	cert, err := chain.Certificate()
+	return err == nil && cert.IssuerKind == "member" && cert.IssuerID == p.Authority.Head.OwnerMember.ID
+}
+
 func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageSnapshot, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -43,6 +54,22 @@ func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageS
 }
 
 func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+	log, err := readMembership(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	return log.Fold(page)
+}
+
+// Cache only the most recent verified log for this key. Every transaction
+// compares all rows in order, including their exact bytes and stored hashes.
+// A rollback, replacement or changed head cannot supply cached authority.
+type membershipLog struct {
+	raw      [][]byte
+	verified *colabmodel.VerifiedLog
+}
+
+func readMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.VerifiedLog, error) {
 	member, err := key.ManagementMember()
 	if err != nil {
 		return nil, err
@@ -52,51 +79,130 @@ func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colab
 		return nil, err
 	}
 	defer rows.Close()
-	var log [][]byte
+	previous := key.membership.Load()
+	var log membershipLog
+	var hashes [][32]byte
+	size := 0
 	for rows.Next() {
 		var revision string
 		var hash, raw []byte
 		if err = rows.Scan(&revision, &hash, &raw); err != nil {
 			return nil, err
 		}
-		e, err := colabmodel.ParseStatementJSON(raw)
-		if err != nil {
-			return nil, err
-		}
-		digest, err := e.Hash()
-		if err != nil || !bytes.Equal(hash, digest[:]) || revision != sequence(uint64(len(log)+1)) {
+		i := len(log.raw)
+		if len(hash) != 32 || revision != sequence(uint64(i+1)) {
 			return nil, ErrInvalid
 		}
-		log = append(log, raw)
+		if previous != nil && (i >= len(previous.raw) || !bytes.Equal(previous.raw[i], raw)) {
+			previous = nil
+		}
+		log.raw = append(log.raw, raw)
+		hashes = append(hashes, [32]byte(hash))
+		size += len(raw)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	a, err := colabmodel.FoldLog(key.space, page, key.owner, member, log)
-	if err != nil {
-		return nil, err
+	reused := previous != nil && len(previous.raw) == len(log.raw)
+	if reused {
+		log.verified = previous.verified
+	} else {
+		log.verified, err = colabmodel.VerifyLog(key.space, key.owner, member, log.raw)
+		if err != nil {
+			return nil, err
+		}
 	}
+	if !log.verified.MatchesHashes(hashes) {
+		return nil, ErrInvalid
+	}
+	head := log.verified.Head()
 	var pinned bool
-	err = tx.QueryRowContext(ctx, `SELECT space=? AND root=? AND revision=? AND hash=? AND member_id=? AND member_sign=? AND member_enc=? FROM owner_state WHERE singleton=1`, key.space, key.owner[:], sequence(a.Head.Revision), a.Head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:]).Scan(&pinned)
+	err = tx.QueryRowContext(ctx, `SELECT space=? AND root=? AND revision=? AND hash=? AND member_id=? AND member_sign=? AND member_enc=? FROM owner_state WHERE singleton=1`, key.space, key.owner[:], sequence(head.Revision), head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:]).Scan(&pinned)
 	if err != nil {
 		return nil, err
 	}
 	if !pinned {
 		return nil, ErrInvalid
 	}
-	return a, nil
+	if !reused && size <= pageBytes {
+		key.membership.Store(&log)
+	}
+	return log.verified, nil
 }
+
 func snapshot(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*PageSnapshot, error) {
 	a, err := readLog(ctx, tx, key, page)
 	if err != nil {
 		return nil, err
 	}
+	if err = current(ctx, tx, Stream{Page: page, Epoch: a.Policy.Epoch}); err != nil {
+		return nil, err
+	}
+	return loadSnapshot(ctx, tx, a)
+}
+
+// CheckHistoryRead rechecks both admission and the current revision in
+// one transaction before releasing each detached frame.
+func (s *Store) CheckHistoryRead(ctx context.Context, key *Keyring, device DeviceContext, page string, live uint64, revision string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	a, _, err := s.admitDevice(ctx, tx, key, device, page, live)
+	if err != nil {
+		return err
+	}
+	rev, err := listedRevision(ctx, tx, a)
+	if err != nil {
+		return err
+	}
+	if rev == "" || rev != revision || a.Policy.CurrentHistory {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+// OwnerHistory binds an earlier epoch's ciphertext to a currently admitted
+// owner and a live page revision. It never advances a live stream cursor.
+func (s *Store) OwnerHistory(ctx context.Context, key *Keyring, device DeviceContext, page string, live, epoch uint64) (*PageSnapshot, string, error) {
+	if !device.Owner || epoch == 0 || epoch >= live || live-epoch >= 64 {
+		return nil, "", ErrDenied
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	a, _, err := s.admitDevice(ctx, tx, key, device, page, live)
+	if err != nil {
+		return nil, "", err
+	}
+	rev, err := listedRevision(ctx, tx, a)
+	if err != nil {
+		return nil, "", err
+	}
+	if rev == "" {
+		return nil, "", ErrDenied
+	}
+	policy, err := a.RetainedPolicy(epoch)
+	if err != nil {
+		return nil, "", ErrDenied
+	}
+	a.Policy = policy
+	p, err := loadSnapshot(ctx, tx, a)
+	if err != nil {
+		return nil, "", err
+	}
+	return p, rev, tx.Commit()
+}
+
+func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*PageSnapshot, error) {
+	page := a.Page
+	var err error
 	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Streams: map[string]*PageStream{}}
 	epoch := a.Policy.Epoch
 	scope := Stream{Page: page, Epoch: epoch}
-	if err = current(ctx, tx, scope); err != nil {
-		return nil, err
-	}
 	var secret []byte
 	if err = tx.QueryRowContext(ctx, "SELECT secret FROM epoch_secrets WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&secret); err != nil {
 		return nil, err
@@ -296,4 +402,29 @@ func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
 }
 func (p *PageSnapshot) same(other *PageSnapshot) bool {
 	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
+}
+
+// EarlierSecret returns an earlier epoch's retained secret, for the owner's
+// re-seal of assets sealed before the page's last epoch advance.
+func (s *Store) EarlierSecret(ctx context.Context, key *Keyring, page string, epoch uint64) ([32]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer tx.Rollback()
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if epoch == 0 || epoch >= a.Policy.Epoch {
+		return [32]byte{}, ErrInvalid
+	}
+	var secret []byte
+	if err = tx.QueryRowContext(ctx, "SELECT secret FROM epoch_secrets WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&secret); err != nil {
+		return [32]byte{}, err
+	}
+	if len(secret) != 32 {
+		return [32]byte{}, ErrInvalid
+	}
+	return [32]byte(secret), nil
 }

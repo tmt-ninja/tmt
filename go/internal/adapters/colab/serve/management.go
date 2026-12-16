@@ -1,0 +1,363 @@
+package serve
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+// BrowserManagementPath takes management requests a paired owner browser
+// signs with its registered device key.
+const BrowserManagementPath = "/api/management"
+
+var errExpired = errors.New("EXPIRED")
+
+// browserManage verifies the sender, signature and validity window, then
+// applies the operation through the same owner path as a local request.
+func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, device colabstore.DeviceContext, body []byte) {
+	out, err := func() (any, error) {
+		var env struct {
+			Request   string `json:"request"`
+			Payload   string `json:"payload"`
+			Signature string `json:"signature"`
+		}
+		if strict(body, &env) != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		request, okRequest := colabmodel.Binary(env.Request, 1024)
+		payload, okPayload := colabmodel.Binary(env.Payload, 16<<10)
+		signature, okSignature := colabmodel.Binary(env.Signature, 64)
+		if !okRequest || !okPayload || !okSignature || len(signature) != 64 {
+			return nil, colabstore.ErrInvalid
+		}
+		r, err := colabmodel.DecodeManagement(request, payload)
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		if r.Space != s.Space() || r.SenderDevice != device.ID {
+			return nil, colabstore.ErrDenied
+		}
+		signer, err := s.owner.Store.ManagementSigner(ctx, s.owner.Key, device)
+		if err != nil {
+			return nil, colabstore.ErrDenied
+		}
+		if !colabmodel.VerifySignature(signer[:], request, signature) {
+			return nil, colabstore.ErrDenied
+		}
+		if now := uint64(time.Now().UnixMilli()); now < r.IssuedAt || now >= r.ExpiresAt {
+			return nil, errExpired
+		}
+		// A lost reply to a revision-fenced request is answered again only
+		// for the byte-identical request. A new page and display-only
+		// requests replay through their own state.
+		if r.ExpectedRevision == "" {
+			return s.applyManagement(ctx, r, payload)
+		}
+		transport := sha256.Sum256(body)
+		if ack, found, err := s.managed.replay(r.OperationID, transport); found || err != nil {
+			return ack, err
+		}
+		ack, err := s.applyManagement(ctx, r, payload)
+		if err == nil {
+			s.managed.record(r.OperationID, transport, ack)
+		}
+		return ack, err
+	}()
+	if err == nil {
+		respond(w, 200, out)
+		return
+	}
+	s.manageFailed(w, err)
+}
+
+func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementRequest, payload []byte) (any, error) {
+	{
+		// Display-only requests name no revision and change only the owner's list.
+		switch r.Operation {
+		case "page.projects", "page.pin":
+			if r.ExpectedRevision != "" {
+				return nil, colabstore.ErrInvalid
+			}
+			if err := s.displayOnly(ctx, r.Operation, r.Page, payload); err != nil {
+				return nil, err
+			}
+			head, err := s.membershipHead(ctx, r.Page)
+			if err != nil {
+				return nil, err
+			}
+			return object{"operationId": r.OperationID, "membershipHead": head}, nil
+		case "page.new":
+			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.newPage(ctx, r.OperationID, payload)
+		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove", "member.add", "member.remove", "member.role":
+		default:
+			return nil, colabstore.ErrInvalid
+		}
+		m, err := json.Marshal(Management{Space: r.Space, Page: r.Page, Revision: r.ExpectedRevision, ID: r.OperationID, Operation: r.Operation, Payload: base64.RawURLEncoding.EncodeToString(payload)})
+		if err != nil {
+			return nil, err
+		}
+		value, err := s.manage(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		ack, err := managementAck(r.OperationID, value)
+		if err == nil && r.Operation == "page.delete" {
+			ack["storage"] = "pending"
+			if storage, ok := value.(object)["storage"]; ok {
+				ack["storage"] = storage
+			}
+		}
+		return ack, err
+	}
+}
+
+func (s *Server) manageFailed(w http.ResponseWriter, err error) {
+	status, code := 503, "UNAVAILABLE"
+	switch {
+	case errors.Is(err, errExpired):
+		status, code = 403, "EXPIRED"
+	case errors.Is(err, colabstore.ErrDenied):
+		status, code = 403, "DENIED"
+	case errors.Is(err, colabstore.ErrConflict):
+		status, code = 409, "STALE_HEAD"
+	case errors.Is(err, colabstore.ErrCapacity):
+		status, code = 503, "CAPACITY"
+	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+		status, code = 400, "INVALID"
+	}
+	respond(w, status, object{"code": code})
+}
+
+// managementAck reduces any owner outcome to the public acknowledgment: the
+// operation and the membership head its last statement made.
+func managementAck(operation string, value any) (object, error) {
+	if ack, ok := value.(object); ok && ack["membershipHead"] != nil {
+		return object{"operationId": operation, "membershipHead": ack["membershipHead"]}, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var receipt struct{ Statements []json.RawMessage }
+	if json.Unmarshal(raw, &receipt) != nil || len(receipt.Statements) == 0 {
+		return nil, colabstore.ErrInvalid
+	}
+	last := receipt.Statements[len(receipt.Statements)-1]
+	return transitionAck(operation, []byte(`{"statements":[`+string(last)+`]}`))
+}
+
+func (s *Server) displayOnly(ctx context.Context, operation, page string, payload []byte) error {
+	if operation == "page.pin" {
+		var pin struct {
+			Page   string `json:"pageId"`
+			Pinned bool   `json:"pinned"`
+		}
+		if strict(payload, &pin) != nil || pin.Page != page || !colabmodel.ValidGeneratedID(page) {
+			return colabstore.ErrInvalid
+		}
+		return s.owner.Store.SetPinned(ctx, page, pin.Pinned)
+	}
+	var change struct {
+		Pages []colabstore.ProjectChange `json:"pages"`
+	}
+	if strict(payload, &change) != nil || len(change.Pages) == 0 || change.Pages[0].Page != page {
+		return colabstore.ErrInvalid
+	}
+	for _, c := range change.Pages {
+		if !colabmodel.ValidGeneratedID(c.Page) || c.Projects == nil {
+			return colabstore.ErrInvalid
+		}
+	}
+	return s.owner.Store.SetProjects(ctx, change.Pages)
+}
+
+// membershipHead is the owner's current membership head, read through the
+// page a display-only request names, as its acknowledgment names it.
+func (s *Server) membershipHead(ctx context.Context, page string) (object, error) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, page)
+	if err != nil {
+		return nil, err
+	}
+	head := snap.Authority.Head
+	return object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}, nil
+}
+
+// newPageID is the page a page.new operation names: SHA-256 over the domain,
+// the space and the operation ID, its first 16 bytes as a version 4 UUID.
+func newPageID(space, operation string) string {
+	sum := sha256.Sum256([]byte("tmt-colab/page-new/v1\x00" + space + "\x00" + operation))
+	b := sum[:16]
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// newPage creates a browser's new page from a template, as an empty HTML
+// page or as a page of blocks, and attaches it under a parent when asked.
+// A resend of the same request finds the page it made.
+func (s *Server) newPage(ctx context.Context, operation string, payload []byte) (any, error) {
+	var req struct {
+		Page     string  `json:"pageId"`
+		Title    string  `json:"title"`
+		Kind     string  `json:"kind,omitempty"`
+		Team     string  `json:"team,omitempty"`
+		Parent   string  `json:"parentPageId,omitempty"`
+		Owner    object  `json:"owner,omitempty"`
+		Template *string `json:"template,omitempty"`
+		Project  *string `json:"project,omitempty"`
+		Creator  object  `json:"creator,omitempty"`
+	}
+	title := ""
+	if strict(payload, &req) == nil {
+		title = strings.TrimSpace(req.Title)
+	}
+	switch {
+	case title == "" || len(title) > 512 || strings.ContainsFunc(title, unicode.IsControl),
+		req.Page != newPageID(s.Space(), operation),
+		req.Kind != "" && (req.Kind != "blocks" && req.Kind != "html" || req.Template != nil),
+		req.Template != nil && (*req.Template == "" || len(*req.Template) > 64),
+		req.Project != nil && !colabstore.ValidProject(*req.Project),
+		req.Parent != "" && !colabmodel.ValidGeneratedID(req.Parent),
+		// Team pages need the native team admission, which this owner does not offer yet.
+		req.Team != "":
+		return nil, colabstore.ErrInvalid
+	}
+	reply := func(attached bool) (any, error) {
+		head, err := s.membershipHead(ctx, req.Page)
+		if err != nil {
+			return nil, err
+		}
+		out := object{"operationId": operation, "pageId": req.Page, "membershipHead": head}
+		if req.Parent != "" {
+			out["parentAttached"] = attached
+		}
+		return out, nil
+	}
+	if _, err := s.owner.Store.Snapshot(ctx, s.owner.Key, req.Page); err == nil {
+		graph, err := s.workGraph(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return reply(req.Parent != "" && slices.Contains(graph[req.Parent].children, any(req.Page)))
+	}
+	// A new page goes only under a team's Work page.
+	if req.Parent != "" {
+		s.writer.Lock()
+		v, err := s.owner.Read(ctx, req.Parent)
+		s.writer.Unlock()
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		meta, _ := v.Content["meta"].(object)
+		if team, _ := meta["team"].(string); team == "" {
+			return nil, colabstore.ErrInvalid
+		}
+	}
+	meta := object{"title": title}
+	content := object{"meta": meta, "html": ""}
+	switch {
+	case req.Template != nil:
+		row, err := FindTemplate(ctx, s.root, s.exe, *req.Template)
+		if err != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		content["html"], meta["layout"] = row.Source, row.Layout
+	case req.Kind == "html":
+		escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(title)
+		content["html"], meta["layout"] = "<h1>"+escaped+"</h1>\n", "column"
+	default:
+		meta["pageType"] = "blocks"
+		content["blocks"] = object{}
+	}
+	if req.Owner != nil {
+		meta["owner"] = req.Owner
+	}
+	if req.Creator != nil {
+		if _, supplied := req.Creator["attribution"]; supplied || meta["pageType"] != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		attribute(req.Creator, s.local.ID)
+		meta["creator"] = req.Creator
+	}
+	project := ""
+	if req.Project != nil {
+		project = *req.Project
+	}
+	if err := s.owner.CreateIn(ctx, req.Page, s.local, content, project); err != nil {
+		return nil, err
+	}
+	if req.Parent == "" {
+		return reply(false)
+	}
+	// Creation is durable. Answer its ID even if the independent parent edit fails.
+	graph, err := s.workGraph(ctx)
+	attached := err == nil && graph.canAttach(req.Parent, req.Page, false) && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
+		edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
+		attribute(edit.Structured, s.local.ID)
+		return s.owner.PrepareContent(ctx, v, s.local, newOperation(), edit)
+	}) == nil
+	return reply(attached)
+}
+
+// managedReplies holds the acknowledgments of recent committed management
+// requests, so a browser whose reply was lost can retry the same bytes.
+// Another request under a recorded operation ID is a conflict.
+type managedReplies struct {
+	sync.Mutex
+	order   []string
+	replies map[string]managedReply
+}
+
+type managedReply struct {
+	transport [32]byte
+	ack       any
+}
+
+const managedReplyLimit = 256
+
+func (m *managedReplies) replay(operation string, transport [32]byte) (any, bool, error) {
+	m.Lock()
+	defer m.Unlock()
+	reply, ok := m.replies[operation]
+	switch {
+	case !ok:
+		return nil, false, nil
+	case reply.transport != transport:
+		return nil, true, colabstore.ErrConflict
+	}
+	return reply.ack, true, nil
+}
+
+func (m *managedReplies) record(operation string, transport [32]byte, ack any) {
+	m.Lock()
+	defer m.Unlock()
+	if m.replies == nil {
+		m.replies = map[string]managedReply{}
+	}
+	if _, ok := m.replies[operation]; !ok {
+		m.order = append(m.order, operation)
+	}
+	m.replies[operation] = managedReply{transport, ack}
+	if len(m.order) > managedReplyLimit {
+		delete(m.replies, m.order[0])
+		m.order = m.order[1:]
+	}
+}

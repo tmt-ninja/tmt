@@ -34,17 +34,43 @@ func SealBaseline(seed, secret [32]byte, c ObjectContext, body []byte) (*ObjectE
 	return SealObject(c, secret, sign, body)
 }
 
-// ManagementMember derives the owner-local principal from the keyring seed.
-func ManagementMember(ownerSeed [32]byte, space string) (OwnerMember, error) {
-	id, err := deriveManagementSeed(ownerSeed, "tmt-colab-management-member-id-v1", space)
+func derivedID(ownerSeed [32]byte, label, space string) (string, error) {
+	id, err := deriveManagementSeed(ownerSeed, label, space)
 	if err != nil {
-		return OwnerMember{}, err
+		return "", err
 	}
 	defer clear(id[:])
 	id[6] = id[6]&15 | 64
 	id[8] = id[8]&63 | 128
 	raw := hex.EncodeToString(id[:16])
-	member := raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:], nil
+}
+
+// LocalWriter derives the CLI device, distinct from management and browser keys.
+func LocalWriter(ownerSeed [32]byte, space string) (id string, sign, enc [32]byte, err error) {
+	id, err = derivedID(ownerSeed, "tmt-colab-cli-device-id-v1", space)
+	if err != nil {
+		return
+	}
+	seed, err := deriveManagementSeed(ownerSeed, "tmt-colab-cli-encryption-seed-v1", space)
+	if err != nil {
+		return
+	}
+	defer clear(seed[:])
+	enc, err = EncryptionPublicKey(seed)
+	if err != nil {
+		return
+	}
+	sign, err = deriveManagementSeed(ownerSeed, "tmt-colab-cli-signing-seed-v1", space)
+	return
+}
+
+// ManagementMember derives the owner-local principal from the keyring seed.
+func ManagementMember(ownerSeed [32]byte, space string) (OwnerMember, error) {
+	member, err := derivedID(ownerSeed, "tmt-colab-management-member-id-v1", space)
+	if err != nil {
+		return OwnerMember{}, err
+	}
 	sign, err := deriveManagementSeed(ownerSeed, "tmt-colab-management-signing-seed-v1", space)
 	if err != nil {
 		return OwnerMember{}, err

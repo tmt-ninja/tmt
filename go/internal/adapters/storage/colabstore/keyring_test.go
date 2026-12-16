@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 func TestColabOwnerKeyMatchesCommittedManagementVector(t *testing.T) {
@@ -171,4 +173,50 @@ func caseSensitive(t *testing.T, dir string) bool {
 	defer os.Remove(probe)
 	_, err := os.Lstat(filepath.Join(dir, "CASE-PROBE"))
 	return errors.Is(err, os.ErrNotExist)
+}
+
+func TestVerifiedMembershipStillChecksEveryRowAndPinnedHead(t *testing.T) {
+	s, _ := fixtureStore(t)
+	ctx := t.Context()
+	key := &Keyring{}
+	key.owner = colabmodel.SigningPublicKey(key.seed)
+	var err error
+	key.space, err = colabmodel.SpaceID(key.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"UPDATE membership_log SET envelope=x'00'",
+		"UPDATE membership_log SET hash=zeroblob(32)",
+		"UPDATE membership_log SET revision='00000000000000000002'",
+		"UPDATE owner_state SET hash=zeroblob(32)",
+		"DELETE FROM membership_log",
+	} {
+		if _, err = tx.ExecContext(ctx, "SAVEPOINT original"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err == nil {
+			t.Fatal("accepted", query)
+		}
+		if _, err = tx.ExecContext(ctx, "ROLLBACK TO original; RELEASE original"); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+		if err != nil || restored.Head != a.Head {
+			t.Fatal(query, err)
+		}
+	}
 }

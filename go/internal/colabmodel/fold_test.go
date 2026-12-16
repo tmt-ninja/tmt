@@ -99,3 +99,23 @@ func TestColabFoldModelMatchesCommittedOracle(t *testing.T) {
 		})
 	}
 }
+
+// Generated with colab-client's stream-cut.input and bytes.frame, using
+// Objects.cuts and Objects.revision field order for one content update.
+func TestRevisionMatchesClientWithEmptyOwnCut(t *testing.T) {
+	a := Authority{Space: "sssssssssssssssssssssssssssssssssssssssssss", Page: "60000000-0000-4000-8000-000000000001"}
+	a.Head.Revision = 2
+	a.Policy.Epoch = 1
+	const stream = "60000000-0000-4000-8000-000000000002"
+	var tail [32]byte
+	for i := range tail {
+		tail[i] = 1
+	}
+	got, err := a.Revision([]StreamCut{
+		{StreamID: stream, Namespace: "content", CheckpointSeq: "0", TailHeadSeq: "1", TailHeadHash: tail},
+		{StreamID: stream, Namespace: "own", CheckpointSeq: "0", TailHeadSeq: "0"},
+	})
+	if err != nil || got != "v1:3df91cf0ce216673bd9a6a309da80955d6620e3df3157fbb4b8fd340f7f2defb" {
+		t.Fatalf("revision %s: %v", got, err)
+	}
+}

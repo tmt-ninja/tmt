@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"maps"
 	"slices"
+	"time"
 )
 
 func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object) ([]byte, error) {
@@ -19,7 +20,15 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 		if len(body) != 1 {
 			return nil, ErrInvalid
 		}
-		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]))
+		now := uint64(time.Now().UnixMilli())
+		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]), func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+			v, err := o.foldSnapshot(ctx, p)
+			if err != nil {
+				return err
+			}
+			_, err = o.rotate(ctx, v, now, commit)
+			return err
+		})
 	}
 	switch action {
 	case "page.archive", "page.unarchive", "page.delete", "page.history", "retention.set":
@@ -43,6 +52,49 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 }
 
 func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now uint64) ([]byte, error) {
+	return o.rotate(ctx, v, now, func(statement *colabmodel.StatementEnvelope, change *colabstore.EpochChange) ([]byte, error) {
+		return o.Store.Transition(ctx, o.Key, v.snapshot, statement, change, operation)
+	})
+}
+
+func (o *Owner) RevokeRemote(ctx context.Context, id string, grant, now uint64) (bool, error) {
+	return o.Store.RevokeRemote(ctx, o.Key, id, grant, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
+// ChangeLink adds, removes or resets a link principal. A removal advances
+// every page the link could read under the same owner transaction.
+func (o *Owner) ChangeLink(ctx context.Context, operation string, expected uint64, remove string, add *colabstore.LinkSpec, now uint64) ([]byte, error) {
+	return o.Store.ChangeLink(ctx, o.Key, operation, expected, remove, add, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
+// ChangeMember adds, removes or re-roles one member, advancing the epochs
+// the change needs.
+func (o *Owner) ChangeMember(ctx context.Context, operation string, expected uint64, c colabstore.MemberChange, now uint64) ([]byte, error) {
+	return o.Store.ChangeMember(ctx, o.Key, operation, expected, c, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return err
+		}
+		_, err = o.rotate(ctx, v, now, commit)
+		return err
+	})
+}
+
+func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabstore.CommitRotation) ([]byte, error) {
 	p := v.snapshot
 	a := p.Authority
 	if !a.Policy.Writable() || p.Frozen || now > colabmodel.MaxTimestamp {
@@ -116,7 +168,7 @@ func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now
 	if err != nil {
 		return nil, err
 	}
-	return o.Store.Transition(ctx, o.Key, p, statement, &change, operation)
+	return commit(statement, &change)
 }
 
 func purge(blocks Object, now uint64) Object {

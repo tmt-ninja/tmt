@@ -334,3 +334,16 @@ func (s *Slots) Stage(page, filename, replaces string, source []byte, now uint64
 	}
 	return id, syncDir(s.dir)
 }
+
+// PageOf names the page a staged slot belongs to, in any state; false for
+// an unknown or unreadable slot.
+func (s *Slots) PageOf(id string) (string, bool) {
+	if !validID(id) {
+		return "", false
+	}
+	x, err := s.load(id)
+	if err != nil {
+		return "", false
+	}
+	return x.Page, true
+}

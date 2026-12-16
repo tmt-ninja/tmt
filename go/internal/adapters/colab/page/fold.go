@@ -3,6 +3,7 @@
 package page
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -152,6 +153,9 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.foldSnapshot(ctx, p)
+}
+func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	if p.Authority.Policy.Deleted {
 		return nil, ErrInvalid
 	}
@@ -207,7 +211,10 @@ func scoped(own Object, a *colabmodel.Authority, id string) bool {
 	for _, root := range own {
 		for _, value := range object(root) {
 			r := object(value)
-			if r["kind"] == "ask" || r["kind"] == "ask-state" || r["kind"] == "ask-reply" {
+			// These records carry no scope fields: the schema binds them by
+			// key and writer instead.
+			switch r["kind"] {
+			case "ask", "ask-state", "ask-reply", "edit-request", "edit-result":
 				continue
 			}
 			if r["spaceId"] != a.Space || r["pageId"] != a.Page || r["epoch"] != number(a.Policy.Epoch) || r["senderDevice"] != id {
@@ -216,4 +223,35 @@ func scoped(own Object, a *colabmodel.Authority, id string) bool {
 		}
 	}
 	return true
+}
+
+// TodoIDs follows the native numbering order, including tombstones so
+// restoring a to-do never assigns its label to another item.
+func (v *View) TodoIDs() []string {
+	blocks := object(v.Content["blocks"])
+	var ids []string
+	for id, raw := range blocks {
+		if object(raw)["type"] == "todo" {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		x, y := object(blocks[a]), object(blocks[b])
+		return cmp.Or(cmp.Compare(str(x["parent"]), str(y["parent"])), cmp.Compare(str(x["pos"]), str(y["pos"])), cmp.Compare(a, b))
+	})
+	return ids
+}
+
+// ReadHead returns the page epoch and membership head of this exact fold.
+func (v *View) ReadHead() (string, colabmodel.PublicationHead) {
+	a := v.snapshot.Authority
+	return number(a.Policy.Epoch), a.PublicationHead()
+}
+
+// ManagementDetail uses the public encoding of the membership hash.
+func (v *View) ManagementDetail() Object {
+	a := v.snapshot.Authority
+	head := a.PublicationHead()
+	head.StatementHash = binary(a.Head.Hash[:])
+	return Object{"spaceId": a.Space, "membershipHead": head, "members": a.PagePrincipals("member"), "links": a.PagePrincipals("link"), "discussions": "not-available"}
 }

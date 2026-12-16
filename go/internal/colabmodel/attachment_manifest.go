@@ -183,3 +183,15 @@ func ValidMessageAttachments(raw []byte, space, page string) bool {
 	list, err := decodeBoundedList(raw, MessageAttachments, decodeAttachmentDescriptor)
 	return err == nil && validateAttachments(list, MessageAttachments, space, page) == nil
 }
+
+// ParseDocumentAttachments reads a page's stored `meta.attachments` list.
+func ParseDocumentAttachments(raw []byte) ([]AttachmentDescriptor, error) {
+	list, err := decodeBoundedList(raw, DocumentAttachments, decodeAttachmentDescriptor)
+	if err != nil {
+		return nil, err
+	}
+	if err = validateAttachments(list, DocumentAttachments, "", ""); err != nil {
+		return nil, err
+	}
+	return list, nil
+}

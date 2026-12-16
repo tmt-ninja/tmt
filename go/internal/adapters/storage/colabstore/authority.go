@@ -70,6 +70,13 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.issueDevice(ctx, tx, key, id, sign, enc, expires); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id string, sign, enc [32]byte, expires uint64) error {
 	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
 	if err != nil {
 		return err
@@ -78,7 +85,10 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 	if err = tx.QueryRowContext(ctx, "SELECT hash FROM membership_log WHERE revision=?", sequence(1)).Scan(&hash); err != nil {
 		return err
 	}
-	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: a.PublicationHead().Revision, SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
+	if len(hash) != 32 {
+		return ErrInvalid
+	}
+	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: "1", SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
 	chain, err := colabmodel.ManagementCertificate(key.seed, c, [32]byte(hash))
 	if err != nil {
 		return err
@@ -101,10 +111,10 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 	if _, err = tx.ExecContext(ctx, "INSERT INTO devices VALUES (?,?)", id, record); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
-func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
+func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bool, project string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
 	if !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
 		return ErrInvalid
 	}
@@ -126,6 +136,34 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, seed fun
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO epoch_secrets VALUES (?,?,?)", page, sequence(1), secret[:]); err != nil {
+		return err
+	}
+	// A new page may join one project, which also prefixes its work label.
+	if project != "" {
+		if shell {
+			return ErrInvalid
+		}
+		if err := setPageProjects(ctx, tx, page, []string{project}); err != nil {
+			return err
+		}
+	}
+	// Shell pages are space navigation and have no owner-local work label.
+	if !shell {
+		if err := allocateWorkNumber(ctx, tx, page, sql.NullString{String: project, Valid: project != ""}); err != nil {
+			return err
+		}
+	}
+	// The browser proves the page epoch against a signed share, even for
+	// a new private page. Bind the initial updates to that exact head.
+	share, err := shareStatement(ctx, tx, key, page, "private", 1, false, &a.Head)
+	if err != nil {
+		return err
+	}
+	if _, err = appendStatement(ctx, tx, key, &a.Head, share); err != nil {
+		return err
+	}
+	a, err = readLog(ctx, tx, key, page)
+	if err != nil {
 		return err
 	}
 	entries, err := seed(a, secret)
@@ -192,17 +230,8 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 		return nil, err
 	}
 	defer tx.Rollback()
-	var saved []byte
-	var matches bool
-	err = tx.QueryRowContext(ctx, "SELECT outcome,digest=? AND publication_kind IS NULL FROM owner_operations WHERE id=?", digest[:], operation).Scan(&saved, &matches)
-	if err == nil {
-		if !matches {
-			return nil, ErrConflict
-		}
-		return saved, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
+		return saved, err
 	}
 	page := base.Authority.Page
 	current, err := snapshot(ctx, tx, key, page)
@@ -212,9 +241,32 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
+	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange) ([]byte, error) {
+	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
 		return nil, err
+	}
+	policy := current.Authority.Policy
+	if policy.Deleted {
+		return nil, ErrInvalid
+	}
+	if policy.Archived {
+		switch v.Header.Operation {
+		case "page.unarchive", "page.delete", "retention.set":
+		default:
+			return nil, ErrInvalid
+		}
 	}
 	statementJSON, err := statement.JSON()
 	if err != nil {
@@ -224,7 +276,8 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	wrapLists := [][]json.RawMessage{}
 	switch payload := v.Payload.(type) {
 	case colabmodel.StatementEpochAdvance:
-		if epoch == nil || epoch.Baseline == nil || payload.PageID != page {
+		n, ok := colabmodel.Decimal(payload.Epoch, false)
+		if !ok || n != current.Authority.Policy.Epoch+1 || epoch == nil || epoch.Baseline == nil || payload.PageID != page {
 			return nil, ErrInvalid
 		}
 		if len(payload.Cuts) != len(current.Cuts) {
@@ -251,7 +304,6 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 		if err != nil || payload.Baseline.ObjectEnvelopeHash != b64(hash[:]) {
 			return nil, ErrInvalid
 		}
-		n, _ := strconv.ParseUint(payload.Epoch, 10, 64)
 		desc, err := json.Marshal(payload.Baseline)
 		if err != nil {
 			return nil, err
@@ -301,6 +353,22 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
+		switch v.Header.Operation {
+		case "page.archive":
+			if _, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page); err != nil {
+				return nil, err
+			}
+		case "page.unarchive":
+			if !policy.Archived {
+				return nil, ErrInvalid
+			}
+			if err = s.touchActivity(ctx, tx, page, Own); err != nil {
+				return nil, err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", page); err != nil {
+			return nil, err
+		}
 	case colabmodel.StatementRetention:
 		if payload.PageID != page {
 			return nil, ErrInvalid
@@ -327,10 +395,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
-		return nil, err
-	}
-	return outcome, tx.Commit()
+	return outcome, nil
 }
 
 func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode string, epoch uint64, current bool, head *colabmodel.StatementHead) (*colabmodel.StatementEnvelope, error) {
@@ -371,21 +436,143 @@ func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode st
 }
 
 // ChangeShare derives public keys from retained epochs, never caller input.
-func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string) ([]byte, error) {
+// ChangeShare sets a page's sharing mode in one owner transaction. Going
+// public or narrowing advances the page's epoch, as the native owner does;
+// narrowing also revokes every live link that reads the page and advances
+// each writable page those links reach, so no exposed key opens anything new.
+// rotate signs one page's epoch advance and commits it.
+func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
 	a := base.Authority
-	if !a.Policy.Writable() {
+	if !a.Policy.Writable() || !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
+	defer tx.Rollback()
 	statement, err := shareStatement(ctx, tx, key, a.Page, mode, a.Policy.Epoch, a.Policy.CurrentHistory, &a.Head)
-	if rollback := tx.Rollback(); rollback != nil {
-		return nil, rollback
-	}
 	if err != nil {
 		return nil, err
 	}
-	return s.Transition(ctx, key, base, statement, nil, operation)
+	digest, err := statement.TransitionDigest(key.space, operation, a.Head.Revision, a.Page)
+	if err != nil {
+		return nil, err
+	}
+	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
+		return saved, err
+	}
+	current, err := snapshot(ctx, tx, key, a.Page)
+	if err != nil {
+		return nil, err
+	}
+	if !current.same(base) {
+		return nil, ErrConflict
+	}
+	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil)
+	if err != nil {
+		return nil, err
+	}
+	var applied struct {
+		Statements []json.RawMessage `json:"statements"`
+		WrapLists  [][]json.RawMessage
+	}
+	if json.Unmarshal(shared, &applied) != nil {
+		return nil, ErrInvalid
+	}
+	statements, wrapLists := applied.Statements, applied.WrapLists
+	narrowing := a.Policy.Link && !a.Policy.Public && mode == "private" || a.Policy.Public && mode != "public"
+	rotations := []string{}
+	if mode == "public" || narrowing {
+		rotations = append(rotations, a.Page)
+	}
+	if narrowing {
+		space, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+		if err != nil {
+			return nil, err
+		}
+		links, err := pageLinks(ctx, tx, space, a.Page)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			if space, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err != nil {
+				return nil, err
+			}
+			var active []string
+			if statements, active, err = s.revokeLinkIn(ctx, tx, key, space, link, statements); err != nil {
+				return nil, err
+			}
+			for _, page := range active {
+				if !slices.Contains(rotations, page) {
+					rotations = append(rotations, page)
+				}
+			}
+		}
+	}
+	if len(rotations) > 256 {
+		return nil, ErrCapacity
+	}
+	if len(rotations) > 0 {
+		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, rotations, rotate, statements, wrapLists); err != nil {
+			return nil, err
+		}
+	}
+	outcome := shared
+	if len(statements) != len(applied.Statements) {
+		if outcome, err = json.Marshal(map[string]any{"statements": statements, "wrapLists": wrapLists}); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO owner_operations(id,digest,outcome) VALUES (?,?,?)", operation, digest[:], outcome); err != nil {
+		return nil, err
+	}
+	return outcome, tx.Commit()
+}
+
+// pageLinks lists the live links that read a page, in ID order.
+func pageLinks(ctx context.Context, tx *sql.Tx, space *colabmodel.Authority, page string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM recipients WHERE kind='link' ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if grant, ok := space.Principal("link", id); ok && !grant.Revoked && slices.Contains(grant.Pages, page) {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
+func recordedTransition(ctx context.Context, tx *sql.Tx, operation string, digest [32]byte) ([]byte, error) {
+	var saved []byte
+	var matches bool
+	err := tx.QueryRowContext(ctx, "SELECT outcome,digest=? AND publication_kind IS NULL FROM owner_operations WHERE id=?", digest[:], operation).Scan(&saved, &matches)
+	if err == nil {
+		if !matches {
+			return nil, ErrConflict
+		}
+		return saved, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// RecordedTransition never submits a stale request. It returns only an
+// existing receipt with the caller's exact transition digest.
+func (s *Store) RecordedTransition(ctx context.Context, operation string, digest [32]byte) ([]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return recordedTransition(ctx, tx, operation, digest)
 }

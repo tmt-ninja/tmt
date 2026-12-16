@@ -252,3 +252,6 @@ type TextRun struct {
 	Text  string
 	Marks map[string]*string
 }
+
+// ValidMark reports whether mark names an inline mark.
+func ValidMark(mark string) bool { return slices.Contains(marks, mark) }

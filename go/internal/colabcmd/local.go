@@ -1,0 +1,439 @@
+package colabcmd
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+func newID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+func (c *command) local(ctx context.Context, args []string) error {
+	args = withoutJSON(args)
+	if len(args) > 0 && args[0] == "resource" {
+		return c.resource(ctx, args[1:])
+	}
+	if len(args) >= 4 && args[0] == "project" && args[1] == "set" {
+		var repo *string
+		switch {
+		case len(args) == 5 && args[3] == "--repo":
+			repo = &args[4]
+		case len(args) == 4 && args[3] == "--clear-repo":
+		default:
+			return colabstore.ErrInvalid
+		}
+		result, err := serve.SetRepository(ctx, c.root, c.exe, args[2], repo)
+		if err != nil {
+			return err
+		}
+		return c.print(result)
+	}
+	if len(args) == 4 && args[0] == "threads" && (args[1] == "resolve" || args[1] == "reopen") {
+		return c.threadStatus(ctx, args[1], args[2], args[3])
+	}
+	if len(args) >= 3 && (args[0] == "subpage" && args[1] != "ls" && args[1] != "list" || args[0] == "summary") {
+		return c.work(ctx, args[0], args[1], args[2], args[3:])
+	}
+	if len(args) >= 3 && args[0] == "dashboard" && dashboardActions[args[1]] != "" {
+		return c.dashboardAction(ctx, args[1], args[2], args[3:])
+	}
+	if len(args) >= 2 && args[0] == "export" {
+		return c.export(ctx, args[1], args[2:])
+	}
+	if len(args) > 0 && args[0] == "attachment" {
+		return c.attachment(ctx, args[1:])
+	}
+	if len(args) >= 3 && args[0] == "question" {
+		return c.question(ctx, args[1], args[2], args[3:])
+	}
+	// Deleting is permanent, so it needs --yes.
+	if len(args) > 0 && args[0] == "delete" {
+		if !slices.Contains(args, "--yes") {
+			return errors.New("COLAB_CONFIRMATION_REQUIRED")
+		}
+		return c.archive(ctx, args[0], args[1:])
+	}
+	if len(args) > 0 && (args[0] == "archive" || args[0] == "unarchive") {
+		return c.archive(ctx, args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "share" {
+		return c.share(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "template" {
+		return c.template(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "open" {
+		return c.open(ctx, args[1:])
+	}
+	if len(args) == 1 && args[0] == "spaces" {
+		spaces := []object{}
+		key, err := colabstore.ReadKeyring(c.root)
+		if err == nil {
+			defer key.Close()
+			running, err := serving(c.root)
+			if err != nil {
+				return err
+			}
+			spaces = append(spaces, object{"spaceId": key.SpaceID(), "backend": "local", "running": running})
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return c.print(object{"spaces": spaces})
+	}
+	if len(args) >= 2 && args[0] == "page" && args[1] == "create" {
+		return c.create(ctx, args[2:], "blocks")
+	}
+	if len(args) == 4 && args[0] == "dashboard" && args[1] == "create" && args[2] == "--title" {
+		return c.create(ctx, args[2:], "shell")
+	}
+	if len(args) == 0 {
+		return errors.New("missing Colab command")
+	}
+	if args[0] == "block" {
+		return c.block(ctx, args[1:])
+	}
+	if args[0] == "page" {
+		args = args[1:]
+		if len(args) >= 2 {
+			switch args[0] {
+			case "compact":
+				if len(args) != 2 || !colabmodel.ValidGeneratedID(args[1]) {
+					return colabstore.ErrInvalid
+				}
+				result, err := serve.Compact(ctx, c.root, c.exe, args[1])
+				if err != nil {
+					return err
+				}
+				return c.print(result)
+			case "convert", "title", "icon", "set", "state", "creator":
+				return c.metadata(ctx, args[0], args[1], args[2:])
+			case "reclaim":
+				return c.reclaim(ctx, args[1], args[2:])
+			}
+		}
+	}
+	if len(args) >= 2 && args[0] == "patch" {
+		return c.patch(ctx, args[1], args[2:])
+	}
+	if len(args) >= 2 && args[0] == "check" {
+		return c.pageCheck(ctx, args[1:])
+	}
+	if len(args) == 0 {
+		return errors.New("missing page command")
+	}
+	listing := len(args) > 0 && (args[0] == "list" || args[0] == "ls")
+	archived, work, project := false, false, ""
+	if listing {
+		rest := args[1:]
+		for len(rest) > 0 {
+			flag := rest[0]
+			rest = rest[1:]
+			switch {
+			case flag == "--archived" && !archived:
+				archived = true
+			case flag == "--work" && !work:
+				work = true
+			case flag == "--project" && project == "" && len(rest) > 0 && colabstore.ValidProject(rest[0]):
+				project, rest = rest[0], rest[1:]
+			default:
+				return errors.New("invalid Colab command")
+			}
+		}
+		args = args[:1]
+	}
+	// --legacy reads the frozen HTML a converted page of blocks retains.
+	var selection readSelection
+	if len(args) > 2 && args[0] == "read" {
+		var err error
+		selection, err = parseReadSelection(args[2:])
+		if err != nil {
+			return err
+		}
+		args = args[:2]
+	}
+	dashboard := len(args) == 3 && args[0] == "dashboard" && args[1] == "read"
+	subpages := len(args) == 3 && args[0] == "subpage" && (args[1] == "ls" || args[1] == "list")
+	if subpages || dashboard {
+		args = args[1:]
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		if listing {
+			// Archived pages list only on request, as the native CLI does.
+			if !archived {
+				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.Archived })
+			}
+			if project != "" {
+				if !slices.Contains(catalog.Projects, project) {
+					return errors.New("COLAB_PROJECT_NOT_FOUND")
+				}
+				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return !slices.Contains(p.Projects, project) })
+			}
+			// The public list may already have cached a verified title.
+			// For a cold CLI read, never mix a later fold into an older row.
+			for i := range catalog.Pages {
+				row := &catalog.Pages[i]
+				if row.Archived {
+					row.Warnings = append(row.Warnings, "title-unavailable")
+					continue
+				}
+				if err := o.Store.LoadWorkStatus(ctx, row); err != nil {
+					return err
+				}
+				if work {
+					v, err := o.Read(ctx, row.ID)
+					if err != nil {
+						return err
+					}
+					if v.Revision != row.Revision {
+						return colabstore.ErrConflict
+					}
+					row.Summary = serve.ListSummary(v)
+				}
+				if row.Title != "" {
+					continue
+				}
+				v, err := o.Read(ctx, row.ID)
+				if err != nil {
+					return err
+				}
+				if v.Revision != row.Revision {
+					return colabstore.ErrConflict
+				}
+				meta, _ := v.Content["meta"].(object)
+				title, _ := meta["title"].(string)
+				row.Title = colabstore.DisplayTitle(title)
+			}
+			return c.print(catalog)
+		}
+		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
+			return errors.New("invalid Colab command")
+		}
+		id, err := resolvePage(catalog, args[1])
+		if err != nil {
+			return err
+		}
+		v, err := o.Read(ctx, id)
+		if err != nil {
+			return err
+		}
+		if dashboard {
+			meta, _ := v.Content["meta"].(object)
+			if meta["pageType"] != "shell" {
+				return colabstore.ErrInvalid
+			}
+			epoch, head := v.ReadHead()
+			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
+		}
+		if subpages || args[0] == "show" {
+			return c.inspectPage(ctx, o, catalog, id, v, subpages)
+		}
+		source, _ := v.Content["html"].(string)
+		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
+			return colabstore.ErrInvalid
+		}
+		if args[0] == "threads" {
+			conversations := v.Conversations()
+			if c.json {
+				return c.print(conversations)
+			}
+			_, err = io.WriteString(c.out, conversations.Markdown())
+			return err
+		}
+		if meta, _ := v.Content["meta"].(object); selection.active() && !selection.legacy && meta["pageType"] != nil {
+			return colabstore.ErrInvalid
+		}
+		if !c.json && selection.active() {
+			return c.selectedSource(source, nil, selection)
+		}
+		if !c.json && args[0] == "read" {
+			_, err = io.WriteString(c.out, source)
+			return err
+		}
+		local, seed, err := o.Store.LocalWriter(ctx, o.Key)
+		clear(seed[:])
+		if err != nil {
+			return err
+		}
+		usage, err := v.Usage(local)
+		if err != nil {
+			return err
+		}
+		meta, _ := v.Content["meta"].(object)
+		epoch, head := v.ReadHead()
+		out := object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": meta, "blocks": v.Content["blocks"], "usage": usage, "state": manualState(meta), "epoch": epoch, "membershipHead": head}
+		out["questionStates"], err = o.QuestionStates(ctx, v, false)
+		if err != nil {
+			return err
+		}
+		for _, key := range []string{"title", "publisherAgent", "originalAuthor", "creationRecipient", "creator", "questions", "template", "fromTemplate"} {
+			if value, ok := meta[key]; ok {
+				out[key] = value
+			}
+		}
+		if selection.active() {
+			return c.selectedSource(source, out, selection)
+		}
+		return c.print(out)
+	})
+}
+
+func (c *command) create(ctx context.Context, args []string, pageType string) error {
+	fields := map[string]string{}
+	invalid := errors.New("invalid page creation options")
+	for len(args) > 0 {
+		name := args[0]
+		args = args[1:]
+		if _, duplicate := fields[name]; duplicate {
+			return invalid
+		}
+		switch name {
+		case "--html", "--structured", "--no-open", "--open", "--strict":
+			fields[name] = "true"
+		case "--title", "--layout", "--reason", "--file", "--project":
+			if len(args) == 0 {
+				return invalid
+			}
+			fields[name] = args[0]
+			args = args[1:]
+		default:
+			return invalid
+		}
+	}
+	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType, Project: fields["--project"]}
+	var checks pagecheck.Report
+	if _, named := fields["--project"]; named && !colabstore.ValidProject(req.Project) {
+		return errors.New("Invalid project name.")
+	}
+	if req.Title == "" || len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
+		return invalid
+	}
+	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
+	if fields["--html"] != "" {
+		if fields["--structured"] != "" || reason == "" || len(reason) > 1024 || strings.IndexFunc(reason, unicode.IsControl) >= 0 || kind != "canvas" && kind != "full" && kind != "column" {
+			return invalid
+		}
+		req.PageType = ""
+		req.Layout = object{"kind": kind}
+		if kind == "canvas" {
+			req.Layout["reason"] = reason
+		}
+		if file == "" {
+			return invalid
+		}
+		raw, err := readSource(c.stdin, file)
+		if err != nil {
+			return err
+		}
+		req.Source = raw
+		// A new page has no attachments yet: every reference is unresolved.
+		report, err := pagecheck.Check(raw)
+		if err != nil {
+			return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
+		}
+		report.ResolveReferences(make([]int, len(report.References)))
+		if fields["--strict"] != "" && len(report.Findings) > 0 {
+			return checkRefused(report, reportJSON(report, len(raw)), "The page")
+		}
+		checks = report
+	} else if reason != "" || kind != "" || file != "" || fields["--strict"] != "" {
+		return invalid
+	}
+	if fields["--open"] != "" && fields["--no-open"] != "" {
+		return invalid
+	}
+	out, err := c.commitCreation(ctx, req)
+	if err != nil {
+		return err
+	}
+	// --open asks the running door to open the committed page; the private
+	// launch link goes only to the browser, never to the output.
+	if fields["--open"] != "" && out["link"] != nil {
+		out["opened"] = serve.Launch(c.core, c.stop.Load, out["path"].(string)) == nil
+	}
+	out["warnings"] = findingsJSON(checks.Findings)
+	out["hints"] = reportJSON(checks, 0)["hints"]
+	return c.print(out)
+}
+
+// commitCreation creates one page through the owner and reports its link.
+func (c *command) commitCreation(ctx context.Context, req serve.Create) (object, error) {
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	req.ObserveCaller(c.core, door, c.stop.Load)
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	m := serve.Management{ID: newID(), Page: req.Page, Operation: "page.create", Payload: base64.RawURLEncoding.EncodeToString(payload)}
+	space, reply, err := serve.Manage(ctx, c.root, c.exe, m)
+	if err != nil {
+		return nil, err
+	}
+	var ack struct {
+		OperationID    string
+		MembershipHead struct {
+			Revision      string `json:"revision"`
+			StatementHash string `json:"statementHash"`
+		}
+	}
+	if json.Unmarshal(reply, &ack) != nil || ack.OperationID != m.ID {
+		return nil, errors.New("invalid creation acknowledgment")
+	}
+	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
+	if _, valid := colabmodel.Decimal(ack.MembershipHead.Revision, false); !valid || !ok || len(hash) != 32 {
+		return nil, errors.New("invalid creation head")
+	}
+
+	id := req.Page
+	// The page is durable. A catalog read failure leaves its full ID usable.
+	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, e := o.Store.Catalog(ctx, o.Key)
+		if e == nil {
+			id = catalog.ShortID(req.Page)
+		}
+		return e
+	})
+	path := "/colab/p/" + id
+	out := object{"spaceId": space, "pageId": req.Page, "title": req.Title, "path": path, "operationId": m.ID, "membershipHead": ack.MembershipHead, "opened": false, "link": nil, "shortLink": nil, "paired": nil, "next": []string{}}
+	if door.Origin != "" {
+		out["link"] = door.Origin + path
+		out["shortLink"] = out["link"]
+		if door.Devices != nil {
+			out["paired"] = *door.Devices > 0
+		}
+		if door.Devices == nil || *door.Devices == 0 {
+			out["next"] = []string{"tmt remote pair"}
+		}
+	}
+	if req.Layout != nil {
+		kind, _ := req.Layout["kind"].(string)
+		out["layout"] = kind
+		if reason, ok := req.Layout["reason"]; ok {
+			out["layoutReason"] = reason
+		}
+	}
+	return out, nil
+}

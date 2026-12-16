@@ -60,7 +60,10 @@ type manifest struct {
 	Attachments       []ExportAttachment         `json:"attachments"`
 	Files             []FileInfo                 `json:"files"`
 }
-type Bundle struct{ files map[string][]byte }
+type Bundle struct {
+	files map[string][]byte
+	order []string
+}
 
 func (b Bundle) File(name string) []byte { return bytes.Clone(b.files[name]) }
 func sha(raw []byte) string              { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
@@ -75,8 +78,13 @@ type ExportAssets struct {
 }
 
 func (v *View) Conversations() Conversations {
+	c, _ := v.conversations()
+	return c
+}
+
+func (v *View) conversations() (Conversations, map[string]bool) {
 	a := v.snapshot.Authority
-	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead()}
+	c := Conversations{Format: "tmt-colab-conversations", Version: 1, SpaceID: a.Space, PageID: a.Page, Title: str(object(v.Content["meta"])["title"]), Epoch: number(a.Policy.Epoch), MembershipHead: a.PublicationHead(), Threads: []Thread{}, Asks: []Ask{}}
 	keys := map[string][32]byte{}
 	owners := map[string]bool{}
 	for id := range v.Own {
@@ -90,7 +98,7 @@ func (v *View) Conversations() Conversations {
 		}
 	}
 	c.project(v.Own, keys, owners)
-	return c
+	return c, owners
 }
 func (v *View) Export(at uint64, assets ExportAssets) (Bundle, error) {
 	if !v.snapshot.Authority.Policy.Writable() {
@@ -107,6 +115,7 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 	}
 	b := Bundle{files: map[string][]byte{}}
 	add := func(name string, data []byte, derived string) {
+		b.order = append(b.order, name)
 		b.files[name] = data
 		m.Files = append(m.Files, FileInfo{name, len(data), sha(data), derived})
 	}
@@ -153,7 +162,7 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 			return Bundle{}, err
 		}
 		if derived != nil {
-			add("standalone.html", bytes.Clone(derived), "page.html")
+			add("page.standalone.html", bytes.Clone(derived), "page.html")
 		}
 	}
 	raw, err := json.Marshal(c, json.Deterministic(true))
@@ -183,8 +192,10 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 		if !ok || budget < 0 || r.File != "attachments/"+r.AttachmentID || b.files[r.File] != nil || sha(data) != r.Sha256 || number(uint64(len(data))) != r.PlaintextBytes {
 			return Bundle{}, ErrInvalid
 		}
+		b.order = append(b.order, r.File)
 		b.files[r.File] = bytes.Clone(data)
 	}
+	b.order = append(b.order, "manifest.json")
 	b.files["manifest.json"], err = json.Marshal(m, json.Deterministic(true))
 	return b, err
 }
@@ -203,8 +214,14 @@ func (b Bundle) Publish(parent string) (string, error) {
 		return dir, err
 	}
 	defer root.Close()
-	if err = root.Mkdir("attachments", 0700); err != nil {
-		return dir, err
+	// The attachments folder exists only when the export includes a file.
+	for name := range b.files {
+		if strings.HasPrefix(name, "attachments/") {
+			if err = root.Mkdir("attachments", 0700); err != nil {
+				return dir, err
+			}
+			break
+		}
 	}
 	for name, raw := range b.files {
 		if !filepath.IsLocal(name) || strings.Contains(name, "..") {
@@ -224,4 +241,26 @@ func (b Bundle) Publish(parent string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// Files follows publication order, with attachments before the manifest.
+func (b Bundle) Files() []FileInfo {
+	out := make([]FileInfo, 0, len(b.order))
+	for _, name := range b.order {
+		out = append(out, FileInfo{Name: name, SizeBytes: len(b.files[name]), Sha256: sha(b.files[name])})
+	}
+	return out
+}
+
+// OwnerWriters are the writers whose certificates the owner member issued:
+// the devices whose actions count as the person's.
+func (v *View) OwnerWriters() map[string]bool {
+	_, owners := v.conversations()
+	out := map[string]bool{}
+	for id, owner := range owners {
+		if owner {
+			out[id] = true
+		}
+	}
+	return out
 }

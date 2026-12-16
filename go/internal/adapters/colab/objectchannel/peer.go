@@ -3,6 +3,7 @@ package objectchannel
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strconv"
 	"sync"
 
@@ -228,4 +229,142 @@ func (p *Peer) readRange(ctx context.Context, b wire.Retained, offset uint64, co
 		return wire.ReadResult{}, ErrInvalid
 	}
 	return r, nil
+}
+
+// UploadRequest accepts only browser object fields: config, uploads and
+// reads of attachments this peer's page references. The peer owns the origin,
+// grant and retained transfer, including the original descriptor for parts.
+func (p *Peer) UploadRequest(ctx context.Context, raw []byte) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if jsonv2.Unmarshal(raw, &fields) != nil {
+		return nil, ErrInvalid
+	}
+	var method string
+	if json.Unmarshal(fields["method"], &method) != nil {
+		return nil, ErrInvalid
+	}
+	result := &wire.ResultFrame{Generation: p.client.bus.Generation(), RequestID: 1}
+	var err error
+	if method == "httpreadbatch" {
+		// Without batch mints the browser reads each committed object
+		// through this peer, one bounded range at a time.
+		if len(fields) != 2 {
+			return nil, ErrInvalid
+		}
+		return json.RawMessage(`{"result":"http-unavailable"}`), nil
+	}
+	if method == "read" || method == "httpread" {
+		ref, e := model.ParseAttachmentSelector(fields["selector"])
+		if e != nil {
+			return nil, ErrInvalid
+		}
+		if method == "httpread" {
+			if len(fields) != 2 {
+				return nil, ErrInvalid
+			}
+			result.Method = wire.MethodMintRead
+			result.Success, err = p.Mint(ctx, ref)
+		} else {
+			var offset *uint64
+			var count uint32
+			if len(fields) != 4 || json.Unmarshal(fields["offset"], &offset) != nil || offset == nil || json.Unmarshal(fields["count"], &count) != nil || count == 0 {
+				return nil, ErrInvalid
+			}
+			r, fence, e := p.Read(ctx, ref, *offset, count)
+			if e == nil {
+				e = fence(ctx)
+			}
+			result.Method, result.Success, err = wire.MethodRead, r, e
+		}
+	} else if method == "config" {
+		if len(fields) != 1 {
+			return nil, ErrInvalid
+		}
+		result.Method = wire.MethodConfig
+		result.Success, err = p.Config(ctx)
+	} else {
+		var transfer string
+		if json.Unmarshal(fields["transferId"], &transfer) != nil {
+			return nil, ErrInvalid
+		}
+		id, e := wire.ParseUuid4(transfer)
+		if e != nil {
+			return nil, ErrInvalid
+		}
+		result.TransferID = &id
+		switch method {
+		case "begin", "status", "verify":
+			expected := 4
+			if method == "verify" {
+				expected += 2
+			}
+			var base string
+			d, e := model.ParseAttachmentDescriptor(fields["descriptor"])
+			if len(fields) != expected || e != nil || json.Unmarshal(fields["base"], &base) != nil {
+				return nil, ErrInvalid
+			}
+			u, e := Freeze(d, base, transfer)
+			if e != nil {
+				return nil, ErrInvalid
+			}
+			switch method {
+			case "verify":
+				var offset *uint64
+				var count uint32
+				if json.Unmarshal(fields["offset"], &offset) != nil || offset == nil || json.Unmarshal(fields["count"], &count) != nil || count == 0 {
+					return nil, ErrInvalid
+				}
+				// The transfer identifies the original upload. Remote verifies
+				// the committed bytes with a read, which has no transfer ID.
+				result.Method, result.TransferID = wire.MethodRead, nil
+				result.Success, err = p.Verify(ctx, u, *offset, count)
+			case "begin":
+				result.Method = wire.MethodBegin
+				result.Success, err = p.Begin(ctx, u)
+			case "status":
+				result.Method = wire.MethodStatus
+				result.Success, err = p.Status(ctx, u)
+			}
+		case "part":
+			var index *uint32
+			var encoded string
+			if len(fields) != 4 || json.Unmarshal(fields["index"], &index) != nil || index == nil || json.Unmarshal(fields["bytes"], &encoded) != nil {
+				return nil, ErrInvalid
+			}
+			data, ok := model.Binary(encoded, 32768)
+			if !ok {
+				return nil, ErrInvalid
+			}
+			result.Method = wire.MethodPart
+			result.Success, err = p.Part(ctx, id, *index, data)
+		case "commit", "discard":
+			if len(fields) != 2 {
+				return nil, ErrInvalid
+			}
+			if method == "commit" {
+				result.Method = wire.MethodCommit
+				result.Success, err = p.Commit(ctx, id)
+			} else {
+				result.Method = wire.MethodDiscard
+				result.Success, err = p.Discard(ctx, id)
+			}
+		default:
+			return nil, ErrInvalid
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Project only the checked success payload, never carrier correlation fields.
+	encoded, err := wire.Encode(result)
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		OK json.RawMessage `json:"ok"`
+	}
+	if json.Unmarshal(encoded[wire.PrefixBytes:], &body) != nil || len(body.OK) == 0 {
+		return nil, ErrInvalid
+	}
+	return body.OK, nil
 }

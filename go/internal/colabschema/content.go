@@ -7,7 +7,7 @@ const MaxStateBytes = 24 * 1024 * 1024
 
 // shellExcluded are the ordinary-page keys a shell page never carries.
 var shellExcluded = []string{"work", "creator", "questions", "template", "fromTemplate",
-	"pageState", "resources", "owner", "priority", "next", "blocked", "team"}
+	"pageState", "resources", "owner", "priority", "next", "blocked", "team", "agent"}
 
 // ValidateContent admits a content projection: `html` and `meta`, and on a
 // page of blocks its `blocks` root, with every metadata key in the closed
@@ -104,7 +104,7 @@ func validMetaValue(key string, value any) bool {
 		return validPageIcon(value)
 	case "resources":
 		return validResources(value)
-	case "owner", "priority", "next", "blocked", "team":
+	case "owner", "priority", "next", "blocked", "team", "agent":
 		return validPageWorkField(key, value)
 	default:
 		return false

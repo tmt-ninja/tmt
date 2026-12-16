@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -52,6 +53,9 @@ func KeptAttachments(blocks fieldsMap, source string, ids []string) []string {
 		return true
 	})
 }
+
+var shortAttachment = regexp.MustCompile(`colab-attachment:([a-f0-9]{8})(?:["'[:space:]>]|/?>|$)`)
+
 func admitAttachments(before, after fieldsMap, current []colabmodel.AttachmentDescriptor, change colabmodel.DocumentAttachmentChange, source string) ([]colabmodel.AttachmentDescriptor, error) {
 	next := current
 	changed := len(change.Set)+len(change.Remove) > 0
@@ -74,6 +78,25 @@ func admitAttachments(before, after fieldsMap, current []colabmodel.AttachmentDe
 			}
 		}
 		return count, id
+	}
+	if before == nil && after == nil {
+		// An existing short reference must not become ambiguous on save.
+		shared := map[string]bool{}
+		for _, d := range change.Set {
+			prefix := d.AttachmentID[:8]
+			old, _ := resolve(prefix, current)
+			now, _ := resolve(prefix, next)
+			if old == 1 && now > 1 {
+				shared[prefix] = true
+			}
+		}
+		if len(shared) > 0 {
+			for _, m := range shortAttachment.FindAllStringSubmatch(source, -1) {
+				if shared[m[1]] {
+					return nil, ErrAttachment
+				}
+			}
+		}
 	}
 	previous := references(before, false)
 	for token := range references(after, false) {

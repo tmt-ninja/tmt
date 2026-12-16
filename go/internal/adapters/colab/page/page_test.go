@@ -2,7 +2,10 @@ package page
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -378,5 +381,102 @@ func TestTemplateCopyPinsSourceRevision(t *testing.T) {
 	f.write(t, f.local, 96, "later", nil)
 	if copyPage(97) != ErrInvalid {
 		t.Fatal("stale template accepted")
+	}
+}
+
+func TestDocumentSaveRequiresCreatorProofAndCommitsSourceWithDescriptors(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	raw, err := os.ReadFile(vectors + "block-attachments-v1.json")
+	check(t, err)
+	var fixture struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	check(t, json.Unmarshal(raw, &fixture))
+	d := fixture.Descriptor
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Key.SpaceID(), id(1), f.other.ID, id(80)
+	d.Signature = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 64))
+	source := "new document"
+	d.Source.SourceDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
+	h, err := d.Hash()
+	check(t, err)
+	base := f.read(t)
+	edit := colabdecoder.ContentEdit{Source: source, Attachments: &colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}}
+	if _, err = f.PrepareContent(ctx, base, f.local, id(81), edit); err == nil {
+		t.Fatal("accepted without proof")
+	}
+	proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
+	raw, err = json.Marshal(proof)
+	check(t, err)
+	var value Object
+	check(t, json.Unmarshal(raw, &value))
+	seed, err := f.PrepareOwn(ctx, base, f.other, id(82), []Record{{"intents", d.AttachmentID, value}})
+	check(t, err)
+	f.commit(t, seed, colabstore.New)
+	edit.Attachments.Set[0].Filename = "other.png"
+	if _, err = f.PrepareContent(ctx, f.read(t), f.local, id(83), edit); err == nil {
+		t.Fatal("accepted changed descriptor")
+	}
+	edit.Attachments.Set[0] = d
+	edit.Source = "different"
+	if _, err = f.PrepareContent(ctx, f.read(t), f.local, id(84), edit); err == nil {
+		t.Fatal("accepted changed source")
+	}
+	if v := f.read(t); v.Content["html"] != "first" || object(v.Content["meta"])["attachments"] != nil {
+		t.Fatal("partial edit")
+	}
+	edit.Source = source
+	job, err := f.PrepareContent(ctx, f.read(t), f.local, id(85), edit)
+	check(t, err)
+	f.commit(t, job, colabstore.New)
+	v := f.read(t)
+	list, _ := object(v.Content["meta"])["attachments"].([]any)
+	if v.Content["html"] != source || len(list) != 1 || object(list[0])["attachmentId"] != d.AttachmentID {
+		t.Fatal("missing saved attachment")
+	}
+	native, err := v.NativeAttachment(f.other.ID)
+	check(t, err)
+	if len(native.Listed) != 1 || native.Listed[0] != d || len(native.Proofs) != 1 || native.Proofs[0].AttachmentID != d.AttachmentID || native.Sequence == 0 || native.Source != sha256.Sum256([]byte(source)) {
+		t.Fatalf("%+v", native)
+	}
+	sel := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), ContentRevision: v.Revision}
+	if got, err := v.ResolveAttachment(sel); err != nil || got != d {
+		t.Fatal("listed attachment does not resolve", err)
+	}
+	if found := v.AttachmentSelectors(d.AttachmentID[:8]); len(found) != 1 || found[0] != sel {
+		t.Fatal("prefix selector", found)
+	}
+	if found := v.AttachmentSelectors("ffffffff"); len(found) != 0 {
+		t.Fatal("unrelated prefix", found)
+	}
+	if _, public, err := v.AttachmentKey(d); err != nil || public != colabmodel.SigningPublicKey(f.other.Seed) {
+		t.Fatal("author key", err)
+	}
+	stale := sel
+	stale.ContentRevision = base.Revision
+	if _, err = v.ResolveAttachment(stale); !errors.Is(err, ErrStaleAttachment) {
+		t.Fatal("stale selector", err)
+	}
+	forged := sel
+	forged.DescriptorHash = strings.Repeat("0", 64)
+	if _, err = v.ResolveAttachment(forged); !errors.Is(err, ErrInvalid) {
+		t.Fatal("forged hash resolved", err)
+	}
+	// A message or attachment the page does not hold is missing, not forged.
+	unknown := sel
+	unknown.AttachmentID = id(99)
+	if _, err = v.ResolveAttachment(unknown); !errors.Is(err, ErrAttachmentMissing) {
+		t.Fatal("unknown attachment", err)
+	}
+	message := colabmodel.AttachmentSelector{Kind: "message", WriterID: f.local.ID, MessageID: id(98), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: sel.DescriptorHash}
+	if _, err = v.ResolveAttachment(message); !errors.Is(err, ErrAttachmentMissing) {
+		t.Fatal("unknown message", err)
+	}
+	edit.Attachments = &colabmodel.DocumentAttachmentChange{Remove: []string{d.AttachmentID}}
+	job, err = f.PrepareContent(ctx, v, f.local, id(86), edit)
+	check(t, err)
+	f.commit(t, job, colabstore.New)
+	if object(f.read(t).Content["meta"])["attachments"] != nil {
+		t.Fatal("empty list retained")
 	}
 }

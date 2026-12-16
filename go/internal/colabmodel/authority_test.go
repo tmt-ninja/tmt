@@ -418,3 +418,14 @@ func TestLinkSeedRetainedUntilLinkIdentityAndKeyChange(t *testing.T) {
 		t.Fatal("new link certified former identity")
 	}
 }
+
+func TestUnrelatedOwnerAppendWindow(t *testing.T) {
+	a := Authority{Head: StatementHead{Revision: 300}, lastRelevant: 42}
+	if !a.UnrelatedSince(44) || a.UnrelatedSince(43) || a.UnrelatedSince(301) || a.UnrelatedSince(0) {
+		t.Fatal("invalid owner append window")
+	}
+	a.lastRelevant = 290
+	if a.UnrelatedSince(289) || !a.UnrelatedSince(290) {
+		t.Fatal("skipped a relevant change")
+	}
+}

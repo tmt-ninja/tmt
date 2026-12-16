@@ -1,0 +1,316 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+// ReadLocal opens an existing store without creating or upgrading any state.
+func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) error) error {
+	key, err := colabstore.ReadKeyring(root)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	dec, err := colabdecoder.NewOwner(exe)
+	if err != nil {
+		return err
+	}
+	db, err := colabstore.Read(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err = db.RequireCurrentSchema(ctx); err != nil {
+		return err
+	}
+	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
+}
+
+// Manage selects the writer once. In particular an uncertain IPC outcome
+// never triggers a second submission under the local lock.
+func Manage(ctx context.Context, root, exe string, m Management) (string, []byte, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return "", nil, err
+	}
+	var replay []byte
+	prepare := func(o *page.Owner) error {
+		catalog, e := o.Store.Catalog(ctx, o.Key)
+		if e != nil {
+			return e
+		}
+		// An audience confirmation is bound to the space and revision the
+		// caller inspected. Never refresh it onto a different policy.
+		if m.Space != "" && m.Space != catalog.Space {
+			return colabstore.ErrConflict
+		}
+		if m.Revision != "" && m.Revision != catalog.Revision {
+			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" {
+				return colabstore.ErrConflict
+			}
+			expected, ok := colabmodel.Decimal(m.Revision, false)
+			payload, err := json.Marshal(object{"pageId": m.Page})
+			if err != nil || !ok || m.Payload != encode(payload) || m.Actor != "" {
+				return colabstore.ErrConflict
+			}
+			digest, err := colabmodel.LocalTransitionDigest(m.Space, m.ID, expected, m.Page, m.Operation, payload)
+			if err != nil {
+				return err
+			}
+			saved, err := o.Store.RecordedTransition(ctx, m.ID, digest)
+			if err != nil {
+				return err
+			}
+			if saved == nil {
+				return colabstore.ErrConflict
+			}
+			ack, err := transitionAck(m.ID, saved)
+			if err != nil {
+				return err
+			}
+			replay, err = json.Marshal(ack)
+			return err
+		}
+		m.Space, m.Revision = catalog.Space, catalog.Revision
+		return nil
+	}
+	if s != nil {
+		defer s.release()
+		err = prepare(s.owner)
+	} else {
+		err = ReadLocal(ctx, root, exe, prepare)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if replay != nil && m.Operation == "page.delete" {
+		// A repeated delete frees what the first could not reach.
+		replay, err = withStorage(ctx, root, s, m.Page, replay)
+	}
+	if replay != nil {
+		return m.Space, replay, err
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", nil, err
+	}
+	if s != nil {
+		value, e := s.manage(ctx, raw)
+		if e != nil {
+			return "", nil, e
+		}
+		data, e := json.Marshal(value)
+		return m.Space, data, e
+	}
+	code, data, err := Post(ctx, root, ManagementPath, raw)
+	if err != nil {
+		return "", nil, err
+	}
+	if code != 200 {
+		return "", nil, colabstore.ErrDenied
+	}
+	return m.Space, data, nil
+}
+
+// ErrLinkRefused reports a sub-page link that would give a page a second
+// parent, close a loop or join a conflicting hierarchy.
+var ErrLinkRefused = errors.New("COLAB_LINK_REFUSED")
+
+// Edit signs an admitted content edit in the caller through Publish.
+func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+	return Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		edit, e := change(v)
+		if e != nil {
+			return nil, e
+		}
+		if edit.Structured != nil {
+			// A local attach meets the same link admission as a served one.
+			if edit.Structured["kind"] == "work" && edit.Structured["action"] == "subpage.attach" {
+				child, _ := edit.Structured["body"].(object)["pageId"].(string)
+				ok, e := CanAttach(ctx, o, id, child, false)
+				if e != nil {
+					return nil, e
+				}
+				if !ok {
+					return nil, ErrLinkRefused
+				}
+			}
+			attribute(edit.Structured, w.ID)
+		}
+		return o.PrepareContent(ctx, v, w, operation, edit)
+	})
+}
+
+// Publish signs an admitted snapshot in the caller. A live owner rechecks the
+// snapshot and signature before publication, then broadcasts the commit. A nil
+// publication leaves the page unchanged.
+func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner, *page.View, page.Writer) (*page.Publication, error)) (*colabstore.Outcome, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return nil, err
+	}
+	var publication *page.Publication
+	var out colabstore.Outcome
+	prepare := func(o *page.Owner) error {
+		v, e := o.Read(ctx, id)
+		if e != nil {
+			return e
+		}
+		var w page.Writer
+		w.ID, w.Seed, e = o.Store.LocalWriter(ctx, o.Key)
+		if e != nil {
+			return e
+		}
+		defer clear(w.Seed[:])
+		publication, e = freeze(o, v, w)
+		if e == nil && publication == nil {
+			out.Status = "unchanged"
+			out.Revision = v.Revision
+		}
+		return e
+	}
+	if s != nil {
+		defer s.release()
+	}
+	run := func() error {
+		if s != nil {
+			return prepare(s.owner)
+		}
+		return ReadLocal(ctx, root, exe, prepare)
+	}
+	// A write past the page's compressed limit discards the content history
+	// behind the current page, as the native owner does, and is prepared
+	// once more. A full recent tail stays a refusal.
+	err = run()
+	if errors.Is(err, page.ErrCompressedCapacity) {
+		var report HistoryRecovery
+		if s != nil {
+			report, err = s.reclaim(ctx, id)
+		} else {
+			report, err = Reclaim(ctx, root, exe, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.Reclaimed = report.At
+		err = run()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if publication == nil {
+		return &out, nil
+	}
+	var data []byte
+	if s != nil {
+		var accepted colabstore.Accepted
+		data, accepted, err = s.owner.Commit(ctx, publication)
+		if err == nil && accepted == colabstore.New {
+			s.combineOwnTail(ctx, id)
+		}
+	} else {
+		raw, e := publication.LocalWrite()
+		if e != nil {
+			return nil, e
+		}
+		code, reply, e := Post(ctx, root, local+"page-publish", raw)
+		if e != nil {
+			return nil, e
+		}
+		var response struct {
+			Outcome  json.RawMessage `json:"outcome"`
+			Revision string          `json:"revision"`
+		}
+		if code != 200 || strict(reply, &response) != nil {
+			return nil, ErrUnavailable
+		}
+		data = response.Outcome
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := publication.Manifest()
+	digest, err := m.Digest()
+	if err != nil {
+		return nil, err
+	}
+	expected := colabstore.JobKey{OperationID: m.OperationID, JobDigest: digest, SpaceID: m.SpaceID, PageID: m.PageID, OriginalEpoch: m.Epoch, StreamID: m.StreamID}
+	reclaimed := out.Reclaimed
+	if strict(data, &out) != nil || out.Key != expected {
+		return nil, ErrUnavailable
+	}
+	if out.Code == "COLAB_STALE_BASE" {
+		return nil, ErrStaleBase
+	}
+	if out.Status != "committed" {
+		return nil, colabstore.ErrConflict
+	}
+	out.Reclaimed = reclaimed
+	return &out, nil
+}
+
+// ErrStaleBase reports a write the page moved under between its preparation
+// and its commit. Nothing was written; a write without a revision fence may
+// be prepared again.
+var ErrStaleBase = fmt.Errorf("%w: the page changed before this write committed", colabstore.ErrConflict)
+
+func Compact(ctx context.Context, root, exe, id string) (object, error) {
+	s, err := openOwner(ctx, root, exe, false)
+	if errors.Is(err, colabstore.ErrAlreadyServing) {
+		raw, err := json.Marshal(object{"version": 1, "page": id})
+		if err != nil {
+			return nil, err
+		}
+		code, data, err := Post(ctx, root, local+"page-compact", raw)
+		if err != nil {
+			return nil, err
+		}
+		var reply object
+		if code != 200 || strict(data, &reply) != nil || reply["pageId"] != id {
+			return nil, ErrUnavailable
+		}
+		return reply, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer s.release()
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.owner.CompactPage(ctx, v, s.local, nil)
+}
+
+// filesRemovePath asks the running owner to free a deleted page's file data.
+const filesRemovePath = local + "page-files-remove"
+
+// withStorage adds to a replayed delete what freeing its file data says.
+func withStorage(ctx context.Context, root string, s *Server, page string, replay []byte) ([]byte, error) {
+	var ack object
+	if err := json.Unmarshal(replay, &ack); err != nil {
+		return nil, err
+	}
+	ack["storage"] = "pending"
+	if s == nil {
+		raw, err := json.Marshal(object{"version": 1, "page": page})
+		if err != nil {
+			return nil, err
+		}
+		var reply struct {
+			Storage string `json:"storage"`
+		}
+		if code, data, err := Post(ctx, root, filesRemovePath, raw); err == nil && code == 200 && strict(data, &reply) == nil && reply.Storage != "" {
+			ack["storage"] = reply.Storage
+		}
+	}
+	return json.Marshal(ack)
+}

@@ -282,6 +282,8 @@ jobs:
   colab-binaries:
     name: Colab real executables (built once)
     needs: changes
+    outputs:
+      candidate_sha: ${{ steps.candidate.outputs.sha }}
     if: >-
       !cancelled() && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
@@ -330,6 +332,22 @@ jobs:
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      # A release cut gates the whole run on the shipped Rust binary alone.
+      - name: Build Go Colab from the same app
+        id: candidate
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+          echo "sha=$(sha256sum go/bin/tmt-colab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Publish the Go candidate separately from the release binaries
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+        uses: actions/upload-artifact@v4
+        with:
+          name: colab-go-candidate
+          path: go/bin/tmt-colab
+          if-no-files-found: error
+          retention-days: 1
       - name: Build Core's interpreted provider fixture
         working-directory: go
         run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
@@ -351,16 +369,20 @@ jobs:
           retention-days: 1
 
   colab-served:
-    name: Colab native served specs (Chromium)
+    name: Colab native served specs (Chromium) / ${{ matrix.colab }}
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' &&
       (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
     concurrency:
-      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
+      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.colab }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
     permissions:
       contents: read
     env:
@@ -407,6 +429,23 @@ jobs:
           cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
           # Artifacts drop the executable bit.
           chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - &download-colab-go
+        if: matrix.colab == 'go'
+        uses: actions/download-artifact@v4
+        with:
+          name: colab-go-candidate
+          path: ${{ runner.temp }}/colab-go-candidate
+      - &install-colab-go
+        name: Verify and install only the Go Colab candidate
+        if: matrix.colab == 'go'
+        env:
+          CANDIDATE_SHA: ${{ needs.colab-binaries.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/colab-go-candidate/tmt-colab"
+          test -n "$CANDIDATE_SHA"
+          test "$(sha256sum "$candidate" | cut -d' ' -f1)" = "$CANDIDATE_SHA"
+          install -m 0755 "$candidate" go/bin/real-binaries/tmt-colab
       # Last: the embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
@@ -434,7 +473,7 @@ jobs:
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
   colab-acceptance:
-    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)
+    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8) / ${{ matrix.colab }}
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
@@ -449,16 +488,17 @@ jobs:
     # admits it: `labeled` starts the wave (a PR created with the label gets `opened` and
     # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
     concurrency:
-      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
+      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.colab }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Eight single-worker jobs run whole spec files. The allocator balances measured test time
+    # Eight single-worker jobs per Colab implementation run whole spec files. The allocator balances measured test time
     # against each setup-inclusive cutoff.
     strategy:
       fail-fast: false
       matrix:
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     permissions:
       contents: read
@@ -491,6 +531,8 @@ jobs:
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - *download-colab-binaries
       - *place-colab-binaries
+      - *download-colab-go
+      - *install-colab-go
       - name: Record the tested source and exact build hashes
         shell: bash
         env:
@@ -520,7 +562,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-acceptance-results-${{ matrix.shard }}
+          name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}
           path: ${{ runner.temp }}/colab-acceptance-results
           if-no-files-found: warn
           retention-days: 7

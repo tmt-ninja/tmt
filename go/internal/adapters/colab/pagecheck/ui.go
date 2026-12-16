@@ -64,3 +64,27 @@ func asciiLower(s string) string {
 		return c
 	}, s)
 }
+
+// RuntimeMarkers reads the first marker in document order, ignoring inert templates.
+func RuntimeMarkers(source string) (react, pinned, ok bool) {
+	nodes, deep, err := parse(source)
+	if err != nil || deep != nil {
+		return false, false, false
+	}
+	seen := false
+	for _, n := range nodes {
+		if n.name != "meta" {
+			continue
+		}
+		switch n.attr("name") {
+		case "tmt-ds":
+			pinned = true
+		case "tmt-colab-runtime":
+			if !seen {
+				react = slices.Contains(classes(n.attr("content")), "react")
+				seen = true
+			}
+		}
+	}
+	return react, pinned, true
+}

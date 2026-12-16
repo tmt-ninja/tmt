@@ -1,0 +1,558 @@
+package colabcmd
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
+		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
+	}
+	os.Exit(clitest.RunGuarded(m, false))
+}
+func TestPageSourceAndRetainedTailLimits(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: t.TempDir(), exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	call := func(input string, args ...string) error {
+		buf.Reset()
+		c.stdin = strings.NewReader(input)
+		return c.local(t.Context(), args)
+	}
+	run := func(input string, args ...string) object {
+		t.Helper()
+		if err := call(input, args...); err != nil {
+			t.Fatal(err)
+		}
+		var out object
+		if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	create := []string{"page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Limit", "--file", "-", "--no-open"}
+	source := strings.Repeat("a", 2<<20)
+	id := run(source, create...)["pageId"].(string)
+	before := run("", "page", "read", id)
+	err = call(strings.Repeat("z", len(source)), "page", "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab export") {
+		t.Fatalf("tail refusal: %v", err)
+	}
+	after := run("", "page", "read", id)
+	if after["source"] != source || before["revision"] != after["revision"] {
+		t.Fatal("refused edit changed the page")
+	}
+	err = call(source+"x", create...)
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
+		t.Fatalf("source refusal: %v", err)
+	}
+	rows := run("", "ls")["pages"].([]any)
+	if len(rows) != 1 {
+		t.Fatal("oversized create added a page")
+	}
+	if row := rows[0].(object); row["title"] != "Limit" || row["pageId"] != id || row["revision"] != before["revision"] {
+		t.Fatal("list lost the unchanged page title or revision", row)
+	}
+}
+
+func TestStructuredPageOfflineAndServing(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "cb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: root, exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	run := func(input string, args ...string) object {
+		t.Helper()
+		buf.Reset()
+		c.stdin = strings.NewReader(input)
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		var result object
+		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	id := run("", "page", "create", "--structured", "--title", "Planning", "--no-open")["pageId"].(string)
+	inserted := run("", "block", "insert", id, "--type", "paragraph", "--text", "Before")
+	block := inserted["blockIds"].([]any)[0].(string)
+	offline := run("", "open", id[:8], "--block", block)
+	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/colab/p/"+id[:8]+"#anchor=block-"+block || offline["next"].([]any)[0] != "tmt colab serve" {
+		t.Fatalf("offline link: %v", offline)
+	}
+	s, err := serve.Bind(t.Context(), root, exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	defer func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+case "$*" in
+ "remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote members --json --limit 10") echo '{"members":[],"nextCursor":null}' ;;
+ *) echo unexpected > "$0.unexpected"; exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	home := run("", "open")
+	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/colab/" || home["running"] != true || home["paired"] != false {
+		t.Fatalf("home: %v", home)
+	}
+	link := run("", "open", id, "--block", block, "--open")
+	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != "http://127.0.0.1:8888"+offline["path"].(string) {
+		t.Fatalf("block link: %v", link)
+	}
+	if _, err := os.Stat(c.core + ".unexpected"); !os.IsNotExist(err) {
+		t.Fatal("unexpected Remote call for JSON link")
+	}
+	c.core = "/nonexistent/tmt"
+	changed := run(`[{"op":"text","id":"`+block+`","replace":{"find":"Before","with":"After"}},{"op":"insert","type":"heading","text":"Next","props":{"level":2}}]`, "block", "batch", id, "--file", "-")
+	if changed["revision"] == inserted["revision"] || len(changed["blockIds"].([]any)) != 1 {
+		t.Fatal("missing publication")
+	}
+	ops, ok := changed["ops"].([]any)
+	dropped, hasDrops := changed["droppedHunks"].([]any)
+	if !ok || len(ops) != 2 || ops[0].(object)["id"] != block || ops[0].(object)["op"] != "text" || ops[1].(object)["id"] != changed["blockIds"].([]any)[0] || !hasDrops || len(dropped) != 0 {
+		t.Fatal("incorrect block receipt", changed)
+	}
+	got := run("", "block", "get", id, block)
+	if got["revision"] != changed["revision"] || got["block"].(object)["base"] != "After" {
+		t.Fatal("read did not see the committed batch")
+	}
+	c.stdin = strings.NewReader(`[{"op":"delete","id":"` + block + `"},{"op":"insert","type":"bogus"}]`)
+	if err := c.local(t.Context(), []string{"block", "batch", id, "--file", "-"}); err == nil {
+		t.Fatal("accepted malformed batch")
+	}
+	if run("", "block", "get", id, block)["revision"] != changed["revision"] {
+		t.Fatal("partial write")
+	}
+	title := run("", "page", "title", id, "Weekly", "--expected-revision", changed["revision"].(string))
+	if err := c.local(t.Context(), []string{"page", "state", id, "done", "--expected-revision", changed["revision"].(string)}); err == nil {
+		t.Fatal("accepted a stale edit")
+	}
+	run("", "page", "set", id, "--team", "planning", "--priority", "high", "--expected-revision", title["revision"].(string))
+	meta := run("", "page", "read", id)["meta"].(object)
+	if meta["title"] != "Weekly" || meta["priority"] != "high" || meta["team"] != "planning" {
+		t.Fatal("metadata missing")
+	}
+	if run("", "threads", id)["title"] != "Weekly" {
+		t.Fatal("wrong discussion page")
+	}
+	rows := run("", "block", "ls", id)["blocks"].([]any)
+	if len(rows) != 2 || rows[0].(object)["id"] != block {
+		t.Fatal("unstable block order")
+	}
+	run("", "block", "delete", id, block)
+	if err := c.local(t.Context(), []string{"open", id, "--block", block}); err == nil || err.Error() != "COLAB_BLOCK_NOT_FOUND" {
+		t.Fatalf("deleted block: %v", err)
+	}
+	if len(run("", "block", "ls", id)["blocks"].([]any)) != 1 || len(run("", "block", "ls", id, "--all")["blocks"].([]any)) != 2 {
+		t.Fatal("incorrect deleted block visibility")
+	}
+	second := run("", "page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"page", "set", second, "--team", "planning"}); err == nil || err.Error() != "COLAB_TEAM_TAKEN" {
+		t.Fatal("duplicated team", err)
+	}
+	const firstTopic = "abcd1000-0000-4000-8000-000000000001"
+	const secondTopic = "abcd2000-0000-4000-8000-000000000002"
+	for _, key := range []string{firstTopic, secondTopic} {
+		run("", "block", "insert", id, "--id", key, "--type", "heading", "--props", `{"topic":true}`, "--text", "A topic")
+	}
+	topics := run("", "block", "ls", id, "--topics")["blocks"].([]any)
+	if len(topics) != 2 || topics[0].(object)["topicCode"] != "T-ABCD" || topics[1].(object)["topicCode"] != "T-ABCD2" {
+		t.Fatalf("topics: %v", topics)
+	}
+	ref := run("", "block", "link", id, "T-ABCD2")["reference"].(string)
+	if ref != "colab://block/"+id+"/"+secondTopic || run("", "block", "get", id, ref)["block"].(object)["id"] != secondTopic {
+		t.Fatal(ref)
+	}
+	if err := c.local(t.Context(), []string{"block", "link", second, ref}); err == nil {
+		t.Fatal("foreign reference accepted")
+	}
+	run("", "block", "delete", id, "T-ABCD")
+	topics = run("", "block", "ls", id, "--topics")["blocks"].([]any)
+	if len(topics) != 1 || topics[0].(object)["topicCode"] != "T-ABCD2" || topics[0].(object)["props"].(object)["code"] != "T-ABCD2" {
+		t.Fatal("topic identity changed", topics)
+	}
+	run("", "page", "set", id, "--clear-team")
+	run("", "page", "set", second, "--team", "planning")
+}
+func TestAnchorsUseOriginalSource(t *testing.T) {
+	got, err := replaceAnchors("a b", []string{"b", "a"}, []string{"c", "b"})
+	if err != nil || got != "b c" {
+		t.Fatal(got, err)
+	}
+	for _, finds := range [][]string{{"aa"}, {"ab", "bc"}, {"missing"}} {
+		if _, err := replaceAnchors("aaabc", finds, make([]string, len(finds))); err == nil {
+			t.Fatal(finds)
+		}
+	}
+}
+
+func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
+	const first = "aaaaaaaa-1111-4111-8111-111111111111"
+	const second = "aaaaaaaa-2222-4222-8222-222222222222"
+	catalog := &colabstore.Catalog{All: []colabstore.PageID{{ID: first, Deleted: true}, {ID: second}}}
+	for _, prefix := range []string{"aaaaaaaa", "aaaaaaaa-", first, "aaaaaaa"} {
+		if _, err := resolvePage(catalog, prefix); err == nil {
+			t.Fatalf("resolved %q", prefix)
+		}
+	}
+	if id, err := resolvePage(catalog, "aaaaaaaa-2"); err != nil || id != second {
+		t.Fatal(id, err)
+	}
+}
+
+func testLocalCommand(t *testing.T) (*command, func(...string) object) {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "cd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: root, exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	run := func(args ...string) object {
+		t.Helper()
+		buf.Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var got object
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	return &c, run
+}
+
+func TestQuestionBlockReadAndList(t *testing.T) {
+	_, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Release date", "--no-open")["pageId"].(string)
+	inserted := run("block", "insert", id, "--type", "question", "--text", "Which day?", "--props", `{"kind":"short","description":"For the review meeting."}`)
+	block := inserted["blockIds"].([]any)[0]
+	for _, rows := range []any{run("page", "read", id)["questionStates"], run("question", "ls", id)["questions"]} {
+		questions := rows.([]any)
+		if len(questions) != 1 || questions[0].(object)["title"] != "Which day?" || questions[0].(object)["id"] != block {
+			t.Fatal(questions)
+		}
+	}
+}
+
+func TestQuestionTransitions(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.stdin = strings.NewReader("")
+	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Review", "--file", "-", "--no-open")["pageId"].(string)
+	q, agent := newID(), newID()
+	added := run("question", "add", id[:8], "--id", q, "--title", "Ready?", "--agent", agent)
+	if added["identityVerified"] != false {
+		t.Fatal(added)
+	}
+	check := func(state, title string) {
+		t.Helper()
+		read := run("page", "read", id)
+		list := read["meta"].(object)["questions"].([]any)
+		if len(list) != 1 {
+			t.Fatal(list)
+		}
+		entry := list[0].(object)
+		if entry["id"] != q || entry["title"] != title || entry["state"] != state || entry["agent"].(object)["id"] != agent {
+			t.Fatal(entry)
+		}
+		got := run("question", "ls", id[:8])
+		rows := got["questions"].([]any)
+		if got["pageId"] != id || got["revision"] != read["revision"] || len(rows) != 1 || rows[0].(object)["state"] != state || rows[0].(object)["title"] != title {
+			t.Fatal(got)
+		}
+	}
+	check("open", "Ready?")
+	run("question", "handle", id, q, "--expected-revision", added["revision"].(string))
+	if err := c.local(t.Context(), []string{"question", "reopen", id, q, "--expected-revision", added["revision"].(string)}); err != colabstore.ErrConflict {
+		t.Fatalf("stale reopen: %v", err)
+	}
+	check("handled", "Ready?")
+	run("question", "add", id, "--id", q, "--title", "Release?")
+	check("handled", "Release?")
+	run("question", "reopen", id, q)
+	check("open", "Release?")
+}
+
+func TestDashboardCreateOfflineAndServing(t *testing.T) {
+	c, run := testLocalCommand(t)
+	create := func(title string) string {
+		t.Helper()
+		result := run("dashboard", "create", "--title", title, "--json")
+		id := result["pageId"].(string)
+		if result["opened"] != false || result["path"] != "/colab/p/"+id[:8] {
+			t.Fatal(result)
+		}
+		return id
+	}
+	first := create("Team")
+	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(t.Context(), "attached") }()
+	defer func() {
+		s.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	second := create("Release")
+	if err := c.local(t.Context(), []string{"dashboard", "create", "--title", "X", "--structured"}); err == nil {
+		t.Fatal("accepted a blocks flag")
+	}
+	for id, title := range map[string]string{first: "Team", second: "Release"} {
+		got := run("page", "read", id, "--json")
+		meta := got["meta"].(object)
+		dash := run("dashboard", "read", id[:8])
+		if dash["revision"] != got["revision"] || dash["pageType"] != "shell" || dash["title"] != title {
+			t.Fatal(dash)
+		}
+		shell := dash["shell"].(object)
+		if meta["pageType"] != "shell" || meta["title"] != title || shell["version"] != float64(1) || len(shell["items"].(object)) != 0 || len(shell["order"].([]any)) != 0 || got["blocks"] != nil || got["source"] != "" {
+			t.Fatal(got)
+		}
+	}
+	run("page", "create", "--title", "Normal", "--no-open")
+	catalog, err := s.Catalog(t.Context())
+	if err != nil || len(catalog.Pages) != 3 {
+		t.Fatalf("catalog %#v: %v", catalog, err)
+	}
+	for _, p := range catalog.Pages {
+		want := "W-1"
+		if p.ID == first || p.ID == second {
+			want = ""
+		}
+		if p.WorkNumber != want {
+			t.Fatalf("%s got work number %q want %q", p.ID, p.WorkNumber, want)
+		}
+	}
+}
+
+func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "cp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	core := filepath.Join(root, "core")
+	const agent = "10000000-0000-4000-8000-000000000001"
+	const machine = "40000000-0000-4000-8000-000000000001"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := command{root: root, exe: exe, core: core, out: &buf, json: true}
+	run := func(args ...string) object {
+		t.Helper()
+		buf.Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var result object
+		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, id := range []string{agent, "invalid"} {
+		script := `#!/bin/sh
+case "$*" in
+"identity show --json") echo '{"identity":{"name":"Reviewer","id":"` + id + `"}}' ;;
+"remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
+*) exit 1 ;;
+esac
+`
+		if err := os.WriteFile(core, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		c.stdin = strings.NewReader("<p>Read this</p>")
+		got := run("page", "create", "--title", "Review", "--html", "--file", "-", "--layout", "column", "--reason", "Review notes", "--no-open")
+		read := run("page", "read", got["pageId"].(string))
+		meta := read["meta"].(object)
+		if read["originalAuthor"] != "Reviewer" || read["publisherAgent"] != "Reviewer" {
+			t.Fatal(read)
+		}
+		if meta["publisherAgent"] != "Reviewer" || meta["originalAuthor"] != "Reviewer" {
+			t.Fatal(meta)
+		}
+		if id != agent {
+			if meta["creator"] != nil || meta["creationRecipient"] != nil {
+				t.Fatal(meta)
+			}
+			continue
+		}
+		target := read["creationRecipient"].(object)
+		creator := read["creator"].(object)
+		if target["machineId"] != machine || target["agentId"] != agent || creator["machineId"] != machine || creator["agent"].(object)["id"] != agent || creator["attribution"].(object)["writerId"] == nil {
+			t.Fatal(meta)
+		}
+		publisher := strings.ReplaceAll(strings.ReplaceAll(script, "Reviewer", "Publisher"), agent, newID())
+		if err := os.WriteFile(core, []byte(publisher), 0700); err != nil {
+			t.Fatal(err)
+		}
+		pageID := got["pageId"].(string)
+		run("page", "patch", pageID, "--find", "Read this", "--replace", "Revised")
+		revised := run("page", "read", pageID)
+		if revised["publisherAgent"] != "Publisher" || revised["originalAuthor"] != "Reviewer" || revised["creator"].(object)["agent"].(object)["id"] != agent || revised["creationRecipient"].(object)["agentId"] != agent {
+			t.Fatal("patch did not preserve attribution", revised["publisherAgent"], revised["originalAuthor"])
+		}
+	}
+}
+
+func TestSubpageListAndShowReadCommittedChildren(t *testing.T) {
+	c, run := testLocalCommand(t)
+	create := func(title string) string {
+		return run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+	}
+	parent, child, second := create("Parent"), create("Structured child"), create("Second")
+	if err := c.local(t.Context(), []string{"dashboard", "read", parent}); err == nil {
+		t.Fatal("accepted a block page as a dashboard")
+	}
+	for _, key := range []string{child, second} {
+		if err := c.structured(t.Context(), parent, "", "work", "subpage.attach", object{"pageId": key}, object{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("page", "state", child, "done")
+	run("page", "state", second, "in-progress")
+	serveLocalCommand(t, c)
+	got := run("subpage", "ls", parent[:8])
+	ids := got["children"].([]any)
+	progress := got["progress"].(object)
+	if len(ids) != 2 || ids[0] != child || ids[1] != second || got["stage"] != "in-progress" || progress["done"] != float64(1) || progress["inProgress"] != float64(1) {
+		t.Fatal(got)
+	}
+	shown := run("show", child)
+	row := shown["page"].(object)
+	if row["title"] != "Structured child" || row["state"] != "done" || row["progress"].(object)["total"] != float64(0) || shown["membershipHead"].(object)["revision"] != got["membershipHead"].(object)["revision"] {
+		t.Fatal(shown)
+	}
+	if blocks := run("block", "ls", child)["blocks"].([]any); len(blocks) != 0 {
+		t.Fatal(blocks)
+	}
+	run("archive", second)
+	got = run("subpage", "ls", parent)
+	if len(got["children"].([]any)) != 2 || got["subpages"].([]any)[1].(object)["archived"] != true || got["stage"] != "done" || got["progress"].(object)["total"] != float64(1) {
+		t.Fatal(got)
+	}
+}
+
+func TestBlockPropsTakeRepeatedPairs(t *testing.T) {
+	var c command
+	block := "10000000-0000-4000-8000-000000000001"
+	ops, err := c.blockOps("props", []string{block, "--set", "checked=true", "--set", "label=Ship it", "--set", "progress=", "--unset", "color"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(ops)
+	if want := `[{"id":"` + block + `","op":"props","set":{"checked":true,"label":"Ship it"},"unset":["progress","color"]}]`; string(got) != want {
+		t.Fatalf("%s", got)
+	}
+	if _, err = c.blockOps("props", []string{block, "--set", "checked"}); err == nil {
+		t.Fatal("accepted --set without a value")
+	}
+	if ops, err = c.blockOps("props", []string{block, "--set", `{"checked":false}`}); err != nil || ops[0].(object)["set"].(object)["checked"] != false {
+		t.Fatal("JSON --set no longer accepted", err)
+	}
+}
+
+func TestBlockWritesReadMarkdownMarkersAndBareURLs(t *testing.T) {
+	_, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	insert := func(args ...string) object {
+		t.Helper()
+		out := run(append([]string{"block", "insert", id}, args...)...)
+		block := out["blockIds"].([]any)[0].(string)
+		return run("block", "get", id, block)["block"].(object)
+	}
+	marked := insert("--type", "paragraph", "--text", "Ship **Friday** see https://x.example/a.")
+	text := marked["text"].(object)
+	names := []string{}
+	for _, m := range text["marks"].([]any) {
+		names = append(names, m.(object)["mark"].(string))
+	}
+	if text["s"] != "Ship Friday see https://x.example/a." || !slices.Contains(names, "bold") || !slices.Contains(names, "link") {
+		t.Fatal("marked text", text)
+	}
+	literal := insert("--type", "paragraph", "--text", "Literal **stars** stay.", "--no-markdown")
+	if s := literal["text"].(object)["s"]; s != "Literal **stars** stay." {
+		t.Fatal("literal", s)
+	}
+	if divider := insert("--type", "paragraph", "--text=---"); divider["type"] != "divider" || divider["text"] != nil {
+		t.Fatal("divider", divider)
+	}
+	quote := insert("--type", "paragraph", "--text", "> Said *once*")
+	if quote["type"] != "quote" || quote["text"].(object)["s"] != "Said once" {
+		t.Fatal("quote", quote)
+	}
+}
+
+func TestBlockTextMarksTakeCheckedValues(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	block := run("block", "insert", id, "--type", "paragraph", "--text", "Ship it now", "--no-markdown")["blockIds"].([]any)[0].(string)
+	run("block", "text", id, block, "--mark", "bold", "--from", "0", "--to", "4")
+	run("block", "text", id, block, "--mark", "color", "--value", "red", "--from", "5", "--to", "7")
+	marks := run("block", "get", id, block)["block"].(object)["text"].(object)["marks"].([]any)
+	if len(marks) != 2 {
+		t.Fatal(marks)
+	}
+	for _, bad := range [][]string{{"--mark", "color", "--value", "#ff0000", "--from", "0", "--to", "4"}, {"--mark", "color", "--from", "0", "--to", "4"}, {"--mark", "shout", "--from", "0", "--to", "4"}} {
+		err := c.local(t.Context(), append([]string{"block", "text", id, block}, bad...))
+		if !errors.Is(err, errInputInvalid) {
+			t.Fatal(bad, err)
+		}
+	}
+	run("block", "text", id, block, "--mark", "bold", "--from", "0", "--to", "4", "--clear")
+	if marks := run("block", "get", id, block)["block"].(object)["text"].(object)["marks"].([]any); len(marks) != 1 {
+		t.Fatal("clear", marks)
+	}
+	if err := c.local(t.Context(), []string{"block", "detach", id, "not-an-id"}); !errors.Is(err, errInputInvalid) {
+		t.Fatal("detach", err)
+	}
+	if err := c.local(t.Context(), []string{"block", "detach", id, newID()}); err == nil {
+		t.Fatal("detached an attachment the page does not list")
+	}
+}

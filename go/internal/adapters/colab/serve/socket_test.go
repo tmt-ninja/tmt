@@ -1,0 +1,1761 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
+		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(clitest.RunGuarded(m, false))
+}
+
+func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func wire(t *testing.T, v any) []byte { t.Helper(); b, err := json.Marshal(v); must(t, err); return b }
+
+type fixture struct {
+	*Server
+	root   string
+	client *http.Client
+	done   chan error
+}
+
+func start(t *testing.T) *fixture { return startWithCore(t, "") }
+
+func startWithCore(t *testing.T, core string) *fixture {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "cs-")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := ReadApp(fstest.MapFS{
+		"index.html":    {Data: []byte(`<head></head><script src="./assets/owner.js"></script>`)},
+		"renderer.html": {Data: []byte("opaque")}, "reader.html": {Data: []byte("<head></head>")},
+		"assets/owner.js": {Data: []byte("owner")}, "assets/recovery.js": {Data: []byte("reconnect")}, "assets/app.css": {Data: []byte("body{}")},
+	})
+	must(t, err)
+	s, err := Bind(t.Context(), root, exe, app)
+	must(t, err)
+	s.core = core
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", s.Path)
+	}}
+	f := &fixture{s, root, &http.Client{Transport: tr}, make(chan error, 1)}
+	go func() { f.done <- s.Run(context.Background(), "attached"); close(f.done) }()
+	t.Cleanup(func() {
+		s.Stop()
+		select {
+		case err := <-f.done:
+			must(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("serve did not exit")
+		}
+		tr.CloseIdleConnections()
+	})
+	return f
+}
+func (f *fixture) request(t *testing.T, method, path string, body []byte, h http.Header, want int) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(body))
+	must(t, err)
+	if h != nil {
+		req.Header = h.Clone()
+	}
+	resp, err := f.client.Do(req)
+	must(t, err)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	must(t, err)
+	if resp.StatusCode != want {
+		t.Fatalf("%s status %d: %s", path, resp.StatusCode, data)
+	}
+	return data
+}
+
+func device(t *testing.T, n int) http.Header {
+	remote := colabmodel.SigningPublicKey([32]byte{9})
+	c := colabstore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "http://localhost", PublicKey: encode(remote[:]), Kind: "browser"}
+	return http.Header{"Tmt-Device-Context": {string(wire(t, c))}}
+}
+func proof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
+	var input []byte
+	for _, b := range [][]byte{[]byte("tmt-ext-cert-v1"), []byte("colab"), []byte(purpose), key[:], []byte(number(issued))} {
+		input = binary.BigEndian.AppendUint32(input, uint32(len(b)))
+		input = append(input, b...)
+	}
+	seed := [32]byte{9}
+	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input)
+	return colabmodel.DeviceProof{PublicKey: encode(key[:]), IssuedAt: issued, Signature: encode(sig)}
+}
+
+func (f *fixture) register(t *testing.T, n int) {
+	now := uint64(time.Now().UnixMilli())
+	req := colabstore.Registration{ID: id(n), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{byte(n)}), now), Enc: proof("enc", [32]byte{7}, now)}
+	h := device(t, n)
+	const path = "/api/devices/register"
+	first := f.request(t, "POST", path, wire(t, req), h, 200)
+	retry := f.request(t, "POST", path, wire(t, req), h, 200)
+	if !bytes.Equal(first, retry) || !bytes.Contains(first, []byte("issuerStatement")) {
+		t.Fatal("unstable registration")
+	}
+	req.Sign = req.Enc
+	f.request(t, "POST", path, wire(t, req), h, 403)
+}
+func (f *fixture) create(t *testing.T) {
+	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: "1", ID: id(33), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(1), Title: "Welcome", Source: "first"}))})
+	code, _, err := Post(t.Context(), f.root, ManagementPath, body)
+	must(t, err)
+	if code != 200 {
+		t.Fatalf("create %d", code)
+	}
+}
+
+func TestPublicEntriesUseRemoteMountForMountedAndRootForwardedRequests(t *testing.T) {
+	f := start(t)
+	for _, mount := range []string{"/r/abcdefghijklmnop/x/colab/", "/r/234567abcdefghij/x/colab/"} {
+		for _, entry := range []string{mount + "p/00000000", "/p/00000000"} {
+			for _, owner := range []bool{true, false} {
+				h := http.Header{}
+				if owner {
+					h = device(t, 4)
+				}
+				h.Set("Tmt-Mount", mount)
+				got := string(f.request(t, "GET", "/"+strings.TrimPrefix(strings.TrimPrefix(entry, mount), "/"), nil, h, 200))
+				if !strings.Contains(got, `content="`+mount+`"`) || !strings.Contains(got, `src="`+mount+`assets/recovery.js"`) || strings.Contains(got, f.Space()) || strings.Contains(got, id(1)) {
+					t.Fatal(got)
+				}
+			}
+		}
+	}
+	for _, mount := range []string{"", "../", "//evil.test/r/abcdefghijklmnop/x/colab/", "/r/abcdefghijklmnop/x/remote/", "/r/ABCDEFGHIJKLMNOP/x/colab/", "/r/abcdefghijklmn01/x/colab/", "/r/abcdefghijklmnop/x/colab/?next=/"} {
+		f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {mount}}, 400)
+	}
+	f.request(t, "GET", "/p/00000000", nil, http.Header{"Tmt-Mount": {"/r/abcdefghijklmnop/x/colab/", "/r/abcdefghijklmnop/x/colab/"}}, 400)
+	f.request(t, "GET", "/assets/owner.js", nil, nil, 403)
+	f.request(t, "GET", "/assets/owner.js", nil, device(t, 4), 200)
+}
+func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	body := wire(t, object{"version": 1, "page": id(1), "dryRun": true})
+	for _, name := range []string{local + "storage", local + "reclaim"} {
+		f.request(t, "POST", name, body, device(t, 4), 403)
+		f.request(t, "POST", name, body, http.Header{"Tmt-Mount": {"/r/abcdefghijklmnop/x/colab/"}}, 403)
+	}
+	for _, name := range []string{"/api/storage", "/api/storage/reclaim"} {
+		f.request(t, "POST", name, body, http.Header{"Tmt-Device-Context": {"malformed"}}, 403)
+		f.request(t, "POST", name, body, device(t, 4), 403)
+	}
+	f.register(t, 4)
+	for _, name := range []string{"/api/storage", local + "storage"} {
+		var h http.Header
+		if name == "/api/storage" {
+			h = device(t, 4)
+		}
+		var result colabstore.Usage
+		must(t, json.Unmarshal(f.request(t, "POST", name, body, h, 200), &result))
+		if result.Content <= 0 || result.Page != id(1) {
+			t.Fatal(result)
+		}
+	}
+}
+
+func (f *fixture) dial(t *testing.T, n int, offers ...string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: device(t, n), Subprotocols: append([]string{protocol}, offers...)})
+	must(t, err)
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+func (f *fixture) send(t *testing.T, c *websocket.Conn, kind string, fields object) {
+	t.Helper()
+	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), "1", kind
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	must(t, c.Write(ctx, websocket.MessageText, wire(t, fields)))
+}
+func receive(t *testing.T, c *websocket.Conn, kind string) object {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	_, raw, err := c.Read(ctx)
+	must(t, err)
+	var fields object
+	must(t, json.Unmarshal(raw, &fields))
+	if fields["type"] != kind {
+		t.Fatalf("wanted %s, got %.320s", kind, raw)
+	}
+	return fields
+}
+func (f *fixture) hello(t *testing.T, c *websocket.Conn, n int) []object {
+	f.send(t, c, "hello", object{"device": id(n), "membershipRevision": "0", "cursors": []any{}})
+	var entries []object
+	for range 15 {
+		out := receive(t, c, "catchup")
+		for _, stream := range out["streams"].([]any) {
+			for _, e := range stream.(object)["tail"].([]any) {
+				entries = append(entries, e.(object))
+			}
+		}
+		f.send(t, c, "ack", object{"cursors": []any{}})
+		if out["more"] == false {
+			f.send(t, c, "subscribe", object{"cursors": []any{}})
+			return entries
+		}
+	}
+	t.Fatal("unbounded catchup")
+	return nil
+}
+func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *testing.T) {
+	for i := range 2 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			f := start(t)
+			f.create(t)
+			f.register(t, 4)
+			f.register(t, 5)
+			a, b := f.dial(t, 4), f.dial(t, 5)
+			if len(f.hello(t, a, 4)) != 1 || len(f.hello(t, b, 5)) != 1 {
+				t.Fatal("missing seed")
+			}
+			snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+			must(t, err)
+			var first object
+			for n, c := range map[int]*websocket.Conn{4: a, 5: b} {
+				if snap.Authority.Head.Revision != 2 {
+					t.Fatal("missing signed initial page share")
+				}
+				obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "2", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
+				must(t, err)
+				hash, err := obj.Hash()
+				must(t, err)
+				fields := object{"streamId": id(n), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(obj.Bytes())}
+				if n == 4 {
+					first = fields
+				}
+				f.send(t, c, "append", fields)
+				if receive(t, c, "receipt")["envelopeHash"] != fields["envelopeHash"] {
+					t.Fatal("wrong receipt")
+				}
+				for _, tab := range []*websocket.Conn{a, b} {
+					msg := receive(t, tab, "broadcast")
+					if msg["envelope"] != fields["envelope"] || msg["streamId"] != id(n) {
+						t.Fatal("wrong broadcast")
+					}
+				}
+				raw, err := f.owner.Store.Payload(t.Context(), colabstore.Stream{Page: id(1), ID: id(n), Epoch: 1}, 1)
+				must(t, err)
+				if !bytes.Equal(raw, obj.Bytes()) {
+					t.Fatal("stored bytes changed")
+				}
+			}
+			f.send(t, a, "append", first)
+			receive(t, a, "receipt")
+			b.CloseNow()
+			reopened := f.dial(t, 5)
+			tail := f.hello(t, reopened, 5)
+			if len(tail) != 3 {
+				t.Fatalf("tail %d", len(tail))
+			}
+			found := false
+			for _, entry := range tail {
+				if entry["envelopeHash"] == first["envelopeHash"] && entry["envelope"] == first["envelope"] {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("reopened tab lost the first update")
+			}
+			// This response is also an ordering barrier: an extra broadcast
+			// after the retry would be read instead of the resumed catchup.
+			f.send(t, a, "subscribe", object{"cursors": []any{object{"namespace": "content", "streamId": id(4), "seq": "1", "envelopeHash": first["envelopeHash"]}}})
+			frame := receive(t, a, "catchup")
+			if frame["membershipHead"] == nil {
+				t.Fatal("missing membership proof on resume")
+			}
+		})
+	}
+}
+func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	origin := f.dial(t, 4)
+	f.writer.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			f.writer.Unlock()
+		}
+	}()
+	observer := f.dial(t, 4)
+	source := []byte("<p>Saved before replacement</p>")
+	f.send(t, origin, "save", object{"operationId": id(25), "baseSha256": digest([]byte("first")), "sourceSha256": digest(source), "source": encode(source)})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f.send(t, observer, "savestatus", object{"operationId": id(25)})
+		if receive(t, observer, "saveresult")["state"] == "pending" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("save never admitted")
+		}
+	}
+	go f.Stop()
+	for {
+		f.gate.Lock()
+		draining := f.draining
+		f.gate.Unlock()
+		if draining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("replacement did not start draining")
+		}
+		runtime.Gosched()
+	}
+	f.send(t, observer, "savestatus", object{"operationId": id(25)})
+	if receive(t, observer, "saveresult")["state"] != "pending" {
+		t.Fatal("missing pending state")
+	}
+	if _, err := os.Stat(f.Path); err != nil {
+		t.Fatal(err)
+	}
+	f.writer.Unlock()
+	locked = false
+	select {
+	case err := <-f.done:
+		must(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("replacement failed to drain")
+	}
+	if _, err := os.Stat(f.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("socket survived")
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	next, err := Bind(t.Context(), f.root, exe, nil)
+	must(t, err)
+	defer next.Discard()
+	v, err := next.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != string(source) {
+		t.Fatal("admitted save lost")
+	}
+	out, err := next.owner.Store.Recorded(t.Context(), next.Space(), id(1), "1", next.local.ID, id(25))
+	must(t, err)
+	if out == nil || out.Status != "committed" {
+		t.Fatal("missing durable receipt")
+	}
+}
+
+func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	const path = "/.tmt/remote/device-events"
+	h := http.Header{"Tmt-Device-Event": {"1"}}
+	event := func(n, revision int) []byte {
+		return wire(t, object{"type": "device.revoked", "deviceId": id(n), "grantRevision": revision})
+	}
+	f.request(t, "POST", path, event(2, 2), nil, 400)
+	f.request(t, "POST", path, event(2, 1), h, 200)
+	f.request(t, "POST", path, event(3, 2), h, 200)
+	f.request(t, "POST", path, wire(t, object{"type": "device.renamed", "deviceId": id(2), "grantRevision": 2, "name": "Office"}), h, 200)
+	now := uint64(time.Now().UnixMilli())
+	req := colabstore.Registration{ID: id(3), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{3}), now), Enc: proof("enc", [32]byte{7}, now)}
+	f.request(t, "POST", "/api/devices/register", wire(t, req), device(t, 3), 403)
+	f.register(t, 2)
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	if catalog.Pages[0].Epoch != "1" {
+		t.Fatal("stale or unknown event rotated epoch")
+	}
+	// Remote includes its mount on every callback, including device events.
+	mounted := h.Clone()
+	mounted.Set("Tmt-Mount", "/r/abcdefghijklmnop/x/colab/")
+	for _, bad := range []http.Header{
+		{"Tmt-Device-Event": {"1"}, "Tmt-Mount": {"/r/abcdefghijklmnop/x/other/"}},
+		{"Tmt-Device-Event": {"1"}, "Tmt-Mount": {mounted.Get("Tmt-Mount")}, "Tmt-Device-Context": {"{}"}},
+	} {
+		f.request(t, "POST", path, event(2, 2), bad, 403)
+	}
+	f.request(t, "POST", path, event(2, 2), mounted, 200)
+	rotated, err := f.Catalog(t.Context())
+	must(t, err)
+	if rotated.Pages[0].Epoch != "2" {
+		t.Fatal("mounted callback did not rotate the page")
+	}
+	f.request(t, "POST", path, event(2, 2), h, 200)
+	updated, err := f.Catalog(t.Context())
+	must(t, err)
+	if updated.Pages[0].Epoch != "2" || updated.Token == catalog.Token {
+		t.Fatal("rotation or list invalidation")
+	}
+	view, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if view.Revision != updated.Pages[0].Revision || view.Content["html"] != "first" {
+		t.Fatal("lost baseline or stale listed revision")
+	}
+	// The re-seal reads epoch 1's retained secret; the current one is not "earlier".
+	if secret, err := f.owner.Store.EarlierSecret(t.Context(), f.owner.Key, id(1), 1); err != nil || secret == [32]byte{} {
+		t.Fatal("epoch 1 secret not retained", err)
+	}
+	if _, err := f.owner.Store.EarlierSecret(t.Context(), f.owner.Key, id(1), 2); err == nil {
+		t.Fatal("the current epoch read as earlier")
+	}
+	f.request(t, "POST", "/api/storage", []byte("{}"), device(t, 2), 403)
+}
+
+func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.request(t, "GET", "/api/pages", nil, nil, 403)
+	read := func() colabstore.Catalog {
+		raw := f.request(t, "GET", "/api/pages", nil, device(t, 2), 200)
+		var c colabstore.Catalog
+		must(t, json.Unmarshal(raw, &c))
+		if len(c.Pages) != 1 || c.Pages[0].Title != "Welcome" {
+			t.Fatal("missing display title")
+		}
+		return c
+	}
+	first := read()
+	cached, err := f.Catalog(t.Context())
+	must(t, err)
+	if cached.Pages[0].Title != "Welcome" || cached.Token != first.Token {
+		t.Fatal("display projection changed list progress")
+	}
+	f.register(t, 2)
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("accepted stale title", err)
+	}
+	if next := read(); next.Token == first.Token {
+		t.Fatal("unchanged list after rotation")
+	}
+	if got := colabstore.DisplayTitle(" \tA\u202e  B\u2067 C "); got != "A B C" {
+		t.Fatal(got)
+	}
+}
+
+func TestSocketUsageAndCLICompactionAgree(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	conn := f.dial(t, 2)
+	f.send(t, conn, "usage", object{})
+	u := receive(t, conn, "usageresult")["usage"].(object)
+	if u["updates"].(float64) < 1 || u["updateLimit"] != float64(200) {
+		t.Fatal("wrong page usage", u)
+	}
+	f.send(t, conn, "compact", object{})
+	r := receive(t, conn, "compactresult")["report"].(object)
+	if r["compacted"] != true || r["after"].(object)["updates"] != float64(0) {
+		t.Fatal("no checkpoint", r)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	again, err := Compact(t.Context(), f.root, exe, id(1))
+	must(t, err)
+	if again["skipped"] != "nothing-to-combine" || again["sourceSha256"] != r["sourceSha256"] {
+		t.Fatal("non-idempotent", again)
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != "first" {
+		t.Fatal("compact changed source")
+	}
+}
+
+func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	const path = "/api/work-numbers"
+	owner := device(t, 2)
+	request := func(blocks []string) []byte { return wire(t, object{"pageId": id(1), "blocks": blocks}) }
+	read := func(blocks ...string) map[string]string {
+		t.Helper()
+		var response struct {
+			Page    string            `json:"pageId"`
+			Numbers map[string]string `json:"numbers"`
+		}
+		must(t, json.Unmarshal(f.request(t, "POST", path, request(blocks), owner, 200), &response))
+		if response.Page != id(1) || response.Numbers == nil {
+			t.Fatalf("response = %+v", response)
+		}
+		return response.Numbers
+	}
+	f.request(t, "POST", path, request([]string{id(7)}), nil, 403)
+	f.request(t, "POST", path, request([]string{id(7)}), owner, 400)
+	body := wire(t, Management{Space: f.Space(), Page: id(1), Revision: "1", ID: id(33), Operation: "page.create", Payload: encode(wire(t, Create{Page: id(1), Title: "Board", PageType: "blocks"}))})
+	f.request(t, "POST", ManagementPath, body, nil, 200)
+	for _, bad := range [][]string{nil, {"unknown"}, {id(7), id(7)}} {
+		f.request(t, "POST", path, request(bad), owner, 400)
+	}
+	if numbers := read(id(7), id(8)); len(numbers) != 0 {
+		t.Fatal("lookup allocated labels", numbers)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	_, err = Edit(ctx, f.root, exe, id(1), id(35), func(*page.View) (colabdecoder.ContentEdit, error) {
+		ops := []any{object{"op": "insert", "id": id(8), "type": "todo", "text": "first", "props": object{"assignee": "Release reviewer", "checked": true}}, object{"op": "insert", "id": id(7), "type": "todo", "text": "second", "after": id(8)}, object{"op": "insert", "id": id(9), "type": "paragraph", "text": "not numbered"}}
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
+	var catalog colabstore.Catalog
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &catalog))
+	if len(catalog.Pages) != 1 || catalog.Pages[0].WorkNumber != "W-1" {
+		t.Fatalf("catalog: %+v", catalog.Pages)
+	}
+	var summary struct {
+		Todos []struct {
+			ID, Number, Text, Assignee string
+			Checked                    bool
+		}
+		TodoCount struct{ Done, Total int }
+	}
+	must(t, json.Unmarshal(catalog.Pages[0].Summary, &summary))
+	if summary.TodoCount.Total != 2 || summary.TodoCount.Done != 1 || len(summary.Todos) != 2 {
+		t.Fatalf("summary: %s", catalog.Pages[0].Summary)
+	}
+	first, second := summary.Todos[0], summary.Todos[1]
+	if first.ID != id(8) || first.Number != "W-2" || first.Text != "first" || first.Assignee != "Release reviewer" || !first.Checked || second.ID != id(7) || second.Number != "W-3" || second.Checked {
+		t.Fatal(summary)
+	}
+	var cached colabstore.Catalog
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &cached))
+	if !bytes.Equal(catalog.Pages[0].Summary, cached.Pages[0].Summary) {
+		t.Fatal("cached projection changed")
+	}
+	if got := read(id(7), id(9)); len(got) != 1 || got[id(7)] != "W-3" {
+		t.Fatal("wrong subset", got)
+	}
+	if got := read(id(8), id(7)); len(got) != 2 || got[id(8)] != "W-2" || got[id(7)] != "W-3" {
+		t.Fatal("unstable numbers", got)
+	}
+	many := make([]string, 2049)
+	for i := range many {
+		many[i] = id(i + 1)
+	}
+	if got := read(many[:2048]...); len(got) != 2 {
+		t.Fatal(got)
+	}
+	f.request(t, "POST", path, request(many), owner, 400)
+	// No page-list request follows this live edit. Request the new to-dos
+	// out of order, along with an ID that the page never published.
+	_, err = Edit(ctx, f.root, exe, id(1), id(36), func(*page.View) (colabdecoder.ContentEdit, error) {
+		ops := []any{object{"op": "insert", "id": id(11), "type": "todo", "text": "third", "after": id(7)}, object{"op": "insert", "id": id(12), "type": "todo", "text": "fourth", "after": id(11)}}
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
+	if got := read(id(12), id(10), id(11)); len(got) != 2 || got[id(11)] != "W-4" || got[id(12)] != "W-5" {
+		t.Fatal("live labels", got)
+	}
+
+}
+
+func TestTemplateListingFoldsOwnerMetadataAndResolvesDefaults(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	const path = "/api/templates"
+	f.request(t, "GET", path, nil, nil, 403)
+	read := func() TemplateListing {
+		t.Helper()
+		data := f.request(t, "GET", path, nil, device(t, 2), 200)
+		var got TemplateListing
+		must(t, strict(data, &got))
+		if bytes.Contains(data, []byte("secret body")) {
+			t.Fatal("source disclosed")
+		}
+		return got
+	}
+	if got := read(); len(got.Templates) != 6 || got.Default != "starter" || !got.Templates[0].Default || got.Templates[4].Layout != "full" {
+		t.Fatalf("compiled templates: %+v", got)
+	}
+	f.writer.Lock()
+	err := f.owner.Create(ctx, id(1), f.local, object{"html": "secret body", "meta": object{"title": "Master", "template": object{"name": "weekly", "description": "Brief"}, "originalAuthor": "Beta"}})
+	if err == nil {
+		err = f.owner.Create(ctx, id(2), f.local, object{"html": "copy", "meta": object{"title": "Instance", "fromTemplate": object{"name": "weekly"}}})
+	}
+	f.writer.Unlock()
+	must(t, err)
+	setting := func(value string) {
+		must(t, os.WriteFile(f.root+"/colab/settings.json", wire(t, object{"defaultTemplate": value}), 0600))
+	}
+	setting(id(1))
+	got := read()
+	want := TemplateRow{Name: "weekly", ID: id(1), Source: "space", Layout: "freeform", Summary: "Brief", Author: "Beta", Default: true, UsedBy: 1}
+	if len(got.Templates) != 7 || got.Templates[6] != want || got.Default != "weekly" || got.Templates[0].Default {
+		t.Fatalf("user templates: %+v", got)
+	}
+	setting("gone")
+	if got := read(); got.Default != "starter" || got.Gone != "gone" {
+		t.Fatalf("missing default: %+v", got)
+	}
+	setting("weekly")
+	f.writer.Lock()
+	err = f.owner.Create(ctx, id(3), f.local, object{"html": "second", "meta": object{"title": "Other", "template": object{"name": "weekly", "description": "Second"}}})
+	f.writer.Unlock()
+	must(t, err)
+	f.request(t, "GET", path, nil, device(t, 2), 503)
+	setting("review")
+	if got := read(); len(got.Templates) != 8 || got.Default != "review" || got.Templates[6].ID != id(1) || got.Templates[7].ID != id(3) {
+		t.Fatalf("ambiguous rows: %+v", got)
+	}
+}
+
+func TestStructuredSyncCommitsAndRecoversNegotiatedPosition(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	observer := f.dial(t, 4)
+	f.hello(t, observer, 4)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	original := read().Revision
+	meta := func(n int, rev, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(n), "expectedRevision": rev, "action": action, "body": body})
+		return receive(t, c, "metadataresult")
+	}
+	title := meta(60, original, "page.title", object{"title": "Edited"})
+	if title["state"] != "committed" || title["appliedThrough"] != nil || read().Content["meta"].(object)["title"] != "Edited" {
+		t.Fatal(title)
+	}
+	receive(t, observer, "broadcast")
+	if stale := meta(61, original, "page.title", object{"title": "Stale"}); stale["code"] != "COLAB_STALE_BASE" || read().Revision != title["revision"] {
+		t.Fatal(stale)
+	}
+	converted := meta(62, title["revision"].(string), "page.convert", object{})
+	if converted["state"] != "committed" {
+		t.Fatal(converted)
+	}
+	receive(t, observer, "broadcast")
+	batch := object{"operationId": id(63), "ops": []any{object{"op": "insert", "type": "heading", "id": id(70), "text": "Draft", "props": object{"level": 2}}}}
+	f.send(t, c, "blocks", batch)
+	result := receive(t, c, "blocksresult")
+	if result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	receipt := result["receipt"].(object)
+	if len(receipt["ops"].([]any)) != 1 || receipt["ops"].([]any)[0].(object)["id"] != id(70) || len(receipt["droppedHunks"].([]any)) != 0 {
+		t.Fatal(receipt)
+	}
+	through := result["appliedThrough"].(object)
+	msg := receive(t, observer, "broadcast")
+	if through["streamId"] != msg["streamId"] || through["seq"] != msg["seq"] {
+		t.Fatal("missing commit position", result, msg)
+	}
+	f.send(t, c, "blocks", batch)
+	retry := receive(t, c, "blocksresult")
+	if retry["revision"] != result["revision"] || retry["state"] != "committed" {
+		t.Fatal("retry", retry)
+	}
+	f.send(t, c, "savestatus", object{"operationId": id(63)})
+	recovered := receive(t, c, "saveresult")
+	if recovered["appliedThrough"].(object)["seq"] != through["seq"] {
+		t.Fatal("lost commit position", recovered)
+	}
+	f.send(t, observer, "savestatus", object{"operationId": id(63)})
+	older := receive(t, observer, "saveresult")
+	if older["appliedThrough"] != nil || older["revision"] != result["revision"] {
+		t.Fatal("unexpected legacy response", older)
+	}
+	v := read()
+	if v.Revision != result["revision"] || v.Content["blocks"].(object)[id(70)].(object)["text"].(object)["s"] != "Draft" {
+		t.Fatal("block not persisted")
+	}
+	// A concurrent edit changed the same character. Return the refused
+	// fragment even if none of the incoming text was applied.
+	f.send(t, c, "blocks", object{"operationId": id(65), "ops": []any{object{"op": "text", "id": id(70), "base": "Dxaft", "set": "Dyaft"}}})
+	unchanged := receive(t, c, "blocksresult")
+	if unchanged["state"] != "unchanged" || unchanged["revision"] != v.Revision {
+		t.Fatal(unchanged)
+	}
+	dropped := unchanged["receipt"].(object)["droppedHunks"].([]any)
+	if len(dropped) != 1 || dropped[0].(object)["text"] != "y" || dropped[0].(object)["id"] != id(70) {
+		t.Fatal(dropped)
+	}
+	f.send(t, c, "metadata", object{"operationId": id(66), "expectedRevision": v.Revision, "action": "page.set", "body": object{"agent": nil}})
+	if receive(t, c, "error")["code"] != "INVALID" || read().Revision != v.Revision {
+		t.Fatal("browser modified agent binding")
+	}
+	f.send(t, c, "work", object{"operationId": id(64), "action": "summary.set", "body": object{"line1": "Started", "line2": "Review"}})
+	if work := receive(t, c, "workresult"); work["state"] != "committed" {
+		t.Fatal(work)
+	}
+	if read().Content["meta"].(object)["work"].(object)["summary"].(object)["line1"] != "Started" {
+		t.Fatal("work summary lost")
+	}
+}
+
+func TestMetadataIdentitySelection(t *testing.T) {
+	core := t.TempDir() + "/core"
+	must(t, os.WriteFile(core, []byte(fmt.Sprintf(`#!/bin/sh
+case "$*" in
+"identity show --json -- reviewer") echo '{"identity":{"id":"%s","name":"Reviewer"}}' ;;
+"identity show --json -- unknown") echo '{"error":{"code":"NAME_NOT_FOUND"}}'; exit 1 ;;
+*) exit 1 ;;
+esac
+`, id(84))), 0700))
+	f := startWithCore(t, core)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	rev := read().Revision
+	meta := func(n int, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(n), "expectedRevision": rev, "action": action, "body": body})
+		return receive(t, c, "metadataresult")
+	}
+	for selector, code := range map[string]string{"unknown": "COLAB_IDENTITY_UNKNOWN", id(85): "COLAB_IDENTITY_UNVERIFIED"} {
+		result := meta(80, "page.set", object{"owner": selector})
+		if result["code"] != code || read().Revision != rev {
+			t.Fatal(result)
+		}
+	}
+	result := meta(81, "page.set", object{"owner": "reviewer"})
+	if result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	owner := read().Content["meta"].(object)["owner"].(object)
+	if owner["id"] != id(84) || owner["name"] != "Reviewer" {
+		t.Fatal(owner)
+	}
+	must(t, os.Remove(core))
+	if retry := meta(81, "page.set", object{"owner": "reviewer"}); retry["revision"] != result["revision"] || retry["state"] != "committed" {
+		t.Fatal(retry)
+	}
+	rev = read().Revision
+	creator := meta(82, "creator.set", object{"agent": owner})
+	if creator["state"] != "committed" || read().Content["meta"].(object)["creator"].(object)["agent"].(object)["id"] != id(84) {
+		t.Fatal(creator)
+	}
+}
+
+func TestStructuredSelectionRejectsInjectedFields(t *testing.T) {
+	for action, bodies := range map[string][]object{
+		"page.set":       {{"agent": nil}, {"owner": object{"id": id(3), "name": "label"}}, {"owner": " padded"}, {"owner": "a\nb"}},
+		"creator.set":    {{"agent": object{"id": id(3), "name": "label"}, "machineId": id(4)}},
+		"question.agent": {{"id": id(3), "selector": nil}, {"id": id(3), "agent": object{}}, {"id": id(3), "selector": "recipient", "name": "label"}},
+	} {
+		for _, body := range bodies {
+			if _, err := structuredEdit(frame{Type: "metadata", Expected: "rev", Action: action, Body: wire(t, body)}); err == nil {
+				t.Fatalf("accepted %s %v", action, body)
+			}
+		}
+	}
+}
+
+func TestTemplateClearResetsDefaultOnlyAfterCommit(t *testing.T) {
+	f := start(t)
+	f.writer.Lock()
+	err := f.owner.Create(t.Context(), id(1), f.local, object{"html": "keep this", "meta": object{"title": "Planning", "template": object{"name": "weekly", "description": "Brief"}}})
+	f.writer.Unlock()
+	must(t, err)
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	original := read()
+	settings := f.root + "/colab/settings.json"
+	must(t, os.WriteFile(settings, wire(t, object{"open": false, "unrelated": "preserve"}), 0600))
+	row, err := FindTemplate(t.Context(), f.root, f.exe, "weekly")
+	must(t, err)
+	_, err = SetDefaultTemplate(t.Context(), f.root, row, false)
+	must(t, err)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	clear := func(op int, expected string) object {
+		t.Helper()
+		f.send(t, c, "metadata", object{"operationId": id(op), "expectedRevision": expected, "action": "template.clear", "body": object{}})
+		return receive(t, c, "metadataresult")
+	}
+	if result := clear(72, "stale"); result["code"] != "COLAB_STALE_BASE" || defaultTemplate(f.root) != id(1) {
+		t.Fatal(result)
+	}
+	if result := clear(73, original.Revision); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	after := read()
+	if after.Content["html"] != "keep this" || after.Content["meta"].(object)["template"] != nil || after.Revision == original.Revision {
+		t.Fatal(after.Content)
+	}
+	raw, err := os.ReadFile(settings)
+	must(t, err)
+	var stored object
+	must(t, json.Unmarshal(raw, &stored))
+	if stored["open"] != false || stored["unrelated"] != "preserve" || len(stored) != 2 {
+		t.Fatal(stored)
+	}
+	if result := clear(74, after.Revision); result["code"] != "COLAB_TEMPLATE_UNKNOWN" {
+		t.Fatal(result)
+	}
+}
+
+func TestSubpageCreationAndReplay(t *testing.T) {
+	if got := workID("subpage-batch-entry", strings.Repeat("s", 43), "60000000-0000-4000-8000-000000000001:0"); got != "be0edf8b-8d0d-4bbe-8f7a-2eeecd051262" {
+		t.Fatal(got)
+	}
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	work := func(n int, action string, body object) object {
+		t.Helper()
+		f.send(t, c, "work", object{"operationId": id(n), "action": "subpage." + action, "body": body})
+		return receive(t, c, "workresult")
+	}
+	read := func(key string) *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), key)
+		must(t, err)
+		return v
+	}
+	invalid := work(80, "createBatch", object{"titles": []string{"One", " "}})
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	if invalid["state"] != "rejected" || len(catalog.Pages) != 1 {
+		t.Fatal(invalid, catalog)
+	}
+	f.hello(t, c, 4)
+	created := work(81, "create", object{"title": " A & B ", "format": "html"})
+	receive(t, c, "broadcast")
+	child := childID(f.Space(), id(81))
+	if created["state"] != "committed" || created["childPage"] != child || read(child).Content["meta"].(object)["layout"] != "column" || read(child).Content["html"] != "<h1>A &amp; B</h1>\n" {
+		t.Fatal(created)
+	}
+	f.send(t, c, "savestatus", object{"operationId": id(81)})
+	if status := receive(t, c, "saveresult"); status["childPage"] != child || status["revision"] != created["revision"] {
+		t.Fatal(status)
+	}
+	if detached := work(82, "detach", object{"pageId": child}); detached["state"] != "committed" {
+		t.Fatal(detached)
+	}
+	receive(t, c, "broadcast")
+	if replay := work(81, "create", object{"title": "Again"}); replay["childPage"] != child || replay["revision"] != created["revision"] {
+		t.Fatal(replay)
+	}
+	c = f.dial(t, 4)
+	f.hello(t, c, 4)
+	for attempt := range 2 {
+		batch := work(83, "createBatch", object{"titles": []string{"One", "Two"}})
+		if batch["state"] != "committed" || batch["nextIndex"] != float64(2) {
+			t.Fatal(batch)
+		}
+		if attempt == 0 {
+			if notice := receive(t, c, "error"); notice["code"] != "RESYNC_REQUIRED" {
+				t.Fatal(notice)
+			}
+			c = f.dial(t, 4)
+			if updates := f.hello(t, c, 4); len(updates) != 5 {
+				t.Fatalf("missing parent updates after batch: %d", len(updates))
+			}
+		}
+		order := read(id(1)).Content["meta"].(object)["work"].(object)["order"].([]any)
+		if len(order) != 2 {
+			t.Fatal(order)
+		}
+		for i, entry := range batch["entries"].([]any) {
+			key := entry.(object)["childPage"].(string)
+			meta := read(key).Content["meta"].(object)
+			if order[i] != key || meta["pageType"] != "blocks" || meta["title"] != []string{"One", "Two"}[i] {
+				t.Fatal(meta, order)
+			}
+		}
+	}
+	catalog, err = f.Catalog(t.Context())
+	must(t, err)
+	if len(catalog.Pages) != 4 {
+		t.Fatal(catalog)
+	}
+}
+
+func TestWorkGraphRefusals(t *testing.T) {
+	g := workGraph{id(1): {children: []any{id(2)}}, id(2): {}, id(3): {}}
+	if g.canAttach(id(2), id(1), false) || g.canAttach(id(3), id(2), false) || !g.canAttach(id(2), id(3), false) {
+		t.Fatal("cycle or second parent check")
+	}
+	g[id(3)] = workLinks{children: []any{id(2)}}
+	if g.canAttach(id(1), id(4), true) {
+		t.Fatal("conflicting component")
+	}
+	g[id(3)] = workLinks{}
+	g[id(2)] = workLinks{children: []any{id(1)}}
+	if g.canAttach(id(1), id(4), true) {
+		t.Fatal("cyclic component")
+	}
+}
+
+func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.send(t, c, "work", object{"operationId": id(88), "action": "subpage.createBatch", "body": object{"titles": []string{"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"}}})
+	if result := receive(t, c, "workresult"); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	f.send(t, c, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+	for range 8 {
+		if receive(t, c, "catchup")["more"] != true {
+			t.Fatal("expected more history")
+		}
+	}
+	// A malformed cursor must fail before the ninth frame is released.
+	f.send(t, c, "ack", object{"cursors": []any{object{"streamId": "invalid"}}})
+	if got := receive(t, c, "error"); got["code"] != "INVALID" {
+		t.Fatal(got)
+	}
+	// A tab withholding ACKs must not block a concurrent write. Its
+	// incomplete snapshot must never transition straight to live delivery.
+	stalled := f.dial(t, 4)
+	f.send(t, stalled, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+	for range 8 {
+		receive(t, stalled, "catchup")
+	}
+	writer := f.dial(t, 4)
+	f.send(t, writer, "work", object{"operationId": id(89), "action": "summary.set", "body": object{"line1": "Started", "line2": "Review"}})
+	if result := receive(t, writer, "workresult"); result["state"] != "committed" {
+		t.Fatal(result)
+	}
+	f.send(t, stalled, "ack", object{"cursors": []any{}})
+	if got := receive(t, stalled, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	reopened := f.dial(t, 4)
+	if got := f.hello(t, reopened, 4); len(got) != 10 {
+		t.Fatal("incomplete catchup", len(got))
+	}
+}
+
+func TestPublicRuntimeUsesCurrentJavaScriptChunks(t *testing.T) {
+	body := []byte("runtime")
+	hash := sha256.Sum256(body)
+	route := func(name, ext string) string {
+		return fmt.Sprintf("/assets/colab-runtime-%s-%x.%s", name, hash[:8], ext)
+	}
+	if !publicAsset(route("ui", "js"), body) || publicAsset(route("ui", "js"), []byte("different")) {
+		t.Fatal("UI chunk digest mismatch")
+	}
+	for _, path := range []string{route("ui", "wasm"), route("terminal", "js"), route("terminal", "wasm")} {
+		if publicAsset(path, body) {
+			t.Fatal("unexpected public runtime asset", path)
+		}
+	}
+	if types[".wasm"] != "" {
+		t.Fatal("unexpected WASM content type")
+	}
+}
+
+// The client starts the next chunk as soon as the first receipt arrives.
+// That request can cross the resync notice on the retiring connection.
+func TestBatchRacingResyncNeedsFreshSubscription(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	batch := func(n int, title string) object {
+		return object{"operationId": id(n), "action": "subpage.createBatch", "body": object{"titles": []string{title}, "format": "html"}}
+	}
+	f.send(t, c, "work", batch(91, "First"))
+	f.send(t, c, "work", batch(92, "Second"))
+	if got := receive(t, c, "workresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	for range 2 {
+		if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+			t.Fatal(got)
+		}
+	}
+	fresh := f.dial(t, 4)
+	if updates := f.hello(t, fresh, 4); len(updates) != 2 {
+		t.Fatalf("stale request committed %d updates", len(updates))
+	}
+	f.send(t, fresh, "savestatus", object{"operationId": id(92)})
+	if got := receive(t, fresh, "saveresult"); got["state"] != "absent" {
+		t.Fatal(got)
+	}
+	f.send(t, fresh, "work", batch(92, "Second"))
+	if got := receive(t, fresh, "workresult"); got["state"] != "committed" || got["nextIndex"] != float64(1) {
+		t.Fatal(got)
+	}
+	if got := receive(t, fresh, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	again := f.dial(t, 4)
+	if updates := f.hello(t, again, 4); len(updates) != 3 {
+		t.Fatalf("wrong update count %d", len(updates))
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	order := v.Content["meta"].(object)["work"].(object)["order"].([]any)
+	if len(order) != 2 {
+		t.Fatal(order)
+	}
+	for i, n := range []int{91, 92} {
+		entry := workID("subpage-batch-entry", f.Space(), id(n)+":0")
+		if order[i] != childID(f.Space(), entry) {
+			t.Fatal(order)
+		}
+	}
+}
+
+func TestEditorSaveHunksAndConflicts(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	save := func(n int, base, draft string, hunks ...object) object {
+		t.Helper()
+		f.send(t, c, "save", object{"operationId": id(n), "baseSha256": digest([]byte(base)), "sourceSha256": digest([]byte(draft)), "source": encode([]byte(draft)), "hunks": hunks})
+		return receive(t, c, "saveresult")
+	}
+	first := save(81, "first", "other\nfirst\nend", object{"oldStart": 1, "old": "first", "new": "other\nfirst\nend"})
+	if first["state"] != "committed" || first["merged"] != nil {
+		t.Fatal(first)
+	}
+	merged := save(82, "first", "second", object{"oldStart": 1, "old": "first", "new": "second"})
+	want := "other\nsecond\nend"
+	if merged["state"] != "committed" || merged["merged"] != true || merged["sourceSha256"] != digest([]byte(want)) {
+		t.Fatal(merged)
+	}
+	conflict := save(83, "first", "third", object{"oldStart": 1, "old": "first", "new": "third"}, object{"oldStart": 3, "old": "end", "new": ""})
+	if conflict["state"] != "rejected" || conflict["code"] != "COLAB_PATCH_CONFLICT" {
+		t.Fatal(conflict)
+	}
+	if ids := conflict["conflicts"].([]any); len(ids) != 1 || ids[0] != float64(0) {
+		t.Fatal(conflict)
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != want || v.Revision != merged["revision"] {
+		t.Fatal("partial write on conflict")
+	}
+}
+
+func TestEditorSaveHunkPlacement(t *testing.T) {
+	replacement, empty := "changed", ""
+	source := "α\nα\nβ\n"
+	got, conflicts := mergeHunks(source, []saveHunk{{3, "β\n", &empty}, {2, "α", &replacement}})
+	if got != "α\nchanged\n" || len(conflicts) != 0 {
+		t.Fatal(got, conflicts)
+	}
+	got, conflicts = mergeHunks(source, []saveHunk{{3, "α", &empty}, {2, "α\nβ", &empty}, {3, "β", &empty}})
+	if got != "" || len(conflicts) != 2 || conflicts[0] != 0 || conflicts[1] != 2 {
+		t.Fatal(got, conflicts)
+	}
+	if (saveHunk{1, "α", &empty}).place("xα") != -1 {
+		t.Fatal("matched a partial line")
+	}
+}
+
+func TestEditorSaveHunkValidation(t *testing.T) {
+	f := start(t)
+	msg := object{"type": "save", "version": 1, "space": f.Space(), "page": id(1), "epoch": "1", "operationId": id(2), "baseSha256": digest([]byte("a")), "sourceSha256": digest(nil), "source": ""}
+	valid := object{"oldStart": 1, "old": "a", "new": ""}
+	msg["attachments"] = object{"remove": []string{id(9)}}
+	frame, err := parseFrame(wire(t, msg))
+	must(t, err)
+	if frame.Attachments == nil {
+		t.Fatal("attachment change lost")
+	}
+	msg["hunks"] = []object{valid}
+	if _, err := parseFrame(wire(t, msg)); err == nil {
+		t.Fatal("accepted merge with source-bound attachments")
+	}
+	delete(msg, "attachments")
+	_, err = parseFrame(wire(t, msg))
+	must(t, err)
+	many := make([]object, 65)
+	for i := range many {
+		many[i] = valid
+	}
+	for i, bad := range []any{nil, []object{}, many, []object{{"oldStart": 0, "old": "a", "new": ""}}, []object{{"oldStart": 1, "old": "", "new": "x"}}, []object{{"oldStart": 1, "old": "a"}}, []object{{"oldStart": 1, "old": "a", "new": nil}}} {
+		msg["hunks"] = bad
+		if _, err := parseFrame(wire(t, msg)); err == nil {
+			t.Fatalf("accepted invalid hunks %d", i)
+		}
+	}
+}
+
+func TestObjectRequestNeedsHelloAndRemoteOrigin(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	send := func(c *websocket.Conn, n int) {
+		f.send(t, c, "object", object{"requestId": id(n), "request": object{"method": "config"}})
+	}
+	before := f.dial(t, 4)
+	send(before, 50)
+	if got := receive(t, before, "error"); got["code"] != "DENIED" {
+		t.Fatal(got)
+	}
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	for _, n := range []int{51, 52} {
+		send(c, n)
+		got := receive(t, c, "object-result")
+		if got["requestId"] != id(n) || got["result"].(object)["error"].(object)["code"] != "no-object-channel" {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestUploadRechecksDocument(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	p := peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
+	_, err = check(t.Context(), objects.MethodBegin, d, snap.Revision)
+	must(t, err)
+	changed := d
+	changed.Source.SourceDigest = strings.Repeat("0", 64)
+	if _, err = check(t.Context(), objects.MethodStatus, changed, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal(err)
+	}
+	c := f.dial(t, 4)
+	f.send(t, c, "save", object{"operationId": id(82), "source": encode([]byte("next")), "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("next"))})
+	if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	if _, err = check(t.Context(), objects.MethodCommit, d, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal(err)
+	}
+}
+
+func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	f.register(t, 4)
+	live := f.dial(t, 4)
+	f.hello(t, live, 4)
+	f.send(t, live, "usage", object{})
+	receive(t, live, "usageresult")
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if got := receive(t, live, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
+	c := f.dial(t, 4)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	must(t, c.Write(ctx, websocket.MessageText, wire(t, object{"type": "hello", "version": 1, "space": f.Space(), "page": id(1), "epoch": "2", "device": id(4), "membershipRevision": "0", "cursors": []any{}})))
+	first := receive(t, c, "catchup")
+	membership := first["membershipHead"].(object)
+	if first["baselineObject"] == nil || first["baseline"] == nil {
+		t.Fatal("missing epoch baseline")
+	}
+	var head *colabmodel.StatementHead
+	for _, statement := range membership["statements"].([]any) {
+		raw, ok := colabmodel.Binary(statement.(string), 32<<10)
+		if !ok {
+			t.Fatal("invalid statement")
+		}
+		env, err := colabmodel.ParseStatementJSON(raw)
+		must(t, err)
+		verified, err := env.VerifyNext(f.Space(), f.owner.Key.OwnerPublic(), head)
+		must(t, err)
+		head = &verified.Head
+	}
+	if head == nil {
+		t.Fatal("fresh browser cannot admit an empty first membership page")
+	}
+	if membership["more"] == false && (number(head.Revision) != membership["revision"] || encode(head.Hash[:]) != membership["statementHash"]) {
+		t.Fatal("unverified membership head")
+	}
+}
+
+// A single CLI publication can exceed the browser's entire receive window.
+// Withhold credit for its first eight frames, then admit one frame at a time.
+func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	c.SetReadLimit(frameLimit)
+	f.hello(t, c, 4)
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	ack := func() { f.send(t, c, "ack", object{"cursors": []any{}}) }
+	ack()
+	var source strings.Builder
+	for i := range 24576 {
+		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
+		fmt.Fprintf(&source, "%x", sum)
+	}
+	// The serve combines this wide batch before the command returns.
+	// Retain the signed entries as the oracle for the pre-compaction frames.
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	pub, err := f.owner.PrepareContent(t.Context(), v, f.local, id(71), colabdecoder.ContentEdit{Source: source.String()})
+	must(t, err)
+	body, err := pub.LocalWrite()
+	must(t, err)
+	done := make(chan error, 1)
+	go func() {
+		code, _, err := Post(t.Context(), f.root, local+"page-publish", body)
+		if err == nil && code != 200 {
+			err = fmt.Errorf("publish status %d", code)
+		}
+		done <- err
+	}()
+	var frames []object
+	read := func() object {
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		_, raw, err := c.Read(ctx)
+		must(t, err)
+		var msg object
+		must(t, json.Unmarshal(raw, &msg))
+		return msg
+	}
+	for range frameWindow {
+		frames = append(frames, read())
+	}
+	select {
+	case err := <-done:
+		must(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled reader blocked publication")
+	}
+	f.hub.Lock()
+	var pending int
+	for p := range f.peers {
+		p.output.Lock()
+		pending = len(p.output.pending)
+		p.output.Unlock()
+	}
+	f.hub.Unlock()
+	if pending == 0 {
+		t.Fatal("no backpressure on wide publication")
+	}
+	for range pending {
+		ack()
+		frames = append(frames, read())
+	}
+	for range frameWindow {
+		ack()
+	}
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	var job struct {
+		SignedJob colabmodel.SignedJob
+		Packet    string
+	}
+	must(t, json.Unmarshal(body, &job))
+	packet, ok := colabmodel.Binary(job.Packet, job.SignedJob.Manifest.PacketBytes)
+	if !ok {
+		t.Fatal("invalid publication packet")
+	}
+	public := colabmodel.SigningPublicKey(f.local.Seed)
+	updates, err := job.SignedJob.Verify(packet, public[:])
+	must(t, err)
+	for i, env := range updates {
+		entry := job.SignedJob.Manifest.Entries[i]
+		if len(frames) == 0 || frames[0]["type"] != "broadcast" || frames[0]["seq"] != entry.Seq || frames[0]["envelopeHash"] != entry.EnvelopeHash {
+			t.Fatal("missing or reordered publication", entry.Seq)
+		}
+		envelope := frames[0]["envelope"]
+		frames = frames[1:]
+		data := env.Bytes()
+		if len(data) <= chunkSize {
+			if envelope != encode(data) {
+				t.Fatal("changed inline envelope", entry.Seq)
+			}
+			continue
+		}
+		count := (len(data) + chunkSize - 1) / chunkSize
+		for n := range count {
+			if len(frames) == 0 || frames[0]["type"] != "chunk" || frames[0]["index"] != float64(n) || frames[0]["count"] != float64(count) || frames[0]["envelopeHash"] != entry.EnvelopeHash || frames[0]["objectId"] != envelope.(object)["objectId"] {
+				t.Fatal("incorrect chunk", entry.Seq, n)
+			}
+			if frames[0]["bytes"] != encode(data[n*chunkSize:min((n+1)*chunkSize, len(data))]) {
+				t.Fatal("changed bytes", entry.Seq, n)
+			}
+			frames = frames[1:]
+		}
+	}
+	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+		cp, ok := snap.Streams[f.local.ID].Checkpoints[ns]
+		if !ok || len(frames) == 0 || frames[0]["type"] != "checkpoint" || frames[0]["namespace"] != string(ns) || frames[0]["envelopeHash"] != encode(cp.Hash[:]) {
+			t.Fatal("missing paired checkpoint notice", ns)
+		}
+		frames = frames[1:]
+	}
+	if len(frames) != 0 {
+		t.Fatal("extra frames", len(frames))
+	}
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
+	v, err = f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["html"] != source.String() {
+		t.Fatal("publication changed the source")
+	}
+}
+
+func TestBrowserSaveCombinesBeforeExactCapCLIFollowup(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	const limit = 2 << 20
+	distinct := func(label string, n int) string {
+		var b strings.Builder
+		for i := 0; b.Len() < n; i++ {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", label, i)))
+			fmt.Fprintf(&b, "%x", sum)
+		}
+		return "<p>" + b.String()[:n-7] + "</p>"
+	}
+	cli := func(source string, op int) {
+		t.Helper()
+		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(op), func(*page.View) (colabdecoder.ContentEdit, error) {
+			return colabdecoder.ContentEdit{Source: source}, nil
+		})
+		must(t, err)
+	}
+	save := func(before, after string, op int) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(after))
+		ref := fmt.Sprintf("%x", hash)
+		f.send(t, c, "save", object{"operationId": id(op), "baseSha256": digest([]byte(before)), "sourceSha256": encode(hash[:]), "source": object{"objectId": ref}})
+		for i := 0; i*chunkSize < len(after); i++ {
+			f.send(t, c, "chunk", object{"objectId": ref, "envelopeHash": encode(hash[:]), "count": (len(after) + chunkSize - 1) / chunkSize, "index": i, "bytes": encode([]byte(after[i*chunkSize : min(len(after), (i+1)*chunkSize)]))})
+		}
+		if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+	}
+	a := distinct("cli", limit-4096)
+	cli(a, 71)
+	b := distinct("browser", limit-2048)
+	save(a, b, 72)
+	full := b[:len(b)-4] + strings.Repeat("n", 2048) + "</p>"
+	save(b, full, 73)
+	edited := strings.Replace(full, "nnnn", "EDIT", 1)
+	cli(edited, 74)
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if len(edited) != limit || v.Content["html"] != edited {
+		t.Fatal("wrong source after exact-cap CLI follow-up")
+	}
+}
+
+func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.manage(t, "page.create", object{"pageId": id(1), "title": "Files", "pageType": "blocks", "source": ""})
+	ctx := t.Context()
+	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	must(t, err)
+	var vector struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	must(t, json.Unmarshal(raw, &vector))
+	d := vector.Descriptor
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), f.local.ID, id(80)
+	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
+	d.Source.SourceDigest = fmt.Sprintf("%x", sha256.Sum256(nil))
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	send := func(n int) object {
+		t.Helper()
+		image := object{"src": "colab-attachment:" + d.AttachmentID}
+		insert := object{"op": "insert", "id": id(70), "type": "image", "props": object{"images": []any{image}}}
+		f.send(t, c, "blocks", object{"operationId": id(n), "ops": []any{insert}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
+		return receive(t, c, "blocksresult")
+	}
+	if got := send(81); got["code"] != "COLAB_INVALID" {
+		t.Fatal(got)
+	}
+	func() {
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		base, err := f.owner.Read(ctx, id(1))
+		must(t, err)
+		if len(base.Content["blocks"].(object)) != 0 || base.Content["meta"].(object)["attachments"] != nil {
+			t.Fatal("partial edit")
+		}
+		h, err := d.Hash()
+		must(t, err)
+		proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
+		var value object
+		must(t, json.Unmarshal(wire(t, proof), &value))
+		seed, err := f.owner.PrepareOwn(ctx, base, f.local, id(82), []page.Record{{Root: "intents", Key: d.AttachmentID, Value: value}})
+		must(t, err)
+		_, _, err = f.owner.Commit(ctx, seed)
+		must(t, err)
+	}()
+	if got := send(83); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	list, _ := v.Content["meta"].(object)["attachments"].([]any)
+	if v.Content["blocks"].(object)[id(70)] == nil || len(list) != 1 || list[0].(object)["attachmentId"] != d.AttachmentID {
+		t.Fatal("missing image or descriptor")
+	}
+}
+
+func TestDetachedHistoryKeepsLiveEpochAndChecksTheCurrentCut(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	ctx := t.Context()
+	seed, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+	must(t, err)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "private"})
+	sc := scope{f.Space(), id(1), "2"}
+	p := &peer{server: f.Server, scope: sc, objects: mountedObjects{bound: sc}}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	req := wire(t, object{"method": "history", "historyId": id(31), "epoch": "1"})
+	next := wire(t, object{"method": "historynext", "historyId": id(31)})
+	got, err := p.historyRequest(ctx, sc, req)
+	must(t, err)
+	found := false
+	for i := 0; ; i++ {
+		var part object
+		must(t, json.Unmarshal(got["frame"].(json.RawMessage), &part))
+		if i > 8 || part["epoch"] != "1" || part["page"] != sc.Page || part["more"] != got["more"] || p.scope != sc {
+			t.Fatal("history leaked across scopes", part)
+		}
+		if i == 0 && (len(part["membershipHead"].(object)["statements"].([]any)) != 0 || part["baseline"] != nil) {
+			t.Fatal("replayed current bootstrap", part)
+		}
+		for _, entry := range part["streams"].([]any) {
+			for _, tail := range entry.(object)["tail"].([]any) {
+				if tail.(object)["envelope"] != encode(seed.Streams[f.local.ID].Updates[0].Bytes) {
+					t.Fatal("wrong historical ciphertext")
+				}
+				found = true
+			}
+		}
+		if got["more"] == false {
+			break
+		}
+		got, err = p.historyRequest(ctx, sc, next)
+		must(t, err)
+	}
+	if !found || p.objects.history != nil {
+		t.Fatal("incomplete historical read")
+	}
+	_, err = p.historyRequest(ctx, sc, req)
+	must(t, err)
+	if _, err = p.historyRequest(ctx, sc, wire(t, object{"method": "historycancel", "historyId": id(31)})); err != nil || p.objects.history != nil {
+		t.Fatal("cancel retained frames", err)
+	}
+	if _, err = p.historyRequest(ctx, sc, next); !errors.Is(err, objectchannel.ErrInvalid) {
+		t.Fatal("resumed cancelled transfer", err)
+	}
+	_, err = p.historyRequest(ctx, sc, req)
+	must(t, err)
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	if _, err = p.historyRequest(ctx, sc, next); !errors.Is(err, objectchannel.ErrStale) || p.objects.history != nil {
+		t.Fatal("old cut survived a management change", err)
+	}
+	f.manage(t, "page.unarchive", object{"pageId": id(1)})
+	f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+	if _, err = p.historyRequest(ctx, sc, req); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("current-only history yielded earlier frames", err)
+	}
+	p.reader = id(25)
+	if _, err = p.historyRequest(ctx, sc, req); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("reader received owner history", err)
+	}
+}
+
+func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.register(t, 5)
+	ctx := t.Context()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	must(t, err)
+	var vector struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	must(t, json.Unmarshal(raw, &vector))
+	d := vector.Descriptor
+	w := page.Writer{ID: id(5), Seed: [32]byte{5}}
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), w.ID, id(80)
+	d.Epoch, d.Namespace, d.MembershipRevision = "1", "own", "2"
+	d.Source = colabmodel.AttachmentSource{Kind: "message", WriterID: w.ID, MessageID: id(79), Revision: "1"}
+	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
+	h, err := d.Hash()
+	must(t, err)
+	msg := object{"version": 1, "kind": "comment", "spaceId": d.Space, "pageId": d.Page, "epoch": d.Epoch, "senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Laptop", "at": "2", "messageId": id(79), "thread": object{"writer": w.ID, "id": w.ID}, "body": "Routed attachment", "attachments": []any{d}}
+	var value object
+	must(t, json.Unmarshal(wire(t, msg), &value))
+	pub, err := f.owner.PrepareOwn(ctx, v, w, id(81), []page.Record{{Root: "messages", Key: id(79) + ":1", Value: value}})
+	must(t, err)
+	_, _, err = f.owner.Commit(ctx, pub)
+	must(t, err)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "private"})
+	p := &peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	ref := colabmodel.AttachmentSelector{Kind: "message", WriterID: w.ID, MessageID: id(79), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h)}
+	check := func(epoch string) objectchannel.Check {
+		t.Helper()
+		resolve := p.objectReference(scope{f.Space(), id(1), epoch})
+		got, current, err := resolve(ctx, ref)
+		must(t, err)
+		if got != d {
+			t.Fatal("wrong retained descriptor")
+		}
+		bad := ref
+		bad.DescriptorHash = strings.Repeat("0", 64)
+		if _, _, err = resolve(ctx, bad); err == nil {
+			t.Fatal("changed descriptor hash accepted")
+		}
+		return current
+	}
+	old := check("2")
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": w.ID, "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if old(ctx) == nil {
+		t.Fatal("stale authority survived rotation")
+	}
+	must(t, check("3")(ctx))
+}
+
+func TestDesignScaleCatalogMatchesVerifiedPageRevisions(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	for i := range 125 {
+		must(t, f.owner.Create(ctx, id(1000+i), f.local, object{"meta": object{"title": fmt.Sprintf("Page %d", i)}, "html": "<h1>Document</h1>"}))
+	}
+	f.register(t, 4)
+	var deviceContext colabstore.DeviceContext
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &deviceContext))
+	boot, err := f.owner.Store.BootstrapOwner(ctx, f.owner.Key, deviceContext, id(1000), 1, 0)
+	must(t, err)
+	if len(boot.Statements) != 126 || len(boot.Wraps) == 0 {
+		t.Fatal("incomplete owner bootstrap")
+	}
+	f.managePage(t, id(1050), "page.share", object{"pageId": id(1050), "mode": "link"})
+	c, err := f.Catalog(ctx)
+	must(t, err)
+	if len(c.Pages) != 125 || c.Revision != "127" {
+		t.Fatal(len(c.Pages), c.Revision)
+	}
+	for _, row := range c.Pages {
+		snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, row.ID)
+		must(t, err)
+		sharing := "private"
+		if row.ID == id(1050) {
+			sharing = "link"
+		}
+		if row.Revision != snap.Revision || row.Sharing != sharing {
+			t.Fatal(row.ID, row.Revision, snap.Revision)
+		}
+	}
+}
+
+func TestSavedHTMLTreeListsTitlesAndOrderedChildrenDuringAnotherWrite(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	for i, title := range []string{"Library", "Components", "Button", "Badge"} {
+		meta := object{"title": title}
+		switch i {
+		case 0:
+			meta["work"] = object{"version": json.Number("2"), "order": []any{id(2)}}
+		case 1:
+			meta["work"] = object{"version": json.Number("2"), "order": []any{id(4), id(3)}}
+		case 2:
+			meta["pageState"] = "done"
+		}
+		must(t, f.owner.Create(ctx, id(i+1), f.local, object{"meta": meta, "html": "before"}))
+	}
+	f.register(t, 5)
+	for i := 1; i <= 4; i++ {
+		c := f.dial(t, 5)
+		source := fmt.Sprintf("<p>Page %d</p>", i)
+		must(t, c.Write(ctx, websocket.MessageText, wire(t, object{"version": 1, "space": f.Space(), "epoch": "1", "page": id(i), "type": "save", "operationId": id(20 + i), "baseSha256": digest([]byte("before")), "sourceSha256": digest([]byte(source)), "source": encode([]byte(source))})))
+		if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	c, err := f.listed(ctx)
+	must(t, err)
+	summaries := map[string]object{}
+	for _, row := range c.Pages {
+		if row.Title == "" || len(row.Summary) == 0 {
+			t.Fatal("missing saved page display", row.ID)
+		}
+		var summary object
+		must(t, json.Unmarshal(row.Summary, &summary))
+		summaries[row.Title] = summary
+	}
+	assert := func(title, key string, want object) {
+		t.Helper()
+		if !bytes.Equal(wire(t, summaries[title][key]), wire(t, want)) {
+			t.Fatal(title, key, summaries[title])
+		}
+	}
+	assert("Library", "work", object{"done": 0, "total": 1, "stage": "in-progress"})
+	assert("Components", "work", object{"done": 1, "total": 2, "stage": "in-progress"})
+	assert("Components", "parent", object{"page": id(1), "index": 0})
+	assert("Button", "parent", object{"page": id(2), "index": 1})
+	assert("Badge", "parent", object{"page": id(2), "index": 0})
+}
+
+func TestStorageReclaimCombinesOnlyOnceAndPreservesSource(t *testing.T) {
+	for _, path := range []string{local + "reclaim", "/api/storage/reclaim"} {
+		t.Run(path, func(t *testing.T) {
+			f := start(t)
+			f.create(t)
+			f.register(t, 2)
+			var h http.Header
+			if strings.HasPrefix(path, "/api/") {
+				h = device(t, 2)
+			}
+
+			usage := func() *colabstore.Usage {
+				u, err := f.owner.Store.Usage(t.Context(), f.owner.Key, id(1))
+				must(t, err)
+				return u
+			}
+			before := usage()
+			check := func(dry bool, skipped any, freeable map[string]int64) {
+				t.Helper()
+				data := f.request(t, "POST", path, wire(t, object{"version": 1, "page": id(1), "dryRun": dry}), h, 200)
+				after := usage()
+				saved := max(before.Content+before.History-after.Content-after.History, 0)
+				expected := wire(t, object{"version": 1, "page": id(1), "dryRun": dry, "skipped": skipped, "kept": []string{"comments", "threads", "archive"}, "freeable": freeable, "freed": object{"files": 0, "history": saved}})
+				if !bytes.Equal(data, expected) {
+					t.Fatalf("got %s, want %s", data, expected)
+				}
+				before = after
+			}
+			check(false, "shared-history", before.Freeable)
+			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+			conn := f.dial(t, 2)
+			f.hello(t, conn, 2)
+			before = usage()
+			f.request(t, "POST", path, wire(t, object{"version": 1, "page": id(1), "dryRun": nil}), h, 400)
+			check(true, nil, before.Freeable)
+			if before.Skipped != nil {
+				t.Fatal("preview changed the tail")
+			}
+			check(false, nil, before.Freeable)
+			if before.Skipped == nil || *before.Skipped != "no-tail" {
+				t.Fatal("tail remains")
+			}
+			snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+			must(t, err)
+			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+				cp := snap.Streams[f.local.ID].Checkpoints[ns]
+				got := receive(t, conn, "checkpoint")
+				if cp.Sequence == 0 || got["envelopeHash"] != encode(cp.Hash[:]) {
+					t.Fatal("incorrect cut", got)
+				}
+			}
+			check(false, "no-tail", before.Freeable)
+			v, err := f.owner.Read(t.Context(), id(1))
+			must(t, err)
+			if v.Content["html"] != "first" {
+				t.Fatal("reclaim changed source")
+			}
+		})
+	}
+}
+
+func TestStorageReclaimReportsFailureWithoutDiscardingTail(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+	// A writer without its signing key cannot commit either checkpoint.
+	f.writer.Lock()
+	f.local.Seed = [32]byte{}
+	f.writer.Unlock()
+	data := f.request(t, "POST", "/api/storage/reclaim", wire(t, object{"version": 1, "page": id(1)}), device(t, 2), 503)
+	var report object
+	must(t, json.Unmarshal(data, &report))
+	if len(report) != 8 || report["dryRun"] != false || report["page"] != id(1) || report["error"].(object)["code"] != "COLAB_UNAVAILABLE" || report["freed"].(object)["history"] != float64(0) {
+		t.Fatal(report)
+	}
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	st := snap.Streams[f.local.ID]
+	if len(st.Checkpoints) != 0 || len(st.Updates) == 0 {
+		t.Fatal("failed combine discarded tail")
+	}
+}

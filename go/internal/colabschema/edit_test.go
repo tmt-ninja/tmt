@@ -230,3 +230,43 @@ func TestBlockPositionsFitBetweenNeighboursAndAtBothEnds(t *testing.T) {
 		t.Fatal("position order changed")
 	}
 }
+
+func TestResourceOverrides(t *testing.T) {
+	key := "url:" + strings.Repeat("a", 64)
+	base := fieldsMap{"html": "", "meta": fieldsMap{}}
+	edit := func(body, attr fieldsMap) (fieldsMap, error) {
+		body["key"] = key
+		return EditContent(base, "", nil, nil, nil, fieldsMap{"kind": "resources", "action": "page.resource", "body": body, "attribution": attr}, nil)
+	}
+	update := fieldsMap{"op": "agentUpdate", "status": "ci-running", "title": "Agent"}
+	if _, err := edit(update, nil); err == nil {
+		t.Fatal("accepted unattributed update")
+	}
+	agent := fieldsMap{"id": "11111111-1111-4111-8111-111111111111", "name": "Dev"}
+	attr := fieldsMap{"displayAgent": agent}
+	apply := func(body, attr fieldsMap) fieldsMap {
+		next, err := edit(body, attr)
+		if err != nil {
+			t.Fatalf("%v: %v", body, err)
+		}
+		base = next
+		entries := obj(obj(obj(next["meta"])["resources"])["entries"])
+		return obj(entries[key])
+	}
+	apply(update, attr)
+	apply(fieldsMap{"op": "rename", "title": "Owner"}, nil)
+	pinned := apply(fieldsMap{"op": "pin"}, nil)
+	removed := apply(fieldsMap{"op": "remove"}, nil)
+	if !reflect.DeepEqual(obj(pinned["status"])["agent"], agent) || obj(pinned["agentTitle"])["value"] != "Agent" || !reflect.DeepEqual(removed, fieldsMap{"title": "Owner", "pinned": true, "removed": true}) {
+		t.Fatal(pinned, removed)
+	}
+	restored := apply(fieldsMap{"op": "restore"}, nil)
+	if !reflect.DeepEqual(restored, fieldsMap{"title": "Owner", "pinned": true}) {
+		t.Fatal(restored)
+	}
+	apply(fieldsMap{"op": "unpin"}, nil)
+	apply(fieldsMap{"op": "clearTitle"}, nil)
+	if has(obj(base["meta"]), "resources") {
+		t.Fatal(base)
+	}
+}

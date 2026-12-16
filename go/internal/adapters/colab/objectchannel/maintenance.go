@@ -374,7 +374,9 @@ func (s *Slots) swap(ctx context.Context, c *Client, page RekeyPage, old model.A
 		if !listed {
 			return nil
 		}
-		if current != old || !cut.proven(old) {
+		// Another writer may have published the original: its creator's
+		// proof is checked by the read that stages the replacement.
+		if current != old {
 			return ErrDenied
 		}
 		if c == nil {

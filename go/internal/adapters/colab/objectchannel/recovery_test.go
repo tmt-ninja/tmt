@@ -2,6 +2,7 @@ package objectchannel
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -96,4 +97,37 @@ func TestActualOwnerUploadKeepsUnknownOriginalAndVerifiesCommittedRawRanges(t *t
 	b := u.begin
 	serve(wire.ReadInput{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, Policy: b.Policy, PayloadBytes: size, PayloadSHA256: b.PayloadSHA256, Count: uint32(size)}, wire.ReadResult{TotalBytes: size, Bytes: chunk}, wire.DisclosedBytes{Length: uint32(size)})
 	check(t, <-done)
+
+	descriptor, err := u.descriptor.JSON()
+	check(t, err)
+	request := func(offset any, count uint64) []byte {
+		raw, err := json.Marshal(map[string]any{"method": "verify", "transferId": b.TransferID.String(), "base": u.base, "descriptor": json.RawMessage(descriptor), "offset": offset, "count": count})
+		check(t, err)
+		return raw
+	}
+	for _, bad := range [][]byte{request(nil, 1), request(0, 0), request(size, 1), request(1, size)} {
+		if _, err := owner.UploadRequest(t.Context(), bad); !errors.Is(err, ErrInvalid) {
+			t.Fatal("accepted invalid verify range", err)
+		}
+	}
+	raw := request(1, size-1)
+	part, err := wire.NewChunk(v.raw[1:])
+	check(t, err)
+	go func() {
+		out, err := owner.UploadRequest(t.Context(), raw)
+		var got struct {
+			Result, Bytes      string
+			Offset, TotalBytes uint64
+		}
+		if err == nil && (json.Unmarshal(out, &got) != nil || got.Result != "read" || got.Bytes != part.String() || got.Offset != 1 || got.TotalBytes != size) {
+			err = ErrInvalid
+		}
+		done <- err
+	}()
+	serve(wire.ReadInput{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, Policy: b.Policy, PayloadBytes: size, PayloadSHA256: b.PayloadSHA256, Offset: 1, Count: uint32(size - 1)}, wire.ReadResult{Offset: 1, TotalBytes: size, Bytes: part}, wire.DisclosedBytes{Offset: 1, Length: uint32(size - 1)})
+	check(t, <-done)
+	live.Store(false)
+	if _, err := owner.UploadRequest(t.Context(), raw); !errors.Is(err, ErrDenied) {
+		t.Fatal("verify survived revocation", err)
+	}
 }

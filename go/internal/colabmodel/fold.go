@@ -7,6 +7,7 @@ import (
 	json "encoding/json/v2"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type PagePolicy struct {
@@ -26,6 +27,10 @@ func (p *PagePolicy) apply(page string, s VerifiedStatement) error {
 				return ErrInvalid
 			}
 			p.Epoch = n
+			if v.Baseline.Title != nil {
+				title := *v.Baseline.Title
+				v.Baseline.Title = &title
+			}
 			p.Baseline = &v.Baseline
 		}
 	case StatementPageShare:
@@ -78,41 +83,116 @@ type grant struct {
 	revoked         bool
 }
 type Authority struct {
-	Space, Page string
-	Head        StatementHead
-	Policy      PagePolicy
-	policies    []PagePolicy
-	reductions  []reduction
-	seals       []VerifiedStatement
-	issuers     map[[2]string][]grant
-	revoked     map[string]VerifiedStatement
+	Space, Page  string
+	Head         StatementHead
+	Policy       PagePolicy
+	lastRelevant uint64
+	policies     []PagePolicy
+	reductions   []reduction
+	seals        []VerifiedStatement
+	issuers      map[[2]string][]grant
+	revoked      map[string]VerifiedStatement
 }
 
-func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
-	if !ValidGeneratedID(page) || len(log) == 0 {
+// VerifiedLog separates space-wide chain verification from the page-specific
+// policy fold. Its statements are private so one page cannot change another.
+type VerifiedLog struct {
+	space      string
+	statements []VerifiedStatement
+}
+
+func VerifyLog(space string, owner [32]byte, member OwnerMember, log [][]byte) (*VerifiedLog, error) {
+	if len(log) == 0 {
 		return nil, ErrInvalid
 	}
-	days := uint64(30)
-	a := &Authority{Space: space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}}
+	v := &VerifiedLog{space: space, statements: make([]VerifiedStatement, len(log))}
 	var prior *StatementHead
-	for _, raw := range log {
+	for i, raw := range log {
 		e, err := ParseStatementJSON(raw)
 		if err != nil {
 			return nil, err
 		}
-		s, err := e.VerifyNext(space, owner, prior)
-		if err != nil || a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
+		v.statements[i], err = e.VerifyNext(space, owner, prior)
+		if err != nil {
 			return nil, ErrInvalid
 		}
-		a.Head = s.Head
-		prior = &a.Head
-		a.policies = append(a.policies, a.Policy)
+		prior = &v.statements[i].Head
 	}
-	if a.Head.OwnerMember != member {
+	if prior.OwnerMember != member {
 		return nil, ErrInvalid
+	}
+	return v, nil
+}
+
+// MatchesHashes checks the ordered storage index against the verified chain.
+func (v *VerifiedLog) MatchesHashes(hashes [][32]byte) bool {
+	if len(hashes) != len(v.statements) {
+		return false
+	}
+	for i, h := range hashes {
+		if v.statements[i].Head.Hash != h {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *VerifiedLog) Head() StatementHead {
+	return v.statements[len(v.statements)-1].Head
+}
+
+func (v *VerifiedLog) Fold(page string) (*Authority, error) {
+	if v == nil || len(v.statements) == 0 || !ValidGeneratedID(page) {
+		return nil, ErrInvalid
+	}
+	days := uint64(30)
+	a := &Authority{Space: v.space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}, policies: make([]PagePolicy, 0, len(v.statements))}
+	for _, s := range v.statements {
+		if a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
+			return nil, ErrInvalid
+		}
+		if named := statementPage(s.Payload); named == "" || named == page {
+			a.lastRelevant = s.Head.Revision
+		}
+		a.Head = s.Head
+		a.policies = append(a.policies, a.Policy)
 	}
 	return a, nil
 }
+
+// Only a statement confined to one other page can be unrelated.
+// Membership, device and link changes always require fresh admission.
+func statementPage(payload any) string {
+	switch p := payload.(type) {
+	case StatementEpochAdvance:
+		return p.PageID
+	case StatementPageShare:
+		return p.PageID
+	case StatementPageHistory:
+		return p.PageID
+	case StatementRetention:
+		return p.PageID
+	case StatementPage:
+		return p.PageID
+	default:
+		return ""
+	}
+}
+
+// UnrelatedSince matches the bounded owner-append window. The verified
+// chain is contiguous, so the last relevant revision covers every gap.
+func (a *Authority) UnrelatedSince(cited uint64) bool {
+	return cited > 0 && cited <= a.Head.Revision && a.Head.Revision-cited <= 256 && cited >= a.lastRelevant
+}
+
+func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
+	v, err := VerifyLog(space, owner, member, log)
+	if err != nil {
+		return nil, err
+	}
+	return v.Fold(page)
+}
+
 func (a *Authority) enroll(s VerifiedStatement) error {
 	if err := a.retainCut(s); err != nil {
 		return err
@@ -198,6 +278,13 @@ func (a *Authority) Writer(chain *CertificateChain, device, namespace string, re
 	}
 	return cert, nil
 }
+
+// RevokedDevice reports a revocation in the verified current owner log.
+func (a *Authority) RevokedDevice(device string) bool {
+	_, ok := a.revoked[device]
+	return ok
+}
+
 func (a *Authority) AdmitFold(device string, hash [32]byte) bool {
 	revoke, ok := a.revoked[device]
 	return !ok || revoke.Payload.(StatementDeviceRevoke).ListsFold(hash)
@@ -216,13 +303,28 @@ func IssueCertificate(c Certificate, issuerHash, seed [32]byte) (*CertificateCha
 func (a *Authority) PublicationHead() PublicationHead {
 	return PublicationHead{strconv.FormatUint(a.Head.Revision, 10), hex.EncodeToString(a.Head.Hash[:])}
 }
+
+// RetainedPolicy selects the signed page policy before the next epoch.
+// The current head, writer reductions and revocations still govern reads.
+func (a *Authority) RetainedPolicy(epoch uint64) (PagePolicy, error) {
+	if epoch > 0 && epoch < a.Policy.Epoch && !a.Policy.Deleted && !a.Policy.CurrentHistory {
+		for i := len(a.policies) - 1; i >= 0; i-- {
+			if a.policies[i].Epoch == epoch {
+				return a.policies[i], nil
+			}
+		}
+	}
+	return PagePolicy{}, ErrInvalid
+}
+
 func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 	epoch := strconv.FormatUint(a.Policy.Epoch, 10)
+	// The client and Rust hash these JSON bytes in insertion order.
 	type item struct {
-		Cut       string `json:"cut"`
+		Page      string `json:"pageId"`
 		Epoch     string `json:"epoch"`
 		Namespace string `json:"namespace"`
-		Page      string `json:"pageId"`
+		Cut       string `json:"cut"`
 	}
 	list := make([]item, 0, len(cuts))
 	for _, cut := range cuts {
@@ -230,7 +332,7 @@ func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		list = append(list, item{binaryEncoding.EncodeToString(raw), epoch, cut.Namespace, a.Page})
+		list = append(list, item{Page: a.Page, Epoch: epoch, Namespace: cut.Namespace, Cut: binaryEncoding.EncodeToString(raw)})
 	}
 	raw, err := json.Marshal(list)
 	if err != nil {
@@ -383,4 +485,72 @@ func (a *Authority) AdmitsPrefix(cert Certificate, h ObjectHeader, hash [32]byte
 		}
 	}
 	return true
+}
+
+// PagePrincipal exposes the page's explicit grants without signing or encryption keys.
+type PagePrincipal struct {
+	ID      string   `json:"id"`
+	Role    string   `json:"role"`
+	Pages   []string `json:"pages"`
+	Revoked bool     `json:"revoked"`
+}
+
+func (a *Authority) PagePrincipals(kind string) []PagePrincipal {
+	out := []PagePrincipal{}
+	for k, history := range a.issuers {
+		if k[0] != kind {
+			continue
+		}
+		g := history[len(history)-1]
+		if slices.Contains(g.pages, a.Page) {
+			// Revocation clears the live role. Inspection still identifies
+			// the last role the owner assigned to this principal.
+			role := g.role
+			for i := len(history) - 2; g.revoked && role == "" && i >= 0; i-- {
+				role = history[i].role
+			}
+			out = append(out, PagePrincipal{k[1], role, slices.Clone(g.pages), g.revoked})
+		}
+	}
+	slices.SortFunc(out, func(a, b PagePrincipal) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Principal is one grant's current state in the verified owner log.
+type Principal struct {
+	Revision        uint64
+	Hash, Sign, Enc [32]byte
+	Pages           []string
+	Role            string
+	Revoked         bool
+}
+
+// Principal returns the grant enrolled as kind and ID, with its introducing
+// statement revision and hash.
+func (a *Authority) Principal(kind, id string) (Principal, bool) {
+	history := a.issuers[[2]string{kind, id}]
+	if len(history) == 0 {
+		return Principal{}, false
+	}
+	g := history[len(history)-1]
+	return Principal{history[0].revision, history[0].hash, g.sign, g.enc, slices.Clone(g.pages), g.role, g.revoked}, true
+}
+
+// LinkReader verifies a link device chain for reading this page now: the link
+// is live and lists the page, the page is shared by link or publicly, and the
+// chain is the link's certification at its introducing statement.
+func (a *Authority) LinkReader(chain *CertificateChain, now uint64) (Certificate, Principal, error) {
+	if chain == nil || a.Policy.Deleted || !a.Policy.Link && !a.Policy.Public {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	cert, err := chain.Certificate()
+	if err != nil || cert.Space != a.Space || cert.IssuerKind != "link" || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(cert.DeviceID) {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	p, ok := a.Principal("link", cert.IssuerID)
+	issued, valid := Decimal(cert.MembershipRevision, false)
+	if !ok || !valid || p.Revoked || issued != p.Revision || !slices.Contains(p.Pages, a.Page) || chain.Verify(p.Hash, cert, p.Sign) != nil {
+		return Certificate{}, Principal{}, ErrInvalid
+	}
+	return cert, p, nil
 }

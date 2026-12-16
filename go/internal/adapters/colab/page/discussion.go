@@ -1,8 +1,13 @@
 package page
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	wire "encoding/binary"
+	"encoding/json"
+	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
@@ -60,6 +65,7 @@ type Reply struct {
 	Body      string `json:"body"`
 }
 type Ask struct {
+	intentOnly  bool
 	Writer      string   `json:"writer"`
 	OperationID string   `json:"operationId"`
 	DeviceName  string   `json:"deviceName"`
@@ -272,6 +278,7 @@ func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask 
 			states = append(states, r)
 		}
 	}
+	a.intentOnly = len(states) == 0
 	slices.SortFunc(states, func(a, b Object) int { return cmp.Compare(integer(a["revision"]), integer(b["revision"])) })
 	transitions := map[string]string{"dispatching": "held accepted uncertain failed refused cancelled expired", "held": "accepted uncertain refused cancelled", "uncertain": "held accepted refused cancelled abandoned"}
 	for i, r := range states {
@@ -292,8 +299,7 @@ func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask 
 	return a
 }
 
-func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any, []string) {
-	latest := map[string]Comment{}
+func (c Conversations) eachAnswer(devices map[string]bool, visit func(Comment)) {
 	for _, thread := range c.Threads {
 		if thread.Deleted {
 			continue
@@ -302,29 +308,133 @@ func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any
 			if comment.Deleted || !devices[comment.Writer] || comment.QuestionID == "" {
 				continue
 			}
-			if prev, ok := latest[comment.QuestionID]; !ok || compareComment(prev, comment) < 0 {
-				latest[comment.QuestionID] = comment
-			}
+			visit(comment)
 		}
 	}
+}
+
+func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any, []string) {
+	rows, pending, _ := c.questionRows(registry, devices, nil, nil)
+	return rows, pending
+}
+
+func (c Conversations) questionRows(registry []any, devices map[string]bool, current map[string]*string, recorded map[colabstore.AnswerKey]*string) ([]any, []string, error) {
+	latest, earlier := map[string]Comment{}, map[string]Comment{}
+	c.eachAnswer(devices, func(comment Comment) {
+		slot := latest
+		form, bound := recorded[colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}]
+		if bound && !FormApplies(form, current[comment.QuestionID]) {
+			slot = earlier
+		}
+		if prev, ok := slot[comment.QuestionID]; !ok || compareComment(prev, comment) < 0 {
+			slot[comment.QuestionID] = comment
+		}
+	})
 	out := []any{}
 	pending := []string{}
 	for _, entry := range registry {
 		q := maps.Clone(object(entry))
 		id := str(q["id"])
-		if answer, ok := latest[id]; ok {
-			if q["state"] != "handled" {
+		for i, slot := range []map[string]Comment{earlier, latest} {
+			answer, ok := slot[id]
+			if !ok {
+				continue
+			}
+			body := answer.Body
+			var prompt any
+			if raw := recorded[colabstore.AnswerKey{Writer: answer.Writer, Message: answer.Id}]; raw != nil {
+				form, err := ParseForm([]byte(*raw))
+				if err != nil {
+					return nil, nil, err
+				}
+				body, prompt = form.selection(body), form.Prompt
+			}
+			text := []rune(strings.Join(strings.Fields(body), " "))
+			excerpt := string(text[:min(len(text), 200)])
+			ref := Object{"writer": answer.Writer, "id": answer.Id, "revision": answer.Revision}
+			if i == 0 {
+				q["earlierAnswer"] = Object{"answer": excerpt, "prompt": prompt, "answerRef": ref}
+				continue
+			}
+			if q["state"] == "open" {
 				q["state"] = "answered"
 			}
-			text := []rune(strings.Join(strings.Fields(answer.Body), " "))
-			q["answer"] = string(text[:min(len(text), 200)])
-			q["answeredAt"] = answer.At
-			q["answerRef"] = Object{"writer": answer.Writer, "id": answer.Id, "revision": answer.Revision}
+			q["answer"], q["answeredAt"], q["answerRef"] = excerpt, answer.At, ref
 		}
 		if q["state"] == "open" {
 			pending = append(pending, id)
 		}
 		out = append(out, q)
 	}
-	return out, pending
+	return out, pending, nil
+}
+
+// ErrThreadNotFound reports a status change naming no live thread on the page.
+var (
+	ErrThreadNotFound = errors.New("COLAB_THREAD_NOT_FOUND")
+	ErrThreadInactive = errors.New("COLAB_THREAD_INACTIVE")
+)
+
+// StatusEdit is one local-device Resolve or Reopen of an annotation thread.
+type StatusEdit struct {
+	Thread, ActionID, At string
+	Resolved             bool
+	AgentName            *string
+}
+
+// PrepareStatus freezes one immutable thread-status action from the local
+// writer. An unchanged status returns no publication. Labels grant no authority.
+func (o *Owner) PrepareStatus(ctx context.Context, v *View, w Writer, op string, e StatusEdit) (*Publication, Object, error) {
+	if !colabmodel.ValidGeneratedID(e.Thread) || !colabmodel.ValidGeneratedID(e.ActionID) {
+		return nil, nil, ErrInvalid
+	}
+	c := v.Conversations()
+	var target *Thread
+	for i := range c.Threads {
+		if c.Threads[i].Id != e.Thread {
+			continue
+		}
+		if target != nil {
+			return nil, nil, ErrInvalid
+		}
+		target = &c.Threads[i]
+	}
+	if target == nil {
+		return nil, nil, ErrThreadNotFound
+	}
+	if target.Deleted || target.Id == target.Writer && target.Anchor == nil {
+		return nil, nil, ErrThreadInactive
+	}
+	if target.Resolved == e.Resolved {
+		return nil, nil, nil
+	}
+	var previous any
+	if r, ok := target.Status["ref"].(Reference); ok {
+		previous = r
+	}
+	var agent any
+	if e.AgentName != nil {
+		agent = *e.AgentName
+	}
+	action := Object{"version": 1, "kind": "thread-status", "spaceId": c.SpaceID, "pageId": c.PageID, "epoch": c.Epoch,
+		"senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Local CLI", "at": e.At, "actionId": e.ActionID,
+		"thread": Reference{target.Writer, target.Id}, "previous": previous, "resolved": e.Resolved, "actor": "agent",
+		"agentName": agent, "recipients": []any{}}
+	// Validate the stored JSON shape, as the projection reads it.
+	raw, err := json.Marshal(action)
+	if err != nil {
+		return nil, nil, err
+	}
+	var stored Object
+	key := e.ActionID + ":thread-status"
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err = d.Decode(&stored); err != nil || colabschema.ValidateOwnRecord("messages", key, stored) != nil {
+		return nil, nil, ErrInvalid
+	}
+	p, err := o.PrepareOwn(ctx, v, w, op, []Record{{Root: "messages", Key: key, Value: stored}})
+	if err != nil || p == nil {
+		return nil, nil, cmp.Or(err, ErrInvalid)
+	}
+	return p, stored, nil
 }

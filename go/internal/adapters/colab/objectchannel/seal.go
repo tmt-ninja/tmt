@@ -61,8 +61,10 @@ func (w Writer) seal(filename string, plain []byte) (Upload, []byte, error) {
 	return u, raw, err
 }
 
-// Stored labels use the same bounded header checks as the browser. They
-// do not authorize a decoder or a preview.
+// MediaType is the stored label for these bytes, from the same bounded header
+// checks as the browser. It does not authorize a decoder or a preview.
+func MediaType(b []byte) string { return mediaType(b) }
+
 func mediaType(b []byte) string {
 	kind, w, h := raster(b)
 	if w > 0 && h > 0 && uint64(w)*uint64(h) <= 16_000_000 {

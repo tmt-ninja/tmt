@@ -1,0 +1,583 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// Post performs one private IPC operation, with no redirect or retry after
+// an uncertain write. Both ends of the dial must name the same owned socket.
+// ErrNotServing reports no serve listening on the root's private socket.
+var ErrNotServing = errors.New("COLAB_UNAVAILABLE")
+
+// Post sends one private local request to the running serve; with none
+// listening it reports ErrNotServing.
+func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+	code, raw, err := post(ctx, root, path, body)
+	if errors.Is(err, fs.ErrNotExist) || sys.SocketConnectionRefused(err) {
+		err = fmt.Errorf("%w: Colab is not serving; run tmt colab serve (%w)", ErrNotServing, err)
+	}
+	return code, raw, err
+}
+
+func post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+	dir := filepath.Join(root, "colab")
+	name := filepath.Join(dir, "door.sock")
+	check := func() (os.FileInfo, error) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() || info.Mode().Perm()&0077 != 0 || !sys.FileOwnedByEffectiveUser(info) {
+			return nil, os.ErrPermission
+		}
+		sock, err := os.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if sock.Mode().Type() != os.ModeSocket || sock.Mode().Perm()&0077 != 0 || !sys.FileOwnedByEffectiveUser(sock) {
+			return nil, os.ErrPermission
+		}
+		return sock, nil
+	}
+	first, err := check()
+	if err != nil {
+		return 0, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
+	defer cancel()
+	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", name)
+		if err != nil {
+			return nil, err
+		}
+		now, err := check()
+		if err != nil || !os.SameFile(first, now) {
+			conn.Close()
+			return nil, os.ErrPermission
+		}
+		return conn, nil
+	}}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost"+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	// A whole attachment read is the largest reply: 8 MiB of plaintext, in base64.
+	if resp.ContentLength < 0 || resp.ContentLength > ipcReplyBytes {
+		return 0, nil, colabstore.ErrCapacity
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
+	if err != nil || int64(len(raw)) != resp.ContentLength {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	return resp.StatusCode, raw, nil
+}
+
+// ipcReplyBytes bounds one local reply; it holds a base64 attachment read.
+const ipcReplyBytes = 12 << 20
+
+type Management struct {
+	Space     string `json:"space"`
+	Page      string `json:"page"`
+	Revision  string `json:"expectedRevision"`
+	ID        string `json:"operationId"`
+	Operation string `json:"operation"`
+	Payload   string `json:"payload"`
+	Actor     string `json:"actor,omitempty"`
+}
+type Create struct {
+	Page      string `json:"pageId"`
+	Title     string `json:"title"`
+	Source    string `json:"source"`
+	PageType  string `json:"pageType,omitempty"`
+	Publisher string `json:"publisherAgent,omitempty"`
+	Layout    object `json:"layout,omitempty"`
+	Recipient object `json:"creationRecipient,omitempty"`
+	Creator   object `json:"creator,omitempty"`
+	Project   string `json:"project,omitempty"`
+}
+
+func (s *Server) manage(ctx context.Context, raw []byte) (any, error) {
+	value, err := s.commitManagement(ctx, raw)
+	if err == nil {
+		// A management change may have advanced an epoch.
+		s.nudgeRekey()
+	}
+	var m Management
+	if err != nil || strict(raw, &m) != nil || m.Operation != "page.delete" {
+		return value, err
+	}
+	ack, ok := value.(object)
+	if !ok {
+		return value, nil
+	}
+	// The tombstone is committed: the page's file data is removed after the
+	// write lock is released, in one bounded request.
+	ack["storage"] = s.removePageFiles(ctx, m.Page)
+	return ack, nil
+}
+
+// removePageFiles removes a deleted page's object namespace through the
+// connected object peer. Without one, Remote frees it when it reconnects.
+func (s *Server) removePageFiles(ctx context.Context, page string) string {
+	client, _ := s.objects.Current()
+	if client == nil {
+		return "pending"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := client.RemoveNamespace(ctx, page, s.deletedPolicy)
+	switch {
+	case err == nil:
+		return "freed"
+	case errors.Is(err, objectchannel.ErrUnavailable):
+		return "pending"
+	}
+	return "unknown"
+}
+
+// deletedPolicy reads a page's deletion from the owner's verified catalog.
+func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.Policy, error) {
+	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return objectchannel.Policy{}, err
+	}
+	for _, p := range catalog.All {
+		if p.ID == page {
+			return objectchannel.Policy{Space: s.Space(), Deleted: p.Deleted}, nil
+		}
+	}
+	return objectchannel.Policy{}, colabstore.ErrDenied
+}
+
+func (s *Server) commitManagement(ctx context.Context, raw []byte) (any, error) {
+	var m Management
+	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
+		return nil, colabstore.ErrInvalid
+	}
+	payload, ok := colabmodel.Binary(m.Payload, 3<<20)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	if m.Revision != catalog.Revision && !(m.Operation == "page.create" && m.Revision == "0" && catalog.Revision == "1") {
+		return nil, colabstore.ErrConflict
+	}
+	if m.Operation == "agent.create" {
+		var agent savedAgent
+		if strict(payload, &agent) != nil || !agent.valid() || m.ID != workID("agent-page", m.Space, agent.ID) || m.Page != newPageID(m.Space, m.ID) {
+			return nil, colabstore.ErrInvalid
+		}
+		// A manual binding may have landed since the roster was read.
+		for _, id := range catalog.IDs {
+			v, err := s.owner.Read(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if boundAgent(v).ID == agent.ID {
+				return nil, page.ErrAgentTaken
+			}
+		}
+		who := agent.identity()
+		content := object{"meta": object{"title": agent.Name, "pageType": "blocks", "owner": who, "agent": who}, "html": "", "blocks": object{}}
+		if err := s.owner.Create(ctx, m.Page, s.local, content); err != nil {
+			return nil, err
+		}
+		return object{"pageId": m.Page}, nil
+	}
+	if m.Operation == "page.create" {
+		var create Create
+		if strict(payload, &create) != nil || create.Page != m.Page || create.Title == "" || len(create.Title) > 256<<10 || len(create.Source) > 2<<20 {
+			return nil, colabstore.ErrInvalid
+		}
+		meta := object{"title": create.Title}
+		content := object{"meta": meta, "html": create.Source}
+		if create.Publisher != "" {
+			meta["publisherAgent"] = create.Publisher
+			meta["originalAuthor"] = create.Publisher
+		}
+		if create.Recipient != nil {
+			meta["creationRecipient"] = create.Recipient
+		}
+		if create.Creator != nil {
+			if _, supplied := create.Creator["attribution"]; supplied || create.PageType != "" {
+				return nil, colabstore.ErrInvalid
+			}
+			attribute(create.Creator, s.local.ID)
+			meta["creator"] = create.Creator
+		}
+		if create.Layout != nil {
+			meta["layout"] = create.Layout["kind"]
+			if reason := create.Layout["reason"]; reason != nil {
+				meta["layoutReason"] = reason
+			}
+		}
+		if create.PageType != "" {
+			if create.Source != "" || create.Layout != nil {
+				return nil, colabstore.ErrInvalid
+			}
+			meta["pageType"] = create.PageType
+			switch create.PageType {
+			case "blocks":
+				content["blocks"] = object{}
+			case "shell":
+				meta["shell"] = object{"version": json.Number("1"), "items": object{}, "order": []any{}}
+			default:
+				return nil, colabstore.ErrInvalid
+			}
+		}
+		if err = s.owner.CreateIn(ctx, m.Page, s.local, content, create.Project); err != nil {
+			return nil, err
+		}
+		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.Page)
+		if err != nil {
+			return nil, err
+		}
+		head := snap.Authority.Head
+		return object{"operationId": m.ID, "membershipHead": object{"revision": number(head.Revision), "statementHash": encode(head.Hash[:])}}, nil
+	}
+	if m.Operation == "link.add" || m.Operation == "link.remove" {
+		return s.changeLink(ctx, m, payload)
+	}
+	if m.Operation == "member.add" || m.Operation == "member.remove" || m.Operation == "member.role" {
+		return s.changeMember(ctx, m, payload)
+	}
+	var fields object
+	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {
+		return nil, colabstore.ErrInvalid
+	}
+	delete(fields, "pageId")
+	v, err := s.owner.Read(ctx, m.Page)
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	if m.Operation == "epoch.advance" && len(fields) == 0 {
+		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
+	} else {
+		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields)
+	}
+	if err == nil {
+		// Archiving changes editing rights without ending read access or
+		// changing the epoch. Reopen only this page on the new policy.
+		var resyncPage string
+		if m.Operation == "page.archive" || m.Operation == "page.unarchive" {
+			resyncPage = m.Page
+		}
+		s.refreshPeers(ctx, "", resyncPage)
+		switch m.Operation {
+		case "page.share":
+			// A narrowing also revokes links and advances epochs: the
+			// acknowledgment is the head its last statement made.
+			return managementAck(m.ID, json.RawMessage(data))
+		case "page.history", "page.archive", "page.unarchive", "page.delete":
+			return transitionAck(m.ID, data)
+		}
+	}
+	return json.RawMessage(data), err
+}
+
+// refreshPeers runs under the hub lock after membership changes. A link
+// can rotate more pages than the request names. Tell remaining paired
+// owners to reopen on the new epoch instead of resuming their old cursors.
+func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string) {
+	for p := range s.peers {
+		if revoked != "" && p.device.ID == revoked {
+			p.conn.CloseNow()
+			continue
+		}
+		if p.scope.Page == "" {
+			continue
+		}
+		err := p.admit(ctx, p.scope)
+		if err == nil {
+			if p.scope.Page != resyncPage {
+				continue
+			}
+			_ = p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"})
+		} else if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
+			_ = p.send(p.scope, "error", object{"code": "STALE_EPOCH"})
+		}
+		p.conn.CloseNow()
+	}
+}
+
+func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
+	var req struct {
+		Version int             `json:"version"`
+		Action  string          `json:"action"`
+		Job     json.RawMessage `json:"signedJob"`
+		Packet  string          `json:"packet"`
+		Chain   string          `json:"chain"`
+	}
+	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" {
+		return nil, colabstore.ErrInvalid
+	}
+	job, err := colabmodel.ParseJob(req.Job)
+	m := job.Manifest
+	if err != nil || m.Evidence == nil || m.StreamID != s.local.ID || m.SpaceID != s.Space() {
+		return nil, colabstore.ErrDenied
+	}
+	chain, ok := colabmodel.Binary(req.Chain, 8192)
+	if !ok || digest(chain) != m.Evidence.ChainHash {
+		return nil, colabstore.ErrInvalid
+	}
+	packet, ok := colabmodel.Binary(req.Packet, m.PacketBytes)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	base, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
+	if err != nil {
+		return nil, err
+	}
+	if base.Devices[s.local.ID] == nil {
+		return nil, colabstore.ErrDenied
+	}
+	current, err := base.Devices[s.local.ID].JSON()
+	if err != nil || !bytes.Equal(chain, current) {
+		return nil, colabstore.ErrDenied
+	}
+	data, accepted, err := s.owner.Store.Publish(ctx, s.owner.Key, base, job, packet)
+	if err != nil {
+		return nil, err
+	}
+	var out colabstore.Outcome
+	if err = json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	if accepted == colabstore.New && out.Status == "committed" {
+		s.announce(ctx, m)
+		s.combineOwnTail(ctx, m.PageID)
+	}
+	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
+}
+
+var ErrUnavailable = errors.New("Colab serve is unavailable")
+
+func transitionAck(operation string, data []byte) (object, error) {
+	// The store retains the signed transition. Only its public head
+	// belongs in a management acknowledgment.
+	var receipt struct{ Statements []json.RawMessage }
+	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) != 1 {
+		return nil, colabstore.ErrInvalid
+	}
+	stmt, e := colabmodel.ParseStatementJSON(receipt.Statements[0])
+	if e != nil {
+		return nil, e
+	}
+	revision, e := stmt.Revision()
+	if e != nil {
+		return nil, e
+	}
+	hash, e := stmt.Hash()
+	if e != nil {
+		return nil, e
+	}
+	return object{"operationId": operation, "membershipHead": colabmodel.PublicationHead{Revision: number(revision), StatementHash: encode(hash[:])}}, nil
+}
+
+// linkPayload is a management link: its seed is borrowed only to derive keys.
+type linkPayload struct {
+	LinkID string   `json:"linkId"`
+	Role   string   `json:"role"`
+	Pages  []string `json:"pages"`
+	Seed   string   `json:"seed"`
+}
+
+func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
+	seed, ok := colabmodel.Binary(l.Seed, 32)
+	if !ok || len(seed) != 32 || !slices.Contains(l.Pages, page) {
+		return nil, colabstore.ErrInvalid
+	}
+	spec := &colabstore.LinkSpec{ID: l.LinkID, Role: l.Role, Pages: l.Pages, Seed: [32]byte(seed)}
+	clear(seed)
+	return spec, nil
+}
+
+// changeLink applies link.add or link.remove (with an optional replacement)
+// under the held writer and hub locks, then rechecks every open scope.
+func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+	expected, ok := colabmodel.Decimal(m.Revision, false)
+	if !ok || len(payload) > 64<<10 {
+		return nil, colabstore.ErrInvalid
+	}
+	var remove string
+	var add *colabstore.LinkSpec
+	var err error
+	if m.Operation == "link.add" {
+		var l linkPayload
+		if strict(payload, &l) != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		if add, err = l.spec(m.Page); err != nil {
+			return nil, err
+		}
+	} else {
+		var r struct {
+			LinkID      string       `json:"linkId"`
+			Pages       []string     `json:"pages"`
+			Replacement *linkPayload `json:"replacement"`
+		}
+		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
+			return nil, colabstore.ErrInvalid
+		}
+		remove = r.LinkID
+		if r.Replacement != nil {
+			if add, err = r.Replacement.spec(m.Page); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if add != nil {
+		defer clear(add.Seed[:])
+	}
+	data, err := s.owner.ChangeLink(ctx, m.ID, expected, remove, add, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, err
+	}
+	s.refreshPeers(ctx, "", "")
+	var receipt struct{ Statements []json.RawMessage }
+	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
+		return nil, colabstore.ErrInvalid
+	}
+	last := receipt.Statements[len(receipt.Statements)-1]
+	ack, err := transitionAck(m.ID, []byte(`{"statements":[`+string(last)+`]}`))
+	if err != nil {
+		return nil, err
+	}
+	ack["statements"] = len(receipt.Statements)
+	return ack, nil
+}
+
+// changeMember applies a browser member change on the pages it names,
+// which include the managed page.
+func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+	expected, ok := colabmodel.Decimal(m.Revision, false)
+	if !ok || len(payload) > 16<<10 {
+		return nil, colabstore.ErrInvalid
+	}
+	var req struct {
+		MemberID string   `json:"memberId"`
+		Role     string   `json:"role"`
+		SignKey  string   `json:"signKey"`
+		EncKey   string   `json:"encKey"`
+		Pages    []string `json:"pages"`
+	}
+	if strict(payload, &req) != nil || !slices.Contains(req.Pages, m.Page) {
+		return nil, colabstore.ErrInvalid
+	}
+	c := colabstore.MemberChange{Operation: m.Operation, ID: req.MemberID, Role: req.Role, Pages: req.Pages}
+	if m.Operation == "member.add" {
+		sign, okSign := colabmodel.Binary(req.SignKey, 32)
+		enc, okEnc := colabmodel.Binary(req.EncKey, 32)
+		if !okSign || !okEnc || len(sign) != 32 || len(enc) != 32 {
+			return nil, colabstore.ErrInvalid
+		}
+		c.Sign, c.Enc = [32]byte(sign), [32]byte(enc)
+	} else if req.SignKey != "" || req.EncKey != "" || m.Operation == "member.remove" && req.Role != "" {
+		return nil, colabstore.ErrInvalid
+	}
+	data, err := s.owner.ChangeMember(ctx, m.ID, expected, c, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, err
+	}
+	s.refreshPeers(ctx, "", "")
+	return managementAck(m.ID, json.RawMessage(data))
+}
+
+// combineOwnTail is best effort: the write is already durable, and the next
+// write tries again. Open pages are told which checkpoints it stored.
+func (s *Server) combineOwnTail(ctx context.Context, page string) {
+	if s.combineLocal(ctx, page) {
+		s.announceCheckpoints(ctx, page, s.local.ID)
+	}
+}
+
+func (s *Server) combineLocal(ctx context.Context, page string) bool {
+	v, err := s.owner.Read(ctx, page)
+	if err != nil {
+		return false
+	}
+	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
+	if err == nil && !combined {
+		s.rememberHTML(page, v)
+	}
+	return err == nil && combined
+}
+
+// announceCheckpoint names a browser's newly stored checkpoint once it is
+// the stream's latest paired checkpoint in its namespace, as Rust's
+// announce_checkpoint does; the caller holds the hub.
+func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string, ns colabstore.Namespace, seq uint64) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
+	if err != nil || snap.Streams[stream] == nil {
+		return
+	}
+	cp, ok := snap.Streams[stream].Checkpoints[ns]
+	if !ok || cp.Sequence != seq {
+		return
+	}
+	s.notifyCheckpoint(cp)
+}
+
+// notifyCheckpoint sends only the signed cut identity under the hub lock.
+// A subscriber learns the contents through verified catch-up.
+func (s *Server) notifyCheckpoint(cp colabstore.Envelope) {
+	sc := scope{s.Space(), cp.Stream.Page, number(cp.Stream.Epoch)}
+	for q := range s.peers {
+		if q.scope == sc && q.subscribed {
+			if err := q.send(sc, "checkpoint", object{"streamId": cp.Stream.ID, "namespace": string(cp.Namespace), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])}); err != nil {
+				q.conn.CloseNow()
+			}
+		}
+	}
+}
+
+// announceCheckpoints names one writer's stored checkpoints to every
+// subscribed page socket; the caller holds the hub. The notice grants
+// nothing: no cut or cursor moves.
+func (s *Server) announceCheckpoints(ctx context.Context, page, stream string) {
+	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, page)
+	if err != nil || snap.Streams[stream] == nil {
+		return
+	}
+	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+		if cp, ok := snap.Streams[stream].Checkpoints[ns]; ok {
+			s.notifyCheckpoint(cp)
+		}
+	}
+}

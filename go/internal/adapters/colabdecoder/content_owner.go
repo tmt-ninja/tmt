@@ -2,6 +2,7 @@ package colabdecoder
 
 import (
 	"encoding/json"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"reflect"
 	"slices"
@@ -156,6 +157,8 @@ func (o *Owner) baseline(view object, initial bool, stop func() bool) ([]byte, [
 }
 
 type ContentEdit struct {
+	Attachments        *colabmodel.DocumentAttachmentChange
+	Receipt            *colabschema.BlockReceipt
 	Source             string
 	PublisherAgent     *string
 	Layout, Structured object
@@ -179,6 +182,9 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	if edit.PublisherAgent != nil {
 		req["publisher_agent"] = *edit.PublisherAgent
 	}
+	if edit.Attachments != nil {
+		req["attachments"] = edit.Attachments
+	}
 	if edit.Layout != nil {
 		req["layout"] = edit.Layout
 	}
@@ -194,7 +200,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 		return nil, nil, err
 	}
 	base = asObject(req["expected_base"])
-	expected, err := editedView(base, req)
+	expected, err := editedView(base, req, edit.Receipt)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -64,6 +64,22 @@ func TestExchangeDoesNotWaitForQuietStderr(t *testing.T) {
 	}
 }
 
+func TestReceiveOnlyChildGetsEOFBeforeReadiness(t *testing.T) {
+	f := newFixture(t, `if read -r line; then exit 1; fi; echo ready`)
+	deadline := time.Now().Add(startBudget)
+	ch, err := invoke.StartLineChannel(invoke.LineChannelOptions{
+		Program: filepath.Join(f.dir, "child"), Deadline: deadline, MaxFrameBytes: 64, CloseInput: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, readErr := ch.Receive(deadline, nil)
+	out, closeErr := ch.Close(deadline, nil)
+	if readErr != nil || string(line) != "ready" || closeErr != nil || !out.Status.Success() {
+		t.Fatalf("receive %q, %v, close %+v, %v", line, readErr, out, closeErr)
+	}
+}
+
 func TestExchangesAnswerInOrderAndCloseReturnsStatusAndStderr(t *testing.T) {
 	channel, _ := startChannel(t, `while IFS= read -r line; do printf 'got %s\n' "$line"; printf e >&2; done; exit 3`, 64)
 	for _, request := range []string{"one", "two", ""} {

@@ -1,0 +1,333 @@
+package colabcmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+func manualState(meta object) any {
+	if meta["pageType"] == "shell" {
+		return nil
+	}
+	if state, ok := meta["pageState"].(string); ok {
+		return state
+	}
+	return "todo"
+}
+
+// Read only direct children. Archived links stay in order but do not
+// contribute to progress. An unavailable state cannot count as done.
+func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+	meta, _ := v.Content["meta"].(object)
+	state := manualState(meta)
+	if list && state == nil {
+		return colabstore.ErrInvalid
+	}
+	epoch, head := v.ReadHead()
+	rows := map[string]colabstore.CatalogPage{}
+	for _, row := range catalog.Pages {
+		rows[row.ID] = row
+	}
+	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
+		return colabstore.ErrConflict
+	}
+	work, _ := meta["work"].(object)
+	children := []any{}
+	if work != nil {
+		var err error
+		children, err = colabschema.WorkChildren(work)
+		if err != nil {
+			return err
+		}
+	}
+	subpages := []object{}
+	counts := map[string]int{"total": 0, "done": 0, "todo": 0, "inProgress": 0, "unknown": 0}
+	for _, key := range children {
+		child := key.(string)
+		row, known := rows[child]
+		item := object{"pageId": child, "archived": row.Archived, "state": nil, "title": nil}
+		if known {
+			cv, err := o.Read(ctx, child)
+			if err == nil {
+				if cv.Revision != row.Revision {
+					return colabstore.ErrConflict
+				}
+				cm, _ := cv.Content["meta"].(object)
+				item["state"] = manualState(cm)
+				if !row.Archived {
+					item["title"] = cm["title"]
+				}
+			} else if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		subpages = append(subpages, item)
+		if row.Archived {
+			continue
+		}
+		counts["total"]++
+		switch item["state"] {
+		case "done":
+			counts["done"]++
+		case "in-progress":
+			counts["inProgress"]++
+		case "todo":
+			counts["todo"]++
+		default:
+			counts["unknown"]++
+		}
+	}
+	token, err := o.Store.ListToken(ctx)
+	if err != nil {
+		return err
+	}
+	if token != catalog.Token {
+		return colabstore.ErrConflict
+	}
+	var out object
+	if list {
+		stage := "in-progress"
+		if counts["total"] == 0 {
+			stage = "discussion"
+		} else if counts["total"] == counts["done"] {
+			stage = "done"
+		}
+		out = object{"spaceId": catalog.Space, "pageId": id, "title": meta["title"], "epoch": epoch, "membershipHead": head, "revision": v.Revision, "children": children, "subpages": subpages, "progress": counts, "stage": stage}
+		if summary := work["summary"]; summary != nil {
+			out["summary"] = summary
+		}
+		if !c.json {
+			if _, err := fmt.Fprintf(c.out, "%s  %s (%d/%d done)\n", meta["title"], stage, counts["done"], counts["total"]); err != nil {
+				return err
+			}
+			for _, item := range subpages {
+				if _, err := fmt.Fprintln(c.out, item["pageId"], item["title"], item["state"]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	} else {
+		row := rows[id]
+		if err := o.Store.LoadWorkStatus(ctx, &row); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		var detail object
+		if err = json.Unmarshal(raw, &detail); err != nil {
+			return err
+		}
+		detail["title"], detail["state"], detail["progress"] = meta["title"], state, counts
+		if progress := serve.SectionProgress(v); progress != nil && !row.Archived {
+			detail["sectionProgress"] = progress
+		}
+		if rows[id].Archived {
+			detail["title"] = nil
+		}
+		if state == nil {
+			detail["progress"] = nil
+		}
+		for _, key := range []string{"owner", "priority", "next", "blocked", "team", "agent", "icon"} {
+			if value, ok := meta[key]; ok {
+				detail[key] = value
+			}
+		}
+		out = v.ManagementDetail()
+		out["page"] = detail
+		if !c.json {
+			_, err = fmt.Fprintln(c.out, id, detail["title"], state)
+			return err
+		}
+	}
+	path := "/colab/p/" + catalog.ShortID(id)
+	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	if door.Origin != "" {
+		out["link"], out["shortLink"] = door.Origin+path, door.Origin+path
+		if door.Devices != nil {
+			out["paired"] = *door.Devices > 0
+		}
+		if door.Devices == nil || *door.Devices == 0 {
+			out["next"] = []string{"tmt remote pair"}
+		}
+	}
+	return c.print(out)
+}
+
+// work changes a page's sub-pages or summary. Create makes the page first, so a
+// refused attach leaves it and says how to finish.
+func (c *command) work(ctx context.Context, group, verb, selector string, args []string) error {
+	flags := map[string]string{}
+	var positional []string
+	for len(args) > 0 {
+		name := args[0]
+		args = args[1:]
+		if name == "--html" {
+			flags[name] = "true"
+			continue
+		}
+		if !strings.HasPrefix(name, "--") {
+			positional = append(positional, name)
+			continue
+		}
+		if _, duplicate := flags[name]; duplicate || len(args) == 0 {
+			return colabstore.ErrInvalid
+		}
+		flags[name], args = args[0], args[1:]
+	}
+	allowed := map[string][]string{
+		"subpage attach": {"--before", "--expected-revision"}, "subpage move": {"--before", "--expected-revision"},
+		"subpage detach": {"--expected-revision"}, "subpage create": {"--title", "--html"},
+		"summary set": {"--line1", "--line2", "--expected-revision"}, "summary clear": {"--expected-revision"},
+	}[group+" "+verb]
+	children := 1
+	if group == "summary" || verb == "create" {
+		children = 0
+	}
+	if allowed == nil || len(positional) != children {
+		return colabstore.ErrInvalid
+	}
+	for name := range flags {
+		if !slices.Contains(allowed, name) {
+			return colabstore.ErrInvalid
+		}
+	}
+	var id string
+	resolved := map[string]string{}
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		if id, err = resolvePage(catalog, selector); err != nil {
+			return err
+		}
+		for _, name := range []string{"child", "--before"} {
+			named := flags[name]
+			if name == "child" && len(positional) == 1 {
+				named = positional[0]
+			}
+			if named == "" {
+				continue
+			}
+			full, err := resolvePage(catalog, named)
+			if err != nil {
+				return fmt.Errorf("%w: %s is not a page of this space, or cannot be read now", serve.ErrLinkRefused, named)
+			}
+			resolved[name] = full
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	body := object{}
+	action := group + "." + verb
+	switch action {
+	case "summary.set":
+		if flags["--line1"] == "" && flags["--line2"] == "" {
+			return colabstore.ErrInvalid
+		}
+		body["line1"], body["line2"] = flags["--line1"], flags["--line2"]
+	case "summary.clear":
+	case "subpage.create":
+		return c.createSubpage(ctx, id, flags["--title"], flags["--html"] != "")
+	default:
+		body["pageId"] = resolved["child"]
+		if before, ok := resolved["--before"]; ok {
+			body["before"] = before
+		}
+	}
+	return c.structured(ctx, id, flags["--expected-revision"], "work", action, body, object{})
+}
+
+func (c *command) createSubpage(ctx context.Context, parent, title string, html bool) error {
+	title = strings.TrimSpace(title)
+	if title == "" || strings.ContainsAny(title, "\r\n") || !utf8.ValidString(title) || len(title) > 256<<10 {
+		return colabstore.ErrInvalid
+	}
+	// Refuse what the attach would refuse before a page exists.
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		ok, err := serve.CanAttach(ctx, o, parent, newID(), true)
+		if err == nil && !ok {
+			err = serve.ErrLinkRefused
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	req := serve.Create{Page: newID(), Title: title, PageType: "blocks"}
+	if html {
+		req.PageType, req.Layout = "", object{"kind": "column"}
+		req.Source = "<h1>" + htmlEscaper.Replace(title) + "</h1>\n"
+	}
+	created, err := c.commitCreation(ctx, req)
+	if err != nil {
+		return err
+	}
+	var receipt bytes.Buffer
+	out := c.out
+	c.out = &receipt
+	err = c.structured(ctx, parent, "", "work", "subpage.attach", object{"pageId": req.Page}, object{})
+	c.out = out
+	if err != nil {
+		return fmt.Errorf("%w The page %s was created; finish with: tmt colab subpage attach %s %s", err, req.Page, parent, req.Page)
+	}
+	result := object{}
+	if err := json.Unmarshal(receipt.Bytes(), &result); err != nil {
+		return err
+	}
+	result["childPage"], result["title"] = req.Page, title
+	for _, key := range []string{"path", "link", "shortLink", "paired", "next"} {
+		result[key] = created[key]
+	}
+	return c.print(result)
+}
+
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+
+// reclaim discards a page's content history: the current page is kept and
+// the edits and deleted text behind it can no longer be recovered.
+func (c *command) reclaim(ctx context.Context, selector string, args []string) error {
+	discard, yes := slices.Contains(args, "--discard-content-history"), slices.Contains(args, "--yes")
+	if len(args) != 2 || !discard || !yes {
+		if discard && !yes && len(args) == 1 {
+			return errors.New("COLAB_CONFIRMATION_REQUIRED")
+		}
+		return errors.New("invalid Colab command")
+	}
+	var id string
+	if err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err == nil {
+			id, err = resolvePage(catalog, selector)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	report, err := serve.Reclaim(ctx, c.root, c.exe, id)
+	if err != nil {
+		return err
+	}
+	if !c.json {
+		_, err = fmt.Fprintf(c.out, "Discarded the content history of %s; freed %d compressed bytes.\n", id, report.Freed)
+		return err
+	}
+	return c.print(report)
+}

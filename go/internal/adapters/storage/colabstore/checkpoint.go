@@ -19,6 +19,10 @@ func (s *Store) Checkpoint(ctx context.Context, e Envelope, signer *string) (Acc
 		return 0, err
 	}
 	defer tx.Rollback()
+	return s.commitCheckpoint(ctx, tx, e, signer)
+}
+
+func (s *Store) commitCheckpoint(ctx context.Context, tx *sql.Tx, e Envelope, signer *string) (Accepted, error) {
 	result, err := checkpointIn(ctx, tx, e, signer)
 	if err != nil || result == Replay {
 		return result, err
@@ -44,7 +48,7 @@ func (s *Store) Checkpoint(ctx context.Context, e Envelope, signer *string) (Acc
 		return 0, err
 	}
 	if paired {
-		s.reclaim(ctx)
+		s.ReclaimFreePages(ctx)
 	}
 	return New, nil
 }
@@ -98,25 +102,56 @@ func checkpointIn(ctx context.Context, tx *sql.Tx, e Envelope, signer *string) (
 	return New, nil
 }
 
-func pruneCheckpointPrefix(ctx context.Context, tx *sql.Tx, args []any) error {
-	// Fold anchors keep the original update at the checkpoint's sequence.
+// Estimates and commits use the same predicates. An owner fold keeps the
+// original receipt at the cut, and pinned checkpoints are never candidates.
+const (
+	receiptCandidates    = "page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?4 OR NOT ?5)"
+	checkpointCandidates = "page=?1 AND epoch=?2 AND stream=?3 AND seq<?4 AND pinned=0"
+)
+
+func pruneArgs(ctx context.Context, tx *sql.Tx, args []any) ([]any, error) {
 	var anchored bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoints
-		WHERE page=?1 AND epoch=?2 AND stream=?3 AND seq=?4 AND signer IS NOT NULL AND payload IS NOT NULL)`,
-		args...).Scan(&anchored); err != nil {
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoints
+ WHERE page=?1 AND epoch=?2 AND stream=?3 AND seq=?4 AND signer IS NOT NULL AND payload IS NOT NULL)`, args...).Scan(&anchored)
+	return append(args, anchored), err
+}
+
+func pruneCheckpointPrefix(ctx context.Context, tx *sql.Tx, args []any) error {
+	receipts, err := pruneArgs(ctx, tx, args)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE receipts SET payload=NULL
-		WHERE page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?4 OR NOT ?5)`,
-		append(args, anchored)...); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE receipts SET payload=NULL WHERE "+receiptCandidates, receipts...); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE checkpoints SET payload=NULL
-		WHERE page=?1 AND epoch=?2 AND stream=?3 AND seq<?4 AND pinned=0`, args...)
+	_, err = tx.ExecContext(ctx, "UPDATE checkpoints SET payload=NULL WHERE "+checkpointCandidates, args...)
 	return err
 }
 
-func (s *Store) reclaim(ctx context.Context) {
+// Count only already covered content, never speculative compression savings.
+func eligibleHistory(ctx context.Context, tx *sql.Tx, stream Stream) (int64, error) {
+	var cut sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT max(c.seq) FROM checkpoints c
+ JOIN checkpoints o USING(page,epoch,stream,seq)
+ JOIN receipts r USING(page,epoch,stream,seq)
+ WHERE c.page=? AND c.epoch=? AND c.stream=? AND c.namespace='content' AND o.namespace='own'
+ AND c.payload IS NOT NULL AND o.payload IS NOT NULL AND r.hash=c.head AND r.hash=o.head`, stream.Page, stream.epochKey(), stream.ID).Scan(&cut)
+	if err != nil || !cut.Valid {
+		return 0, err
+	}
+	args, err := pruneArgs(ctx, tx, []any{stream.Page, stream.epochKey(), stream.ID, cut.String})
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(length(payload)),0) FROM (
+ SELECT payload FROM receipts WHERE namespace='content' AND `+receiptCandidates+`
+ UNION ALL SELECT payload FROM checkpoints WHERE namespace='content' AND `+checkpointCandidates+")", args...).Scan(&total)
+	return total, err
+}
+
+// ReclaimFreePages returns up to 64 free database pages after a committed cleanup.
+func (s *Store) ReclaimFreePages(ctx context.Context) {
 	// Bound best-effort physical reclaim after commit. SQLite yields one row
 	// per page, so drain the statement even though the row values are unused.
 	rows, err := s.db.QueryContext(ctx, "PRAGMA incremental_vacuum(64)")

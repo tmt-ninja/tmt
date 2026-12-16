@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -253,4 +256,193 @@ func historicalStatementPage(raw []byte) string {
 	default:
 		return ""
 	}
+}
+
+// TodoNumbers only discloses labels already issued for the requested
+// page and blocks. A caller cannot reserve numbers by guessing block IDs.
+func (s *Store) TodoNumbers(ctx context.Context, key *Keyring, page string, blocks []string) (map[string]string, error) {
+	if !colabmodel.ValidGeneratedID(page) || blocks == nil || len(blocks) > 2048 {
+		return nil, ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, id := range blocks {
+		if !colabmodel.ValidGeneratedID(id) || seen[id] {
+			return nil, ErrInvalid
+		}
+		seen[id] = true
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pages WHERE page=?)", page).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrInvalid
+	}
+	if _, err := readLog(ctx, tx, key, page); err != nil {
+		return nil, err
+	}
+	lookup, err := tx.PrepareContext(ctx, "SELECT prefix,n FROM work_numbers WHERE item=?")
+	if err != nil {
+		return nil, err
+	}
+	defer lookup.Close()
+	numbers := map[string]string{}
+	for _, block := range blocks {
+		var prefix string
+		var n int64
+		err := lookup.QueryRowContext(ctx, page+":"+block).Scan(&prefix, &n)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		numbers[block] = prefix + "-" + strconv.FormatInt(n, 10)
+	}
+	return numbers, nil
+}
+
+func allocateTodos(ctx context.Context, tx *sql.Tx, page string, blocks []string) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	if len(blocks) > 2048 {
+		return ErrInvalid
+	}
+	var project sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT (SELECT project FROM page_projects WHERE page=? ORDER BY project LIMIT 1)", page).Scan(&project); err != nil {
+		return err
+	}
+	for _, id := range blocks {
+		if !colabmodel.ValidGeneratedID(id) {
+			return ErrInvalid
+		}
+		if err := allocateWorkNumber(ctx, tx, page+":"+id, project); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WorkSource is the first configured repository and release filter in
+// project order. The two settings can come from different projects.
+type WorkSource struct{ Repository, Prefix string }
+
+func (s *Store) WorkSource(ctx context.Context, page string) (WorkSource, error) {
+	var src WorkSource
+	err := s.db.QueryRowContext(ctx, `WITH settings AS (
+ SELECT p.project, m.repository,m.release_tag_prefix FROM page_projects p JOIN project_meta m ON m.name=p.project WHERE p.page=?)
+ SELECT COALESCE((SELECT repository FROM settings WHERE repository IS NOT NULL ORDER BY project LIMIT 1),''),
+ COALESCE((SELECT release_tag_prefix FROM settings WHERE release_tag_prefix IS NOT NULL ORDER BY project LIMIT 1),'')`, page).Scan(&src.Repository, &src.Prefix)
+	return src, err
+}
+
+func (s *Store) SetRepository(ctx context.Context, name, repo string) error {
+	if !ValidProject(name) || repo != "" && (!repositoryName.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..")) {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "UPDATE project_meta SET repository=NULLIF(?, '') WHERE name=?", repo, name)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return ErrInvalid
+	}
+	// Title matches from the old repository no longer describe these pages.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM work_status_cache WHERE page IN (SELECT page FROM page_projects WHERE project=?)`, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+var repositoryName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,99}$`)
+
+func (s *Store) TitleExclusions(ctx context.Context, item, repo string, number int64, ignore bool) ([]int64, error) {
+	repo = strings.ToLower(repo)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if number > 0 {
+		if ignore {
+			_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO work_title_exclusions SELECT ?1,?2,?3 WHERE (SELECT count(*) FROM work_title_exclusions WHERE item=?1 AND repo=?2)<20`, item, repo, number)
+		} else {
+			_, err = tx.ExecContext(ctx, "DELETE FROM work_title_exclusions WHERE item=? AND repo=? AND number=?", item, repo, number)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT number FROM work_title_exclusions WHERE item=? AND repo=? ORDER BY number LIMIT 21", item, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		if n <= 0 || len(ids) == 20 {
+			return nil, ErrInvalid
+		}
+		ids = append(ids, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, tx.Commit()
+}
+
+func (s *Store) RememberWorkStatus(ctx context.Context, item, fingerprint string, status any) error {
+	raw, err := json.Marshal(status)
+	if err != nil || len(raw) > 32<<10 {
+		return ErrInvalid
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO work_status_cache(page,fingerprint,value) VALUES(?,?,?)
+ ON CONFLICT(page) DO UPDATE SET fingerprint=excluded.fingerprint,value=excluded.value`, item, fingerprint, string(raw))
+	return err
+}
+
+// LoadWorkStatus reads only observations of the same verified page fold.
+func (s *Store) LoadWorkStatus(ctx context.Context, row *CatalogPage) error {
+	if row.Archived || row.Fingerprint == "" {
+		return nil
+	}
+	var raw string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM work_status_cache WHERE page=? AND fingerprint=? AND length(CAST(value AS BLOB))<=32768", row.ID, row.Fingerprint).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var status struct {
+		PageID, State string
+		AsOfMs        int64
+	}
+	if json.Unmarshal([]byte(raw), &status) != nil || status.PageID != row.ID {
+		return nil
+	}
+	switch status.State {
+	case "done", "blocked", "needs-you", "waiting-ci", "waiting-release", "working", "possibly-stalled", "discussing", "unknown":
+	default:
+		return nil
+	}
+	if age := time.Now().UnixMilli() - status.AsOfMs; age >= 0 && age < 60000 {
+		row.ComputedStatus = json.RawMessage(raw)
+	}
+	return nil
 }

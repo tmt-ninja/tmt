@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -63,10 +64,11 @@ func lockPrivateFile(dir *os.File, name string, contention error) (*os.File, err
 
 // Keyring holds signing material without a private-key export method.
 type Keyring struct {
-	seed   [ed25519.SeedSize]byte
-	owner  [ed25519.PublicKeySize]byte
-	space  string
-	closed bool
+	seed       [ed25519.SeedSize]byte
+	owner      [ed25519.PublicKeySize]byte
+	space      string
+	closed     bool
+	membership atomic.Pointer[membershipLog]
 }
 
 func ReadKeyring(root string) (*Keyring, error) {
@@ -118,6 +120,7 @@ func readKeyring(dir *os.File) (*Keyring, error) {
 
 func (k *Keyring) Close() {
 	clear(k.seed[:])
+	k.membership.Store(nil)
 	k.closed = true
 }
 
@@ -144,4 +147,47 @@ func (k *Keyring) ManagementMember() (colabmodel.OwnerMember, error) {
 		return colabmodel.OwnerMember{}, os.ErrClosed
 	}
 	return colabmodel.ManagementMember(k.seed, k.space)
+}
+
+// AdoptServeLock accepts the previous process's open description only
+// when it still names this private root's lock.
+func AdoptServeLock(root string) (*os.File, error) {
+	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
+	if err != nil {
+		return nil, err
+	}
+	if layout == nil {
+		return nil, os.ErrNotExist
+	}
+	dir, err := os.Open(layout.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	expected, err := sys.OpenEntryNoFollow(dir, serveLockName, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer expected.Close()
+	info, err := expected.Stat()
+	if err != nil || !privateFile(info) {
+		return nil, errUnsafeFile
+	}
+	actual, err := os.Stdin.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		return nil, errUnsafeFile
+	}
+	lock, err := sys.TakeStdin()
+	if err != nil {
+		return nil, err
+	}
+	ok, err := sys.TryLockExclusive(lock)
+	if err != nil || !ok {
+		lock.Close()
+		if err == nil {
+			err = ErrAlreadyServing
+		}
+		return nil, err
+	}
+	return lock, nil
 }

@@ -2,6 +2,11 @@ package page
 
 import (
 	"context"
+	"maps"
+	"reflect"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -38,6 +43,30 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			if err != nil {
 				return 0, err
 			}
+			// A stream's content may depend on another writer. Check its
+			// replacement against the entire page before installing either cut.
+			batch := colabdecoder.Batch{Namespace: string(ns)}
+			expected := v.Own[stream]
+			if ns == colabstore.Content {
+				batch.Baseline = v.batch.Baseline
+				expected = v.Content
+				for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+					if id == stream {
+						batch.Updates = append(batch.Updates, merged)
+					} else {
+						batch.Updates = append(batch.Updates, v.streams[id][ns]...)
+					}
+				}
+			} else {
+				batch.Updates = [][]byte{merged}
+			}
+			check, err := o.Decoder.Decode(batch, stopped(ctx))
+			if err != nil {
+				return 0, err
+			}
+			if !reflect.DeepEqual(expected, check.Projection) {
+				return 0, ErrInvalid
+			}
 		}
 		c := writerContext(a, w, string(ns))
 		c.StreamSeq = number(st.Last)
@@ -59,4 +88,30 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 		}
 	}
 	return count, o.Store.CheckpointPair(ctx, o.Key, p, pair, signer)
+}
+
+// Combining a writer's own tail starts past these, as the native owner does.
+const (
+	combineUpdates = 50
+	combineBytes   = 1 << 20
+)
+
+// CombineOwnTail merges this writer's own updates into a checkpoint once
+// its tail passes the trigger. It reports whether it combined.
+func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, error) {
+	updates, bytes := 0, 0
+	for ns, parts := range v.streams[w.ID] {
+		if _, ok := v.snapshot.Streams[w.ID].Checkpoints[ns]; ok && len(parts) > 0 {
+			parts = parts[1:]
+		}
+		updates += len(parts)
+		for _, part := range parts {
+			bytes += len(part)
+		}
+	}
+	if updates < combineUpdates && bytes < combineBytes {
+		return false, nil
+	}
+	n, err := o.Compact(ctx, v, w, w.ID)
+	return n > 0, err
 }
