@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -170,25 +171,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("missing page command")
 	}
-	listing := len(args) > 0 && (args[0] == "list" || args[0] == "ls")
-	archived, work, project := false, false, ""
-	if listing {
-		rest := args[1:]
-		for len(rest) > 0 {
-			flag := rest[0]
-			rest = rest[1:]
-			switch {
-			case flag == "--archived" && !archived:
-				archived = true
-			case flag == "--work" && !work:
-				work = true
-			case flag == "--project" && project == "" && len(rest) > 0 && colabstore.ValidProject(rest[0]):
-				project, rest = rest[0], rest[1:]
-			default:
-				return errors.New("invalid Colab command")
-			}
-		}
-		args = args[:1]
+	if args[0] == "ls" || args[0] == "list" {
+		return c.listPages(ctx, args[1:])
 	}
 	var thread string
 	if len(args) > 2 && args[0] == "threads" {
@@ -222,54 +206,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
-		}
-		if listing {
-			// Archived pages list only on request, as the native CLI does.
-			if !archived {
-				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.Archived })
-			}
-			if project != "" {
-				if !slices.Contains(catalog.Projects, project) {
-					return errors.New("COLAB_PROJECT_NOT_FOUND")
-				}
-				catalog.Pages = slices.DeleteFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return !slices.Contains(p.Projects, project) })
-			}
-			// The public list may already have cached a verified title.
-			// For a cold CLI read, never mix a later fold into an older row.
-			for i := range catalog.Pages {
-				row := &catalog.Pages[i]
-				if row.Archived {
-					row.Warnings = append(row.Warnings, "title-unavailable")
-					continue
-				}
-				if err := o.Store.LoadWorkStatus(ctx, row); err != nil {
-					return err
-				}
-				if work {
-					v, err := o.Read(ctx, row.ID)
-					if err != nil {
-						return err
-					}
-					if v.Revision != row.Revision {
-						return colabstore.ErrConflict
-					}
-					row.Summary = serve.ListSummary(v)
-				}
-				if row.Title != "" {
-					continue
-				}
-				v, err := o.Read(ctx, row.ID)
-				if err != nil {
-					return err
-				}
-				if v.Revision != row.Revision {
-					return colabstore.ErrConflict
-				}
-				meta, _ := v.Content["meta"].(object)
-				title, _ := meta["title"].(string)
-				row.Title = colabstore.DisplayTitle(title)
-			}
-			return c.print(catalog)
 		}
 		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
@@ -634,4 +570,135 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create) (object,
 		}
 	}
 	return out, nil
+}
+
+// listedPage adds CLI-only archive information. Cloud retention and
+// expiry are separate fields on the shared catalog row.
+type listedPage struct {
+	colabstore.CatalogPage
+	Active *int64  `json:"lastActivityAtMs"`
+	Days   *uint64 `json:"archiveAfterDays"`
+	Due    *int64  `json:"archiveAtMs"`
+	State  string  `json:"state,omitempty"`
+}
+
+const dayMS = 86400000
+
+func listRow(p colabstore.CatalogPage, space *uint64) listedPage {
+	r := listedPage{CatalogPage: p, Active: p.Activity, Days: space}
+	if p.RetentionSet {
+		r.Days = p.Retention
+	}
+	if p.Archived || r.Active == nil || *r.Active < 0 || *r.Active > colabmodel.MaxTimestamp || r.Days == nil {
+		return r
+	}
+	if *r.Days <= uint64(colabmodel.MaxTimestamp-*r.Active)/dayMS {
+		at := *r.Active + int64(*r.Days)*dayMS
+		r.Due = &at
+	}
+	return r
+}
+
+func (r listedPage) expiring(cutoff int64) bool { return r.Due != nil && *r.Due <= cutoff }
+
+func (c *command) listPages(ctx context.Context, args []string) error {
+	var archived, work, expiring bool
+	var project, state string
+	for len(args) > 0 {
+		key, value, joined := strings.Cut(args[0], "=")
+		args = args[1:]
+		if !joined && (key == "--project" || key == "--state") && len(args) > 0 {
+			value, args = args[0], args[1:]
+		}
+		switch {
+		case key == "--archived" && !joined && !archived:
+			archived = true
+		case key == "--work" && !joined && !work && c.json:
+			work = true
+		case key == "--expiring" && !joined && !expiring:
+			expiring = true
+		case key == "--project" && project == "" && colabstore.ValidProject(value):
+			project = value
+		case key == "--state" && state == "" && colabschema.ValidMetaValue("pageState", value):
+			state = value
+		default:
+			return errInputInvalid
+		}
+	}
+	var settings object
+	if json.Unmarshal(readSettings(c.root), &settings) != nil {
+		settings = nil
+	}
+	days := expiryDays(settings)
+	cutoff := time.Now().UnixMilli() + 7*dayMS
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		if project != "" && !slices.Contains(catalog.Projects, project) {
+			return errors.New("COLAB_PROJECT_NOT_FOUND")
+		}
+		out := struct {
+			*colabstore.Catalog
+			Pages       []listedPage `json:"pages"`
+			Unavailable *[]string    `json:"stateUnavailable,omitempty"`
+		}{Catalog: catalog, Pages: []listedPage{}}
+		unavailable := []string{}
+		if state != "" {
+			out.Unavailable = &unavailable
+		}
+		for _, p := range catalog.Pages {
+			if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
+				continue
+			}
+			row := listRow(p, days)
+			if expiring && !row.expiring(cutoff) {
+				continue
+			}
+			if p.Archived {
+				if state != "" {
+					unavailable = append(unavailable, p.ID)
+					continue
+				}
+				row.Warnings = append(row.Warnings, "title-unavailable")
+				out.Pages = append(out.Pages, row)
+				continue
+			}
+			// A warm ordinary list needs no page fold. State, Work and
+			// uncached titles share one revision-checked read.
+			if state != "" || work || p.Title == "" {
+				v, err := o.Read(ctx, p.ID)
+				if err != nil {
+					if ctx.Err() != nil || state == "" {
+						return err
+					}
+					unavailable = append(unavailable, p.ID)
+					continue
+				}
+				if v.Revision != p.Revision {
+					return colabstore.ErrConflict
+				}
+				meta, _ := v.Content["meta"].(object)
+				if state != "" {
+					if manualState(meta) != state {
+						continue
+					}
+					row.State = state
+				}
+				if work {
+					row.Summary = serve.ListSummary(v)
+				}
+				if row.Title == "" {
+					title, _ := meta["title"].(string)
+					row.Title = colabstore.DisplayTitle(title)
+				}
+			}
+			if err := o.Store.LoadWorkStatus(ctx, &row.CatalogPage); err != nil {
+				return err
+			}
+			out.Pages = append(out.Pages, row)
+		}
+		return c.print(out)
+	})
 }
