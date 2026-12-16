@@ -52,6 +52,9 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
+	if a.resizeMouse(event, time.Now()) {
+		return
+	}
 	if left(event, tui.MouseDown) && !a.modalOpen() && !a.searching && a.input == nil {
 		if a.chart != nil && !a.flow.open && a.tab == TabAgents {
 			for id, r := range a.chart.controlHits {

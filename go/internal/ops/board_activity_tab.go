@@ -13,6 +13,7 @@ import (
 // activityLayout is every area the Activity tab draws at one size. Paint,
 // hit testing and the focusable set all read this one value.
 type activityLayout struct {
+	rows paneBoundary
 	// band is the summary band with the usage chart.
 	band tui.Rect
 	// budgets is the strip under the band.
@@ -69,7 +70,8 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 		}
 		columns = bands[2]
 	} else if area.Width >= activityBandsInColumn {
-		bands := a.activityBands(tui.NewRect(area.X, area.Y, activityBandsColumn, area.Height))
+		width := a.resize.size("digest-columns", area.Width-3, activityBandsColumn, 48, conversationMinColumn)
+		bands := a.activityBands(tui.NewRect(area.X, area.Y, width, area.Height))
 		layout.band, layout.budgets, layout.agents = bands[0], bands[1], bands[2]
 		columns = area
 	} else {
@@ -79,7 +81,7 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 		if body.Width < activityTwoColumns {
 			return activityStacked(layout, body, focus)
 		}
-		layout.agents = tui.NewRect(body.X, body.Y, leftWidth(body.Width), body.Height)
+		layout.agents = tui.NewRect(body.X, body.Y, a.resize.size("digest-columns", body.Width-3, leftWidth(body.Width), 48, conversationMinColumn), body.Height)
 		columns = body
 	}
 	right := columns
@@ -108,7 +110,18 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 			minimum++
 		}
 	}
-	layout.matrix = takeTop(&right, min(matrixHeight, max(room, minimum)))
+	height := min(matrixHeight, max(room, minimum))
+	if !layout.divider.IsEmpty() {
+		total := satSub16(right.Height, context+2)
+		height = a.resize.size("digest-rows", total, height, minimum, deck)
+		if total >= height+deck {
+			layout.rows = paneBoundary{"digest-rows", tui.NewRect(right.X, right.Y+height+1, right.Width, 1), height, total, minimum, total - deck}
+			if _, adjusted := a.resize.ratio("digest-rows"); adjusted {
+				deck = total - height
+			}
+		}
+	}
+	layout.matrix = takeTop(&right, height)
 	takeTop(&right, 1)
 	layout.deck = takeTop(&right, deck)
 	takeTop(&right, 1)
@@ -259,6 +272,11 @@ func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
 		a.keepActivityFocusDrawn()
 	}
 	layout := a.activityLayout(area)
+	if !layout.divider.IsEmpty() {
+		a.resize.record(layout.rows)
+		total := area.Width - 3
+		a.resize.record(paneBoundary{"digest-columns", layout.divider, layout.agents.Width, total, 48, satSub16(total, conversationMinColumn)})
+	}
 	a.orch.invalidate()
 	a.paintActivitySummary(buffer, layout)
 	a.paintActivityAgents(buffer, layout.agents)
@@ -301,6 +319,7 @@ func (a *boardApp) selectTab(tab OpsTab) {
 	if a.tab == tab {
 		return
 	}
+	a.resize.clear()
 	a.returnToActivity = false
 	destination := a.tabAnchors[tab]
 	a.tabAnchors[tab] = nil

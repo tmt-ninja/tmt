@@ -289,6 +289,15 @@ func (a *boardApp) agentsLine(width int) ([]keyHint, bool) {
 // paintFooter paints the last row's key line.
 func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	area := tui.NewRect(footer.X, satSub16(footer.Bottom(), 1), footer.Width, min(footer.Height, 1))
+	if b := a.resize.find(a.resize.hover); b != nil && area.Width >= 3 {
+		hint := "↕ "
+		if b.columns() {
+			hint = "↔ "
+		}
+		tui.PaintLeft(buffer, area, tui.StyledLine(hint, a.role(clistyle.RoleAccent)))
+		area.X += 3
+		area.Width -= 3
+	}
 	// A held notice takes the right of the row; whole hints fit the rest.
 	if a.notice != nil && a.err == nil {
 		area = a.notice.paint(buffer, area, a.look)
