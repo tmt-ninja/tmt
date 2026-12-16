@@ -13,8 +13,9 @@ import (
 )
 
 type pageDisplay struct {
-	revision, id string
-	summary      json.RawMessage
+	revision, id, title string
+	links               workLinks
+	summary             json.RawMessage
 }
 type observation struct {
 	State    string  `json:"state"`
@@ -26,7 +27,6 @@ type observation struct {
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
 	pages   map[string]pageDisplay
-	parents map[string]parentLink
 	refresh sync.Mutex
 	mu      sync.Mutex
 	rows    map[string]observation

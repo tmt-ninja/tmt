@@ -1625,3 +1625,53 @@ func TestDesignScaleCatalogMatchesVerifiedPageRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedHTMLTreeListsTitlesAndOrderedChildrenDuringAnotherWrite(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	for i, title := range []string{"Library", "Components", "Button", "Badge"} {
+		meta := object{"title": title}
+		switch i {
+		case 0:
+			meta["work"] = object{"version": json.Number("2"), "order": []any{id(2)}}
+		case 1:
+			meta["work"] = object{"version": json.Number("2"), "order": []any{id(4), id(3)}}
+		case 2:
+			meta["pageState"] = "done"
+		}
+		must(t, f.owner.Create(ctx, id(i+1), f.local, object{"meta": meta, "html": "before"}))
+	}
+	f.register(t, 5)
+	for i := 1; i <= 4; i++ {
+		c := f.dial(t, 5)
+		source := fmt.Sprintf("<p>Page %d</p>", i)
+		must(t, c.Write(ctx, websocket.MessageText, wire(t, object{"version": 1, "space": f.Space(), "epoch": "1", "page": id(i), "type": "save", "operationId": id(20 + i), "baseSha256": digest([]byte("before")), "sourceSha256": digest([]byte(source)), "source": encode([]byte(source))})))
+		if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+	}
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	c, err := f.listed(ctx)
+	must(t, err)
+	summaries := map[string]object{}
+	for _, row := range c.Pages {
+		if row.Title == "" || len(row.Summary) == 0 {
+			t.Fatal("missing saved page display", row.ID)
+		}
+		var summary object
+		must(t, json.Unmarshal(row.Summary, &summary))
+		summaries[row.Title] = summary
+	}
+	assert := func(title, key string, want object) {
+		t.Helper()
+		if !bytes.Equal(wire(t, summaries[title][key]), wire(t, want)) {
+			t.Fatal(title, key, summaries[title])
+		}
+	}
+	assert("Library", "work", object{"done": 0, "total": 1, "stage": "in-progress"})
+	assert("Components", "work", object{"done": 1, "total": 2, "stage": "in-progress"})
+	assert("Components", "parent", object{"page": id(1), "index": 0})
+	assert("Button", "parent", object{"page": id(2), "index": 1})
+	assert("Badge", "parent", object{"page": id(2), "index": 0})
+}

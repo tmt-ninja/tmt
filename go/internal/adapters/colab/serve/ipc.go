@@ -533,6 +533,9 @@ func (s *Server) combineLocal(ctx context.Context, page string) bool {
 		return false
 	}
 	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
+	if err == nil && !combined {
+		s.rememberHTML(page, v)
+	}
 	return err == nil && combined
 }
 

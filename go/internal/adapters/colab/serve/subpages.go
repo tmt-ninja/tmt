@@ -26,9 +26,9 @@ func workID(domain, space, op string) string {
 func childID(space, op string) string { return workID("convert", space, op) }
 
 type workLinks struct {
-	revision      string
-	children      []any
-	legacy, shell bool
+	revision, state string
+	children        []any
+	legacy, shell   bool
 }
 type workGraph map[string]workLinks
 
@@ -80,6 +80,20 @@ func CanAttach(ctx context.Context, o *page.Owner, parent, child string, create 
 	return g.canAttach(parent, child, create), nil
 }
 
+func linksOf(meta object) (workLinks, error) {
+	link := workLinks{shell: meta["pageType"] == "shell"}
+	link.state, _ = meta["pageState"].(string)
+	if work, ok := meta["work"].(object); ok {
+		children, err := colabschema.WorkChildren(work)
+		if err != nil {
+			return workLinks{}, err
+		}
+		link.children = children
+		_, link.legacy = work["tasks"]
+	}
+	return link, nil
+}
+
 func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph) (workGraph, error) {
 	g := make(workGraph, len(c.Pages))
 	for _, row := range c.Pages {
@@ -92,16 +106,12 @@ func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, ca
 			return nil, err
 		}
 		meta, _ := v.Content["meta"].(object)
-		link := workLinks{shell: meta["pageType"] == "shell"}
+		link, err := linksOf(meta)
+		if err != nil {
+			return nil, err
+		}
 		if v.Revision == row.Revision {
 			link.revision = row.ContentRevision
-		}
-		if work, ok := meta["work"].(object); ok {
-			link.children, err = colabschema.WorkChildren(work)
-			if err != nil {
-				return nil, err
-			}
-			_, link.legacy = work["tasks"]
 		}
 		g[row.ID] = link
 	}

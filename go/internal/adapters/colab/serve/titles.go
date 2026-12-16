@@ -4,12 +4,49 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
+
+func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
+	meta, _ := v.Content["meta"].(object)
+	title, _ := meta["title"].(string)
+	owner, _ := meta["owner"].(object)
+	id, _ := owner["id"].(string)
+	links, err := linksOf(meta)
+	if err != nil {
+		summary = nil
+	}
+	return pageDisplay{revision: v.Revision, id: id, title: colabstore.DisplayTitle(title), links: links, summary: summary}
+}
+
+// The writer already folded the committed HTML for compaction. Keep its
+// display at that exact revision so a burst of saves needs no list-time
+// refold. Pages with bound answers still go through the question owner.
+func (s *Server) rememberHTML(id string, v *page.View) {
+	meta, _ := v.Content["meta"].(object)
+	if meta["pageType"] != nil || hasQuestions(v) {
+		return
+	}
+	summary := htmlSummary(v, nil)
+	row := displayOf(v, summary)
+	if len(row.summary) == 0 {
+		return
+	}
+	s.rememberDisplay(id, row)
+}
+
+func (s *Server) rememberDisplay(id string, row pageDisplay) {
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	if s.activity.pages == nil {
+		s.activity.pages = map[string]pageDisplay{}
+	}
+	s.activity.pages[id] = row
+}
 
 // List misses use only a verified fold at the listed revision. Never wait
 // behind an admitted edit for optional display data or omit a catalog row
@@ -37,16 +74,16 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	// Cached displays are immutable and available even during a write.
 	s.activity.mu.Lock()
 	previous := s.activity.pages
-	s.activity.mu.Unlock()
 	owners := make(map[string]pageDisplay, len(order))
 	for _, i := range order {
 		p := &c.Pages[i]
 		if known, ok := previous[p.ID]; ok && known.revision == p.Revision {
 			owners[p.ID] = known
 			p.Summary = known.summary
+			p.Title = known.title
 		}
 	}
-	var links workGraph
+	s.activity.mu.Unlock()
 	if s.writer.TryLock() {
 		func() {
 			defer s.writer.Unlock()
@@ -65,8 +102,6 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 					continue
 				}
 				meta, _ := v.Content["meta"].(object)
-				owner, _ := meta["owner"].(object)
-				id, _ := owner["id"].(string)
 				title, _ := meta["title"].(string)
 				todos := v.TodoIDs()
 				if p.Title == "" {
@@ -101,43 +136,14 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 						p.Summary = htmlSummary(v, states)
 					}
 				}
-				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
+				row := displayOf(v, p.Summary)
+				p.Summary = row.summary
+				owners[p.ID] = row
+				s.rememberDisplay(p.ID, row)
 			}
-			links = maps.Clone(s.links)
-			s.activity.mu.Lock()
-			s.activity.pages = owners
-			s.activity.mu.Unlock()
 		}()
-		// The sub-page links fold outside the writer, from the cached graph,
-		// so a list read never holds back an edit.
-		limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		if g, err := readWorkGraph(limited, s.owner, c, links); err == nil {
-			s.activity.mu.Lock()
-			s.activity.parents = g.parents()
-			s.activity.mu.Unlock()
-		}
-		cancel()
 	}
-	// A listed sub-page names its parent and its place there, for the
-	// browser's attach rules; the walk stops a loop a writers' race left.
-	s.activity.mu.Lock()
-	parents := s.activity.parents
-	s.activity.mu.Unlock()
-	for i := range c.Pages {
-		p := &c.Pages[i]
-		link, ok := parents[p.ID]
-		if !ok || len(p.Summary) == 0 {
-			continue
-		}
-		var summary object
-		if json.Unmarshal(p.Summary, &summary) != nil {
-			continue
-		}
-		summary["parent"] = object{"page": link.page, "index": link.index}
-		if raw, err := json.Marshal(summary); err == nil {
-			p.Summary = raw
-		}
-	}
+	s.addListLinks(ctx, c, owners)
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return nil, err
@@ -209,4 +215,66 @@ func (s *Server) todoNumbers(ctx context.Context, id string, ids []string) (map[
 		break
 	}
 	return numbers, nil
+}
+
+// Derive both directions from the same fresh folds. A missing child
+// summary still counts toward total, so a partial list cannot look complete.
+func (s *Server) addListLinks(ctx context.Context, c *colabstore.Catalog, owners map[string]pageDisplay) {
+	graph := make(workGraph, len(owners))
+	for id, display := range owners {
+		graph[id] = display.links
+	}
+	parents := graph.parents()
+	archived := map[string]bool{}
+	done := map[string]bool{}
+	for _, row := range c.Pages {
+		if row.Archived {
+			archived[row.ID] = true
+			continue
+		}
+		if _, ok := parents[row.ID]; !ok {
+			continue
+		}
+		done[row.ID] = graph[row.ID].state == "done"
+		var status struct{ State string }
+		if s.owner.Store.LoadWorkStatus(ctx, &row) == nil && json.Unmarshal(row.ComputedStatus, &status) == nil && status.State != "unknown" {
+			done[row.ID] = status.State == "done"
+		}
+	}
+	for i := range c.Pages {
+		p := &c.Pages[i]
+		parent, linked := parents[p.ID]
+		children := graph[p.ID].children
+		if len(p.Summary) == 0 || !linked && len(children) == 0 {
+			continue
+		}
+		var summary object
+		if json.Unmarshal(p.Summary, &summary) != nil {
+			continue
+		}
+		if linked {
+			summary["parent"] = object{"page": parent.page, "index": parent.index}
+		}
+		total, complete := 0, 0
+		for _, child := range children {
+			id := child.(string)
+			if archived[id] {
+				continue
+			}
+			total++
+			if done[id] {
+				complete++
+			}
+		}
+		if total > 0 {
+			stage := "in-progress"
+			if total == complete {
+				stage = "done"
+			}
+			summary["work"] = object{"stage": stage, "total": total, "done": complete}
+		}
+		if raw, err := json.Marshal(summary); err == nil {
+			p.Summary = raw
+		}
+	}
 }
