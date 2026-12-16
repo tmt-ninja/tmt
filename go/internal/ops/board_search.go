@@ -230,7 +230,8 @@ func (a *boardApp) paintListSearch(buffer *tui.Buffer, search tui.Rect) {
 // the list's search field, keeping a fixed gap between independent controls.
 func (a *boardApp) paintListToolbar(buffer *tui.Buffer, area tui.Rect) {
 	key := a.uiKey("Search", "/")
-	searchWidth := min(max(area.Width/4, 12), 30)
+	// Leave room for the committed query, match count and clear button.
+	searchWidth := min(max(satSub16(area.Width, 42), 12), 30)
 	idle := !a.searching && a.workspace.Query == ""
 	if idle {
 		searchWidth = min(searchWidth, uint16(10+clistyle.DisplayWidth(key)))

@@ -62,7 +62,11 @@ func TestAgentsToolbarSearchAndMenus(t *testing.T) {
 	}
 	typeText(a, "worker")
 	pressKey(a, tui.KeyEnter, 0)
-	draw(210)
+	filtered := draw(160)
+	field := snapshotSurface(filtered, "filter", a.searchHit).text
+	if !strings.Contains(field, "worker") || !strings.Contains(field, " of ") || !strings.Contains(field, "×") {
+		t.Fatalf("incomplete filter: %q", field)
+	}
 	if a.workspace.Query != "worker" || a.searchClear.IsEmpty() {
 		t.Fatal("committed filter missing")
 	}
