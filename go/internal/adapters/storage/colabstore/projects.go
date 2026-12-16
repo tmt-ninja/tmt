@@ -49,17 +49,9 @@ func setPageProjects(ctx context.Context, tx *sql.Tx, page string, names []strin
 	if _, err := tx.ExecContext(ctx, "DELETE FROM page_projects WHERE page=?", page); err != nil {
 		return err
 	}
-	created := false
 	for _, name := range sorted {
-		r, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO projects(name) VALUES (?)", name)
-		if err != nil {
+		if err := addProject(ctx, tx, name); err != nil {
 			return err
-		}
-		if n, _ := r.RowsAffected(); n == 1 {
-			created = true
-			if err := ensureProject(ctx, tx, name); err != nil {
-				return err
-			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO page_projects(page,project) VALUES (?,?)", page, name); err != nil {
 			return err
@@ -72,15 +64,28 @@ func setPageProjects(ctx context.Context, tx *sql.Tx, page string, names []strin
 	if total > spaceProjectPages {
 		return ErrCapacity
 	}
-	if created {
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM projects").Scan(&total); err != nil {
-			return err
-		}
-		if total > spaceProjects {
-			return ErrCapacity
-		}
-	}
 	return nil
+}
+
+// Only a new project consumes capacity. Legacy spaces above the limit
+// can still use or remove their existing names.
+func addProject(ctx context.Context, tx *sql.Tx, name string) error {
+	result, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO projects(name) VALUES (?)", name)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	var total int
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM projects").Scan(&total); err != nil {
+		return err
+	}
+	if total > spaceProjects {
+		return ErrCapacity
+	}
+	return ensureProject(ctx, tx, name)
 }
 
 const spacePins = 20
@@ -218,4 +223,114 @@ func (s *Store) SaveProjectOrder(ctx context.Context, project string, revision i
 		return ErrConflict
 	}
 	return nil
+}
+
+// ProjectSettings contains the optional Work lookup settings for a project.
+type ProjectSettings struct {
+	Repo    *string `json:"repo,omitempty"`
+	Release *string `json:"releaseTagPrefix"`
+}
+
+func (s *Store) ProjectSettings(ctx context.Context) (map[string]ProjectSettings, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name,repository,release_tag_prefix FROM project_meta WHERE name<>'' AND (repository IS NOT NULL OR release_tag_prefix IS NOT NULL)")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ProjectSettings{}
+	for rows.Next() {
+		var name string
+		var settings ProjectSettings
+		if err := rows.Scan(&name, &settings.Repo, &settings.Release); err != nil {
+			return nil, err
+		}
+		out[name] = settings
+	}
+	return out, rows.Err()
+}
+
+var ErrPrefixIssued = errors.New("COLAB_PROJECT_PREFIX_ISSUED")
+
+// SetProject changes one display setting. Prefix ownership and prior issuance
+// are checked in the same transaction that creates the new counter.
+func (s *Store) SetProject(ctx context.Context, name, action, value string) error {
+	if !ValidProject(name) {
+		return ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if action == "create" {
+		if value != "" {
+			return ErrInvalid
+		}
+		if err = addProject(ctx, tx, name); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	var exists bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM project_meta WHERE name=?)", name).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrProjectNotFound
+	}
+	switch action {
+	case "prefix":
+		err = setPrefix(ctx, tx, name, value)
+	case "repo", "clear-repo":
+		if (action == "clear-repo") != (value == "") {
+			return ErrInvalid
+		}
+		if value != "" && (!repositoryName.MatchString(value) || strings.HasSuffix(value, "/.") || strings.HasSuffix(value, "/..")) {
+			return ErrInvalid
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE project_meta SET repository=NULLIF(?, '') WHERE name=?", value, name)
+		if err == nil {
+			// Work status keys are either page IDs or page:block IDs.
+			_, err = tx.ExecContext(ctx, `DELETE FROM work_status_cache WHERE (CASE WHEN instr(page,':')>0 THEN substr(page,1,instr(page,':')-1) ELSE page END) IN (SELECT page FROM page_projects WHERE project=?)`, name)
+		}
+	case "release-tag-prefix", "clear-release-tag-prefix":
+		if (action == "clear-release-tag-prefix") != (value == "") {
+			return ErrInvalid
+		}
+		if len(value) > 128 || strings.Contains(value, "..") || strings.IndexFunc(value, func(r rune) bool {
+			return r > 127 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_./", r))
+		}) >= 0 {
+			return ErrInvalid
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE project_meta SET release_tag_prefix=NULLIF(?, '') WHERE name=?", value, name)
+	default:
+		return ErrInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func setPrefix(ctx context.Context, tx *sql.Tx, name, prefix string) error {
+	if prefix == "" || len(prefix) > 6 || prefix == "W" || strings.IndexFunc(prefix, func(r rune) bool { return r < 'A' || r > 'Z' }) >= 0 {
+		return ErrInvalid
+	}
+	var issued, taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM project_meta p JOIN work_numbers n ON n.prefix=p.prefix WHERE p.name=? AND p.prefix<>?),
+ EXISTS(SELECT 1 FROM project_meta WHERE prefix=? AND name<>?)`, name, prefix, prefix, name).Scan(&issued, &taken); err != nil {
+		return err
+	}
+	if issued {
+		return ErrPrefixIssued
+	}
+	if taken {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE project_meta SET prefix=? WHERE name=?", prefix, name); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO work_counters(prefix,next) VALUES(?,1)", prefix)
+	return err
 }
