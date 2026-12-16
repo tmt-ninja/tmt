@@ -111,7 +111,7 @@
       },
       "predecessor": "squad",
       "uses": [],
-      "requiresCliSha": "4dc1f918267d055d837cd568a88ff6c2a74efccc"
+      "requiresCliSha": "91cf0ed5795f5a23ef75621e2c59f63f906571ca"
     },
     "browser-addon": {
       "owns": ["extensions/tmt-remote/typescript/browser-addon"],

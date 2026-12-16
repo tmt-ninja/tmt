@@ -54,14 +54,14 @@ describe('native release publication policy', () => {
       latest: false,
     });
   });
-  it('pins the supporting CLI registration for Ops while retaining Squad history', () => {
+  it('pins the CLI Ops needs (the board API, #7821) while retaining Squad history', () => {
     const map = JSON.parse(
       readFileSync(path.join(repositoryRoot, '../.github/components.json'), 'utf8')
     );
     expect(map.components.ops).toMatchObject({
       package: 'tmt-ops',
       predecessor: 'squad',
-      requiresCliSha: '4dc1f918267d055d837cd568a88ff6c2a74efccc',
+      requiresCliSha: '91cf0ed5795f5a23ef75621e2c59f63f906571ca',
     });
     for (const key of ['release', 'bootstrapSha', 'initialVersion'])
       expect(map.components.ops).not.toHaveProperty(key);

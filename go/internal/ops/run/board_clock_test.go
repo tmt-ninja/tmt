@@ -56,6 +56,7 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		"api) while read -r request || [ -n \"$request\" ]; do printf '  %.120s\\n' \"$request\" >> \"" + calls + "\"; case \"$request\" in\n" +
 		"  *dispatch.create*) printf '%s\\n' \"$request\" >> \"" + dispatched + "\"; printf '%s\\n' '{}' ;;\n" +
 		"  *user.person*) printf '%s\\n' '{\"person\":null}' ;;\n" +
+		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
 		"  *board.config*) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"  *board.rooms*) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '" + roster + "' ;;\n" +

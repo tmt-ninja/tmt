@@ -96,3 +96,60 @@ esac
 		}
 	}
 }
+
+// oldCore is a Core from before the board API (5.0.0-alpha.821): it lists
+// no board.* operation and refuses one as API_INPUT_INVALID.
+func oldCore(t *testing.T) *Core {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tmt")
+	writeRawExecutable(t, path, `case "$1" in
+--version) echo 5.0.0-alpha.821 ;;
+api) read -r request; case "$request" in
+  *capabilities*) printf '%s\n' '{"version":1,"operations":["digest.rhythm","requests.list"]}' ;;
+  *) printf '%s\n' '{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}'; exit 1 ;;
+  esac ;;
+*) exit 9 ;;
+esac
+`)
+	return &Core{executable: path}
+}
+
+// A Core without the board API is named with its version and the upgrade,
+// both up front and when a squad command meets its refusal, instead of
+// Core's bare "Invalid operation".
+func TestACoreWithoutTheBoardAPINamesItsVersionAndTheUpgrade(t *testing.T) {
+	core := oldCore(t)
+	for name, err := range map[string]*SquadError{
+		"RequireBoardAPI": RequireBoardAPI(core),
+		"ListSquads":      func() *SquadError { _, err := ListSquads(core); return err }(),
+	} {
+		if err == nil || err.Code != "SQUAD_CORE_TOO_OLD" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		what, hint := err.human()
+		if !strings.Contains(what, "tmt 5.0.0-alpha.821 is too old for Ops") ||
+			!strings.Contains(what, "board.config, board.rooms, board.inbox") || hint != "Run: tmt upgrade --channel alpha" {
+			t.Fatalf("%s: %q / %q", name, what, hint)
+		}
+	}
+}
+
+// A Core with the board API passes, and its other refusals stay as they are.
+func TestACoreWithTheBoardAPIKeepsItsOwnRefusals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tmt")
+	writeRawExecutable(t, path, `case "$1" in
+api) read -r request; case "$request" in
+  *capabilities*) printf '%s\n' '{"version":1,"operations":["board.config","board.rooms","board.inbox"]}' ;;
+  *) printf '%s\n' '{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}'; exit 1 ;;
+  esac ;;
+*) exit 9 ;;
+esac
+`)
+	core := &Core{executable: path}
+	if err := RequireBoardAPI(core); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListSquads(core); err == nil || err.Code != "API_INPUT_INVALID" {
+		t.Fatalf("a bad board request on a current Core became %v", err)
+	}
+}

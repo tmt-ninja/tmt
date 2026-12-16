@@ -293,7 +293,8 @@ func (c *Core) ConfigShow() (any, *SquadError) {
 
 // API is one versioned `tmt api` request.
 func (c *Core) API(operation string, input any) (any, *SquadError) {
-	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
+	value, err := c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
+	return value, c.boardRefusal(operation, err)
 }
 
 // The reader belongs to one board read lane. Its cancellable Core copy
@@ -353,7 +354,8 @@ func (c *Core) readFrame(request *Object, timeout time.Duration) (any, *SquadErr
 
 // APIWithin is one versioned `tmt api` request bounded by within.
 func (c *Core) APIWithin(operation string, input any, within time.Duration) (any, *SquadError) {
-	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
+	value, err := c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
+	return value, c.boardRefusal(operation, err)
 }
 
 // APIWrite attributes its originator: an identity, or anonymous.

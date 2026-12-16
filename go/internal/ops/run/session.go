@@ -201,6 +201,14 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	if err != nil {
 		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
 	}
+	// A Core without the board API would fail every read: stop here with
+	// its version and the upgrade instead.
+	started = time.Now()
+	problem := ops.RequireBoardAPI(core)
+	trace.Stage("startup.board_api", started, problem == nil)
+	if problem != nil {
+		return nil, 1, problem
+	}
 	started = time.Now()
 	board, problem := launch.Configure(core, startProgram)
 	trace.Stage("startup.Config::load", started, problem == nil)
