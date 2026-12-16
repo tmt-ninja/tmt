@@ -224,6 +224,20 @@ func IssueCertificate(c Certificate, issuerHash, seed [32]byte) (*CertificateCha
 func (a *Authority) PublicationHead() PublicationHead {
 	return PublicationHead{strconv.FormatUint(a.Head.Revision, 10), hex.EncodeToString(a.Head.Hash[:])}
 }
+
+// RetainedPolicy selects the signed page policy before the next epoch.
+// The current head, writer reductions and revocations still govern reads.
+func (a *Authority) RetainedPolicy(epoch uint64) (PagePolicy, error) {
+	if epoch > 0 && epoch < a.Policy.Epoch && !a.Policy.Deleted && !a.Policy.CurrentHistory {
+		for i := len(a.policies) - 1; i >= 0; i-- {
+			if a.policies[i].Epoch == epoch {
+				return a.policies[i], nil
+			}
+		}
+	}
+	return PagePolicy{}, ErrInvalid
+}
+
 func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 	epoch := strconv.FormatUint(a.Policy.Epoch, 10)
 	// The client and Rust hash these JSON bytes in insertion order.

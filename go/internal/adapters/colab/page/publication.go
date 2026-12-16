@@ -557,3 +557,34 @@ func (v *View) AttachmentKey(d colabmodel.AttachmentDescriptor) ([32]byte, [32]b
 	}
 	return p.Secret, cert.SigningKey, nil
 }
+
+// ResolveHistoricalMessage reopens the signed message in its original
+// epoch. A selector supplies no epoch, so search only the retained wrap
+// window, checking current owner admission and the live cut on every read.
+func (o *Owner) ResolveHistoricalMessage(ctx context.Context, device colabstore.DeviceContext, page string, live uint64, revision string, sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	var none colabmodel.AttachmentDescriptor
+	if sel.Kind != "message" || live < 2 {
+		return none, ErrAttachmentMissing
+	}
+	for epoch := live - 1; epoch > 0 && live-epoch < 64; epoch-- {
+		p, rev, err := o.Store.OwnerHistory(ctx, o.Key, device, page, live, epoch)
+		if err != nil {
+			return none, err
+		}
+		if rev != revision {
+			return none, ErrStaleAttachment
+		}
+		if p.Streams[sel.WriterID] == nil {
+			continue
+		}
+		v, err := o.foldSnapshot(ctx, p)
+		if err != nil {
+			return none, err
+		}
+		d, err := v.ResolveAttachment(sel)
+		if !errors.Is(err, ErrAttachmentMissing) {
+			return d, err
+		}
+	}
+	return none, ErrAttachmentMissing
+}

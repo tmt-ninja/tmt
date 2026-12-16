@@ -100,6 +100,7 @@ type mountedObjects struct {
 	hello, bound scope
 	client       *objectchannel.Client
 	peer         *objectchannel.Peer
+	history      *attachmentHistory
 }
 
 func (p *peer) objectRequest(ctx context.Context, f frame) error {
@@ -157,7 +158,15 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 		if err != nil {
 			return fail("unavailable")
 		}
-		m.peer, m.client, m.bound = peer, client, sc
+		m.peer, m.client, m.bound, m.history = peer, client, sc, nil
+	}
+	var tag struct{ Method string }
+	if json.Unmarshal(f.Request, &tag) == nil && (tag.Method == "history" || tag.Method == "historynext" || tag.Method == "historycancel") {
+		result, err := p.historyRequest(ctx, f.scope, f.Request)
+		if err != nil {
+			return replyOutcome(reply, fail, nil, err)
+		}
+		return reply(object{"ok": result})
 	}
 	if batch, isBatch, err := mintSelectors(f.Request); isBatch {
 		if err != nil || !p.mintBatch {
@@ -329,6 +338,10 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 		d, err := v.ResolveAttachment(ref)
 		if errors.Is(err, page.ErrStaleAttachment) {
 			return d, objectchannel.ErrStale
+		}
+		if errors.Is(err, page.ErrAttachmentMissing) && ref.Kind == "message" && p.reader == "" {
+			live, _ := colabmodel.Decimal(sc.Epoch, false)
+			return s.owner.ResolveHistoricalMessage(ctx, p.device, sc.Page, live, v.Revision, ref)
 		}
 		if err != nil || d.Epoch != sc.Epoch {
 			return d, objectchannel.ErrDenied

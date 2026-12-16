@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -76,4 +77,93 @@ func (s *Server) reclaim(ctx context.Context, id string) (HistoryRecovery, error
 	}
 	out.Freed = max(out.Before-out.After, 0)
 	return out, err
+}
+
+// A detached read has one bounded queue per object peer. Its ciphertext
+// never changes the live subscription, cursors or credit window.
+type attachmentHistory struct {
+	id, revision string
+	until        time.Time
+	frames       []json.RawMessage
+}
+
+func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object, error) {
+	var req struct {
+		Method string `json:"method"`
+		ID     string `json:"historyId"`
+		Epoch  string `json:"epoch"`
+	}
+	if p.reader != "" || !p.device.Owner || p.objects.bound != sc {
+		return nil, objectchannel.ErrDenied
+	}
+	if strict(raw, &req) != nil || !colabmodel.ValidGeneratedID(req.ID) {
+		return nil, objectchannel.ErrInvalid
+	}
+	m := &p.objects
+	if m.history != nil && !time.Now().Before(m.history.until) {
+		m.history = nil
+	}
+	s := p.server
+	live, ok := colabmodel.Decimal(sc.Epoch, false)
+	if !ok || (req.Method != "history" && req.Epoch != "") {
+		return nil, objectchannel.ErrInvalid
+	}
+	switch req.Method {
+	case "historycancel":
+		if m.history != nil && req.ID == m.history.id {
+			m.history = nil
+		}
+		return object{"result": "history-end"}, nil
+	case "history":
+		epoch, valid := colabmodel.Decimal(req.Epoch, false)
+		if !valid || epoch >= live {
+			return nil, objectchannel.ErrInvalid
+		}
+		if m.history != nil {
+			return nil, objectchannel.ErrFull
+		}
+		h := &attachmentHistory{id: req.ID, until: time.Now().Add(time.Minute)}
+		old, rev, err := s.owner.Store.OwnerHistory(ctx, s.owner.Key, p.device, sc.Page, live, epoch)
+		if err != nil {
+			return nil, objectchannel.ErrDenied
+		}
+		h.revision = rev
+		left := 12 << 20
+		collect := func(sc scope, kind string, fields object) error {
+			data, err := encodeFrame(sc, kind, fields)
+			if err != nil || len(data) > frameLimit-512 || len(data) > left || len(h.frames) >= 1024 {
+				return objectchannel.ErrFull
+			}
+			left -= len(data)
+			h.frames = append(h.frames, data)
+			return nil
+		}
+		prior := sc
+		prior.Epoch = req.Epoch
+		if err = s.sendCatchup(ctx, prior, &colabstore.Bootstrap{Snapshot: old}, nil, old.Authority.Head.Revision, true, collect); err != nil {
+			return nil, err
+		}
+		m.history = h
+	case "historynext":
+	default:
+		return nil, objectchannel.ErrInvalid
+	}
+	h := m.history
+	if h == nil || req.ID != h.id || len(h.frames) == 0 {
+		return nil, objectchannel.ErrInvalid
+	}
+	if err := s.owner.Store.CheckHistoryRead(ctx, s.owner.Key, p.device, sc.Page, live, h.revision); err != nil || !time.Now().Before(h.until) {
+		m.history = nil
+		if errors.Is(err, colabstore.ErrDenied) {
+			return nil, objectchannel.ErrDenied
+		}
+		return nil, objectchannel.ErrStale
+	}
+	frame := h.frames[0]
+	h.frames[0] = nil
+	h.frames = h.frames[1:]
+	if len(h.frames) == 0 {
+		m.history = nil
+	}
+	return object{"result": "history", "frame": frame, "more": len(h.frames) > 0}, nil
 }

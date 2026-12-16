@@ -1467,3 +1467,128 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 		t.Fatal("missing image or descriptor")
 	}
 }
+
+func TestDetachedHistoryKeepsLiveEpochAndChecksTheCurrentCut(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	ctx := t.Context()
+	seed, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+	must(t, err)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "private"})
+	sc := scope{f.Space(), id(1), "2"}
+	p := &peer{server: f.Server, scope: sc, objects: mountedObjects{bound: sc}}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	req := wire(t, object{"method": "history", "historyId": id(31), "epoch": "1"})
+	next := wire(t, object{"method": "historynext", "historyId": id(31)})
+	got, err := p.historyRequest(ctx, sc, req)
+	must(t, err)
+	found := false
+	for i := 0; ; i++ {
+		var part object
+		must(t, json.Unmarshal(got["frame"].(json.RawMessage), &part))
+		if i > 8 || part["epoch"] != "1" || part["page"] != sc.Page || part["more"] != got["more"] || p.scope != sc {
+			t.Fatal("history leaked across scopes", part)
+		}
+		if i == 0 && (len(part["membershipHead"].(object)["statements"].([]any)) != 0 || part["baseline"] != nil) {
+			t.Fatal("replayed current bootstrap", part)
+		}
+		for _, entry := range part["streams"].([]any) {
+			for _, tail := range entry.(object)["tail"].([]any) {
+				if tail.(object)["envelope"] != encode(seed.Streams[f.local.ID].Updates[0].Bytes) {
+					t.Fatal("wrong historical ciphertext")
+				}
+				found = true
+			}
+		}
+		if got["more"] == false {
+			break
+		}
+		got, err = p.historyRequest(ctx, sc, next)
+		must(t, err)
+	}
+	if !found || p.objects.history != nil {
+		t.Fatal("incomplete historical read")
+	}
+	_, err = p.historyRequest(ctx, sc, req)
+	must(t, err)
+	if _, err = p.historyRequest(ctx, sc, wire(t, object{"method": "historycancel", "historyId": id(31)})); err != nil || p.objects.history != nil {
+		t.Fatal("cancel retained frames", err)
+	}
+	if _, err = p.historyRequest(ctx, sc, next); !errors.Is(err, objectchannel.ErrInvalid) {
+		t.Fatal("resumed cancelled transfer", err)
+	}
+	_, err = p.historyRequest(ctx, sc, req)
+	must(t, err)
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	if _, err = p.historyRequest(ctx, sc, next); !errors.Is(err, objectchannel.ErrStale) || p.objects.history != nil {
+		t.Fatal("old cut survived a management change", err)
+	}
+	f.manage(t, "page.unarchive", object{"pageId": id(1)})
+	f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+	if _, err = p.historyRequest(ctx, sc, req); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("current-only history yielded earlier frames", err)
+	}
+	p.reader = id(25)
+	if _, err = p.historyRequest(ctx, sc, req); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("reader received owner history", err)
+	}
+}
+
+func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.register(t, 5)
+	ctx := t.Context()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	must(t, err)
+	var vector struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	must(t, json.Unmarshal(raw, &vector))
+	d := vector.Descriptor
+	w := page.Writer{ID: id(5), Seed: [32]byte{5}}
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), w.ID, id(80)
+	d.Epoch, d.Namespace, d.MembershipRevision = "1", "own", "2"
+	d.Source = colabmodel.AttachmentSource{Kind: "message", WriterID: w.ID, MessageID: id(79), Revision: "1"}
+	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
+	h, err := d.Hash()
+	must(t, err)
+	msg := object{"version": 1, "kind": "comment", "spaceId": d.Space, "pageId": d.Page, "epoch": d.Epoch, "senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Laptop", "at": "2", "messageId": id(79), "thread": object{"writer": w.ID, "id": w.ID}, "body": "Routed attachment", "attachments": []any{d}}
+	var value object
+	must(t, json.Unmarshal(wire(t, msg), &value))
+	pub, err := f.owner.PrepareOwn(ctx, v, w, id(81), []page.Record{{Root: "messages", Key: id(79) + ":1", Value: value}})
+	must(t, err)
+	_, _, err = f.owner.Commit(ctx, pub)
+	must(t, err)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "private"})
+	p := &peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	ref := colabmodel.AttachmentSelector{Kind: "message", WriterID: w.ID, MessageID: id(79), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h)}
+	check := func(epoch string) objectchannel.Check {
+		t.Helper()
+		resolve := p.objectReference(scope{f.Space(), id(1), epoch})
+		got, current, err := resolve(ctx, ref)
+		must(t, err)
+		if got != d {
+			t.Fatal("wrong retained descriptor")
+		}
+		bad := ref
+		bad.DescriptorHash = strings.Repeat("0", 64)
+		if _, _, err = resolve(ctx, bad); err == nil {
+			t.Fatal("changed descriptor hash accepted")
+		}
+		return current
+	}
+	old := check("2")
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": w.ID, "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if old(ctx) == nil {
+		t.Fatal("stale authority survived rotation")
+	}
+	must(t, check("3")(ctx))
+}

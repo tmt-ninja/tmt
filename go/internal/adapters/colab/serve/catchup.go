@@ -82,6 +82,19 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	if err != nil {
 		return err
 	}
+	if err = s.sendCatchup(ctx, f.scope, boot, positions, after, false, send); err != nil {
+		return err
+	}
+	w.Lock()
+	w.active = true
+	w.outstanding = frameWindow - credit
+	w.Unlock()
+	p.subscribed = true
+	return nil
+}
+
+func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Bootstrap, positions map[streamKey]colabstore.Cursor, after uint64, retained bool, send sendFrame) error {
+	var err error
 	snap := boot.Snapshot
 	head := snap.Authority.Head
 	root := s.owner.Key.OwnerPublic()
@@ -121,11 +134,11 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		}
 		entry := object{"envelopeHash": encode(hash[:])}
 		first["baselineObject"] = entry
-		err = deliver(sendFirst, f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
+		err = deliver(sendFirst, sc, "catchup", first, entry, "envelope", snap.Baseline, hash)
 		if err != nil {
 			return err
 		}
-	} else if err = sendFirst(f.scope, "catchup", first); err != nil {
+	} else if err = sendFirst(sc, "catchup", first); err != nil {
 		return err
 	}
 	for len(remaining) > 0 {
@@ -133,7 +146,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if len(entries) == 0 {
 			return colabstore.ErrCapacity
 		}
-		if err = send(f.scope, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
+		if err = send(sc, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
 			return err
 		}
 		remaining = rest
@@ -145,6 +158,10 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		for ns, cp := range st.Checkpoints {
 			hasStreams = true
 			if positions[streamKey{id, ns}].Sequence == 0 {
+				if retained {
+					parts = append(parts, part{cp, true})
+					continue
+				}
 				next, err := s.owner.Store.NamespaceNext(ctx, cp.Stream, ns, colabstore.Cursor{})
 				if err != nil {
 					return err
@@ -169,7 +186,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if len(wraps) > 0 && len(entries) == 0 {
 			return colabstore.ErrCapacity
 		}
-		if err = send(f.scope, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
+		if err = send(sc, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
 			return err
 		}
 		if len(rest) == 0 {
@@ -202,7 +219,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 			return err
 		}
 		hash, err := obj.Hash()
-		if err != nil || hash != e.Hash || h.Context.Page != f.Page || h.Context.Space != f.Space || h.Context.Epoch != f.Epoch || h.Context.Namespace != string(e.Namespace) || h.Context.StreamSeq != number(e.Sequence) {
+		if err != nil || hash != e.Hash || h.Context.Page != sc.Page || h.Context.Space != sc.Space || h.Context.Epoch != sc.Epoch || h.Context.Namespace != string(e.Namespace) || h.Context.StreamSeq != number(e.Sequence) {
 			return colabstore.ErrInvalid
 		}
 		chains := []object{}
@@ -228,7 +245,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 				if !ok {
 					return colabstore.ErrResync
 				}
-				if err = p.stream(send, anchor, "anchor", chains); err != nil {
+				if err = sendStream(sc, send, anchor, "anchor", chains); err != nil {
 					return err
 				}
 				anchored[key] = true
@@ -239,20 +256,15 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		if part.checkpoint {
 			kind = "checkpoint"
 		}
-		if err = p.stream(send, e, kind, chains); err != nil {
+		if err = sendStream(sc, send, e, kind, chains); err != nil {
 			return err
 		}
 	}
 	if hasStreams {
-		if err = send(f.scope, "catchup", object{"streams": []any{}, "more": false}); err != nil {
+		if err = send(sc, "catchup", object{"streams": []any{}, "more": false}); err != nil {
 			return err
 		}
 	}
-	w.Lock()
-	w.active = true
-	w.outstanding = frameWindow - credit
-	w.Unlock()
-	p.subscribed = true
 	return nil
 }
 
@@ -266,7 +278,7 @@ func prefix(list []string, budget, max int) ([]string, []string) {
 	return entries, list
 }
 
-func (p *peer) stream(send sendFrame, e colabstore.Envelope, kind string, chains []object) error {
+func sendStream(sc scope, send sendFrame, e colabstore.Envelope, kind string, chains []object) error {
 	entry := object{"seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
 	stream := object{"streamId": e.Stream.ID, "namespace": e.Namespace, "checkpoint": nil, "tail": []object{}}
 	if kind == "tail" {
@@ -275,7 +287,7 @@ func (p *peer) stream(send sendFrame, e colabstore.Envelope, kind string, chains
 		stream[kind] = entry
 	}
 	data := object{"chains": chains, "streams": []object{stream}, "more": true}
-	return deliver(send, p.scope, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
+	return deliver(send, sc, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
 }
 
 // The socket reader is inside catchup. Only a matching ACK can advance

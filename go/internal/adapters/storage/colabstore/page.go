@@ -91,12 +91,74 @@ func snapshot(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*Page
 	if err != nil {
 		return nil, err
 	}
+	if err = current(ctx, tx, Stream{Page: page, Epoch: a.Policy.Epoch}); err != nil {
+		return nil, err
+	}
+	return loadSnapshot(ctx, tx, a)
+}
+
+// CheckHistoryRead rechecks both admission and the current revision in
+// one transaction before releasing each detached frame.
+func (s *Store) CheckHistoryRead(ctx context.Context, key *Keyring, device DeviceContext, page string, live uint64, revision string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	a, _, err := s.admitDevice(ctx, tx, key, device, page, live)
+	if err != nil {
+		return err
+	}
+	rev, err := listedRevision(ctx, tx, a)
+	if err != nil {
+		return err
+	}
+	if rev == "" || rev != revision || a.Policy.CurrentHistory {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+// OwnerHistory binds an earlier epoch's ciphertext to a currently admitted
+// owner and a live page revision. It never advances a live stream cursor.
+func (s *Store) OwnerHistory(ctx context.Context, key *Keyring, device DeviceContext, page string, live, epoch uint64) (*PageSnapshot, string, error) {
+	if !device.Owner || epoch == 0 || epoch >= live || live-epoch >= 64 {
+		return nil, "", ErrDenied
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	a, _, err := s.admitDevice(ctx, tx, key, device, page, live)
+	if err != nil {
+		return nil, "", err
+	}
+	rev, err := listedRevision(ctx, tx, a)
+	if err != nil {
+		return nil, "", err
+	}
+	if rev == "" {
+		return nil, "", ErrDenied
+	}
+	policy, err := a.RetainedPolicy(epoch)
+	if err != nil {
+		return nil, "", ErrDenied
+	}
+	a.Policy = policy
+	p, err := loadSnapshot(ctx, tx, a)
+	if err != nil {
+		return nil, "", err
+	}
+	return p, rev, tx.Commit()
+}
+
+func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*PageSnapshot, error) {
+	page := a.Page
+	var err error
 	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Streams: map[string]*PageStream{}}
 	epoch := a.Policy.Epoch
 	scope := Stream{Page: page, Epoch: epoch}
-	if err = current(ctx, tx, scope); err != nil {
-		return nil, err
-	}
 	var secret []byte
 	if err = tx.QueryRowContext(ctx, "SELECT secret FROM epoch_secrets WHERE page=? AND epoch=?", page, sequence(epoch)).Scan(&secret); err != nil {
 		return nil, err
