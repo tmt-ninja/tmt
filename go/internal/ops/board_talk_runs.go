@@ -26,6 +26,7 @@ const (
 	runKeep
 	runSend
 	runCopy
+	runCopyOutput
 )
 
 func (action talkRunAction) hint(expanded bool) string {
@@ -47,6 +48,8 @@ func (action talkRunAction) hint(expanded bool) string {
 		return "K keep"
 	case runSend:
 		return "s send"
+	case runCopyOutput:
+		return "c copy output"
 	}
 	return "c copy"
 }
@@ -59,6 +62,7 @@ type talkRunCard struct {
 	status     string
 	mark       *clistyle.Mark
 	output     []string
+	captured   string
 	delivery   string
 	actions    []talkRunAction
 	expanded   bool
@@ -67,7 +71,7 @@ type talkRunCard struct {
 func (c talkRunCard) equal(other talkRunCard) bool {
 	return c.id == other.id && c.startedMS == other.startedMS && c.command == other.command && c.visibility == other.visibility &&
 		c.status == other.status && (c.mark == nil) == (other.mark == nil) && (c.mark == nil || *c.mark == *other.mark) &&
-		slices.Equal(c.output, other.output) && c.delivery == other.delivery && slices.Equal(c.actions, other.actions) && c.expanded == other.expanded
+		slices.Equal(c.output, other.output) && c.captured == other.captured && c.delivery == other.delivery && slices.Equal(c.actions, other.actions) && c.expanded == other.expanded
 }
 
 const retainedTalkRuns = 16
@@ -148,7 +152,12 @@ func (s *standaloneState) talkCard() (*draftKey, *talkRunCard) {
 	default:
 		actions = []talkRunAction{runCopy}
 	}
-	return recipient.draft.draftKey, &talkRunCard{id: s.runID, startedMS: recipient.startedMS, command: command,
+	var captured string
+	if s.finished() && len(output) > 0 {
+		captured = s.copyOutput()
+		actions = slices.Insert(actions, 1, runCopyOutput)
+	}
+	return recipient.draft.draftKey, &talkRunCard{id: s.runID, startedMS: recipient.startedMS, command: command, captured: captured,
 		visibility: recipient.visibility, status: status, mark: &mark, output: output, delivery: delivery, actions: actions}
 }
 
@@ -166,7 +175,9 @@ func (a *boardApp) retireTalkRunActions() {
 	}
 	for index := range session.talkRuns {
 		if card := &session.talkRuns[index]; card.id == active.id {
-			card.actions = slices.DeleteFunc(card.actions, func(action talkRunAction) bool { return action != runCopy && action != runOutput })
+			card.actions = slices.DeleteFunc(card.actions, func(action talkRunAction) bool {
+				return action != runCopy && action != runCopyOutput && action != runOutput
+			})
 			session.stale = true
 		}
 	}
@@ -261,8 +272,15 @@ func (a *boardApp) talkRunAction(id uint64, action talkRunAction) {
 		return
 	}
 	switch action {
-	case runCopy:
-		a.copyJob(card.command, copySelection)
+	case runCopy, runCopyOutput:
+		text := card.command
+		if action == runCopyOutput {
+			text = card.captured
+		}
+		a.copyThen(text, copySelection, func(a *boardApp) {
+			a.links.copied = talkRunTarget(id, action)
+			a.links.copiedUntil = a.nowMS + copyFlashMS
+		})
 		return
 	case runOutput:
 		return
@@ -311,8 +329,8 @@ func (a *boardApp) talkRunAction(id uint64, action talkRunAction) {
 	a.syncTalkRunCard()
 }
 
-// openTalkFence runs a transcript script; a clipped one is reviewed first.
-func (a *boardApp) openTalkFence(command string, clipped bool) {
+// Clicked commands stay private until the user explicitly sends their result.
+func (a *boardApp) runTranscriptCommand(source *sessionKey, command string, clipped bool) {
 	script, ok := ptyprotocol.Script(command)
 	if !ok {
 		a.say("This script cannot be run. You can still copy it.")
@@ -326,9 +344,9 @@ func (a *boardApp) openTalkFence(command string, clipped bool) {
 		row := a.targetRow(*target)
 		name, okName := Str(row.Get("name"))
 		id, okID := Str(row.Get("id"))
-		if squad, okSquad := a.targetSquad(*target); okName && okID && okSquad {
+		if squad, okSquad := a.targetSquad(*target); okName && okID && okSquad && source != nil && *source == keyOf(a.view.meID, id) {
 			held := *target
-			draft = &boardInput{compose: composeTalk, to: name, squad: squad, target: &held, text: tui.NewEditor("! " + script),
+			draft = &boardInput{compose: composeTalk, to: name, squad: squad, target: &held, text: tui.NewEditor("!! " + script),
 				draftKey: &draftKey{sender: *a.view.meID, recipient: id}}
 		}
 	}
@@ -345,7 +363,7 @@ func (a *boardApp) openTalkFence(command string, clipped bool) {
 	s.runID++
 	id := s.runID
 	s.fence = &fenceReview{id: id, draft: *draft, command: script}
-	a.retainTalkRun(*draft.draftKey, talkRunCard{id: id, startedMS: nowMS(), visibility: runPublic, status: "Review this script",
+	a.retainTalkRun(*draft.draftKey, talkRunCard{id: id, startedMS: nowMS(), visibility: runPrivate, status: "Review this script",
 		output: rustLines(script), command: script, actions: []talkRunAction{runConfirm, runCopy}, expanded: true})
 	a.followTalkRunReview()
 	a.focusTalkRunControl(id, runConfirm)
@@ -389,6 +407,12 @@ func (a *boardApp) talkRunKey(key tui.KeyEvent) bool {
 		pick(runSend)
 	case key.Code == tui.CharKey('c'):
 		pick(runCopy)
+		for _, hit := range a.links.hits {
+			if hit.target.equal(talkRunTarget(run, runCopyOutput)) {
+				pick(runCopyOutput)
+				break
+			}
+		}
 	}
 	step := 0
 	switch {
@@ -424,73 +448,129 @@ func (s *convSession) talkRunRepresents(entry *outgoingEntry) bool {
 	return entry.ticket.run != nil && slices.ContainsFunc(s.talkRuns, func(card talkRunCard) bool { return card.id == *entry.ticket.run })
 }
 
-// timelineRun paints one run card.
+// timelineRun keeps command output in the transcript's own gutter.
+// Only the result text participates in drag selection.
 func (s *convSession) timelineRun(paint *convPaint, card talkRunCard) {
-	visibility := "! run"
-	if card.visibility == runPrivate {
-		visibility = "!! run · only you"
-	}
-	context := s.context
 	paint.separate()
-	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp(visibility, &card.startedMS), false, 0, "run "+itoa(int(card.id)))
-	lines := rustLines(card.command)
-	first := ""
-	if len(lines) > 0 {
-		first = lines[0]
+	look := paint.look
+	inner := max(paint.width-bodyIndent-1, 1)
+	dim := look.role(clistyle.RoleDim)
+	code := look.role(clistyle.RoleCode)
+	role := clistyle.RoleMuted
+	mark := "$"
+	if card.mark != nil {
+		mark = card.mark.Glyph(paint.glyphs)
+		switch *card.mark {
+		case clistyle.MarkDone:
+			role = clistyle.RoleWorking
+		case clistyle.MarkFailed:
+			role = clistyle.RoleBlocked
+		case clistyle.MarkRunning:
+			role = clistyle.RoleWaiting
+		}
 	}
-	title := singleLine(first)
-	if more := len(lines) - 1; more > 0 {
+	title, _, _ := strings.Cut(card.command, "\n")
+	if more := strings.Count(card.command, "\n"); more > 0 {
 		title += "  +" + itoa(more) + " lines"
 	}
-	outline := newRunOutline(paint, title, card.status, card.mark)
-	if outline == nil {
-		paint.caption(title + " · " + card.status)
-		return
+	status := singleLine(card.status)
+	if strings.HasPrefix(status, "exited 0 · ") {
+		status = strings.TrimPrefix(status, "exited 0 · ")
 	}
-	outline.line(paint, outline.top, nil)
+	tag := strings.TrimSpace(fit(status, max(inner/2, 1)))
+	left := max(inner-clistyle.DisplayWidth(tag)-clistyle.DisplayWidth(mark)-3, 0)
+	name := strings.TrimSpace(fit(singleLine(title), left))
+	gap := strings.Repeat(" ", max(left-clistyle.DisplayWidth(name)+2, 1))
+	paint.line(exchangeBody(tui.LineFromSpans(tui.StyledSpan(mark+" ", look.role(role)), tui.StyledSpan(name, code.WithModifier(tui.ModifierBold)), tui.RawSpan(gap), tui.StyledSpan(tag, look.role(role))), look), nil, "run "+itoa(int(card.id)))
 	paint.chrome()
+	if tag != status && card.mark != nil && *card.mark == clistyle.MarkFailed {
+		paint.caption(status)
+	}
 	start := 0
 	if !card.expanded {
 		start = max(len(card.output)-3, 0)
 	}
-	look := paint.look
-	style := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack))
+	var output []tui.Line
 	for _, line := range card.output[start:] {
-		for _, row := range wrapStyled(tui.StyledLine(sanitize(line), style), outline.inner) {
-			outline.body(paint, row, nil, style)
+		style := look.role(clistyle.RoleText)
+		if strings.HasPrefix(line, "stderr · ") {
+			style = look.role(clistyle.RoleBlocked)
 		}
+		output = append(output, wrapStyled(tui.StyledLine(sanitize(line), style), max(inner-2, 1))...)
+	}
+	fold := card.expanded || start > 0 || len(output) > 3
+	if !card.expanded && len(output) > 3 {
+		output = output[len(output)-3:]
+	}
+	bar := "│ "
+	if paint.glyphs == clistyle.GlyphsASCII {
+		bar = "| "
+	}
+	for _, row := range output {
+		row.Spans = append([]tui.Span{tui.StyledSpan(bar, dim)}, row.Spans...)
+		paint.line(exchangeBody(row, look), nil, "")
+	}
+	if paint.readOnly {
+		paint.caption(card.delivery)
+		return
+	}
+	var spans []tui.Span
+	var links []paintedLink
+	col := 0
+	flush := func() {
+		if len(spans) > 0 {
+			paint.line(exchangeBody(tui.LineFromSpans(spans...), look), links, "")
+			paint.chrome()
+			spans, links, col = nil, nil, 0
+		}
+	}
+	for _, action := range card.actions {
+		if action == runOutput && !fold {
+			continue
+		}
+		hint := action.hint(card.expanded)
+		switch action {
+		case runOutput:
+			if card.expanded {
+				hint = "▴ Less"
+			} else {
+				hint = "▾ More"
+			}
+		case runCopyOutput:
+			hint = "⎘ Copy"
+		case runAgain:
+			hint = "Rerun"
+		case runKeep:
+			hint = "Keep"
+		case runEdit:
+			hint = "Edit"
+		case runSend:
+			hint = "Send"
+		}
+		hint = " " + hint + " "
+		width := clistyle.DisplayWidth(hint)
+		if width > inner {
+			continue
+		}
+		if col+width > inner {
+			flush()
+		}
+		spans = append(spans, tui.StyledSpan(hint, look.role(clistyle.RoleMuted).Patch(look.role(clistyle.RoleTrack))), tui.RawSpan(" "))
+		links = append(links, paintedLink{column: bodyIndent + col, width: width, target: talkRunTarget(card.id, action)})
+		col += width + 1
 	}
 	if card.delivery != "" {
-		role := clistyle.RoleMuted
-		if strings.HasPrefix(card.delivery, "✓ ") {
-			role = clistyle.RoleWorking
+		width := clistyle.DisplayWidth(card.delivery)
+		if col+width+1 > inner {
+			flush()
 		}
-		for _, row := range wrapStyled(tui.StyledLine(card.delivery, look.role(role)), outline.inner) {
-			outline.body(paint, row, nil, tui.Style{})
+		if width > inner {
+			paint.caption(card.delivery)
+		} else {
+			spans = append(spans, tui.StyledSpan(strings.Repeat(" ", max(inner-col-width, 0))+card.delivery, dim))
 		}
 	}
-	if !paint.readOnly {
-		var spans []tui.Span
-		var links []paintedLink
-		column := 0
-		for _, action := range card.actions {
-			hint := action.hint(card.expanded)
-			width := clistyle.DisplayWidth(hint)
-			if column+width > outline.inner && len(spans) > 0 {
-				outline.actions(paint, &spans, &links)
-				column = 0
-			}
-			if width > outline.inner {
-				continue
-			}
-			spans = append(spans, tui.StyledSpan(hint, look.role(clistyle.RoleKeycap)), tui.RawSpan("  "))
-			links = append(links, paintedLink{column: column + runOutlineContentStart, width: width, target: talkRunTarget(card.id, action)})
-			column += width + 2
-		}
-		outline.actions(paint, &spans, &links)
-	}
-	outline.line(paint, outline.bottom, nil)
-	paint.chrome()
+	flush()
 }
 
 // talkRunReader: the focused Talk conversation holds run cards.

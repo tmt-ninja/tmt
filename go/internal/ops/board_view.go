@@ -145,6 +145,8 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.webArea = nil
 	a.clock.begin()
 	a.inputCaret = nil
+	a.composerActions = composerActionHits{}
+	a.composerUnreadHit = nil
 	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
 	area := buffer.Area

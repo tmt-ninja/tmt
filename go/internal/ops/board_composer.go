@@ -253,7 +253,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	if key := a.composerStart(); key != "" {
 		start = keyLabel(key)
 	}
-	checklist := a.conversationChecklistKey() != nil
+	checklist := a.conversationChecklistKey()
 	padded := composerPadded(a.screen.Height)
 	if !projection.focused && projection.text != nil {
 		projection.text = a.draftPreview(projection.text)
@@ -286,14 +286,20 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 	} else {
 		a.inputViewport = &editor
 	}
-	a.composerUnreadHit = nil
-	if area := a.composerInfo(projection, checklist).paint(buffer, band, a.look, a.composerUnreadHover); area != nil && projection.key != nil {
+	actions := &a.composerActions
+	actions.draft, actions.notes = projection.key, checklist
+	if area := a.composerInfo(projection, checklist != nil).paint(buffer, band, a.look, a.composerUnreadHover, actions); area != nil && projection.key != nil {
 		a.composerUnreadHit = &composerUnreadHit{area: *area, key: *projection.key}
 	}
 	if projection.key != nil && band.Height >= 2 {
 		if fallback := a.chatFallback(*projection.key, projection.recipient); fallback != "" {
+			*actions = composerActionHits{}
+			a.composerUnreadHit = nil
 			tui.PaintLeft(buffer, tui.NewRect(band.X, band.Bottom()-1, band.Width, 1), tui.StyledLine(fit(fallback, int(band.Width)), a.look.role(clistyle.RoleMuted)))
 		}
+	}
+	if !a.modalOpen() && !a.composerHover.IsEmpty() && (a.composerHover == actions.keep || a.composerHover == actions.checklist) {
+		buffer.SetStyle(a.composerHover, a.look.keycap(true).WithModifier(tui.ModifierUnderlined))
 	}
 	if label != "" {
 		tui.PaintRight(buffer, overflow, tui.StyledLine(label, inputMutedStyle(a.look, projection.focused)))

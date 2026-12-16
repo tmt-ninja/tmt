@@ -134,10 +134,13 @@ func muteLine(line tui.Line, look Look) tui.Line {
 	return line
 }
 
-func (p *convPaint) fenceStrip(fence mdFence) {
+func (p *convPaint) fenceStrip(fence mdFence, rows int, reference string) {
 	spans, links, ok := buildFenceStrip(fence, max(p.width-bodyIndent, 1), bodyIndent, p.look, !p.readOnly)
 	if ok {
-		p.line(exchangeBody(tui.LineFromSpans(spans...), p.look), links, "code block controls")
+		*links[0].target.fence = fenceKey{rows: rows, reference: reference, start: fence.start}
+		// The viewport follows the owning message. A shared strip name would
+		// resolve every code block to the last strip after a refresh.
+		p.line(exchangeBody(tui.LineFromSpans(spans...), p.look), links, "")
 		p.chrome()
 	}
 }
@@ -173,7 +176,15 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 	fence := 0
 	for index, line := range mapped.lines {
 		if fence < len(mapped.fences) && mapped.fences[fence].row == index {
-			p.fenceStrip(mapped.fences[fence].fence)
+			block := mapped.fences[fence].fence
+			rows := 0
+			for _, code := range codes {
+				if code.row != index+rows || code.origin.source[0] >= block.end {
+					break
+				}
+				rows++
+			}
+			p.fenceStrip(block, rows, source.reference)
 			fence++
 		}
 		line = exchangeBody(line, p.look)
@@ -699,16 +710,6 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 		mark = keepKept
 	}
 	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
-	// Blank cells between the end of the names and the time span.
-	header := paint.lines[start]
-	cells, namesEnd := 0, 0
-	for _, span := range header.Spans[:max(len(header.Spans)-1, 0)] {
-		if trimmed := strings.TrimRight(span.Content, " "); trimmed != "" {
-			namesEnd = cells + clistyle.DisplayWidth(trimmed)
-		}
-		cells += span.Width()
-	}
-	free, headerWidth := cells-namesEnd, header.Width()
 	if text == nil {
 		paint.caption("○ reply text unavailable")
 		return
@@ -736,12 +737,8 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	}
 	// Only the viewer's own replies can be kept.
 	if !muted && keepKey != "" {
-		stampCells := 0
-		if spans := paint.lines[start].Spans; len(spans) > 0 {
-			stampCells = spans[len(spans)-1].Width()
-		}
-		paint.keepable = append(paint.keepable, keepableReply{key: keepKey, start: start, end: len(paint.lines), buttonEnd: max(headerWidth-stampCells, 0),
-			free: free, atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
+		paint.keepable = append(paint.keepable, keepableReply{key: keepKey, start: start, end: len(paint.lines),
+			atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
 	}
 }
 
@@ -751,9 +748,16 @@ func keepableExcerpt(text string) string {
 	return string(runes[:min(len(runes), 160)])
 }
 
-// Run and Copy share a strip identity, even when another strip has identical
-// text. Keep the token nonzero-sized so distinct allocations compare unequal.
-type fenceKey struct{ _ byte }
+// Run and Copy share a strip. The source and byte offset distinguish
+// identical blocks across repaints when a source reference is available.
+type fenceKey struct {
+	rows, start int
+	reference   string
+}
+
+func (k *fenceKey) same(other *fenceKey) bool {
+	return k == other || k != nil && other != nil && k.reference != "" && k.reference == other.reference && k.start == other.start
+}
 
 // buildFenceStrip is the code block's controls row: its language, Run when
 // it is a command and copy.
@@ -764,23 +768,30 @@ func buildFenceStrip(fence mdFence, bodyWidth, columnOffset int, look Look, talk
 	bodyWidth = max(bodyWidth, 1)
 	key := new(fenceKey)
 	code := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack))
-	keycap := code.Patch(look.role(clistyle.RoleKeycap))
-	copyLabel := "⎘"
-	if bodyWidth >= 8 {
-		copyLabel = "  ⎘ copy"
-	}
-	copyWidth := clistyle.DisplayWidth(copyLabel)
-	runLabel := "▶ Run…"
+	keycap := look.keycap(false)
+	run, copyText := "▶ Run…", "⎘ Copy"
 	if talk {
-		runLabel = "▶ Run"
+		run = "▶ Run"
 	}
-	var command *string
-	if fence.command != nil && bodyWidth >= copyWidth+clistyle.DisplayWidth(runLabel)+2 && (talk || ptyprotocol.ValidCommand(*fence.command)) {
-		command = fence.command
+	canRun := fence.command != nil && (talk || ptyprotocol.ValidCommand(*fence.command))
+	// The visible padding is part of the target. Keep a neutral gap between actions.
+	pad := 2
+	if canRun && bodyWidth < clistyle.DisplayWidth(run+copyText)+9 {
+		pad = 1
 	}
+	if bodyWidth < clistyle.DisplayWidth(copyText)+pad*2 {
+		pad = 0
+		copyText = "⎘"
+	}
+	button := func(label string) string {
+		space := strings.Repeat(" ", pad)
+		return space + label + space
+	}
+	run, copyText = button(run), button(copyText)
+	copyWidth := clistyle.DisplayWidth(copyText)
 	runWidth := 0
-	if command != nil {
-		runWidth = clistyle.DisplayWidth(runLabel) + 2
+	if canRun && bodyWidth >= copyWidth+clistyle.DisplayWidth(run)+1 {
+		runWidth = clistyle.DisplayWidth(run) + 1
 	}
 	left := bodyWidth - copyWidth - runWidth
 	language := ""
@@ -789,12 +800,11 @@ func buildFenceStrip(fence mdFence, bodyWidth, columnOffset int, look Look, talk
 	}
 	spans := []tui.Span{tui.StyledSpan(language, code.Patch(look.role(clistyle.RoleDim))), tui.StyledSpan(strings.Repeat(" ", left-clistyle.DisplayWidth(language)), code)}
 	var links []paintedLink
-	if command != nil {
-		spans = append(spans, tui.StyledSpan(runLabel, keycap), tui.StyledSpan("  ", code))
-		links = append(links, paintedLink{column: columnOffset + left, width: clistyle.DisplayWidth(runLabel),
-			target: linkTarget{kind: linkFenceRun, value: *command, fence: key, talk: talk}})
+	if runWidth > 0 {
+		spans = append(spans, tui.StyledSpan(run, keycap), tui.StyledSpan(" ", code))
+		links = append(links, paintedLink{column: columnOffset + left, width: runWidth - 1, target: linkTarget{kind: linkFenceRun, value: *fence.command, fence: key, talk: talk}})
 	}
-	spans = append(spans, tui.StyledSpan(copyLabel, keycap))
+	spans = append(spans, tui.StyledSpan(copyText, keycap))
 	links = append(links, paintedLink{column: columnOffset + left + runWidth, width: copyWidth, target: linkTarget{kind: linkFenceCopy, value: *fence.body, fence: key}})
 	return spans, links, true
 }

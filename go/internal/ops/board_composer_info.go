@@ -85,9 +85,6 @@ func (a *boardApp) composerInfo(projection *composerProjection, checklist bool) 
 	}
 	talk := a.input == nil || a.input.compose == composeTalk
 	info.keepReply = projection.keepReply
-	if a.keepReplyCapable() && (a.input == nil || a.input.compose == composeTalk && !hasShellPrefix(a.input.text.String())) {
-		info.keepReplyKey = a.composerKeepReplyKey()
-	}
 	if projection.text != nil {
 		if a.input != nil && a.input.compose == composeTalk && projection.focused {
 			selection := projection.text.Selection()
@@ -96,6 +93,9 @@ func (a *boardApp) composerInfo(projection *composerProjection, checklist bool) 
 		if visibility, _, ok := shellPrefix(projection.text.String()); ok && talk {
 			info.shell = &visibility
 		}
+	}
+	if a.keepReplyCapable() && talk && info.shell == nil && projection.key != nil {
+		info.keepReplyKey = a.composerKeepReplyKey()
 	}
 	return info
 }
@@ -156,7 +156,18 @@ func (i composerInfo) left(window, words bool, look Look) tui.Line {
 	return tui.LineFromSpans(spans...)
 }
 
-func (i composerInfo) hints(words bool, gap string, look Look) tui.Line {
+type composerActionHits struct {
+	keep, checklist tui.Rect
+	draft           *draftKey
+	notes           *checklistKey
+}
+
+type composerHints struct {
+	tui.Line
+	keepWidth, checklistWidth uint16
+}
+
+func (i composerInfo) hints(words bool, gap string, look Look) composerHints {
 	type item struct {
 		key, label string
 		role       clistyle.Role
@@ -205,6 +216,7 @@ func (i composerInfo) hints(words bool, gap string, look Look) tui.Line {
 		keyRole = clistyle.RoleAccent
 	}
 	var spans []tui.Span
+	var hints composerHints
 	for index, entry := range items {
 		if index > 0 {
 			spans = append(spans, tui.RawSpan(gap))
@@ -217,13 +229,19 @@ func (i composerInfo) hints(words bool, gap string, look Look) tui.Line {
 		if entry.label != "" {
 			spans = append(spans, tui.StyledSpan(entry.label, look.role(labelRole)))
 		}
+		if index == 0 && i.keepReplyKey != "" {
+			hints.keepWidth = uint16(clistyle.DisplayWidth(entry.key + entry.label))
+		}
+		if index == len(items)-1 && i.checklist {
+			hints.checklistWidth = uint16(clistyle.DisplayWidth(entry.key + entry.label))
+		}
 	}
-	return tui.LineFromSpans(spans...)
+	hints.Line = tui.LineFromSpans(spans...)
+	return hints
 }
 
-// paint draws the line on area's last row; it returns the unread chip's
-// rectangle when something is unread.
-func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover bool) *tui.Rect {
+// paint records the visible actions and returns the unread chip, if present.
+func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover bool, actions *composerActionHits) *tui.Rect {
 	if area.IsEmpty() || area.Height < 2 {
 		return nil
 	}
@@ -231,7 +249,8 @@ func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover 
 	width := int(line.Width)
 	fullLeft := i.left(true, true, look)
 	wide, full, keys := i.hints(true, "    ", look), i.hints(true, "  ", look), i.hints(false, "  ", look)
-	var left, right tui.Line
+	var left tui.Line
+	var right composerHints
 	switch {
 	case fullLeft.Width()+wide.Width()+2 <= width:
 		left, right = fullLeft, wide
@@ -250,7 +269,7 @@ func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover 
 			if i.focused {
 				role = clistyle.RoleAccent
 			}
-			right = tui.StyledLine("@", look.role(role))
+			right = composerHints{Line: tui.StyledLine("@", look.role(role))}
 		}
 	}
 	rightWidth := uint16(min(right.Width(), width))
@@ -271,6 +290,12 @@ func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover 
 			buffer.At(x, unread.Y).SetStyle(style)
 		}
 	}
-	tui.PaintLeft(buffer, tui.NewRect(line.Right()-rightWidth, line.Y, rightWidth, 1), right)
+	tui.PaintLeft(buffer, tui.NewRect(line.Right()-rightWidth, line.Y, rightWidth, 1), right.Line)
+	if right.keepWidth > 0 {
+		actions.keep = tui.NewRect(line.Right()-rightWidth, line.Y, right.keepWidth, 1)
+	}
+	if right.checklistWidth > 0 {
+		actions.checklist = tui.NewRect(line.Right()-right.checklistWidth, line.Y, right.checklistWidth, 1)
+	}
 	return unread
 }

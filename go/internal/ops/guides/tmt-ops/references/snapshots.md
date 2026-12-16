@@ -150,17 +150,19 @@ is pending. Both actions follow the selection while the conversation is focused.
 A missing lead or Common pool membership shows a notice instead of opening a
 composer to another recipient. Authored bindings retain precedence.
 Press `!` or `！` outside editors and typing terminals to open Run command. Tab chooses
-the directory and Up recalls this board session's commands. Esc hides a running
-command and Ctrl-C requests Stop. Keep in list retains the result under Local or
+the directory. Up and Down recall commands and return to the current draft.
+Esc hides a running command and Ctrl-C requests Stop. Press `c` or click Copy
+output to copy the captured text. Keep retains the result under Local or
 the confirmed member. On a kept row, Enter opens output, `r` confirms a rerun,
 `s` opens a shell in its directory, `m` moves the row, and `x` removes it.
 
 In Talk, submit `!command` or `！command` to run it in the member's verified
-directory. `!!` and `！！` are aliases. Refusals keep the draft. In a finished
-Talk run, `s` sends the command, status and up to the last 200 captured output
-lines to the original member as a Talk message. The draft stays in the editor.
+directory and send the result to that member automatically. Use `!!` or `！！`
+to keep the result private. Refusals keep the draft. On a private result,
+`s` sends the command, status and up to the last 200 captured output lines
+to the original member. Clicked commands also start private.
 Use ↑↓, PgUp/PgDn, Home/End or the wheel over the output to scroll. End resumes
-the live tail while a run is active. In the result, `k` keeps it when available,
+the live tail while a run is active. In the result, `K` keeps it when available,
 `r` reruns immediately, `e` edits the next run, and Esc closes. A typing terminal
 receives these characters literally.
 `reply` focuses the same member message composer; Core settles questions after

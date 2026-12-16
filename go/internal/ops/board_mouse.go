@@ -101,6 +101,37 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if event.Kind == tui.MouseMoved {
+		at := tui.Position{X: event.Column, Y: event.Row}
+		a.links.hovered = nil
+		a.standalone.hovered = nil
+		a.composerHover = tui.Rect{}
+		if !a.modalOpen() {
+			for _, rect := range []tui.Rect{a.composerActions.keep, a.composerActions.checklist} {
+				if rect.Contains(at) {
+					a.composerHover = rect
+					break
+				}
+			}
+		}
+		if a.menu != nil && a.menu.title == "Command" {
+			a.menuMouse(event)
+			return
+		}
+		if a.standalone.shown && a.menu == nil && a.confirm == nil {
+			for _, button := range a.standalone.hits.Buttons {
+				if button != nil && button.Contains(at) {
+					a.standalone.hovered = button
+					break
+				}
+			}
+		} else if !a.modalOpen() {
+			for _, hit := range a.links.hits {
+				if hit.area.Contains(at) {
+					a.links.hovered = &hit
+					break
+				}
+			}
+		}
 		a.hoverHeld(tui.Position{X: event.Column, Y: event.Row})
 		if c := a.notesOverlay; c != nil && (a.notesModal() || a.rightTab == RightChecklist) {
 			c.movePointer(event.Column, event.Row)
@@ -515,6 +546,26 @@ func (a *boardApp) composerPress(event tui.MouseEvent) bool {
 	at := tui.Position{X: event.Column, Y: event.Row}
 	if !left(event, tui.MouseDown) || a.modalOpen() || a.inputBand == nil || !a.inputBand.Contains(at) {
 		return false
+	}
+	hits := a.composerActions
+	if hits.keep.Contains(at) || hits.checklist.Contains(at) {
+		projection := a.composerProjection()
+		if projection == nil || !sameDraftKey(projection.key, hits.draft) {
+			return true
+		}
+		if hits.checklist.Contains(at) {
+			if key := a.conversationChecklistKey(); key != nil && hits.notes != nil && *key == *hits.notes && a.ctrlLIsChecklist() {
+				a.openNotesFromInput()
+			}
+		} else if hits.draft != nil && a.keepReplyCapable() {
+			if a.input == nil {
+				a.focusComposer()
+			}
+			if a.input != nil && sameDraftKey(a.input.draftKey, hits.draft) {
+				a.toggleKeepReply()
+			}
+		}
+		return true
 	}
 	if a.input == nil {
 		if a.composerProjection() == nil {

@@ -10,6 +10,80 @@ func keptItem(key string, at uint64) keptSummary {
 	return keptSummary{key: key, member: "m1", atMS: at, excerpt: "excerpt " + key}
 }
 
+func TestKeepHoverLeavesMessageTextUntouched(t *testing.T) {
+	for _, look := range boardLooks() {
+		t.Run(look.name, func(t *testing.T) {
+			app := keepCase(t, "kept-reply-keep-hover", look.look)
+			app.kept.hover = nil
+			draw := func() *tui.Buffer {
+				buf := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+				app.renderFrame(buf)
+				return buf
+			}
+			before := draw()
+			for _, hit := range app.kept.keepHits {
+				if hit.key != "rsp_A" || hit.button == nil {
+					continue
+				}
+				app.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: hit.rows.X, Row: hit.rows.Bottom() - 1})
+				after := draw()
+				changed := false
+				for y := hit.rows.Y; y < hit.rows.Bottom(); y++ {
+					for x := hit.rows.X; x < hit.rows.Right(); x++ {
+						if *before.At(x, y) == *after.At(x, y) {
+							continue
+						}
+						if x == hit.rows.X && before.At(x, y).Symbol == " " && after.At(x, y).Symbol == " " {
+							continue
+						}
+						if !hit.button.Contains(tui.Position{X: x, Y: y}) {
+							t.Fatalf("hover changed message cell %d,%d", x, y)
+						}
+						changed = true
+					}
+				}
+				if !changed {
+					t.Fatal("Keep did not appear")
+				}
+				beforeJobs := len(app.jobs)
+				app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.button.X, Row: hit.button.Y})
+				if len(app.jobs) != beforeJobs+1 {
+					t.Fatal("Keep did not queue its action")
+				}
+				return
+			}
+			t.Fatal("missing Keep button target")
+		})
+	}
+}
+
+func TestKeepOnlyAtReplyEnd(t *testing.T) {
+	a := keepCase(t, "kept-reply-keep-hover", boardLooks()[0].look)
+	rows := tui.NewRect(0, 0, 24, 4)
+	reply := keepableReply{key: "rsp_A", start: 0, end: 40}
+	for _, text := range []string{"  short", "  1234567890123456789012"} {
+		buffer := tui.EmptyBuffer(rows)
+		for y := uint16(0); y < rows.Height; y++ {
+			buffer.SetString(0, y, text, tui.Style{})
+		}
+		hits := a.keepHitsFor(buffer, []keepableReply{reply}, &reply.key, rows, 20, 24)
+		if len(hits) != 1 || hits[0].button != nil {
+			t.Fatal("Keep should scroll with the last line")
+		}
+		hits = a.keepHitsFor(buffer, []keepableReply{reply}, &reply.key, rows, 36, 40)
+		if len(hits) != 1 || hits[0].button == nil || hits[0].button.Intersect(rows) != *hits[0].button || hits[0].button.Y != rows.Bottom()-1 {
+			t.Fatal("Keep missing from bottom of reply")
+		}
+		for y := uint16(0); y < rows.Height; y++ {
+			for x := 2; x < len(text); x++ {
+				if buffer.At(uint16(x), y).Symbol != text[x:x+1] {
+					t.Fatal("Keep covered the reply")
+				}
+			}
+		}
+	}
+}
+
 func TestKeptSelectionFollowsItsKeyNotItsRow(t *testing.T) {
 	var state keptState
 	state.clearForSwitch(ptr("m1"))

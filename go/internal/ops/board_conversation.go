@@ -89,8 +89,6 @@ type feedbackSpan struct {
 type keepableReply struct {
 	key        string
 	start, end int
-	buttonEnd  int
-	free       int
 	atMS       *uint64
 	excerpt    string
 	kept       bool
@@ -643,9 +641,6 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	keepable := session.rendered.keepable
 	hovered := a.hoveredKeepable(session.rendered)
 	highlight := session.keptHighlight(a)
-	if highlight == nil && hovered != nil {
-		highlight = &[2]int{hovered.start, hovered.end}
-	}
 	sources := session.rendered.mapped.sources
 	offset, shown := a.showExchange(buffer, body, lines, earlierKey, func(index int, line tui.Line) tui.Line {
 		source := index

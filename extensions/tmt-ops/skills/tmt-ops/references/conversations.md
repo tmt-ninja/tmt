@@ -36,9 +36,11 @@ A closed `sh`, `bash`, `shell` or `zsh` fence uses its whole body. A closed `con
 or `shell-session` fence uses each `$ ` prompt line separately and ignores output.
 An explicit leading marker takes precedence over the fence label.
 
-The ▶ chip opens the Command menu. Run… prefills Run command in that member's
-directory. Tab changes the target and Enter runs it. Copy drops the marker and
-Show full displays the command. Multiline commands can be copied.
+In Talk, click a command and choose **Run in chat**, or click **▶ Run** on a
+shell block. The command runs in the member's verified directory. Review a
+clipped script in the conversation before running it. The result stays private
+until you choose Send. Copy output copies the captured text without the card.
+The command menu also offers Copy command and Show full.
 
 ## Conversation and message editing
 
@@ -66,6 +68,8 @@ While the reader has lines below its view, a boxed `↓ Jump to latest · N new`
 bottom-right corner without moving any line; clicking anywhere in it does what End does. A
 small pane shows `↓ Latest` instead. Message bodies sit two cells in,
 under their header, with no rule beside them.
+Hover over a reply to reveal Keep on its last line. If the line is full,
+the flag appears in the left margin. Scroll to the end of a long reply to see it.
 
 Each acquired settled reply is a separate message with its own author and age,
 correlated to its request. Single line breaks remain visible in replies and pane
@@ -88,6 +92,9 @@ terminal to reveal more of the list.
 Above Talk, the tabs sit over one member row with scope, provider, model, driver,
 state and clickable unread. The composer shows the recipient, open requests, key
 hints and known context, such as `ctx 57% · 147k / 258k`.
+Click Keep reply below the input to toggle it for the current message.
+Click Checklist to open the member's checklist with the draft intact.
+The shortcut and its label share one click target, including in compact layouts.
 In Talk, `#` searches Colab Work numbers and titles and this conversation's Checklist.
 Enter inserts a work number such as `#TUI-12`. The agent receives its number and
 title. In the transcript, select a known work number and press Enter to open it in

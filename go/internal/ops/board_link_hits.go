@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -17,6 +19,7 @@ type linkHit struct {
 	occurrence    int
 	// transcript is the conversation a web link or run belongs to.
 	transcript *sessionKey
+	clipped    bool
 	// checklist is the item a checklist caption resolved to when painted.
 	checklist *checklistItemRef
 }
@@ -48,8 +51,8 @@ type linkState struct {
 	focused         *linkHit
 	pendingRunFocus *linkTarget
 	hovered         *linkHit
-	// copiedFence is the fence strip whose copy just succeeded.
-	copiedFence *fenceKey
+	copied          linkTarget
+	copiedUntil     uint64
 	// linkNote is the conversation link the open popover can add to the
 	// checklist; popoverAnchor is where its popover hangs.
 	linkNote      *linkNote
@@ -57,9 +60,10 @@ type linkState struct {
 	// popoverCommand is the command the open popover or full view holds;
 	// menuTarget the member a mention menu acts on; pressed a press held
 	// for its release.
-	popoverCommand *shownCommand
-	menuTarget     *OpsTarget
-	pressed        *linkPress
+	popoverCommand    *shownCommand
+	popoverTranscript *sessionKey
+	menuTarget        *OpsTarget
+	pressed           *linkPress
 }
 
 func (s *linkState) beginFrame() { s.hits = nil }
@@ -120,9 +124,12 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 			}
 			hit := linkHit{surface: area, area: tui.NewRect(area.X+uint16(link.column), area.Y+uint16(index-offset), width, 1),
 				target: link.target, reader: presentation.reader, occurrence: link.occurrence, checklist: checklist}
-			if presentation.transcript != nil && (link.target.kind == linkURL) {
+			if presentation.transcript != nil && (link.target.kind == linkURL || link.target.kind == linkCommand || link.target.inlineButton()) {
 				transcript := *presentation.transcript
 				hit.transcript = &transcript
+			}
+			if link.target.kind == linkFenceRun {
+				hit.clipped = index+link.target.fence.rows >= offset+min(shown, int(area.Height))
 			}
 			if hit.reader && state.pendingRunFocus != nil && state.pendingRunFocus.equal(hit.target) {
 				focused := hit
@@ -140,12 +147,12 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 					state.focused = &rebound
 				}
 			}
+			hover := state.hovered != nil && state.hovered.equal(hit)
 			if hit.target.inlineButton() {
-				a.paintInlineButton(buffer, hit, focused)
+				a.paintInlineButton(buffer, hit, focused || hover)
 				state.hits = append(state.hits, hit)
 				continue
 			}
-			hover := state.hovered != nil && state.hovered.area == hit.area && state.hovered.target.equal(hit.target)
 			style := look.role(presentation.role).WithoutModifier(tui.ModifierBold).WithModifier(tui.ModifierUnderlined)
 			for x := hit.area.X; x < hit.area.Right(); x++ {
 				cell := buffer.At(x, hit.area.Y)
@@ -155,7 +162,7 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 				if link.target.kind == linkURL || link.target.kind == linkFile || link.target.kind == linkCommand {
 					// A web link keeps the colour the renderer gave its label.
 					if focused || hover {
-						cell.SetStyle(look.selection().WithModifier(tui.ModifierUnderlined))
+						cell.SetStyle(look.selection().WithModifier(tui.ModifierBold | tui.ModifierUnderlined))
 					}
 					continue
 				}
@@ -176,26 +183,32 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 	}
 }
 
-func (a *boardApp) paintInlineButton(buffer *tui.Buffer, hit linkHit, focused bool) {
-	look := a.look
-	copied := hit.target.kind == linkFenceCopy && a.links.copiedFence != nil && a.links.copiedFence == hit.target.fence
-	if copied {
-		caption := "✓"
-		if hit.area.Width >= 8 {
-			caption = "✓ copied"
-		}
-		style := look.role(clistyle.RoleCode).Patch(look.role(clistyle.RoleTrack)).Patch(look.role(clistyle.RoleWorking))
-		for x := hit.area.X; x < hit.area.Right(); x++ {
-			buffer.SetString(x, hit.area.Y, " ", style)
-		}
-		buffer.SetString(hit.area.Right()-uint16(len([]rune(caption))), hit.area.Y, caption, style)
+const copyFlashMS = 1500
+
+func (a *boardApp) paintCopied(buffer *tui.Buffer, area tui.Rect) {
+	label := clistyle.MarkDone.Glyph(a.glyphs())
+	if area.Width >= 8 {
+		label += " Copied"
 	}
-	if focused && !copied {
-		for x := hit.area.X; x < hit.area.Right(); x++ {
-			if cell := buffer.At(x, hit.area.Y); cell != nil {
-				cell.SetStyle(look.selection())
-			}
-		}
+	style := a.look.role(clistyle.RoleWorking).Patch(a.look.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold).WithoutModifier(tui.ModifierUnderlined | tui.ModifierReversed | tui.ModifierDim)
+	buffer.SetString(area.X, area.Y, strings.Repeat(" ", int(area.Width)), style)
+	x := area.X + uint16(max(int(area.Width)-clistyle.DisplayWidth(label), 0)/2)
+	buffer.SetString(x, area.Y, label, style)
+}
+
+func (a *boardApp) paintInlineButton(buffer *tui.Buffer, hit linkHit, focused bool) {
+	links := &a.links
+	if pressed := links.pressed; pressed != nil && !pressed.dragged && pressed.hit.equal(hit) {
+		buffer.SetStyle(hit.area, a.look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold|tui.ModifierReversed))
+		return
+	}
+	if a.nowMS < links.copiedUntil && (hit.target.kind == linkFenceCopy && links.copied.kind == linkFenceCopy && links.copied.fence.same(hit.target.fence) || hit.target.kind == linkTalkRun && links.copied.equal(hit.target)) {
+		a.clock.changesAt(links.copiedUntil)
+		a.paintCopied(buffer, hit.area)
+		return
+	}
+	if focused {
+		buffer.SetStyle(hit.area, a.look.keycap(true).WithModifier(tui.ModifierBold|tui.ModifierUnderlined))
 	}
 }
 
@@ -247,10 +260,11 @@ func (a *boardApp) memberLinkHint() string {
 }
 
 // fenceCopied marks a fence strip copied and says how much went
-// (member_links.rs fence_copied); the mark's two-second expiry joins with
+// (member_links.rs fence_copied); the mark's expiry joins with
 // the loop's wake clock.
 func (a *boardApp) fenceCopied(key *fenceKey, lines int) {
-	a.links.copiedFence = key
+	a.links.copied = linkTarget{kind: linkFenceCopy, fence: key}
+	a.links.copiedUntil = a.nowMS + copyFlashMS
 	unit := "lines"
 	if lines == 1 {
 		unit = "line"

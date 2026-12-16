@@ -243,6 +243,10 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 	case strings.HasPrefix(id, "command-form:"):
 		identity, command, _ := strings.Cut(strings.TrimPrefix(id, "command-form:"), "\n")
 		a.commandForm(identity, command)
+	case id == "command-inline":
+		if command := a.links.popoverCommand; command != nil {
+			a.runTranscriptCommand(a.links.popoverTranscript, command.text, strings.Contains(command.text, "\n") || clistyle.DisplayWidth(command.shown) > popoverLine)
+		}
 	case strings.HasPrefix(id, "work-open:"):
 		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
 	case strings.HasPrefix(id, "unavailable:"):
@@ -308,6 +312,10 @@ func (a *boardApp) memberLinkTarget(identity string) *OpsTarget {
 // commandPopover names a transcript command, then offers Run, Copy and
 // Show full (member_links/command_popover.rs).
 func (a *boardApp) commandPopover(command shownCommand, anchor tui.Rect) {
+	a.showCommandMenu(command, anchor, nil)
+}
+
+func (a *boardApp) showCommandMenu(command shownCommand, anchor tui.Rect, transcript *sessionKey) {
 	var target *OpsTarget
 	if owner := a.terminalsOwner(); owner != nil {
 		target = a.memberLinkTarget(*owner)
@@ -319,8 +327,16 @@ func (a *boardApp) commandPopover(command shownCommand, anchor tui.Rect) {
 		}
 	}
 	header := len(entries)
+	if transcript != nil && header > 2 {
+		entries = append(entries[:2], boardMenuEntry{label: "… Review full script before running", kind: choiceHeading})
+		header = len(entries)
+	}
 	run := boardMenuEntry{label: "Run…", kind: choiceUnavailable, id: "unavailable:Run needs a member and one visible command line; copy it instead."}
-	if target != nil && ptyprotocol.ValidCommand(command.text) {
+	if transcript != nil {
+		if _, ok := ptyprotocol.Script(command.text); ok {
+			run.kind, run.id, run.label = choiceAction, "command-inline", "Run in chat"
+		}
+	} else if target != nil && ptyprotocol.ValidCommand(command.text) {
 		run.kind, run.id = choiceAction, "command-form:"+target.Identity+"\n"+command.text
 	}
 	entries = append(entries, run,
@@ -331,6 +347,7 @@ func (a *boardApp) commandPopover(command shownCommand, anchor tui.Rect) {
 		return
 	}
 	a.links.popoverAnchor, a.links.popoverCommand = anchor, &command
+	a.links.popoverTranscript = transcript
 	a.menu = &boardMenu{title: "Command", entries: entries, selected: header, anchor: &anchor}
 }
 
