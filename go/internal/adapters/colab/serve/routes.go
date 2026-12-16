@@ -347,14 +347,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = codedError{404, err.Error(), err}
 		}
 		result(w, data, err)
-	case "POST " + local + "project-repository":
-		var change repoChange
+	case "POST " + projectSettingPath:
+		var change ProjectSetting
 		if strict(body, &change) != nil {
 			deny(w, 400)
 			return
 		}
-		data, err := s.setRepository(ctx, change)
-		result(w, data, err)
+		err := s.setProject(ctx, change)
+		if errors.Is(err, colabstore.ErrPrefixIssued) {
+			err = codedError{409, err.Error(), err}
+		}
+		if errors.Is(err, colabstore.ErrProjectNotFound) {
+			err = codedError{404, err.Error(), err}
+		}
+		result(w, change, err)
 	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)

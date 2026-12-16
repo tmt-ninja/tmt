@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -607,48 +608,84 @@ func workState(done, total int, blocked, needs bool, facts []*pullObservation, a
 	return "discussing"
 }
 
-type repoChange struct {
-	Name string  `json:"name"`
-	Repo *string `json:"repo"`
+const projectSettingPath = local + "project-setting"
+
+type ProjectSetting struct {
+	Space  string   `json:"spaceId"`
+	Name   string   `json:"name"`
+	Action string   `json:"action"`
+	Value  string   `json:"value"`
+	Page   string   `json:"pageId,omitempty"`
+	Names  []string `json:"names"`
 }
 
-func (s *Server) setRepository(ctx context.Context, change repoChange) (object, error) {
-	repo := ""
-	if change.Repo != nil {
-		repo = *change.Repo
-		if repo == "" {
-			return nil, colabstore.ErrInvalid
-		}
-	}
+func (s *Server) setProject(ctx context.Context, change ProjectSetting) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	if err := s.owner.Store.SetRepository(ctx, change.Name, repo); err != nil {
-		return nil, err
+	if change.Space != s.owner.Key.SpaceID() {
+		return colabstore.ErrDenied
 	}
-	return object{"spaceId": s.owner.Key.SpaceID(), "name": change.Name, "repo": change.Repo}, nil
+	if change.Names != nil {
+		if change.Value != "" || change.Name != "" {
+			return colabstore.ErrInvalid
+		}
+		switch change.Action {
+		case "pins":
+			if change.Page == "" {
+				return s.owner.Store.SetProjectPins(ctx, change.Names)
+			}
+		case "membership":
+			if colabmodel.ValidGeneratedID(change.Page) {
+				return s.owner.Store.SetProjects(ctx, []colabstore.ProjectChange{{Page: change.Page, Projects: change.Names}})
+			}
+		}
+		return colabstore.ErrInvalid
+	}
+	if change.Page != "" {
+		return colabstore.ErrInvalid
+	}
+	return s.owner.Store.SetProject(ctx, change.Name, change.Action, change.Value)
 }
 
-func SetRepository(ctx context.Context, root, exe, name string, repo *string) (object, error) {
-	change := repoChange{name, repo}
+func SetProject(ctx context.Context, root, exe string, change ProjectSetting) error {
 	s, err := openOwner(ctx, root, exe, false)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
-		raw, err := json.Marshal(change)
-		if err != nil {
-			return nil, err
-		}
-		code, data, err := Post(ctx, root, local+"project-repository", raw)
-		if err != nil {
-			return nil, err
-		}
-		var reply object
-		if code != 200 || json.Unmarshal(data, &reply) != nil {
-			return nil, ErrUnavailable
-		}
-		return reply, nil
+	if err == nil {
+		defer s.release()
+		return s.setProject(ctx, change)
 	}
+	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return err
+	}
+	raw, err := json.Marshal(change)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer s.release()
-	return s.setRepository(ctx, change)
+	code, data, err := Post(ctx, root, projectSettingPath, raw)
+	if err != nil {
+		return err
+	}
+	switch code {
+	case 200:
+		var got ProjectSetting
+		if strict(data, &got) == nil && reflect.DeepEqual(got, change) {
+			return nil
+		}
+	case 400:
+		return colabstore.ErrInvalid
+	case 403:
+		return colabstore.ErrDenied
+	case 404:
+		return colabstore.ErrProjectNotFound
+	case 409:
+		var e struct {
+			Code string `json:"code"`
+		}
+		if strict(data, &e) == nil && e.Code == colabstore.ErrPrefixIssued.Error() {
+			return colabstore.ErrPrefixIssued
+		}
+		return colabstore.ErrConflict
+	case 413:
+		return colabstore.ErrCapacity
+	}
+	return ErrUnavailable
 }

@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
 func (c *command) template(ctx context.Context, args []string) error {
@@ -41,6 +46,9 @@ func (c *command) template(ctx context.Context, args []string) error {
 		return nil
 	}
 	action, selector := args[0], args[1]
+	if action == "show" {
+		return c.showTemplate(ctx, selector)
+	}
 	if action == "default" && selector == "--reset" {
 		selector = "starter"
 	}
@@ -157,4 +165,138 @@ func (c *command) saveTemplate(ctx context.Context, selector string, args []stri
 		return err
 	}
 	return c.print(out)
+}
+
+func (c *command) builtInSource(name string) (string, error) {
+	return serve.BuiltInSource(c.app, name, "Your agent name", newID, "")
+}
+
+func (c *command) showTemplate(ctx context.Context, selector string) error {
+	list, err := serve.ListTemplates(ctx, c.root, c.exe)
+	if err != nil {
+		return err
+	}
+	row, err := list.Lookup(selector)
+	if err != nil {
+		return err
+	}
+	var source, short string
+	var updated *int64
+	if row.ID == "" {
+		source, err = c.builtInSource(row.Name)
+	} else {
+		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			catalog, e := o.Store.Catalog(ctx, o.Key)
+			if e != nil {
+				return e
+			}
+			short = catalog.ShortID(row.ID)
+			for _, p := range catalog.Pages {
+				if p.ID == row.ID {
+					updated = p.Updated
+					break
+				}
+			}
+			v, e := o.Read(ctx, row.ID)
+			if e != nil {
+				return e
+			}
+			mark, e := v.Template()
+			if e != nil || mark.Name != row.Name {
+				return errors.New("COLAB_TEMPLATE_UNKNOWN")
+			}
+			source = mark.Source
+			return nil
+		})
+	}
+	if err != nil {
+		return err
+	}
+	rules := serve.TemplateRules(source)
+	if c.json {
+		return c.print(struct {
+			serve.TemplateRow
+			Revision string   `json:"revision"`
+			Rules    []string `json:"rules"`
+			Updated  *int64   `json:"lastUpdateAtMs,omitempty"`
+		}{row, page.TemplateRevision(source), rules, updated})
+	}
+	var b strings.Builder
+	fmt.Fprintln(&b, clistyle.Escape(row.Name))
+	origin := "built in (TMT)"
+	if row.ID != "" {
+		fmt.Fprintln(&b, "id", short)
+		origin = "this space"
+		if row.Author != "" {
+			origin += " · by " + clistyle.Escape(row.Author)
+		}
+		if updated != nil {
+			origin += " · " + lastEditText(*updated, time.Now().UnixMilli())
+		}
+	}
+	noun := "pages"
+	if row.UsedBy == 1 {
+		noun = "page"
+	}
+	fmt.Fprintf(&b, "layout %s\nsource %s\nused by %d %s\n", row.Layout, origin, row.UsedBy, noun)
+	if len(rules) == 0 {
+		b.WriteString("rules none\n")
+	}
+	for i, text := range rules {
+		if i == 0 {
+			b.WriteString("rules ")
+		}
+		r := []rune(text)
+		if len(r) > 110 {
+			text = strings.TrimRightFunc(string(r[:109]), unicode.IsSpace) + "…"
+		}
+		fmt.Fprintf(&b, "%d %s\n", i+1, clistyle.Escape(text))
+	}
+	if row.ID != "" {
+		fmt.Fprintf(&b, "tmt colab page read %s shows the full source\n", short)
+	} else {
+		fmt.Fprintf(&b, "tmt colab page create --html --reason \"<why HTML>\" --title \"…\" --template %s\n", row.Name)
+	}
+	_, err = fmt.Fprint(c.out, b.String())
+	if err == nil && list.Gone != "" && c.stderr != nil {
+		_, err = fmt.Fprintf(c.stderr, "The default template %s no longer exists. Page create uses starter. Run tmt colab template default --reset.\n", clistyle.Escape(list.Gone))
+	}
+	return err
+}
+
+func (c *command) startTemplate(ctx context.Context, req *serve.Create, selector string) error {
+	row, gone, err := serve.StartTemplate(ctx, c.root, c.exe, selector)
+	if err != nil {
+		return err
+	}
+	if gone != "" && c.stderr != nil {
+		fmt.Fprintln(c.stderr, "Default template unavailable, using starter.")
+	}
+	req.Template, req.TemplatePage = row.Name, row.ID
+	req.Layout = object{"kind": row.Layout}
+	if row.ID == "" {
+		source, err := serve.BuiltInSource(c.app, row.Name, req.CreatorName(), newID, "")
+		req.Source = source
+		return err
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		v, err := o.Read(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		tpl, err := v.Template()
+		if err != nil || tpl.Name != row.Name {
+			return errors.New("COLAB_TEMPLATE_CHANGED")
+		}
+		meta, _ := v.Content["meta"].(object)
+		if meta["layout"] == nil {
+			return errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
+		}
+		req.Layout["kind"] = meta["layout"]
+		if reason := meta["layoutReason"]; reason != nil {
+			req.Layout["reason"] = reason
+		}
+		req.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, req.CreatorName())
+		return err
+	})
 }

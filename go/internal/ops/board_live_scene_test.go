@@ -751,6 +751,40 @@ func TestActivityFlowLatePreview(t *testing.T) {
 	}
 }
 
+func TestPulseDrawTransition(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	area := tui.NewRect(0, 0, 160, 40)
+	paint := func(at uint64) *tui.Buffer {
+		a.nowMS = at
+		frame := a.pulse.beginPaint(area)
+		a.renderFrame(frame)
+		return b.capturePulse(frame)
+	}
+	const now = meteredNow + 1000
+	first := paint(now)
+	held := slices.Clone(first.Content)
+	second := paint(now + 100)
+	if second == a.pulse.base || !slices.Equal(first.Content, held) {
+		t.Fatal("base overwritten or previous frame damaged")
+	}
+	held = slices.Clone(second.Content)
+	third := b.Animate(now + 200)
+	if third == nil || !slices.Equal(second.Content, held) || len(tui.Diff(second, third)) == 0 {
+		t.Fatal("motion did not survive a full paint")
+	}
+	held = slices.Clone(third.Content)
+	quiet := paint(now + 6000)
+	if b.AnimationDelay() != 0 || !slices.Equal(third.Content, held) || quiet == third {
+		t.Fatal("leaving motion damaged the last output")
+	}
+	held = slices.Clone(quiet.Content)
+	paint(now + 6100)
+	if !slices.Equal(quiet.Content, held) {
+		t.Fatal("first still frame was not retained for diff")
+	}
+}
+
 func TestPulseReplayAllocations(t *testing.T) {
 	a := liveScene(t, "live-flow", boardLooks()[0].look)
 	b := &BoardSession{app: a}

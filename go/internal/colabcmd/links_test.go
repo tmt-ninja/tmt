@@ -2,9 +2,13 @@ package colabcmd
 
 import (
 	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +143,123 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	a = snapshot()
 	if _, _, err := a.LinkReader(third, now); err == nil || a.Policy.Epoch != epoch+3 {
 		t.Fatal("a narrowed link reads again or widening rotated", err, a.Policy.Epoch)
+	}
+}
+
+func TestPrivateLinkSeedInput(t *testing.T) {
+	c, _ := testLocalCommand(t)
+	seed := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))
+	file := filepath.Join(t.TempDir(), "seed")
+	if err := os.WriteFile(file, []byte(seed+"\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.linkSeed(file); err != nil || got != seed {
+		t.Fatal("private seed rejected", err)
+	}
+	if err := os.Symlink(file, file+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.linkSeed(file + ".link"); !errors.Is(err, errInputInvalid) {
+		t.Fatal("symlink admitted", err)
+	}
+	if err := os.Chmod(file, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.linkSeed(file); !errors.Is(err, errInputInvalid) {
+		t.Fatal("public file admitted", err)
+	}
+	for _, value := range []string{seed + "=", seed + " ", seed[:40], seed + strings.Repeat("\n", 16384)} {
+		c.stdin = strings.NewReader(value)
+		if _, err := c.linkSeed("-"); !errors.Is(err, errInputInvalid) || strings.Contains(err.Error(), seed) {
+			t.Fatal("invalid input was accepted or echoed")
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err = w.WriteString(seed + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.stdin = r
+	if got, err := c.linkSeed("-"); err != nil || got != seed {
+		t.Fatal("pipe input", err)
+	}
+}
+
+func TestFrozenShareLink(t *testing.T) {
+	for _, served := range []bool{false, true} {
+		t.Run(fmt.Sprint(served), func(t *testing.T) {
+			c, run := testLocalCommand(t)
+			id := run("page", "create", "--title", "Shared", "--no-open")["pageId"].(string)
+			run("share", "mode", id, "link", "--yes")
+			if served {
+				serveLocalCommand(t, c)
+			}
+			head := func() string { return run("share", "link", "ls", id)["membershipHead"].(object)["revision"].(string) }
+			first, second := newID(), newID()
+			seed := func(n byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{n}, 32)) }
+			exercise := func(args []string, n byte, want string) {
+				t.Helper()
+				before := head()
+				args = append(args, "--operation-id", newID(), "--expected-revision", before)
+				if n != 0 {
+					args = append(args, "--seed-file", "-", "--yes")
+				}
+				c.stdin = strings.NewReader(seed(n))
+				out := run(args...)
+				if out["linkId"] != want || out["expectedRevision"] != before {
+					t.Fatal("wrong grant or revision")
+				}
+				if n != 0 {
+					path := out["readerPath"].(string)
+					if !strings.Contains(path, "&seed="+seed(n)+"&") || !strings.HasSuffix(path, "&role=commenter") {
+						t.Fatal("wrong reader seed or role")
+					}
+				}
+				after := head()
+				c.stdin = strings.NewReader(seed(n))
+				if again := run(args...); !reflect.DeepEqual(out, again) || head() != after || before == after {
+					t.Fatal("retry changed receipt or durable head")
+				}
+				if n != 0 {
+					c.stdin = strings.NewReader(seed(n + 1))
+					if err := c.local(t.Context(), args); err == nil || head() != after {
+						t.Fatal("different seed replayed")
+					}
+				}
+			}
+			exercise([]string{"share", "link", "add", id, "--link-id", first, "--role", "commenter"}, 1, first)
+			exercise([]string{"share", "link", "reset", id, first, "--link-id", second}, 2, second)
+			exercise([]string{"share", "link", "remove", id, second}, 0, second)
+		})
+	}
+}
+
+func TestFrozenSharePolicy(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Policy", "--no-open")["pageId"].(string)
+	head := func() string { return run("share", "link", "ls", id)["membershipHead"].(object)["revision"].(string) }
+	history := []string{"share", "--operation-id", newID(), "history", id, "current", "--expected-revision", head()}
+	h := run(history...)
+	public := []string{"share", "mode", id, "public", "--yes", "--operation-id", newID(), "--expected-revision", head()}
+	p := run(public...)
+	serveLocalCommand(t, c)
+	private := []string{"share", "mode", id, "private", "--operation-id", newID(), "--expected-revision", head()}
+	narrowed := run(private...)
+	after := head()
+	if !reflect.DeepEqual(narrowed, run(private...)) || !reflect.DeepEqual(p, run(public...)) || !reflect.DeepEqual(h, run(history...)) || head() != after {
+		t.Fatal("retry did not return original policy receipt")
+	}
+	for index, value := range map[int]string{3: "link", 6: newID(), 8: "1"} {
+		wrong := append([]string(nil), public...)
+		wrong[index] = value
+		if err := c.local(t.Context(), wrong); err == nil || head() != after {
+			t.Fatal("mismatched policy replay", index)
+		}
 	}
 }

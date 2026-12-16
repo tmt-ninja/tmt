@@ -274,7 +274,10 @@ func (v *View) compressed(updates [][]byte, limit int) (int, error) {
 	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
 		parts = append(parts, v.streams[id][colabstore.Own]...)
 	}
-	parts = append(parts, updates...)
+	return gzipSize(append(parts, updates...), limit)
+}
+
+func gzipSize(parts [][]byte, limit int) (int, error) {
 	var out bytes.Buffer
 	writer := gzip.NewWriter(&out)
 	for _, part := range parts {

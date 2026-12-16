@@ -4801,7 +4801,13 @@ describe('required CI gate', () => {
         const preflight = allSteps.find(
           (step) => step.name === 'Verify runner-provided Buildx for fallback'
         )!;
-        expect(preflight.body).toContain('run: docker buildx version');
+        expect(preflight.body).toContain('id: direct-buildkit');
+        expect(preflight.body).toMatch(
+          /docker buildx version\s+bash \.github\/actions\/setup-docker-mirror\/pull-buildkit\.sh/
+        );
+        expect(fallback.body).toContain(
+          'driver-opts: image=${{ steps.direct-buildkit.outputs.image }}'
+        );
         expect(preflight.body).not.toContain('continue-on-error: true');
         const condition =
           file === 'ci.yml'
@@ -5895,7 +5901,11 @@ describe('browser UI gallery gate', () => {
     expect(browser).toContain("needs.changes.outputs.browser_ui == 'true'");
     expect(browser).toContain('runs-on: ubuntu-24.04');
     expect(browser).toContain('timeout-minutes: 15');
-    expect(browser).toContain('test:browser --workers=2 --shard=${{ matrix.shard }}/3');
+    expect(browser).toContain('SHARD: ${{ matrix.shard }}');
+    expect(browser).toContain("sweep='docs previews keep to their cells at'");
+    expect(browser).toContain('1|2) selection=(--grep-invert "$sweep" --shard="$SHARD/2") ;;');
+    expect(browser).toContain('3) selection=(--grep "$sweep") ;;');
+    expect(browser).toContain('test:browser --workers=2 "${selection[@]}"');
     // Three gallery shards and one TUI docs entry; every entry runs under the same gate result.
     for (const shard of [1, 2, 3])
       expect(browser).toContain(`- { suite: gallery, shard: ${shard} }`);

@@ -79,7 +79,8 @@ runs:
           size=$(stat -c %s -- "$deb")
           (( size > 0 && size <= 32 * 1024 * 1024 )) || fallback 'fallback (archive size limit)'
           bytes=$((bytes + size))
-          (( bytes <= 32 * 1024 * 1024 )) || fallback 'fallback (archive size limit)'
+          (( bytes <= 48 * 1024 * 1024 )) ||
+            fallback "fallback (archive total $bytes bytes exceeds 48 MiB)"
           names+=("$name")
         done
         (( $(stat -c %s -- "$cache/$manifest") <= 32 * 1024 )) &&
@@ -115,8 +116,19 @@ runs:
         shopt -s nullglob
         debs=(*.deb)
         (( ${#debs[@]} > 0 && ${#debs[@]} <= 128 )) || exit 0
-        bytes=$(stat -c %s -- "${debs[@]}" | awk '{ n += $1 } END { print n }')
-        (( bytes <= 32 * 1024 * 1024 )) || exit 0
+        bytes=0
+        for deb in "${debs[@]}"; do
+          size=$(stat -c %s -- "$deb")
+          if (( size <= 0 || size > 32 * 1024 * 1024 )); then
+            printf 'chromium-debs: skip save (archive size %s bytes outside 1 byte to 32 MiB)\n' "$size"
+            exit 0
+          fi
+          bytes=$((bytes + size))
+        done
+        if (( bytes > 48 * 1024 * 1024 )); then
+          printf 'chromium-debs: skip save (archive total %s bytes exceeds 48 MiB)\n' "$bytes"
+          exit 0
+        fi
         sha256sum -- "${debs[@]}" > manifest.sha256
         cache="$RUNNER_TEMP/tmt-chromium-debs"
         rm -rf -- "$cache"

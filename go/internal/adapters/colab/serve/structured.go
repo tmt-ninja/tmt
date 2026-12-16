@@ -175,14 +175,20 @@ func observeIdentity(core, selector string, stop func() bool) (string, string, e
 	return "", "", errIdentityUnverified
 }
 
+// EditCaller keeps the optional canonical ID separate from the display label.
+func EditCaller(core string, stop func() bool) (string, *string) {
+	id, name, err := observeIdentity(core, "", stop)
+	if err != nil {
+		return "", nil
+	}
+	return id, &name
+}
+
 // PublisherLabel observes the caller of a CLI edit. It is display-only,
 // independent of the original creator and notification recipient.
 func PublisherLabel(core string, stop func() bool) *string {
-	_, name, err := observeIdentity(core, "", stop)
-	if err != nil {
-		return nil
-	}
-	return &name
+	_, name := EditCaller(core, stop)
+	return name
 }
 
 // ObserveCaller records optional display provenance. A name alone is never

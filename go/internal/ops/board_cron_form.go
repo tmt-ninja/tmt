@@ -45,16 +45,6 @@ func (req cronRequest) run(core *Core) (string, *SquadError) {
 		}
 	}
 	now := int64(nowMS())
-	if c.Add {
-		zone, err := LocalZone()
-		if err != nil {
-			return "", err
-		}
-		c.Schedule, err = ParseScheduleText(req.schedule, zone, now)
-		if err != nil {
-			return "", err
-		}
-	}
 	result, err := ApplyCron(core, actor, c, now)
 	if err != nil {
 		return "", err
@@ -93,6 +83,7 @@ func (a *boardApp) postCron(req cronRequest) {
 }
 
 type cronDraft struct {
+	review     *cronReview
 	scopeOwner string
 	shown      bool
 	req        cronRequest
@@ -177,7 +168,7 @@ func (a *boardApp) cronScopedAction(key rune, v *JobView, room, owner string) {
 		return
 	}
 	d := &cronDraft{shown: true, req: req, original: v, scopeOwner: owner}
-	d.dialog = tui.Dialog{Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Save"), tui.SecondaryButton("Cancel")}, Hints: "↑↓ fields · Enter save · Esc back"}
+	d.dialog = tui.Dialog{Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Review"), tui.SecondaryButton("Cancel")}, Hints: "↑↓ fields · Enter review · Esc back"}
 	switch key {
 	case 'n':
 		d.dialog.Title = "New timer · " + req.change.Squad
@@ -201,7 +192,7 @@ func (a *boardApp) cronScopedAction(key rune, v *JobView, room, owner string) {
 	s.draft, s.list = d, nil
 }
 
-func (d *cronDraft) request(now int64) (cronRequest, string) {
+func (d *cronDraft) request() (cronRequest, string) {
 	r := d.req
 	switch {
 	case r.change.Add:
@@ -221,14 +212,7 @@ func (d *cronDraft) request(now int64) (cronRequest, string) {
 		}
 	case r.change.Mutation.Kind == CronEdit:
 		original := d.original.Job
-		schedule := strings.TrimSpace(d.editors[0].String())
-		if schedule != ScheduleText(original.Schedule) {
-			parsed, err := ParseScheduleText(schedule, original.Schedule.s.Zone(), now)
-			if err != nil {
-				return r, err.Message
-			}
-			r.change.Mutation.Schedule = &parsed
-		}
+		r.schedule = strings.TrimSpace(d.editors[0].String())
 		if message := d.editors[1].String(); message != original.Message {
 			if err := validCronMessage(message); err != nil {
 				return r, err.Message
@@ -241,6 +225,10 @@ func (d *cronDraft) request(now int64) (cronRequest, string) {
 
 func (a *boardApp) cronFormEvent(ev tui.Event) {
 	d := a.cron.draft
+	if d.review != nil {
+		a.cronReviewEvent(d, ev)
+		return
+	}
 	var in tui.DialogInput
 	switch ev.Kind {
 	case tui.EventKey:
@@ -265,9 +253,13 @@ func (a *boardApp) cronFormEvent(ev tui.Event) {
 	case tui.DialogInputChoose, tui.DialogInputCancel:
 		confirm := d.dialog.Kind == tui.DialogConfirm
 		if in.Kind == tui.DialogInputChoose && (in.Index == 1) == confirm {
-			req, problem := d.request(int64(a.nowMS))
+			req, problem := d.request()
 			if problem != "" {
 				d.problem = problem
+				return
+			}
+			if !confirm {
+				a.previewCron(d, req)
 				return
 			}
 			a.postCron(req)
@@ -280,6 +272,10 @@ func (a *boardApp) cronFormEvent(ev tui.Event) {
 }
 
 func (d *cronDraft) paint(buffer *tui.Buffer, body tui.Rect, look Look) {
+	if d.review != nil {
+		d.review.paint(buffer, body, look)
+		return
+	}
 	height := uint16(6 + len(d.fields))
 	if len(d.fields) > 1 {
 		height += 3

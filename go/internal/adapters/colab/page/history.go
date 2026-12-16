@@ -2,7 +2,11 @@ package page
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -93,4 +97,144 @@ func (o *Owner) rebuildHistory(ctx context.Context, v *View, id string) ([]byte,
 		}
 	}
 	return rebuilt, own, nil
+}
+
+type HistoryPreview struct {
+	Before     int                        `json:"beforeGzipBytes"`
+	After      *int                       `json:"afterGzipBytes"`
+	Headroom   *int                       `json:"headroomBytes"`
+	Rewrites   *int                       `json:"estimatedWholeRewrites"`
+	Fits       *bool                      `json:"writeFits"`
+	Detail     string                     `json:"writeDetail"`
+	Blocked    *string                    `json:"blocked"`
+	Loss       string                     `json:"historyLoss"`
+	Changes    *bool                      `json:"changesHistoryPolicy"`
+	Recipients *int                       `json:"affectedRecipients"`
+	Discard    *colabstore.HistoryDiscard `json:"discard"`
+}
+
+func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string, error) {
+	a := v.snapshot.Authority
+	p := a.Policy
+	if v.snapshot.Frozen {
+		return "", colabstore.ErrConflict
+	}
+	if !p.Writable() {
+		return "Page is archived or deleted.", nil
+	}
+	if p.Public || p.Link {
+		return "Page has public or link access.", nil
+	}
+	cloud, pinned, seq, err := o.Store.HistoryDependencies(ctx, a.Page)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case cloud:
+		return "A cloud page row is recorded for this page. Local recovery cannot discard that dependency.", nil
+	case p.Epoch != 1 || len(v.batch.Baseline) > 0:
+		return fmt.Sprintf("Epoch %d depends on an earlier baseline.", p.Epoch), nil
+	case object(v.Content["meta"])["pageType"] != nil:
+		return "This preview supports HTML pages only.", nil
+	case pinned != "":
+		return fmt.Sprintf("Content checkpoint %s at sequence %d is pinned.", pinned, seq), nil
+	}
+	for _, m := range a.PagePrincipals("member") {
+		if !m.Revoked && m.ID != a.Head.OwnerMember.ID {
+			return fmt.Sprintf("Recipient %s still has access to this page.", m.ID), nil
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+		if id != local && len(v.streams[id][colabstore.Content]) > 0 {
+			return fmt.Sprintf("Content from writer %s must be preserved.", id), nil
+		}
+	}
+	if len(v.streams[local][colabstore.Content]) == 0 {
+		return "No local content writer to rebuild.", nil
+	}
+	return "", nil
+}
+
+// PreviewHistory measures the same paired replacement as DiscardHistory.
+// Candidate edits only exercise the decoder and admission checks.
+func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*HistoryPreview, error) {
+	before, err := v.StoredGzipBytes()
+	if err != nil {
+		return nil, err
+	}
+	r := &HistoryPreview{Before: before, Detail: "Fit unknown. Supply the proposed HTML with --source FILE (or --source - for stdin).", Loss: "Discarded content edits and deleted text in the rebuilt writer checkpoint would no longer be recoverable. Current source, metadata, comments and threads must be preserved."}
+	local, err := o.Key.LocalWriterID()
+	if err != nil {
+		return nil, err
+	}
+	reason, err := o.historyBlock(ctx, v, local)
+	if err != nil {
+		return nil, err
+	}
+	if reason != "" {
+		r.Blocked = &reason
+		return r, nil
+	}
+	content, own, err := o.rebuildHistory(ctx, v, local)
+	if errors.Is(err, ErrHistoryBlocked) {
+		reason = "This writer's updates depend on content outside its own stream."
+		r.Blocked = &reason
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > colabmodel.MaxPlaintext {
+		reason = "The rebuilt writer exceeds the single checkpoint limit."
+		r.Blocked = &reason
+		return r, nil
+	}
+	// Replace the local stream only. Other writers' discussion tails still
+	// count against both the compressed and recent-update limits.
+	candidate := *v
+	candidate.batch.Updates = [][]byte{content}
+	candidate.streams = maps.Clone(v.streams)
+	candidate.streams[local] = map[colabstore.Namespace][][]byte{colabstore.Content: {content}, colabstore.Own: {own}}
+	snap := *v.snapshot
+	snap.Streams = maps.Clone(snap.Streams)
+	snap.Streams[local] = &colabstore.PageStream{Checkpoints: map[colabstore.Namespace]colabstore.Envelope{colabstore.Content: {}, colabstore.Own: {}}}
+	candidate.snapshot = &snap
+	after, err := candidate.StoredGzipBytes()
+	if err != nil {
+		return nil, err
+	}
+	if after > gzipLimit {
+		reason = "The rebuilt page still exceeds the compressed page limit."
+		r.Blocked = &reason
+		return r, nil
+	}
+	room := gzipLimit - after
+	r.After, r.Headroom = &after, &room
+	if html := str(v.Content["html"]); html != "" {
+		n, err := gzipSize([][]byte{[]byte(html)}, 0)
+		if err != nil {
+			return nil, err
+		}
+		estimate := room / n
+		r.Rewrites = &estimate
+	}
+	if source != nil {
+		updates, _, err := o.Decoder.PrepareContent(candidate.batch, v.Content, colabdecoder.ContentEdit{Source: *source}, stopped(ctx))
+		if err == nil {
+			err = candidate.admit(updates)
+		}
+		fits := err == nil
+		if fits || errors.Is(err, colabstore.ErrCapacity) {
+			r.Fits = &fits
+		}
+		r.Detail = "The supplied source fits the candidate."
+		if err != nil {
+			r.Detail = fmt.Sprintf("The supplied write could not be prepared: %v", err)
+		}
+	}
+	a := snap.Authority
+	changes := !a.Policy.CurrentHistory
+	r.Changes, r.Recipients = &changes, new(int)
+	r.Discard, err = o.Store.HistoryDiscardSize(ctx, colabstore.Stream{Page: a.Page, Epoch: a.Policy.Epoch, ID: local}, v.snapshot.Streams[local].Last)
+	return r, err
 }

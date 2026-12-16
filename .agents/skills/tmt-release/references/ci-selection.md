@@ -201,15 +201,17 @@ means skipped; no required name changes. It restores caches without saving, exce
 Chromium on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
 package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
 archive cache keyed by Ubuntu version, runner image version, architecture and package
-list, or uses bounded apt on a miss.
+list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
+and 48 MiB combined.
 Browser downloads stay separate.
 The Colab three-engine safety net installs the pinned Playwright package union through
 `apt-install` with Ubuntu-specific library names. Playwright downloads the three binaries separately.
 
 `browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
 in Chromium, with seeded negative controls. It is one matrix job under one gate: three gallery
-shards (`test:browser --shard N/3`) and a parallel TUI docs entry (`test:tui-docs`), each within
-the 15-minute limit, with fail-fast off.
+shards and a parallel TUI docs entry (`test:tui-docs`), each within the 15-minute limit,
+with fail-fast off. Shard 3 runs the docs preview width sweeps. Shards 1 and 2 exclude
+those sweeps with the same title pattern and split the remaining gallery tests in two.
 `browser_ui` selects `design/browser-ui/**`,
 `design/tokens/**`, the Ops oracle and CLI theme the TUI docs read at build time, and the
 closed CI/tooling/workspace inputs in `ci-scope.mjs`; a tooling
@@ -280,7 +282,9 @@ other workers restore only. The process cache is cold until its first main save.
 restore (#5708). Docker E2E and its seed retain the pinned primary download; on
 failure they first require an available local `docker buildx` and omit the fallback
 version input, so fallback reuses that plugin without a GitHub Releases download.
-A missing local plugin fails closed before the fallback action (#6129).
+A missing local plugin fails closed before the fallback action (#6129). The fallback
+pulls the same BuildKit digest from `registry-1.docker.io` to bypass the daemon mirror.
+Quota errors get two retries after 5 and 15 seconds, with a 60-second pull limit per attempt.
 The pinned nextest archive comes from the
 [fetch-pinned-archive](../../../../.github/actions/fetch-pinned-archive/action.yml) action. It
 restores an `actions/cache` entry keyed on the archive's sha256 (a stalled restore is a miss

@@ -110,15 +110,17 @@ type Management struct {
 	Actor     string `json:"actor,omitempty"`
 }
 type Create struct {
-	Page      string `json:"pageId"`
-	Title     string `json:"title"`
-	Source    string `json:"source"`
-	PageType  string `json:"pageType,omitempty"`
-	Publisher string `json:"publisherAgent,omitempty"`
-	Layout    object `json:"layout,omitempty"`
-	Recipient object `json:"creationRecipient,omitempty"`
-	Creator   object `json:"creator,omitempty"`
-	Project   string `json:"project,omitempty"`
+	Template     string `json:"template,omitempty"`
+	TemplatePage string `json:"templatePage,omitempty"`
+	Page         string `json:"pageId"`
+	Title        string `json:"title"`
+	Source       string `json:"source"`
+	PageType     string `json:"pageType,omitempty"`
+	Publisher    string `json:"publisherAgent,omitempty"`
+	Layout       object `json:"layout,omitempty"`
+	Recipient    object `json:"creationRecipient,omitempty"`
+	Creator      object `json:"creator,omitempty"`
+	Project      string `json:"project,omitempty"`
 }
 
 func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, error) {
@@ -263,6 +265,11 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 				return nil, colabstore.ErrInvalid
 			}
 		}
+		if create.Template != "" || create.TemplatePage != "" {
+			if err = s.admitTemplate(ctx, create, meta); err != nil {
+				return nil, err
+			}
+		}
 		if err = s.owner.CreateIn(ctx, m.Page, s.local, content, create.Project); err != nil {
 			return nil, err
 		}
@@ -319,7 +326,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 			// A narrowing also revokes links and advances epochs: the
 			// acknowledgment is the head its last statement made.
 			return managementAck(m.ID, json.RawMessage(data))
-		case "page.history", "page.archive", "page.unarchive", "page.delete":
+		case "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set":
 			return transitionAck(m.ID, data)
 		}
 	}
@@ -447,12 +454,10 @@ func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
 	return spec, nil
 }
 
-// changeLink applies link.add or link.remove (with an optional replacement)
-// under the held writer and hub locks, then rechecks every open scope.
-func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+func linkSelection(m Management, payload []byte) (string, *colabstore.LinkSpec, uint64, error) {
 	expected, ok := colabmodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 64<<10 {
-		return nil, colabstore.ErrInvalid
+		return "", nil, 0, colabstore.ErrInvalid
 	}
 	var remove string
 	var add *colabstore.LinkSpec
@@ -460,10 +465,10 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if m.Operation == "link.add" {
 		var l linkPayload
 		if strict(payload, &l) != nil {
-			return nil, colabstore.ErrInvalid
+			return "", nil, 0, colabstore.ErrInvalid
 		}
 		if add, err = l.spec(m.Page); err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 	} else {
 		var r struct {
@@ -472,14 +477,24 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 			Replacement *linkPayload `json:"replacement"`
 		}
 		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
-			return nil, colabstore.ErrInvalid
+			return "", nil, 0, colabstore.ErrInvalid
 		}
 		remove = r.LinkID
 		if r.Replacement != nil {
 			if add, err = r.Replacement.spec(m.Page); err != nil {
-				return nil, err
+				return "", nil, 0, err
 			}
 		}
+	}
+	return remove, add, expected, nil
+}
+
+// changeLink applies link.add or link.remove (with an optional replacement)
+// under the held writer and hub locks, then rechecks every open scope.
+func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+	remove, add, expected, err := linkSelection(m, payload)
+	if err != nil {
+		return nil, err
 	}
 	if add != nil {
 		defer clear(add.Seed[:])
@@ -502,12 +517,10 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	return ack, nil
 }
 
-// changeMember applies a browser member change on the pages it names,
-// which include the managed page.
-func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+func memberSelection(m Management, payload []byte) (colabstore.MemberChange, uint64, error) {
 	expected, ok := colabmodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 16<<10 {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 	}
 	var req struct {
 		MemberID string   `json:"memberId"`
@@ -517,18 +530,26 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 		Pages    []string `json:"pages"`
 	}
 	if strict(payload, &req) != nil || !slices.Contains(req.Pages, m.Page) {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 	}
 	c := colabstore.MemberChange{Operation: m.Operation, ID: req.MemberID, Role: req.Role, Pages: req.Pages}
 	if m.Operation == "member.add" {
 		sign, okSign := colabmodel.Binary(req.SignKey, 32)
 		enc, okEnc := colabmodel.Binary(req.EncKey, 32)
 		if !okSign || !okEnc || len(sign) != 32 || len(enc) != 32 {
-			return nil, colabstore.ErrInvalid
+			return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
 		}
 		c.Sign, c.Enc = [32]byte(sign), [32]byte(enc)
 	} else if req.SignKey != "" || req.EncKey != "" || m.Operation == "member.remove" && req.Role != "" {
-		return nil, colabstore.ErrInvalid
+		return colabstore.MemberChange{}, 0, colabstore.ErrInvalid
+	}
+	return c, expected, nil
+}
+
+func (s *Server) changeMember(ctx context.Context, m Management, payload []byte) (any, error) {
+	c, expected, err := memberSelection(m, payload)
+	if err != nil {
+		return nil, err
 	}
 	data, err := s.owner.ChangeMember(ctx, m.ID, expected, c, uint64(time.Now().UnixMilli()))
 	if err != nil {

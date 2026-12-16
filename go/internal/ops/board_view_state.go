@@ -22,8 +22,7 @@ func removeIfPresent(path string) error {
 // The per-user cold-start view hint (board/view_state.rs): the last
 // complete view's tab, controls, scrolls, expanded squads and selection,
 // read when the board opens and offered to the lane at most every 2s.
-// The file is Rust's view.json; ratios the Go board does not draw yet are
-// carried through unchanged.
+// Pane ratios use the existing view.json scale of ten thousandths.
 
 const (
 	viewStateVersion  = 1
@@ -429,6 +428,9 @@ func (a *boardApp) controlsNow(ratios map[string]uint16, ratioOrder []string) *v
 	if a.workspace.order != nil {
 		order = *a.workspace.order
 	}
+	if a.resize.ratios != nil {
+		ratios, ratioOrder = a.resize.ratios, a.resize.order
+	}
 	if ratios == nil {
 		ratios = map[string]uint16{}
 	}
@@ -439,6 +441,7 @@ func (a *boardApp) controlsNow(ratios map[string]uint16, ratioOrder []string) *v
 
 // applyControls is Controls::apply.
 func (a *boardApp) applyControls(c *viewControls) {
+	a.resize = paneResize{ratios: c.ratios, order: c.ratioOrder}
 	a.workspace.Query = c.query
 	// Named views can carry legacy ranges, but only the global preference selects one.
 	a.chart.quotaWindow = c.quotaWindow
@@ -510,7 +513,7 @@ type viewSession struct {
 	path            string
 	hint            *viewState
 	explicitStartup bool
-	// ratios are the carried pane ratios this build does not draw.
+	// Keep the saved ratios if navigation cancels the initial view hint.
 	ratios     map[string]uint16
 	ratioOrder []string
 	latest     *viewState

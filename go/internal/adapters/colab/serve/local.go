@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // ReadLocal opens an existing store without creating or upgrading any state.
@@ -37,7 +42,16 @@ func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) err
 // Manage selects the writer once. In particular an uncertain IPC outcome
 // never triggers a second submission under the local lock.
 func Manage(ctx context.Context, root, exe string, m Management) (string, []byte, error) {
+	return ManageWithAssets(ctx, root, exe, m, nil)
+}
+
+// ManageWithAssets supplies packaged templates only to the offline owner.
+// A running server admits creations against its own embedded assets.
+func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree fs.FS) (string, []byte, error) {
 	s, err := openOwner(ctx, root, exe, false)
+	if s != nil && tree != nil {
+		s.app = &App{embedded: tree}
+	}
 	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
 		return "", nil, err
 	}
@@ -53,11 +67,30 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 			return colabstore.ErrConflict
 		}
 		if m.Revision != "" && m.Revision != catalog.Revision {
-			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" {
+			switch m.Operation {
+			case "member.add", "member.role", "member.remove", "link.add", "link.remove", "page.share", "page.history":
+				var err error
+				replay, err = recordedShare(ctx, o, m)
+				return err
+			}
+			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" && m.Operation != "retention.set" {
 				return colabstore.ErrConflict
 			}
 			expected, ok := colabmodel.Decimal(m.Revision, false)
-			payload, err := json.Marshal(object{"pageId": m.Page})
+			fields := object{"pageId": m.Page}
+			if m.Operation == "retention.set" {
+				raw, valid := colabmodel.Binary(m.Payload, 16<<10)
+				if !valid {
+					return colabstore.ErrConflict
+				}
+				value, err := colabmodel.DecodeStatementPayload(m.Operation, raw)
+				retention, valid := value.(colabmodel.StatementRetention)
+				if err != nil || !valid || retention.PageID != m.Page {
+					return colabstore.ErrConflict
+				}
+				fields["days"] = retention.Days
+			}
+			payload, err := json.Marshal(fields)
 			if err != nil || !ok || m.Payload != encode(payload) || (m.Actor != "" && m.Operation != "page.delete") {
 				return colabstore.ErrConflict
 			}
@@ -319,4 +352,87 @@ func withStorage(ctx context.Context, root string, s *Server, page string, repla
 		}
 	}
 	return json.Marshal(ack)
+}
+
+// An older sharing request can only read the original receipt, never
+// refresh the audience confirmation or submit another write.
+func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, error) {
+	payload, ok := colabmodel.Binary(m.Payload, 64<<10)
+	if !ok || m.Actor != "" {
+		return nil, colabstore.ErrConflict
+	}
+	var saved []byte
+	var err error
+	switch m.Operation {
+	case "member.add", "member.role", "member.remove":
+		change, expected, e := memberSelection(m, payload)
+		if e != nil {
+			return nil, e
+		}
+		digest, e := change.MemberDigest(o.Key, m.ID, expected)
+		if e != nil {
+			return nil, e
+		}
+		saved, err = o.Store.RecordedTransition(ctx, m.ID, digest)
+	case "link.add", "link.remove":
+		remove, add, expected, e := linkSelection(m, payload)
+		if e != nil {
+			return nil, colabstore.ErrConflict
+		}
+		if add != nil {
+			defer clear(add.Seed[:])
+		}
+		saved, err = o.Store.RecordedLink(ctx, o.Key, m.ID, expected, remove, add)
+	default:
+		var req struct {
+			PageID string `json:"pageId"`
+			Mode   string `json:"mode"`
+		}
+		expected, ok := colabmodel.Decimal(m.Revision, false)
+		if !ok || strict(payload, &req) != nil || req.PageID != m.Page {
+			return nil, colabstore.ErrConflict
+		}
+		saved, err = o.Store.RecordedPolicy(ctx, o.Key, m.ID, expected, m.Page, m.Operation, req.Mode)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if saved == nil {
+		return nil, colabstore.ErrConflict
+	}
+	ack, err := managementAck(m.ID, json.RawMessage(saved))
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(ack)
+}
+
+// ReadLinkSeed checks the opened file descriptor, never a path stat.
+func ReadLinkSeed(stdin io.Reader, path string) ([]byte, error) {
+	const limit = 16 << 10
+	var raw []byte
+	var err error
+	if path == "-" {
+		if f, ok := stdin.(*os.File); ok {
+			raw, err = process.ReadInputStdin(f, limit)
+		} else if stdin != nil {
+			raw, err = io.ReadAll(io.LimitReader(stdin, limit+1))
+		}
+	} else {
+		file, e := sys.OpenReadOnlyNoFollow(path)
+		if e != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		defer file.Close()
+		info, e := file.Stat()
+		if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+			return nil, errors.New("Seed input must be an owned regular 0600 file.")
+		}
+		raw, err = io.ReadAll(io.LimitReader(file, limit+1))
+	}
+	if err != nil || len(raw) > limit {
+		clear(raw)
+		return nil, colabstore.ErrInvalid
+	}
+	return raw, nil
 }

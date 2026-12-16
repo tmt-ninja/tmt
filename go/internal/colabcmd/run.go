@@ -57,6 +57,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return 0
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		if len(args) >= 2 && args[0] == "page" && (args[1] == "lock" || args[1] == "unlock") {
+			fmt.Fprintln(stdout, "Usage: tmt colab page lock PAGE (--find TEXT | --whole) [--json]\n       tmt colab page unlock PAGE [LOCK] [--stale] [--json]\nAn agent patch respects active and unknown locks. A successful patch releases the agent’s lock. A failed patch keeps an explicit lock.")
+			return 0
+		}
 		if len(args) == 2 && args[0] == "block" {
 			var names []string
 			for _, spec := range colabschema.BlockCatalog() {
@@ -65,7 +69,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
 			return 0
 		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, share, design, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, retention, share, design, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	c := &command{stdin: stdin, out: stdout, stderr: stderr, app: app, json: slices.Contains(args, "--json")}
@@ -80,6 +84,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		if errors.Is(err, errInputInvalid) {
 			code = "COLAB_INPUT_INVALID"
+		}
+		for _, cause := range []error{errLockHeld, errRegionLocked, errNoHolder} {
+			if errors.Is(err, cause) {
+				code = cause.Error()
+			}
 		}
 		if errors.Is(err, errPatchConflict) {
 			code = "COLAB_PATCH_CONFLICT"
@@ -107,15 +116,31 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		// A page check refusal carries its whole report, on stdout as Rust
 		// prints it, so a script reads the findings with the error.
+		var cleanup *releaseFailure
+		errors.As(err, &cleanup)
 		var checked *checkRefusal
 		if errors.As(err, &checked) {
 			if c.json {
 				checked.report["error"] = object{"code": checked.code, "message": checked.message}
+				if cleanup != nil {
+					checked.report["lockRelease"] = cleanup.report
+				}
 				json.NewEncoder(stdout).Encode(checked.report)
 			} else {
 				fmt.Fprintln(stderr, checked.code+":", checked.message)
+				if cleanup != nil {
+					fmt.Fprintln(stderr, cleanup.report["warning"])
+				}
 			}
 			return 1
+		}
+		var reclaim *cleanupFailure
+		if errors.As(err, &reclaim) {
+			code = "COLAB_UNAVAILABLE"
+			if c.json {
+				json.NewEncoder(stderr).Encode(reclaim.report)
+				return 1
+			}
 		}
 		var conflict *orderConflict
 		if errors.As(err, &conflict) {
@@ -127,6 +152,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		if c.json {
 			failure := object{"code": code, "message": msg}
+			if cleanup != nil {
+				failure["lockRelease"] = cleanup.report
+			}
 			if diagrams != nil {
 				failure["findings"] = diagrams.Findings
 			}

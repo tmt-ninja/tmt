@@ -31,19 +31,16 @@ func (l *LinkSpec) valid() bool {
 	return true
 }
 
-// ChangeLink adds a link, removes one, or resets one (a removal and its
-// replacement) in one owner transaction. A removal cuts the link devices'
-// streams and advances every page the link could read, so its old keys open
-// nothing new. rotate signs one page's epoch advance and commits it.
-func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, expected uint64, remove string, add *LinkSpec, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
+// linkSelection binds the exact grant and derived public keys without retaining the seed.
+func linkSelection(key *Keyring, operation string, expected uint64, remove string, add *LinkSpec) ([32]byte, *colabmodel.LinkKeys, error) {
 	if !colabmodel.ValidGeneratedID(operation) || remove == "" && add == nil || remove != "" && !colabmodel.ValidGeneratedID(remove) || add != nil && !add.valid() {
-		return nil, ErrInvalid
+		return [32]byte{}, nil, ErrInvalid
 	}
 	var keys *colabmodel.LinkKeys
 	if add != nil {
 		var err error
 		if keys, err = colabmodel.DeriveLinkKeys(add.Seed, key.space, add.ID); err != nil {
-			return nil, err
+			return [32]byte{}, nil, err
 		}
 	}
 	selected := map[string]any{"remove": remove}
@@ -53,9 +50,30 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 	}
 	raw, err := json.Marshal(selected)
 	if err != nil {
-		return nil, err
+		return [32]byte{}, nil, err
 	}
 	digest := sha256.Sum256(append([]byte("tmt-colab-link-operation-v1\x00"+key.space+"\x00"+strconv.FormatUint(expected, 10)+"\x00"), raw...))
+	return digest, keys, nil
+}
+
+// RecordedLink checks a frozen retry without signing or rotating any page.
+func (s *Store) RecordedLink(ctx context.Context, key *Keyring, operation string, expected uint64, remove string, add *LinkSpec) ([]byte, error) {
+	digest, _, err := linkSelection(key, operation, expected, remove, add)
+	if err != nil {
+		return nil, err
+	}
+	return s.RecordedTransition(ctx, operation, digest)
+}
+
+// ChangeLink adds a link, removes one, or resets one (a removal and its
+// replacement) in one owner transaction. A removal cuts the link devices'
+// streams and advances every page the link could read, so its old keys open
+// nothing new. rotate signs one page's epoch advance and commits it.
+func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, expected uint64, remove string, add *LinkSpec, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
+	digest, keys, err := linkSelection(key, operation, expected, remove, add)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

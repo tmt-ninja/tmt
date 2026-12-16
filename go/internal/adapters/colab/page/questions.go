@@ -247,13 +247,16 @@ func BlockForms(blocks Object) (map[string]Form, error) {
 // owns rewriting author markup for the new creator.
 type Template struct{ Name, Description, Revision, Source, Page string }
 
+// TemplateRevision hashes the exact source bytes before creator substitution.
+func TemplateRevision(source string) string { return "v1:" + sha([]byte(source)) }
+
 func (v *View) Template() (Template, error) {
 	mark := object(object(v.Content["meta"])["template"])
 	if mark == nil || !v.snapshot.Authority.Policy.Writable() {
 		return Template{}, ErrInvalid
 	}
 	source := str(v.Content["html"])
-	return Template{str(mark["name"]), str(mark["description"]), "v1:" + sha([]byte(source)), source, v.snapshot.Authority.Page}, nil
+	return Template{str(mark["name"]), str(mark["description"]), TemplateRevision(source), source, v.snapshot.Authority.Page}, nil
 }
 func (o *Owner) Templates(ctx context.Context, pages []string) ([]Template, error) {
 	var result []Template

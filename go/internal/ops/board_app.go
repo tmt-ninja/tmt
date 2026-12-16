@@ -52,6 +52,7 @@ type boardApp struct {
 	usageCache usageProjection
 	rosterGen  uint64
 	tree       treeProjection
+	columns    agentColumns
 	groups     groupProjections
 	overview   overviewProjection
 	keyTable   bindingProjection
@@ -60,6 +61,7 @@ type boardApp struct {
 	loading   bool // a switch is pending: shown != current
 	tab       OpsTab
 	workspace OpsWorkspace
+	resize    paneResize
 	focus     int
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
