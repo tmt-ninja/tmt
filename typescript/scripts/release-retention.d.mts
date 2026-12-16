@@ -30,6 +30,11 @@ export interface RetentionPlan {
   protected: (RetentionEntry & { reasons: string[] })[];
 }
 export const RETENTION_DAYS: number;
+export function reconcileRetentionTags(
+  releases: RetentionRelease[],
+  repository: string,
+  execute?: (executable: string, args: string[], options: { input?: string }) => string
+): void;
 export function planRetention(input: {
   releases: RetentionRelease[];
   map: ComponentMap;

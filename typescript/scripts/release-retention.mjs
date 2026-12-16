@@ -1,5 +1,5 @@
-// Plans one-week alpha retention (#3663) without mutation. This module has no write interface:
-// it reads the bounded catalogue and local Git, and prints which release records a later live
+// Plans one-week alpha retention (#3663) without changing GitHub. The live catalogue may
+// require fetching missing tags locally. The plan lists release records a later live
 // mode could delete. Tags are never candidates; they keep reserving their versions.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,6 +12,7 @@ import {
   upgradeSupportFloor,
 } from './native-release-policy.mjs';
 import { releaseCutHistory } from './release-cut.mjs';
+import { reconcilePublishedTags } from './release-tag-refs.mjs';
 import { readReleaseCatalog } from './release-cut-read.mjs';
 import {
   declarationSource,
@@ -59,6 +60,33 @@ const draftState = (release) => {
   if (names.has('verification-failed.json')) return 'failed';
   return names.has('publication-held.json') ? 'held' : 'live';
 };
+
+/** Reconcile only the live catalogue, before any selector caches Git answers. */
+export function reconcileRetentionTags(releases, repository, execute = runPackedCommand) {
+  const tags = catalogueRows(releases)
+    .filter(({ release, kept }) => !release.draft && !kept)
+    .map(({ release }) => release.tag_name);
+  const git = (args, input) =>
+    execute('git', args, { cwd: ROOT, env: process.env, input, timeoutMs: 30_000 });
+  reconcilePublishedTags(tags, git, (tag) => {
+    const ref = `refs/tags/${tag}`;
+    const remote = JSON.parse(
+      execute('gh', ['api', `repos/${repository}/git/ref/tags/${tag}`], {
+        cwd: ROOT,
+        env: process.env,
+        timeoutMs: 10_000,
+      })
+    );
+    // Compare the direct object (including annotated tags). The shared check already
+    // required the fetched object to peel to a commit.
+    if (
+      remote?.ref !== ref ||
+      !SHA.test(remote.object?.sha ?? '') ||
+      remote.object.sha !== git(['rev-parse', '--verify', ref]).trim()
+    )
+      throw new Error(`Fetched ${ref} does not match the GitHub tag ref.`);
+  });
+}
 
 /** Read-only Git answers do not change within one plan; reuse them for the after-deletion pass. */
 function cachedGit(git) {
@@ -372,9 +400,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           repository: process.env.GITHUB_REPOSITORY,
           token: process.env.GH_TOKEN,
         });
+    const catalogue = Array.isArray(releases) ? releases : releases.releases;
+    if (!values.catalogue) reconcileRetentionTags(catalogue, process.env.GITHUB_REPOSITORY);
     plan = planRetention({
       ...input,
-      releases: Array.isArray(releases) ? releases : releases.releases,
+      releases: catalogue,
       map: declarationSource(input.cut, ROOT),
       git,
     });

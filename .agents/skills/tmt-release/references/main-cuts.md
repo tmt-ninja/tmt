@@ -288,7 +288,9 @@ non-alpha release, each product's newest publication, the repository's newest pu
 the CLI upgrade support floor and every boundary that `releaseCutHistory`, `resolveDeclaration`,
 frozen `tmt-release-cli` markers, component `uses` and the drafts' `selectPrevious` read, for
 main and for each draft's captured commit. Every selector must return the same result after the
-deletions, with all tags kept. An unknown product, duplicate row, malformed marker, missing tag,
+deletions, with all tags kept. Before planning from the live catalogue, fetch missing published
+product tags once by exact ref and verify each fetched ref against GitHub. A mismatch refuses
+the plan. File-based catalogue replay uses only local tags. An unknown product, duplicate row, malformed marker, missing tag,
 unresolved reference or incomplete catalogue refuses the whole plan with zero deletions.
 The reviewed exceptions are the prefixes in the module's kept list: `tmt-office-v` (retired in #3003) is kept as `retired-product`, and `go-v` (the separate tmt-go prerelease channel, #6938) as `separate-channel`; neither is ever a candidate.
 
