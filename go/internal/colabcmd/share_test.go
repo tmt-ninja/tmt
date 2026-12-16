@@ -185,6 +185,10 @@ func TestShareMemberConfirmationRotationAndReplay(t *testing.T) {
 				}
 			}
 			refuse(add, "COLAB_CONFIRMATION_REQUIRED")
+			// The first two base64url digits of a public key can both be hyphens.
+			dashed := append([]string{}, add...)
+			dashed[9] = "--" + enc[2:]
+			refuse(dashed, "COLAB_CONFIRMATION_REQUIRED")
 			bad := append([]string{}, add...)
 			bad[9] = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 			if err := c.local(t.Context(), append(bad, "--yes")); !errors.Is(err, errInputInvalid) {

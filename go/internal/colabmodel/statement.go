@@ -267,3 +267,23 @@ func LocalTransitionDigest(space, id string, expected uint64, page, action strin
 	}
 	return sha256.Sum256(input), nil
 }
+
+// MatchesPolicy compares the CLI selection with the stored statement,
+// leaving owner-derived epoch material inside the original envelope.
+func (e *StatementEnvelope) MatchesPolicy(page, action, mode string) bool {
+	h, err := DecodeStatementHeader(e.statement)
+	if err != nil || h.Operation != action {
+		return false
+	}
+	v, err := DecodeStatementPayload(action, e.payload)
+	if err != nil {
+		return false
+	}
+	switch p := v.(type) {
+	case StatementPageShare:
+		return p.PageID == page && p.Mode == mode
+	case StatementPageHistory:
+		return p.PageID == page && p.Mode == mode
+	}
+	return false
+}

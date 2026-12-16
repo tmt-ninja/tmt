@@ -21,11 +21,54 @@ func (c *command) share(ctx context.Context, args []string) error {
 	if yes >= 0 {
 		args = slices.Delete(args, yes, yes+1)
 	}
-	if len(args) > 0 && (args[0] == "member" || strings.HasPrefix(args[0], "--") && slices.Contains(args, "member")) {
-		return c.shareMember(ctx, args, yes >= 0)
+	var words []string
+	flags := map[string]string{}
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if !strings.HasPrefix(arg, "--") {
+			words = append(words, arg)
+			continue
+		}
+		key, value, joined := strings.Cut(arg, "=")
+		switch key {
+		case "--operation-id", "--expected-revision", "--sign-key", "--enc-key", "--role", "--link-id", "--seed-file":
+		default:
+			return errInputInvalid
+		}
+		if !joined && len(args) > 0 {
+			value, args = args[0], args[1:]
+		}
+		if value == "" || flags[key] != "" || (key == "--seed-file" && !joined && strings.HasPrefix(value, "--")) {
+			return errInputInvalid
+		}
+		flags[key] = value
+	}
+	operation, revision := flags["--operation-id"], flags["--expected-revision"]
+	if operation != "" && !colabmodel.ValidGeneratedID(operation) {
+		return errInputInvalid
+	}
+	if _, ok := colabmodel.Decimal(revision, false); revision != "" && !ok {
+		return errInputInvalid
+	}
+	args = words
+	if len(args) > 0 && args[0] == "member" {
+		if flags["--role"] != "" || flags["--seed-file"] != "" || flags["--link-id"] != "" {
+			return errInputInvalid
+		}
+		return c.shareMember(ctx, args, flags, yes >= 0)
+	}
+	if flags["--sign-key"] != "" || flags["--enc-key"] != "" {
+		return errInputInvalid
 	}
 	if len(args) > 0 && args[0] == "link" {
-		return c.shareLink(ctx, args[1:], yes >= 0)
+		return c.shareLink(ctx, args[1:], flags, yes >= 0)
+	}
+	if flags["--link-id"] != "" || flags["--role"] != "" || flags["--seed-file"] != "" {
+		return errInputInvalid
+	}
+	if operation == "" {
+		operation = newID()
 	}
 	if len(args) != 3 {
 		return colabstore.ErrInvalid
@@ -70,7 +113,10 @@ func (c *command) share(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			m = serve.Management{Space: catalog.Space, Page: id, Revision: catalog.Revision, ID: newID(), Operation: op, Payload: base64.RawURLEncoding.EncodeToString(payload)}
+			if revision == "" {
+				revision = catalog.Revision
+			}
+			m = serve.Management{Space: catalog.Space, Page: id, Revision: revision, ID: operation, Operation: op, Payload: base64.RawURLEncoding.EncodeToString(payload)}
 			return nil
 		}
 		return errors.New("COLAB_PAGE_NOT_FOUND")
@@ -206,13 +252,13 @@ func (c *command) archive(ctx context.Context, verb string, args []string) error
 
 // shareLink adds, removes or resets one reader link. Only an add or reset
 // prints the new seed, inside the reader link's fragment.
-func (c *command) shareLink(ctx context.Context, args []string, yes bool) error {
+func (c *command) shareLink(ctx context.Context, args []string, flags map[string]string, yes bool) error {
 	if len(args) < 2 {
 		return colabstore.ErrInvalid
 	}
 	verb, selector, args := args[0], args[1], args[2:]
 	if verb == "ls" || verb == "list" {
-		if len(args) != 0 || yes {
+		if len(args) != 0 || yes || len(flags) != 0 {
 			return colabstore.ErrInvalid
 		}
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
@@ -232,28 +278,29 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 			return c.print(object{"pageId": id, "membershipHead": detail["membershipHead"], "links": detail["links"]})
 		})
 	}
-	var link, role, linkID string
-	if verb == "remove" || verb == "reset" {
-		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) {
-			return colabstore.ErrInvalid
+	var link string
+	role, linkID := flags["--role"], flags["--link-id"]
+	switch verb {
+	case "add":
+		if len(args) != 0 || role != "" && !slices.Contains([]string{"viewer", "commenter", "editor"}, role) {
+			return errInputInvalid
 		}
-		link, args = args[0], args[1:]
-	} else if verb != "add" {
-		return colabstore.ErrInvalid
+	case "remove", "reset":
+		if len(args) != 1 || !colabmodel.ValidGeneratedID(args[0]) || role != "" || verb == "remove" && (linkID != "" || flags["--seed-file"] != "") {
+			return errInputInvalid
+		}
+		link = args[0]
+	default:
+		return errInputInvalid
 	}
-	for len(args) > 0 {
-		if len(args) < 2 || verb != "add" {
-			return colabstore.ErrInvalid
-		}
-		switch {
-		case args[0] == "--role" && role == "" && slices.Contains([]string{"viewer", "commenter", "editor"}, args[1]):
-			role = args[1]
-		case args[0] == "--link-id" && linkID == "" && colabmodel.ValidGeneratedID(args[1]):
-			linkID = args[1]
-		default:
-			return colabstore.ErrInvalid
-		}
-		args = args[2:]
+	if linkID != "" && !colabmodel.ValidGeneratedID(linkID) {
+		return errInputInvalid
+	}
+	op, revision := flags["--operation-id"], flags["--expected-revision"]
+	expected, _ := colabmodel.Decimal(revision, false)
+	frozen := revision != "" && op != ""
+	if op == "" {
+		op = newID()
 	}
 	var m serve.Management
 	var created object
@@ -272,11 +319,14 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 		}
 		pages := []string{id}
 		if link != "" {
-			old, ok := snap.Authority.Principal("link", link)
-			if !ok || old.Revoked {
+			// A revoked grant has no live role. Only an older frozen retry
+			// may use its last assigned role to reconstruct the receipt digest.
+			grants := snap.Authority.PagePrincipals("link")
+			index := slices.IndexFunc(grants, func(g colabmodel.PagePrincipal) bool { return g.ID == link })
+			if index < 0 || grants[index].Revoked && (!frozen || expected >= snap.Authority.Head.Revision) {
 				return fmt.Errorf("%w: link %s is not a live link of page %s", colabstore.ErrInvalid, link, id)
 			}
-			pages, role = old.Pages, old.Role
+			pages, role = grants[index].Pages, grants[index].Role
 		}
 		if role == "" {
 			role = "viewer"
@@ -285,10 +335,11 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 			if linkID == "" {
 				linkID = newID()
 			}
-			var seed [32]byte
-			rand.Read(seed[:])
-			created = object{"linkId": linkID, "role": role, "pages": pages, "seed": base64.RawURLEncoding.EncodeToString(seed[:])}
-			clear(seed[:])
+			seed, e := c.linkSeed(flags["--seed-file"])
+			if e != nil {
+				return e
+			}
+			created = object{"linkId": linkID, "role": role, "pages": pages, "seed": seed}
 			if !yes {
 				return errors.New("COLAB_CONFIRMATION_REQUIRED")
 			}
@@ -307,7 +358,10 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 		if err != nil {
 			return err
 		}
-		m.Space, m.Page, m.Revision, m.ID, m.Payload = catalog.Space, id, catalog.Revision, newID(), base64.RawURLEncoding.EncodeToString(raw)
+		if revision == "" {
+			revision = catalog.Revision
+		}
+		m.Space, m.Page, m.Revision, m.ID, m.Payload = catalog.Space, id, revision, op, base64.RawURLEncoding.EncodeToString(raw)
 		return nil
 	})
 	if err != nil {
@@ -344,6 +398,13 @@ func (c *command) shareLink(ctx context.Context, args []string, yes bool) error 
 	}
 	if !c.json {
 		_, err = fmt.Fprintln(c.out, m.Page, "link", verb, out["linkId"])
+		if created != nil && err == nil {
+			reader := out["readerPath"]
+			if url, ok := out["readerUrl"]; ok {
+				reader = url
+			}
+			_, err = fmt.Fprintln(c.out, "reader link", reader)
+		}
 		return err
 	}
 	return c.print(out)
@@ -369,39 +430,13 @@ var storageMessages = map[string]string{
 
 // shareMember uses the complete signed assignment for an existing member.
 // The page operand selects the grant, never a subset of the affected pages.
-func (c *command) shareMember(ctx context.Context, args []string, yes bool) error {
-	var words []string
-	flags := map[string]string{}
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		if !strings.HasPrefix(arg, "--") {
-			words = append(words, arg)
-			continue
-		}
-		key, value, joined := strings.Cut(arg, "=")
-		switch key {
-		case "--sign-key", "--enc-key", "--operation-id", "--expected-revision":
-		default:
-			return errInputInvalid
-		}
-		if !joined && len(args) > 0 {
-			value, args = args[0], args[1:]
-		}
-		if value == "" || flags[key] != "" {
-			return errInputInvalid
-		}
-		flags[key] = value
-	}
+func (c *command) shareMember(ctx context.Context, words []string, flags map[string]string, yes bool) error {
 	if len(words) < 4 || words[0] != "member" {
 		return errInputInvalid
 	}
 	action, selector, member := words[1], words[2], words[3]
 	op, revision := flags["--operation-id"], flags["--expected-revision"]
-	if !colabmodel.ValidGeneratedID(member) || op != "" && !colabmodel.ValidGeneratedID(op) {
-		return errInputInvalid
-	}
-	if _, ok := colabmodel.Decimal(revision, false); revision != "" && !ok {
+	if !colabmodel.ValidGeneratedID(member) {
 		return errInputInvalid
 	}
 	if op == "" {
@@ -479,4 +514,26 @@ func (c *command) shareMember(ctx context.Context, args []string, yes bool) erro
 		return err
 	}
 	return c.submitTransition(ctx, m, strings.TrimSpace("member "+action+" "+member+" "+role))
+}
+
+// linkSeed accepts only a canonical 32-byte value.
+func (c *command) linkSeed(path string) (string, error) {
+	if path == "" {
+		var seed [32]byte
+		defer clear(seed[:])
+		rand.Read(seed[:])
+		return base64.RawURLEncoding.EncodeToString(seed[:]), nil
+	}
+	raw, err := serve.ReadLinkSeed(c.stdin, path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", errInputInvalid, err)
+	}
+	defer clear(raw)
+	value := strings.TrimRight(string(raw), "\r\n")
+	decoded, ok := colabmodel.Binary(value, 32)
+	defer clear(decoded)
+	if !ok || len(decoded) != 32 {
+		return "", fmt.Errorf("%w: Seed must be canonical base64url seed32.", errInputInvalid)
+	}
+	return value, nil
 }
