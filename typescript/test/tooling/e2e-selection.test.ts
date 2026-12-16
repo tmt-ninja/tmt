@@ -96,10 +96,10 @@ describe('what the Docker E2E shards select', () => {
     selections = {
       shardFilters: shards.map((files) => filtersOf(pnpmArguments(files.join(' ')))),
       // A name that is a substring of other files' names. No such file is kept, so the name is
-      // synthetic: the shared suffix of claude-channel and codex-channel.
-      single: filtersOf(pnpmArguments('channel.e2e.test.ts')),
+      // synthetic: the shared suffix of tmux-adapter and transport-adapter.
+      single: filtersOf(pnpmArguments('adapter.e2e.test.ts')),
       // The substring rule itself: the old command line passed the bare name.
-      bare: ['channel.e2e.test.ts'],
+      bare: ['adapter.e2e.test.ts'],
     };
     selected = selectedByVitest([...selections.shardFilters, selections.single, selections.bare]);
   });
@@ -108,7 +108,7 @@ describe('what the Docker E2E shards select', () => {
     expect(selections.shardFilters).toEqual(
       shards.map((files) => files.map((file) => `test/e2e/${file}`))
     );
-    expect(selections.single).toEqual(['test/e2e/channel.e2e.test.ts']);
+    expect(selections.single).toEqual(['test/e2e/adapter.e2e.test.ts']);
     expect(pnpmArguments('')).toEqual([
       'exec',
       'vp',
@@ -132,8 +132,8 @@ describe('what the Docker E2E shards select', () => {
   it('is needed: vitest matches a bare file name by substring', () => {
     // If this ever stops holding, the anchoring above is no longer needed, but harmless.
     expect(selected[shards.length + 1]).toEqual([
-      'test/e2e/claude-channel.e2e.test.ts',
-      'test/e2e/codex-channel.e2e.test.ts',
+      'test/e2e/tmux-adapter.e2e.test.ts',
+      'test/e2e/transport-adapter.e2e.test.ts',
     ]);
   });
 });

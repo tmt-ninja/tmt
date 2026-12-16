@@ -80,6 +80,14 @@ func (c *codexChannelWorld) launch(pane string, loop *runLoop, resume bool, name
 	if extra["MOCK_DIGEST_INLINE_HOOKS"] == "1" {
 		writeFixture(c.w.t, filepath.Join(dir, "config.toml"), inlineHookConfig)
 	}
+	if extra["MOCK_DIGEST_SETUP"] == "1" {
+		observer := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": shellWord(c.w.executable) + " __hook codex", "timeout": 3}}}
+		hooks := map[string]any{}
+		for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop"} {
+			hooks[event] = []any{observer}
+		}
+		writeFixture(c.w.t, filepath.Join(dir, "hooks.json"), string(mustJSON(c.w.t, map[string]any{"hooks": hooks})))
+	}
 	// resume finds codex on PATH, as the e2e wrapper directory provided it.
 	env := map[string]string{"PATH": filepath.Dir(c.codex) + string(os.PathListSeparator) + c.base.env["PATH"], "HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
 	for key, value := range extra {
@@ -103,11 +111,16 @@ func (c *codexChannelWorld) launch(pane string, loop *runLoop, resume bool, name
 	return codexSession{home: dir, pane: pane, log: log, channel: channel == "on", loop: loop, step: loop.startWith(env, args...)}
 }
 
-func (s codexSession) publishDigestStep(t *testing.T, fields map[string]string) {
+func (s codexSession) publishDigestStep(t *testing.T, fields any) {
+	t.Helper()
+	s.prepareDigestStep(t, fields, writeFixture)
+}
+
+func (s codexSession) prepareDigestStep(t *testing.T, fields any, write func(*testing.T, string, string)) {
 	t.Helper()
 	// The provider consumes the file as soon as it appears.
 	dest := s.log + ".digest-step"
-	writeFixture(t, dest+".tmp", string(mustJSON(t, fields)))
+	write(t, dest+".tmp", string(mustJSON(t, fields)))
 	if err := os.Rename(dest+".tmp", dest); err != nil {
 		t.Fatal(err)
 	}
