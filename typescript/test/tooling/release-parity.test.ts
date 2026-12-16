@@ -421,6 +421,24 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(missing, { read })).toThrow('release incidents');
   });
 
+  it('maps deferred dispatch jobs visibility to pre-merge tooling controls', () => {
+    expect(manifest().incidents['7912-deferred']).toEqual({
+      release: { workflow: 'release.yml', job: 'cut', step: 'name:Request deferred release cut' },
+      preMerge: [
+        {
+          workflow: 'ci.yml',
+          job: 'unit-tooling',
+          selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
+          coverage: 'policy',
+          tests: ['typescript/test/tooling/release-mode.test.ts'],
+        },
+      ],
+    });
+    const missing = manifest();
+    delete missing.incidents['7912-deferred'];
+    expect(() => checkReleaseParity(missing, { read })).toThrow('release incidents');
+  });
+
   it('rejects an open follow-up, and an always-run counterpart that is selected by path or has no such step', () => {
     const open = manifest();
     open.workflows['release.yml'].cut.followUp = 1581;

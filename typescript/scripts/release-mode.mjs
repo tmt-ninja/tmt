@@ -194,7 +194,7 @@ function requireDeferredEnvironment(history) {
   }
 }
 
-function pendingDeferred(history) {
+function pendingDeferred(history, dispatchedId, lastRead = false) {
   const pending = history.runs().filter((run) => {
     if (!run.display_title?.startsWith('Release cut (deferred') || run.status === 'completed')
       return false;
@@ -202,7 +202,24 @@ function pendingDeferred(history) {
     if (attemptCount(run) > 1) return false; // The workflow never starts a second timer.
     if (![...NOT_STARTED, 'in_progress'].includes(run.status))
       throw new Error(`Unknown status for deferred release run ${run.id}.`);
-    const jobs = history.jobs(run.id, 1);
+    let jobs;
+    try {
+      jobs = history.jobs(run.id, 1);
+    } catch (error) {
+      // The dispatch can appear in the runs list before its first jobs endpoint exists.
+      if (
+        run.id !== dispatchedId ||
+        error.cause?.status !== 1 ||
+        !/\(HTTP 404\)/.test(error.cause.stderr)
+      )
+        throw error;
+      if (lastRead)
+        throw new Error(
+          `GET actions/runs/${run.id}/attempts/1/jobs still returned HTTP 404 after dispatch visibility retries.`,
+          { cause: error }
+        );
+      return false;
+    }
     const cut = jobs.filter((job) => job.name === CUT_JOB);
     if (cut.length > 1 || (cut.length === 1 && !Array.isArray(cut[0].steps)))
       throw new Error(`Ambiguous deferred cut evidence for run ${run.id}.`);
@@ -240,7 +257,11 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
   // ~45 s in all, inside the 180 s REST history budget.
   for (let read = 0; read <= VISIBILITY_WAITS_MS.length; read++) {
     if (read > 0) await delay(VISIBILITY_WAITS_MS[read - 1]);
-    const queued = pendingDeferred(history);
+    const queued = pendingDeferred(
+      history,
+      dispatch.workflow_run_id,
+      read === VISIBILITY_WAITS_MS.length
+    );
     if (!queued) continue;
     if (
       queued.id !== dispatch.workflow_run_id ||

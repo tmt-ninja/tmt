@@ -386,6 +386,9 @@ describe('deferred release cadence', () => {
       visible: true,
       exposeOnDispatch: true,
       hiddenReads: 0,
+      missingJobs: 0,
+      jobsReads: 0,
+      jobsStatus: 404,
       timer: 55,
       branches: [{ type: 'branch', name: 'main' }],
       unreadable: '',
@@ -430,6 +433,11 @@ describe('deferred release cadence', () => {
       if (!request) throw new Error(`Unexpected fixture route: ${route}`);
       const [, id, attempt, jobs] = request;
       if (jobs) {
+        state.jobsReads++;
+        if (state.jobsReads <= state.missingJobs)
+          throw new Error('jobs unavailable', {
+            cause: { status: 1, stderr: `gh: Not Found (HTTP ${state.jobsStatus})\n` },
+          });
         const rows = state.jobs.get(`${id}/${attempt}`) ?? [];
         return JSON.stringify({ total_count: rows.length, jobs: rows });
       }
@@ -531,6 +539,67 @@ describe('deferred release cadence', () => {
     expect(state.posts).toBe(1);
     expect(waits).toEqual([1_000, 2_000, 3_000, 4_000, 5_000, 10_000]);
   });
+
+  it('shares the visibility backoff between the listing and newly dispatched jobs', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    state.hiddenReads = 1;
+    state.missingJobs = 1;
+    const waits: number[] = [];
+    expect(
+      await enqueueDeferred(originInput, execute, async (ms) => void waits.push(ms))
+    ).toMatchObject({ id: 999 });
+    expect(waits).toEqual([1000, 2000]);
+    expect(state.jobsReads).toBe(2);
+    expect(state.posts).toBe(1);
+  });
+
+  it('names the exact jobs endpoint when its dispatch visibility budget expires', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    state.missingJobs = Infinity;
+    const waits: number[] = [];
+    await expect(
+      enqueueDeferred(originInput, execute, async (ms) => void waits.push(ms))
+    ).rejects.toThrow('GET actions/runs/999/attempts/1/jobs still returned HTTP 404');
+    expect(waits).toEqual([1000, 2000, 3000, 4000, 5000, 10000, 10000, 10000]);
+    expect(state.jobsReads).toBe(9);
+    expect(state.posts).toBe(1);
+  });
+
+  it('does not retry another run’s jobs 404 during dispatch confirmation', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    state.missingJobs = 1;
+    const otherRun = (exe: string, args: string[]) => {
+      const response = execute(exe, args);
+      if (args.includes('POST')) state.runs.unshift({ ...deferred, id: 998 });
+      return response;
+    };
+    await expect(enqueueDeferred(originInput, otherRun, noWait)).rejects.toThrow(
+      'jobs unavailable'
+    );
+    expect(state.jobsReads).toBe(1);
+    expect(state.posts).toBe(1);
+  });
+
+  it.each([
+    [true, 404],
+    [false, 403],
+  ] as const)(
+    'refuses jobs errors immediately (existing run %s, HTTP %i)',
+    async (existing, status) => {
+      const { state, execute } = fixture();
+      state.visible = existing;
+      state.missingJobs = 1;
+      state.jobsStatus = status;
+      await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow(
+        'jobs unavailable'
+      );
+      expect(state.jobsReads).toBe(1);
+      expect(state.posts).toBe(existing ? 0 : 1);
+    }
+  );
 
   it('reports dispatch confirmation failure without dispatching again', async () => {
     const { state, execute } = fixture();
