@@ -36,6 +36,7 @@ export function runPackedCommand(
   {
     cwd,
     env,
+    input,
     expectedStatus = 0,
     timeoutMs = 10_000,
     isolateProcessGroup = true,
@@ -50,7 +51,8 @@ export function runPackedCommand(
     cwd,
     env,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    input,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     timeout: timeoutMs,
     killSignal: 'SIGKILL',
     detached: isolateProcessGroup,

@@ -1,9 +1,9 @@
 // Reconcile captured publication metadata with local immutable tag refs, once.
-// Both publication gates and Project evidence use this owner; callers own git IO.
+// Publication gates, retention and Project evidence share this owner. Callers own Git IO.
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const COMMIT = /^[a-f0-9]{40} commit$/;
 
-export function reconcilePublishedTags(tags, git) {
+export function reconcilePublishedTags(tags, git, verifyFetched) {
   const names = [...new Set(tags)];
   if (!names.length) return;
   const invalid = names.filter(
@@ -58,6 +58,8 @@ export function reconcilePublishedTags(tags, git) {
     throw new Error(
       `Git evidence failed: existing published tag commit changed: ${changed.join(', ')}`
     );
+  const fetched = missing;
   missing = names.filter((_, index) => !COMMIT.test(after[index]));
   if (missing.length) throw refusal();
+  if (verifyFetched) for (const tag of fetched) verifyFetched(tag);
 }

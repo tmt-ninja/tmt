@@ -17,6 +17,7 @@ const { runPackedCommand } = (await import(
     options: {
       cwd: string;
       env?: NodeJS.ProcessEnv;
+      input?: string;
       expectedStatus?: number;
       timeoutMs?: number;
       maxBuffer?: number;
@@ -134,6 +135,16 @@ exit "$STATUS"
     } finally {
       removeFixture(root);
     }
+  });
+
+  it('forwards explicit stdin for batched Git reads', () => {
+    const input = 'refs/tags/v1^{commit}\nrefs/tags/v2^{commit}\n';
+    expect(
+      runPackedCommand(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], {
+        cwd: repositoryRoot,
+        input,
+      })
+    ).toBe(input);
   });
 
   it('excuses signal EPERM only after direct termination and a real ESRCH group probe', () => {
