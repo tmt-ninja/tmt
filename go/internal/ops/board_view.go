@@ -281,6 +281,9 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
 	a.renderThemePicker(buffer, body)
+	if a.panels != nil {
+		a.panels.render(buffer, a.look, body)
+	}
 	a.renderWorkspaceForm(buffer, body)
 }
 

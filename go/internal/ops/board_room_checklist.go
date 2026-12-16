@@ -1584,7 +1584,7 @@ func (a *boardApp) openRoomChecklist(room string) {
 }
 
 func (a *boardApp) openChecklist() {
-	if a.input != nil || a.settings != nil || a.themePicker != nil {
+	if a.input != nil || a.settings != nil || a.panels != nil || a.themePicker != nil {
 		a.say("Close the current input or overlay before opening Checklist.")
 		return
 	}

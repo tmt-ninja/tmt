@@ -108,12 +108,15 @@ The default `c` with no squad or agent selected uses `all-timers` and opens all-
 Measure preview. An authored `timers` binding keeps the selected-scope behavior;
 hidden or missing selected scopes still refuse to widen.
 
-Workspace settings → Panels previews each dashboard's visibility and its separate
-Conversation/Details switch. Agents sections have fixed positions; its picker
-exposes Usage, quota inside Usage, the list, and the side column (Talk / Measure). Digest uses fixed sections and keeps chart/list/details visibility. Cancel (first),
-Reset or Save through the same picker. Keep an interactive surface visible. Cancel
-or Esc discards the preview and restores the saved panels; nothing is kept for a reopen; stale Save retains it with an error. Closing a pending save
-does not cancel the admitted write. A configured-off Agents side column opens
+Workspace settings → Panels previews visibility on the current dashboard.
+Agents has switches for Digest in Measure, quota in Usage, Usage, the agent
+list and the conversation side pane. Activity has switches for subscription
+quota, the chart, the member list and the details pane. Positions are fixed.
+Use Enter, Space or a click to toggle a row. Keep at least one interactive
+pane visible. Reset to default previews the defaults until you choose Save.
+Cancel or Esc discards the preview and returns to Settings. A stale save keeps
+the preview open with an error. Closing a pending save does not cancel the
+admitted write. A configured-off Agents side column opens
 on explicit message focus; Escape returns to rows and retains the draft.
 Retired Digest status/usage/report switches and ordering are reported without
 rewriting authored config.

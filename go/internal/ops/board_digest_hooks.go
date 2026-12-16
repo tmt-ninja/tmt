@@ -103,19 +103,23 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 	}
 }
 
-// activitySummaryChart is the summary band's height when it draws the
-// chart (digest_dashboard/summary.rs CHART_BAND).
-const activitySummaryChart = 8
+// The chart needs two summary rows plus five bar rows. The optional
+// allowance strip uses one additional row.
+const activitySummaryChart = 7
 
 // Keep ten rows available for the list and orchestration controls.
 func (a *boardApp) activityBands(area tui.Rect) [3]tui.Rect {
-	band := min(uint16(3), area.Height)
-	if area.Height >= 18 {
-		band = activitySummaryChart
+	policy := a.digestPanels()
+	band := uint16(2)
+	if policy.Shown(DigestSubscriptions) {
+		band++
+	}
+	if policy.Shown(DigestChart) && area.Height >= 18 {
+		band += activitySummaryChart - 2
 	}
 	summary := takeTop(&area, band)
 	budget := uint16(0)
-	if s := a.snapshot(); s != nil && len(s.Budgets) > 0 {
+	if s := a.snapshot(); s != nil && policy.Shown(DigestSubscriptions) && len(s.Budgets) > 0 {
 		heading := uint16(0)
 		if area.Width >= 151 {
 			heading = 1

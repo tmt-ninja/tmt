@@ -58,8 +58,17 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 	matrixHeight := matrixRows + 3
 	leftWidth := func(width uint16) uint16 { return min(max(width*2/5, 48), width/2) }
 	var layout activityLayout
+	policy := a.digestPanels()
 	var columns tui.Rect
-	if area.Width >= activityBandsInColumn {
+	if !policy.Shown(DigestList) || !policy.SideShown() {
+		bands := a.activityBands(area)
+		layout.band, layout.budgets = bands[0], bands[1]
+		if !policy.SideShown() {
+			layout.agents = bands[2]
+			return layout
+		}
+		columns = bands[2]
+	} else if area.Width >= activityBandsInColumn {
 		bands := a.activityBands(tui.NewRect(area.X, area.Y, activityBandsColumn, area.Height))
 		layout.band, layout.budgets, layout.agents = bands[0], bands[1], bands[2]
 		columns = area
@@ -73,9 +82,12 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 		layout.agents = tui.NewRect(body.X, body.Y, leftWidth(body.Width), body.Height)
 		columns = body
 	}
-	layout.divider = tui.NewRect(columns.X+layout.agents.Width+1, columns.Y, 1, columns.Height)
-	x := layout.divider.X + 2
-	right := tui.NewRect(x, columns.Y, max(columns.X+columns.Width, x)-x, columns.Height)
+	right := columns
+	if policy.Shown(DigestList) {
+		layout.divider = tui.NewRect(columns.X+layout.agents.Width+1, columns.Y, 1, columns.Height)
+		x := layout.divider.X + 2
+		right = tui.NewRect(x, columns.Y, max(columns.X+columns.Width, x)-x, columns.Height)
+	}
 	context := activityContextRows(columns.Width)
 	// The deck keeps its heading and three rows, five while focused; the
 	// matrix scrolls and shrinks first.
@@ -230,7 +242,22 @@ func (a *boardApp) activityDivider(area tui.Rect) (uint16, bool) {
 	return divider.X, !divider.IsEmpty() && divider.Y == area.Y
 }
 
+func activitySectionShown(policy Panels, section orchSection) bool {
+	switch section {
+	case sectionChart:
+		return policy.Shown(DigestChart)
+	case sectionAgents:
+		return policy.Shown(DigestList)
+	default:
+		return policy.SideShown()
+	}
+}
+
 func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
+	policy := a.digestPanels()
+	if a.panels == nil && !activitySectionShown(policy, a.orch.section) {
+		a.keepActivityFocusDrawn()
+	}
 	layout := a.activityLayout(area)
 	a.orch.invalidate()
 	a.paintActivitySummary(buffer, layout)
@@ -253,7 +280,7 @@ func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
 		area    tui.Rect
 		section orchSection
 	}{{band, sectionChart}, {heading(layout.agents), sectionAgents}, {heading(layout.matrix), sectionMatrix}, {heading(layout.deck), sectionDeck}} {
-		if !hit.area.IsEmpty() {
+		if !hit.area.IsEmpty() && activitySectionShown(policy, hit.section) {
 			a.orch.addHit(hit.area, orchControl{kind: controlSelectSection, section: hit.section})
 		}
 	}
