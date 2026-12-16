@@ -762,4 +762,107 @@ func TestCodexChannelProcess(t *testing.T) {
 			waitWithin(t, 5*time.Second, "restored enrollment retired", func() bool { return len(c.records()) == 0 })
 		})
 	})
+
+	// Ported: an unavailable native originator never gets pasted a reply;
+	// a duplicate durable reply does not redeliver the hint.
+	t.Run("unavailable originator", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Worker", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			boss := c.start("Boss", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(worker)
+			c.ready(boss)
+			traced, trace := traceTmux(t, c.base)
+			if result := traced.withPane(boss.pane).run("talk", "Worker", "reply later", "--detach", "--json"); result.ExitCode != 0 {
+				t.Fatalf("talk %+v", result)
+			}
+			var content string
+			waitWithin(t, 10*time.Second, "deferred reply input published after native receipt", func() bool {
+				for _, event := range worker.events(t, "channel") {
+					if text, _ := event["content"].(string); strings.Contains(text, "reply later") {
+						content = text
+						return true
+					}
+				}
+				return false
+			})
+			receipt := regexp.MustCompile(regexp.QuoteMeta(w.binary) + ` reply (\S+) --receipt (\S+) --message <text>`).FindStringSubmatch(content)
+			if receipt == nil {
+				t.Fatalf("no reply command in %q", content)
+			}
+			bossPID := boss.events(t, "started")[0]["pid"]
+			var server int64
+			for _, record := range c.records() {
+				if field(record, "foreground.process.pid") == bossPID {
+					server = int64(field(record, "ready.server.pid").(float64))
+				}
+			}
+			if server == 0 {
+				t.Fatal("no record for the originator")
+			}
+			// Kill the fixture's own app-server, then prove its endpoint gone.
+			w.signal(server, "KILL")
+			waitWithin(t, 10*time.Second, "originator endpoint gone", func() bool {
+				return !w.processAlive(server) || strings.HasPrefix(w.processState(server), "Z")
+			})
+			for attempt := 1; attempt <= 2; attempt++ {
+				c.base.withPane(worker.pane).jsonCommand("reply", receipt[1], "--receipt", receipt[2], "--message", "late durable")
+				requireJSONEqual(t, fmt.Sprint("reply state ", attempt), w.rows("SELECT reply_state FROM request_notifications WHERE request_id = "+sqlText(receipt[1])),
+					[]map[string]any{{"reply_state": "unavailable"}})
+			}
+			requireJSONEqual(t, "durable body", w.rows("SELECT body FROM request_responses WHERE request_id = "+sqlText(receipt[1])), []map[string]any{{"body": "late durable"}})
+			if len(boss.events(t, "queue")) != 0 || len(boss.events(t, "paste")) != 0 || len(writes(trace, boss.pane)) != 0 {
+				t.Fatalf("originator got input: queue %v paste %v writes %q", boss.events(t, "queue"), boss.events(t, "paste"), writes(trace, boss.pane))
+			}
+			c.quit(worker)
+			c.quit(boss)
+		})
+	})
+
+	// Ported: an Unknown attributed record protects the unbound raw pane
+	// after all recorded processes ended.
+	t.Run("unknown record protects raw pane", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			old := c.start("Window", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(old)
+			record := c.records()[0]
+			file := record["_file"].(string)
+			delete(record, "_file")
+			record["foreground"] = map[string]any{"state": "unknown"}
+			original := c.records()[0]
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, file, string(data))
+			w.signal(int64(field(original, "launchOwner.pid").(float64)), "KILL")
+			writeFixture(t, old.log+".quit", "")
+			foreground := int64(field(original, "foreground.process.pid").(float64))
+			generation := filepath.Join(filepath.Dir(file), original["generation"].(string))
+			waitWithin(t, 10*time.Second, "owned processes ended", func() bool {
+				_, ended := old.step.ended()
+				_, err := os.Stat(generation)
+				return ended && !w.processAlive(foreground) && os.IsNotExist(err)
+			})
+			c.server.Run("set-option", "-p", "-u", "-t", old.pane, w.agentOption())
+			c.base.withPane(old.pane).run("ls", "--json")
+			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(original["bindingId"].(string))); len(rows) != 0 {
+				t.Fatalf("binding kept %v", rows)
+			}
+			traced, trace := traceTmux(t, c.base)
+			result := traced.run("talk", old.pane, "no input to unknown pane", "--detach", "--json")
+			if result.ExitCode != 1 || !strings.Contains(string(result.Stdout), file) {
+				t.Fatalf("talk %+v stdout %q", result, result.Stdout)
+			}
+			if len(writes(trace, old.pane)) != 0 {
+				t.Fatal("wrote to the protected pane")
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Fatalf("record removed: %v", err)
+			}
+		})
+	})
 }
