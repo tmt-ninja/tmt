@@ -294,6 +294,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.browserManage(ctx, w, device, body)
+	case "POST /api/work-facts":
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := s.workFacts(ctx, body)
+		result(w, data, err)
 	case "POST /api/work-activity":
 		data, err := s.workActivity(ctx, device, body)
 		result(w, data, err)
