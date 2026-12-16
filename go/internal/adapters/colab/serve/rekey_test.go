@@ -103,9 +103,34 @@ esac
 			client, _ = f.objects.Current()
 		}
 	}
+	checkStorage := func() uint64 {
+		t.Helper()
+		report, err := ReadStorage(ctx, f.root, f.exe)
+		must(t, err)
+		if len(report.Pages) != 1 {
+			t.Fatal(report)
+		}
+		u := report.Pages[0]
+		// Local v5 reports charged bytes but has no inventory method.
+		if client.ListsObjects() {
+			t.Fatal("expected local v5 without object listing")
+		}
+		want, err := client.Usage(ctx, id(1), f.deletedPolicy)
+		must(t, err)
+		if u.Attachments == nil || uint64(*u.Attachments) != want.ChargedBytes || u.Total == nil || *u.Total != u.Content+u.History+u.Comments+*u.Attachments || u.Unused != nil || u.RemoveAt != nil {
+			t.Fatalf("usage %+v want %+v", u, want)
+		}
+		return want.ChargedBytes
+	}
+	if empty := checkStorage(); empty != 0 {
+		t.Fatal(empty)
+	}
 	digest := sha256.Sum256(src)
 	before, err := slots.Attach(ctx, slot, &digest, nativePage{f.Server}, client)
 	must(t, err)
+	if charged := checkStorage(); charged == 0 {
+		t.Fatal("no allocation after attach")
+	}
 	html := func(full, short string) string {
 		return `<h1>Rekey</h1>é<img src="colab-attachment:` + full + `"><img src="colab-attachment:` + short + `">🦀`
 	}

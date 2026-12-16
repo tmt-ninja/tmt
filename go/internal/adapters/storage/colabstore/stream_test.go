@@ -319,3 +319,17 @@ func TestEligibleHistoryCountsOnlyCoveredContent(t *testing.T) {
 	}
 	check(int64(len(cp.Bytes)))
 }
+
+func TestUnusedAttachmentBytesAndEarliestClock(t *testing.T) {
+	s, _ := fixtureStore(t)
+	ctx := t.Context()
+	for i, at := range []int64{900, 700, 800} {
+		if _, err := s.db.ExecContext(ctx, "INSERT INTO attachment_unreferenced(page,object,payload_bytes,since_ms) VALUES(?,?,?,?)", "page", strings.Repeat(string(rune('a'+i)), 64), i+10, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, since, err := s.UnusedAttachments(ctx, "page")
+	if err != nil || n != 33 || since == nil || *since != 700 {
+		t.Fatal(n, since, err)
+	}
+}
