@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,14 +41,18 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		`{"id":"` + worker + `","name":"worker","lifetime":"saved","status":null,"metadata":{"squad.product.state":"working"}}]}`
 	dispatched := filepath.Join(root, "dispatched")
 	ticks := filepath.Join(root, "ticks")
-	script := "#!/bin/sh\ncase \"$1\" in\n" +
+	calls := filepath.Join(root, "calls")
+	timing := filepath.Join(root, "timing")
+	t.Setenv("TMT_OPS_TIMING_TRACE", timing)
+	// Every call is logged, so a failure shows what the board asked Core.
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + calls + "\"\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"ls) printf '%s\\n' '" + listed + "' ;;\n" +
 		// The clock's tick child runs until the board closes its stdin.
 		"tick) echo started >> \"" + ticks + "\"; trap 'echo ended >> \"" + ticks + "\"; exit 0' TERM; " +
 		"cat <&0 >/dev/null & wait $!; echo ended >> \"" + ticks + "\" ;;\n" +
-		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
+		"api) while read -r request || [ -n \"$request\" ]; do printf '  %.120s\\n' \"$request\" >> \"" + calls + "\"; case \"$request\" in\n" +
 		"  *dispatch.create*) printf '%s\\n' \"$request\" >> \"" + dispatched + "\"; printf '%s\\n' '{}' ;;\n" +
 		"  *user.person*) printf '%s\\n' '{\"person\":null}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '" + roster + "' ;;\n" +
@@ -69,10 +74,16 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 	}
 	defer master.Close()
 	defer slave.Close()
+	var screen bytes.Buffer
+	var screenMu sync.Mutex
 	go func() {
 		buffer := make([]byte, 65536)
 		for {
-			if _, err := master.Read(buffer); err != nil {
+			n, err := master.Read(buffer)
+			screenMu.Lock()
+			screen.Write(buffer[:n])
+			screenMu.Unlock()
+			if err != nil {
 				return
 			}
 		}
@@ -89,7 +100,20 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 	}
 	if !bytes.Contains(sent, []byte("Idle alert · squad product")) || !bytes.Contains(sent, []byte(`"recipientIds":["`+lead+`"]`)) ||
 		!bytes.Contains(sent, []byte("worker has been idle since")) {
-		t.Fatalf("no idle alert for the lead while the board was open; dispatched %q", sent)
+		_, _ = master.Write([]byte("q"))
+		code := -1
+		select {
+		case code = <-status:
+		case <-time.After(10 * time.Second):
+		}
+		logged, _ := os.ReadFile(calls)
+		traced, _ := os.ReadFile(timing)
+		screenMu.Lock()
+		tail := screen.String()
+		screenMu.Unlock()
+		tail = tail[max(0, len(tail)-1500):]
+		t.Fatalf("no idle alert for the lead while the board was open; dispatched %q\nstatus %d\ncalls:\n%s\ntrace:\n%s\nscreen tail: %q",
+			sent, code, logged, traced, tail)
 	}
 	if _, err := master.Write([]byte("q")); err != nil {
 		t.Fatal(err)
