@@ -26,7 +26,7 @@ Inline input and read bands use the same flat horizontal treatment and an opaque
 mask. Content beneath the band must not show through or receive covered mouse
 hits. Management review/results, settings, pickers and Timers overlays retain square frames.
 
-Use `tmt-cli-style` theme resolution through Ops `Look`; tmt-tui paints the admitted
+Use [clistyle](../go/internal/clistyle) theme resolution through Ops `Look`; tmt-tui paints the admitted
 styles and geometry. Preserve global, board and squad overrides and automatic
 light/dark detection. Browser RGB values and a second terminal palette do not
 belong in painters. Surface distinctions do not require invented token names.

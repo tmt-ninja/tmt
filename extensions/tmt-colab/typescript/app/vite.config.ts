@@ -1,6 +1,7 @@
 import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
 import { build, defineConfig } from 'vite-plus';
+import { RENDERER_POLICY } from './test/document-policy.js';
 import { componentPreview } from './component-preview.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -350,13 +351,6 @@ function rendererPolicy(
   server: Pick<import('vite-plus').ViteDevServer, 'middlewares'>,
   preview: boolean,
 ) {
-  // Use the native policy owner, avoiding a second dev-only policy copy.
-  const source = readFileSync(
-    new URL('../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
-    'utf8',
-  );
-  const policy = source.match(/pub const RENDERER_POLICY: &str = "([^"]+)";/)?.[1];
-  if (!policy) throw new Error('Missing native renderer policy');
   server.middlewares.use((request, response, next) => {
     const path = request.url?.split('?')[0] ?? '';
     if (
@@ -375,7 +369,7 @@ function rendererPolicy(
       // Mirror the native exact renderer route for mounted protocol fixtures.
       // Vite otherwise serves the app fallback at this prefix.
       request.url = '/renderer.html';
-      response.setHeader('Content-Security-Policy', policy);
+      response.setHeader('Content-Security-Policy', RENDERER_POLICY);
       response.setHeader('Referrer-Policy', 'no-referrer');
       response.setHeader('X-Content-Type-Options', 'nosniff');
     }

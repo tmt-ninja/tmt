@@ -5,7 +5,7 @@ Remote served SDK and records the ask, its states and the reply in its own Colab
 There is no native bridge, ledger, schema, route or command. Local v1 is owner-only.
 Wire grammar and the signed-tail vectors are in
 [colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md); this file maps the
-modules in `extensions/tmt-colab/typescript/app/src` and `rust/tmt-colab/src/ask.rs`.
+modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschema/own.go`.
 
 ## Modules
 
@@ -51,7 +51,7 @@ modules in `extensions/tmt-colab/typescript/app/src` and `rust/tmt-colab/src/ask
   the signed ask and its scope, then stores the local draft (`storeAskDraft`, in the same
   module; signed input and signature only) and publishes the ask with two display labels,
   `agentName` and `deviceName` (publisher-asserted, outside the signed input, at most
-  128 UTF-8 bytes each, validated by the browser codec and by `ask.rs`). UUIDs keep
+  128 UTF-8 bytes each, validated by the browser codec and by the native own schema). UUIDs keep
   authority and routing; `readAskViews` exposes the names and an empty label falls back.
   The same ID with other bytes is `INTENT_CONFLICT`. A stored draft never authorizes another effect. `state` and `reply`
   write immutable revisioned records, validated here, not in the Writer. All writes for one
@@ -106,10 +106,9 @@ modules in `extensions/tmt-colab/typescript/app/src` and `rust/tmt-colab/src/ask
   original comment and calls `LiveAsk.prepare` with `retryOf`; `LiveAsk` checks the own
   ledger and re-admits the comment again before Send. The [discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
   owns eligibility, capture/reload lifetime and one-action-per-recipient behavior.
-- **Native.** `ask.rs` decodes and verifies a `SignedAsk` (strict framing, canonical ID
-  list, window of at most 24 hours, digest of the final bytes, operation and sender
-  matching) and the decoder validates the `intents`, `messages` and `replies` roots with it.
-  Nothing there dispatches or persists.
+- **Native.** `go/internal/colabschema/own.go` checks the closed own-record and
+  signed Ask syntax at the decoder boundary. The Ask contract owns the framing,
+  bounds and ownership rules. Schema checks do not dispatch.
 
 ## Page wiring
 

@@ -6,13 +6,12 @@
 ## Run
 
 Build the app before the binaries so the native build embeds the current assets.
-From the repository root, build the CLI, Remote and provider fixture under `go/bin`
-and Colab under `rust/target/debug`. Set `TMT_ACCEPTANCE_BIN_DIR` to override both.
+From the repository root, build the CLI, Remote, Colab and provider fixture under
+`go/bin`. Set `TMT_ACCEPTANCE_BIN_DIR` to an absolute directory to override it.
 
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-CARGO_BUILD_JOBS=2 TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" \
-  cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --bins
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
 sh go/scripts/build-cli.sh go/bin/tmt
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
@@ -267,7 +266,7 @@ rule is in [Owner-page readmission](../../../../extensions/tmt-colab/contracts/c
 grant-revision changes, offline recovery and detached grace expiry. Each trigger must leave the
 same tab reading a new source, delivering one explicit Ask and showing its matching reply,
 without reload or duplicate dispatch/wake. Session-cap eviction and a new tab's refusal are
-covered by Remote's `tests/sessions.rs` and the app's capacity refusal specs. Revoke ends access with
+covered by the Go Remote session tests and the app's capacity refusal specs. Revoke ends access with
 zero new effects; there is no unpair case because no public unpair action ships. For Colab
 restart, the browser observes Reconnecting before replacement startup, then Live
 before the next write; mounted stdout alone is not catch-up readiness. The case holds real
@@ -289,8 +288,7 @@ then verifies that the parked operation matches the admitted Ask record.
 ## Storage lifecycle
 
 `storage-lifecycle.spec.ts` proves the local object-storage flow on the real binaries; it adds
-no product hook. Each row maps a behavior to its evidence (conformance names are in
-`tmt-remote` `tests/objects/conformance.rs`, run for `local.rs` and `memory.rs`).
+no product hook. Each row maps a behavior to its evidence (storage conformance is owned by the object-storage contract).
 
 | Behavior                            | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

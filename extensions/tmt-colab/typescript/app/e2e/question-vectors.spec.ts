@@ -9,7 +9,7 @@ import {
 import type { QuestionInspection } from '../src/questions.js';
 
 // The browser's own HTML parser is the oracle for every `parser` case; the Rust checker must
-// agree with these exact verdicts (extensions/tmt-colab/rust/tmt-colab/tests/page_markup_vectors.rs).
+// agree with these exact verdicts (go/internal/adapters/colab/pagecheck/vectors_test.go).
 const cases = vectors.cases.filter((candidate) => candidate.scope === 'parser');
 const module = '/src/questions.ts';
 const results = new Map<string, QuestionInspection>();

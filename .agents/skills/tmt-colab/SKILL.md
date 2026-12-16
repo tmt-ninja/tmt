@@ -15,7 +15,7 @@ owned by [tmt-design](../tmt-design/SKILL.md).
 Colab and Remote share the state leaf: see [tmt-remote](../tmt-remote/SKILL.md).
 
 Always use isolated data roots in tests; never point them at the real TMT directory.
-Product limits are named in `src/limits.rs`, not in guides.
+The Colab contract owns the product limits.
 
 ## References
 

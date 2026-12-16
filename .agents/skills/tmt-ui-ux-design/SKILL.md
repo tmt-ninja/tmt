@@ -61,7 +61,7 @@ move-up and move-down icon actions, Edit and Delete, and a primary create action
 
 - Run `tmt colab page check FILE --json` and fix every `unknown-ui-class` and `unknown-icon`;
   an unknown name draws nothing. The checker's list of classes and icons is
-  `extensions/tmt-colab/rust/tmt-colab/src/page_check/page_ui.json`.
+  `go/internal/adapters/colab/pagecheck/catalog.json`.
 - Read the published page back and compare it with the file (see the Colab skill).
 - Say what you verified. If you checked only markup and did not see it rendered, say so and ask
   the reader to point at what looks wrong.

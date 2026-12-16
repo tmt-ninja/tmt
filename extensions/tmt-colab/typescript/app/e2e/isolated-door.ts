@@ -12,13 +12,7 @@ import type { Page } from '@playwright/test';
  * are the ones this object spawned and `stop` ends exactly those.
  */
 const binary = (variable: string, name: string) =>
-  process.env[variable] ??
-  fileURLToPath(
-    new URL(
-      `../../../../../${name === 'tmt-remote' ? 'go/bin' : 'rust/target/debug'}/${name}`,
-      import.meta.url,
-    ),
-  );
+  process.env[variable] ?? fileURLToPath(new URL(`../../../../../go/bin/${name}`, import.meta.url));
 export const remoteBinary = binary('TMT_REMOTE_BINARY', 'tmt-remote');
 export const colabBinary = binary('TMT_COLAB_BINARY', 'tmt-colab');
 const coreFixture = fileURLToPath(

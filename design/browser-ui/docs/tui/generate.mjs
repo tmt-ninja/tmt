@@ -1,9 +1,9 @@
 /** Read-only extraction of real Ops painter fixtures, run at build time by oracle-module.mjs. Never
- * records or changes the Rust oracle. */
+ * records or changes the Ops oracle. */
 import { readFileSync } from 'node:fs';
 export const root = new URL('../../../../', import.meta.url);
 const oraclePath = 'go/internal/ops/testdata/board/home/tests/oracle.json';
-const themePath = 'rust/crates/tmt-cli-style/src/theme.rs';
+const themePath = 'go/internal/clistyle/theme.go';
 /** Every file extract() reads. ci-scope.mjs selects the browser_ui audits for each of them. */
 export const sources = [oraclePath, themePath, 'design/tokens/tokens.json'];
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -76,12 +76,12 @@ export function extract(oracle = JSON.parse(read(oraclePath))) {
   );
   const tokens = JSON.parse(read('design/tokens/tokens.json'));
   const theme = read(themePath);
-  const ansi = theme.match(/const ANSI_RGB:[\s\S]*?= \[([\s\S]*?)\];/)?.[1];
-  if (ansi === undefined)
-    throw new Error(`${themePath}: no \`const ANSI_RGB: … = [ … ];\` table found`);
-  const ansiRgb = [...ansi.matchAll(/\((\d+), (\d+), (\d+)\)/g)].map(
-    (m) => `rgb(${m[1]}, ${m[2]}, ${m[3]})`,
-  );
+  const ansi = theme.match(/^var ansiRGB = \[\.\.\.\]uint32\{([^}]+)\}/m)?.[1];
+  const ansiRgb = (ansi?.match(/0x[0-9a-f]{6}/g) ?? []).map((value) => {
+    const rgb = Number(value);
+    return `rgb(${rgb >> 16}, ${(rgb >> 8) & 255}, ${rgb & 255})`;
+  });
+  if (ansiRgb.length !== 16) throw new Error(`${themePath}: expected 16 ANSI RGB entries`);
   const lineDictionary = [...new Set(frames.flatMap((frame) => frame.lines))];
   const styleDictionary = [...new Set(frames.flatMap((frame) => frame.styles))];
   return {

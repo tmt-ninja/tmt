@@ -1,14 +1,13 @@
 # Colab commands
 
-Run from the repository root; `(cd rust && ...)` runs from `rust/`. Use
-`CARGO_BUILD_JOBS=2` on shared machines.
+Run from the repository root unless a command gives another directory.
 
 ## Shipped agent skill
 
 `extensions/tmt-colab/skills/tmt-colab/SKILL.md` is the canonical user-facing agent
 skill; this development skill remains the repository guide. The executable embeds
 the root and named references. `tmt colab skill` prints the exact root bytes;
-`tmt colab skill <name>` reads a compile-time key, never a path (`SKILL_REFERENCES` in `main.rs` lists them, and `tmt colab skill --help` prints them). Both work without core, state or a checkout.
+`tmt colab skill <name>` reads a compile-time key, never a path (`go/internal/colabcmd/skill.go` lists them, and `tmt colab skill --help` prints them). Both work without core, state or a checkout.
 The Page look starter in `references/page-style.md` is generated from `design/tokens/tokens.json`. After changing
 those tokens or the starter generator, run
 `node extensions/tmt-colab/scripts/generate-page-style.mjs --write`, then `--check`.
@@ -16,17 +15,11 @@ The generator replaces only the marked style block; the surrounding prose stays
 handwritten. It is a development command, never a Cargo, serve or install hook.
 The app's `page-style.test.ts` checks token equality, forbidden chrome and effects,
 non-writing failures, and budgets of 3,000 bytes for the starter and 12,000 bytes / 500 lines for its reference.
-`tests/cli.rs` caps the embedded root skill at 10,400 bytes and runs every `html` sample in `references/layout.md` and
-`components.md` through `page check`, and the app's `e2e/skill-samples.spec.ts` renders each in a `column`
-page and checks its blocks against the column.
-`tests/cli.rs` runs the dashboard reference’s fenced command/body examples through the
-native CLI and checks items, order, summary, refusal rollback and source preservation.
-It also verifies a relocated executable with no core or checkout. Its
-fixture publishes the exact binary bytes and mode through the existing dev-only
-`tmt-test-support::write_executable` boundary before execution; the test process
-never opens that executable for writing and does not retry its invocation.
+The native skill checks are in `go/internal/colabcmd/skill_test.go`. The app's
+`e2e/skill-samples.spec.ts` renders the guide's samples and the frozen template
+inputs, and checks their blocks against the admitted page width.
 
-The component map declares `skills: true`; cargo-dist includes `../../skills`.
+The component map declares `skills: true`; `go/scripts/build-colab.sh` embeds them.
 The existing consented `tmt extension install colab --skills` path owns provider
 links, update receipts and unmanaged conflicts. Archive verification must supply
 the expected canonical tree via `--skills extensions/tmt-colab/skills`; a raw
@@ -58,125 +51,34 @@ then rebuild and `--update` the pin.
 
 ## Package gates
 
-```bash
-(cd rust && cargo build --offline --locked -p tmt-colab)
-(cd rust && cargo test --offline --locked -p tmt-colab)
-(cd rust && cargo clippy --offline --locked -p tmt-colab --all-targets -- -D warnings)
-(cd rust && cargo test --offline --locked -p tmt-test-support --test architecture)
+```sh
+(cd go && go test ./internal/colabcmd ./internal/colabmodel ./internal/colabschema ./internal/adapters/colab/... ./internal/adapters/colabdecoder ./internal/adapters/storage/colabstore ./internal/archtest)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 
-Native CLI and page fixtures own spawned children through `tests/support/process.rs`.
-Each child starts a fresh group; cleanup sends SIGTERM, waits, escalates to SIGKILL
-and confirms absence before deleting its root. Detached serve cleanup uses the owner
-stop command, and a failed stop fails the test even after emergency cleanup. Root
-inspection checks argv, cwd and serve-lock holders within that exact fixture root;
-parallel roots do not match. Process inspection must be available (including macOS
-`ps`/`lsof`); unknown inspection fails rather than claiming cleanup. Run
-`cargo test --offline --locked -p tmt-colab --test cli fixture_` for panic, early-error,
-real worker and guard-removal sensitivity controls.
+Run native fixtures with a private data root and an opener guard. The
+[acceptance harness](acceptance.md) owns the private tmux socket and process
+cleanup. For decoder changes run its child-process, canonical output and hostile
+input tests. For save, attach or recovery changes include the owning serve
+package and the affected acceptance scenario.
 
-Native tests never reach a host browser: `page create` hands the new page to the platform
-opener even without a terminal. Every fixture that spawns the CLI takes its `PATH` from
-`core_fixture::opener_guard(root)` (`tests/support/core_fixture.rs`): failing stand-ins for
-`open`, `xdg-open`, `wslview` and `explorer.exe` under `<root>/opener-guard`, then `/bin`, never
-`/usr/bin`. A fixture that does not check opening also sets `TMT_AGENT=1`, and its `Drop` calls
-`assert_no_open`. A test that does check opening puts its own recording stand-in first
-(`Pilot::opener` in `cli.rs`) and asserts what was opened. After changing these fixtures, run the
-suite with a recording opener first on the inherited `PATH`; its file must stay empty (a spawn
-that clears the environment ignores that `PATH`, which is why `assert_no_open` is the proof there):
+Check independent vectors with Python and `cryptography`. Use `--write` only for
+a reviewed regeneration:
 
-```bash
-shadow=$(mktemp -d)
-for name in open xdg-open; do
-  printf '#!/bin/sh\necho "$@" >> %s/opened\n' "$shadow" > "$shadow/$name" && chmod +x "$shadow/$name"
-done
-(cd rust && PATH="$shadow:$PATH" cargo test --offline --locked -p tmt-colab)
-test ! -s "$shadow/opened"
-```
-
-Model crate: `cargo test --offline --locked -p tmt-colab-model` and its clippy, from
-`rust/`. Independent oracles (need Python `cryptography`; add `--write` only after
-reviewing changed bytes; Rust consumes the frozen vectors without Python):
-
-```bash
+```sh
 python3 extensions/tmt-colab/contracts/vectors/model-reference.py
 python3 extensions/tmt-colab/contracts/vectors/authority-reference.py
 python3 extensions/tmt-colab/contracts/vectors/baseline-reference.py
 python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
 ```
 
-## Focused Rust suites
-
-User-template copy regressions use `--lib templates::tests`, `--lib page_check` and
-`--test cli user_templates -- --test-threads=1`. The CLI race fixture mutates the template
-at the existing caller-observation subprocess boundary, after template resolution but before
-create reads the owner head; it covers serving/offline, human/JSON, unchanged `ls` after refusal
-and a deliberate fresh-read retry. It adds no production test hook or timing sleep.
-
-Each is `(cd rust && cargo test --offline --locked -p tmt-colab <selector>)`:
-
-| Area                                                | Selector                                                                                                                                                                          |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Store state, paired checkpoints                     | `--test state`                                                                                                                                                                    |
-| Durable time and expiry                             | `--test expiry`                                                                                                                                                                   |
-| Owner state and schema preservation                 | `--test owner_state --test registration`                                                                                                                                          |
-| Owner transitions (real child, FIFO barriers)       | `--test transitions`                                                                                                                                                              |
-| Registration, revoke callback, mounted endpoint     | `--test registration`                                                                                                                                                             |
-| Management DTOs and mounted socket                  | `management`, `--test socket management`                                                                                                                                          |
-| Management CLI (`ls`, `show`, `share ...`)          | `--bin tmt-colab --test cli`                                                                                                                                                      |
-| Stream sync                                         | `--test sync`, `--test socket`                                                                                                                                                    |
-| Readers                                             | `--lib readers::tests`, `--lib mounted_`, `--test socket mounted_public_readers`, `--test socket archived_owner_pages`                                                            |
-| Decoder (real child)                                | `--test decoder -- --nocapture`, `--test decoder baseline_`, `--test checkpoint_vectors`, `--test own_vectors --test discussion`                                                  |
-| Page source CLI                                     | `--test page`                                                                                                                                                                     |
-| Page usage and compaction (churn: release, minutes) | `--test page -- usage_counts requested_compaction writes_racing`, `--test cli page_compact`, `--test socket a_requested_compaction`, `--test page churn -- --ignored --nocapture` |
-| Local storage, reclaim and owner admission          | `--lib store::publication::tests`, `--test cli storage_reclaim`, `--test socket storage_routes`, `--test store_backup`                                                            |
-| Export and attachment read                          | `--test export`, `export::tests`, `export::standalone::tests`, `export::attachments::tests`, `--test socket root_local_attachment_read`                                           |
-| Object channel and admitted attachments             | `--lib object_channel::tests`, `--test attachments`                                                                                                                               |
-| Unreferenced attachments (#5284)                    | `--lib attachments::unreferenced`, `--lib object_channel::tests::namespace`, `--lib object_channel::tests::attach::the_reference_set`, `--lib storage::tests`                     |
-| Native attach                                       | `--lib attachments::slots`, `--lib object_channel::attach`, `--lib object_channel::tests::attach`, `--test cli attachment_attach`, `--test socket root_local_attach`              |
-
-- Object-channel fixtures exercise the real private socket and neutral Bus with scripted
-  extension outcomes; they do not prove the production Remote backend route. Production
-  activation and the three-binary routed proof remain separate acceptance gates. Browser
-  attachment checks are `test/attachment-channel.test.ts`, `test/attachment-read.test.ts`
-  and `e2e/fold.spec.ts`; native reads require an already established channel. The
-  composer and message surfaces are `test/attachment-{file,service,draft}.test.ts`,
-  `e2e/attachments.spec.ts` and `acceptance/attachments.spec.ts`. The browser spec always checks
-  paused-upload Send fencing, the pending/failed message echo and Edit restoring stored/refused chips
-  for thread and Chat at 1440/390 in both themes. `COLAB_1854_CAPTURE_DIR` only enables screenshots
-  of those states; it never gates the lifecycle assertions.
-- Management subcommands precede operands: `tmt colab share link list <page>`,
-  `tmt colab share mode <page> link --yes`.
-- Full management includes `share member add/remove/role`, `share history`,
-  `retention <page> [<days>|forever]`, `archive <page>` and `delete <page> --yes`.
-  Member add is advanced/scripted raw-public-key use. Widening and deletion require
-  `--yes`. Explicit retries keep
-  the operation ID, revision and selections, including after deletion.
-- `--bin tmt-colab --test cli -- --test-threads=1` covers serving/stopped mutations,
-  complete member assignments, confirmations/input refusal before IPC, original-head
-  replay across restart, stale/conflicting requests and denied/uncertain socket replies.
-- Tests that start the decoder use the shared `tests/support` test-only decoder
-  configuration (60 s invocation, 30 s FIFO readiness); production keeps the
-  two-second deadline and all caps. The decoder-timeout cases keep two seconds and
-  must see exactly `Deadline`, confirmed cleanup and a recorded PID gone.
-- Decoder load proof: compile first, repeat the affected decoder, transition and
-  socket tests under at most two owned CPU burners (180 s per run, terminated and
-  reaped on every exit), `CARGO_BUILD_JOBS=2` and that worktree’s `rust/target` (never an external
-  `CARGO_TARGET_DIR`, per DEVELOPMENT); keep
-  logs outside the repository; no Docker or release builds.
-- On macOS the decoder reports `memory limit unavailable`; only Linux enforces the
-  child address-space limit.
-- The `yrs` 0.28.0 pin brings `smallstr` (RUSTSEC-2026-0215, unmaintained, no fix):
-  accepted as maintenance debt with decoder containment and hostile-corpus gates.
-
 ## Run it
 
 ```bash
 sh go/scripts/build-cli.sh go/bin/tmt
-(cd rust && cargo build --offline --locked -p tmt-colab)
-PATH="$PWD/go/bin:$PWD/rust/target/debug:$PATH" tmt colab spaces --json
-PATH="$PWD/go/bin:$PWD/rust/target/debug:$PATH" tmt colab serve --json
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+PATH="$PWD/go/bin:$PATH" tmt colab spaces --json
+PATH="$PWD/go/bin:$PATH" tmt colab serve --json
 ```
 
 `serve` listens on the owner-only `<dataRoot>/colab/door.sock`; the data root comes
@@ -204,28 +106,20 @@ the reason there is none), `conversations.json`, `conversations.md`, `manifest.j
 `attachments/` directory of the files it could read (never replacing output), and reports
 `error.partialDirectory` on a failed publication. Attachments are read through the running serve,
 so `tmt colab attachment read <page-uuid> --reference <manifest-row-reference.json> [--output <dir>]`
-and the attachments of `export` need `tmt colab serve`; without it each is unavailable. `tmt colab attachment attach <page-uuid> <file>` also needs an established object channel (open the page once in a browser through `tmt remote`). The type is detected from bytes on native seal and read (matching browser uploads); `--type` is refused. Focused checks are `--lib attachments::media_type`, `--test cli attachment_`, app `test/attachment-file.test.ts`, and acceptance `agent-attachments.spec.ts`.
+and the attachments of `export` need `tmt colab serve`; without it each is unavailable. `tmt colab attachment attach <page-uuid> <file>` also needs an established object channel (open the page once in a browser through `tmt remote`). The type is detected from bytes on native seal and read (matching browser uploads); `--type` is refused. Focused checks are the Go serve attachment tests, app `test/attachment-file.test.ts`, and acceptance `agent-attachments.spec.ts`.
 
-Serve and the door: the CLI suites in `tests/cli.rs` run a scripted `tmt remote ...` stand-in
-(`Pilot::remote_core`: attach, start, not installed, door that dies, a wrapper that leaves a
-grandchild, Ctrl-C while starting; `tmt colab stop` with started, attached and no serve, and a
-forwarded-context refusal; page links with and without a door, `settings`, and auto-open through a
-stub `open`/`xdg-open` in a private `bin` on PATH — never a real browser) with a private HOME and no real Remote. The real-binary case
-is `acceptance/one-command.spec.ts` (needs `tmt`, `tmt-remote` and `tmt-colab` built; see
-[acceptance.md](acceptance.md)); it links the extensions onto the world's PATH so the real core
-resolves `tmt remote`.
+For the real-binary door lifecycle use `acceptance/one-command.spec.ts`.
+It resolves the Go CLI and extensions from the world's private PATH.
+See [acceptance.md](acceptance.md) for fixture provenance and cleanup.
 
 ## Page markup check
 
-The vectors `extensions/tmt-colab/contracts/vectors/page-markup-v1.json` are edited by hand; each
-side proves them. From `rust/`: `cargo +1.97.0 test --offline --locked -p tmt-colab --test
-page_markup_vectors --lib page_check`. For the browser side, with `TMT_AGENT=1` and a no-op
-`BROWSER`: `corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app exec playwright test
-e2e/question-vectors.spec.ts` (headless Chromium, the oracle) and the app's unit test
-`test/question-vectors.test.ts` (limits and code coverage). A new rule is a row in
-`QUESTION_RULES` (`questions.ts`) and in `RULES` (`page_check/question.rs`; a group rule is its
-counterpart in `page_check/group.rs`, a review-section rule in `REVIEW_RULES` and `page_check/review.rs`), a reason-code row in colab-v1 and at least one vector case. The native CLI cases are in `tests/cli.rs`
-(`page_check_*`); they need no serve and no Remote.
+The Go checker and browser both consume
+`extensions/tmt-colab/contracts/vectors/page-markup-v1.json`. Run
+`go test ./internal/adapters/colab/pagecheck ./internal/colabcmd` from `go/`,
+and app `test:browser` with `e2e/question-vectors.spec.ts` selected. The app's
+`test/question-vectors.test.ts` checks limits and code coverage. Update the native
+and browser rule, a reason-code row in colab-v1 and the shared vectors together.
 
 ## App and browser client
 
@@ -252,7 +146,7 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app install --frozen-
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match check
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-CARGO_BUILD_JOBS=2 TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" cargo build --offline --locked --manifest-path rust/Cargo.toml -p tmt-colab
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app exec playwright install chromium
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:browser
 ```
@@ -262,25 +156,12 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-matc
 `COLAB_APP_UNAVAILABLE` before creating state). Rebuild the binary to adopt new
 embedded assets; restart serve to adopt disk builds.
 
-- `test:browser` needs the debug `tmt-colab` built first; `COLAB_SERVE_EXECUTABLE`
-  selects another absolute binary. For an embedded relocation run set
-  `COLAB_SERVE_EMBEDDED=1` and `COLAB_SERVE_APP_DIR` (a separate expected-byte copy)
+- For a native `test:browser` run, build `go/bin/tmt-colab` or set
+  `COLAB_SERVE_EXECUTABLE` to its absolute path. For an embedded relocation run set
+  `COLAB_SERVE_EMBEDDED=1` and `COLAB_SERVE_APP_DIR` to a separate expected-byte copy,
   and make the checkout `dist` unavailable.
-- The native Chromium acceptance also needs `COLAB_PAGE_FIXTURE_EXECUTABLE`: the
-  compiled `browser_fixture-*` test executable from
-  `cargo test --offline --locked -p tmt-colab --test browser_fixture --no-run`.
-- Cross-screen chrome also requires the socket fixture: build it with
-  `cargo test --offline --locked -p tmt-colab --test socket --no-run --message-format=json`
-  and set `COLAB_CHROME_FIXTURE_EXECUTABLE` to the executable from its compiler-artifact
-  record. `e2e/chrome.spec.ts` runs its explicit ignored response producer, then checks
-  the actual native fallback HTML/CSS alongside each React screen.
-  `COLAB_CHROME_CAPTURE_DIR` selects its top and midpoint capture directory.
-- `test:browser` runs in the advisory `colab-app` job of `colab-browser.yml` (no native
-  fixtures there); run it locally too after changing app UI, harness fixtures or
-  `src/fold.ts`. `e2e/cli.spec.ts`, `e2e/chrome.spec.ts` and `e2e/served.spec.ts` skip
-  with a named reason when their native executables are absent (`COLAB_SERVE_EXECUTABLE`
-  and `COLAB_PAGE_FIXTURE_EXECUTABLE`, `COLAB_CHROME_FIXTURE_EXECUTABLE`, or the built
-  `rust/target/debug/tmt-colab`), so a run without them proves only the other specs.
+- Some browser cases require a separate native producer. Read the explicit
+  fixture requirements in the selected spec and record named skips separately.
   Design-review screenshots go to `COLAB_CAPTURE_DIR` (default
   `<tmpdir>/colab-app-captures`); never hard-code a host path in a spec.
 - `ci.yml`'s gating `colab-chrome` job runs `e2e/chrome.spec.ts` with the built socket fixture
@@ -351,34 +232,15 @@ groups). `COLAB_HARNESS_ROOTS` and
 
 ## Packaging and archives
 
-Colab is a released `native-release.yml` product (`tag tmt-colab-v<version>`,
-prerelease, `latest=false`): `release: true` with `initialVersion` `0.1.0-alpha.1`
-and `requiresCliSha` in `.github/components.json`, and `dist = true` in its Cargo
-package. Core registers Colab with the shared installer
-(see the registration commands and pointer-unavailable refusal in the
-[release reference](../../tmt-release/references/native-release.md#remote-and-colab-installer-registration)).
+Colab is prereleased under `tmt-colab-v<version>`. The component map owns its
+CLI compatibility gate. Core registers Colab with the shared installer. Follow
+the [release reference](../../tmt-release/references/native-release.md#remote-and-colab-installer-registration)
+for packaging, notices and the historical release paths.
 
-`scripts/build-native-artifact.sh <target> colab` installs frozen dependencies with
-`corepack pnpm@10.33.0`, builds `@tmt/colab-app` (requires index, assets and a
-nonempty `THIRD-PARTY-NOTICES.txt`), exports the absolute dist path as
-`TMT_COLAB_APP_DIR` and builds Cargo with that input. The archive notices include
-the mounted app after cargo-about. The release
-Cargo wrapper gets `TMT_NATIVE_PRODUCT=colab` and rejects a build without an
-absolute existing `TMT_COLAB_APP_DIR`. Fixture checks (no Docker, no release build):
-
-```sh
-(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/colab-runtime-fixture ./test/fixtures/colab-runtime-fixture)
-(cd typescript && corepack pnpm@10.33.0 exec vp test run --config vitest.config.ts test/tooling/colab-runtime-proof.test.ts test/tooling/native-runtime-proof.test.ts test/tooling/cli-process.test.ts test/tooling/native-artifact-stdout.test.ts test/tooling/native-cargo.test.ts test/tooling/native-release-policy.test.ts test/tooling/plan-release-builds.test.ts test/tooling/verify-public-install.test.ts test/tooling/release-workflow.test.ts)
-(cd typescript && corepack pnpm@10.33.0 check:tooling)
-sh -n scripts/build-native-artifact.sh && sh -n scripts/native-cargo.sh
-actionlint .github/workflows/native-release.yml .github/workflows/native-release-bundle.yml .github/workflows/native-release-smoke.yml .github/workflows/native-release-upgrade.yml
-```
-
-The app's top-level files are declared once in
-`extensions/tmt-colab/rust/tmt-colab/app-entries.txt`: the native inventory compiles it in and
-the archive proof (`colab-runtime-proof.mjs`) reads it. Adding a top-level file means editing that
-file; the Colab app CI job runs `node typescript/scripts/verify-colab-app-entries.mjs` on the real
-build so a mismatch fails the pull request, not the release.
+Build and verify the Colab browser distribution before embedding it with
+`go/scripts/build-colab.sh`. The serve asset inventory and release proof own the
+permitted app files. The packed proof compares exact HTML, assets and bundled
+notices against the supplied expected app directory.
 
 The fixture binary comes from `go/bin/fixtures/colab-runtime-fixture` or an
 absolute `TMT_TEST_COLAB_FIXTURE`; tests select defects by `--fixture-variant` and
@@ -400,5 +262,5 @@ node typescript/scripts/verify-native-artifact.mjs --product colab \
 ```
 
 The extracted binary is copied to a fresh directory and must serve without
-`--app-dir`, checkout output or pnpm on `PATH`; exact HTML, every asset and both
-Rust and frontend notices must match.
+`--app-dir`, checkout output or pnpm on `PATH`; exact HTML, every asset and the expected
+notices must match.

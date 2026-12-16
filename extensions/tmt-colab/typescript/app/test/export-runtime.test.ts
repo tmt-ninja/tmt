@@ -11,12 +11,12 @@ it('keeps app shell enhancements out of frame and export styles while styling au
     new URL('../../../../../design/browser-ui/generated/static.css', import.meta.url),
     'utf8',
   );
-  const { classes } = JSON.parse(
+  const { Classes: classes } = JSON.parse(
     readFileSync(
-      new URL('../../../rust/tmt-colab/src/page_check/page_ui.json', import.meta.url),
+      new URL('../../../../../go/internal/adapters/colab/pagecheck/catalog.json', import.meta.url),
       'utf8',
     ),
-  ) as { classes: string[] };
+  ) as { Classes: string[] };
   // A page's authored shell keeps the app's pill and menu (#7026). The route-owned flat surface and pill identity
   // live in the app-only section and must never reach an authored frame or standalone export.
   const start = '/* App shell rules */';

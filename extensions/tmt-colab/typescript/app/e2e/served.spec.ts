@@ -18,7 +18,7 @@ const app = process.env.COLAB_SERVE_APP_DIR ?? checkout;
 const embedded = process.env.COLAB_SERVE_EMBEDDED === '1';
 const binary =
   process.env.COLAB_SERVE_EXECUTABLE ??
-  fileURLToPath(new URL('../../../../../rust/target/debug/tmt-colab', import.meta.url));
+  fileURLToPath(new URL('../../../../../go/bin/tmt-colab', import.meta.url));
 const mount = '/r/abcd/x/colab/';
 // Component-only hosts may skip; the PR-selected native lane must fail if its binary is missing.
 test.beforeEach(() => {
@@ -26,7 +26,7 @@ test.beforeEach(() => {
     expect(existsSync(binary), 'COLAB_SERVE_REQUIRED needs the native serve executable').toBe(true);
   test.skip(
     !existsSync(binary),
-    'Needs the native serve executable: cargo build -p tmt-colab or set COLAB_SERVE_EXECUTABLE',
+    'Needs the native serve executable: build Go Colab or set COLAB_SERVE_EXECUTABLE',
   );
 });
 /** The served build's runtime chunk files (#6085), named by content hash. */
