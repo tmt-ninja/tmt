@@ -1,11 +1,13 @@
 package colabstore
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"io"
 	"os"
 	"sync/atomic"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -13,9 +15,10 @@ import (
 )
 
 const (
-	ownerKeyName    = "owner.key"
-	serveLockName   = "serve.lock"
-	keyringLockName = "keyring.lock"
+	ownerKeyName     = "owner.key"
+	serveLockName    = "serve.lock"
+	keyringLockName  = "keyring.lock"
+	templateLockName = "template-saves.lock"
 )
 
 var (
@@ -37,6 +40,42 @@ func AcquireServeLock(root string) (*os.File, error) {
 	}
 	defer dir.Close()
 	return lockPrivateFile(dir, serveLockName, ErrAlreadyServing)
+}
+
+// AcquireTemplateLock serializes name admission through publication across
+// pages, including saves from native Colab using this same sibling lock.
+func AcquireTemplateLock(ctx context.Context, root string) (*os.File, error) {
+	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
+	if err != nil {
+		return nil, err
+	}
+	if layout == nil {
+		return nil, os.ErrNotExist
+	}
+	dir, err := os.Open(layout.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	busy := errors.New("template save in progress")
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// Concurrent first opens on macOS can report ENOENT while the
+	// other creator publishes the lock. Retry only that first open.
+	for first := true; ; first = false {
+		f, err := lockPrivateFile(dir, templateLockName, busy)
+		if first && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != busy {
+			return f, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 func lockPrivateFile(dir *os.File, name string, contention error) (*os.File, error) {
