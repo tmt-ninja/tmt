@@ -6839,11 +6839,26 @@ describe('large board responsiveness', () => {
           ).length;
           const pressed = Date.now();
           tmux(['send-keys', '-t', pane, key]);
-          await vi.waitFor(
-            () => expect(tmux(['capture-pane', '-p', '-t', pane])).not.toBe(before),
-            { timeout: budgetMs.tabSwitch, interval: 10 }
-          );
-          if (key === 'M') await handled(keyName, prior, 'none');
+          try {
+            await vi.waitFor(
+              () => expect(tmux(['capture-pane', '-p', '-t', pane])).not.toBe(before),
+              { timeout: budgetMs.tabSwitch, interval: 10 }
+            );
+            if (key === 'M') await handled(keyName, prior, 'none');
+          } catch (error) {
+            // CI-only stalls: show the board's own timing (frames, loads and
+            // when the background Core clock started) and Core's clock state.
+            const tick = await runCli(sandbox, ['tick', 'status', '--json']);
+            throw new Error(
+              [
+                `key ${key} not painted within ${budgetMs.tabSwitch} ms (${Date.now() - pressed} ms)`,
+                `timing trace: ${JSON.stringify(records().slice(-60))}`,
+                `key trace: ${JSON.stringify(keyRecords().slice(-12))}`,
+                `tick status: ${tick.stdout}${tick.stderr}`,
+              ].join('\n'),
+              { cause: error }
+            );
+          }
           expect(Date.now() - pressed).toBeLessThan(budgetMs.tabSwitch);
         };
         await switchTo('2');

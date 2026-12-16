@@ -33,6 +33,10 @@ type ClockLoop struct {
 	Spawn func(core *Core, continuous bool) (ClockFeed, *SquadError)
 	// Zone is the local zone idle alerts read.
 	Zone *time.Location
+	// Ready, when set, holds a beat's Core work back while it reports
+	// false: no clock child starts and the idle duty waits. A board keeps
+	// it closed until its first fresh frame and while keys arrive.
+	Ready func() bool
 }
 
 // ClockFailed is SQUAD_CRON_CLOCK_FAILED.
@@ -123,7 +127,8 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 	result := func() *SquadError {
 		for !loop.Cancelled() {
 			now := loop.Now()
-			if feed == nil && now >= restart.afterMS {
+			ready := loop.Ready == nil || loop.Ready()
+			if ready && feed == nil && now >= restart.afterMS {
 				started, err := loop.Spawn(core, loop.Continuous)
 				if err == nil {
 					feed = started
@@ -159,7 +164,7 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 					restart.ended(now)
 				}
 			}
-			if loop.Continuous {
+			if ready && loop.Continuous {
 				warnings := idle.Advance(core, config.Path(), now, loop.Zone, func() bool { return !loop.Cancelled() })
 				if len(warnings) > 0 {
 					existing, _ := last.Get("warnings").([]any)

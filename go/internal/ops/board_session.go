@@ -32,6 +32,9 @@ type BoardSession struct {
 	restart *boardResume
 	// exec replaces the process (execLauncher; a fake in tests).
 	exec func(*reloadLauncher) error
+	// config is the configuration the session opened with; the board's
+	// clock worker serves with it.
+	config *Config
 	// limits samples provider limits with each read; only the read lane
 	// touches it, one read at a time.
 	limits *limitSampler
@@ -230,7 +233,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 			break
 		}
 	}
-	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher, limits: newLimitSampler(cacheDirectory("limits"))}
+	board := &BoardSession{app: app, refresh: refresh, layer: options.Layer, exec: execLauncher, limits: newLimitSampler(cacheDirectory("limits")), config: config}
 	if board.layer == "" {
 		board.layer = "default"
 	}
@@ -321,7 +324,13 @@ func (b *BoardSession) Input(event tui.Event) {
 }
 
 // Quit: the person asked to leave.
+// ClockConfig is the configuration the board's clock worker serves with.
+func (b *BoardSession) ClockConfig() *Config { return b.config }
+
 func (b *BoardSession) Quit() bool { return b.app.quit }
+
+// Fresh reports a loaded view: the board finished its first load.
+func (b *BoardSession) Fresh() bool { return b.app.view != nil && !b.app.loading }
 
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }

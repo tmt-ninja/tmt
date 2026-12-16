@@ -93,7 +93,7 @@ func TestHaltingAContinuousClockReapsItsCoreChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := startWorker(core, config, true, true, wallClock, spawnFeed)
+	w := startWorker(core, config, true, true, wallClock, spawnFeed, nil)
 	pidFile := filepath.Join(root, "pid")
 	deadline := time.Now().Add(10 * time.Second)
 	var pid int
@@ -113,5 +113,34 @@ func TestHaltingAContinuousClockReapsItsCoreChild(t *testing.T) {
 	}
 	if !sys.ProcessGone(pid) {
 		t.Fatalf("Core clock child %d survived the stop", pid)
+	}
+}
+
+// The board clock gate opens only after a fresh frame and stays shut for
+// inputQuiet after each key.
+func TestTheBoardClockGateWaitsForAFreshBoardAndQuietKeys(t *testing.T) {
+	gate := &clockGate{}
+	if gate.ready() {
+		t.Fatal("open before any frame")
+	}
+	gate.drawn(false)
+	if gate.ready() {
+		t.Fatal("open after a loading frame")
+	}
+	gate.drawn(true)
+	if !gate.ready() {
+		t.Fatal("shut after a fresh frame with no keys")
+	}
+	gate.typed(time.Now())
+	if gate.ready() {
+		t.Fatal("open right after a key")
+	}
+	gate.typed(time.Now().Add(-inputQuiet))
+	if !gate.ready() {
+		t.Fatal("shut after inputQuiet without keys")
+	}
+	gate.drawn(false)
+	if !gate.ready() {
+		t.Fatal("a later loading frame shut it again")
 	}
 }
