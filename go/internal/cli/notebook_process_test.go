@@ -3,7 +3,6 @@ package cli
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -79,20 +78,11 @@ func TestConcurrentNotebookProcess(t *testing.T) {
 		path := filepath.Join(w.root, "notes", id, "notes.md")
 		open := func(label string, want int) {
 			t.Helper()
-			results := make([]map[string]any, 8)
-			t.Run(label, func(t *testing.T) {
-				for i := range results {
-					t.Run(fmt.Sprint(i), func(t *testing.T) {
-						t.Parallel()
-						// A parallel subtest may wait for a slot past the world's
-						// setup budget (w.ctx) on a busy shard; each command keeps
-						// its own 10 s bound.
-						reader := *w
-						reader.t, reader.ctx = t, t.Context()
-						results[i] = reader.jsonCommand("notes", "path", "--identity", "Concurrent")
-					})
-				}
-			})
+			readers := make([][]string, 8)
+			for i := range readers {
+				readers[i] = []string{"notes", "path", "--identity", "Concurrent"}
+			}
+			results := w.jsonCommands(readers...)
 			creators := 0
 			for _, result := range results {
 				created := result["created"].(bool)
