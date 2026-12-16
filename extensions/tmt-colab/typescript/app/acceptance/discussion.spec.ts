@@ -497,6 +497,11 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await commentsRegion(first)
       .getByRole('button', { name: text.threadReopen, exact: true })
       .click();
+    // The second device still shows All: let it see the reopen before it filters to Open, or Open
+    // can run while the thread is still resolved there and show no thread to open (#7823).
+    await expect(
+      second.locator('[data-testid="discussion-state"][data-state="resolved"]'),
+    ).toHaveCount(0);
     await chooseThreadFilter(second, 'Open');
     await expect(t2).toBeVisible();
     await expect(second.getByTestId('discussion-state')).toHaveCount(0);
