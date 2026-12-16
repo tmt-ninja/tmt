@@ -363,8 +363,10 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 			binding, err := repo.FindByEndpoint(key)
 			// A launch owner keeps its binding, except a plain program's: native
 			// refused_start lets the first agent in that verified process
-			// replace it (provider_hook_command.rs:2097-2106).
-			if err != nil || binding == nil || binding.Session.LaunchOwner != nil && binding.Session.PlainProgram == nil {
+			// replace it (provider_hook_command.rs:2097-2106). A start is native
+			// Caller::Bound either way: refused_start and the driver proposal
+			// decide whether another process replaces the launch's.
+			if err != nil || binding == nil || start == nil && launchOwned(binding.Session) {
 				return err
 			}
 			current, err := repo.ReadResume(binding.IdentityID)
@@ -402,7 +404,17 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 		return start.refused, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
+	if state := current.PriorBinding.Session; launchOwned(state) && (state.Runtime == nil || *state.Runtime == incarnation) {
+		// The launch's own process starting without its launch scope stays
+		// with the launch, as before; only a replacement start goes on.
+		return hookReport{}, false
+	}
 	return use(store, current, probe, incarnation, read), true
+}
+
+// launchOwned is a binding a launch owns, other than a plain program's.
+func launchOwned(state core.BindingSessionState) bool {
+	return state.LaunchOwner != nil && state.PlainProgram == nil
 }
 
 // runIndependentClaudePrompt mirrors native observe_main_event for an
@@ -702,6 +714,10 @@ func (app application) independentResumedFirstKey(ctx context.Context, root home
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if report, handled := app.replaceIndependentRuntime(ctx, root, store, current, probe, runtime, driver, mode,
+			session, model, core.LaunchTransitionResumed, failed); handled {
+			return report
+		}
 		if refuseIndependentStart(ctx, store, current, driver, runtime, session) {
 			return failed
 		}
@@ -737,6 +753,12 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if lifecycle.Starting {
+			if report, handled := app.replaceIndependentRuntime(ctx, root, store, current, probe, runtime, core.DriverClaude,
+				core.ResumeRuntimeDefault, lifecycle.Session, model, lifecycle.Transition, app.hookFailed("claude", body, false)); handled {
+				return report
+			}
+		}
 		if lifecycle.Starting && refuseIndependentStart(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
 			return app.hookFailed("claude", body, false)
 		}
@@ -1051,7 +1073,10 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	case err != nil:
 		return "", true, nil
 	case snapshot != nil:
-		// A stored binding is Caller::Bound; that unscoped branch is not ported (CLI-29).
+		// A stored binding is native Caller::Bound. Its start admission, a
+		// replacement of a finished launch's process included, already ran
+		// through withIndependentHostHook; a start it left with the binding,
+		// such as the launch's own process without its launch scope, gets none.
 		return "", false, nil
 	case probe.Panes[0].Marker != nil:
 		return "", true, nil

@@ -20,7 +20,8 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	expected, next := event.Expected, event.Next
 	state := expected.Session
 	if event.Refusal != nil {
-		if state.LaunchOwner != nil || !event.Driver.HasNativeResumeRuntime() {
+		// record_start_refusal is diagnostic only, whoever owns the binding.
+		if !event.Driver.HasNativeResumeRuntime() {
 			return false, nil
 		}
 		current, err := r.ReadResume(expected.IdentityID)
@@ -35,7 +36,12 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	// process in the same CAS (binding/session.rs admit).
 	replacesPlain := state.PlainProgram != nil && state.Runtime != nil && next.Runtime != nil &&
 		*state.Runtime == *next.Runtime && sameOptionalIncarnation(next.LaunchOwner, state.LaunchOwner)
-	if !replacesPlain && (state.LaunchOwner != nil || state.PlainProgram != nil || next.LaunchOwner != nil) ||
+	// Another process admitted on a finished launch's binding drops the
+	// launch owner (binding/session.rs admit keeps it only for the same
+	// process); the caller proved the launch's process gone or ended.
+	replacesLaunch := state.LaunchOwner != nil && state.PlainProgram == nil && state.Runtime != nil &&
+		next.Runtime != nil && *state.Runtime != *next.Runtime && next.LaunchOwner == nil
+	if !replacesPlain && !replacesLaunch && (state.LaunchOwner != nil || state.PlainProgram != nil || next.LaunchOwner != nil) ||
 		next.PlainProgram != nil || next.RuntimeState != "running" || next.LastTransition == nil || next.Runtime == nil ||
 		next.ProviderSessionID == nil || *next.ProviderSessionID != event.ProviderSession ||
 		!validStart(event.ProviderSession) || !safeTime(next.Runtime.PID) || !validStart(next.Runtime.StartIdentity) ||
@@ -48,7 +54,8 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	}
 	transition := core.LaunchTransition(*next.LastTransition)
 	selected := current.Selected
-	ownerlessKey := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil && state.ProviderSessionID != nil
+	ownerlessKey := (state.LaunchOwner == nil || replacesLaunch) && state.PlainProgram == nil && state.Runtime != nil &&
+		state.ProviderSessionID != nil
 	keepsProcess := ownerlessKey && *state.Runtime == *next.Runtime
 	matchesRememberedKey := ownerlessKey && selected != nil &&
 		selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
@@ -155,6 +162,15 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	}
 	if _, err := r.exec("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", expected.ID); err != nil {
 		return false, err
+	}
+	if replacesLaunch {
+		// The same CAS drops the finished launch's owner, fenced on that owner.
+		cleared, err := affectedOne(r.exec(`UPDATE bindings SET launch_owner_pid=NULL, launch_owner_start_identity=NULL
+			WHERE id=? AND launch_owner_pid=? AND launch_owner_start_identity=?`, expected.ID,
+			state.LaunchOwner.PID, state.LaunchOwner.StartIdentity))
+		if err != nil || !cleared {
+			return false, requiredMutation(cleared, err, "launch owner changed during its replacement")
+		}
 	}
 	if replacesPlain {
 		// The same CAS clears the plain program, fenced on the owner admit kept.

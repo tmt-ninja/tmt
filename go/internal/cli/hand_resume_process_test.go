@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -336,4 +337,81 @@ func (p *providerScenario) handOther(provider, home string) {
 		t.Fatal(next)
 	}
 	requireSubset(t, handRow(t, next[1]), map[string]any{"id": jsonObject(t, original[0].Stdout)["id"], "resume.session": probeOldSession, "session.unbound": true})
+}
+
+// A provider started by hand in the pane a finished provider left behind,
+// whether `tmt run` launched it or it was started by hand and bound, is
+// native Caller::Bound: the binding still names that pane and the previous
+// process is gone, so the start is admitted with its own transition, a
+// launch owner is dropped and the identity context is injected
+// (provider_hook_command.rs observe_lifecycle_event, refused_start;
+// drivers/claude.rs and drivers/codex.rs propose for a new incarnation).
+func TestHandStartAfterFinishedRunMatchesNative(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("provider hooks require the full CLI")
+	}
+	for _, provider := range []string{"claude", "codex"} {
+		for _, source := range []string{"startup", "resume"} {
+			for _, first := range []string{"run", "hand"} {
+				t.Run(provider+"/"+source+"/"+first, func(t *testing.T) {
+					t.Parallel()
+					forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+						p := w.providerScenario()
+						home, err := filepath.EvalSymlinks(t.TempDir())
+						if err != nil {
+							t.Fatal(err)
+						}
+						start := func(source, session string) map[string]any {
+							if provider == "codex" {
+								return codexStart(source, session, "gpt-5")
+							}
+							return claudeHookStep("SessionStart", source, session, "")
+						}
+						session := "SELECT runtime_state, last_transition, launch_owner_pid IS NULL AS ownerless, " +
+							"observed_provider_session_id AS session, runtime_start_refusal AS refusal FROM bindings"
+						pane := p.shell()
+						want := []map[string]any{{"runtime_state": "ended", "last_transition": "ended", "ownerless": int64(0),
+							"session": probeOldSession, "refusal": nil}}
+						if first == "run" {
+							scenario, report := p.writeScenario("launched", []map[string]any{start("startup", probeOldSession)})
+							requireCleanResults(t, p.launchIn(pane, home, report, nil, w.executable, "run", "--no-channel", "--save",
+								"Relaunch Reader", p.runtime[provider], w.executable, scenario, report), 1)
+							if status := p.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
+								t.Fatalf("launcher exit %s", status)
+							}
+						} else {
+							// The bound provider exits with no end hook: its runtime is still the recorded one.
+							scenario, report := p.writeScenario("first", []map[string]any{
+								handCommand("name", "Relaunch Reader", "-s"), start("startup", probeOldSession)})
+							requireHandResults(t, p.launchIn(pane, home, report, nil, p.runtime[provider], w.executable, scenario, report), 2)
+							want[0]["runtime_state"], want[0]["last_transition"], want[0]["ownerless"] = "running", "started", int64(1)
+						}
+						p.waitRuntimeExit(provider)
+						if got := w.rows(session); !reflect.DeepEqual(got, want) {
+							t.Fatalf("finished first binding %v", got)
+						}
+						identity := w.rows("SELECT id FROM identities")[0]["id"].(string)
+
+						scenario, report := p.writeScenario("hand", []map[string]any{start(source, probeNewSession)})
+						hand := p.launchIn(pane, home, report, nil, p.runtime[provider], w.executable, scenario, report)
+						requireCleanResults(t, hand, 1)
+						context := hookContext(t, hand[0].Stdout)
+						if !strings.Contains(context, `TMT identity: "Relaunch Reader" (saved)`) || !strings.Contains(context, identity) {
+							t.Fatalf("hand start context %q", context)
+						}
+						transition := map[string]string{"startup": "started", "resume": "resumed"}[source]
+						want = []map[string]any{{"runtime_state": "running", "last_transition": transition, "ownerless": int64(1),
+							"session": probeNewSession, "refusal": nil}}
+						if got := w.rows(session); !reflect.DeepEqual(got, want) {
+							t.Fatalf("hand start binding %v", got)
+						}
+						if got := w.rows("SELECT remembered_harness, provider_session_id FROM identity_session_preferences"); !reflect.DeepEqual(got,
+							[]map[string]any{{"remembered_harness": provider, "provider_session_id": probeNewSession}}) {
+							t.Fatalf("remembered session %v", got)
+						}
+					})
+				})
+			}
+		}
+	}
 }
