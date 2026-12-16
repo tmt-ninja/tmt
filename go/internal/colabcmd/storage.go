@@ -29,6 +29,40 @@ func storageTitle(u *colabstore.Usage) string {
 	return clistyle.Escape(*u.Title)
 }
 
+func retentionInterval(ms int64) string {
+	switch {
+	case ms >= 2*86400000:
+		return fmt.Sprintf("%d days", ms/86400000)
+	case ms >= 86400000:
+		return "1 day"
+	case ms >= 3600000:
+		return fmt.Sprintf("%d h", ms/3600000)
+	default:
+		return "less than an hour"
+	}
+}
+
+func lastEditText(at, now int64) string {
+	d := now - at
+	if d < 0 {
+		d = -d
+	}
+	if d < 60000 {
+		if at > now {
+			return "in less than a minute"
+		}
+		return "just now"
+	}
+	interval := retentionInterval(d)
+	if d < 3600000 {
+		interval = fmt.Sprintf("%d min", d/60000)
+	}
+	if at > now {
+		return "in " + interval
+	}
+	return interval + " ago"
+}
+
 func (c *command) storage(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errInputInvalid
@@ -57,20 +91,7 @@ func (c *command) storage(ctx context.Context, args []string) error {
 		if row.Unused == nil || *row.Unused == 0 || row.RemoveAt == nil {
 			continue
 		}
-		wait := *row.RemoveAt - now
-		when := "just now"
-		switch {
-		case wait >= 2*86400000:
-			when = fmt.Sprintf("in %d days", wait/86400000)
-		case wait >= 86400000:
-			when = "in 1 day"
-		case wait >= 3600000:
-			when = fmt.Sprintf("in %d h", wait/3600000)
-		case wait >= 60000:
-			when = fmt.Sprintf("in %d min", wait/60000)
-		case wait > 0:
-			when = "in less than a minute"
-		}
+		when := lastEditText(*row.RemoveAt, min(*row.RemoveAt, now))
 		if _, err = fmt.Fprintf(c.out, "%s: %s not in use, removed %s\n", storageTitle(row), storageSize(*row.Unused), when); err != nil {
 			return err
 		}
