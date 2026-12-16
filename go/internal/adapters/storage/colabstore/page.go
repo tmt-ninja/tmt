@@ -43,6 +43,22 @@ func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageS
 }
 
 func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+	log, err := readMembership(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	return log.Fold(page)
+}
+
+// Cache only the most recent verified log for this key. Every transaction
+// compares all rows in order, including their exact bytes and stored hashes.
+// A rollback, replacement or changed head cannot supply cached authority.
+type membershipLog struct {
+	raw      [][]byte
+	verified *colabmodel.VerifiedLog
+}
+
+func readMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.VerifiedLog, error) {
 	member, err := key.ManagementMember()
 	if err != nil {
 		return nil, err
@@ -52,40 +68,57 @@ func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colab
 		return nil, err
 	}
 	defer rows.Close()
-	var log [][]byte
+	previous := key.membership.Load()
+	var log membershipLog
+	var hashes [][32]byte
+	size := 0
 	for rows.Next() {
 		var revision string
 		var hash, raw []byte
 		if err = rows.Scan(&revision, &hash, &raw); err != nil {
 			return nil, err
 		}
-		e, err := colabmodel.ParseStatementJSON(raw)
-		if err != nil {
-			return nil, err
-		}
-		digest, err := e.Hash()
-		if err != nil || !bytes.Equal(hash, digest[:]) || revision != sequence(uint64(len(log)+1)) {
+		i := len(log.raw)
+		if len(hash) != 32 || revision != sequence(uint64(i+1)) {
 			return nil, ErrInvalid
 		}
-		log = append(log, raw)
+		if previous != nil && (i >= len(previous.raw) || !bytes.Equal(previous.raw[i], raw)) {
+			previous = nil
+		}
+		log.raw = append(log.raw, raw)
+		hashes = append(hashes, [32]byte(hash))
+		size += len(raw)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	a, err := colabmodel.FoldLog(key.space, page, key.owner, member, log)
-	if err != nil {
-		return nil, err
+	reused := previous != nil && len(previous.raw) == len(log.raw)
+	if reused {
+		log.verified = previous.verified
+	} else {
+		log.verified, err = colabmodel.VerifyLog(key.space, key.owner, member, log.raw)
+		if err != nil {
+			return nil, err
+		}
 	}
+	if !log.verified.MatchesHashes(hashes) {
+		return nil, ErrInvalid
+	}
+	head := log.verified.Head()
 	var pinned bool
-	err = tx.QueryRowContext(ctx, `SELECT space=? AND root=? AND revision=? AND hash=? AND member_id=? AND member_sign=? AND member_enc=? FROM owner_state WHERE singleton=1`, key.space, key.owner[:], sequence(a.Head.Revision), a.Head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:]).Scan(&pinned)
+	err = tx.QueryRowContext(ctx, `SELECT space=? AND root=? AND revision=? AND hash=? AND member_id=? AND member_sign=? AND member_enc=? FROM owner_state WHERE singleton=1`, key.space, key.owner[:], sequence(head.Revision), head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:]).Scan(&pinned)
 	if err != nil {
 		return nil, err
 	}
 	if !pinned {
 		return nil, ErrInvalid
 	}
-	return a, nil
+	if !reused && size <= pageBytes {
+		key.membership.Store(&log)
+	}
+	return log.verified, nil
 }
+
 func snapshot(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*PageSnapshot, error) {
 	a, err := readLog(ctx, tx, key, page)
 	if err != nil {

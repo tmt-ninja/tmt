@@ -222,6 +222,7 @@ func forwardWraps(ctx context.Context, tx *sql.Tx, key *Keyring, b binding, rev 
 		return err
 	}
 	defer rows.Close()
+	var membership *colabmodel.VerifiedLog
 	for rows.Next() {
 		var page, epoch string
 		var raw []byte
@@ -231,7 +232,13 @@ func forwardWraps(ctx context.Context, tx *sql.Tx, key *Keyring, b binding, rev 
 		if len(raw) != 32 {
 			return ErrInvalid
 		}
-		a, err := readLog(ctx, tx, key, page)
+		if membership == nil {
+			membership, err = readMembership(ctx, tx, key)
+			if err != nil {
+				return err
+			}
+		}
+		a, err := membership.Fold(page)
 		if err != nil {
 			return err
 		}

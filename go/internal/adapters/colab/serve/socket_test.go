@@ -1592,3 +1592,36 @@ func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
 	}
 	must(t, check("3")(ctx))
 }
+
+func TestDesignScaleCatalogMatchesVerifiedPageRevisions(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	for i := range 125 {
+		must(t, f.owner.Create(ctx, id(1000+i), f.local, object{"meta": object{"title": fmt.Sprintf("Page %d", i)}, "html": "<h1>Document</h1>"}))
+	}
+	f.register(t, 4)
+	var deviceContext colabstore.DeviceContext
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &deviceContext))
+	boot, err := f.owner.Store.BootstrapOwner(ctx, f.owner.Key, deviceContext, id(1000), 1, 0)
+	must(t, err)
+	if len(boot.Statements) != 126 || len(boot.Wraps) == 0 {
+		t.Fatal("incomplete owner bootstrap")
+	}
+	f.managePage(t, id(1050), "page.share", object{"pageId": id(1050), "mode": "link"})
+	c, err := f.Catalog(ctx)
+	must(t, err)
+	if len(c.Pages) != 125 || c.Revision != "127" {
+		t.Fatal(len(c.Pages), c.Revision)
+	}
+	for _, row := range c.Pages {
+		snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, row.ID)
+		must(t, err)
+		sharing := "private"
+		if row.ID == id(1050) {
+			sharing = "link"
+		}
+		if row.Revision != snap.Revision || row.Sharing != sharing {
+			t.Fatal(row.ID, row.Revision, snap.Revision)
+		}
+	}
+}

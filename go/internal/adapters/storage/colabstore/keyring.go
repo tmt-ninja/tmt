@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -63,10 +64,11 @@ func lockPrivateFile(dir *os.File, name string, contention error) (*os.File, err
 
 // Keyring holds signing material without a private-key export method.
 type Keyring struct {
-	seed   [ed25519.SeedSize]byte
-	owner  [ed25519.PublicKeySize]byte
-	space  string
-	closed bool
+	seed       [ed25519.SeedSize]byte
+	owner      [ed25519.PublicKeySize]byte
+	space      string
+	closed     bool
+	membership atomic.Pointer[membershipLog]
 }
 
 func ReadKeyring(root string) (*Keyring, error) {
@@ -118,6 +120,7 @@ func readKeyring(dir *os.File) (*Keyring, error) {
 
 func (k *Keyring) Close() {
 	clear(k.seed[:])
+	k.membership.Store(nil)
 	k.closed = true
 }
 

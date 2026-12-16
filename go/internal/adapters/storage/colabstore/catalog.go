@@ -69,8 +69,13 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
 	}
+	var membership *colabmodel.VerifiedLog
 	if exists {
-		a, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+		membership, err = readMembership(ctx, tx, key)
+		if err != nil {
+			return nil, err
+		}
+		a, err := membership.Fold(colabmodel.SpaceScopePage)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +123,7 @@ ORDER BY p.page LIMIT 1001`)
 		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
 			return nil, ErrInvalid
 		}
-		a, err := readLog(ctx, tx, key, p.ID)
+		a, err := membership.Fold(p.ID)
 		if err != nil {
 			return nil, err
 		}

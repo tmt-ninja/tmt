@@ -27,6 +27,10 @@ func (p *PagePolicy) apply(page string, s VerifiedStatement) error {
 				return ErrInvalid
 			}
 			p.Epoch = n
+			if v.Baseline.Title != nil {
+				title := *v.Baseline.Title
+				v.Baseline.Title = &title
+			}
 			p.Baseline = &v.Baseline
 		}
 	case StatementPageShare:
@@ -89,31 +93,77 @@ type Authority struct {
 	revoked     map[string]VerifiedStatement
 }
 
-func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
-	if !ValidGeneratedID(page) || len(log) == 0 {
+// VerifiedLog separates space-wide chain verification from the page-specific
+// policy fold. Its statements are private so one page cannot change another.
+type VerifiedLog struct {
+	space      string
+	statements []VerifiedStatement
+}
+
+func VerifyLog(space string, owner [32]byte, member OwnerMember, log [][]byte) (*VerifiedLog, error) {
+	if len(log) == 0 {
 		return nil, ErrInvalid
 	}
-	days := uint64(30)
-	a := &Authority{Space: space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}}
+	v := &VerifiedLog{space: space, statements: make([]VerifiedStatement, len(log))}
 	var prior *StatementHead
-	for _, raw := range log {
+	for i, raw := range log {
 		e, err := ParseStatementJSON(raw)
 		if err != nil {
 			return nil, err
 		}
-		s, err := e.VerifyNext(space, owner, prior)
-		if err != nil || a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
+		v.statements[i], err = e.VerifyNext(space, owner, prior)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		prior = &v.statements[i].Head
+	}
+	if prior.OwnerMember != member {
+		return nil, ErrInvalid
+	}
+	return v, nil
+}
+
+// MatchesHashes checks the ordered storage index against the verified chain.
+func (v *VerifiedLog) MatchesHashes(hashes [][32]byte) bool {
+	if len(hashes) != len(v.statements) {
+		return false
+	}
+	for i, h := range hashes {
+		if v.statements[i].Head.Hash != h {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *VerifiedLog) Head() StatementHead {
+	return v.statements[len(v.statements)-1].Head
+}
+
+func (v *VerifiedLog) Fold(page string) (*Authority, error) {
+	if v == nil || len(v.statements) == 0 || !ValidGeneratedID(page) {
+		return nil, ErrInvalid
+	}
+	days := uint64(30)
+	a := &Authority{Space: v.space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}, policies: make([]PagePolicy, 0, len(v.statements))}
+	for _, s := range v.statements {
+		if a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
 			return nil, ErrInvalid
 		}
 		a.Head = s.Head
-		prior = &a.Head
 		a.policies = append(a.policies, a.Policy)
-	}
-	if a.Head.OwnerMember != member {
-		return nil, ErrInvalid
 	}
 	return a, nil
 }
+
+func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
+	v, err := VerifyLog(space, owner, member, log)
+	if err != nil {
+		return nil, err
+	}
+	return v.Fold(page)
+}
+
 func (a *Authority) enroll(s VerifiedStatement) error {
 	if err := a.retainCut(s); err != nil {
 		return err
