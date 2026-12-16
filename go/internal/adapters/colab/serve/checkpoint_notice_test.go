@@ -2,6 +2,7 @@ package serve
 
 import (
 	"github.com/coder/websocket"
+	"os"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -41,5 +42,25 @@ func TestABrowsersStoredCheckpointIsAnnouncedToEveryPageSocket(t *testing.T) {
 		if got["streamId"] != id(4) || got["namespace"] != "content" || got["seq"] != "1" || got["envelopeHash"] != encode(cpHash[:]) {
 			t.Fatal(got)
 		}
+	}
+}
+
+// A combine of the serve's own stream from the CLI reaches an open page.
+func TestACLICompactionAnnouncesTheServesCheckpoints(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	conn := f.dial(t, 2)
+	f.hello(t, conn, 2)
+	exe, err := os.Executable()
+	must(t, err)
+	r, err := Compact(t.Context(), f.root, exe, id(1))
+	must(t, err)
+	if r["compacted"] != true {
+		t.Fatal(r)
+	}
+	got := receive(t, conn, "checkpoint")
+	if got["streamId"] != f.local.ID || got["seq"] == nil {
+		t.Fatal(got)
 	}
 }

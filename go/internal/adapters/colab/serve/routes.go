@@ -368,6 +368,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		report, err := s.owner.CompactPage(ctx, v, s.local)
+		if err == nil {
+			// Open pages hear the combined checkpoints, as Rust's
+			// announce_combined sends them.
+			s.hub.Lock()
+			s.announceCheckpoints(ctx, req.Page, s.local.ID)
+			s.hub.Unlock()
+		}
 		result(w, report, err)
 	default:
 		deny(w, 404)
