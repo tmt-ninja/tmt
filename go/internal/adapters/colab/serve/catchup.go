@@ -80,12 +80,25 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		first["baseline"] = encode(snap.Descriptor)
 	}
 	remaining := boot.Statements
-	budget := 60 << 10
-	if len(snap.Baseline) > 0 {
-		budget = 0
+	// A fresh peer needs a verified head on the first frame, even after an
+	// epoch advance. Budget the statements once deliver has chosen between
+	// inline baseline bytes and a chunk reference.
+	sendFirst := func(sc scope, kind string, fields object) error {
+		if kind == "catchup" {
+			membership["statements"], membership["more"] = []string{}, true
+			frame, err := encodeFrame(sc, kind, fields)
+			if err != nil {
+				return err
+			}
+			budget := min(60<<10, frameLimit-len(frame)-64)
+			membership["statements"], remaining = prefix(remaining, budget, 64)
+			if after == 0 && len(remaining) == len(boot.Statements) {
+				return colabstore.ErrCapacity
+			}
+			membership["more"] = len(remaining) > 0
+		}
+		return send(sc, kind, fields)
 	}
-	membership["statements"], remaining = prefix(remaining, budget, 64)
-	membership["more"] = len(remaining) > 0
 	if len(snap.Baseline) > 0 {
 		obj, err := colabmodel.ParseObjectBytes(snap.Baseline)
 		if err != nil {
@@ -97,11 +110,11 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 		}
 		entry := object{"envelopeHash": encode(hash[:])}
 		first["baselineObject"] = entry
-		err = deliver(send, f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
+		err = deliver(sendFirst, f.scope, "catchup", first, entry, "envelope", snap.Baseline, hash)
 		if err != nil {
 			return err
 		}
-	} else if err = send(f.scope, "catchup", first); err != nil {
+	} else if err = sendFirst(f.scope, "catchup", first); err != nil {
 		return err
 	}
 	for len(remaining) > 0 {

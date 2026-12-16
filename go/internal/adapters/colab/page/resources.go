@@ -60,6 +60,9 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 			r.First = prev.First
 		}
 		r.Metadata = meta
+		if meta["pinned"] == true {
+			r.Group = "pinned"
+		}
 		r.Title = cmp.Or(str(meta["title"]), str(object(meta["agentTitle"])["value"]), r.Title)
 		rows[r.Key] = &r
 	}

@@ -252,9 +252,13 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		}
 	}
 }
-func (p *peer) send(sc scope, kind string, fields object) error {
+func encodeFrame(sc scope, kind string, fields object) ([]byte, error) {
 	fields["version"], fields["type"], fields["space"], fields["page"], fields["epoch"] = 1, kind, sc.Space, sc.Page, sc.Epoch
-	raw, err := json.Marshal(fields)
+	return json.Marshal(fields)
+}
+
+func (p *peer) send(sc scope, kind string, fields object) error {
+	raw, err := encodeFrame(sc, kind, fields)
 	if err != nil || len(raw) > frameLimit {
 		return colabstore.ErrCapacity
 	}

@@ -154,6 +154,7 @@ fi
 		t.Fatal(row)
 	}
 	run("resource", "rename", id, key, "Owner")
+	run("resource", "pin", id, key)
 	run("resource", "remove", id, key)
 	removed := ls()
 	update[len(update)-1] = removed["revision"].(string)
@@ -165,7 +166,11 @@ fi
 	}
 	run("resource", "restore", id, key)
 	restored := ls()["resources"].([]any)[0].(object)
-	if restored["title"] != "Owner" || len(restored["metadata"].(object)) != 1 {
+	if restored["title"] != "Owner" || restored["group"] != "pinned" || restored["metadata"].(object)["pinned"] != true || len(restored["metadata"].(object)) != 2 {
 		t.Fatal(restored)
+	}
+	run("resource", "unpin", id, key)
+	if row := ls()["resources"].([]any)[0].(object); row["group"] != "github" || row["key"] != key || row["title"] != "Owner" || len(row["metadata"].(object)) != 1 {
+		t.Fatal(row)
 	}
 }

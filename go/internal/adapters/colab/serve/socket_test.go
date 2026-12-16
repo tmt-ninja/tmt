@@ -1177,3 +1177,38 @@ func TestUploadRechecksDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	f.register(t, 4)
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	c := f.dial(t, 4)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	must(t, c.Write(ctx, websocket.MessageText, wire(t, object{"type": "hello", "version": 1, "space": f.Space(), "page": id(1), "epoch": "2", "device": id(4), "membershipRevision": "0", "cursors": []any{}})))
+	first := receive(t, c, "catchup")
+	membership := first["membershipHead"].(object)
+	if first["baselineObject"] == nil || first["baseline"] == nil {
+		t.Fatal("missing epoch baseline")
+	}
+	var head *colabmodel.StatementHead
+	for _, statement := range membership["statements"].([]any) {
+		raw, ok := colabmodel.Binary(statement.(string), 32<<10)
+		if !ok {
+			t.Fatal("invalid statement")
+		}
+		env, err := colabmodel.ParseStatementJSON(raw)
+		must(t, err)
+		verified, err := env.VerifyNext(f.Space(), f.owner.Key.OwnerPublic(), head)
+		must(t, err)
+		head = &verified.Head
+	}
+	if head == nil {
+		t.Fatal("fresh browser cannot admit an empty first membership page")
+	}
+	if membership["more"] == false && (number(head.Revision) != membership["revision"] || encode(head.Hash[:]) != membership["statementHash"]) {
+		t.Fatal("unverified membership head")
+	}
+}
