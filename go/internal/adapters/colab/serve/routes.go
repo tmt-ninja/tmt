@@ -171,6 +171,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.upgrade(w, r, device)
 		return
 	}
+	if name == libraryIntakePath {
+		if r.Method != http.MethodPost || r.Header.Get("Upgrade") != "" {
+			respond(w, 400, object{"code": "invalid-intake"})
+			return
+		}
+		if !device.Owner {
+			respond(w, 403, object{"code": "owner-required"})
+			return
+		}
+		if r.ContentLength > 1024 {
+			respond(w, 413, object{"code": "package-too-large"})
+			return
+		}
+	}
 	if r.Header.Get("Upgrade") != "" {
 		deny(w, 400)
 		return
@@ -219,6 +233,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.admitted.Done()
+	}
+	if name == libraryIntakePath {
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+			respond(w, 403, object{"code": "owner-required"})
+			return
+		}
+		data, err := (libraryFetcher{designLibraryHTTP}).intakeBody(ctx, body)
+		result(w, data, err)
+		return
 	}
 	if event {
 		s.deviceEvent(ctx, w, body)
@@ -285,6 +308,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 		return
 	}
+	if r.Method == "POST" {
+		switch name {
+		case local + "storage", "/api/storage", local + "reclaim", "/api/storage/reclaim":
+			s.storage(ctx, w, body, strings.HasSuffix(name, "/reclaim"), private, device)
+			return
+		}
+	}
 	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
 		deny(w, 403)
 		return
@@ -317,8 +347,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)
-	case "POST " + local + "storage", "POST /api/storage", "POST " + local + "reclaim", "POST /api/storage/reclaim":
-		s.storage(ctx, w, body, strings.HasSuffix(name, "/reclaim"))
 	case "POST " + ManagementPath:
 		data, err := s.manage(ctx, body)
 		result(w, data, err)
@@ -397,43 +425,6 @@ func navigation(features string) object {
 		}
 	}
 	return out
-}
-func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte, reclaim bool) {
-	var req struct {
-		Version int    `json:"version"`
-		Page    string `json:"page"`
-		DryRun  bool   `json:"dryRun"`
-	}
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
-		deny(w, 400)
-		return
-	}
-	s.writer.Lock()
-	defer s.writer.Unlock()
-	usage, err := s.owner.Store.Usage(ctx, s.owner.Key, req.Page)
-	if err != nil {
-		result(w, nil, err)
-		return
-	}
-	if usage.Skipped == nil || *usage.Skipped != "archived" {
-		v, err := s.owner.Read(ctx, req.Page)
-		if err != nil {
-			result(w, nil, err)
-			return
-		}
-		meta, _ := v.Content["meta"].(object)
-		title, _ := meta["title"].(string)
-		usage.Title = &title
-	}
-	if !reclaim {
-		respond(w, 200, usage)
-		return
-	}
-	if !req.DryRun {
-		deny(w, 503)
-		return
-	}
-	respond(w, 200, object{"version": 1, "page": req.Page, "dryRun": true, "freeable": usage.Freeable, "freed": object{"history": 0, "files": nil}, "kept": []string{}, "skipped": usage.Skipped})
 }
 func (s *Server) hold(ctx context.Context, w http.ResponseWriter, after string) {
 	if !colabmodel.ValidObjectID(after) {

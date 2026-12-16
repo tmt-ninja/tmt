@@ -5217,7 +5217,18 @@ describe('required CI gate', () => {
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
     // Both implementations use the same Core, Remote, app and provider fixture.
-    const arms = `colab: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && '["rust","go"]' || '["rust"]') }}`;
+    const compare =
+      "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)";
+    expect(binaries.split('if: ' + compare)).toHaveLength(3);
+    const compareGo = new Function('github', 'inputs = {}', `return (${compare})`);
+    expect(compareGo({ event_name: 'pull_request' })).toBe(true);
+    expect(compareGo({ event_name: 'workflow_dispatch' })).toBe(true);
+    expect(compareGo({ event_name: 'workflow_dispatch' }, { release_cut: 'a'.repeat(40) })).toBe(
+      false
+    );
+    expect(compareGo({ event_name: 'schedule' })).toBe(false);
+    expect(compareGo({ event_name: 'push' })).toBe(false);
+    const arms = `colab: \${{ fromJSON((${compare}) && '["rust","go"]' || '["rust"]') }}`;
     for (const id of ['colab-served', 'colab-acceptance']) {
       const leg = job(id);
       expect(leg).toContain(arms);

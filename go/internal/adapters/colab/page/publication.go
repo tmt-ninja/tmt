@@ -198,12 +198,7 @@ func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, re
 	return prepare(v, w, op, "own", [][]byte{decoded.Merged}, str(v.Content["html"]))
 }
 func (v *View) ownerDevice(id string) bool {
-	chain := v.snapshot.Devices[id]
-	if chain == nil {
-		return false
-	}
-	cert, err := chain.Certificate()
-	return err == nil && cert.IssuerKind == "member" && cert.IssuerID == v.snapshot.Authority.Head.OwnerMember.ID
+	return v.snapshot.OwnerDevice(id)
 }
 func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) (*Publication, error) {
 	p := v.snapshot

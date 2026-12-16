@@ -332,16 +332,16 @@ jobs:
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-      # Compare Colab on selected PRs and manual runs. Schedules keep the release baseline.
+      # A release cut gates the whole run on the shipped Rust binary alone.
       - name: Build Go Colab from the same app
         id: candidate
-        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         run: |
           set -euo pipefail
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
           echo "sha=$(sha256sum go/bin/tmt-colab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Publish the Go candidate separately from the release binaries
-        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
         uses: actions/upload-artifact@v4
         with:
           name: colab-go-candidate
@@ -382,7 +382,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && '["rust","go"]' || '["rust"]') }}
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
     permissions:
       contents: read
     env:
@@ -498,7 +498,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && '["rust","go"]' || '["rust"]') }}
+        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["rust","go"]' || '["rust"]') }}
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     permissions:
       contents: read

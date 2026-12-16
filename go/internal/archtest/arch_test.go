@@ -1103,3 +1103,22 @@ func TestColabV1ObjectParserGuardProbe(t *testing.T) {
 		}
 	}
 }
+
+// The release publisher requires the entire run to succeed. Until the
+// packaging switch, neither producing nor running Go Colab may gate Rust.
+func TestColabReleaseCutUsesShippedBinary(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "..", ".github", "workflows", "colab-browser.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const guard = "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)"
+	workflow := string(data)
+	for _, marker := range []string{"id: candidate", "name: Publish the Go candidate separately from the release binaries"} {
+		if !strings.Contains(workflow, marker+"\n        if: "+guard+"\n") {
+			t.Errorf("%s must exclude release cuts", marker)
+		}
+	}
+	if strings.Count(workflow, `colab: ${{ fromJSON((`+guard+`) && '["rust","go"]' || '["rust"]') }}`) != 2 {
+		t.Error("both served and acceptance must run Rust alone on release cuts")
+	}
+}

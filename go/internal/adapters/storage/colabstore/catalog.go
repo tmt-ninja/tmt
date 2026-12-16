@@ -335,6 +335,18 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 	}
 	if reason != "" {
 		u.Skipped = &reason
+	} else if u.History > 0 {
+		for id, st := range p.Streams {
+			if len(st.Updates) == 0 || p.Revoked[id] || !p.OwnerDevice(id) {
+				continue
+			}
+			n, err := eligibleHistory(ctx, tx, st.Updates[0].Stream)
+			if err != nil {
+				return nil, err
+			}
+			u.Freeable["history"] += n
+		}
+		u.Freeable["history"] = min(u.Freeable["history"], u.History)
 	}
 	return u, nil
 }

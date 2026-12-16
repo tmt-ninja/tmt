@@ -286,3 +286,36 @@ func TestTimestampFailuresRollBackStreamAndReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestEligibleHistoryCountsOnlyCoveredContent(t *testing.T) {
+	s, _ := fixtureStore(t)
+	ctx := t.Context()
+	mustAppend(t, s, fixtureEnvelope(1, Content), New)
+	mustAppend(t, s, fixtureEnvelope(2, Own), New)
+	mustAppend(t, s, fixtureEnvelope(3, Content), New)
+	cp := fixtureEnvelope(2, Content)
+	cp.Previous, cp.Hash = cp.Hash, [32]byte{8}
+	check := func(want int64) {
+		t.Helper()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		got, err := eligibleHistory(ctx, tx, cp.Stream)
+		if err != nil || got != want {
+			t.Fatalf("eligible history %d, want %d: %v", got, want, err)
+		}
+	}
+	mustCheckpoint(t, s, cp, New)
+	check(0)
+	cp.Namespace, cp.Hash = Own, [32]byte{9}
+	mustCheckpoint(t, s, cp, New)
+	check(0)
+	// Model a retained pair from before local pruning. Neither the own
+	// receipt nor the active tail contributes to the estimate.
+	if _, err := s.db.ExecContext(ctx, "UPDATE receipts SET payload=? WHERE seq<=?", cp.Bytes, sequence(2)); err != nil {
+		t.Fatal(err)
+	}
+	check(int64(len(cp.Bytes)))
+}

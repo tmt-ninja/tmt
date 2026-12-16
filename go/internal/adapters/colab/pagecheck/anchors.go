@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -77,6 +79,14 @@ type point struct {
 // whose quote falls in it. A block absent from the map has no exact
 // heading in the page text.
 func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[string][]string, error) {
+	return summaryAnchorsUntil(source, report, threads, time.Now().Add(200*time.Millisecond))
+}
+
+func summaryAnchorsUntil(source string, report Report, threads []ThreadQuote, until time.Time) (map[string][]string, error) {
+	expired := func() bool { return !time.Now().Before(until) }
+	if expired() {
+		return nil, errSummaryBudget
+	}
 	anchors := map[string][]string{}
 	if len(report.Questions) == 0 && len(report.Reviews) == 0 && len(report.Readings) == 0 {
 		return anchors, nil
@@ -95,6 +105,9 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 	white, textNodes := false, 0
 	var walk func(n *html.Node, hidden bool) error
 	walk = func(n *html.Node, hidden bool) error {
+		if expired() {
+			return errSummaryBudget
+		}
 		switch n.Type {
 		case html.ElementNode:
 			elements = append(elements, n)
@@ -117,7 +130,12 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 				return nil
 			}
 			owner := parentElement(n)
+			chars := 0
 			for _, c := range n.Data {
+				if chars%128 == 0 && expired() {
+					return errSummaryBudget
+				}
+				chars++
 				if summaryWhitespace(c) {
 					if !white && len(points) > 0 {
 						points = append(points, point{' ', owner})
@@ -150,13 +168,17 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 	if len(points) > 0 && points[len(points)-1].c == ' ' {
 		points = points[:len(points)-1]
 	}
-	text := make([]rune, len(points))
+	var joined strings.Builder
+	offsets := make([]int, len(points)+1)
 	for i, p := range points {
-		text[i] = p.c
+		if i%128 == 0 && expired() {
+			return nil, errSummaryBudget
+		}
+		offsets[i] = joined.Len()
+		joined.WriteRune(p.c)
 	}
-	hasAt := func(at int, s []rune) bool {
-		return at >= 0 && at+len(s) <= len(text) && slices.Equal(text[at:at+len(s)], s)
-	}
+	text := joined.String()
+	offsets[len(points)] = len(text)
 	type match struct {
 		thread  ThreadQuote
 		a, b    *html.Node
@@ -164,24 +186,39 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 	}
 	var matches []match
 	for _, t := range threads {
-		exact, prefix, suffix := []rune(t.Exact), []rune(t.Prefix), []rune(t.Suffix)
+		if expired() {
+			return nil, errSummaryBudget
+		}
 		var selected, everywhere [][2]*html.Node
-		candidates := 0
-		for start := 0; start <= len(text); start++ {
-			if !hasAt(start, exact) {
-				continue
+		// Search UTF-8 directly, then map only actual hits back to DOM points.
+		// Advance one rune to retain overlapping matches and bound empty quotes.
+		for offset, candidates := 0, 0; offset <= len(text); candidates++ {
+			found := strings.Index(text[offset:], t.Exact)
+			if found < 0 {
+				break
 			}
-			if candidates++; candidates > 64 {
+			if expired() || candidates >= 64 {
 				return nil, errSummaryBudget
 			}
-			if len(exact) == 0 {
-				continue
+			start := offset + found
+			end := start + len(t.Exact)
+			if start < end {
+				first, ok := slices.BinarySearch(offsets, start)
+				last, valid := slices.BinarySearch(offsets, end)
+				if !ok || !valid {
+					return nil, errSummaryBudget
+				}
+				span := [2]*html.Node{points[first].node, points[last-1].node}
+				everywhere = append(everywhere, span)
+				if strings.HasSuffix(text[:start], t.Prefix) && strings.HasPrefix(text[end:], t.Suffix) {
+					selected = append(selected, span)
+				}
 			}
-			span := [2]*html.Node{points[start].node, points[start+len(exact)-1].node}
-			everywhere = append(everywhere, span)
-			if hasAt(start-len(prefix), prefix) && hasAt(start+len(exact), suffix) {
-				selected = append(selected, span)
+			if start == len(text) {
+				break
 			}
+			_, size := utf8.DecodeRuneInString(text[start:])
+			offset = start + size
 		}
 		if len(selected) == 1 {
 			matches = append(matches, match{t, selected[0][0], selected[0][1], false})
@@ -202,7 +239,10 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 	}
 	for _, b := range blocks {
 		var holders []*html.Node
-		for _, n := range elements {
+		for i, n := range elements {
+			if i%128 == 0 && expired() {
+				return nil, errSummaryBudget
+			}
 			if id, _ := nodeAttr(n, "data-id"); n.Data == b.tag && id == b.id {
 				holders = append(holders, n)
 			}
@@ -221,12 +261,21 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 			continue
 		}
 		heading := headings[0]
-		first := slices.IndexFunc(points, func(p point) bool { return within(heading, p.node) })
-		if first < 0 {
+		first := 0
+		for first < len(points) && !within(heading, points[first].node) {
+			if first%128 == 0 && expired() {
+				return nil, errSummaryBudget
+			}
+			first++
+		}
+		if first == len(points) {
 			continue
 		}
 		last := first
 		for last < len(points) && within(heading, points[last].node) {
+			if last%128 == 0 && expired() {
+				return nil, errSummaryBudget
+			}
 			last++
 		}
 		for first < last && points[first].c == ' ' {
@@ -235,7 +284,7 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 		for first < last && points[last-1].c == ' ' {
 			last--
 		}
-		if string(text[first:last]) != b.title {
+		if text[offsets[first]:offsets[last]] != b.title {
 			continue
 		}
 		target := heading
@@ -243,7 +292,10 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 			target = element
 		}
 		associated := []string{}
-		for _, m := range matches {
+		for i, m := range matches {
+			if i%128 == 0 && expired() {
+				return nil, errSummaryBudget
+			}
 			if m.drifted && b.tag != "tmt-read" || !within(target, m.a) || !within(target, m.b) {
 				continue
 			}
@@ -253,6 +305,9 @@ func SummaryAnchors(source string, report Report, threads []ThreadQuote) (map[st
 			associated = append(associated, m.thread.Key)
 		}
 		anchors[b.id] = associated
+	}
+	if expired() {
+		return nil, errSummaryBudget
 	}
 	return anchors, nil
 }

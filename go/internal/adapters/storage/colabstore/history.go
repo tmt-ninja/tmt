@@ -65,7 +65,7 @@ func (s *Store) DiscardHistory(ctx context.Context, key *Keyring, base *PageSnap
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.reclaim(ctx)
+	s.ReclaimFreePages(ctx)
 	return nil
 }
 

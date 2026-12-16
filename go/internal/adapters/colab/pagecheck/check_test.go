@@ -141,3 +141,21 @@ func TestSavedCheckboxPreservesAuthoredBytes(t *testing.T) {
 		t.Fatal(actual)
 	}
 }
+
+func TestSummaryProjectionDeadlineAndOverlappingUnicode(t *testing.T) {
+	const source = "<tmt-read data-id='r'><b data-title>界界界</b></tmt-read>"
+	report := Report{Readings: []Reading{{ID: "r", Title: "界界界"}}}
+	if got, err := summaryAnchorsUntil(source, report, nil, time.Now()); got != nil || !errors.Is(err, errSummaryBudget) {
+		t.Fatalf("expired projection returned %v, %v", got, err)
+	}
+	got, err := SummaryAnchors(source, report, []ThreadQuote{{Key: "read", Exact: "界界界"}})
+	if err != nil || !slices.Equal(got["r"], []string{"read"}) {
+		t.Fatal(got, err)
+	}
+	// 66 identical runes contain 65 overlapping two-rune occurrences.
+	for _, exact := range []string{"界界", ""} {
+		if got, err := SummaryAnchors(strings.Repeat("界", 66), report, []ThreadQuote{{Exact: exact}}); got != nil || !errors.Is(err, errSummaryBudget) {
+			t.Fatal(got, err)
+		}
+	}
+}

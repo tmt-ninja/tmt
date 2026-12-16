@@ -1675,3 +1675,87 @@ func TestSavedHTMLTreeListsTitlesAndOrderedChildrenDuringAnotherWrite(t *testing
 	assert("Button", "parent", object{"page": id(2), "index": 1})
 	assert("Badge", "parent", object{"page": id(2), "index": 0})
 }
+
+func TestStorageReclaimCombinesOnlyOnceAndPreservesSource(t *testing.T) {
+	for _, path := range []string{local + "reclaim", "/api/storage/reclaim"} {
+		t.Run(path, func(t *testing.T) {
+			f := start(t)
+			f.create(t)
+			f.register(t, 2)
+			var h http.Header
+			if strings.HasPrefix(path, "/api/") {
+				h = device(t, 2)
+			}
+
+			usage := func() *colabstore.Usage {
+				u, err := f.owner.Store.Usage(t.Context(), f.owner.Key, id(1))
+				must(t, err)
+				return u
+			}
+			before := usage()
+			check := func(dry bool, skipped any, freeable map[string]int64) {
+				t.Helper()
+				data := f.request(t, "POST", path, wire(t, object{"version": 1, "page": id(1), "dryRun": dry}), h, 200)
+				after := usage()
+				saved := max(before.Content+before.History-after.Content-after.History, 0)
+				expected := wire(t, object{"version": 1, "page": id(1), "dryRun": dry, "skipped": skipped, "kept": []string{"comments", "threads", "archive"}, "freeable": freeable, "freed": object{"files": 0, "history": saved}})
+				if !bytes.Equal(data, expected) {
+					t.Fatalf("got %s, want %s", data, expected)
+				}
+				before = after
+			}
+			check(false, "shared-history", before.Freeable)
+			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+			conn := f.dial(t, 2)
+			f.hello(t, conn, 2)
+			before = usage()
+			f.request(t, "POST", path, wire(t, object{"version": 1, "page": id(1), "dryRun": nil}), h, 400)
+			check(true, nil, before.Freeable)
+			if before.Skipped != nil {
+				t.Fatal("preview changed the tail")
+			}
+			check(false, nil, before.Freeable)
+			if before.Skipped == nil || *before.Skipped != "no-tail" {
+				t.Fatal("tail remains")
+			}
+			snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+			must(t, err)
+			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+				cp := snap.Streams[f.local.ID].Checkpoints[ns]
+				got := receive(t, conn, "checkpoint")
+				if cp.Sequence == 0 || got["envelopeHash"] != encode(cp.Hash[:]) {
+					t.Fatal("incorrect cut", got)
+				}
+			}
+			check(false, "no-tail", before.Freeable)
+			v, err := f.owner.Read(t.Context(), id(1))
+			must(t, err)
+			if v.Content["html"] != "first" {
+				t.Fatal("reclaim changed source")
+			}
+		})
+	}
+}
+
+func TestStorageReclaimReportsFailureWithoutDiscardingTail(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+	// A writer without its signing key cannot commit either checkpoint.
+	f.writer.Lock()
+	f.local.Seed = [32]byte{}
+	f.writer.Unlock()
+	data := f.request(t, "POST", "/api/storage/reclaim", wire(t, object{"version": 1, "page": id(1)}), device(t, 2), 503)
+	var report object
+	must(t, json.Unmarshal(data, &report))
+	if len(report) != 8 || report["dryRun"] != false || report["page"] != id(1) || report["error"].(object)["code"] != "COLAB_UNAVAILABLE" || report["freed"].(object)["history"] != float64(0) {
+		t.Fatal(report)
+	}
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	st := snap.Streams[f.local.ID]
+	if len(st.Checkpoints) != 0 || len(st.Updates) == 0 {
+		t.Fatal("failed combine discarded tail")
+	}
+}

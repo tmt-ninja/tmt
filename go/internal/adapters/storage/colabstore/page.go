@@ -33,6 +33,17 @@ type PageStream struct {
 	Anchors     map[uint64]Envelope
 }
 
+// OwnerDevice reports whether the writer certificate belongs to the owner.
+// Callers check revocation separately when admitting new writes.
+func (p *PageSnapshot) OwnerDevice(id string) bool {
+	chain := p.Devices[id]
+	if chain == nil {
+		return false
+	}
+	cert, err := chain.Certificate()
+	return err == nil && cert.IssuerKind == "member" && cert.IssuerID == p.Authority.Head.OwnerMember.ID
+}
+
 func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageSnapshot, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
