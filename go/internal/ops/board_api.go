@@ -1,6 +1,54 @@
 package ops
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+// boardOperations are the read-only board API operations Ops needs from
+// Core (#7789, #7821). An older Core refuses them as API_INPUT_INVALID.
+var boardOperations = []string{"board.config", "board.rooms", "board.inbox"}
+
+// RequireBoardAPI fails when this Core lacks an operation Ops needs, naming
+// its version and the upgrade, so a board never opens on reads that cannot
+// succeed.
+func RequireBoardAPI(core *Core) *SquadError {
+	capabilities, err := core.API("capabilities", Obj())
+	if err != nil {
+		return err
+	}
+	offered, _ := Arr(Path(capabilities, "operations"))
+	var missing []string
+	for _, operation := range boardOperations {
+		if !slices.Contains(offered, any(operation)) {
+			missing = append(missing, operation)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	version, versionErr := core.Text("--version")
+	version = strings.TrimSpace(version)
+	if versionErr != nil || version == "" {
+		version = "(version unknown)"
+	}
+	return hintedError("SQUAD_CORE_TOO_OLD",
+		"tmt "+version+" is too old for Ops: it lacks "+strings.Join(missing, ", ")+".", " ",
+		"Run: tmt upgrade --channel alpha")
+}
+
+// boardRefusal names the upgrade when Core refused a board operation
+// because it does not have it; any other failure stays as it was.
+func (c *Core) boardRefusal(operation string, err *SquadError) *SquadError {
+	if err == nil || err.Code != "API_INPUT_INVALID" || !strings.HasPrefix(operation, "board.") {
+		return err
+	}
+	if tooOld := RequireBoardAPI(c); tooOld != nil && tooOld.Code == "SQUAD_CORE_TOO_OLD" {
+		return tooOld
+	}
+	return err
+}
 
 // BoardAPI is what the board's reads may call: versioned `tmt api`
 // requests on the read lane's session. It has no JSON or exec method, so a

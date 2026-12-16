@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -139,6 +140,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		// The board's clock: a continuous tick that runs until stdin ends.
 		"tick) cat >/dev/null ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
+		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
 		"  *board.config*) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"  esac; done ;;\n" +
@@ -260,7 +262,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	if loops != 1 {
 		t.Fatalf("%d loop records", loops)
 	}
-	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.Config::load,first_frame,fresh_board" {
+	if got := strings.Join(milestones, ","); got != "startup.launch_scope,startup.placeholder,startup.board_api,startup.Config::load,first_frame,fresh_board" {
 		t.Fatalf("startup order %s", got)
 	}
 	var effects []string
@@ -280,7 +282,11 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
 	root := t.TempDir()
 	core := filepath.Join(root, "tmt")
-	if err := os.WriteFile(core, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
+	// A Core with the board API whose configuration read fails.
+	script := "#!/bin/sh\ncase \"$1\" in\n" +
+		"api) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
+		"*) exit 9 ;;\nesac\n"
+	if err := os.WriteFile(core, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TERM", "xterm-256color")
@@ -317,7 +323,8 @@ func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
 		t.Fatalf("terminal state after config error: %v %#v %#v", err, before, after)
 	}
 	rows := traceRecords(t, trace)
-	if len(rows) != 3 || rows[1].Stage != "startup.placeholder" || rows[1].Status != "ok" || rows[2].Stage != "startup.Config::load" || rows[2].Status != "error" {
+	if len(rows) != 4 || rows[1].Stage != "startup.placeholder" || rows[1].Status != "ok" || rows[2].Stage != "startup.board_api" || rows[2].Status != "ok" ||
+		rows[3].Stage != "startup.Config::load" || rows[3].Status != "error" {
 		t.Fatalf("unexpected milestones %+v", rows)
 	}
 }
@@ -343,4 +350,66 @@ func traceRecords(t *testing.T, path string) []traceRow {
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// A board on a Core without the board API stops before configuration with
+// Core's version and the upgrade, its terminal restored, instead of opening
+// on reads that all fail.
+func TestUIOnACoreWithoutTheBoardAPIStopsWithTheUpgrade(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, "tmt")
+	script := "#!/bin/sh\ncase \"$1\" in\n" +
+		"--version) echo 5.0.0-alpha.821 ;;\n" +
+		"api) printf '%s\\n' '{\"operations\":[\"requests.list\"]}' ;;\n" +
+		"*) exit 9 ;;\nesac\n"
+	if err := os.WriteFile(core, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TMT_EXECUTABLE", core)
+	t.Setenv("XDG_CACHE_HOME", root)
+	t.Setenv("TMT_OPS_TEST_KEY_TRACE", "0")
+	trace := filepath.Join(root, "timing")
+	t.Setenv("TMT_OPS_TIMING_TRACE", trace)
+	master, slave, err := sys.OpenPTY(80, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	// Read the board's placeholder so its writes never block.
+	go func() { _, _ = io.Copy(io.Discard, master) }()
+	fd := int(slave.Fd())
+	cooked, err := term.MakeRaw(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Restore(fd, cooked); err != nil {
+		t.Fatal(err)
+	}
+	before, err := term.GetState(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := filepath.Join(root, "stderr")
+	errFile, err := os.Create(stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errFile.Close()
+	if status := Main([]string{"tmt-ops", "ui"}, ops.Streams{Stdin: slave, Stdout: slave, Stderr: errFile}); status != 1 {
+		t.Fatalf("status %d", status)
+	}
+	after, err := term.GetState(fd)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("terminal state after a too-old Core: %v %#v %#v", err, before, after)
+	}
+	reported, _ := os.ReadFile(stderr)
+	if !strings.Contains(string(reported), "tmt 5.0.0-alpha.821 is too old for Ops") || !strings.Contains(string(reported), "tmt upgrade --channel alpha") {
+		t.Fatalf("stderr %q", reported)
+	}
+	rows := traceRecords(t, trace)
+	if last := rows[len(rows)-1]; last.Stage != "startup.board_api" || last.Status != "error" {
+		t.Fatalf("milestones %+v", rows)
+	}
 }
