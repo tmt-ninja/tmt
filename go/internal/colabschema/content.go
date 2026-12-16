@@ -34,7 +34,7 @@ func ValidateContent(roots map[string]any) error {
 		}
 	}
 	for key, value := range meta {
-		if !validMetaValue(key, value) {
+		if !ValidMetaValue(key, value) {
 			return ErrInvalid
 		}
 	}
@@ -59,7 +59,9 @@ func ValidateContent(roots map[string]any) error {
 	return nil
 }
 
-func validMetaValue(key string, value any) bool {
+// ValidMetaValue checks a single field. ValidateContent additionally
+// checks the relationships between fields on a completed page.
+func ValidMetaValue(key string, value any) bool {
 	switch key {
 	case "title":
 		_, ok := value.(string)
