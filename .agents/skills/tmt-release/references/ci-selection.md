@@ -254,6 +254,8 @@ The mixed SQLite parity peer uses a separate pinned source checkout. The cache
 seed and the native Docker target read that exact tree. The key includes the
 revision and the current recipes. Misses build cold and real build failures propagate.
 The Go test image always builds from the reviewed working tree.
+The native process build restores a dedicated cache for the pinned Remote and
+Colab store peers. Only main seeds it, and both reopen tests run even on a hit.
 `ci.yml` sets `SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'`, so a throttled or stalled restore
 (Actions cache egress limit) becomes a miss within two minutes, and every
 `setup-buildx-action` keeps `cache-binary: false` to avoid a stalled binary-cache
@@ -313,12 +315,7 @@ per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
 The `colab-binaries` job builds Core, Remote, Colab and the provider fixture
-from Go. Colab uses the extension's own VERSION. Main pushes, schedules and
-release cuts use these Go binaries. On selected PRs and non-release manual runs,
-`colab-served` and `colab-acceptance` also run a Rust comparison with the same
-app, Core, Remote and provider fixture. Each comparison checks the reference
-digest before replacing only `tmt-colab`. The two implementations have separate
-concurrency groups and acceptance artifacts.
+from Go. Colab uses the extension's own VERSION. All served and acceptance jobs use these same binaries.
 
 `colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the

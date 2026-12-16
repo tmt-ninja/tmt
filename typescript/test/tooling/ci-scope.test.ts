@@ -1243,7 +1243,9 @@ describe('CI area selection', () => {
     const checkout = process.indexOf('Check out the locked Rust Remote store peer');
     expect(checkout).toBeGreaterThan(restore);
     const colab = process.indexOf('Reopen private Colab stores across Go and Rust');
-    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(process.indexOf('Verify Rust and Go can reopen'));
+    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(
+      process.indexOf('Verify Rust and Go can reopen')
+    );
     expect(colab).toBeGreaterThan(checkout);
     const reopen = process.slice(colab, process.indexOf('Verify Rust and Go can reopen'));
     expect(reopen).toContain('remote-reference/rust/target/debug/examples/colab_store_peer');
@@ -3990,7 +3992,13 @@ describe('required CI gate', () => {
     expect(workflow).toContain(
       'run: node typescript/scripts/ci-scope.mjs merge-group "$HEAD_SHA" >> "$GITHUB_OUTPUT"'
     );
-    expect(workflow).not.toContain('Swatinem/rust-cache');
+    expect(workflow.match(/Swatinem\/rust-cache@/g)).toHaveLength(1);
+    expect(workflow).toContain(
+      'workspaces: remote-reference/rust\n          shared-key: native-process-store-peers'
+    );
+    expect(workflow).toContain(
+      "save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}"
+    );
     for (const name of ['code-quality', 'docker-e2e', 'native-install-gate']) {
       const body = workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
       expect(body).toContain("!cancelled() && needs.changes.outputs.verify != 'false'");
@@ -4309,7 +4317,9 @@ describe('required CI gate', () => {
     for (const worker of ['native-clippy', 'native-workspace-tests', 'native-msrv'])
       expect(workflow).not.toContain('\n  ' + worker + ':\n');
     expect(workflow).not.toContain('gate-rust');
-    expect(job('native-process-build')).toContain('go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...');
+    expect(job('native-process-build')).toContain(
+      'go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...'
+    );
     // The E2E suite is three shard jobs; only the first runs for a scoped component that
     // names E2E files. No shard runs the retired Rust adapter tests (#6938).
     // An empty file list would make the harness run every file, so it skips the job.
@@ -4454,9 +4464,11 @@ describe('required CI gate', () => {
     expect(processGate).toContain(
       "id: process\n        if: needs.changes.outputs.native_scope != 'none'"
     );
-    expect(processGate.indexOf('id: process')).toBeLessThan(processGate.indexOf('id: rust'));
+    expect(processGate.indexOf('id: process')).toBeLessThan(
+      processGate.indexOf('ci-scope.mjs gate-native')
+    );
     expect(processGate).toContain(
-      "CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.rust.outcome }}"
+      "CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.process.outcome }}"
     );
     expect(processGate).toContain(
       'ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
@@ -4469,10 +4481,11 @@ describe('required CI gate', () => {
     expect(scoped('native-process-build', 'full')).toEqual([
       'Install Rust for the pinned store peers',
       'Check out the locked Rust Remote store peer',
+      'Cache locked store peer dependencies',
       'Reopen private Colab stores across Go and Rust',
       "Verify Rust and Go can reopen each other's Remote stores",
     ]);
-    expect(scoped('native-process-build', 'ops')).toEqual([]);
+    expect(scoped('native-process-build', 'ops')).toEqual(['Test Ops and architecture']);
     const goFixtures = steps(job('native-process-build')).find(
       (step) => step.name === 'Build the shipped Go CLI and its process fixtures'
     );
@@ -4492,13 +4505,11 @@ describe('required CI gate', () => {
     expect(job('native-process-build')).not.toContain('digestparity');
     // Both scopes run extension-install, whose archives use these debug executables.
     const debugFixtures = steps(job('native-process-build')).find(
-      (step) => step.name === 'Build Go Colab and the recording CLI for process tests'
+      (step) => step.name === 'Build Go Colab for process tests'
     );
     expect(debugFixtures?.scope).toBeUndefined();
     expect(debugFixtures?.body).toContain('-o ../rust/target/debug/tmt-colab ./cmd/tmt-colab');
-    expect(debugFixtures?.body).toContain(
-      '-o ../rust/target/debug/examples/recording-cli-fixture ./test/fixtures/recording-cli-fixture'
-    );
+    expect(debugFixtures?.body).not.toContain('recording-cli-fixture');
     // Both scopes prepare all official extension archives, including Digest (#5182).
     expect(goFixtures?.body).toContain(
       'go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops'
@@ -4698,7 +4709,7 @@ describe('required CI gate', () => {
       "if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'"
     );
     expect(workflow).toContain('actions/cache/save@v4');
-    expect(workflow).toContain('shared-key: native-rust\n          save-if: false');
+    expect(workflow).not.toMatch(/colab-rust-reference|matrix\.colab|native-rust|install-ci-rust/);
     // One job builds what the served and acceptance jobs run (#6938 CI step 1); they never build.
     const binaries = job('colab-binaries');
     expect(binaries).toContain('needs: changes');
@@ -4708,16 +4719,10 @@ describe('required CI gate', () => {
     );
     // Neither a label edit nor a newer head cancels the build a running wave downloads from.
     expect(binaries).not.toContain('concurrency:');
-    // tmt-colab embeds the app it was built beside, the one the shards serve and compare.
-    expect(binaries).toContain(
-      'TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist'
-    );
     expect(binaries).toContain('runs-on: ubuntu-24.04');
     expect(binaries).toContain('permissions:\n      contents: read');
     expect(binaries).toContain('persist-credentials: false');
     expect(binaries).not.toContain('CARGO_BUILD_JOBS:');
-    expect(binaries).toContain('sh scripts/install-ci-rust.sh 1.97.0 --profile minimal');
-    expect(binaries).toContain('shared-key: native-rust\n          save-if: false');
     expect(binaries).not.toContain('actions/cache/save');
     const appBuild = binaries.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
     const nativeBuild = binaries.indexOf(
@@ -4725,55 +4730,9 @@ describe('required CI gate', () => {
     );
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
-    // Both implementations use the same Core, Remote, app and provider fixture.
-    const compare =
-      "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)";
-    expect(binaries.split('if: ' + compare)).toHaveLength(5);
-    const compareRust = new Function('github', 'inputs = {}', `return (${compare})`);
-    expect(compareRust({ event_name: 'pull_request' })).toBe(true);
-    expect(compareRust({ event_name: 'workflow_dispatch' })).toBe(true);
-    expect(compareRust({ event_name: 'workflow_dispatch' }, { release_cut: 'a'.repeat(40) })).toBe(
-      false
-    );
-    expect(compareRust({ event_name: 'schedule' })).toBe(false);
-    expect(compareRust({ event_name: 'push' })).toBe(false);
-    const arms = `colab: \${{ fromJSON((${compare}) && '["go","rust"]' || '["go"]') }}`;
-    for (const id of ['colab-served', 'colab-acceptance']) {
-      const leg = job(id);
-      expect(leg).toContain(arms);
-      expect(leg).toContain('fail-fast: false');
-      expect(leg).toMatch(/^      group: .*\$\{\{ matrix\.colab \}\}/m);
-    }
-    expect(binaries).toContain('reference_sha: ${{ steps.reference.outputs.sha }}');
-    expect(binaries).toContain('name: colab-rust-reference');
-    expect(binaries).toContain('sha256sum rust/target/debug/tmt-colab');
-    const referenceBuild = binaries.indexOf(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins'
-    );
-    expect(referenceBuild).toBeGreaterThan(appBuild);
-    const servedReference = job('colab-served');
-    expect(servedReference).toContain("- &download-colab-rust\n        if: matrix.colab == 'rust'");
-    expect(servedReference).toContain('name: colab-rust-reference');
-    const install = servedReference.slice(
-      servedReference.indexOf('- &install-colab-rust'),
-      servedReference.indexOf('# Last:')
-    );
-    expect(install).toContain("if: matrix.colab == 'rust'");
-    expect(install).toContain('REFERENCE_SHA: ${{ needs.colab-binaries.outputs.reference_sha }}');
-    const digest = install.indexOf(
-      `test "$(sha256sum "$reference" | cut -d' ' -f1)" = "$REFERENCE_SHA"`
-    );
-    expect(digest).toBeGreaterThan(0);
-    expect(
-      install.indexOf('install -m 0755 "$reference" go/bin/real-binaries/tmt-colab')
-    ).toBeGreaterThan(digest);
+    expect(binaries).not.toContain('cargo build');
     expect(job('colab-acceptance')).toContain(
-      '- *place-colab-binaries\n      - *download-colab-rust\n      - *install-colab-rust\n      - name: Record the tested source'
-    );
-    // Only the reference leg needs a Cargo build.
-    expect(binaries.match(/cargo build /g)).toHaveLength(1);
-    expect(binaries).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins\n'
+      '- *place-colab-binaries\n      - name: Record the tested source'
     );
     expect(binaries).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
     expect(binaries).toContain(
@@ -4930,9 +4889,7 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('"${files[@]}"');
     expect(acceptance).not.toContain('--shard=');
     expect(acceptance).toContain('-${{ matrix.shard }}\n      # A label edit must never cancel');
-    expect(acceptance).toContain(
-      'name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}'
-    );
+    expect(acceptance).toContain('name: colab-acceptance-results-${{ matrix.shard }}');
     expect(acceptance).not.toContain('continue-on-error');
     expect(acceptance).not.toContain('|| true');
     const upload = acceptance.slice(
