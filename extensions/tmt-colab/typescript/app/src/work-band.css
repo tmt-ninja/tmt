@@ -337,7 +337,6 @@ a.work-row-title:hover {
 }
 .workspace:has(> .canvas-structured) > .page-mobile-title .page-meta-line {
   gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
-  align-items: baseline;
   font-size: var(--tmt-ui-ref-size-3);
   overflow-wrap: anywhere;
 }
@@ -447,6 +446,14 @@ a.work-row-title:hover {
 .page-meta-labels {
   max-inline-size: 100%;
 }
+/* Keep the pending Add label trigger and the loaded chip on the same row height. */
+.page-meta-tags > [data-tmt-ui] {
+  display: inline-flex;
+}
+.page-meta-tags .page-meta-add {
+  min-block-size: 26px;
+  line-height: 1.25;
+}
 .page-meta-owner,
 .page-meta-add {
   display: inline-flex;
@@ -550,7 +557,7 @@ a.work-row-title:hover {
     padding-inline-start: var(--page-meta-lead);
   }
   .page-meta-owner,
-  .page-meta-add {
+  .page-meta-tags .page-meta-add {
     min-height: 36px;
   }
   .page-meta-picker {
