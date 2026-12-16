@@ -263,12 +263,12 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 // Draw paints the whole frame at width × height. Like Animate, the output
 // remains valid through the next frame for the terminal diff.
 func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
-	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+	buffer := b.app.pulse.beginPaint(tui.NewRect(0, 0, width, height))
 	b.app.nowMS = nowMS()
 	if b.app.view == nil {
 		tab := b.app.tab
 		paintOpening(buffer, b.app.look, &tab)
-		return buffer
+		return b.app.pulse.publish(buffer)
 	}
 	if b.app.standalone.tick(time.Now()) {
 		b.app.syncTalkRunCard()

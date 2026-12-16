@@ -95,6 +95,21 @@ func solveTracks(width uint16, tracks []track) []fieldSlot {
 	return slots
 }
 
+// Agent columns depend only on the painted rectangle and label space.
+// A wheel step changes the visible rows but keeps this layout intact.
+type agentColumns struct {
+	area   tui.Rect
+	labels bool
+	slots  []fieldSlot
+}
+
+func (c *agentColumns) layout(area tui.Rect, labels bool) []fieldSlot {
+	if c.area != area || c.labels != labels {
+		*c = agentColumns{area, labels, agentsSlots(area, labels)}
+	}
+	return c.slots
+}
+
 // agentsSlots are the list's tracks within inside.
 func agentsSlots(inside tui.Rect, labels bool) []fieldSlot {
 	width := inside.Width
