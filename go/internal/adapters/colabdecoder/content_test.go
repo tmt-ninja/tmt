@@ -280,3 +280,38 @@ func assertBaselineReaped(t *testing.T, f childFixture) {
 	}
 	assertGone(t, pid)
 }
+
+func TestRebuildReplacedContent(t *testing.T) {
+	var inputs [][]byte
+	for i := 0; i < 2; i++ {
+		d, base, err := contentDoc(inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := object{"html": "<p>test</p>" + strings.Repeat(string(rune('a'+i)), 450000), "meta": object{"title": "Page"}}
+		updates, err := changeContent(d, inputs, base, next, updateBytes-1024)
+		if err != nil {
+			t.Fatal("change", i, err)
+		}
+		inputs = append(inputs, updates...)
+		d, _, err = contentDoc(inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(updates) < 2 {
+			t.Fatal("fixture needs chunked updates")
+		}
+		encoded, err := rebuildContent(d, inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, after, err := contentDoc([][]byte{encoded})
+		if err != nil || !reflect.DeepEqual(after, next) || !maps.Equal(replay.StateVector(), d.StateVector()) {
+			t.Fatal("rebuilt page or clocks changed", err)
+		}
+		again, err := rebuildContent(replay, [][]byte{encoded})
+		if err != nil || !bytes.Equal(again, encoded) {
+			t.Fatal("checkpoint was not stable", err)
+		}
+	}
+}

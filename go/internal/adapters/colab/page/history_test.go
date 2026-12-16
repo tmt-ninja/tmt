@@ -1,6 +1,7 @@
 package page
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -31,8 +32,13 @@ func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
 	before := read()
 	used, err := before.Usage(f.local.ID)
 	check(t, err)
+	candidate, err := f.Decoder.RebuildContent(before.streams[f.local.ID][colabstore.Content], nil)
+	check(t, err)
 	check(t, f.DiscardHistory(ctx, before, f.local, 1_700_000_000_000))
 	after := read()
+	if parts := after.streams[f.local.ID][colabstore.Content]; len(parts) != 1 || !bytes.Equal(parts[0], candidate.Merged) {
+		t.Fatal("stored checkpoint differs from the clock-preserving candidate")
+	}
 	if after.Content["html"] != before.Content["html"] || !equalMeta(after, before) {
 		t.Fatal("content changed")
 	}

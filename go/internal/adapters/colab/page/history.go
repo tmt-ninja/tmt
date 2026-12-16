@@ -14,7 +14,7 @@ import (
 // content another writer depends on.
 var ErrHistoryBlocked = colabstore.ErrDenied
 
-// DiscardHistory rebuilds the page's current content as one fresh update
+// DiscardHistory collects deleted content while retaining client clocks
 // and installs it as this writer's checkpoint, discarding the edits and
 // deleted text behind it. The current source, metadata, comments and
 // threads are kept; the rebuilt projection must equal the current one.
@@ -30,29 +30,12 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 		}
 	}
 	st := p.Streams[w.ID]
-	if st == nil || st.Last == 0 {
+	if st == nil || st.Last == 0 || len(v.streams[w.ID][colabstore.Content]) == 0 {
 		return ErrHistoryBlocked
 	}
-	chunks, err := o.Decoder.InitialUpdates(v.Content, stopped(ctx))
+	rebuilt, own, err := o.rebuildHistory(ctx, v, w.ID)
 	if err != nil {
 		return err
-	}
-	rebuilt, err := o.Decoder.Merge(string(colabstore.Content), chunks, stopped(ctx))
-	if err != nil {
-		return err
-	}
-	check, err := o.Decoder.Decode(colabdecoder.Batch{Namespace: string(colabstore.Content), Updates: [][]byte{rebuilt}}, stopped(ctx))
-	if err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(check.Projection, v.Content) {
-		return ErrInvalid
-	}
-	own := []byte{0, 0}
-	if parts := v.streams[w.ID][colabstore.Own]; len(parts) > 0 {
-		if own, err = o.Decoder.Merge(string(colabstore.Own), parts, stopped(ctx)); err != nil {
-			return err
-		}
 	}
 	c := writerContext(a, w, string(colabstore.Content))
 	c.StreamSeq, c.PrevHash = number(st.Last+1), st.Hash
@@ -85,3 +68,29 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 
 // StoredGzipBytes is the compressed size of everything the page stores.
 func (v *View) StoredGzipBytes() (int, error) { return v.compressed(nil, 0) }
+
+// A replacement must replay on its own and preserve every visible field.
+func (o *Owner) rebuildHistory(ctx context.Context, v *View, id string) ([]byte, []byte, error) {
+	result, err := o.Decoder.RebuildContent(v.streams[id][colabstore.Content], stopped(ctx))
+	if err != nil {
+		return nil, nil, err
+	}
+	if result.Projection != nil {
+		return nil, nil, ErrHistoryBlocked
+	}
+	rebuilt := result.Merged
+	check, err := o.Decoder.Decode(colabdecoder.Batch{Namespace: string(colabstore.Content), Updates: [][]byte{rebuilt}}, stopped(ctx))
+	if err != nil {
+		return nil, nil, err
+	}
+	if !reflect.DeepEqual(check.Projection, v.Content) {
+		return nil, nil, ErrInvalid
+	}
+	own := []byte{0, 0}
+	if parts := v.streams[id][colabstore.Own]; len(parts) > 0 {
+		if own, err = o.Decoder.Merge(string(colabstore.Own), parts, stopped(ctx)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return rebuilt, own, nil
+}
