@@ -37,7 +37,7 @@ import {
 const { extensionUpgradeOptions } = (await import(
   new URL('../../scripts/verify-native-extension-upgrade.mjs', import.meta.url).href
 )) as {
-  extensionUpgradeOptions: (args: string[]) => Record<string, string>;
+  extensionUpgradeOptions: (args: string[]) => Record<string, string | boolean>;
 };
 
 describe('extension verifier options', () => {
@@ -64,6 +64,11 @@ describe('extension verifier options', () => {
       'driver-manifest': 'driver-manifest',
       target: 'target',
     });
+  });
+  it('refuses the Colab store proof for another extension', () => {
+    expect(() => extensionUpgradeOptions([...base, '--colab-store'])).toThrow(
+      '--colab-store requires Colab'
+    );
   });
   it.each(['previous-product', 'previous-driver-archive', 'previous-driver-manifest'])(
     'refuses the retired --%s replacement option',
@@ -103,13 +108,15 @@ function release(
     targets = [TARGET],
   }: { draft?: boolean; sha?: string; digests?: boolean; targets?: string[] } = {}
 ): DraftRelease {
-  const product = tag.startsWith('tmt-digest-v')
-    ? 'digest'
-    : tag.startsWith('tmt-ops-v')
-      ? 'ops'
-      : tag.startsWith('tmt-driver-herdr-v')
-        ? 'driver-herdr'
-        : 'cli';
+  const product = tag.startsWith('tmt-colab-v')
+    ? 'colab'
+    : tag.startsWith('tmt-digest-v')
+      ? 'digest'
+      : tag.startsWith('tmt-ops-v')
+        ? 'ops'
+        : tag.startsWith('tmt-driver-herdr-v')
+          ? 'driver-herdr'
+          : 'cli';
   const asset = (name: string): DraftAsset => {
     const id = nextId++;
     const text = `${tag}:${name}`;
@@ -1202,6 +1209,24 @@ describe('fetchUpgrade and proveStaged', () => {
       expect(() => acceptanceApplicability(path.join(sourceRoot, 'missing-checkout'))).toThrow(
         'release-source checkout is missing'
       );
+    });
+  });
+
+  it('always proves the installed store handoff for staged Colab releases', () => {
+    const tag = 'tmt-colab-v0.1.0-alpha.4';
+    const { directory } = fetchInto('colab', tag, {
+      releases: [
+        ...releases,
+        release('tmt-colab-v0.1.0-alpha.3', { targets: TARGETS }),
+        release(tag, { draft: true, targets: TARGETS }),
+      ],
+    });
+    const { calls } = prove(directory, { product: 'colab', tag });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].script).toBe('verify-native-extension-upgrade.mjs');
+    expect(extensionUpgradeOptions(calls[0].args)).toMatchObject({
+      product: 'colab',
+      'colab-store': true,
     });
   });
 

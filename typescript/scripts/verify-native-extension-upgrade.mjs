@@ -30,13 +30,17 @@ const OPTIONS = [
 export function extensionUpgradeOptions(args) {
   const { values } = parseArgs({
     args,
-    options: Object.fromEntries(OPTIONS.map((name) => [name, { type: 'string' }])),
+    options: {
+      ...Object.fromEntries(OPTIONS.map((name) => [name, { type: 'string' }])),
+      'colab-store': { type: 'boolean' },
+    },
   });
   for (const name of OPTIONS) assert(values[name], `--${name} is required`);
   assert(
     ['ops', 'remote', 'colab', 'digest'].includes(values.product),
     'Only extension products have this proof'
   );
+  assert(!values['colab-store'] || values.product === 'colab', '--colab-store requires Colab');
   return values;
 }
 
@@ -172,7 +176,7 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
   });
   await withNativeArtifact(values['driver-archive'], driverArtifact, async (driverSource) => {
     const remoteTransition = product === 'remote' && process.env.TMT_REMOTE_CANDIDATE === 'true';
-    const seed = product === 'colab' ? seedColab : remoteTransition ? seedRemote : undefined;
+    const seed = values['colab-store'] ? seedColab : remoteTransition ? seedRemote : undefined;
     // Leave room for local extension sockets on Darwin.
     const root = fs.realpathSync(
       fs.mkdtempSync(
@@ -261,7 +265,7 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assert.equal(installedVersion(), current.version);
       assert.equal(releases(), 2);
       if (remoteTransition) console.log(`Remote rollback verified (${target})`);
-      if (product === 'colab') console.log(`Colab rollback verified (${target})`);
+      if (values['colab-store']) console.log(`Colab rollback verified (${target})`);
       console.log(
         `Extension upgrade verified: ${product} ${previous.version} -> ${current.version} (${target})`
       );
