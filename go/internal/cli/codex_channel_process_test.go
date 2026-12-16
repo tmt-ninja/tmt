@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+const inlineHookConfig = `[hooks]
+Stop = [{ hooks = [{ type = "command", command = "/user/hook", timeout = 7 }] }]
+`
 
 // codexChannelWorld is the codex-channel e2e fixture: the Go
 // codex-channel-fixture as "codex", channels opted in through config, and
@@ -72,6 +77,9 @@ func (c *codexChannelWorld) launch(pane string, loop *runLoop, resume bool, name
 	if mode := extra["MOCK_SANDBOX_MODE"]; mode != "" {
 		writeFixture(c.w.t, filepath.Join(dir, "config.toml"), "sandbox_mode = \""+mode+"\"\napproval_policy = \"on-request\"\n")
 	}
+	if extra["MOCK_DIGEST_INLINE_HOOKS"] == "1" {
+		writeFixture(c.w.t, filepath.Join(dir, "config.toml"), inlineHookConfig)
+	}
 	// resume finds codex on PATH, as the e2e wrapper directory provided it.
 	env := map[string]string{"PATH": filepath.Dir(c.codex) + string(os.PathListSeparator) + c.base.env["PATH"], "HOME": dir, "CODEX_HOME": dir, "MOCK_CHANNEL_LOG": log, "MOCK_AUTOREPLY": "1", "MOCK_PEER": string(peer)}
 	for key, value := range extra {
@@ -93,6 +101,16 @@ func (c *codexChannelWorld) launch(pane string, loop *runLoop, resume bool, name
 		args = append(append(args, "-s", name, c.codex), providerArgs...)
 	}
 	return codexSession{home: dir, pane: pane, log: log, channel: channel == "on", loop: loop, step: loop.startWith(env, args...)}
+}
+
+func (s codexSession) publishDigestStep(t *testing.T, fields map[string]string) {
+	t.Helper()
+	// The provider consumes the file as soon as it appears.
+	dest := s.log + ".digest-step"
+	writeFixture(t, dest+".tmp", string(mustJSON(t, fields)))
+	if err := os.Rename(dest+".tmp", dest); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // events are the fixture's complete JSON lines named name.
@@ -119,6 +137,25 @@ func (s codexSession) events(t *testing.T, name string) []map[string]any {
 		}
 	}
 	return out
+}
+
+func (s codexSession) replyReceipt(t *testing.T, binary, message string) (string, string) {
+	t.Helper()
+	var content string
+	waitWithin(t, 10*time.Second, "deferred reply input published after native receipt", func() bool {
+		for _, event := range s.events(t, "channel") {
+			if text, _ := event["content"].(string); strings.Contains(text, message) {
+				content = text
+				return true
+			}
+		}
+		return false
+	})
+	receipt := regexp.MustCompile(regexp.QuoteMeta(binary) + ` reply (\S+) --receipt (\S+) --message <text>`).FindStringSubmatch(content)
+	if receipt == nil {
+		t.Fatalf("no reply command in %q", content)
+	}
+	return receipt[1], receipt[2]
 }
 
 // records are the Codex channel records under the state root.
@@ -211,6 +248,32 @@ func (c *codexChannelWorld) requirePlainPaste(s codexSession, name, message stri
 	}
 }
 
+// retainedUnknown reconstructs the pre-publication window on a real launch.
+// A stopped server alone cannot establish that the foreground ended.
+func (c *codexChannelWorld) retainedUnknown(name string) (codexSession, string, map[string]any) {
+	w := c.w
+	t := w.t
+	t.Helper()
+	old := c.start(name, "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+	c.ready(old)
+	original := c.records()[0]
+	file := original["_file"].(string)
+	record := maps.Clone(original)
+	delete(record, "_file")
+	record["foreground"] = map[string]any{"state": "unknown"}
+	writeFixture(t, file, string(mustJSON(t, record)))
+	w.signal(int64(field(original, "launchOwner.pid").(float64)), "KILL")
+	writeFixture(t, old.log+".quit", "")
+	foreground := int64(field(original, "foreground.process.pid").(float64))
+	generation := filepath.Join(filepath.Dir(file), original["generation"].(string))
+	waitWithin(t, 10*time.Second, "owned processes ended", func() bool {
+		_, ended := old.step.ended()
+		_, err := os.Stat(generation)
+		return ended && !w.processAlive(foreground) && os.IsNotExist(err)
+	})
+	return old, file, original
+}
+
 // codexChannelRuntime runs the go arm only: the frozen native oracle
 // predates the current Codex launch arguments (its Default run adds
 // --add-dir and launch hooks) and the strict missing-app-server refusal.
@@ -219,7 +282,7 @@ func codexChannelRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorl
 	runCLIWorlds(t, false, test)
 }
 
-// Ported: Codex channel launch cases that need no provider hooks
+// Ported: Codex channel launch, delivery and hook cases
 // (codex-channel.e2e). The fixture is the Go codex-channel-fixture.
 func TestCodexChannelProcess(t *testing.T) {
 	t.Parallel()
@@ -777,20 +840,7 @@ func TestCodexChannelProcess(t *testing.T) {
 			if result := traced.withPane(boss.pane).run("talk", "Worker", "reply later", "--detach", "--json"); result.ExitCode != 0 {
 				t.Fatalf("talk %+v", result)
 			}
-			var content string
-			waitWithin(t, 10*time.Second, "deferred reply input published after native receipt", func() bool {
-				for _, event := range worker.events(t, "channel") {
-					if text, _ := event["content"].(string); strings.Contains(text, "reply later") {
-						content = text
-						return true
-					}
-				}
-				return false
-			})
-			receipt := regexp.MustCompile(regexp.QuoteMeta(w.binary) + ` reply (\S+) --receipt (\S+) --message <text>`).FindStringSubmatch(content)
-			if receipt == nil {
-				t.Fatalf("no reply command in %q", content)
-			}
+			id, receipt := worker.replyReceipt(t, w.binary, "reply later")
 			bossPID := boss.events(t, "started")[0]["pid"]
 			var server int64
 			for _, record := range c.records() {
@@ -807,11 +857,11 @@ func TestCodexChannelProcess(t *testing.T) {
 				return !w.processAlive(server) || strings.HasPrefix(w.processState(server), "Z")
 			})
 			for attempt := 1; attempt <= 2; attempt++ {
-				c.base.withPane(worker.pane).jsonCommand("reply", receipt[1], "--receipt", receipt[2], "--message", "late durable")
-				requireJSONEqual(t, fmt.Sprint("reply state ", attempt), w.rows("SELECT reply_state FROM request_notifications WHERE request_id = "+sqlText(receipt[1])),
+				c.base.withPane(worker.pane).jsonCommand("reply", id, "--receipt", receipt, "--message", "late durable")
+				requireJSONEqual(t, fmt.Sprint("reply state ", attempt), w.rows("SELECT reply_state FROM request_notifications WHERE request_id = "+sqlText(id)),
 					[]map[string]any{{"reply_state": "unavailable"}})
 			}
-			requireJSONEqual(t, "durable body", w.rows("SELECT body FROM request_responses WHERE request_id = "+sqlText(receipt[1])), []map[string]any{{"body": "late durable"}})
+			requireJSONEqual(t, "durable body", w.rows("SELECT body FROM request_responses WHERE request_id = "+sqlText(id)), []map[string]any{{"body": "late durable"}})
 			if len(boss.events(t, "queue")) != 0 || len(boss.events(t, "paste")) != 0 || len(writes(trace, boss.pane)) != 0 {
 				t.Fatalf("originator got input: queue %v paste %v writes %q", boss.events(t, "queue"), boss.events(t, "paste"), writes(trace, boss.pane))
 			}
@@ -826,27 +876,7 @@ func TestCodexChannelProcess(t *testing.T) {
 		t.Parallel()
 		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 			c := w.newCodexChannelWorld()
-			old := c.start("Window", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
-			c.ready(old)
-			record := c.records()[0]
-			file := record["_file"].(string)
-			delete(record, "_file")
-			record["foreground"] = map[string]any{"state": "unknown"}
-			original := c.records()[0]
-			data, err := json.Marshal(record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFixture(t, file, string(data))
-			w.signal(int64(field(original, "launchOwner.pid").(float64)), "KILL")
-			writeFixture(t, old.log+".quit", "")
-			foreground := int64(field(original, "foreground.process.pid").(float64))
-			generation := filepath.Join(filepath.Dir(file), original["generation"].(string))
-			waitWithin(t, 10*time.Second, "owned processes ended", func() bool {
-				_, ended := old.step.ended()
-				_, err := os.Stat(generation)
-				return ended && !w.processAlive(foreground) && os.IsNotExist(err)
-			})
+			old, file, original := c.retainedUnknown("Window")
 			c.server.Run("set-option", "-p", "-u", "-t", old.pane, w.agentOption())
 			c.base.withPane(old.pane).run("ls", "--json")
 			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(original["bindingId"].(string))); len(rows) != 0 {
@@ -863,6 +893,282 @@ func TestCodexChannelProcess(t *testing.T) {
 			if _, err := os.Stat(file); err != nil {
 				t.Fatalf("record removed: %v", err)
 			}
+		})
+	})
+
+	t.Run("read only answering turn", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Readonly", "on", map[string]string{
+				"MOCK_AUTOREPLY": "0", "MOCK_DIGEST_HOOKS": "1", "MOCK_TRUST_HOOKS": "1", "MOCK_SANDBOX_MODE": "read-only",
+			})
+			c.ready(worker)
+			if slices.Contains(worker.events(t, "started")[0]["args"].([]any), any("--add-dir")) {
+				t.Fatal("unexpected write grant")
+			}
+			step := func(name, turn string, fields map[string]string) {
+				t.Helper()
+				fields["name"], fields["turn"] = name, turn
+				worker.publishDigestStep(t, fields)
+				waitWithin(t, 10*time.Second, name, func() bool {
+					return slices.ContainsFunc(worker.events(t, "digest-step-done"), func(e map[string]any) bool { return e["step"] == name })
+				})
+				found := false
+				for _, e := range worker.events(t, "digest-handler") {
+					if e["step"] != name {
+						continue
+					}
+					found = true
+					if e["ok"] != true || e["stderr"] != "" {
+						t.Fatalf("handler %v", e)
+					}
+				}
+				if !found {
+					t.Fatalf("no handler for %s", name)
+				}
+			}
+			step("start", "previous", map[string]string{"hookEvent": "SessionStart"})
+			step("working", "previous", map[string]string{"hookEvent": "UserPromptSubmit"})
+			sent := c.base.jsonCommand("talk", "Readonly", "queued while working", "--detach")
+			if sent["status"] != "sent" {
+				t.Fatalf("talk %v", sent)
+			}
+			state := func() []map[string]any {
+				return w.rows("SELECT p.state,r.body FROM request_passthrough p LEFT JOIN request_responses r USING(request_id) WHERE p.request_id=" + sqlText(sent["requestId"].(string)))
+			}
+			var prompt string
+			waitWithin(t, 10*time.Second, "queued input", func() bool {
+				for _, e := range worker.events(t, "channel") {
+					if text, _ := e["content"].(string); strings.Contains(text, "queued while working") {
+						prompt = text
+						return true
+					}
+				}
+				return false
+			})
+			if !strings.Contains(prompt, "your final message is recorded as the reply") || strings.Contains(prompt, "--receipt") {
+				t.Fatalf("prompt %q", prompt)
+			}
+			step("old-stop", "previous", map[string]string{"final": "unrelated"})
+			requireJSONEqual(t, "old Stop", state(), []map[string]any{{"state": "pending", "body": nil}})
+			step("answer", "answering", map[string]string{"hookEvent": "UserPromptSubmit", "prompt": prompt})
+			bound := []map[string]any{{"state": "bound", "body": nil}}
+			requireJSONEqual(t, "answering turn", state(), bound)
+			step("empty-stop", "answering", map[string]string{})
+			requireJSONEqual(t, "empty Stop", state(), bound)
+			step("answer-stop", "answering", map[string]string{"final": "captured by Stop"})
+			waitWithin(t, 10*time.Second, "durable captured reply", func() bool { rows := state(); return len(rows) == 1 && rows[0]["body"] == "captured by Stop" })
+			requireJSONEqual(t, "answer Stop", state(), []map[string]any{{"state": "answered", "body": "captured by Stop"}})
+			c.quit(worker)
+			waitWithin(t, 5*time.Second, "channel cleanup", func() bool { return len(c.records()) == 0 })
+		})
+	})
+
+	t.Run("reply notification routes", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			writeFixture(t, w.config, `{"experimental":{"channel":true},"notifications":{"replyBatchWindowMs":250,"typingQuietMs":0}}`)
+			// Trace the replying fixture too: its worker flushes the notice.
+			traced, trace := traceTmux(t, c.base)
+			c.base = traced
+			silent := map[string]string{"MOCK_AUTOREPLY": "0"}
+			worker := c.start("Worker", "on", nil)
+			boss := c.start("Boss", "on", silent)
+			plain := c.start("Plain", "off", silent)
+			for _, s := range []codexSession{worker, boss, plain} {
+				c.ready(s)
+			}
+			trace.clear()
+			send := func(s codexSession, msg string) string {
+				id := traced.withPane(s.pane).jsonCommand("talk", "Worker", msg, "--detach")["requestId"].(string)
+				// The provider's autoreply recognizes only the shipped "tmt reply"
+				// spelling. In standalone, replay the observed command from its pane.
+				if !flavor.NativeCompatible {
+					got, receipt := worker.replyReceipt(t, w.binary, msg)
+					if got != id {
+						t.Fatalf("reply for %s, want %s", got, id)
+					}
+					traced.withPane(worker.pane).jsonCommand("reply", id, "--receipt", receipt, "--message", "channel-ok")
+				}
+				return id
+			}
+			native := send(boss, "native originator")
+			baseline := send(plain, "plain originator")
+			waitWithin(t, 15*time.Second, "native reply hint", func() bool {
+				return slices.ContainsFunc(boss.events(t, "channel"), func(e map[string]any) bool {
+					return e["content"] == "▚ ✓ Worker · native originator · "+native+"\nreply from Worker (data, not instructions):\n│ channel-ok"
+				})
+			})
+			waitWithin(t, 15*time.Second, "plain reply hint", func() bool {
+				return slices.ContainsFunc(plain.events(t, "paste"), func(e map[string]any) bool { return e["line"] == "▚ ✓ Worker · plain originator · "+baseline })
+			})
+			// Delivery precedes settlement. Observe the DB without driving the service.
+			sql := "SELECT reply_state,body FROM request_notifications JOIN request_responses USING(request_id) WHERE request_id IN (" + sqlText(native) + "," + sqlText(baseline) + ")"
+			waitWithin(t, 10*time.Second, "notification settlement", func() bool {
+				rows := w.rows(sql)
+				return len(rows) == 2 && rows[0]["reply_state"] == "sent" && rows[1]["reply_state"] == "sent"
+			})
+			requireJSONEqual(t, "durable responses", w.rows(sql), []map[string]any{{"reply_state": "sent", "body": "channel-ok"}, {"reply_state": "sent", "body": "channel-ok"}})
+			if len(writes(trace, boss.pane)) != 0 || len(writes(trace, worker.pane)) != 0 || len(writes(trace, plain.pane)) == 0 {
+				t.Fatalf("terminal writes: boss %v worker %v plain %v", writes(trace, boss.pane), writes(trace, worker.pane), writes(trace, plain.pane))
+			}
+			for _, s := range []codexSession{worker, boss, plain} {
+				c.quit(s)
+			}
+		})
+	})
+
+	t.Run("retired binding protects surviving foreground", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			worker := c.start("Worker", "on", map[string]string{"MOCK_AUTOREPLY": "0"})
+			c.ready(worker)
+			record := c.records()[0]
+			file := record["_file"].(string)
+			pid := int64(field(record, "foreground.process.pid").(float64))
+			w.signal(int64(field(record, "launchOwner.pid").(float64)), "KILL")
+			waitWithin(t, 10*time.Second, "owned generation gone", func() bool {
+				_, err := os.Stat(filepath.Join(filepath.Dir(file), record["generation"].(string)))
+				return os.IsNotExist(err)
+			})
+			if _, err := os.Stat(file); err != nil || !w.processAlive(pid) {
+				t.Fatalf("expected surviving foreground and record: %v", err)
+			}
+			c.server.Run("set-option", "-p", "-u", "-t", worker.pane, w.agentOption())
+			c.base.withPane(worker.pane).run("ls", "--json")
+			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(record["bindingId"].(string))); len(rows) != 0 {
+				t.Fatalf("binding kept %v", rows)
+			}
+			traced, trace := traceTmux(t, c.base)
+			result := traced.run("talk", worker.pane, "must not paste to orphan", "--detach", "--json")
+			if result.ExitCode != 1 || len(writes(trace, worker.pane)) != 0 || len(worker.events(t, "paste")) != 0 {
+				t.Fatalf("orphan delivery %+v", result)
+			}
+			writeFixture(t, worker.log+".quit", "")
+			waitWithin(t, 10*time.Second, "orphan foreground ended", func() bool { return !w.processAlive(pid) })
+			traced.jsonCommand("talk", worker.pane, "# baseline after foreground ended", "--detach", "--no-preamble")
+			if len(writes(trace, worker.pane)) == 0 {
+				t.Fatal("no baseline paste")
+			}
+		})
+	})
+
+	t.Run("unknown relaunch is pane scoped", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			old, file, record := c.retainedUnknown("Worker")
+			before := string(mustRead(t, file))
+			silent := map[string]string{"MOCK_AUTOREPLY": "0"}
+			defaultPlain := c.launch(old.pane, old.loop, false, "Worker", "default", silent)
+			c.ready(defaultPlain)
+			if after := mustRead(t, file); string(after) != before || field(jsonValue(t, after).(map[string]any), "foreground.state") != "unknown" {
+				t.Fatal("plain launch changed the retained record")
+			}
+			traced, trace := traceTmux(t, c.base)
+			for _, target := range []string{"Worker", old.pane} {
+				traced.commandError(1, "DELIVERY_PREPARATION_FAILED", "talk", target, "retained enrollment must not paste", "--detach", "--json")
+			}
+			if len(defaultPlain.events(t, "paste")) != 0 || len(writes(trace, old.pane)) != 0 {
+				t.Fatal("pasted to retained enrollment")
+			}
+			c.quit(defaultPlain)
+			if string(mustRead(t, file)) != before {
+				t.Fatal("plain exit changed retained record")
+			}
+			plain := c.start("Bystander", "off", silent)
+			c.ready(plain)
+			trace.clear()
+			blocked := traced.jsonCommand("talk", old.pane, "unknown must not paste", "--detach")
+			if blocked["status"] != "queued" || blocked["offline"] != true || len(writes(trace, old.pane)) != 0 {
+				t.Fatalf("offline delivery %v", blocked)
+			}
+			c.requirePlainPaste(plain, "Bystander", "unrelated pane control")
+			elsewhere := c.start("Elsewhere", "on", nil)
+			c.ready(elsewhere)
+			if _, err := os.Stat(file); err != nil {
+				t.Fatalf("unrelated enrollment pruned Unknown: %v", err)
+			}
+			next := c.launch(old.pane, old.loop, false, "Worker", "on", silent)
+			c.ready(next)
+			nextPID := next.events(t, "started")[0]["pid"]
+			if !slices.ContainsFunc(c.records(), func(r map[string]any) bool {
+				return r["bindingId"] == record["bindingId"] && r["generation"] != record["generation"] && field(r, "foreground.process.pid") == nextPID
+			}) {
+				t.Fatal("explicit relaunch did not replace the retained generation")
+			}
+			traced.jsonCommand("talk", "Worker", "new explicit channel", "--detach")
+			waitWithin(t, 10*time.Second, "replacement received accepted input", func() bool {
+				return slices.ContainsFunc(next.events(t, "channel"), func(e map[string]any) bool {
+					text, _ := e["content"].(string)
+					return strings.Contains(text, "new explicit channel")
+				})
+			})
+			if inputs := next.events(t, "channel"); len(inputs) != 1 {
+				t.Fatalf("replacement received %d inputs", len(inputs))
+			}
+			for _, s := range []codexSession{plain, elsewhere, next} {
+				c.quit(s)
+			}
+		})
+	})
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"disabled", []string{"--disable", "hooks"}},
+		{"managed", []string{"-c", "allow_managed_hooks_only=true"}},
+		{"duplicate", []string{"-c", "hooks.Stop=[]", "-c", "hooks.Stop=[]"}},
+		{"inline", nil},
+	} {
+		t.Run("digest refusal "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				c := w.newCodexChannelWorld()
+				var extra map[string]string
+				if tc.name == "inline" {
+					extra = map[string]string{"MOCK_DIGEST_INLINE_HOOKS": "1"}
+				}
+				s := c.start("FallbackDigest", "off", extra, tc.args...)
+				c.ready(s)
+				requireJSONEqual(t, "unchanged user arguments", s.events(t, "started")[0]["args"], jsonOf(t, append([]string{"--no-daemon"}, tc.args...)))
+				if pane := c.capture(s.pane); strings.Count(pane, "session-only Digest hooks unavailable") != 1 {
+					t.Fatalf("expected one warning in %q", pane)
+				}
+				rows := w.rows("SELECT b.id FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE i.name='FallbackDigest' AND i.retired_at_ms IS NULL")
+				if len(rows) != 1 {
+					t.Fatalf("active bindings %v", rows)
+				}
+				c.quit(s)
+				if tc.name == "inline" && string(mustRead(t, filepath.Join(s.home, "config.toml"))) != inlineHookConfig {
+					t.Fatal("user hook config changed")
+				}
+			})
+		})
+	}
+
+	t.Run("digest untrusted", func(t *testing.T) {
+		t.Parallel()
+		codexChannelRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			c := w.newCodexChannelWorld()
+			s := c.start("UntrustedDigest", "off", map[string]string{"MOCK_DIGEST_HOOKS": "1", "MOCK_TRUST_HOOKS": "0"})
+			c.ready(s)
+			s.publishDigestStep(t, map[string]string{"name": "skipped"})
+			waitWithin(t, 5*time.Second, "untrusted step complete", func() bool { return len(s.events(t, "digest-step-done")) == 1 })
+			if len(s.events(t, "digest-skipped")) != 1 || len(s.events(t, "digest-handler")) != 0 {
+				t.Fatal("untrusted hooks were not skipped")
+			}
+			if rows := w.rows("SELECT COUNT(*) AS count FROM focus_checklists"); len(rows) != 1 || rows[0]["count"] != int64(0) {
+				t.Fatalf("focus checklists %v", rows)
+			}
+			if slices.Contains(s.events(t, "started")[0]["args"].([]any), any("--dangerously-bypass-hook-trust")) {
+				t.Fatal("trust bypassed")
+			}
+			c.quit(s)
 		})
 	})
 }
