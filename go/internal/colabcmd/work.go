@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -184,10 +185,14 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 			positional = append(positional, name)
 			continue
 		}
-		if _, duplicate := flags[name]; duplicate || len(args) == 0 {
+		name, value, joined := strings.Cut(name, "=")
+		if _, duplicate := flags[name]; duplicate || (!joined && len(args) == 0) {
 			return colabstore.ErrInvalid
 		}
-		flags[name], args = args[0], args[1:]
+		if !joined {
+			value, args = args[0], args[1:]
+		}
+		flags[name] = value
 	}
 	allowed := map[string][]string{
 		"subpage attach": {"--before", "--expected-revision"}, "subpage move": {"--before", "--expected-revision"},
@@ -204,6 +209,18 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 	for name := range flags {
 		if !slices.Contains(allowed, name) {
 			return colabstore.ErrInvalid
+		}
+	}
+	if group == "summary" && verb == "set" {
+		for i, limit := range []int{24, 60} {
+			name := fmt.Sprintf("--line%d", i+1)
+			value, ok := flags[name]
+			if !ok {
+				return fmt.Errorf("%w: summary set requires both --line1 and --line2", errInputInvalid)
+			}
+			if utf8.RuneCountInString(value) > limit {
+				return fmt.Errorf("%w: %s allows at most %d characters.", errInputInvalid, name, limit)
+			}
 		}
 	}
 	var id string
@@ -239,9 +256,6 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 	action := group + "." + verb
 	switch action {
 	case "summary.set":
-		if flags["--line1"] == "" && flags["--line2"] == "" {
-			return colabstore.ErrInvalid
-		}
 		body["line1"], body["line2"] = flags["--line1"], flags["--line2"]
 	case "summary.clear":
 	case "subpage.create":
@@ -330,4 +344,95 @@ func (c *command) reclaim(ctx context.Context, selector string, args []string) e
 		return err
 	}
 	return c.print(report)
+}
+
+type orderConflict struct{ current colabstore.ProjectOrder }
+
+func (e *orderConflict) Error() string {
+	return "The project order changed. Read the current order before moving the item."
+}
+
+func (c *command) order(ctx context.Context, args []string) error {
+	if len(args) < 3 || args[0] != "order" {
+		return errInputInvalid
+	}
+	req := serve.OrderRequest{Project: args[2]}
+	switch args[1] {
+	case "show":
+		if len(args) != 3 {
+			return errInputInvalid
+		}
+	case "move":
+		if len(args) < 5 || args[3] == "" {
+			return errInputInvalid
+		}
+		req.Item = args[3]
+		req.Revision = -1
+		for args = args[4:]; len(args) > 0; {
+			key, val, joined := strings.Cut(args[0], "=")
+			args = args[1:]
+			if !joined && (key == "--revision" || key == "--before") {
+				if len(args) == 0 {
+					return errInputInvalid
+				}
+				val, args = args[0], args[1:]
+			}
+			switch {
+			case key == "--revision" && req.Revision < 0:
+				rev, err := strconv.ParseInt(val, 10, 64)
+				if err != nil || rev < 0 {
+					return errInputInvalid
+				}
+				req.Revision = rev
+			case key == "--before" && val != "" && req.Position == "":
+				req.Position, req.Before = "before", val
+			case (key == "--last" || key == "--unrank") && !joined && req.Position == "":
+				req.Position = key[2:]
+			default:
+				return errInputInvalid
+			}
+		}
+		if req.Position == "" || req.Revision < 0 {
+			return errInputInvalid
+		}
+	default:
+		return errInputInvalid
+	}
+	reply, err := serve.WorkOrder(ctx, c.root, c.exe, req)
+	if err != nil {
+		return err
+	}
+	if reply.Conflict {
+		return &orderConflict{reply.Current}
+	}
+	out := object{"revision": reply.Current.Revision, "items": reply.Current.Items}
+	if req.Item == "" {
+		if len(reply.Details) != len(reply.Current.Items) {
+			return serve.ErrUnavailable
+		}
+		if reply.Details == nil {
+			reply.Details = []object{}
+		}
+		out["itemDetails"] = reply.Details
+	} else if reply.Current.Revision == req.Revision {
+		out["changed"] = false
+	}
+	if c.json {
+		return c.print(out)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "WORK ORDER\n  project   %s\n  revision  %d\n", req.Project, reply.Current.Revision)
+	for i, id := range reply.Current.Items {
+		label := id
+		if req.Item == "" {
+			detail := reply.Details[i]
+			label = fmt.Sprintf("%s %s", detail["number"], detail["title"])
+		}
+		fmt.Fprintf(&b, "  item      %d. %s\n", i+1, label)
+	}
+	if out["changed"] == false {
+		b.WriteString("  result    Order unchanged.\n")
+	}
+	_, err = fmt.Fprint(c.out, b.String())
+	return err
 }
