@@ -14,6 +14,7 @@ type PagePolicy struct {
 	Epoch                                           uint64
 	Link, Public, CurrentHistory, Archived, Deleted bool
 	RetentionDays                                   *uint64
+	RetentionSet                                    bool
 	Baseline                                        *BaselineDescriptor
 }
 
@@ -48,6 +49,7 @@ func (p *PagePolicy) apply(page string, s VerifiedStatement) error {
 		}
 	case StatementRetention:
 		if v.PageID == page {
+			p.RetentionSet = true
 			p.RetentionDays = nil
 			if string(v.Days) != "null" {
 				var days uint64

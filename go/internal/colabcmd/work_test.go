@@ -2,6 +2,7 @@ package colabcmd
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 func TestSubpageCreateAttachAndSummary(t *testing.T) {
@@ -242,6 +245,102 @@ func TestAgentHookOnlyMarksIdentityOrRoomChanges(t *testing.T) {
 		out.Reset()
 		if status := Run([]string{"__tmt-hooks", "1", "observe"}, strings.NewReader(input), &out, &out, nil); status != want || out.Len() != 0 {
 			t.Fatal(status, want, out.String())
+		}
+	}
+}
+
+func TestListStateAndExpiry(t *testing.T) {
+	c, run := testLocalCommand(t)
+	setting := func(args ...string) any {
+		t.Helper()
+		buf := c.out.(*bytes.Buffer)
+		buf.Reset()
+		if err := c.settings(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		var value object
+		if err := json.Unmarshal(buf.Bytes(), &value); err != nil {
+			t.Fatal(err)
+		}
+		return value["pageExpiryDays"]
+	}
+	if setting("page-expiry") != float64(180) {
+		t.Fatal("missing default")
+	}
+	if _, err := os.Stat(c.root + "/colab"); !os.IsNotExist(err) {
+		t.Fatal("read created state", err)
+	}
+	for _, args := range [][]string{{"agent-pages"}, {"open", "yes"}, {"page-expiry", "0"}, {"page-expiry", "3651"}, {"page-expiry", "+1"}, {"bogus", "off"}} {
+		if err := c.settings(t.Context(), args); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	create := func(title string) string {
+		return run("page", "create", "--title", title, "--project", "Plan", "--no-open")["pageId"].(string)
+	}
+	a, b, d := create("First"), create("Second"), create("Third")
+	run("page", "state", b, "in-progress")
+	run("page", "state", d, "done")
+	for state, id := range map[string]string{"todo": a, "in-progress": b, "done": d} {
+		out := run("list", "--project=Plan", "--state", state, "--work")
+		rows := out["pages"].([]any)
+		if len(rows) != 1 || rows[0].(object)["pageId"] != id || rows[0].(object)["state"] != state || len(out["stateUnavailable"].([]any)) != 0 {
+			t.Fatal(out)
+		}
+	}
+	for _, args := range [][]string{{"ls", "--state", "open"}, {"ls", "--expiring", "--expiring"}, {"ls", "--state=done", "--state", "todo"}} {
+		if err := c.local(t.Context(), args); !errors.Is(err, errInputInvalid) {
+			t.Fatal(args, err)
+		}
+	}
+	expiring := func() []any { return run("ls", "--expiring", "--archived")["pages"].([]any) }
+	if len(expiring()) != 0 {
+		t.Fatal("default expires within a week")
+	}
+	setting("page-expiry", "7")
+	if setting("page-expiry") != float64(7) || len(expiring()) != 3 {
+		t.Fatal("seven-day setting ignored")
+	}
+	retain := func(id string, days any) {
+		raw, err := json.Marshal(object{"pageId": id, "days": days})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = serve.Manage(t.Context(), c.root, c.exe, serve.Management{ID: newID(), Page: id, Operation: "retention.set", Payload: base64.RawURLEncoding.EncodeToString(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	retain(a, nil)
+	retain(b, 1)
+	run("archive", d, "--yes")
+	if got := run("ls", "--archived", "--state=done"); fmt.Sprint(got["stateUnavailable"]) != fmt.Sprint([]string{d}) || len(got["pages"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+	for _, settingValue := range []string{"7", "off", "default"} {
+		setting("page-expiry", settingValue)
+		rows := expiring()
+		if len(rows) != 1 {
+			t.Fatal(settingValue, rows)
+		}
+		row := rows[0].(object)
+		if row["pageId"] != b || row["archiveAfterDays"] != float64(1) || row["archiveAtMs"].(float64)-row["lastActivityAtMs"].(float64) != dayMS {
+			t.Fatal(row)
+		}
+	}
+}
+
+func TestArchiveDeadline(t *testing.T) {
+	days, active := uint64(7), int64(123)
+	p := colabstore.CatalogPage{Activity: &active}
+	r := listRow(p, &days)
+	if !r.expiring(active+7*dayMS) || r.expiring(active+7*dayMS-1) || !r.expiring(active+9*dayMS) {
+		t.Fatal(r)
+	}
+	huge := uint64(colabmodel.MaxTimestamp)
+	for _, p := range []colabstore.CatalogPage{{}, {Activity: &active, Archived: true}, {Activity: &active, RetentionSet: true}, {Activity: &active, RetentionSet: true, Retention: &huge}} {
+		if r := listRow(p, &days); r.Due != nil {
+			t.Fatal(r)
 		}
 	}
 }
