@@ -584,3 +584,29 @@ func (s *Store) RecordedTransition(ctx context.Context, operation string, digest
 	defer tx.Rollback()
 	return recordedTransition(ctx, tx, operation, digest)
 }
+
+// RecordedPolicy checks the original signed selection. A public share
+// contains published epoch keys that cannot be rebuilt from today's page.
+func (s *Store) RecordedPolicy(ctx context.Context, key *Keyring, operation string, expected uint64, page, action, mode string) ([]byte, error) {
+	var raw, digest []byte
+	err := s.db.QueryRowContext(ctx, "SELECT outcome,digest FROM owner_operations WHERE id=? AND publication_kind IS NULL", operation).Scan(&raw, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	var receipt struct{ Statements []json.RawMessage }
+	if json.Unmarshal(raw, &receipt) != nil || len(receipt.Statements) == 0 {
+		return nil, ErrConflict
+	}
+	stmt, err := colabmodel.ParseStatementJSON(receipt.Statements[0])
+	if err != nil || !stmt.MatchesPolicy(page, action, mode) {
+		return nil, ErrConflict
+	}
+	want, err := stmt.TransitionDigest(key.space, operation, expected, page)
+	if err != nil || !slices.Equal(want[:], digest) {
+		return nil, ErrConflict
+	}
+	return raw, nil
+}

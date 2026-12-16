@@ -441,12 +441,10 @@ func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
 	return spec, nil
 }
 
-// changeLink applies link.add or link.remove (with an optional replacement)
-// under the held writer and hub locks, then rechecks every open scope.
-func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+func linkSelection(m Management, payload []byte) (string, *colabstore.LinkSpec, uint64, error) {
 	expected, ok := colabmodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 64<<10 {
-		return nil, colabstore.ErrInvalid
+		return "", nil, 0, colabstore.ErrInvalid
 	}
 	var remove string
 	var add *colabstore.LinkSpec
@@ -454,10 +452,10 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if m.Operation == "link.add" {
 		var l linkPayload
 		if strict(payload, &l) != nil {
-			return nil, colabstore.ErrInvalid
+			return "", nil, 0, colabstore.ErrInvalid
 		}
 		if add, err = l.spec(m.Page); err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 	} else {
 		var r struct {
@@ -466,14 +464,24 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 			Replacement *linkPayload `json:"replacement"`
 		}
 		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
-			return nil, colabstore.ErrInvalid
+			return "", nil, 0, colabstore.ErrInvalid
 		}
 		remove = r.LinkID
 		if r.Replacement != nil {
 			if add, err = r.Replacement.spec(m.Page); err != nil {
-				return nil, err
+				return "", nil, 0, err
 			}
 		}
+	}
+	return remove, add, expected, nil
+}
+
+// changeLink applies link.add or link.remove (with an optional replacement)
+// under the held writer and hub locks, then rechecks every open scope.
+func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (any, error) {
+	remove, add, expected, err := linkSelection(m, payload)
+	if err != nil {
+		return nil, err
 	}
 	if add != nil {
 		defer clear(add.Seed[:])
