@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"reflect"
 	"strings"
@@ -179,7 +180,7 @@ func templateAssets(t *testing.T) fstest.MapFS {
 	files := fstest.MapFS{}
 	for _, tpl := range colabschema.BuiltInTemplates() {
 		name := "templates/" + tpl.Name + ".html"
-		data, err := os.ReadFile("../../../extensions/tmt-colab/rust/tmt-colab/" + name)
+		data, err := builtInTemplateFiles.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,6 +306,27 @@ func TestTemplateOwnerRechecksCopy(t *testing.T) {
 	for _, args := range [][]string{{"--template", "starter"}, {"--html", "--reason", "Test", "--template", "starter", "--layout", "column"}, {"--html", "--reason", "Test", "--template", "starter", "--file", "-"}} {
 		if err := c.local(t.Context(), append([]string{"page", "create", "--title", "Invalid"}, args...)); err == nil {
 			t.Fatal(args)
+		}
+	}
+}
+
+func TestEmbeddedTemplatesMatchCatalog(t *testing.T) {
+	files, err := builtInTemplateFiles.ReadDir("templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := colabschema.BuiltInTemplates()
+	if len(files) != len(catalog) {
+		t.Fatalf("embedded %d templates for %d catalog entries", len(files), len(catalog))
+	}
+	for _, entry := range catalog {
+		name := "templates/" + entry.Name + ".html"
+		html, err := fs.ReadFile(commandAssets{fstest.MapFS{}}, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bytes.TrimSpace(html)) == 0 {
+			t.Errorf("%s is empty", name)
 		}
 	}
 }
