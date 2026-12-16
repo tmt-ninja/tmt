@@ -115,6 +115,18 @@ exit "$STATUS"
         });
       expect(read(hint)).toBe('ok');
       expect(read(hint, ['api', endpoint])).toBe('ok');
+      const files = ['api', '--method', 'GET', endpoint + '/files?per_page=100&page=1'];
+      expect(read(hint, files)).toBe('ok');
+      expect(read(hint, ['api', endpoint + '/reviews'])).toBe('ok');
+      expect(read(hint, ['api', endpoint + '?page=1'])).toBe('ok');
+      expect(() => read(hint.replace('/7916 ', '/7917 '), files)).toThrow('unexpected diagnostics');
+      expect(() => read(hint + 'warning\n', files)).toThrow(
+        'unexpected diagnostics: gh api: warning'
+      );
+      expect(() => read(hint, ['api', '--method', 'POST', endpoint + '/reviews'])).toThrow(
+        'unexpected diagnostics'
+      );
+      expect(() => read(hint, ['api', endpoint + 'extra/files'])).toThrow('unexpected diagnostics');
       expect(() => read(hint + 'warning\n')).toThrow('unexpected diagnostics: gh api: warning');
       for (const other of [
         'prefix ' + hint,
