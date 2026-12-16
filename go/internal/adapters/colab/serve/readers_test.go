@@ -171,10 +171,15 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	}
 	// It reads page files over its own object channel: the request reaches
 	// the channel (none is mounted here), not a denial.
-	send(c, "object", object{"requestId": id(71), "request": object{}})
-	if got := receive(t, c, "object-result"); got["result"].(object)["error"].(object)["code"] != "no-object-channel" {
-		t.Fatal(got)
+	checkObjectRead := func(conn *websocket.Conn, requestID string) {
+		t.Helper()
+		send(conn, "object", object{"requestId": requestID, "request": object{}})
+		got := receive(t, conn, "object-result")
+		if got["requestId"] != requestID || got["result"].(object)["error"].(object)["code"] != "no-object-channel" {
+			t.Fatal(got)
+		}
 	}
+	checkObjectRead(c, id(71))
 	// A reader stores nothing.
 	send(c, "savestatus", object{"operationId": id(70)})
 	if got := receive(t, c, "error"); got["code"] != "DENIED" {
@@ -208,6 +213,9 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	c2 := f.dialReader(t, second["token"].(string))
 	catchup(c2, second["principal"])
 	send(c2, "subscribe", object{"cursors": []any{}})
+	// Subscribe has no reply. Wait for the next ordered response so removal
+	// closes an idle reader instead of racing an in-flight request's DENIED.
+	checkObjectRead(c2, id(72))
 	f.manage(t, "link.remove", object{"linkId": link, "pages": []string{id(1)}, "replacement": nil})
 	readCtx, done := context.WithTimeout(t.Context(), 5*time.Second)
 	defer done()
