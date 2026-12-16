@@ -3,9 +3,11 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,8 +116,8 @@ func noRequests(t *testing.T, agents ...*mockAgent) {
 	}
 }
 
-// Ported: session-aware durable routing (session-routing.e2e). The
-// ended-shell case needs the Codex hook runtime and stays in TypeScript.
+// Ported: session-aware durable routing. TestSessionRoutingProcessRestart
+// exercises the ended shell with a fresh Codex listener.
 func TestSessionRoutingProcess(t *testing.T) {
 	t.Parallel()
 	// Ported: a detached request starts no timeout observer and its reply
@@ -380,5 +382,56 @@ func TestSessionRoutingProcess(t *testing.T) {
 			requireSubset(t, w.routingRows()[0], map[string]any{"wake_state": "unavailable", "reply_state": "not_attempted"})
 			noRequests(t, self, recipient)
 		})
+	})
+}
+
+// SessionEnd makes the retained shell unavailable. A fresh plain Codex
+// process can receive new work but must not receive the offline request.
+func TestSessionRoutingProcessRestart(t *testing.T) {
+	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
+		writeFixture(t, w.config, `{"notifications":{"replyBatchWindowMs":0,"typingQuietMs":0}}`)
+		p := w.providerScenario()
+		sender := p.owner()
+		sender.jsonCommand("name", "sender")
+		pane, home := p.shell(), t.TempDir()
+		hook := func(event string) map[string]any {
+			return map[string]any{"args": []string{"__hook", "codex"}, "input": map[string]any{"hook_event_name": event, "session_id": probeOldSession, "source": "startup", "reason": "other"}}
+		}
+		scenario, report := p.writeScenario("ended", []map[string]any{{"args": []string{"name", "receiver", "-s", "--json"}}, hook("SessionStart"), hook("SessionEnd")})
+		endedLog := strings.TrimSuffix(report, ".json") + ".log"
+		p.typeCommand(pane, p.paneEnv(home), endedLog, p.runtime["codex"], w.executable, scenario, report)
+		if p.exitStatus(endedLog) != "0" {
+			t.Fatal(string(mustRead(t, endedLog)))
+		}
+		results := readScenarioReport(t, report)
+		if len(results) != 3 {
+			t.Fatal(results)
+		}
+		for _, r := range results {
+			if r.Code == nil || *r.Code != 0 {
+				t.Fatal(r)
+			}
+		}
+		requireSubset(t, sender.jsonCommand("talk", "receiver", "DO_NOT_PASTE_OLD", "--timeout", "1"), map[string]any{"status": "queued", "offline": true})
+		if strings.Contains(p.server.Run("capture-pane", "-p", "-t", pane), "DO_NOT_PASTE_OLD") {
+			t.Fatal("offline request reached the shell")
+		}
+		scenario, report = p.writeScenario("restarted", []map[string]any{})
+		log := strings.TrimSuffix(report, ".json") + ".log"
+		p.typeCommand(pane, p.paneEnv(home), log, p.runtime["codex"], w.executable, scenario, report, "--listen")
+		waitWithin(t, 5*time.Second, "fresh runtime", func() bool { _, err := os.Stat(report); return err == nil })
+		requireSubset(t, sender.jsonCommand("talk", "receiver", "FRESH_ONLY", "--detach"), map[string]any{"status": "sent", "pane": pane})
+		input := strings.TrimSuffix(report, ".json") + ".input.json"
+		waitWithin(t, 5*time.Second, "fresh runtime paste", func() bool { _, err := os.Stat(input); return err == nil })
+		lines := jsonValue(t, mustRead(t, input)).([]any)
+		if !slices.Contains(lines, any("FRESH_ONLY")) || strings.Contains(fmt.Sprint(lines), "DO_NOT_PASTE_OLD") {
+			t.Fatal(lines)
+		}
+		if p.exitStatus(log) != "0" {
+			t.Fatal(string(mustRead(t, log)))
+		}
+		if rows := w.routingRows(); len(rows) != 2 || rows[0]["wake_state"] != "unavailable" || rows[1]["wake_state"] != "sent" {
+			t.Fatal(rows)
+		}
 	})
 }

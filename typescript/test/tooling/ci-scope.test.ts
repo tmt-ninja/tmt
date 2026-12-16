@@ -1715,7 +1715,12 @@ describe('component map', () => {
         'native-installation.test.ts',
         'uninstall.test.ts',
       ],
-      e2eFiles: ['ops.e2e.test.ts', 'ops-reminder.e2e.test.ts', 'claude-channel.e2e.test.ts'],
+      e2eFiles: [
+        'ops.e2e.test.ts',
+        'ops-chat.e2e.test.ts',
+        'ops-reminder.e2e.test.ts',
+        'claude-channel.e2e.test.ts',
+      ],
       unitTests: true,
     });
     const none = { nativeTests: [], e2eFiles: [], unitTests: false };
@@ -2683,7 +2688,8 @@ describe('CI diff and command integration', () => {
         scoped_native_tests:
           'ops.test.ts extension-install.test.ts extension-upgrade-proof.test.ts native-installation.test.ts uninstall.test.ts',
         scoped_unit_tests: 'true',
-        e2e_shard_1: 'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
+        e2e_shard_1:
+          'ops.e2e.test.ts ops-chat.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
         e2e_shard_2: '',
         e2e_shard_3: '',
       });
@@ -3299,7 +3305,7 @@ describe('CI diff and command integration', () => {
         e2e_shard_3: '',
       });
       expect(opsRun.outputs.e2e_shard_1).toBe(
-        'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
+        'ops.e2e.test.ts ops-chat.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
       );
       const opsPr = select([base, ops]).outputs;
       expect(opsPr.rust_tests).toBe('false');
