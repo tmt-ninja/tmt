@@ -152,7 +152,7 @@ func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
 	if err := configureWAL(ctx, conn); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;"); err != nil {
+	if err := checkFTS5(ctx, conn); err != nil {
 		return fmt.Errorf("SQLite runtime does not provide FTS5: %w", err)
 	}
 	if err := migrateThrough(ctx, conn, SchemaVersion); err != nil {
@@ -162,6 +162,29 @@ func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	return secureDatabaseFiles(path)
+}
+
+// Check registration on this connection without creating temporary tables on
+// every CLI invocation. ObserveProbe also exercises table creation.
+func checkFTS5(ctx context.Context, conn *sql.Conn) error {
+	rows, err := conn.QueryContext(ctx, "PRAGMA module_list")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var name string
+	for rows.Next() {
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == "fts5" {
+			return rows.Close()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return errors.New("fts5 module is not registered")
 }
 
 func configureWAL(ctx context.Context, conn *sql.Conn) (err error) {

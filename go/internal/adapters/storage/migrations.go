@@ -262,9 +262,9 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 	}
 	defer rows.Close()
 	count := 0
+	var version int
+	var name string
 	for rows.Next() {
-		var version int
-		var name string
 		if err := rows.Scan(&version, &name); err != nil {
 			return 0, incompatibleSchemaError{fmt.Errorf("Migration history contains invalid values: %w", err)}
 		}

@@ -50,7 +50,9 @@ func (s *Storage) ObserveProbe(ctx context.Context) (ProbeHealth, error) {
 	}
 	health.Open = true
 	health.Synchronous = "normal"
-	// Open already verifies that this connection can create an FTS5 table.
+	if _, err := conn.ExecContext(ctx, "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;"); err != nil {
+		return ProbeHealth{}, err
+	}
 	health.FTS5 = true
 	return health, nil
 }
