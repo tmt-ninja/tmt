@@ -694,8 +694,7 @@ func actsOnMember(action *Action) bool {
 }
 
 // rowAllows is whether the selection admits an action (view/footer.rs
-// row_allows). Row templates are checked when the parameter reader is
-// ported; until then a row action needs only a row.
+// row_allows).
 func (a *boardApp) rowAllows(action *Action) bool {
 	if a.snapshot() != nil && actsOnMember(action) && a.messageTarget() == nil {
 		return false
@@ -727,6 +726,10 @@ func (a *boardApp) rowAllows(action *Action) bool {
 	}
 	if row == nil {
 		row = a.selectedRow()
+	}
+	if row != nil && (action.Verb == "open" || action.Verb == "copy") {
+		_, problem := a.rowDestination(action, row)
+		return problem == ""
 	}
 	return row != nil
 }
