@@ -8,31 +8,6 @@ import {
   chooseThreadFilter,
 } from '../test/page-actions.js';
 
-/** Pages of tests whose cases run as steps, each case with one load. */
-const stepped = new WeakSet<Page>();
-/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
- * fixture mount. */
-async function load(page: Page) {
-  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
-  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
-  // records (local, session or device storage), no selection or hover, no explicit theme, at the
-  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
-  if (stepped.has(page) && page.url() !== 'about:blank') {
-    await page.mouse.move(0, 0);
-    await page.evaluate(async () => {
-      localStorage.clear();
-      sessionStorage.clear();
-      await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase('tmt-colab');
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
-      getSelection()?.removeAllRanges();
-      window.scrollTo(0, 0);
-      delete document.documentElement.dataset.theme;
-    });
-  } else await page.goto('/');
-}
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -81,7 +56,7 @@ for (const width of [1440, 390])
 /** Five numbered threads; the fifth is resolved. A marker opens the first one's Discussion view. */
 async function openFirst(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
-  await load(page);
+  await page.goto('/');
   await run(page, 'mount', { creator: true });
   await run(page, 'annotationLook');
   const frame = page.frameLocator('#ask-page-fixture iframe');
@@ -284,57 +259,53 @@ test('the anchor title shows its passage in the page and an open thread has no s
   await expect(anchor).toHaveAttribute('title', 'Check the mobile layout before release.');
 });
 
-test('Resolve and Reopen are labelled actions that fit the caption at each width', async ({
-  page,
-}) => {
-  test.setTimeout(3 * 30_000);
-  stepped.add(page);
-  for (const width of [1440, 800, 390])
-    await test.step(`${width}px`, async () => {
-      const { panel } = await openFirst(page, width);
-      const caption = panel.locator('.discussion-caption');
-      const resolve = caption.getByRole('button', { name: 'Resolve', exact: true });
-      await expect(resolve).toBeVisible();
-      await expect(resolve).toHaveText('Resolve');
-      await expect(resolve).toHaveClass(/tmt-ui-action/);
-      // Nothing is cut or covered: every control sits inside the caption and none overlaps another.
-      const row = async () =>
-        caption.evaluate((node) => {
-          const box = node.getBoundingClientRect();
-          // The outer caption spans from the tab rule to the scroll edge, even as that edge fades.
-          const band = node.closest('.tmt-side-panel-caption')!.getBoundingClientRect();
-          const items = [...node.querySelectorAll<HTMLElement>('.discussion-position, button')].map(
-            (item) => {
-              const rect = item.getBoundingClientRect();
-              return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
-            },
-          );
-          const overlap = (a: (typeof items)[number], b: (typeof items)[number]) =>
-            a.left < b.right - 0.5 &&
-            b.left < a.right - 0.5 &&
-            a.top < b.bottom - 0.5 &&
-            b.top < a.bottom - 0.5;
-          return {
-            centered: items.every(
-              (item) => Math.abs((item.top + item.bottom - band.top - band.bottom) / 2) < 0.5,
-            ),
-            fits: node.scrollWidth <= node.clientWidth + 1,
-            inside: items.every((item) => item.left >= box.left - 1 && item.right <= box.right + 1),
-            apart: items.every((item, index) =>
-              items.slice(index + 1).every((other) => !overlap(item, other)),
-            ),
-          };
-        });
-      expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
-      await chooseThreadFilter(page, 'All');
-      await resolve.click();
-      const reopen = caption.getByRole('button', { name: 'Reopen', exact: true });
-      await expect(reopen).toHaveText('Reopen');
-      expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
-      // Its turns' avatars are 24px.
-      await expect(panel.locator('.tmt-ui-avatar').first()).toHaveCSS('width', '24px');
-    });
-});
+for (const width of [1440, 800, 390])
+  test(`Resolve and Reopen are labelled actions that fit the caption at ${width}px`, async ({
+    page,
+  }) => {
+    const { panel } = await openFirst(page, width);
+    const caption = panel.locator('.discussion-caption');
+    const resolve = caption.getByRole('button', { name: 'Resolve', exact: true });
+    await expect(resolve).toBeVisible();
+    await expect(resolve).toHaveText('Resolve');
+    await expect(resolve).toHaveClass(/tmt-ui-action/);
+    // Nothing is cut or covered: every control sits inside the caption and none overlaps another.
+    const row = async () =>
+      caption.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        // The outer caption spans from the tab rule to the scroll edge, even as that edge fades.
+        const band = node.closest('.tmt-side-panel-caption')!.getBoundingClientRect();
+        const items = [...node.querySelectorAll<HTMLElement>('.discussion-position, button')].map(
+          (item) => {
+            const rect = item.getBoundingClientRect();
+            return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+          },
+        );
+        const overlap = (a: (typeof items)[number], b: (typeof items)[number]) =>
+          a.left < b.right - 0.5 &&
+          b.left < a.right - 0.5 &&
+          a.top < b.bottom - 0.5 &&
+          b.top < a.bottom - 0.5;
+        return {
+          centered: items.every(
+            (item) => Math.abs((item.top + item.bottom - band.top - band.bottom) / 2) < 0.5,
+          ),
+          fits: node.scrollWidth <= node.clientWidth + 1,
+          inside: items.every((item) => item.left >= box.left - 1 && item.right <= box.right + 1),
+          apart: items.every((item, index) =>
+            items.slice(index + 1).every((other) => !overlap(item, other)),
+          ),
+        };
+      });
+    expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
+    await chooseThreadFilter(page, 'All');
+    await resolve.click();
+    const reopen = caption.getByRole('button', { name: 'Reopen', exact: true });
+    await expect(reopen).toHaveText('Reopen');
+    expect(await row()).toEqual({ centered: true, fits: true, inside: true, apart: true });
+    // Its turns' avatars are 24px.
+    await expect(panel.locator('.tmt-ui-avatar').first()).toHaveCSS('width', '24px');
+  });
 
 for (const width of [1440, 800, 390])
   test(`a wider font overlaps nothing in the caption at ${width}px`, async ({ page }) => {
@@ -366,51 +337,44 @@ for (const width of [1440, 800, 390])
     expect(overlap).toEqual({ crossed: false, inside: true });
   });
 
-test("Comments has one rule under the tabs and its thread and composer inset on the panel's surface at each width", async ({
-  page,
-}) => {
-  test.setTimeout(2 * 30_000);
-  stepped.add(page);
-  for (const width of [1440, 390])
-    await test.step(`${width}px`, async () => {
-      const { panel } = await openFirst(page, width);
-      // One horizontal rule between the tabs and the thread: the tabs' own. The caption draws none, the
-      // last turn ends the thread and the composer starts without a rule above it.
-      await expect(sidePanel(page).locator('.tmt-ui-tabs-header')).toHaveCSS(
-        'border-bottom-width',
-        '1px',
-      );
-      await expect(panel.locator('.tmt-side-panel-caption')).toHaveCSS(
-        'border-bottom-width',
-        '0px',
-      );
-      const composer = panel.locator('.conversation-composer');
-      const turns = panel.locator('.conversation-turn');
-      await expect(turns.last()).toHaveCSS('border-bottom-width', '0px');
-      await expect(composer).toHaveCSS('border-top-width', '0px');
-      // The composer is on the panel's sheet surface, never a band of another colour.
-      const surface = await sidePanel(page).evaluate(
-        (node) => getComputedStyle(node).backgroundColor,
-      );
-      await expect(composer).toHaveCSS('background-color', surface);
-      // The thread and its composer keep Chat's 16px inset from the panel's edges.
-      const region = (await panel.boundingBox())!;
-      for (const part of [turns.first(), composer]) {
-        const box = (await part.boundingBox())!;
-        expect(box.x - region.x).toBeCloseTo(16, 0);
-        expect(region.x + region.width - box.x - box.width).toBeCloseTo(16, 0);
+for (const width of [1440, 390])
+  test(`Comments has one rule under the tabs and its thread and composer inset on the panel's surface at ${width}px`, async ({
+    page,
+  }) => {
+    const { panel } = await openFirst(page, width);
+    // One horizontal rule between the tabs and the thread: the tabs' own. The caption draws none, the
+    // last turn ends the thread and the composer starts without a rule above it.
+    await expect(sidePanel(page).locator('.tmt-ui-tabs-header')).toHaveCSS(
+      'border-bottom-width',
+      '1px',
+    );
+    await expect(panel.locator('.tmt-side-panel-caption')).toHaveCSS('border-bottom-width', '0px');
+    const composer = panel.locator('.conversation-composer');
+    const turns = panel.locator('.conversation-turn');
+    await expect(turns.last()).toHaveCSS('border-bottom-width', '0px');
+    await expect(composer).toHaveCSS('border-top-width', '0px');
+    // The composer is on the panel's sheet surface, never a band of another colour.
+    const surface = await sidePanel(page).evaluate(
+      (node) => getComputedStyle(node).backgroundColor,
+    );
+    await expect(composer).toHaveCSS('background-color', surface);
+    // The thread and its composer keep Chat's 16px inset from the panel's edges.
+    const region = (await panel.boundingBox())!;
+    for (const part of [turns.first(), composer]) {
+      const box = (await part.boundingBox())!;
+      expect(box.x - region.x).toBeCloseTo(16, 0);
+      expect(region.x + region.width - box.x - box.width).toBeCloseTo(16, 0);
+    }
+    // The field alone keeps its border: some box around the editor inside the composer draws it.
+    const bordered = await composer.locator('.rich-input-field').evaluate((node) => {
+      for (let box = node.parentElement; box; box = box.parentElement) {
+        if (getComputedStyle(box).borderTopWidth === '1px') return true;
+        if (box.classList.contains('conversation-composer')) return false;
       }
-      // The field alone keeps its border: some box around the editor inside the composer draws it.
-      const bordered = await composer.locator('.rich-input-field').evaluate((node) => {
-        for (let box = node.parentElement; box; box = box.parentElement) {
-          if (getComputedStyle(box).borderTopWidth === '1px') return true;
-          if (box.classList.contains('conversation-composer')) return false;
-        }
-        return false;
-      });
-      expect(bordered).toBe(true);
+      return false;
     });
-});
+    expect(bordered).toBe(true);
+  });
 
 for (const width of [1440, 390])
   test(`Open excludes resolved threads and All walks them at ${width}px`, async ({ page }) => {
@@ -562,26 +526,22 @@ test('Escape returns focus to the grouped marker that opened Discussion', async 
   await expect(group).toBeFocused();
 });
 
-test('Resolve-all tooltip is below the Comments caption in each theme', async ({ page }, info) => {
-  test.setTimeout(2 * 30_000);
-  stepped.add(page);
-  for (const theme of ['light', 'dark'] as const) {
-    await test.step(`${theme}`, async () => {
-      await page.emulateMedia({ colorScheme: theme });
-      const { panel } = await openFirst(page, 1440);
-      const action = panel.getByRole('button', { name: 'Resolve all open (4)', exact: true });
-      await action.hover();
-      const tooltip = panel.locator('.tmt-ui-icon-action-tooltip:popover-open');
-      await expect(tooltip).toBeVisible();
-      await expect(tooltip).toHaveText('Resolve all open (4)');
-      await expect(tooltip.locator('.tmt-ui-icon-action-tooltip-label')).toHaveCSS(
-        'background-color',
-        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 34, 31)',
-      );
-      const buttonBox = (await action.boundingBox())!;
-      const tooltipBox = (await tooltip.boundingBox())!;
-      expect(tooltipBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height);
-      await page.screenshot({ path: info.outputPath(`mock1-tooltip-1440-${theme}.png`) });
-    });
-  }
-});
+for (const theme of ['light', 'dark'] as const) {
+  test(`Resolve-all tooltip is below the Comments caption in ${theme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const { panel } = await openFirst(page, 1440);
+    const action = panel.getByRole('button', { name: 'Resolve all open (4)', exact: true });
+    await action.hover();
+    const tooltip = panel.locator('.tmt-ui-icon-action-tooltip:popover-open');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText('Resolve all open (4)');
+    await expect(tooltip.locator('.tmt-ui-icon-action-tooltip-label')).toHaveCSS(
+      'background-color',
+      theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 34, 31)',
+    );
+    const buttonBox = (await action.boundingBox())!;
+    const tooltipBox = (await tooltip.boundingBox())!;
+    expect(tooltipBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height);
+    await page.screenshot({ path: info.outputPath(`mock1-tooltip-1440-${theme}.png`) });
+  });
+}
