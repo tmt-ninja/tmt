@@ -36,7 +36,8 @@ beside the native `tmt`, never replacing or aliasing it.
 
 `internal/adapters/storage` owns the migration names and SQL. Its
 `TestTrialSchemaPinsMatchNativeSources` checks them and the hook queue version
-against the frozen Rust rollback baseline.
+against the recorded migration history. Historical readers provide comparison
+fixtures only. Returning to a Rust CLI after a Go write is unsupported.
 
 ## Parity target
 

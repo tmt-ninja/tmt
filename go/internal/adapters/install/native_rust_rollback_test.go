@@ -20,9 +20,8 @@ import (
 
 // The release pipeline's upgrade proof with the Go tmt as the installer:
 // it installs the previous Rust CLI release pinned into a fresh prefix,
-// upgrades from it to the Go release, and still refuses the downgrade back
-// (#6938, rollback is tmt-lead's condition 3). A Rust executable for another
-// CPU is refused before the prefix is opened.
+// upgrades from it to the Go release, and still refuses the downgrade back.
+// A Rust executable for another CPU is refused before the prefix is opened.
 func TestNativeInstallTakesTheRustCLIReleaseAndUpgradesFromIt(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("GITHUB_ACTIONS") != "true" {

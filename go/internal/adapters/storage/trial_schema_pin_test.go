@@ -7,7 +7,7 @@ import (
 )
 
 // Frozen from tmt-adapters/src/storage at 7bb31fbfa9 before CLI retirement.
-// Rollback requires all 103 migration names in order, every SQL filename and
+// Pin the Go ledger in order, including every migration name, SQL filename and
 // byte, and the independent hook queue version. NUL separates each field.
 func TestTrialSchemaPinsMatchNativeSources(t *testing.T) {
 	const want = "bda3d1b48e3ee252a500165911b6a5f4e2d5fcaa5ca16374cb70c171bd85e9c9"
@@ -30,6 +30,6 @@ func TestTrialSchemaPinsMatchNativeSources(t *testing.T) {
 		fmt.Fprintf(digest, "%s\x00%s\x00", file.Name(), data)
 	}
 	if got := fmt.Sprintf("%x", digest.Sum(nil)); got != want {
-		t.Fatalf("migration names or SQL differ from the Rust rollback baseline: got %s, want %s", got, want)
+		t.Fatalf("migration names or SQL differ from the recorded Go migration history: got %s, want %s", got, want)
 	}
 }

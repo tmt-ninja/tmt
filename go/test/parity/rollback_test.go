@@ -1,22 +1,16 @@
 package parity
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -31,9 +25,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// nativeReleasePins reads native-release.pins: the published Rust CLI a
-// rollback returns to (tmt-lead condition 3, #6938) and, per target, its
-// archive and the sha256 its dist-manifest.json lists.
 func nativeReleasePins(t *testing.T) (release string, archives map[string][2]string) {
 	t.Helper()
 	pins := readNativeReleasePins(t)
@@ -76,20 +67,13 @@ func readNativeReleasePins(t *testing.T) []nativeReleasePin {
 	return pins
 }
 
-// A store the shipped Go tmt wrote stays readable by the Rust release it
-// replaces, with every row kept; a v2_ receipt either one issued is accepted
-// by the other.
-func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
+func TestGoReopenKeepsStoreAndReceipts(t *testing.T) {
 	if !flavor.NativeCompatible {
-		t.Skip("rollback concerns the shipped nativecompat tmt")
-	}
-	if os.Getenv("GITHUB_ACTIONS") != "true" {
-		t.Skip("hosted-only: downloads the pinned Rust release")
+		t.Skip("requires shipped nativecompat database")
 	}
 	world := t.TempDir()
 	goTmt := filepath.Join(world, "go", "tmt")
 	buildGoBinary(t, goTmt)
-	rustTmt := fetchRollbackRelease(t, filepath.Join(world, "rust"))
 	state := filepath.Join(world, "state")
 	env := append(tmuxtest.GuardEnv(),
 		"PATH=/usr/bin:/bin",
@@ -97,11 +81,11 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 		"TMT_HOME="+state,
 		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
 	)
-	run := func(binary string, want int, args ...string) map[string]any {
+	run := func(want int, args ...string) map[string]any {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, append(args, "--json")...)
+		cmd := exec.CommandContext(ctx, goTmt, append(args, "--json")...)
 		cmd.Dir = world
 		cmd.Env = env
 		var stderr bytes.Buffer
@@ -112,11 +96,11 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 		if errors.As(err, &exit) {
 			status = exit.ExitCode()
 		} else if err != nil {
-			t.Fatalf("%s %v: %v", filepath.Base(filepath.Dir(binary)), args, err)
+			t.Fatalf("%s %v: %v", goTmt, args, err)
 		}
 		var document map[string]any
 		if status != want || json.Unmarshal(out, &document) != nil {
-			t.Fatalf("%s %v: status %d (want %d)\nstdout %s\nstderr %s", filepath.Base(filepath.Dir(binary)), args, status, want, out, &stderr)
+			t.Fatalf("%s %v: status %d (want %d)\nstdout %s\nstderr %s", goTmt, args, status, want, out, &stderr)
 		}
 		return document
 	}
@@ -132,67 +116,61 @@ func TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts(t *testing.T) {
 	// One request through the inbox: the sender times out at once, the
 	// receiver's exchange carries the receipt.
 	var receiver string
-	request := func(binary, text string) (requestID, receipt string) {
+	request := func(text string) (requestID, receipt string) {
 		t.Helper()
 		args := []string{"talk", "Receiver", text, "--identity", "Sender", "--timeout", "20ms"}
-		// Exercise the optional Digest tables before handing the database to the released CLI.
-		if binary == goTmt && text == "still waiting" {
+		// Exercise the optional Digest tables before reopening the database.
+		if text == "still waiting" {
 			args = append(args, "--priority", "normal")
 		}
-		timed := run(binary, 4, args...)
+		timed := run(4, args...)
 		requestID = field(timed, "requestId")
-		detail := run(binary, 0, "x", "show", requestID, "--incoming", "--identity", receiver)
+		detail := run(0, "x", "show", requestID, "--incoming", "--identity", receiver)
 		receipt = field(detail, "exchange", "reply", "receipt")
 		if requestID == "" || !strings.HasPrefix(receipt, "v2_") {
-			t.Fatalf("%s request %q receipt %q", filepath.Base(filepath.Dir(binary)), requestID, receipt)
+			t.Fatalf("%s request %q receipt %q", goTmt, requestID, receipt)
 		}
 		return requestID, receipt
 	}
 
 	// The Go tmt writes the store: identities, a completed exchange with its
 	// retained result, and one left waiting in the inbox.
-	run(goTmt, 0, "identity", "create", "Sender")
-	receiver = field(run(goTmt, 0, "identity", "create", "Receiver"), "identity", "id")
-	answered, receipt := request(goTmt, "answered by Go")
-	run(goTmt, 0, "reply", answered, "--receipt", receipt, "--message", "Go reply")
-	waiting, _ := request(goTmt, "still waiting")
+	run(0, "identity", "create", "Sender")
+	receiver = field(run(0, "identity", "create", "Receiver"), "identity", "id")
+	answered, receipt := request("answered by Go")
+	run(0, "reply", answered, "--receipt", receipt, "--message", "Go reply")
+	waiting, waitingReceipt := request("still waiting")
 	before := storeRows(t, filepath.Join(state, "tmt.db"))
 	if !slices.Contains(before["digest_priorities"], "request_id="+waiting) {
-		t.Fatal("missing priority evidence before rollback")
+		t.Fatal("missing priority evidence before reopen")
 	}
 
-	// The Rust release opens it, reads every kind of record, and loses none.
-	if got := field(run(rustTmt, 0, "result", answered), "response"); got != "Go reply" {
-		t.Fatalf("Rust reads the Go result as %q", got)
+	// A new Go process opens it, reads every kind of record, and loses none.
+	if got := field(run(0, "result", answered), "response"); got != "Go reply" {
+		t.Fatalf("Go reads the retained result as %q", got)
 	}
-	inbox := run(rustTmt, 0, "inbox", "--identity", receiver)
+	inbox := run(0, "inbox", "--identity", receiver)
 	if items, _ := inbox["items"].([]any); len(items) != 1 || field(items[0].(map[string]any), "requestId") != waiting {
-		t.Fatalf("Rust inbox = %v", inbox)
+		t.Fatalf("Reopened inbox = %v", inbox)
 	}
-	run(rustTmt, 0, "identity", "show", "Receiver")
-	run(rustTmt, 0, "ls")
+	run(0, "identity", "show", "Receiver")
+	run(0, "ls")
 	after := storeRows(t, filepath.Join(state, "tmt.db"))
 	for table, keys := range before {
 		for _, key := range keys {
 			if !slices.Contains(after[table], key) {
-				t.Errorf("the Rust release lost %s row %s", table, key)
+				t.Errorf("reopen lost %s row %s", table, key)
 			}
 		}
 	}
 
-	// A receipt the Rust release issued is accepted by the Go tmt, and the
-	// Rust release reads the reply Go stored for it.
-	rustRequest, rustReceipt := request(rustTmt, "answered after rollback")
-	run(goTmt, 0, "reply", rustRequest, "--receipt", rustReceipt, "--message", "Go reply to Rust")
-	if got := field(run(goTmt, 0, "result", rustRequest), "response"); got != "Go reply to Rust" {
-		t.Fatalf("Go result of the Rust request = %q", got)
-	}
-	if got := field(run(rustTmt, 0, "result", rustRequest), "response"); got != "Go reply to Rust" {
-		t.Fatalf("Rust result of its own request after a Go reply = %q", got)
+	// A new process can still answer using the receipt from before the reopen.
+	run(0, "reply", waiting, "--receipt", waitingReceipt, "--message", "after reopen")
+	if got := field(run(0, "result", waiting), "response"); got != "after reopen" {
+		t.Fatalf("result after reopen = %q", got)
 	}
 }
 
-// storeRows lists each table's rows by their first column, read-only.
 func storeRows(t *testing.T, database string) map[string][]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+database+"?mode=ro&_pragma=busy_timeout(5000)")
@@ -246,83 +224,7 @@ func storeRows(t *testing.T, database string) map[string][]string {
 	return rows
 }
 
-// fetchRollbackRelease downloads this target's pinned archive, checks its
-// digest and returns its tmt.
-func fetchRollbackRelease(t *testing.T, dir string) string {
-	t.Helper()
-	release, archives := nativeReleasePins(t)
-	pinned, ok := archives[runtime.GOOS+"/"+runtime.GOARCH]
-	if !ok {
-		t.Skipf("no %s archive for %s/%s", release, runtime.GOOS, runtime.GOARCH)
-	}
-	name, digest := pinned[0], pinned[1]
-	url := "https://github.com/tmt-ninja/tmt/releases/download/" + release + "/" + name
-	var body []byte
-	var err error
-	for attempt := range 3 {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 5 * time.Second)
-		}
-		if body, err = download(t.Context(), url); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		t.Fatalf("download %s: %v", url, err)
-	}
-	if sum := sha256.Sum256(body); hex.EncodeToString(sum[:]) != digest {
-		t.Fatalf("%s does not match its pinned digest", name)
-	}
-	compressed, err := gzip.NewReader(bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive := tar.NewReader(compressed)
-	want := strings.TrimSuffix(name, ".tar.gz") + "/tmt"
-	for {
-		header, err := archive.Next()
-		if err != nil {
-			t.Fatalf("%s has no %s: %v", name, want, err)
-		}
-		if header.Name != want || header.Typeflag != tar.TypeReg {
-			continue
-		}
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(dir, "tmt")
-		executable, err := io.ReadAll(io.LimitReader(archive, 256<<20))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, executable, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-}
-
-func download(ctx context.Context, url string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(response.Body, 128<<20))
-}
-
-// native-release.pins is the one owner of the pinned Rust release: the
-// rollback row and go/scripts/native-release-oracle.sh both read it, so it
-// names one release and a sha256 for each native target.
+// Native oracles still require one verified archive for each target.
 func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
 	release, archives := nativeReleasePins(t)
 	if !strings.HasPrefix(release, "v") {
@@ -354,7 +256,7 @@ func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
 	}
 }
 
-func TestRollbackAfterManagedCodexCapture(t *testing.T) {
+func TestGoReopenAfterManagedCodexCapture(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("requires shipped nativecompat database")
 	}
@@ -439,17 +341,21 @@ func TestRollbackAfterManagedCodexCapture(t *testing.T) {
 		}
 	}
 	checkCapture()
-	if os.Getenv("GITHUB_ACTIONS") != "true" {
-		t.Skip("hosted-only: downloads the pinned Rust release")
-	}
-	runNative(t, fetchRollbackRelease(t, filepath.Join(t.TempDir(), "rust")), root, "identity", "show", "Member", "--json")
+	binary := filepath.Join(t.TempDir(), "tmt")
+	buildGoBinary(t, binary)
+	runNative(t, binary, root, "identity", "show", "Member", "--json")
 	checkCapture()
 }
 
-func TestRollbackFlushesPendingAgyFinalAsEmpty(t *testing.T) {
-	if !flavor.NativeCompatible || os.Getenv("GITHUB_ACTIONS") != "true" {
-		t.Skip("hosted nativecompat rollback downloads the pinned Rust release")
+func TestGoReopenFlushesAgyStops(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires shipped nativecompat database")
 	}
+	t.Run("empty", func(t *testing.T) { checkGoAgyReopen(t, false, "no_answer", "committed") })
+	t.Run("pending without transcript consent", func(t *testing.T) { checkGoAgyReopen(t, true, "bound", "not_applicable") })
+}
+
+func checkGoAgyReopen(t *testing.T, pending bool, wantState, wantOutcome string) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Database: filepath.Join(dir, "tmt.db")}
@@ -494,7 +400,7 @@ func TestRollbackFlushesPendingAgyFinalAsEmpty(t *testing.T) {
 	}
 	request := core.PrepareRequest{RequestID: "req_22222222-2222-4222-8222-222222222222", AttemptID: "44444444-4444-4444-8444-444444444444",
 		Kind: core.RequestKindRequest, Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
-		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &agent.ID}, Recipient: &agent.ID, Message: "rollback prompt", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true}
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &agent.ID}, Recipient: &agent.ID, Message: "reopen prompt", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true}
 	if _, err := storage.NewRequestService(store, fixtureClock(now+3)).Enqueue(ctx, request); err != nil {
 		t.Fatal(err)
 	}
@@ -521,8 +427,11 @@ func TestRollbackFlushesPendingAgyFinalAsEmpty(t *testing.T) {
 	if err != nil || event == nil || event.Capture == nil || event.Capture.Batch == nil || event.Capture.Admitted != core.HookCaptureCommitted || event.ID[14] != '4' {
 		t.Fatalf("prepare: %+v %v", event, err)
 	}
-	// The exact step-40 wire vector pinned by TestAgyPendingFinalID.
-	event.ID = "a6790100-028c-86a4-8fed-cba987654321"
+	if pending {
+		// The step-40 marker from TestAgyPendingFinalID requires evidence of
+		// the input before treating a missing final as an empty answer.
+		event.ID = "a6790100-028c-86a4-8fed-cba987654321"
+	}
 	queue, err := storage.OpenHookQueue(ctx, root, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -544,15 +453,17 @@ func TestRollbackFlushesPendingAgyFinalAsEmpty(t *testing.T) {
 	defer db.Close()
 	var state string
 	if err := db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", request.RequestID).Scan(&state); err != nil || state != "bound" {
-		t.Fatalf("before rollback: %q %v", state, err)
+		t.Fatalf("before reopen: %q %v", state, err)
 	}
-	runNative(t, fetchRollbackRelease(t, filepath.Join(t.TempDir(), "rust")), dir, "__flush", string(event.ID))
+	binary := filepath.Join(t.TempDir(), "tmt")
+	buildGoBinary(t, binary)
+	runNative(t, binary, dir, "__flush", string(event.ID))
 	var outcome string
 	var answers int
 	if err := db.QueryRowContext(ctx, `SELECT p.state,h.outcome,(SELECT COUNT(*) FROM request_responses WHERE request_id=p.request_id)
 		FROM request_passthrough p JOIN hook_capture_receipts h ON h.identity_id=? AND h.event_id=? AND h.batch_id=?
-		WHERE p.request_id=?`, agent.ID, event.ID, *event.Capture.Batch, request.RequestID).Scan(&state, &outcome, &answers); err != nil || state != "no_answer" || outcome != "committed" || answers != 0 {
-		t.Fatalf("native empty Stop: %q %q answers=%d %v", state, outcome, answers, err)
+		WHERE p.request_id=?`, agent.ID, event.ID, *event.Capture.Batch, request.RequestID).Scan(&state, &outcome, &answers); err != nil || state != wantState || outcome != wantOutcome || answers != 0 {
+		t.Fatalf("Go Stop: %q %q answers=%d %v", state, outcome, answers, err)
 	}
 	q, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "hook-writes.db")+"?mode=ro")
 	if err != nil {

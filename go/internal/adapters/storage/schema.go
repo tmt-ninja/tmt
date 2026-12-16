@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Schema owns the migration SQL. The rollback test pins the original Rust bytes.
+// Schema owns the migration SQL. The schema test pins the persisted migration history.
 //
 //go:embed schema/*.sql
 var Schema embed.FS
@@ -57,10 +57,10 @@ func CompiledSchemaSources() ([]CompiledSchemaSource, error) {
 	return sources, nil
 }
 
-// Digest v1 is an optional set of additive tables. The pinned Rust rollback
-// binary rejects any shared migration beyond 103. Never rewrite that ledger
-// or change existing tables. The first opted-in write provisions all three
-// tables in the caller's transaction. A failed write leaves no partial store.
+// Digest v1 is an optional set of additive tables. Provisioning does not
+// rewrite the migration ledger or change existing tables. The first opted-in
+// write provisions all three tables in the caller's transaction. A failed
+// write leaves no partial store.
 const digestSchemaV1 = `
 -- Effective priority is frozen at request admission, including a downgraded urgent request.
 CREATE TABLE digest_priorities (

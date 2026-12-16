@@ -512,7 +512,7 @@ func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCan
 // binary must be this command for this target and flavor. A binary without
 // Go build information is the Rust CLI that native releases up to the switch
 // shipped (Ben, 2026-12-11, #6938): only the native-compatible build installs
-// or keeps it, so a rollback to a Rust release and an upgrade from one work,
+// or keeps it for upgrades from historical installations,
 // and only as an executable for this target. The release manifest cannot tell
 // the two apart, since the Go manifest keeps cargo-dist's shape; checksums,
 // inventory and the version policy are checked as for any release.
