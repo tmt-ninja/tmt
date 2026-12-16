@@ -73,35 +73,6 @@ describe('fetch-pinned-archive', () => {
 });
 
 describe('pinned tool callers', () => {
-  const pins = [
-    {
-      file: '.github/actions/setup-nextest/action.yml',
-      name: 'cargo-nextest-0.9.148-x86_64-unknown-linux-gnu',
-      url: 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz',
-      sha256: '223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc',
-      path: '${{ runner.temp }}/nextest-tool/tool.tar.gz',
-    },
-  ];
-
-  for (const pin of pins) {
-    it(`${pin.name} keeps its pinned digest and uses the shared action`, () => {
-      const source = read(pin.file);
-      const uses = source.match(/uses: \.\/\.github\/actions\/fetch-pinned-archive/g);
-      expect(uses, 'one call').toHaveLength(1);
-      const at = source.indexOf('uses: ./.github/actions/fetch-pinned-archive');
-      const call = source.slice(at, source.indexOf('\n      - ', at));
-      expect(call).toContain(`name: ${pin.name}`);
-      expect(call).toContain(`url: ${pin.url}`);
-      expect(call).toContain(`sha256: ${pin.sha256}`);
-      expect(call).toContain(`path: ${pin.path}`);
-      // The name carries the version that the URL downloads.
-      expect(pin.url.endsWith(`/${pin.name}.tar.gz`)).toBe(true);
-      // The caller no longer downloads or checks: the archive it extracts was checked by the action.
-      expect(source).not.toMatch(/curl[^\n]*releases\/download/);
-      expect(source).not.toContain('sha256sum');
-    });
-  }
-
   it('lets no workflow or action fetch a release asset except through the shared action', () => {
     const files = (readdirSync(new URL('.github/', root), { recursive: true }) as string[])
       .filter((file) => /\.ya?ml$/.test(file))

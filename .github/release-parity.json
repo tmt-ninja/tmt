@@ -89,7 +89,7 @@
           "name:Restore dependency cache for locked source acquisition",
           "id:gates"
         ],
-        "sha256": "37beb8acb737644503c81276d417204ba528bc6b1e8186785430a59e524ba5f4",
+        "sha256": "58c48be13ee269099421452345d6c1ce3db3e2e5627727ae3868a3a16f851e21",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -145,7 +145,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "08b62de6d7e17fcd0db3b681ff671f46b09944c12740364781e2e388a5e5030b",
+        "sha256": "33a735c706596cfd2bfd804d37db1cf851b3af62891f3f2cfd5c4df3f52433bc",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -178,7 +178,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "0bb398b05f8792c26c112d339d7d73a732a9d473e0a9dbd6c64987993f0d2551",
+        "sha256": "e87e4855522d57b67f75fab6b4a4081d85465432d53ef0d66a627fc020aadcdd",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -210,7 +210,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "96302fec08bc064d4f7514cf7a23e52bf5ec6824752e543dbcd2c23b9c7ff1f4",
+        "sha256": "6844e64880aadc21864795b921704057716f7fcd8f67fb67bb4ff5f3e8c598b8",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -278,7 +278,7 @@
           "name:Restore dependency cache for locked source acquisition",
           "name:Evaluate the gates for the candidate without a draft"
         ],
-        "sha256": "bc18951d90e52ac8860ae82d13e3d81f1504ddcb56bd5f11c70e0ace38b6745a",
+        "sha256": "b4df4fe86eb692628928dc097e4a420d40f7a2a278602f5e13341cdc455f1fa3",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -362,7 +362,7 @@
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "6deb84c489a641d47a8f9f60dd8a1396ccbea7820b08f9a1fd3aa6a9f4c4e61b",
+        "sha256": "512d8716c8261cefc7bfe854440e4d41083852c990a1b710183b9d4623874020",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -442,7 +442,7 @@
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "4aa61627dafd5fc40790a4539d8ce0e8d3a3160e1666a63074d26c0e04991be0",
+        "sha256": "a53b233526816528c04cd5262efdc863417307f4552de929d153395f297c35ba",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },

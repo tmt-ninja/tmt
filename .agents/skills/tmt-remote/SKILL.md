@@ -10,8 +10,8 @@ and the seams with other squads in [ARCHITECTURE.md](../../../ARCHITECTURE.md#re
 this skill holds Remote's architecture, module ownership and how to build, run and verify. The
 [host-driver contract](../../../contracts/remote-channel-v1.md#host-driver-authentication)
 scopes pairing/grants/signed messages to the local driver.
-Shared Rust, native and Docker gates are in
-[development procedures](../tmt-dev/references/development.md). The `tmt-extension-state` leaf is shared
+Shared Go, native and Docker gates are in
+[development procedures](../tmt-dev/references/development.md). The `go/internal/extstate` leaf is shared
 with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 
 ## Read what you are changing

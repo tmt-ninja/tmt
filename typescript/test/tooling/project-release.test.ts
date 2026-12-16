@@ -3,8 +3,6 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { fileURLToPath } from 'node:url';
-import { readCargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 import { parseComponentMap } from '../../scripts/ci-scope.mjs';
 import {
   affectedProducts,
@@ -37,11 +35,13 @@ const map = {
     component.name === 'ops' ? { ...component, release: true } : component
   ),
 };
-const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-// The release workspace readReleaseSourceAtRef builds: Cargo plus the CLI's Go tmt closure,
+// The release workspace carries only Go command closures here. It is
 // synthetic so this suite needs no host Go toolchain (ci-scope.test.ts pins the real read).
 const workspace = {
-  ...readCargoWorkspace(repositoryRoot),
+  packages: [],
+  closure() {
+    throw new Error('Go release consulted Cargo');
+  },
   goSources: {
     cli: { packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr'], embedded: [] },
     'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
@@ -256,7 +256,7 @@ describe('full repository-state release sweep', () => {
     history(({ directory, git, commit }) => {
       const paths = [
         `${map.components.find((c) => c.name === 'cli')!.neverShippedPaths[0].root}/development.md`,
-        `${map.components.find((c) => c.name === 'tmt-colab')!.neverShippedPaths[0].root}/cli.rs`,
+        `${map.components.find((c) => c.name === 'cli')!.neverShippedPaths[0].root}/acceptance.md`,
       ];
       const never = commit(paths);
       const mixed = commit([
@@ -488,19 +488,11 @@ describe('full repository-state release sweep', () => {
     }));
 
   it.each(['tmt-cli-style', 'tmt-invoke'])(
-    'does not attribute the Rust %s leaf to a Go producer',
+    'keeps Project ownership of the retired %s root separate from release closure',
     (leaf) => {
       const file = `rust/crates/${leaf}/src/lib.rs`;
-      const before = {
-        ...map,
-        components: map.components.filter((component) => component.name !== leaf),
-      };
-      expect(affectedProducts([file], before)).toEqual({ products: ['cli'], unpublished: [] });
+      expect(affectedProducts([file], map)).toEqual({ products: ['cli'], unpublished: [] });
       expect(affectedProducts([file], map, workspace)).toEqual({
-        products: [],
-        unpublished: [leaf],
-      });
-      expect(affectedProducts([`rust/crates/${leaf}-other/src/lib.rs`], map)).toEqual({
         products: ['cli'],
         unpublished: [],
       });
@@ -523,13 +515,13 @@ describe('full repository-state release sweep', () => {
       unpublished: [],
     });
     expect(affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], actualMap, workspace)).toEqual({
-      products: [],
-      unpublished: ['tmt-invoke'],
+      products: ['cli'],
+      unpublished: [],
     });
     expect(
       affectedProducts(['rust/crates/tmt-test-support/src/lib.rs'], actualMap, workspace)
     ).toEqual({
-      products: [],
+      products: ['cli'],
       unpublished: [],
     });
     expect(affectedProducts(['go/cmd/tmt-ops/main.go'], actualMap, workspace)).toEqual({
@@ -630,9 +622,7 @@ describe('full repository-state release sweep', () => {
     const pending = {
       ...map,
       components: map.components.map((component) =>
-        component.name === 'tmt-test-support'
-          ? { ...component, releaseStatus: undefined }
-          : component
+        component.name === 'browser-addon' ? { ...component, releaseStatus: undefined } : component
       ),
     };
     expect(
@@ -640,12 +630,12 @@ describe('full repository-state release sweep', () => {
         [
           'docs/fixture.md',
           'typescript/test/native/ops.test.ts',
-          'rust/crates/tmt-test-support/a.rs',
+          'extensions/tmt-remote/typescript/browser-addon/a.ts',
         ],
         pending,
         workspace
       )
-    ).toEqual({ products: ['cli', 'ops'], unpublished: ['tmt-test-support'] });
+    ).toEqual({ products: ['cli', 'ops'], unpublished: ['browser-addon'] });
     expect(affectedProducts(['go/cmd/tmt-remote/main.go'], map, workspace).products).toEqual([
       'remote',
     ]);

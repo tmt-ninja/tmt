@@ -15,7 +15,7 @@ const { nativeHostTarget, verifyNativeRuntime } = await import(
 );
 let root: string;
 let app: string;
-const notices = 'Rust attribution\nTiny app attribution\n';
+const notices = 'Go attribution\nTiny app attribution\n';
 beforeAll(() => {
   root = mkdtempSync('/tmp/colab-verifier-fixture-');
   app = path.join(root, 'expected-app');
@@ -250,11 +250,11 @@ describe('relocated native Colab app proof', () => {
     await expect(proof(variant)).rejects.toThrow(message);
   });
 
-  it.each(['Rust attribution\n', 'Tiny app attribution\n'])(
+  it.each(['Go attribution\n', 'Tiny app attribution\n'])(
     'rejects incomplete combined notices: %s',
     async (combined) => {
       await expect(proof('valid', combined)).rejects.toThrow(
-        'combined notices omit Rust or frontend'
+        'combined notices omit Go or frontend'
       );
     }
   );

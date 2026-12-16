@@ -680,18 +680,6 @@ jobs:
           if terminal != ["pass"]:
               raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
           PY
-      - name: Prepare offline Cargo metadata inputs
-        if: matrix.suite == 'native'
-        working-directory: .
-        run: &prepare-parity-metadata |
-          set -euo pipefail
-          rustup toolchain install 1.97.0 --profile minimal
-          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
-          # The native suite reads metadata from the reviewed development lock.
-          sh scripts/retry-command.sh 3 30 cargo +1.97.0 fetch --locked --manifest-path rust/Cargo.toml
-          cargo_path=$(rustup +1.97.0 which cargo)
-          printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
-          printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
       - &typescript-case-selection
         name: Plan or run unchanged TypeScript cases
         working-directory: .
@@ -805,18 +793,13 @@ jobs:
               report_file.touch(exist_ok=False)
               report_file.chmod(0o660)
               # Root owns the disposable fixture trees, but must obey
-              # their chmod denials. Installation also reads the
-              # reviewed workspace version through Cargo metadata.
+              # their chmod denials.
               native_options = [
                   "--cap-drop", "DAC_OVERRIDE", "--cap-drop", "DAC_READ_SEARCH",
                   "--group-add", str(report_file.stat().st_gid),
-                  "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
-                  "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
-                  "--env", "CARGO_HOME=/parity-cargo",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/go/bin/native-release-fixture,readonly",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-digest'},target=/workspace/rust/target/debug/tmt-digest,readonly",
               ]
-              command = ["sh", "-eu", "-c", 'export PATH="/parity-rust/bin:$PATH"; exec pnpm "$@"', "parity"]
           with log.open("w") as stream:
               result = subprocess.run([
                   "docker", "run", "--rm", "--init", "--network", "none",
@@ -914,6 +897,15 @@ jobs:
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
+      - name: Check out the independent SQLite peer build inputs
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.e2e-dependency-key.outputs.peer }}
+          path: sqlite-reference
+          persist-credentials: false
+      - name: Isolate the reference context from the product and source checks
+        working-directory: .
+        run: mv sqlite-reference "$RUNNER_TEMP/sqlite-reference"
       - name: Build the existing native E2E images once
         working-directory: .
         env:
@@ -960,7 +952,7 @@ jobs:
           # Buildx uses the same exit status for build and infrastructure errors.
           # Once a build starts, propagate its failure without a cold retry.
           "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
-          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
+          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" "$RUNNER_TEMP/sqlite-reference"
           docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the native peer for mixed SQLite
         working-directory: .
@@ -1020,26 +1012,19 @@ jobs:
           ], check=True)
           PY
 
-      - name: Build native extension fixtures
-        working-directory: .
-        run: |
-          start=$(date +%s)
-          trap 'echo "fixture compile (native extensions): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -euo pipefail
-          image="$PARITY_IMAGE-native"
-          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
-          mkdir -p "$fixtures/native-release-fixture"
-          docker run --rm \
-            --mount "type=bind,source=$fixtures,target=/fixtures" \
-            "$image" sh -eu -c '
-              cargo build --locked -p tmt-colab --bins
-              cp target/debug/tmt-colab /fixtures/
-            '
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - *go-cache-restore
+      - name: Build Go Colab for TypeScript fixtures
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
+          mkdir -p "$fixtures/native-release-fixture"
+          go build -trimpath -tags nativecompat -o "$fixtures/tmt-colab" ./cmd/tmt-colab
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
@@ -1060,10 +1045,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
           CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
-      # Cargo-backed fixtures read workspace metadata during Vitest collection.
-      - name: Prepare offline Cargo metadata for Vitest collection
-        working-directory: .
-        run: *prepare-parity-metadata
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
@@ -1123,13 +1104,10 @@ jobs:
           for suite in native e2e; do
             docker run --rm --init --network none -i --workdir /workspace/typescript \
               --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin,readonly" \
-              --mount "type=bind,source=$PARITY_RUST_TOOLCHAIN,target=/parity-rust,readonly" \
-              --mount "type=bind,source=$PARITY_CARGO_REGISTRY,target=/parity-cargo/registry,readonly" \
-              --env CARGO_HOME=/parity-cargo \
               --env TMT_PERFORMANCE_BASELINE=1 \
               --env 'TMT_TEST_STORAGE_PROBE={"executable":"/parity-bin/storage-probe-go","args":[]}' \
               "$PARITY_IMAGE" env -u TMUX -u TMUX_PANE \
-              sh -eu -c 'export PATH="/parity-rust/bin:$PATH"; exec node --input-type=module - "$1"' collect "$suite" \
+              node --input-type=module - "$suite" \
               < go/scripts/typescript-cases.mjs > "$RUNNER_TEMP/$suite-cases.json"
           done
       - *typescript-case-selection

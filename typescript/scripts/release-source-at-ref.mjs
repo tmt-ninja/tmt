@@ -62,7 +62,12 @@ export function readReleaseSourceAtRef(sha, { warm = false, product, ...options 
       );
       // Only a single-product gate can narrow attribution. Allocation and Project need every closure.
       const goOnly =
-        product && producers.length === 1 && producers[0].go.cargoCompanions.length === 0;
+        producers.length > 0 &&
+        (product
+          ? producers.length === 1
+          : !existsSync(join(root, 'rust/Cargo.toml')) &&
+            map.components.every((c) => !c.package || c.go)) &&
+        producers.every(({ go }) => go.cargoCompanions.length === 0);
       if (warm && !goOnly)
         // Cargo fetch resolves/downloads locked dependencies; it never runs captured build scripts.
         execute(

@@ -88,7 +88,7 @@ export interface CiSelection {
 }
 
 export interface NativeJobResults {
-  readonly nativeRust: string;
+  readonly nativeProcess: string;
   readonly unitTests: string;
   readonly e2eShard1: string;
   readonly e2eShard2: string;
@@ -163,7 +163,6 @@ export function selectColabChrome(paths: readonly string[], map?: ComponentMap):
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectWireContracts(paths: readonly string[]): boolean;
 export function selectNativeNotices(paths: readonly string[]): boolean;
-export function selectRustTests(paths: readonly string[]): boolean;
 export function selectNativeScope(paths: readonly string[], map?: ComponentMap): string;
 export function scopedChecks(
   scope: string,
@@ -177,12 +176,6 @@ export function nativeGatePasses(
   scope: string,
   results: NativeJobResults,
   macos: string,
-  map?: ComponentMap
-): boolean;
-export function rustGatePasses(
-  scope: string,
-  results: readonly string[],
-  selected: string,
   map?: ComponentMap
 ): boolean;
 export function e2eGatePasses(scope: string, results: E2eShardResults, map?: ComponentMap): boolean;
@@ -226,7 +219,6 @@ export function runCiScope(
   }
 ): void;
 export function ciGatePasses(selected: string, results: readonly string[]): boolean;
-export const RUST_WORKERS: readonly ['clippy', 'tests', 'process', 'msrv'];
 export const PROCESS_JOBS: readonly ['build', 'shard1', 'shard2'];
 export interface MainVerificationContext {
   readonly repository?: string;

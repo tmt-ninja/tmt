@@ -18,7 +18,7 @@ launcher departure after accepted handoff does not stop it. Limits are named in 
 `main` owns CLI grammar/dispatch; binary-private `serve` owns mode selection and one composition
 over existing core/state/Control/Approval/events/HTTP owners. The exact native self-exec worker, the
 private handoff (Ready -> Accept -> Accepted, the no-kill cutoff, bounded cleanup and reap, lost
-acknowledgment) and the failure-record writer are the shared `tmt-extension-serve` leaf; the
+acknowledgment) and the failure-record writer are the shared `go/internal/adapters/extserve` package; the
 [extension-serve contract](../../../../contracts/extension-serve-v1.md) owns those semantics for
 Remote and Colab, so read it there. Remote supplies the Ready shape
 and validation, its error codes and hints, the limits and the serve-error phase mapping.
@@ -165,7 +165,7 @@ The shared-presentation `/remote/settings` page uses the served SDK and this man
 [management contract](../../../../contracts/remote-channel-v1.md#remote-management-protocol) owns retained-identity
 caps, expiry, capacity recovery and original-outcome rules; no automatic retry or storage reset.
 
-Focused native evidence includes `cargo test --offline --locked -p tmt-remote` (management storage,
+Focused native evidence includes `(cd go && go test -tags nativecompat ./internal/remotecmd ./internal/adapters/remote/... ./internal/adapters/storage/remotestore)` (management storage,
 signed admission, settings fault, deterministic management process interruption, CLI/state and existing lifecycle), plus SDK package check/test/build
 and regenerated-byte equality. Use the existing isolated roots and the worktree-owned target.
 

@@ -45,7 +45,10 @@ const driver = {
 };
 const goTmt = { packages: ['go/cmd/tmt', ...driver.packages], embedded: driver.embedded };
 const workspace = {
-  ...readCargoWorkspace(root),
+  packages: [],
+  closure() {
+    throw new Error('Go release consulted Cargo');
+  },
   goSources: {
     'tmt-colab': {
       packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
@@ -103,7 +106,7 @@ describe('Project-only never-shipped declarations', () => {
       'extensions/tmt-colab/skills/tmt-colab/references/future.md',
       'go/scripts/build-colab.sh',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
-      'rust/crates/tmt-cli-style/src/theme.rs',
+      'go/go.sum',
       'go/internal/colabcmd/VERSION',
       'go/cmd/tmt-colab/main.go',
       'extensions/tmt-colab/typescript/app/src/main.ts',
@@ -204,7 +207,6 @@ it('preserves Herdr attribution and CI selection', () => {
   ]);
   const before = JSON.parse(source);
   delete before.components['browser-addon'].releaseStatus;
-  delete before.components['tmt-test-support'].releaseStatus;
   delete before.components['colab-app'].releaseConsumers;
   delete before.components['colab-client'].releaseConsumers;
   // Release ownership must not change CI selection, including the pre-activation map.
@@ -225,7 +227,7 @@ it('attributes embedded app changes to Colab, rejecting invalid marker combinati
     { releaseStatus: 'never', releaseConsumers: ['cli'] },
   ]) {
     const value = JSON.parse(source);
-    Object.assign(value.components['tmt-test-support'], patch);
+    Object.assign(value.components['browser-addon'], patch);
     expect(() => parseComponentMap(JSON.stringify(value))).toThrow();
   }
 });
@@ -258,6 +260,7 @@ describe('explicit private delivery status', () => {
     issues: new Map([['issue', new Set(['pr'])]]),
   };
   const parked = JSON.parse(source);
+  parked.components['browser-addon'].releaseStatus = 'never';
   parked.components['tmt-colab'].release = false;
   parked.components['tmt-colab'].releaseStatus = 'parked';
   const parkedColab = parseComponentMap(JSON.stringify(parked));
@@ -271,7 +274,7 @@ describe('explicit private delivery status', () => {
       workspace
     ).get('issue');
   it('marks an explicitly never-shipped leaf Done with no release evidence', () => {
-    expect(evidence(['rust/crates/tmt-test-support/src/lib.rs'])).toMatchObject({
+    expect(evidence(['extensions/tmt-remote/typescript/browser-addon/a.ts'])).toMatchObject({
       status: 'Done',
       text: '',
       waiting: [],
@@ -458,7 +461,8 @@ it.each([false, true])(
 it('cuts Remote from its Go command and excludes the Rust objects leaf from Go closures', () => {
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
-  expect(affectedProducts([leaf], map, workspace).products).toEqual(['remote']);
+  // Project still records the repository owner. Neither Go archive consumes this leaf.
+  expect(affectedProducts([leaf], map, workspace).products).toEqual(['cli']);
   expect(releasedComponentsForPath(leaf, map, workspace)).toEqual([]);
   const cuts = (path: string) =>
     attributeCutCommits(
@@ -473,6 +477,8 @@ it('cuts Remote from its Go command and excludes the Rust objects leaf from Go c
 
 describe('historical Cargo extension objects leaf attribution', () => {
   const historical = JSON.parse(source);
+  historical.components.cli.excludes.push('rust/crates/tmt-extension-objects');
+  historical.components['tmt-remote'].selectedBy.push('rust/crates/tmt-extension-objects/**');
   delete historical.components['tmt-remote'].go;
   delete historical.components['tmt-colab'].go;
   const map = parseComponentMap(JSON.stringify(historical));

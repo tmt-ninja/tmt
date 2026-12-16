@@ -78,11 +78,18 @@ jobs:
         with:
           cache-binary: false
           driver-opts: image=${{ steps.direct-buildkit.outputs.image }}
+      - name: Check out only the pinned SQLite peer source for the cache seed
+        if: steps.existing.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.key.outputs.peer }}
+          path: sqlite-reference
+          persist-credentials: false
       - name: Cook and export native E2E dependencies
         if: steps.existing.outputs.cache-hit != 'true'
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
-          context: .
+          context: sqlite-reference
           file: typescript/test/e2e/dependency-cache.Dockerfile
           target: dependencies
           outputs: type=local,dest=${{ runner.temp }}/tmt-e2e-dependencies

@@ -137,6 +137,20 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
   expect(colab.workspace.goSources).toEqual({
     'tmt-colab': { packages: ['go/cmd/tmt-colab'], embedded: [] },
   });
+  f.git('rm', '-r', 'rust');
+  const current = readReleaseSourceAtRef(f.commit('No Rust workspace'), {
+    root: f.root,
+    warm: true,
+    execute,
+  });
+  expect(Object.keys(current.workspace.goSources ?? {}).sort()).toEqual([
+    'cli',
+    'digest',
+    'driver-herdr',
+    'ops',
+    'tmt-colab',
+    'tmt-remote',
+  ]);
   expect(calls).not.toContain('cargo');
   const file = join(f.root, '.github/components.json');
   const map = JSON.parse(readFileSync(file, 'utf8'));

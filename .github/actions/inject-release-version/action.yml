@@ -45,7 +45,7 @@ runs:
       run: |
         case "$PHASE" in prepare|verify) ;; *) echo 'Unknown version-injection phase.' >&2; exit 1 ;; esac
         # Historical Ops cuts without a Go version file still use Cargo.
-        if [ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ] && { [ "$PRODUCT" != ops ] || [ ! -f "$SOURCE_ROOT/go/internal/ops/VERSION" ]; }; then
+        if [ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ] && [ -f "$SOURCE_ROOT/rust/Cargo.toml" ] && { [ "$PRODUCT" != ops ] || [ ! -f "$SOURCE_ROOT/go/internal/ops/VERSION" ]; }; then
           echo 'cargo=true' >> "$GITHUB_OUTPUT"
         fi
     - name: Set up Go for the reviewed Cargo manifest editor

@@ -29,11 +29,7 @@ export const REQUIRED_CONTEXTS = [
   'Native package matrix',
 ];
 /** Jobs that only wait on workers; the controlling job is never one of these. */
-export const AGGREGATE_JOBS = [
-  'Docker E2E',
-  'Native package matrix',
-  'Native Rust workspace tests / Verify exact workspace test identities',
-];
+export const AGGREGATE_JOBS = ['Docker E2E', 'Native package matrix'];
 const OTHER_JOB_ROWS = 5;
 
 const seconds = (start, end) => {
@@ -188,6 +184,8 @@ export function measureRun(run, required = REQUIRED_CONTEXTS) {
       (job) =>
         job.name !== 'Native Rust contracts' && // historical aggregate
         !AGGREGATE_JOBS.includes(job.name) &&
+        // Historical windows can still include the retired nextest collector.
+        job.name !== 'Native Rust workspace tests / Verify exact workspace test identities' &&
         !(consumers.length && job.name === 'Unit tests') &&
         job.completed_at <= gate.completed_at
     )

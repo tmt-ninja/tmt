@@ -353,16 +353,8 @@ describe('gate measurement edge cases', () => {
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
       'utf8'
     );
-    const reusable = readFileSync(
-      new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
-      'utf8'
-    );
-    expect(workflow).toContain('uses: ./.github/workflows/workspace-partitions.yml');
     for (const name of [...REQUIRED_CONTEXTS, ...AGGREGATE_JOBS]) {
-      const child = name.startsWith('Native Rust workspace tests / ')
-        ? name.split(' / ')[1]
-        : undefined;
-      expect(child ? reusable : workflow).toMatch(new RegExp(`^ {4}name: ${child ?? name}$`, 'm'));
+      expect(workflow).toMatch(new RegExp(`^ {4}name: ${name}$`, 'm'));
     }
   });
 });

@@ -6,35 +6,30 @@ RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
   npm install --global --ignore-scripts "$corepack_dir/corepack-0.36.0.tgz"; \
   corepack enable
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-toolchain
-FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS build
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
 RUN apt-get update && apt-get install --no-install-recommends -y musl-tools python3 \
   && rm -rf /var/lib/apt/lists/*
-RUN cargo install cargo-dist --version 0.32.0 --locked \
-  && cargo install cargo-about --version 0.9.2 --locked --features cli
 COPY --from=node-tooling /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-tooling /usr/local/lib/node_modules/corepack/ /usr/local/lib/node_modules/corepack/
 RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
   && corepack enable
 ARG TARGET_TRIPLE
 ARG PRODUCT=cli
-RUN test -n "$TARGET_TRIPLE" && rustup target add "$TARGET_TRIPLE"
+RUN test -n "$TARGET_TRIPLE"
 WORKDIR /workspace
-COPY --from=go-toolchain /usr/local/go /usr/local/go
-ENV PATH="/usr/local/go/bin:${PATH}"
 COPY go/go.mod go/go.sum go/VERSION go/
 COPY go/cmd/ go/cmd/
 COPY go/internal/ go/internal/
 COPY go/scripts/build-colab.sh go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
-COPY rust/ rust/
+COPY rust/archive/ rust/archive/
+COPY rust/about.toml rust/about.toml
 COPY skills/ skills/
 # The Claude allowance mod setup embeds (include_bytes).
 COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/
-# Extension skills and Cargo workspace inputs.
+# Extension skills and packaging inputs.
 COPY extensions/tmt-ops/ extensions/tmt-ops/
 COPY extensions/tmt-digest/contracts/ extensions/tmt-digest/contracts/
 COPY extensions/tmt-digest/pricing/ extensions/tmt-digest/pricing/
-COPY extensions/tmt-colab/rust/ extensions/tmt-colab/rust/
 COPY extensions/tmt-colab/contracts/ extensions/tmt-colab/contracts/
 COPY extensions/tmt-digest/skills/ extensions/tmt-digest/skills/
 COPY extensions/tmt-colab/skills/ extensions/tmt-colab/skills/
@@ -61,14 +56,12 @@ COPY extensions/tmt-colab/scripts/ extensions/tmt-colab/scripts/
 COPY extensions/tmt-remote/typescript/remote-client/ extensions/tmt-remote/typescript/remote-client/
 COPY typescript/scripts/bundled-license-fastdom-1.0.12.txt typescript/scripts/bundled-license-khroma-2.1.0.txt typescript/scripts/bundled-license-react-remove-scroll-bar-2.3.8.txt typescript/scripts/
 COPY typescript/scripts/lint-config.d.mts typescript/scripts/bundled-license-output.d.mts typescript/scripts/lint-config.mjs typescript/scripts/bundled-license-output.mjs typescript/scripts/bundled-license-clarification.mjs typescript/scripts/
-COPY scripts/native-cargo.sh scripts/build-native-artifact.sh scripts/
 COPY dist-workspace.toml LICENSE ./
 COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace.yaml typescript/
 COPY contracts/ contracts/
 COPY .github/components.json .github/components.json
 COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.json
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
-RUN cd rust && cargo fetch --locked
 RUN if [ "$PRODUCT" = colab ]; then \
       cd typescript && corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts && \
       corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build; \
@@ -100,7 +93,7 @@ RUN --mount=type=secret,id=release-version-state \
         mkdir -p rust/target/native-notices; \
         cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt; \
         cp "$TMT_RELEASE_VERSION_STATE" target/distrib/release-version-state.json ;; \
-      *) scripts/build-native-artifact.sh "$TARGET_TRIPLE" "$PRODUCT" > native-manifest.json ;; \
+      *) echo "Unsupported product: $PRODUCT" >&2; exit 2 ;; \
     esac
 
 FROM node-tooling AS verification
@@ -120,7 +113,6 @@ COPY typescript/scripts/migrated-state.mjs typescript/scripts/native-upgrade-pro
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/
 COPY typescript/scripts/native-runtime-proof.mjs typescript/scripts/colab-runtime-proof.mjs typescript/scripts/
 COPY typescript/test/support/executable-fixture.mjs typescript/test/support/executable-fixture.mjs
-COPY extensions/tmt-colab/rust/tmt-colab/app-entries.txt extensions/tmt-colab/rust/tmt-colab/app-entries.txt
 COPY extensions/tmt-colab/skills/ expected-colab-skills/
 COPY typescript/scripts/native-install-layout.mjs typescript/scripts/native-database-layout.mjs typescript/scripts/
 COPY typescript/scripts/native-application-schema.mjs typescript/scripts/

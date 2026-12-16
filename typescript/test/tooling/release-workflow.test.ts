@@ -36,16 +36,19 @@ describe('required manifest packaging cache restore (#2076)', () => {
   const hit = /^ {10}CACHE_HIT: (.+)$/m.exec(gate)![1];
   const command = gate.split('        run: |\n')[1].replace(/^ {10}/gm, '');
   type Result = { status: 'success' | 'failure'; hit?: string };
-  function evaluate(expression: string, first?: string, second?: string) {
+  function evaluate(expression: string, first?: string, second?: string, hasCargo = true) {
     return new Function(
       'first',
       'second',
       'inputs',
+      'hashFiles',
       `return (${expression
         .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
         .replace(/steps\.tools-restore\.outputs\.cache-hit/g, 'first')
         .replace(/steps\.tools-retry\.outputs\.cache-hit/g, 'second')});`
-    )(first ?? '', second ?? '', { product: 'ops' });
+    )(first ?? '', second ?? '', { product: 'ops' }, (file: string) =>
+      file === 'release-source/rust/Cargo.toml' && hasCargo ? 'manifest' : ''
+    );
   }
   function simulate(first: Result, second: Result) {
     const calls = [first];
@@ -71,10 +74,15 @@ describe('required manifest packaging cache restore (#2076)', () => {
     expect(field(restores[0], 'continue-on-error')).toBe('true');
     expect(field(restores[1], 'continue-on-error')).toBeUndefined();
     expect(condition).toBe(
-      "inputs.product != 'cli' && steps.tools-restore.outputs.cache-hit != 'true'"
+      "hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli' && steps.tools-restore.outputs.cache-hit != 'true')"
     );
-    for (const step of [restores[0], gate])
-      expect(field(step, 'if')).toBe("inputs.product != 'cli'");
+    for (const step of [restores[0], gate]) {
+      expect(field(step, 'if')).toBe(
+        "hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli')"
+      );
+      expect(evaluate(field(step, 'if')!, undefined, undefined, false)).toBe(false);
+    }
+    expect(evaluate(condition, 'false', undefined, false)).toBe(false);
     expect(hit).toBe(
       "${{ steps.tools-restore.outputs.cache-hit == 'true' || steps.tools-retry.outputs.cache-hit == 'true' }}"
     );
@@ -428,10 +436,11 @@ describe('release version gate workflow boundaries', () => {
     ]) {
       const step = build.split(/\n      - /).find((part) => part.startsWith(`name: ${name}\n`));
       expect(step, name).toContain(oldCut);
+      expect(step, name).toContain("hashFiles('release-source/rust/Cargo.toml') != ''");
       expect(step, name).toContain("inputs.product != 'cli'");
     }
     expect(build).toContain(
-      'if [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; then'
+      'if [ -f rust/Cargo.toml ] && { [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; }; then'
     );
     const injection = read('.github/actions/inject-release-version/action.yml');
     expect(injection).toContain('[ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ]');
@@ -439,6 +448,7 @@ describe('release version gate workflow boundaries', () => {
       '[ "$PRODUCT" != ops ] || [ ! -f "$SOURCE_ROOT/go/internal/ops/VERSION" ]'
     );
     expect(injection).toContain("if: steps.phase.outputs.cargo == 'true'");
+    expect(injection).toContain('[ -f "$SOURCE_ROOT/rust/Cargo.toml" ]');
     expect(injection).toContain('CARGO_MANIFEST: ${{ steps.phase.outputs.cargo }}');
     expect(injection).toMatch(
       /if \[ "\$CARGO_MANIFEST" = true \]; then[\s\S]*?go build[\s\S]*?fi\n\s+snapshot=/
@@ -459,6 +469,10 @@ describe('release version gate workflow boundaries', () => {
   it('keeps Rust setup out of current CLI verification and publication', () => {
     const prove = job(read('.github/workflows/native-release-upgrade-prove.yml'), 'prove');
     const injection = job(read('.github/workflows/release-version-injection.yml'), 'injection');
+    expect(injection).not.toMatch(
+      /cargo fetch|rustup toolchain|Swatinem\/rust-cache|command -v cargo/
+    );
+    expect(injection).toContain('go/scripts/go-native-artifact.sh');
     for (const [body, condition] of [
       [job(prepare, 'assemble'), "inputs.product != 'cli'"],
       [job(prepare, 'verify'), "inputs.product != 'cli'"],
@@ -468,7 +482,6 @@ describe('release version gate workflow boundaries', () => {
         prove,
         "inputs.product != 'cli' || hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') == ''",
       ],
-      [injection, "matrix.product != 'cli'"],
     ]) {
       const tools = body
         .split('\n      - ')
@@ -507,7 +520,7 @@ describe('release version gate workflow boundaries', () => {
     }
   });
 
-  it('prepares the full locked Cargo inventory before Code quality offline metadata tests', () => {
+  it('builds release-version without Cargo before Code quality', () => {
     const quality = job(read('.github/workflows/ci.yml'), 'code-quality');
     const preparation = quality
       .split(/\n      - /)
@@ -515,21 +528,10 @@ describe('release version gate workflow boundaries', () => {
     expect(preparation).toBeDefined();
     expect(quality).toContain('name: Code quality');
     expect(quality).toContain('timeout-minutes: 10');
-    expect(preparation).toContain('RUSTUP_TOOLCHAIN: 1.97.0');
-    const toolchain = preparation.indexOf('rustup toolchain install 1.97.0 --profile minimal');
-    const fetch = preparation.indexOf('cargo fetch --locked --manifest-path rust/Cargo.toml');
-    const build = preparation.indexOf(
+    expect(preparation).toContain(
       'go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
     );
-    expect(toolchain).toBeGreaterThan(0);
-    expect(fetch).toBeGreaterThan(toolchain);
-    expect(build).toBeGreaterThan(fetch);
-    expect(
-      preparation
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.startsWith('cargo fetch'))
-    ).toEqual(['cargo fetch --locked --manifest-path rust/Cargo.toml']);
+    expect(preparation).not.toMatch(/cargo fetch|rustup/);
     expect(preparation).not.toMatch(/continue-on-error|retry-command/);
     expect(quality.indexOf('name: Build the Go TOML helper')).toBeLessThan(
       quality.indexOf('name: Run code quality checks')
