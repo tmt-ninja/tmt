@@ -17,6 +17,10 @@ type Core struct {
 	executable string
 	// stop, when set, cancels a call (a superseded board load).
 	stop func() bool
+	// between, when set, refuses the next request without cutting one in
+	// flight: a read whose selection moved on stops at its next call and
+	// the board API session stays open.
+	between func() bool
 	// The reminder hook owns a single deadline and process group for all calls.
 	deadline time.Time
 	reader   *boardAPIReader
@@ -40,6 +44,13 @@ func superseded() *SquadError {
 }
 
 // Cancellable is this Core whose calls stop once stop reports true.
+// Between is a copy whose requests stop starting once gone reports true.
+func (c *Core) Between(gone func() bool) *Core {
+	copied := *c
+	copied.between = gone
+	return &copied
+}
+
 func (c *Core) Cancellable(stop func() bool) *Core {
 	copied := *c
 	copied.stop = stop
@@ -357,7 +368,7 @@ func (c *Core) APIWrite(operation string, input any, identity string) (any, *Squ
 }
 
 func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadError) {
-	if c.stop != nil && c.stop() {
+	if c.stop != nil && c.stop() || c.between != nil && c.between() {
 		return nil, superseded()
 	}
 	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) || c.deadline.IsZero() && timeout <= 0 {

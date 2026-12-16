@@ -21,7 +21,17 @@ type LaneJob struct {
 	// unseen: the result only keeps the job's own books (a view-state
 	// save); applying it changes nothing on screen.
 	unseen bool
+	// slot names selection-driven work where only the latest counts: a
+	// newer job of the same slot replaces a queued one and stops a running
+	// one, whose result is never applied (#7784).
+	slot string
 }
+
+// Slot is the job's latest-wins slot; empty for ordinary work.
+func (j LaneJob) Slot() string { return j.slot }
+
+// selectedSlot is the selected conversation's reads.
+const selectedSlot = "selected"
 
 // Progress is the notice shown while the job runs; empty for quiet work.
 func (j LaneJob) Progress() string { return j.progress }

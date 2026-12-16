@@ -1,6 +1,7 @@
 package run
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -10,15 +11,25 @@ import (
 // Lane is the board's action lane (board/lane.rs): one goroutine runs the
 // submitted jobs in order; each finished job's event waits on Events for
 // the loop. Close cancels the job in flight and joins the goroutine.
+//
+// A job with a slot is latest-wins: a newer job of the same slot replaces a
+// queued one, and stops a running one at its next Core request; a
+// superseded job's result never reaches Events (#7784).
 type Lane struct {
 	cancelled atomic.Bool
-	jobs      chan ops.LaneJob
 	events    chan ops.BoardEvent
 	done      chan struct{}
 	wake      chan struct{}
 	mu        sync.Mutex
 	queue     []ops.LaneJob
+	running   laneRun // the job handed to the worker, until it finishes
 	closed    bool
+}
+
+// laneRun is one job on its way through the worker.
+type laneRun struct {
+	job  ops.LaneJob
+	gone *atomic.Bool // a newer job of its slot arrived
 }
 
 // StartLane starts the lane's goroutine.
@@ -29,55 +40,70 @@ func StartLane(core *ops.Core) *Lane { return startLane(core, nil) }
 func StartReadLane(core *ops.Core) *Lane { return startLane(core, ops.NewReadMemo()) }
 
 func startLane(core *ops.Core, memo *ops.ReadMemo) *Lane {
-	l := &Lane{jobs: make(chan ops.LaneJob), events: make(chan ops.BoardEvent, 1), done: make(chan struct{}),
-		wake: make(chan struct{}, 1)}
+	l := &Lane{events: make(chan ops.BoardEvent, 1), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	reader := core.Cancellable(l.cancelled.Load)
 	go func() {
 		defer close(l.done)
-		for job := range l.jobs {
-			event := job.RunRemembered(reader, memo, func(update ops.BoardEvent) {
-				if !l.cancelled.Load() {
+		for {
+			run, ok := l.next()
+			if !ok {
+				return
+			}
+			dropped := func() bool { return l.cancelled.Load() || run.gone.Load() }
+			event := run.job.RunRemembered(reader.Between(run.gone.Load), memo, func(update ops.BoardEvent) {
+				if !dropped() {
 					l.events <- update
 				}
 			})
-			if l.cancelled.Load() {
+			l.mu.Lock()
+			l.running = laneRun{}
+			l.mu.Unlock()
+			if dropped() {
 				continue
 			}
 			l.events <- event
 		}
 	}()
-	go l.feed()
 	return l
 }
 
-// feed hands queued jobs to the worker in order, so Submit never blocks the loop.
-func (l *Lane) feed() {
+// next waits for the next queued job and marks it running; false once the
+// lane is closed and drained. Submit never blocks on the worker.
+func (l *Lane) next() (laneRun, bool) {
 	for {
 		l.mu.Lock()
-		if len(l.queue) == 0 {
-			closed := l.closed
+		if len(l.queue) > 0 {
+			run := laneRun{job: l.queue[0], gone: new(atomic.Bool)}
+			l.queue = l.queue[1:]
+			l.running = run
 			l.mu.Unlock()
-			if closed {
-				close(l.jobs)
-				return
-			}
-			<-l.wake
-			continue
+			return run, true
 		}
-		job := l.queue[0]
-		l.queue = l.queue[1:]
+		closed := l.closed
 		l.mu.Unlock()
-		l.jobs <- job
+		if closed {
+			return laneRun{}, false
+		}
+		<-l.wake
 	}
 }
 
-// Submit queues jobs in order.
+// Submit queues jobs in order; a slot's job supersedes that slot's earlier
+// one, queued or running.
 func (l *Lane) Submit(jobs ...ops.LaneJob) {
 	if len(jobs) == 0 {
 		return
 	}
 	l.mu.Lock()
-	l.queue = append(l.queue, jobs...)
+	for _, job := range jobs {
+		if slot := job.Slot(); slot != "" {
+			l.queue = slices.DeleteFunc(l.queue, func(queued ops.LaneJob) bool { return queued.Slot() == slot })
+			if l.running.gone != nil && l.running.job.Slot() == slot {
+				l.running.gone.Store(true)
+			}
+		}
+		l.queue = append(l.queue, job)
+	}
 	l.mu.Unlock()
 	select {
 	case l.wake <- struct{}{}:

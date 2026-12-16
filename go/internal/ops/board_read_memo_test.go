@@ -78,3 +78,20 @@ func TestAViewStateSavePaintsNoFrame(t *testing.T) {
 		t.Fatal("the saved view was not kept as saved")
 	}
 }
+
+// A selection's read always paints: the lane may have dropped an earlier
+// identical one unapplied when the selection moved on, so the screen never
+// showed it.
+func TestASlotReadIsNeverMarkedUnchanged(t *testing.T) {
+	core := fakeTMT(t, `printf '{"n":1}'`)
+	job := LaneJob{slot: selectedSlot, work: func(core *Core) func(*boardApp) {
+		_, _ = core.JSON("status")
+		return func(*boardApp) {}
+	}}
+	memo := NewReadMemo()
+	for run := range 2 {
+		if job.RunRemembered(core, memo, func(BoardEvent) {}).unchanged {
+			t.Fatalf("run %d of the same selected read came back unchanged", run+1)
+		}
+	}
+}

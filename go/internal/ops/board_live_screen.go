@@ -167,7 +167,7 @@ func (a *boardApp) screenJob() (LaneJob, bool) {
 	asked := [2]any{key, round}
 	a.selected.screenAsked = &asked
 	identity := key.agent
-	return LaneJob{work: func(core *Core) func(*boardApp) {
+	return LaneJob{slot: selectedSlot, work: func(core *Core) func(*boardApp) {
 		observation := readPaneScreen(core, identity)
 		return func(a *boardApp) { a.applyPaneScreen(key, round, observation) }
 	}}, true
