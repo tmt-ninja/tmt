@@ -446,7 +446,7 @@ func (a *boardApp) pendingQuestion(target OpsTarget, request *string) *convReply
 // conversationFinals is whose finals the painted conversation shows; only
 // that conversation reads an agent's whole run of finals.
 func (a *boardApp) conversationFinals() *finalsKey {
-	if a.loading || !a.paneOutputEnabled() || !a.scrollVisible(PaneReplies) && a.rightTab != RightChecklist {
+	if a.loading || !a.paneOutputEnabled() || !a.scrollVisible(PaneReplies) && !a.notesModal() {
 		return nil
 	}
 	target := a.conversationTarget()

@@ -87,7 +87,7 @@ func TestComposerActionClicks(t *testing.T) {
 		}
 		draw()
 		point(tui.MouseDown, app.composerActions.checklist)
-		if app.notesOverlay == nil || app.rightTab != RightChecklist || app.input == nil || !app.input.keepReply || app.input.text.String() != "draft stays" {
+		if app.notesOverlay == nil || !app.notesModal() || app.rightTab != RightTalk || app.input == nil || !app.input.keepReply || app.input.text.String() != "draft stays" {
 			t.Fatalf("%d columns: checklist did not preserve draft", width)
 		}
 	}

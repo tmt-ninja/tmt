@@ -154,9 +154,6 @@ func (w *paneWriter) rule(bounds tui.Rect, title string, note tui.Line) {
 		return
 	}
 	at := tui.NewRect(bounds.X, w.y, bounds.Width, 1)
-	if w.y == bounds.Y {
-		at = w.app.paintTalkMeasure(w.buffer, at, nil, 0)
-	}
 	paintSectionRule(w.buffer, at, title, note, false, w.app.look)
 	w.y++
 }

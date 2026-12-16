@@ -8,18 +8,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The Agents conversation pane (board/agents_focus.rs) with its section
-// rules (board/section_rule.rs) and Talk/Measure control
-// (board/talk_measure.rs). Member headers, squad details, provider
-// forms, checklist chips, the exchange view and the composer join with
-// S5 Talk and S6 Checklist.
-
+// The conversation and the member details opened from row actions.
 type rightTab int
 
 const (
 	RightTalk rightTab = iota
 	RightMeasure
-	RightChecklist
 )
 
 func sectionHeading(title string) string { return "── " + singleLine(title) + " " }
@@ -57,76 +51,6 @@ func sectionRuleLine(title string, note tui.Line, width int, focused bool, look 
 func paintSectionRule(buffer *tui.Buffer, area tui.Rect, title string, note tui.Line, focused bool, look Look) {
 	area.Height = min(area.Height, 1)
 	tui.PaintLeft(buffer, area, sectionRuleLine(title, note, int(area.Width), focused, look))
-}
-
-// paintTalkMeasure paints the control at the start of rule and returns
-// what is left of it for the title.
-func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *OpsTarget, keep int) tui.Rect {
-	const lead, minTitle = 2, 14
-	type control struct {
-		id, label string
-		tab       rightTab
-		cap       *tui.Span
-	}
-	var controls []control
-	width := 0
-	for _, entry := range []struct {
-		id, label, action, preferred string
-		tab                          rightTab
-	}{{"talk", "Talk", "PaneTalk", "T", RightTalk}, {"measure", "Measure", "PaneMeasure", "M", RightMeasure}} {
-		var cap *tui.Span
-		if key := a.uiKey(entry.action, entry.preferred); key != "" {
-			span := a.controlSpan(key, entry.action)
-			cap = &span
-		}
-		controls = append(controls, control{entry.id, entry.label, entry.tab, cap})
-		if cap != nil {
-			width += cap.Width()
-		}
-		width += clistyle.DisplayWidth(entry.label) + 3
-	}
-	if rule.Height == 0 || rule.Width <= lead {
-		return rule
-	}
-	checklistTarget := target != nil && target.Kind == TargetMember && target.HasRoom
-	if a.rightTab == RightChecklist && checklistTarget {
-		// The active Checklist chip survives narrow widths: the inactive
-		// tabs go first, then its label shortens.
-		capWidth := 0
-		if cap := a.checklistCap(); cap != nil {
-			capWidth = cap.Width()
-		}
-		title := minTitle
-		if int(rule.Width) >= keep {
-			title = max(keep, minTitle)
-		}
-		if int(rule.Width) < lead+width+capWidth+clistyle.DisplayWidth(" Checklist ")+title {
-			controls = nil
-		}
-	} else if int(rule.Width) < width+lead+minTitle {
-		return rule
-	}
-	tui.PaintLeft(buffer, tui.NewRect(rule.X, rule.Y, lead, 1), tui.StyledLine("─ ", a.role(clistyle.RoleDim)))
-	used := uint16(lead)
-	enabled := a.stripEnabled()
-	for _, control := range controls {
-		if control.cap != nil {
-			capWidth := uint16(control.cap.Width())
-			tui.PaintLeft(buffer, tui.NewRect(rule.X+used, rule.Y, capWidth, 1), tui.LineFromSpans(*control.cap))
-			used += capWidth
-		}
-		chipWidth := uint16(clistyle.DisplayWidth(control.label) + 3)
-		for _, hit := range a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
-			id: control.id, actionable: true, text: " " + control.label + " ", gap: " ",
-			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted)) {
-			a.addRightTabHit(hit.area, control.tab, target)
-		}
-		used += chipWidth
-	}
-	if target != nil {
-		used += a.paintChecklistChip(buffer, keep, tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1), *target)
-	}
-	return tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1)
 }
 
 func selectionMessage(state SelectionState) string {
@@ -221,13 +145,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if selected.Kind == TargetMember && raw != nil {
 		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
 	} else {
-		titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
+		titleRule := tui.NewRect(area.X, area.Y, area.Width, 1)
 		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
 		contentY = min(area.Y+1, area.Bottom())
-	}
-	if a.rightTab == RightChecklist && a.notesOverlay != nil && raw != nil {
-		a.notesOverlay.renderPage(a, buffer, tui.NewRect(area.X, contentY, area.Width, satSub16(area.Bottom(), contentY)))
-		return
 	}
 	if a.rightTab == RightTalk && a.input == nil && selected.Kind == TargetMember && len(snapshot.memberForms(selected.Identity)) > 0 {
 		// An open provider form takes the conversation's place.
@@ -322,95 +242,6 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 
 func itoa(value int) string { return strconv.Itoa(value) }
 
-// checklistCap is the keycap of the action that opens the member's list.
-func (a *boardApp) checklistCap() *tui.Span {
-	if key := a.uiKey("MemberNotes", "ctrl-l"); key != "" {
-		span := a.controlSpan(key, "MemberNotes")
-		return &span
-	}
-	return nil
-}
-
-// paintChecklistChip is " C  Checklist 2 " after the tabs; it returns the
-// width it took, or none when the target has no list or the title needs the room.
-func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rect, target OpsTarget) uint16 {
-	const minTitle = 14
-	if target.Kind != TargetMember || !target.HasRoom {
-		return 0
-	}
-	cap := a.checklistCap()
-	if int(rest.Width) < keep {
-		keep = 0
-	}
-	active := a.rightTab == RightChecklist
-	room := int(rest.Width)
-	if active {
-		minimum := clistyle.DisplayWidth(" C ")
-		if cap != nil {
-			minimum += cap.Width()
-		}
-		room -= min(keep, max(int(rest.Width)-minimum, 0))
-	} else {
-		room -= max(keep, minTitle)
-	}
-	full := "Checklist"
-	if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
-		full = checklistChip(&summary)
-	}
-	choices := []string{full, "Checklist"}
-	if active {
-		choices = []string{full, "Checklist", "Check", "C"}
-	}
-	for _, text := range choices {
-		var spans []tui.Span
-		if cap != nil {
-			spans = append(spans, *cap)
-		}
-		spans = append(spans, tui.StyledSpan(" "+text+" ", a.role(clistyle.RoleMuted)))
-		line := tui.LineFromSpans(spans...)
-		if line.Width() <= room {
-			width := uint16(line.Width())
-			area := tui.NewRect(rest.X, rest.Y, width, 1)
-			tui.PaintLeft(buffer, area, line)
-			// The chip opens the list where it is drawn, for the selected
-			// member.
-			a.addRightTabHit(area, RightChecklist, &target)
-			return width
-		}
-	}
-	return 0
-}
-
-type rightTabHit struct {
-	area tui.Rect
-	tab  rightTab
-}
-
-// Talk and Measure change tabs. Checklist acts on a specific painted member.
-func (a *boardApp) addRightTabHit(area tui.Rect, tab rightTab, target *OpsTarget) {
-	if tab == RightChecklist {
-		if target != nil && a.selectionVisible() {
-			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: area, owner: *target, kind: hitMemberNotes})
-		}
-	} else if a.stripEnabled() {
-		a.rightTabHits = append(a.rightTabHits, rightTabHit{area, tab})
-	}
-}
-
-func (a *boardApp) rightTabMouse(event tui.MouseEvent) bool {
-	if !left(event, tui.MouseDown) || a.modalOpen() {
-		return false
-	}
-	at := tui.Position{X: event.Column, Y: event.Row}
-	for _, hit := range a.rightTabHits {
-		if hit.area.Contains(at) {
-			a.selectRightTab(hit.tab)
-			return true
-		}
-	}
-	return false
-}
-
 type workspaceHitKind uint8
 
 const (
@@ -444,14 +275,13 @@ func (a *boardApp) workspaceActionMouse(event tui.MouseEvent) bool {
 		}
 		switch hit.kind {
 		case hitMemberNotes:
-			a.workspaceAction("MemberNotes")
+			a.openNotesFromInput()
 		case hitHostAction:
 			a.perform(hit.action)
 		case hitRoomChecklist:
 			a.openRoomChecklist(hit.owner.Room)
 		case hitUsageMember:
 			a.revealWorkspaceTarget(hit.destination)
-			a.syncNotesPage()
 		}
 		return true
 	}

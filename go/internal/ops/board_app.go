@@ -62,8 +62,9 @@ type boardApp struct {
 	focus     int
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
-	modal, searching bool
-	searchEditor     tui.Editor
+	modal, searching                     bool
+	searchEditor                         tui.Editor
+	searchHit, searchClear, toolbarHover tui.Rect
 	// input is the open editor and its prompt (App.input).
 	input       *boardInput
 	err         *string
@@ -175,7 +176,6 @@ type boardApp struct {
 	// roomCountHits are the squad rows' todo counts the last paint drew.
 	roomCountHits           []roomCountHit
 	workspaceActions        []workspaceActionHit
-	rightTabHits            []rightTabHit
 	roomChecklistGeneration uint64
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab

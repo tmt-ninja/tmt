@@ -32,7 +32,9 @@ func TestChecklistAskFollowsItsRequestToTheMembersFinal(t *testing.T) {
 	// While the ask waits, a moved change cursor drops the member's held
 	// finals so its answer is read again; an unchanged one keeps them.
 	held := finalsKey{sender, key.member}
-	app.tab, app.rightTab = TabAgents, RightChecklist
+	app.tab = TabAgents
+	app.openNotes()
+	drawScene(app)
 	if owner := app.conversationFinals(); owner == nil || *owner != held {
 		t.Fatalf("the checklist page shows the member's conversation: %v", owner)
 	}
@@ -169,42 +171,115 @@ func TestRoomChecklistPreviewAndConfirmCreatesItem(t *testing.T) {
 	}
 }
 
-// The right pane's Talk, Measure and Checklist chips take presses.
-func TestRightPaneChipsTakePresses(t *testing.T) {
-	app, _ := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1)})
-	app.tab, app.rightTab = TabAgents, RightTalk
-	press := func(tab rightTab) {
-		t.Helper()
-		screenOf(app, 160, 36)
-		if tab == RightChecklist {
-			for _, hit := range app.workspaceActions {
-				if hit.kind == hitMemberNotes {
-					app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
-					return
-				}
-			}
-			t.Fatal("no painted Checklist action")
+func TestChecklistDialogKeepsChat(t *testing.T) {
+	a, key := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1), notesDone(2)})
+	a.composeMessage()
+	typeText(a, "still typing")
+	pressKey(a, tui.KeyLeft, 0)
+	before := a.input.text.Cursor()
+	toggle := func() { a.key(tui.NewKeyEvent(tui.CharKey('l'), tui.KeyModControl)) }
+	toggle()
+	if !a.notesModal() {
+		t.Fatal("Ctrl+L from draft")
+	}
+	s := snapshotSurfaceForNotes(a, 160, 38)
+	t.Log(s)
+	if !strings.Contains(s, "1/2 done") || !strings.Contains(s, "✓ item 2") {
+		t.Fatal(s)
+	}
+	c := a.notesOverlay
+	click := func(i int) {
+		r := c.hits.Buttons[i]
+		if r == nil {
+			t.Fatalf("missing button %d", i)
 		}
-		for _, hit := range app.rightTabHits {
-			if hit.tab == tab {
-				app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
-				return
-			}
+		a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: r.Right() - 1, Row: r.Y})
+	}
+	click(1)
+	if a.notes.draft(key) == nil {
+		t.Fatal("Add did not start a draft")
+	}
+	typeText(a, "new task")
+	screenOf(a, 160, 38)
+	click(1)
+	if a.notesModal() || a.input == nil || a.input.text.String() != "still typing" || a.input.text.Cursor() != before {
+		t.Fatal("lost chat draft or caret")
+	}
+	toggle()
+	if s := snapshotSurfaceForNotes(a, 80, 28); !strings.Contains(s, "new task") {
+		t.Fatal(s)
+	}
+}
+
+func TestChecklistDialogRejectsChangedMember(t *testing.T) {
+	a, key := notesOpened(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1)})
+	drawScene(a)
+	a.workspace.Selected = nil
+	typeText(a, "U")
+	if a.notes.asks[key.member] != nil || a.notesOverlay == nil || a.notesOverlay.notice == nil {
+		t.Fatal("stale checklist target")
+	}
+}
+
+func TestChecklistQuickDialog(t *testing.T) {
+	app, key := notesReadWith(t, boardLooks()[0].look, []ChecklistItemView{notesTodo(1), notesTodo(2)})
+	click := func(r tui.Rect) {
+		app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: r.X, Row: r.Y})
+	}
+	screen := screenOf(app, 160, 36)
+	if strings.Contains(screen, "Measure") || app.bindings()["M"] != nil {
+		t.Fatal("unexpected Measure shortcut")
+	}
+	for _, hit := range app.workspaceActions {
+		if hit.kind == hitMemberNotes {
+			click(hit.area)
+			break
 		}
-		t.Fatalf("no painted chip for %v: %+v", tab, app.rightTabHits)
 	}
-	press(RightMeasure)
-	if app.rightTab != RightMeasure {
-		t.Fatalf("Measure is shown: %v", app.rightTab)
+	if !app.notesModal() || app.rightTab != RightTalk {
+		t.Fatal("Checklist must open over Talk")
 	}
-	press(RightChecklist)
-	if app.rightTab != RightChecklist {
-		t.Fatalf("the Checklist chip opens the member's list: %v", app.rightTab)
+	screen = screenOf(app, 160, 36)
+	c := app.notesOverlay
+	if !strings.Contains(screen, "Ask for update") || len(c.hits.Buttons) != 4 || c.hits.Buttons[0] == nil || c.hits.Outer.Width > 78 {
+		t.Fatal(screen)
 	}
-	press(RightTalk)
-	if app.rightTab != RightTalk {
-		t.Fatalf("Talk is shown again: %v", app.rightTab)
+	t.Log(snapshotSurfaceForNotes(app, 160, 36))
+	ask := *c.hits.Buttons[0]
+	app.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: ask.X, Row: ask.Y})
+	b := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))
+	app.renderFrame(b)
+	if !b.At(ask.X, ask.Y).Modifier.Contains(tui.ModifierUnderlined) {
+		t.Fatal("missing Ask hover")
 	}
+	click(ask)
+	if app.notes.asks[key.member] == nil {
+		t.Fatal("missing update request")
+	}
+	jobs := len(app.jobs)
+	if !strings.Contains(screenOf(app, 160, 36), "Sending") {
+		t.Fatal("missing progress")
+	}
+	click(ask)
+	if len(app.jobs) != jobs {
+		t.Fatal("duplicate update request")
+	}
+	app.key(tui.NewKeyEvent(tui.CharKey('l'), tui.KeyModControl))
+	if app.notesModal() {
+		t.Fatal("Ctrl+L must close the dialog")
+	}
+	app.openNotes()
+	screenOf(app, 80, 26)
+	click(tui.Rect{})
+	if app.notesModal() {
+		t.Fatal("outside click must dismiss")
+	}
+}
+
+func snapshotSurfaceForNotes(a *boardApp, w, h uint16) string {
+	b := tui.EmptyBuffer(tui.NewRect(0, 0, w, h))
+	a.renderFrame(b)
+	return snapshotSurface(b, "dialog", a.notesOverlay.hits.Outer).text
 }
 
 func TestPaintedWorkspaceActions(t *testing.T) {
@@ -250,14 +325,14 @@ func TestPaintedWorkspaceActions(t *testing.T) {
 				a.notice = nil
 				clickAt(a, hit.area)
 				if change != "current" {
-					if a.notice == nil || !strings.Contains(a.notice.text, "selected row changed") || a.roomChecklistShown() || a.rightTab == RightChecklist || len(a.jobs) != 0 || *a.workspace.Selected != selected {
+					if a.notice == nil || !strings.Contains(a.notice.text, "selected row changed") || a.roomChecklistShown() || a.notesModal() || len(a.jobs) != 0 || *a.workspace.Selected != selected {
 						t.Fatalf("%s selection: stale click escaped: %+v", change, a.notice)
 					}
 					continue
 				}
 				switch tc.kind {
 				case hitMemberNotes:
-					if a.rightTab != RightChecklist || a.notesOverlay == nil {
+					if !a.notesModal() || a.notesOverlay == nil {
 						t.Fatal("member checklist did not open")
 					}
 				case hitHostAction:

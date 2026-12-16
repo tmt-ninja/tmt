@@ -459,8 +459,64 @@ func appendNotesForm(visual []notesVisual, draft *notesDraft, notice *string, cl
 	return visual
 }
 
-// renderPage paints the selected member's Checklist in the Agents right
-// pane.
+// The list scrolls within the dialog. Keep update and edit actions in its footer.
+func (c *notesController) renderDialog(a *boardApp, b *tui.Buffer, body tui.Rect) {
+	items := c.items(&a.notes, &a.clock)
+	draft := a.notes.draft(c.key)
+	name := singleLine(c.memberName(a))
+	title := "Checklist · " + name
+	ask := a.notes.asks[c.key.member]
+	waiting := ask != nil && ask.updatedMS == nil
+	label := "U  Ask for update"
+	if body.Width < 56 {
+		label = "U  Ask update"
+	}
+	status := ""
+	if ask != nil {
+		caption := a.notes.askCaption(c.key.member, name, nowMS(), &a.clock)
+		if waiting {
+			label = caption
+		} else {
+			status = caption
+		}
+	}
+	closeButton := tui.SecondaryButton("Esc  Close")
+	switch {
+	case draft != nil:
+		save := "⏎  Save"
+		if draft.onDiscard() {
+			save = "⏎  Discard"
+		}
+		c.buttons = []tui.Button{tui.PrimaryButton(save).WithEnabled(!draft.sent()), closeButton}
+	case c.deleting != nil:
+		c.buttons = []tui.Button{tui.PrimaryButton("⏎  Delete").WithDestructive(true), tui.SecondaryButton("Esc  Cancel")}
+	default:
+		canAsk := !waiting && a.notes.preview(c.key) != nil && a.view != nil && a.view.meID != nil
+		c.buttons = []tui.Button{tui.PrimaryButton(label).WithEnabled(canAsk), tui.SecondaryButton("n  Add"), tui.SecondaryButton("e  Edit").WithEnabled(len(items) > 0), closeButton}
+	}
+	dialog := tui.Dialog{Kind: tui.DialogList, Placement: tui.PlacementCenter, Title: title, Buttons: c.buttons, Hints: status}
+	height := min(19, max(8, 6+len(items)))
+	for _, item := range items {
+		if item.link {
+			height = min(19, height+1)
+		}
+	}
+	if draft != nil {
+		height = max(height, 14)
+	}
+	areas := dialog.Areas(body, [2]uint16{78, uint16(height)}, false)
+	c.hits = dialog.Paint(areas, &c.dialog, b, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: c.hot})
+	for i, hit := range c.hits.Buttons {
+		if hit != nil && c.hot != nil && *hit == *c.hot && c.buttons[i].IsEnabled() {
+			b.SetStyle(*hit, tui.NewStyle().WithModifier(tui.ModifierUnderlined))
+		}
+	}
+	c.renderPage(a, b, areas.Content)
+	if c.deleting == nil && !areas.Position.IsEmpty() {
+		tui.PaintLeft(b, areas.Position, paintHints(a.notesHints(c, int(areas.Position.Width)), a.look, clistyle.RoleMuted))
+	}
+}
+
 func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.Rect) {
 	if area.IsEmpty() {
 		return
@@ -469,7 +525,6 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 	draft := a.notes.draft(c.key)
 	loaded := a.notes.preview(c.key) != nil
 	if !loaded && draft == nil {
-		c.askHit = nil
 		message := "Reading the checklist…"
 		if summary, ok := a.notes.summary(c.key); ok && summary.unavailable != nil {
 			message = *summary.unavailable
@@ -526,7 +581,7 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 	c.ui.list.Scroll.Update(area, len(visual), selectedRange)
 	offset := c.ui.list.Scroll.Offset()
 	var geometry []tui.RowGeometry
-	c.askHit, c.kindHits = nil, nil
+	c.kindHits = nil
 	var hits []tui.SurfaceHit
 	var linkHits []notesLinkHit
 	lit := look.selection().WithModifier(tui.ModifierUnderlined)
@@ -556,28 +611,16 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 			tui.PaintLeft(buffer, rect, tui.StyledLine(fit(line.text, int(rect.Width)), look.role(line.role)))
 		case visualHeading:
 			heading := fmt.Sprintf("%s · %d", line.text, line.count)
-			note := tui.Line{}
-			if line.text == "Todo" && c.key.member != "" {
-				if snapshot := a.snapshot(); snapshot != nil {
-					if member := snapshot.Roster.Members[c.key.member]; member != nil {
-						caption := a.notes.askCaption(c.key.member, singleLine(member.Name), nowMS(), &a.clock)
-						if label, ok := strings.CutPrefix(caption, "U  "); ok {
-							if a.bindings()["U"] != nil {
-								// The rule keeps the note's spans, not a line style.
-								note = tui.RawLine(label)
-							} else {
-								note = tui.LineFromSpans(a.controlSpan("U", ""), tui.StyledSpan(" "+label, look.role(clistyle.RoleMuted)))
-							}
-						} else {
-							note = tui.RawLine(caption)
-						}
-					}
-				}
+			var progress tui.Line
+			if line.text == "Todo" && len(items) > 0 && line.count < len(items) {
+				done := len(items) - line.count
+				n := 10 * done / len(items)
+				progress = tui.LineFromSpans(
+					tui.StyledSpan(strings.Repeat("━", n), look.role(clistyle.RoleWorking)),
+					tui.StyledSpan(strings.Repeat("─", 10-n), look.role(clistyle.RoleDim)),
+					tui.StyledSpan(fmt.Sprintf("  %d/%d done", done, len(items)), look.role(clistyle.RoleMuted)))
 			}
-			if len(note.Spans) > 0 {
-				c.askHit = sectionNoteArea(heading, note.Width(), rect)
-			}
-			paintSectionRule(buffer, rect, heading, note, false, look)
+			paintSectionRule(buffer, rect, heading, progress, false, look)
 		case visualItem:
 			item := line.item
 			current := selected == string(item.id)
@@ -613,7 +656,16 @@ func (c *notesController) renderPage(a *boardApp, buffer *tui.Buffer, area tui.R
 				role = clistyle.RoleDim
 			}
 			style := look.role(role)
-			tui.PaintLeft(buffer, rect, tui.LineFromSpans(tui.StyledSpan(prefix, style), tui.StyledSpan(line.text, style), tui.RawSpan(gap),
+			markStyle := look.role(clistyle.RoleMuted)
+			if item.completed {
+				markStyle = look.role(clistyle.RoleWorking)
+			}
+			if current {
+				style = style.WithModifier(tui.ModifierBold)
+				markStyle = look.role(clistyle.RoleAccent)
+				buffer.SetStyle(rect, look.role(clistyle.RoleTrack))
+			}
+			tui.PaintLeft(buffer, rect, tui.LineFromSpans(tui.StyledSpan(prefix, markStyle), tui.StyledSpan(line.text, style), tui.RawSpan(gap),
 				tui.StyledSpan(byline, look.role(clistyle.RoleMuted))))
 			for index, r := range bareURLs(safeTitle) {
 				partEnd := line.start + len(line.text)
@@ -746,7 +798,7 @@ func (c *notesController) wrapPage(items []notesRow, loaded bool, draft *notesDr
 		count     int
 		completed bool
 	}{{"Todo", todo, false}, {"Done", done, true}} {
-		if !loaded && section.completed {
+		if section.completed && (!loaded || done == 0) {
 			continue
 		}
 		if loaded {
