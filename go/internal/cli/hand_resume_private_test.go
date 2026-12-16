@@ -44,7 +44,7 @@ func TestHandResumeMatchesNative(t *testing.T) {
 		scenarios := []string{"A-adopt", "B-this", "R-resumed-first", "R-foreign-preferred", "C-pane-process", "D-stopped", "E-other-driver"}
 		if provider == "codex" {
 			// B-this needs a Codex rollout database this fixture does not
-			// make; the TypeScript rows cover it on both arms.
+			// make. TestHandResumeProcess covers tmux and Docker covers the external driver.
 			scenarios = slices.DeleteFunc(scenarios, func(name string) bool { return name == "B-this" })
 		}
 		for _, scenario := range scenarios {

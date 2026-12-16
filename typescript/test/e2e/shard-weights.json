@@ -32,7 +32,6 @@
     "smoke.e2e.test.ts": 5,
     "tmux-adapter.e2e.test.ts": 4,
     "tmux-trace.e2e.test.ts": 2,
-    "transport-adapter.e2e.test.ts": 2,
-    "workspace-snapshot.e2e.test.ts": 6
+    "transport-adapter.e2e.test.ts": 2
   }
 }
