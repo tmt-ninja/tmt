@@ -120,3 +120,40 @@ func refused(err error, status int) bool {
 	var r refusal
 	return errors.As(err, &r) && r.status == status || strings.Contains(err.Error(), fmt.Sprintf(" %d ", status))
 }
+
+func (c *command) writeSource(v *page.View, id, source string, selection readSelection) error {
+	receipt := object{"pageId": id, "revision": v.Revision}
+	if selection.lines != "" {
+		blocks, _, err := selection.blocks(source)
+		if err != nil {
+			return err
+		}
+		b := blocks[0]
+		source = b.Source
+		receipt["lineStart"], receipt["lineEnd"], receipt["rangeSha256"] = b.First, b.Last, b.Hash
+	}
+	if len(source) > 8<<20 {
+		return errReadLimit
+	}
+	file, err := page.PublishSource(selection.out, []byte(source))
+	if err != nil {
+		return err
+	}
+	if c.json {
+		receipt["path"], receipt["bytes"], receipt["sha256"] = file.Name, file.SizeBytes, file.Sha256
+		return c.print(receipt)
+	}
+	if c.stderr != nil {
+		epoch, head := v.ReadHead()
+		fmt.Fprintf(c.stderr, "PAGE SOURCE\n  page  %s\n  revision  %s\n  membership  %s\n  head  %s\n  epoch  %s\n", id, v.Revision, head.Revision, head.StatementHash, epoch)
+		meta, _ := v.Content["meta"].(object)
+		for _, key := range []string{"template", "fromTemplate"} {
+			if mark, ok := meta[key].(object); ok {
+				fmt.Fprintf(c.stderr, "  %s  %s\n", key, mark["name"])
+			}
+		}
+		fmt.Fprintln(c.stderr, exportDisclosure)
+	}
+	_, err = fmt.Fprintln(c.out, file.Name)
+	return err
+}

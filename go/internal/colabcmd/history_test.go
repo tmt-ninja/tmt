@@ -274,3 +274,64 @@ func TestPageEnumsBeforePublication(t *testing.T) {
 		t.Fatal(meta)
 	}
 }
+
+func TestReadOutPublishesPrivateSource(t *testing.T) {
+	c, run := testLocalCommand(t)
+	const source = "<p>First</p>\r\n<p>界</p>\r\n<p>Last</p>"
+	c.stdin = strings.NewReader(source)
+	id := run("page", "create", "--html", "--layout", "column", "--reason", "Plan", "--title", "Private", "--file", "-", "--no-open")["pageId"].(string)
+	rev := run("page", "read", id)["revision"]
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, part := filepath.Join(dir, "full.html"), filepath.Join(dir, "part.html")
+	check := func(got object, path, want string) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal(info, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != want || got["pageId"] != id || got["revision"] != rev || got["source"] != nil || got["path"] != path || got["bytes"] != float64(len(want)) || got["sha256"] != fmt.Sprintf("%x", sha256.Sum256(data)) {
+			t.Fatal(got, string(data), err)
+		}
+	}
+	check(run("page", "read", id[:8], "--out", full), full, source)
+	rangeRead := run("page", "read", id, "--lines=2:3", "--out="+part)
+	check(rangeRead, part, "<p>界</p>\r\n<p>Last</p>")
+	if rangeRead["lineStart"] != float64(2) || rangeRead["lineEnd"] != float64(3) || rangeRead["rangeSha256"] != rangeRead["sha256"] {
+		t.Fatal(rangeRead)
+	}
+	link := filepath.Join(dir, "symlink")
+	if err := os.Symlink(full, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--out", full, "--lines", "1:1"}, {"--out", link}, {"--out", dir + "/../" + filepath.Base(dir) + "/bad"},
+		{"--out", dir + "/"}, {"--out", dir + "/."}, {"--out", dir + "/bad", "--grep", "界"},
+		{"--out", dir + "/bad", "--lines", "8:9"}, {"--out", dir + "/bad", "--out", dir + "/more"},
+	} {
+		if err := c.local(t.Context(), append([]string{"page", "read", id}, args...)); err == nil {
+			t.Fatal(args)
+		}
+	}
+	if got, err := os.ReadFile(link); err != nil || string(got) != source {
+		t.Fatal(string(got), err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
+		t.Fatal(entries, err)
+	}
+	var stdout, stderr strings.Builder
+	c.json, c.out, c.stderr = false, &stdout, &stderr
+	human := filepath.Join(dir, "human")
+	if err := c.local(t.Context(), []string{"page", "read", id, "--out", human}); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != human+"\n" || !strings.Contains(stderr.String(), exportDisclosure) || !strings.Contains(stderr.String(), rev.(string)) {
+		t.Fatal(stdout.String(), stderr.String())
+	}
+	if err := c.local(t.Context(), []string{"page", "read", id, "--out", human}); !errors.Is(err, page.ErrSourcePublication) || !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+}

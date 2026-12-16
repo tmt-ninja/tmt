@@ -31,7 +31,7 @@ type object = map[string]any
 type command struct {
 	root, core, exe string
 	stdin           io.Reader
-	out             io.Writer
+	out, stderr     io.Writer
 	app             fs.FS
 	json            bool
 	stop            atomic.Bool
@@ -68,12 +68,15 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, subpage, summary, dashboard, block, question, archive, unarchive, share, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
-	c := &command{stdin: stdin, out: stdout, app: app, json: slices.Contains(args, "--json")}
+	c := &command{stdin: stdin, out: stdout, stderr: stderr, app: app, json: slices.Contains(args, "--json")}
 	if err := c.execute(args); err != nil {
 		code := "COLAB_ERROR"
 		msg := err.Error()
 		if errors.Is(err, colabstore.ErrCapacity) {
 			code = "COLAB_CAPACITY"
+		}
+		if errors.Is(err, page.ErrSourcePublication) {
+			code = "COLAB_EXPORT_FAILED"
 		}
 		if errors.Is(err, errInputInvalid) {
 			code = "COLAB_INPUT_INVALID"
