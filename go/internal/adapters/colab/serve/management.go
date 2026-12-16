@@ -92,14 +92,7 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 			if r.ExpectedRevision != "" {
 				return nil, colabstore.ErrInvalid
 			}
-			if err := s.displayOnly(ctx, r.Operation, r.Page, payload); err != nil {
-				return nil, err
-			}
-			head, err := s.membershipHead(ctx, r.Page)
-			if err != nil {
-				return nil, err
-			}
-			return object{"operationId": r.OperationID, "membershipHead": head}, nil
+			return s.applyDisplay(ctx, r.OperationID, r.Operation, r.Page, payload)
 		case "page.new":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
@@ -163,16 +156,27 @@ func managementAck(operation string, value any) (object, error) {
 	return transitionAck(operation, []byte(`{"statements":[`+string(last)+`]}`))
 }
 
+func (s *Server) applyDisplay(ctx context.Context, id, operation, page string, payload []byte) (object, error) {
+	if err := s.displayOnly(ctx, operation, page, payload); err != nil {
+		return nil, err
+	}
+	head, err := s.membershipHead(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	return object{"operationId": id, "membershipHead": head}, nil
+}
+
 func (s *Server) displayOnly(ctx context.Context, operation, page string, payload []byte) error {
 	if operation == "page.pin" {
 		var pin struct {
 			Page   string `json:"pageId"`
-			Pinned bool   `json:"pinned"`
+			Pinned *bool  `json:"pinned"`
 		}
-		if strict(payload, &pin) != nil || pin.Page != page || !colabmodel.ValidGeneratedID(page) {
+		if strict(payload, &pin) != nil || pin.Pinned == nil || pin.Page != page || !colabmodel.ValidGeneratedID(page) {
 			return colabstore.ErrInvalid
 		}
-		return s.owner.Store.SetPinned(ctx, page, pin.Pinned)
+		return s.owner.Store.SetPinned(ctx, page, *pin.Pinned)
 	}
 	var change struct {
 		Pages []colabstore.ProjectChange `json:"pages"`

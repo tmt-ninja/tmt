@@ -84,12 +84,18 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 	}
 	if s != nil {
 		defer s.release()
-		err = prepare(s.owner)
-	} else {
-		err = ReadLocal(ctx, root, exe, prepare)
 	}
-	if err != nil {
-		return "", nil, err
+	// Pins carry the inspected space and no membership revision. The
+	// selected writer checks the space and pin limit at submission.
+	if m.Operation != "page.pin" {
+		if s != nil {
+			err = prepare(s.owner)
+		} else {
+			err = ReadLocal(ctx, root, exe, prepare)
+		}
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	if replay != nil && m.Operation == "page.delete" {
 		// A repeated delete frees what the first could not reach.
