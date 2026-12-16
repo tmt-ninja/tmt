@@ -2422,6 +2422,8 @@ describe('Colab real-binary acceptance selection', () => {
     ['extensions/tmt-digest/pricing/pricing-v2.json', 'Digest pricing'],
     ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
     ['design/tokens/tokens.json', 'design tokens'],
+    ['design/systems/tmt-gui/generated/bundle.json', 'embedded Colab design bundle'],
+    ['extensions/tmt-colab/rust/tmt-colab/templates/starter.html', 'embedded Colab template'],
     ['rust/crates/tmt-adapters/src/lib.rs', 'Rust server source'],
     ['go/test/fixtures/provider-script-fixture/main.go', 'provider fixture'],
     ['go/scripts/build-cli.sh', 'Go tmt build script'],

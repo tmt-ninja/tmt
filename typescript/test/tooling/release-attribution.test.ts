@@ -143,13 +143,34 @@ it('keeps the frozen Rust baseline out of the Go Colab release closure', () => {
     ).toEqual([]);
   }
 });
-it('attributes the Go Colab model to Colab alone', () => {
-  const path = 'go/internal/colabmodel/object.go';
+it('adds Colab to the design bundle consumers without changing CLI ownership', () => {
+  const path = 'design/systems/tmt-gui/generated/bundle.json';
+  expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual([
+    'cli',
+    'tmt-colab',
+  ]);
+  expect(affectedProducts([path], map, workspace).products).toEqual(['cli', 'colab']);
+  for (const product of ['cli', 'colab'])
+    expect(
+      attributeCutCommits(
+        [{ sha, message: 'fix: design bundle', files: [path] }],
+        map,
+        product,
+        workspace
+      )
+    ).toHaveLength(1);
+});
+it.each([
+  'go/internal/colabmodel/object.go',
+  ...readdirSync(join(root, 'extensions/tmt-colab/rust/tmt-colab/templates')).map(
+    (name) => 'extensions/tmt-colab/rust/tmt-colab/templates/' + name
+  ),
+])('attributes the Go Colab input %s to Colab alone', (path) => {
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
   expect(affectedProducts([path], map, workspace).products).toEqual(['colab']);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: linked model', files: [path] }],
+      [{ sha, message: 'fix: Colab input', files: [path] }],
       map,
       'colab',
       workspace
@@ -157,7 +178,7 @@ it('attributes the Go Colab model to Colab alone', () => {
   ).toHaveLength(1);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: linked model', files: [path] }],
+      [{ sha, message: 'fix: Colab input', files: [path] }],
       map,
       'cli',
       workspace
