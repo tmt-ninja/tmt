@@ -90,6 +90,16 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 						}
 					}
 					p.Summary = blockSummary(v, todos, numbers, &open)
+				} else if _, shell := meta["shell"]; !shell {
+					// An explicit registry owns the answer count.
+					var states []any
+					if registry, _ := meta["questions"].([]any); len(registry) > 0 {
+						if states, err := s.owner.QuestionStates(limited, v, true); err == nil {
+							p.Summary = htmlSummary(v, states)
+						}
+					} else {
+						p.Summary = htmlSummary(v, states)
+					}
 				}
 				owners[p.ID] = pageDisplay{revision: p.Revision, id: id, summary: p.Summary}
 			}

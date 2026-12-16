@@ -254,3 +254,16 @@ func (b Bundle) Files() []FileInfo {
 	}
 	return out
 }
+
+// OwnerWriters are the writers whose certificates the owner member issued:
+// the devices whose actions count as the person's.
+func (v *View) OwnerWriters() map[string]bool {
+	_, owners := v.conversations()
+	out := map[string]bool{}
+	for id, owner := range owners {
+		if owner {
+			out[id] = true
+		}
+	}
+	return out
+}
