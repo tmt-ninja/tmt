@@ -21,9 +21,6 @@ func (b BoardAPI) APIWithin(operation string, input any, within time.Duration) (
 	return b.core.APIWithin(operation, input, within)
 }
 
-// Members is the read-only member listing `tmt ls` prints.
-func (b BoardAPI) Members() (any, *SquadError) { return b.API("board.members", Obj()) }
-
 // LoadBoardConfig reads ops.toml at the path Core reports and takes the
 // global theme, from board.config instead of a `config show` process.
 func LoadBoardConfig(api BoardAPI) (*Config, *SquadError) {

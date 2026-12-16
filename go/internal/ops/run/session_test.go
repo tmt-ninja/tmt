@@ -138,7 +138,6 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
 		"  *board.config*) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
-		"  *board.members*) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"  esac; done ;;\n" +
 		"*) exit 9 ;;\nesac\n"

@@ -99,7 +99,6 @@ func fakeBoardCore(t *testing.T) string {
 		"ls) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
 		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
-		"  *board.members*) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[{\"id\":\"" + member + "\",\"name\":\"worker\",\"lifetime\":\"saved\",\"status\":null,\"metadata\":{}}]}' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"  esac; done ;;\n" +

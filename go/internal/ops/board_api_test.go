@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-// A reload reads the rooms, the member listing, the config and the inbox
-// through board API requests; it starts no `tmt room list`, `tmt ls`,
-// `tmt config show` or `tmt inbox` process (#7784).
+// A reload reads the rooms, the config and the inbox through board API
+// requests; it starts no `tmt room list`, `tmt config show` or `tmt inbox`
+// process (#7784). The member listing stays `tmt ls` until board.members
+// carries the host and session evidence ls has (#7868).
 func TestReloadReadsThroughTheBoardAPIWithoutStartingProcesses(t *testing.T) {
 	root := t.TempDir()
 	log := filepath.Join(root, "argv")
@@ -27,7 +28,6 @@ api) input=$(cat)
   *rooms.roster*) printf '%s\n' '{"room":`+room+`,"members":[{"id":"`+sceneMember+`","name":"worker","lifetime":"saved","status":null,"metadata":{}}]}' ;;
   *user.identity*) printf '%s\n' '{"identityId":"33333333-3333-4333-8333-333333333333","name":"Owner"}' ;;
   *board.config*) printf '%s\n' '{"paths":{"global":"`+filepath.Join(root, "config.toml")+`"}}' ;;
-  *board.members*) printf '%s\n' '{"identities":[`+identity+`]}' ;;
   *board.rooms*) printf '%s\n' '{"rooms":[`+room+`]}' ;;
   *board.inbox*) printf '%s\n' '{"identity":{"id":"33333333-3333-4333-8333-333333333333"},"items":[],"more":false}' ;;
   *) printf '%s\n' '{}' ;;
@@ -57,7 +57,7 @@ esac
 	}
 	raw, _ := os.ReadFile(log)
 	started := strings.Fields(string(raw))
-	for _, forbidden := range []string{"room", "ls", "config", "inbox"} {
+	for _, forbidden := range []string{"room", "config", "inbox"} {
 		if slices.Contains(started, forbidden) {
 			t.Fatalf("the reload started tmt %s (started %v)", forbidden, started)
 		}

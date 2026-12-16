@@ -255,7 +255,8 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		}
 		return nil
 	}
-	loop := &boardLoop{
+	var loop *boardLoop
+	loop = &boardLoop{
 		board:   board,
 		input:   input,
 		ticks:   ticker.C,
@@ -268,6 +269,9 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		frame: func(width, height uint16) error {
 			frame := board.Draw(width, height)
 			terminal.sync(board.SyncTerminal())
+			// sync starts a new worker, with a new channel, for each framed
+			// terminal: the loop listens to the current one.
+			loop.events[1] = terminal.events
 			if err := write(frame); err != nil {
 				return err
 			}
