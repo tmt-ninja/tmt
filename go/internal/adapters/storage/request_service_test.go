@@ -643,3 +643,33 @@ func TestCodexCaptureFirstFinalWinsOnItsOwnTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestTalkRestrictedBeforeStorage(t *testing.T) {
+	for _, sending := range []string{"paused", "leads"} {
+		t.Run(sending, func(t *testing.T) {
+			store, service, input := roomDispatchFixture(t)
+			editResumeFixture(t, store, "INSERT INTO orchestration_settings VALUES (1,9,'UTC')")
+			editResumeFixture(t, store, `INSERT INTO orchestration_plans(id,name,revision,priority,enabled,schedule,fields)
+ VALUES (?,'Outbound',1,1,1,'{"kind":"always"}',?)`, orchPlanID, `{"sending":"`+sending+`"}`)
+			editResumeFixture(t, store, `INSERT INTO orchestration_plan_targets(plan_id,position,target) VALUES (?,0,'{"kind":"all"}')`, orchPlanID)
+			to := bindingOtherID
+			req := inboxRequest("req_abcdef01-0000-4000-8000-000000000001")
+			req.Originator = input.Originator
+			req.Recipient, req.Route.Recipient = &to, &to
+			for range 2 {
+				_, err := service.Enqueue(t.Context(), req)
+				requireRequestFailure(t, err, "ORCH_ROUTE_RESTRICTED", 5)
+			}
+			assertDispatchRows(t, store, 0, 0)
+			block, err := store.ReadJournal(t.Context(), core.OrchJournalQuery{Subject: core.OrchJournalSubject{Kind: core.OrchSubjectIdentity, ID: string(bindingOwnerID)}, NowMs: 10000, Limit: 10})
+			if err != nil || len(block.Items) != 1 || block.Items[0].Reason != "route_restricted" || block.Items[0].RecipientID == nil || *block.Items[0].RecipientID != to {
+				t.Fatalf("journal %+v %v", block, err)
+			}
+			editResumeFixture(t, store, "INSERT INTO orchestration_route_grants(from_id,to_id,until_ms) VALUES (?,?,20000)", bindingOwnerID, to)
+			if _, err := service.Enqueue(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			assertDispatchRows(t, store, 0, 1)
+		})
+	}
+}

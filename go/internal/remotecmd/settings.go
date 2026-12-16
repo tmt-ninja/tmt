@@ -74,16 +74,18 @@ func (c command) settings() error {
 	return c.warnSettings(s)
 }
 
-func platformOpener(linux, wsl bool, path string) func(string) bool {
-	names := []string{"open"}
+func platformOpener(platform string, wsl bool, path string) func(string) error {
+	var names []string
 	if wsl {
 		names = []string{"wslview", "explorer.exe"}
-	} else if linux {
+	} else if platform == "linux" {
 		names = []string{"xdg-open"}
+	} else if platform == "darwin" {
+		names = []string{"open"}
 	}
 	for _, name := range names {
 		if file, ok := invoke.FindExecutable(name, path); ok {
-			return func(link string) bool { return process.OpenLink(file, link) }
+			return func(link string) error { return process.OpenLink(file, link) }
 		}
 	}
 	return nil
@@ -96,7 +98,7 @@ func (c command) opening(setting bool) control.OpenOptions {
 		Linux:    runtime.GOOS == "linux", WSL: set("WSL_DISTRO_NAME") || set("WSL_INTEROP"), CI: set("CI"), Agent: set("TMT_AGENT"),
 		SSH: set("SSH_CONNECTION") || set("SSH_CLIENT") || set("SSH_TTY"), Display: set("DISPLAY") || set("WAYLAND_DISPLAY")}
 	if o.Allowed() {
-		o.Launch = platformOpener(o.Linux, o.WSL, invoke.Getenv("PATH"))
+		o.Launch = platformOpener(runtime.GOOS, o.WSL, invoke.Getenv("PATH"))
 	}
 	return o
 }

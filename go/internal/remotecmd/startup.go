@@ -25,18 +25,23 @@ type serveOptions struct {
 
 func parseServe(args []string) (serveOptions, error) {
 	var o serveOptions
-	invalid := errors.New("invalid serve options")
 	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		k, v, has := strings.Cut(args[i], "=")
 		if seen[k] || has && k != "--port" {
-			return o, invalid
+			return o, unexpectedOption("serve", k)
 		}
 		seen[k] = true
 		switch k {
 		case "--foreground":
+			if o.background {
+				return o, conflictingOptions("serve", "--background", k)
+			}
 			o.foreground = true
 		case "--background":
+			if o.foreground {
+				return o, conflictingOptions("serve", "--foreground", k)
+			}
 			o.background = true
 		case "--worker":
 			o.worker = true
@@ -46,22 +51,29 @@ func parseServe(args []string) (serveOptions, error) {
 			if !has {
 				i++
 				if i >= len(args) {
-					return o, invalid
+					return o, missingOptionValue(k)
 				}
 				v = args[i]
+				if strings.HasPrefix(v, "-") {
+					return o, unexpectedOption("serve", v)
+				}
 			}
 			n, err := strconv.ParseUint(v, 10, 16)
 			if err != nil {
-				return o, invalid
+				reason := "invalid digit found in string"
+				if errors.Is(err, strconv.ErrRange) {
+					reason = clistyle.Escape(v) + " is not in 0..=65535"
+				}
+				return o, fmt.Errorf("invalid value '%s' for '--port <port>': %s", clistyle.Escape(v), reason)
 			}
 			port := uint16(n)
 			o.port = &port
 		default:
-			return o, invalid
+			return o, unexpectedOption("serve", k)
 		}
 	}
-	if o.foreground && o.background || o.worker && !o.foreground {
-		return o, invalid
+	if o.worker && !o.foreground {
+		return o, requiredOption("serve", "--foreground", "--foreground")
 	}
 	return o, nil
 }

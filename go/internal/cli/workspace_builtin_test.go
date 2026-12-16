@@ -46,6 +46,9 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		}
 		return stdout.Bytes()
 	}
+	if out := run(3, "workspace", "restore", "--layout-only", "--json"); !bytes.Contains(out, []byte("WORKSPACE_SNAPSHOT_NOT_FOUND")) {
+		t.Fatalf("implicit restore: %s", out)
+	}
 	if empty := run(0, "workspace", "ls", "--json"); string(bytes.TrimSpace(empty)) != `{"version":1,"host":"pty","snapshots":[]}` {
 		t.Fatalf("implicit empty store = %s", empty)
 	}
@@ -151,6 +154,7 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		t.Fatalf("built-in save did not preserve bytes: %s, %v", got, err)
 	}
 	compare("workspace", "show", "archive", "--json")
+	compare("workspace", "restore", "--layout-only", "archive", "--json")
 	var restored builtinRestoreReport
 	raw = compare("workspace", "restore", "--host", "pty", "--fresh", "archive", "--json")
 	if err := json.Unmarshal(raw, &restored); err != nil || !restored.Fresh || restored.Status != "partial" ||
@@ -161,7 +165,9 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		t.Fatalf("restore report not written: %v", err)
 	}
 	run(1, "workspace", "restore", "--fresh", "--json")
-	run(1, "workspace", "restore", "--host", "pty", "--layout-only", "--json")
+	if raw := run(1, "workspace", "restore", "--host", "pty", "--layout-only", "--json"); !bytes.Contains(raw, []byte("USAGE_ERROR")) {
+		t.Fatalf("explicit host and layout conflict = %s", raw)
+	}
 	compare("workspace", "rm", "archive", "--json")
 	if _, err := os.Lstat(named); !os.IsNotExist(err) {
 		t.Fatalf("built-in rm left exact entry: %v", err)

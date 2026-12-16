@@ -163,6 +163,9 @@ func ConfirmStop(ctx context.Context, root string) error {
 		if errors.Is(err, errAlreadyRun) {
 			select {
 			case <-ctx.Done():
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return remoteprotocol.NewError("REMOTE_STOP_TIMEOUT", "Shutdown was requested, but Remote did not release its lifecycle lease within the stop deadline.")
+				}
 				return remoteprotocol.NewError("REMOTE_STOP_UNCONFIRMED", "Shutdown was requested, but release of the serve lock was not confirmed.")
 			case <-time.After(25 * time.Millisecond):
 				continue

@@ -74,6 +74,27 @@ func (c command) option(k string) (allowed, value bool) {
 	return false, false
 }
 
+func unexpectedOption(name, arg string) error {
+	spec, _ := helpFor(name)
+	return fmt.Errorf("unexpected argument '%s' found\n\nUsage: %s %s", clistyle.Escape(arg), spec.Program, spec.Usage)
+}
+
+func requiredOption(name, required, flags string) error {
+	return fmt.Errorf("the following required arguments were not provided:\n  %s\n\nUsage: %s %s %s", required, program, name, flags)
+}
+
+func conflictingOptions(name, first, second string) error {
+	return fmt.Errorf("the argument '%s' cannot be used with '%s'\n\nUsage: %s %s %s", first, second, program, name, first)
+}
+
+func missingOptionValue(key string) error {
+	label := key + " <" + strings.TrimPrefix(key, "--") + ">"
+	if key == "--agents" {
+		label += "..."
+	}
+	return fmt.Errorf("a value is required for '%s' but none was supplied", label)
+}
+
 func parseCommand(args []string) (command, error) {
 	c := command{name: args[0], flags: map[string]string{}}
 	bad := fmt.Errorf("invalid %s options", c.name)
@@ -100,14 +121,23 @@ func parseCommand(args []string) (command, error) {
 		key, attached, eq := strings.Cut(a, "=")
 		k, ok := strings.CutPrefix(key, "--")
 		allowed, value := c.option(k)
-		if !ok || !allowed || seen[k] || eq && !value {
-			return c, bad
+		if !ok || !allowed || eq && !value {
+			return c, unexpectedOption(c.name, key)
+		}
+		if seen[k] {
+			return c, fmt.Errorf("the argument '%s' cannot be used multiple times", key)
+		}
+		if c.name == "pair" && k == "open" && seen["no-open"] {
+			return c, conflictingOptions(c.name, "--no-open", key)
+		}
+		if c.name == "pair" && k == "no-open" && seen["open"] {
+			return c, conflictingOptions(c.name, "--open", key)
 		}
 		seen[k] = true
 		if value && !eq {
 			i++
 			if i == len(args) || k != "cursor" && strings.HasPrefix(args[i], "-") {
-				return c, bad
+				return c, missingOptionValue(key)
 			}
 			attached = args[i]
 		}
@@ -123,7 +153,7 @@ func parseCommand(args []string) (command, error) {
 		case "limit", "member-revision", "grant-revision":
 			n, err := strconv.ParseUint(attached, 10, 64)
 			if err != nil || k == "limit" && (n < 1 || n > remotestore.ManagementPageLimit) {
-				return c, bad
+				return c, fmt.Errorf("invalid value '%s' for '%s <%s>'", clistyle.Escape(attached), key, k)
 			}
 			c.flags[k] = strconv.FormatUint(n, 10)
 		}
@@ -168,8 +198,15 @@ func parseCommand(args []string) (command, error) {
 	}
 	if c.name == "pair" {
 		c.policy.Talk, c.policy.Hold = c.has("talk"), c.has("hold")
-		if !c.policy.Talk && (c.policy.Hold || c.has("agents")) || c.has("open") && c.has("no-open") {
-			return c, bad
+		if !c.policy.Talk && (c.policy.Hold || c.has("agents")) {
+			flags := "--talk"
+			if c.policy.Hold {
+				flags += " --hold"
+			}
+			if c.has("agents") {
+				flags += " --agents <agents>..."
+			}
+			return c, requiredOption("pair", "--talk", flags)
 		}
 		if name, ok := c.flags["name"]; ok {
 			c.policy.Name = &name

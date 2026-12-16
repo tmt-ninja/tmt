@@ -42,6 +42,7 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 		{"conditional", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`,
 			[][]string{
 				{"talk", "Receiver", "from an unmarked external pane", "--detach", "--json"},
+				{"workspace", "ls", "--json"},
 				{"name", "Member", "--json"},
 				{"whoami", "--json"},
 				{"talk", "Receiver", "from the bound external pane", "--detach", "--json"},
@@ -103,6 +104,7 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 		"unmarked external pane: unknown",
 		"shape observe-only\n\"talk Receiver from an unmarked external pane --detach --json\" -> 0 ",
 		"bound external pane: verified Member",
+		`"workspace ls --json" -> 1 {"error":{"code":"WORKSPACE_HOST_UNSUPPORTED"`,
 		`"whoami --json" -> 0 {"bound":true,"id":"<id>","name":"Member"`,
 	} {
 		if !strings.Contains(results["go"], want) {

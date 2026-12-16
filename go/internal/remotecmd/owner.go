@@ -194,12 +194,11 @@ func (c command) offer(e fields) error {
 	}
 	rows := []clistyle.DetailField{field("link", link), field("code", code), field("expires", "in 10 minutes")}
 	o := c.opening(loaded.Open())
-	failed := false
+	var openErr error
 	if o.Launch != nil {
-		if o.Launch(link) {
+		openErr = o.Launch(link)
+		if openErr == nil {
 			rows = append(rows, field("open", "opened in your browser"))
-		} else {
-			failed = true
 		}
 	}
 	if err := c.detail("PAIR A DEVICE", rows...); err != nil {
@@ -208,8 +207,8 @@ func (c command) offer(e fields) error {
 	if err := c.warnSettings(loaded); err != nil {
 		return err
 	}
-	if failed {
-		return clistyle.WriteWarning(c.stderr, clistyle.OutputTerminal(c.stderr, false, nil), "Could not open the browser (opener failed); use the link above", "")
+	if openErr != nil {
+		return clistyle.WriteWarning(c.stderr, clistyle.OutputTerminal(c.stderr, false, nil), "Could not open the browser ("+openErr.Error()+"); use the link above", "")
 	}
 	return nil
 }

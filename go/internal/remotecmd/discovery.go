@@ -20,24 +20,25 @@ import (
 func discovery(command string, args []string, out, stderr *os.File) int {
 	projection := control.Ordinary
 	asJSON := false
-	invalid := func() int {
-		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), "invalid "+command+" options", "")
-		return 1
-	}
+	var projected string
 	for _, arg := range args {
 		switch {
 		case arg == "--json" && !asJSON:
 			asJSON = true
 		case command == "status" && projection == control.Ordinary && arg == "--objects":
 			projection = control.Objects
+			projected = arg
 		case command == "status" && projection == control.Ordinary && arg == "--machine":
 			projection = control.Machine
+			projected = arg
+		case projected != "" && (arg == "--machine" || arg == "--objects") && arg != projected:
+			return optionFailure(stderr, conflictingOptions(command, projected, arg))
 		default:
-			return invalid()
+			return optionFailure(stderr, unexpectedOption(command, arg))
 		}
 	}
 	if !asJSON && projection != control.Ordinary {
-		return invalid()
+		return optionFailure(stderr, requiredOption(command, "--json", "--json "+projected))
 	}
 	return result(discover(command, projection, asJSON, out), asJSON, out, stderr)
 }

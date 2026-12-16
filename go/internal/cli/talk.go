@@ -687,6 +687,15 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		prepared, err = app.requests.Enqueue(ctx, req)
 	}
 	if err != nil {
+		var refusal *core.RequestFailure
+		if errors.As(err, &refusal) && refusal.Sending != nil {
+			report := talkReport{RequestID: req.RequestID, Target: plan.target,
+				Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
+			if binding != nil && !offline {
+				report.Pane = binding.PaneID
+			}
+			return report.routeRefusal(refusal)
+		}
 		return talkFailure(err)
 	}
 	app.warnTalkOverlap(plan, prepared)
@@ -931,6 +940,24 @@ func waitForTalkTimer(ctx context.Context, wait time.Duration) bool {
 	case <-timer.C:
 		return ctx.Err() == nil
 	}
+}
+
+func (r talkReport) routeRefusal(refusal *core.RequestFailure) *output.Failure {
+	rule := "may not message other agents"
+	if refusal.Sending.Value == "leads" {
+		rule = "may message only leads"
+	}
+	source := refusal.Sending.Source
+	setBy := ""
+	if (source.Kind == core.OrchSourcePlan || source.Kind == core.OrchSourceMember) && source.PlanID != nil {
+		setBy = " (plan " + *source.PlanID + ")"
+	}
+	failure := r.failure(refusal.Code, fmt.Sprintf("Not sent: the sender %s right now%s. Nothing reached %s and nothing was stored.", rule, setBy, r.Target), refusal.Status)
+	failure.Suggestion = refusal.Suggestion
+	if failure.Suggestion == "" {
+		failure.Suggestion = "Ask a lead instead, or a person or lead allows this route once: " + flavor.Binary + " orch route allow <sender> " + r.Target
+	}
+	return failure
 }
 
 func talkFailure(err error) *output.Failure {

@@ -59,16 +59,14 @@ func Run(args []string, stdout, stderr *os.File) int {
 	if word == "serve" && args[0] == word {
 		opts, err := parseServe(args[1:])
 		if err != nil {
-			_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), err.Error(), "")
-			return 1
+			return optionFailure(stderr, err)
 		}
 		return result(serve(opts, stdout, stderr), opts.json, stdout, stderr)
 	}
 	if _, found := commandHelp[word]; args[0] == word && (found || word == "launch") {
 		c, err := parseCommand(args)
 		if err != nil {
-			_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), err.Error(), "")
-			return 1
+			return optionFailure(stderr, err)
 		}
 		c.out, c.stderr = stdout, stderr
 		err = c.execute()
@@ -80,6 +78,11 @@ func Run(args []string, stdout, stderr *os.File) int {
 		return result(err, c.json, stdout, stderr)
 	}
 	_, _ = fmt.Fprintf(stderr, "error: unrecognized subcommand '%s'\n\nUsage: %s [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n", clistyle.Escape(word), program)
+	return 1
+}
+
+func optionFailure(stderr *os.File, err error) int {
+	_, _ = fmt.Fprintf(stderr, "error: %s\n\nFor more information, try '--help'.\n", err)
 	return 1
 }
 

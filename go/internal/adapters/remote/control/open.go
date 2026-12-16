@@ -22,7 +22,7 @@ type OpenOptions struct {
 	Terminal, CI, Agent, Linux, WSL, Display, SSH bool
 	// Resolve the platform opener before requesting an offer. Only this
 	// callback ever receives the private fragment.
-	Launch func(string) bool
+	Launch func(string) error
 }
 
 // Allowed applies the shared opener policy before resolving a program or
@@ -90,7 +90,7 @@ func OpenPage(ctx context.Context, c ownerControl, target string, o OpenOptions)
 			return result, outdated()
 		}
 	}
-	result.Opened = o.Launch(link)
+	result.Opened = o.Launch(link) == nil
 	if result.Opened {
 		result.State = "opened"
 	} else {

@@ -68,8 +68,10 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 	if err := validatePrepared(in, enqueue); err != nil {
 		return core.PreparedRequest{}, err
 	}
+	checkRoute := in.Kind == core.RequestKindRequest && in.Origin != core.RequestOriginAutomation &&
+		in.Originator.IdentityID != nil && in.Recipient != nil && !isPassthroughInput(in)
 	var calendar digestCalendar
-	if in.DeliveryPolicy != nil && in.DeliveryPolicy.Automatic && in.Route.Kind == core.RequestRouteInbox {
+	if checkRoute || in.DeliveryPolicy != nil && in.DeliveryPolicy.Automatic && in.Route.Kind == core.RequestRouteInbox {
 		var err error
 		calendar, err = s.store.loadDigestCalendar(ctx)
 		if err != nil {
@@ -79,6 +81,7 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 	var prepared core.PreparedRequest
 	var unavailable bool
 	var retainedAt uint64
+	var restricted *roomSendingPolicy
 	err := s.transact(ctx, false, func(r records, now uint64) error {
 		if isPassthroughInput(in) {
 			if err := admitPassthroughInput(r, in); err != nil {
@@ -94,6 +97,18 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 			}
 			if room == nil || !slices.Contains(room.MemberIDs, *in.Recipient) {
 				return requestFailure("ROOM_RECIPIENT_NOT_MEMBER", "The target is no longer a member of the selected room.", 1)
+			}
+		}
+		if checkRoute {
+			policy, err := readAgentSending(r, *in.Originator.IdentityID, []core.IdentityID{*in.Recipient}, calendar, now)
+			if err != nil {
+				return err
+			}
+			if route, _ := policy.route(*in.Recipient, now); route == core.OrchSendingRestricted {
+				restricted = policy
+				failure := requestFailure("ORCH_ROUTE_RESTRICTED", "The sender may not message this recipient.", 5)
+				failure.Sending = &policy.sender.Sending
+				return failure
 			}
 		}
 		attempt, err := prepareAttempt(in, now)
@@ -118,6 +133,17 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 		prepared, unavailable, err = prepareRequestRows(r, in, attempt, hold, enqueue, notifications)
 		return err
 	})
+	// Journal only after preparation rolls back. A journal failure must
+	// never turn a refused send into a retryable storage error.
+	if restricted != nil {
+		journalErr := s.transact(ctx, false, func(r records, now uint64) error {
+			return restricted.record(r, roomSendingDecision{acceptance: core.DispatchRestricted}, core.DispatchItem{RecipientID: *in.Recipient}, now)
+		})
+		var refusal *core.RequestFailure
+		if journalErr != nil && errors.As(err, &refusal) {
+			refusal.Suggestion = "The refusal could not be recorded in the decision log; nothing was sent."
+		}
+	}
 	if err != nil {
 		return core.PreparedRequest{}, err
 	}

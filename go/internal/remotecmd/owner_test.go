@@ -270,26 +270,64 @@ func TestOfflineBrowserDesignationUsesOnlyRememberedOrigin(t *testing.T) {
 func TestPlatformOpenerSelectionAndLiteralArgument(t *testing.T) {
 	root := t.TempDir()
 	const link = "https://example.test/a?arg=a&b=$HOME"
-	if platformOpener(true, false, root) != nil {
+	if platformOpener("linux", false, root) != nil {
 		t.Fatal("unexpected system fallback")
 	}
 	for _, tc := range []struct {
-		name       string
-		linux, wsl bool
+		name     string
+		platform string
+		wsl      bool
 	}{
-		{"open", false, false}, {"xdg-open", true, false}, {"explorer.exe", true, true}, {"wslview", true, true},
+		{"open", "darwin", false}, {"xdg-open", "linux", false}, {"explorer.exe", "linux", true}, {"wslview", "linux", true},
 	} {
 		path := filepath.Join(root, tc.name)
 		script := "#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = '" + link + "' ] || exit 1\nprintf %s \"$0\" > \"$0.called\"\n"
 		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		launch := platformOpener(tc.linux, tc.wsl, root)
-		if launch == nil || !launch(link) {
+		if platformOpener("freebsd", false, root) != nil {
+			t.Fatal("unsupported platform found an opener")
+		}
+		launch := platformOpener(tc.platform, tc.wsl, root)
+		if launch == nil || launch(link) != nil {
 			t.Fatal("launch failed", tc.name)
 		}
 		if b, err := os.ReadFile(path + ".called"); err != nil || string(b) != path {
 			t.Fatal("wrong opener", tc.name, err)
 		}
+	}
+}
+
+func TestPairReportsEarlyOpenerExit(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	t.Setenv("WSL_DISTRO_NAME", "fixture")
+	path := filepath.Join(root, "wslview")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 7\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := os.CreateTemp(root, "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	out, err := os.CreateTemp(root, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	c := command{root: root, flags: map[string]string{"open": ""}, out: out, stderr: stderr}
+	code := remoteprotocol.PairingCodeText([16]byte{1})
+	link := "http://127.0.0.1:1234/remote/pair#" + strings.ReplaceAll(code, "-", "")
+	b, err := json.Marshal(map[string]string{"code": code, "link": link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.offer(checkDocument(t, string(b))); err != nil {
+		t.Fatal(err)
+	}
+	warning, err := os.ReadFile(stderr.Name())
+	if err != nil || !strings.Contains(string(warning), "Could not open the browser (\""+path+"\" exited with exit status: 7); use the link above") || strings.Contains(string(warning), "#") {
+		t.Fatalf("warning %s (%v)", warning, err)
 	}
 }
