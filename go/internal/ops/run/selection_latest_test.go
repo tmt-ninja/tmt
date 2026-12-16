@@ -118,6 +118,12 @@ func TestSwitchingTenChatsFastEndsOnTheLastWithoutDrainingTheOthers(t *testing.T
 			if step == len(steps) {
 				return false
 			}
+			// Type once the startup reads have landed, so every frame after
+			// the last key comes from the selection, not from a late load.
+			if step == 0 && !reads.idle() {
+				time.Sleep(10 * time.Millisecond)
+				return true
+			}
 			if step == len(steps)-1 {
 				mu.Lock()
 				lastKey, afterLastKey = time.Now(), len(frames)

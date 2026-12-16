@@ -111,6 +111,13 @@ func (l *Lane) Submit(jobs ...ops.LaneJob) {
 	}
 }
 
+// idle reports no queued job and none running.
+func (l *Lane) idle() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.queue) == 0 && l.running.gone == nil
+}
+
 // Events delivers each finished job's event, in submission order.
 func (l *Lane) Events() <-chan ops.BoardEvent { return l.events }
 
