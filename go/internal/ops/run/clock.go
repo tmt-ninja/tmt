@@ -58,6 +58,18 @@ func (w *worker) halt() (*ops.Object, *ops.SquadError) {
 
 func wallClock() int64 { return time.Now().UnixMilli() }
 
+// boardClockNow is the board clock worker's time; tests speed it up.
+var boardClockNow = wallClock
+
+// startBoardClock is the clock every open board runs in the background
+// (board/mod.rs ClockWorker::spawn(core, config, false)): it competes for
+// Core's clock slot and runs the idle-alert duty each beat, independent of
+// refresh, tab or repaint. Without it idle alerts and cron hooks ran only
+// while someone kept `cron run` open.
+func startBoardClock(core *ops.Core, config *ops.Config) *worker {
+	return startWorker(core, config, false, true, boardClockNow, spawnFeed)
+}
+
 // Clock is `cron run` and `cron tick` in the foreground: SIGINT, SIGTERM or
 // SIGHUP stop it after joined cleanup.
 func Clock(core *ops.Core, config *ops.Config, continuous bool) (*ops.Object, *ops.SquadError) {

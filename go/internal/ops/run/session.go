@@ -208,6 +208,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 		return nil, 1, problem
 	}
 	board.RegisterPane(core)
+	clock := startBoardClock(core, board.ClockConfig())
 	reader := core.BoardReader()
 	actions, reads, runs := StartLane(core), StartReadLane(reader), StartLane(core)
 	status := session(board, tty, signals, actions, reads, runs, trace)
@@ -217,6 +218,14 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	runs.Close()
 	problem = reader.CloseReader()
 	trace.Stage("exit.lane", started, problem == nil)
+	// The clock's warnings are its report; a failed stop fails the exit
+	// (board/mod.rs exit.clock).
+	started = time.Now()
+	_, clockErr := clock.halt()
+	trace.Stage("exit.clock", started, clockErr == nil)
+	if problem == nil {
+		problem = clockErr
+	}
 	return board, status, problem
 }
 
