@@ -275,6 +275,20 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		if f.Type == "object" {
 			return p.objectRequest(ctx, f)
 		}
+		// A link session's only write: its own-stream original, which the
+		// owner log admits by the link's role (an editor's edit request, a
+		// commenter's comment).
+		if f.Type == "append" {
+			var value string
+			if json.Unmarshal(f.Envelope, &value) != nil {
+				return colabstore.ErrInvalid
+			}
+			raw, ok := colabmodel.Binary(value, chunkSize)
+			if !ok {
+				return colabstore.ErrInvalid
+			}
+			return p.apply(ctx, f, raw)
+		}
 		switch f.Type {
 		case "hello", "subscribe", "ack":
 			if f.Type == "hello" && f.Device != p.reader {
@@ -425,7 +439,21 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	if f.Type == "save" {
 		return p.save(ctx, f, raw)
 	}
-	if f.Stream != p.device.ID {
+	writer := p.device.ID
+	var session *readerSession
+	if p.reader != "" {
+		// A link session writes as its link device, never as the session.
+		var err error
+		if session, err = p.server.checkReader(ctx, p.reader, f.scope); err != nil || session.chain == nil {
+			return colabstore.ErrDenied
+		}
+		cert, err := session.chain.Certificate()
+		if err != nil {
+			return colabstore.ErrDenied
+		}
+		writer = cert.DeviceID
+	}
+	if f.Stream != writer {
 		return colabstore.ErrDenied
 	}
 	seq, ok := colabmodel.Decimal(f.Seq, false)
@@ -451,17 +479,34 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		return colabstore.ErrDenied
 	}
 	defer s.admitted.Done()
+	checkpoint := h.Context.Kind == "checkpoint"
+	if session != nil && checkpoint {
+		return colabstore.ErrDenied
+	}
+	settle := false
+	// The owner settles a link's edit requests after the write lock is
+	// released: the settlement takes it for each save.
+	defer func() {
+		if settle {
+			s.applyEditRequests(ctx, f.scope)
+		}
+	}()
 	// Keep Work graph edits and the first observation of an answer
 	// serialized with changes to the page's question forms.
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.hub.Lock()
-	checkpoint := h.Context.Kind == "checkpoint"
-	accepted, err := s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
+	var accepted colabstore.Accepted
+	if session != nil {
+		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
+	} else {
+		accepted, err = s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
+	}
 	if err != nil {
 		s.hub.Unlock()
 		return err
 	}
+	settle = session != nil && accepted == colabstore.New
 	err = p.send(f.scope, "receipt", object{"streamId": f.Stream, "seq": f.Seq, "envelopeHash": f.Hash})
 	if accepted == colabstore.New && !checkpoint {
 		s.broadcast(ctx, f.scope, e, nil)

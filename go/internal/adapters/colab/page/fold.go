@@ -211,7 +211,10 @@ func scoped(own Object, a *colabmodel.Authority, id string) bool {
 	for _, root := range own {
 		for _, value := range object(root) {
 			r := object(value)
-			if r["kind"] == "ask" || r["kind"] == "ask-state" || r["kind"] == "ask-reply" {
+			// These records carry no scope fields: the schema binds them by
+			// key and writer instead.
+			switch r["kind"] {
+			case "ask", "ask-state", "ask-reply", "edit-request", "edit-result":
 				continue
 			}
 			if r["spaceId"] != a.Space || r["pageId"] != a.Page || r["epoch"] != number(a.Policy.Epoch) || r["senderDevice"] != id {
