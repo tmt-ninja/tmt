@@ -47,3 +47,25 @@ func TestWritingAFullRepaintAllocatesPerFrameNotPerCell(t *testing.T) {
 		t.Fatalf("WriteUpdates allocates %.0f times for %d updates", allocs, len(updates))
 	}
 }
+
+func TestAppendDiffReusesStorageForMovingCells(t *testing.T) {
+	previous, next := boardLikeFrame(0), boardLikeFrame(0)
+	for y := uint16(0); y < 60; y++ {
+		next.SetString(y, y, "⣀⣴⣿─▂", NewStyle())
+	}
+	prefix := CellUpdate{X: 123, Y: 456}
+	updates := AppendDiff([]CellUpdate{prefix}, previous, next)
+	if updates[0] != prefix || len(updates) < 301 {
+		t.Fatal("missing prefix or chart updates")
+	}
+	n := len(updates)
+	allocs := testing.AllocsPerRun(50, func() {
+		updates = AppendDiff(updates[:1], previous, next)
+		if len(updates) != n || updates[1].Cell.Symbol != "⣀" || updates[n-1].Cell.Symbol != "▂" {
+			t.Fatal("wrong chart diff")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("warm chart diff allocated %.0f times", allocs)
+	}
+}

@@ -415,3 +415,21 @@ func TestUIOnACoreWithoutTheBoardAPIStopsWithTheUpgrade(t *testing.T) {
 		t.Fatalf("milestones %+v", rows)
 	}
 }
+
+func TestLinkedChartDiffBytes(t *testing.T) {
+	const open = "\x1b]8;id=0;https://example.com\x1b\\"
+	const reset = "\x1b[39m\x1b[49m\x1b[0m"
+	links := map[tui.Position]string{{X: 1}: open}
+	area := tui.NewRect(0, 0, 3, 1)
+	before, after := tui.EmptyBuffer(area), tui.EmptyBuffer(area)
+	before.SetString(0, 0, "⣿──", tui.Style{})
+	after.SetString(0, 0, "─⣿─", tui.Style{})
+	scratch := tui.Diff(nil, before)
+	updates := tui.AppendDiff(scratch[:0], before, after)
+	var out strings.Builder
+	writeLinkedUpdates(&out, updates, links)
+	want := "\x1b[1;1H─" + reset + open + "\x1b[1;2H⣿" + reset + "\x1b]8;;\x1b\\"
+	if out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}

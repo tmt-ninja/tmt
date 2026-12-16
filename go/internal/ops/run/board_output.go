@@ -10,6 +10,7 @@ import (
 
 type boardOutput struct {
 	previous   *tui.Buffer
+	updates    []tui.CellUpdate
 	links      map[tui.Position]string
 	caret      *tui.Position
 	hyperlinks bool
@@ -20,6 +21,7 @@ func (o *boardOutput) paint(b *ops.BoardSession, frame *tui.Buffer) string {
 	if o.previous == nil || o.previous.Area != frame.Area {
 		text.WriteString("\x1b[2J")
 		o.previous = nil
+		o.updates = nil
 	}
 	var links map[tui.Position]string
 	if o.hyperlinks {
@@ -36,7 +38,11 @@ func (o *boardOutput) paint(b *ops.BoardSession, frame *tui.Buffer) string {
 			}
 		}
 	}
-	writeLinkedUpdates(&text, tui.Diff(o.previous, frame), links)
+	updates := tui.AppendDiff(o.updates, o.previous, frame)
+	writeLinkedUpdates(&text, updates, links)
+	// Keep the storage until resize, without retaining old cell strings.
+	clear(updates)
+	o.updates = updates[:0]
 	o.previous, o.links = frame, links
 	pos := b.Cursor()
 	if pos != nil && (text.Len() != 0 || o.caret == nil || *pos != *o.caret) {

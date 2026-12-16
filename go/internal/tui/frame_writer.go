@@ -3,6 +3,7 @@ package tui
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
@@ -21,7 +22,11 @@ type CellUpdate struct {
 // wide symbol hides the cells it covers; a cell a wide symbol covered
 // before is drawn again.
 func Diff(previous, next *Buffer) []CellUpdate {
-	var updates []CellUpdate
+	return AppendDiff(nil, previous, next)
+}
+
+// AppendDiff appends the same updates as Diff to caller-owned storage.
+func AppendDiff(updates []CellUpdate, previous, next *Buffer) []CellUpdate {
 	invalidated, skip := 0, 0
 	width := int(next.Area.Width)
 	for i, current := range next.Content {
@@ -34,7 +39,11 @@ func Diff(previous, next *Buffer) []CellUpdate {
 		}
 		currentWidth := symbolWidth(current.Symbol)
 		skip = max(currentWidth-1, 0)
-		invalidated = max(max(currentWidth, symbolWidth(before.Symbol)), invalidated) - 1
+		priorWidth := currentWidth
+		if current.Symbol != before.Symbol {
+			priorWidth = symbolWidth(before.Symbol)
+		}
+		invalidated = max(currentWidth, priorWidth, invalidated) - 1
 		invalidated = max(invalidated, 0)
 	}
 	return updates
@@ -45,6 +54,14 @@ func Diff(previous, next *Buffer) []CellUpdate {
 func symbolWidth(symbol string) int {
 	if len(symbol) == 1 && symbol[0] >= 0x20 && symbol[0] < 0x7f {
 		return 1
+	}
+	// Box drawing, block elements and Braille dominate Flow. Only a
+	// single rune qualifies, never a sequence with combining marks.
+	if len(symbol) == 3 {
+		r, _ := utf8.DecodeRuneInString(symbol)
+		if (r >= 0x2500 && r <= 0x259f) || (r >= 0x2800 && r <= 0x28ff) {
+			return 1
+		}
 	}
 	return clistyle.DisplayWidth(symbol)
 }
