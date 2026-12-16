@@ -223,6 +223,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !left(event, tui.MouseDown) {
 		return
 	}
+	if a.webArea != nil && a.webArea.Contains(at) && a.stripEnabled() {
+		a.workspaceAction("OpenWeb")
+		return
+	}
 	// The driver chip opens the Terminal keys menu and reads the keys again.
 	if area := a.driverChipArea; area != nil && area.Contains(at) && a.driverKeys != nil {
 		a.openDriverKeys(*area)
@@ -332,6 +336,10 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			a.menuMouse(event)
 			return true
 		}
+	}
+	if a.namePrompt != nil {
+		a.nameEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
 	}
 	if a.confirm != nil {
 		a.confirmEvent(nil, &event)

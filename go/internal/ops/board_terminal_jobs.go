@@ -26,13 +26,15 @@ const (
 	terminalTaskList terminalTaskKind = iota
 	terminalTaskOpen
 	terminalTaskClose
+	terminalTaskRename
 )
 
 type terminalTask struct {
 	kind       terminalTaskKind
 	identities []string // List
-	identity   string   // Open, Close
-	terminal   string   // Close
+	identity   string   // Open, Close, Rename
+	terminal   string   // Close, Rename
+	name       *string  // Rename
 	force      bool
 }
 
@@ -40,6 +42,8 @@ func (t terminalTask) progress() string {
 	switch t.kind {
 	case terminalTaskOpen:
 		return "Opening a terminal…"
+	case terminalTaskRename:
+		return "Renaming the terminal…"
 	case terminalTaskClose:
 		return "Closing the terminal…"
 	}
@@ -169,6 +173,8 @@ func completeTerminalTask(core *Core, task terminalTask) func(a *boardApp) {
 			}
 		}
 		return func(a *boardApp) { a.terminalOpened(task.identity, opened, failed) }
+	case terminalTaskRename:
+		return renameTerminal(core, task)
 	case terminalTaskClose:
 		_, err := core.APIWithin("terminal.close", Obj("terminalId", task.terminal, "force", task.force), terminalActWithin)
 		failed := ""

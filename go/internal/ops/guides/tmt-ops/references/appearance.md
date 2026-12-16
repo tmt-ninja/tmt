@@ -277,7 +277,7 @@ sorts by `SQUAD / AGENT` (name) and STATE (attention). The sorted word shows `�
 on TOK the mark takes the blank cell before the word. A click changes only the saved
 order, never the selection or a message.
 In Agents, `n` opens New member on any row. `N` creates a squad on a squad row or the Common pool, `C` opens the member's Checklist on a
-member row, `m` manages a squad or arranges an agent in the tree, and `x` opens Close and
+member row, `e` manages a squad or the Common pool, `m` arranges an agent in the tree, and `x` opens Close and
 delete for the selected agent. On a squad row, `x` (`delete-squad`) deletes the squad after a
 confirmation: its agents move to Common pool and keep running, its lead setting is cleared and
 any of their timers in it pause; only then does its room close, keeping history (`tmt room rm`).
@@ -514,20 +514,18 @@ loading, overlays, active search and typing disable the strip controls as well.
 Reader focus keeps mouse tab selection available. Explicitly unbound shortcuts
 show no fabricated key. Pointer controls use only their current visible rectangles.
 
-With Agents tree focus, `s` opens Add agent; configured bindings retain
-precedence. An empty Common pool offers the same visible action. Opening offers
-Scan or Close. Scan uses the caller’s host (or its tmux socket in a popup).
-Review a candidate, choose a new name or exact
-existing identity UUID, and choose Temporary or Saved before confirming.
-Existing-name text never selects an identity; known choices are advisory
-previously observed evidence, and another/offline UUID can be entered directly.
-Esc hides the dialog where it is, and the same key reopens it on that screen (a confirm
-reopens on the screen that asks for it again). Back, first among the actions, steps to the
-previous screen; Esc or Cancel on a confirm cancels just the confirm, back on the screen
-that asked for it (Restore: Preview, Delete: the list, bind: the form with its text). ↑↓ read and pick actions: ↓
-past the end of the reading, or from the name field, reaches the actions, and ↑ on the
-first one goes back. Tab does nothing. A reopened name field with text offers Discard
-after Back. Actions that write still check the current state when chosen.
+With Agents tree focus, `s` opens Add agent. Configured bindings take precedence.
+You can also use Manage on a squad or the Common pool. Choose Scan to list
+running agents on the caller's host (or its tmux socket in a popup). Use
+`r` to rescan. Incomplete results cannot be bound. Select a pane, choose
+a temporary or saved binding, then enter a new name or an exact existing
+identity UUID. A name alone never selects an existing identity. Check the
+pane, socket, identity and lifetime before choosing Bind. Core checks the
+original observation again when binding.
+
+Esc hides the candidate list, binding options or name field. Reopen with
+`s`. Esc at confirmation returns to the name field with the draft intact.
+Use Back to change the binding options or choose another candidate.
 
 Discovery supports tmux and approved Herdr drivers. For a Herdr approval
 gap, the scan suggests `tmt driver install herdr`. An observed host agent name
@@ -535,9 +533,11 @@ is display only. Binding reports the host’s naming outcome when available.
 Runtime hints and recorded state do not prove readiness. Binding does not
 install or start a runtime, extension or hook.
 
-Confirmation identifies one exact pane/socket, identity choice and lifetime.
-Cancel, rescan, changed selection or resize revokes it; enlarge a clipped
-terminal before confirming. Results retain each Bound, Already bound, Not
-applied, Action needed or Unknown outcome across close/rescan. Nothing replays or
-rolls back automatically. A successful public refresh reveals the returned UUID
-in Agents; uncertainty needs inspection before a new explicit attempt.
+Resizing cancels an open binding review. Enlarge a clipped terminal before
+confirming. Add agent lists the last 16 binding outcomes for this session.
+Select an outcome to see it again. Nothing replays or rolls back automatically.
+The board requests a fresh roster after binding. Check an uncertain result
+before making a new attempt.
+
+On a live terminal row, `e` renames the terminal until it closes. Clear
+the field and press Enter to restore its default name.

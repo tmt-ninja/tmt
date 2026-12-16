@@ -20,7 +20,7 @@ func (m *boardMenu) step(delta int) {
 	at := m.selected
 	for ; delta > 0; delta-- {
 		for next := at + direction; next >= 0 && next < len(m.entries); next += direction {
-			if kind := m.entries[next].kind; kind != choiceRule && kind != choiceHeading {
+			if kind := m.entries[next].kind; kind != choiceRule && kind != choiceHeading && kind != choiceInfo {
 				at = next
 				break
 			}
@@ -79,6 +79,12 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 			return
 		}
 	}
+	if chosen == nil && menu.discovery {
+		a.discovery.menu = menu
+	}
+	if chosen != nil && chosen.kind == choiceInfo {
+		return
+	}
 	a.menu = nil
 	if chosen != nil {
 		a.menuChoose(*chosen)
@@ -125,6 +131,14 @@ func (a *boardApp) menuMouse(event tui.MouseEvent) {
 
 // menuChoose runs one entry (App::choose for the menus this board builds).
 func (a *boardApp) menuChoose(entry boardMenuEntry) {
+	if entry.discover != nil {
+		entry.discover(a)
+		return
+	}
+	if entry.manage != nil {
+		a.chooseManagement(*entry.manage)
+		return
+	}
 	if entry.flowView != nil {
 		a.flow.view, a.flow.page, a.flow.heat.hovered = *entry.flowView, 0, flowRoute{}
 		return

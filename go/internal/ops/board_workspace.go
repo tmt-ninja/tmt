@@ -274,6 +274,7 @@ func (r *OpsRoster) contains(target OpsTarget) bool {
 
 // OpsWorkspaceSnapshot is the acquired workspace the board paints.
 type OpsWorkspaceSnapshot struct {
+	notices         []string
 	Budgets         []AllowanceBudget
 	Roster          OpsRoster
 	ShellCounts     ShellCounts
@@ -304,6 +305,7 @@ func (s *OpsWorkspaceSnapshot) configure(config *Config) *SquadError {
 	if problem != nil {
 		return problem
 	}
+	s.notices = config.workspaceNotices()
 	s.Budgets = budgets
 	s.ShellCounts = s.Roster.counts(nil)
 	s.Keys, s.Hosts = map[OpsKeyScope]WorkspaceKeys{}, map[string]map[OpsKeyScope]WorkspaceKeys{}

@@ -142,6 +142,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.pulse.numbers = [3]pulseNumber{}
 	}
 	a.counters.tick(a.nowMS)
+	a.webArea = nil
 	a.clock.begin()
 	a.inputCaret = nil
 	a.leaderboard.area = tui.Rect{}
@@ -272,6 +273,9 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	}
 	a.renderPastePreview(buffer, body)
 	a.renderConfirm(buffer, body)
+	if a.namePrompt != nil {
+		a.renderNamePrompt(buffer, body)
+	}
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
 	a.renderThemePicker(buffer, body)

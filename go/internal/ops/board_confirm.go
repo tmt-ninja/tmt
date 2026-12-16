@@ -16,9 +16,11 @@ type boardConfirm struct {
 	action      string
 	destructive bool
 	// choose applies the action once confirmed.
-	choose func(a *boardApp)
-	state  tui.DialogState
-	hits   tui.DialogHits
+	choose     func(a *boardApp)
+	cancel     func(*boardApp)
+	state      tui.DialogState
+	hits       tui.DialogHits
+	reviewArea tui.Rect
 }
 
 func confirmButtons(action string, destructive bool) []tui.Button {
@@ -51,6 +53,13 @@ func (a *boardApp) renderConfirm(buffer *tui.Buffer, body tui.Rect) {
 	if c == nil {
 		return
 	}
+	// A guarded binding must be reviewed again after the viewport changes.
+	if c.cancel != nil && !c.hits.Outer.IsEmpty() && c.reviewArea != body {
+		a.confirm = nil
+		c.cancel(a)
+		return
+	}
+	c.reviewArea = body
 	look := a.look
 	full := c.dialog()
 	longest := utf8.RuneCountInString(c.title) + 4
@@ -99,6 +108,9 @@ func (a *boardApp) confirmEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 	switch {
 	case input.Kind == tui.DialogInputCancel, input.Kind == tui.DialogInputChoose && input.Index == 1:
 		a.confirm = nil
+		if c.cancel != nil {
+			c.cancel(a)
+		}
 	case input.Kind == tui.DialogInputChoose:
 		// A short terminal paints Cancel alone.
 		if len(c.hits.Buttons) != 2 || c.hits.Buttons[0] == nil {

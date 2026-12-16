@@ -201,6 +201,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.menu != nil && a.menu.anchor != nil:
 		a.menuKey(key)
 		return true
+	case a.namePrompt != nil:
+		a.nameEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.confirm != nil:
 		a.confirmEvent(&key, nil)
 		return true
@@ -520,6 +523,32 @@ func (a *boardApp) workspaceAction(name string) {
 			a.terminals.typing = nil
 			a.terminal.openFrame(row.id)
 		}
+	case "OpenWeb":
+		a.submitAct("Opening the web UI…", openWeb)
+	case "Manage":
+		a.manageSquad()
+	case "HideSquad", "ShowSquad":
+		a.setSquadHidden(name == "HideSquad")
+	case "CycleTokRange", "CycleActivityWindow", "DigestPreviousWindow":
+		step := 1
+		if name == "DigestPreviousWindow" {
+			step = -1
+		}
+		a.chooseLiveWindow(ActivityWindow((int(a.liveWindowChoice()) + step + len(chartRange)) % len(chartRange)))
+	case "ReverseSort", "Sort":
+		order := a.order()
+		if name == "Sort" {
+			order.agents = (order.agents + 1) % 3
+		} else {
+			order.reversed = !order.reversed
+		}
+		a.workspace.order = &order
+		a.follow = true
+		a.hits = nil
+	case "TerminalRename":
+		a.openTerminalRename()
+	case "DiscoverAgents":
+		a.discoverAgents()
 	case "TerminalClose":
 		a.terminalClose()
 	case "MemberBack":
