@@ -1,7 +1,11 @@
 // Release records bind GitHub's real release identity to the already verified cargo-dist bytes.
 // Protected branch activation and bootstrap execution require the owner's authorization.
 import assert from 'node:assert/strict';
-import { retryReleaseRead } from './release-read-retry.mjs';
+import {
+  InvalidReleaseResponse,
+  parseReleaseJson,
+  retryReleaseRead,
+} from './release-read-retry.mjs';
 import { spawnSync } from 'node:child_process';
 import { compareVersions } from './release-versions.mjs';
 import { createHash } from 'node:crypto';
@@ -354,10 +358,20 @@ export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep 
 }
 
 /** Fixed-repository Git API; no ref initialization, force update or deletion operation exists. */
-export function ghIndexApi({ repository, env = process.env, spawn = spawnSync }) {
+export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, sleep }) {
   assert.equal(repository, 'tmt-ninja/tmt', 'Release index repository mismatch');
   const base = `repos/${repository}`;
   function request(endpoint, method = 'GET', body) {
+    const label = `gh api ${method} ${base}/${endpoint}`;
+    const send = () => requestOnce(endpoint, method, body, label);
+    if (method !== 'GET') return send();
+    return retryReleaseRead(send, {
+      label,
+      retryIf: (failure) => failure instanceof InvalidReleaseResponse,
+      sleep,
+    });
+  }
+  function requestOnce(endpoint, method, body, label) {
     const result = spawn(
       'gh',
       [
@@ -378,11 +392,20 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync })
     );
     if (result.error) throw result.error;
     const match = /^HTTP\/\S+ (\d+)/.exec(result.stdout ?? '');
-    assert(match, `Index API response has no HTTP status: ${result.stderr ?? ''}`);
-    const separator = /\r?\n\r?\n/.exec(result.stdout);
-    assert(separator, 'Index API response has no body boundary');
-    const data = JSON.parse(result.stdout.slice(separator.index + separator[0].length));
-    return { status: Number(match[1]), data, exit: result.status };
+    const separator = /\r?\n\r?\n/.exec(result.stdout ?? '');
+    if (!match || !separator) {
+      if (result.status === 0)
+        throw new InvalidReleaseResponse(`${label}: invalid GitHub HTTP response`);
+      throw new Error(`${label} failed: ${result.stderr ?? ''}`);
+    }
+    const payload = result.stdout.slice(separator.index + separator[0].length);
+    const status = Number(match[1]);
+    const data = parseReleaseJson(
+      payload,
+      label,
+      result.status === 0 && status >= 200 && status < 300
+    );
+    return { status, data, exit: result.status };
   }
   function checked(endpoint, method, body) {
     const response = request(endpoint, method, body);

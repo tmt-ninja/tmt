@@ -1336,6 +1336,29 @@
           "tests": ["typescript/test/tooling/release-workflow.test.ts"]
         }
       ]
+    },
+    "7912": {
+      "release": {
+        "workflow": "native-release.yml",
+        "job": "release-index",
+        "step": "name:Advance the verified release index"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": [
+            "typescript/test/tooling/release-publish.test.ts",
+            "typescript/test/tooling/release-index.test.ts"
+          ]
+        }
+      ]
     }
   }
 }
