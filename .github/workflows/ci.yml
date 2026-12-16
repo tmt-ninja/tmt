@@ -479,7 +479,17 @@ jobs:
       - name: Run design gallery audits
         if: matrix.suite == 'gallery'
         working-directory: typescript
-        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:browser --workers=2 --shard=${{ matrix.shard }}/3
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # Each width sweep visits a whole section of the docs. Keep them off the test-count split.
+          sweep='docs previews keep to their cells at'
+          case "$SHARD" in
+            1|2) selection=(--grep-invert "$sweep" --shard="$SHARD/2") ;;
+            3) selection=(--grep "$sweep") ;;
+            *) exit 1 ;;
+          esac
+          pnpm --filter @tmt/browser-ui --fail-if-no-match test:browser --workers=2 "${selection[@]}"
       - name: Run TUI docs audits
         if: matrix.suite == 'tui-docs'
         working-directory: typescript
