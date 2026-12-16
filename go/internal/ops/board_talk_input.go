@@ -59,10 +59,6 @@ func (a *boardApp) unknownSender() string {
 
 // composeMessage is Talk or Reply on the selected agent (app.rs compose).
 func (a *boardApp) composeMessage() {
-	if a.view.me == nil {
-		a.say(a.unknownSender())
-		return
-	}
 	target := a.messageTarget()
 	snapshot := a.snapshot()
 	if target == nil || snapshot == nil || snapshot.Rows[*target] == nil {
@@ -77,7 +73,14 @@ func (a *boardApp) composeMessage() {
 	}
 	// A plain program has no chat (#5769).
 	if _, plain := Str(row.Get("plainProgram")); plain {
+		if a.jumpToTerminal(row) {
+			return
+		}
 		a.say(name + " runs a plain program, not an AI agent; it has no chat. Use z to reach its terminal.")
+		return
+	}
+	if a.view.me == nil {
+		a.say(a.unknownSender())
 		return
 	}
 	squad, ok := a.targetSquad(*target)

@@ -274,6 +274,7 @@ func (a *boardApp) selectTab(tab OpsTab) {
 	if a.tab == tab {
 		return
 	}
+	a.returnToActivity = false
 	destination := a.tabAnchors[tab]
 	a.tabAnchors[tab] = nil
 	if tab == TabActivity && destination == nil {

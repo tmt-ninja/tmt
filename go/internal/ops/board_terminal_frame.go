@@ -184,6 +184,16 @@ func (a *boardApp) nextMemberNeedingYou() (string, bool) {
 	return "", false
 }
 
+// Jump and Talk on plain programs share the same terminal eligibility.
+func (a *boardApp) jumpToTerminal(row *Object) bool {
+	id, _ := Str(row.Get("id"))
+	if Path(row, "pane", "location", "host") != builtInHost || !uuidLike(id) {
+		return false
+	}
+	a.openMemberFrame(id)
+	return true
+}
+
 // openMemberFrame fills the board with identity's terminal.
 func (a *boardApp) openMemberFrame(identity string) { a.terminal.openFrame(identity) }
 

@@ -934,8 +934,16 @@ func (a *boardApp) openMemberConversation(member string) {
 			}
 		}
 	}
-	a.tab, a.rightTab = TabAgents, RightTalk
+	a.showConversation(target)
+}
+
+// Keep the exact occurrence when a member belongs to multiple squads.
+func (a *boardApp) showConversation(target OpsTarget) {
+	a.selectTab(TabAgents)
+	a.selectRightTab(RightTalk)
+	var room *string
 	if target.HasRoom {
+		room = &target.Room
 		if a.workspace.Expanded == nil {
 			a.workspace.Expanded = map[string]bool{}
 		}
@@ -943,7 +951,16 @@ func (a *boardApp) openMemberConversation(member string) {
 	} else {
 		a.workspace.PoolExpanded = true
 	}
+	if order, ok := a.workspace.Placements.group(room); ok {
+		// Malformed placement cycles are roots in the tree. Bound the walk here too.
+		parent := order.parent(target.Identity)
+		for remaining := len(order); parent != nil && remaining > 0; remaining-- {
+			delete(a.workspace.FoldedMembers, memberTarget(room, *parent))
+			parent = order.parent(*parent)
+		}
+	}
 	a.workspace.Selected = &target
+	a.follow = true
 	a.focus = 1
 	a.unread.displayed = nil
 }

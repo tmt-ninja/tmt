@@ -421,6 +421,9 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	}
 	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && key.Code.Kind == tui.KeyEsc {
 		a.focus = 0
+		if a.returnToActivity {
+			a.selectTab(TabActivity)
+		}
 		return
 	}
 	if a.orchKey(key) {
@@ -484,6 +487,28 @@ func (a *boardApp) workspaceAction(name string) {
 		a.workspaceSelect(0)
 	case "Last":
 		a.workspaceSelect(len(a.rows()) - 1)
+	case "PageUp", "PageDown":
+		step := a.pageLines(PaneRows)
+		if name == "PageUp" {
+			step = -step
+		}
+		at := a.selectedIndex()
+		offset := a.scrollOffset(PaneRows)
+		if a.tab == TabActivity {
+			visible := a.activityVisibleRows()
+			if len(visible) > 0 {
+				index := max(slices.Index(visible, at), offset)
+				a.workspaceSelect(visible[min(max(index+step, 0), len(visible)-1)])
+			}
+		} else {
+			a.workspaceSelect(max(at, offset) + step)
+		}
+	case "DigestDetails":
+		if a.tab == TabActivity {
+			a.openEstimateBasis()
+		} else {
+			a.say("Estimate basis is on Activity.")
+		}
 	case "ScrollUp":
 		a.scrollPane(PaneReplies, scrollStep{lines: -1})
 	case "ScrollDown":
