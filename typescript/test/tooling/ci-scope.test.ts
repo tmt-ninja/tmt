@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -1005,19 +1006,9 @@ describe('native dependency notices selection', () => {
   });
   it('bounds Chromium-only installs while retaining the three-engine safety net', () => {
     const workflows = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));
-    const safetyNet = `      - name: Install all three engines and Linux dependencies for the safety net
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install --with-deps chromium firefox webkit
-`;
     for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name))) {
-      let source = readFileSync(path.join(workflows, file), 'utf8');
-      if (file === 'colab-browser.yml') {
-        expect(source).toContain(safetyNet);
-        source = source.replace(safetyNet, '');
-      }
-      for (const [command] of source.matchAll(/^.*\bplaywright install\b.*$/gm))
-        if (/\bchromium\b/.test(command)) expect(command, file).not.toContain('--with-deps');
+      const source = readFileSync(path.join(workflows, file), 'utf8');
+      expect(source, file).not.toContain('--with-deps');
     }
     for (const [file, names] of [
       ['remote-pairing.yml', ['remote-pairing']],
@@ -5131,10 +5122,37 @@ describe('required CI gate', () => {
     expect(workflow).toContain(
       "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
     );
-    expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
     expect(workflow).toContain('shell: bash');
     const linux = job('colab-browser');
+    const safetyNet = linux.slice(
+      linux.indexOf('      - name: Select safety net libraries'),
+      linux.indexOf('      - name: Set up Go')
+    );
+    expect(safetyNet.match(/if: github.event_name != 'pull_request'/g)).toHaveLength(3);
+    expect(safetyNet).toContain('id: safety-deps');
+    expect(safetyNet).toContain('uses: ./.github/actions/apt-install');
+    expect(safetyNet).toContain('${{ steps.safety-deps.outputs.packages }}');
+    expect(safetyNet.trim().endsWith('exec playwright install chromium firefox webkit')).toBe(true);
+    const common =
+      safetyNet
+        .match(/packages: >-\n((?: {12}[a-z0-9].+\n)+)/)?.[1]
+        .trim()
+        .split(/\s+/) ?? [];
+    // Sorted, deduplicated tools + three browser package sets from Playwright 1.63.0.
+    for (const [version, digest] of [
+      ['24.04', '94656d88ccff3eb2be9242a4ef16bdecb30c23db6acceda049e9332189448899'],
+      ['26.04', '83836ebd2d8708cde0e8d3ba226ce1e7d1b4384ce5d82e1bb9f6154dcaa76823'],
+    ]) {
+      const line = safetyNet.split('\n').find((row) => row.includes('ubuntu:' + version + ')'));
+      const extra = line?.match(/'packages=([^']+)'/)?.[1].split(' ') ?? [];
+      expect(
+        createHash('sha256')
+          .update([...common, ...extra].sort().join('\n'))
+          .digest('hex'),
+        version
+      ).toBe(digest);
+    }
     expect(linux).toContain('runs-on: ubuntu-latest');
     expect(linux).toContain('COLAB_EXPECT_REFUSED_ENGINES: webkit');
     expect(linux).toContain('test:browser --engines chromium,firefox,webkit 2>&1 | tee');

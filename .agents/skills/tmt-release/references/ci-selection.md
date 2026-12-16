@@ -203,7 +203,8 @@ package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-w
 archive cache keyed by Ubuntu version, runner image version, architecture and package
 list, or uses bounded apt on a miss.
 Browser downloads stay separate.
-The Colab three-engine safety net retains Playwright's own dependency installation.
+The Colab three-engine safety net installs the pinned Playwright package union through
+`apt-install` with Ubuntu-specific library names. Playwright downloads the three binaries separately.
 
 `browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
 in Chromium, with seeded negative controls. It is one matrix job under one gate: three gallery
