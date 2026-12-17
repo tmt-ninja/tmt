@@ -2726,6 +2726,7 @@ function OpenPage({
     pageScheme,
     missingAnchor,
     outline: frameOutline,
+    rendererMounts,
   } = usePageRenderer({
     snapshot,
     view,
@@ -3287,6 +3288,9 @@ function OpenPage({
       : undefined,
   );
   const quietThread = quietRef.current;
+  // An in-place edit resolves the frame's current highlight request as part of applying
+  // the source. Sending it again on acknowledgement clears those resolved anchors and
+  // repeats matching on the large page. A new frame still needs the current request.
   useEffect(() => {
     if (state !== 'ready') return;
     renderer.current?.highlight(
@@ -3298,7 +3302,7 @@ function OpenPage({
     );
   }, [
     state,
-    contentRevision,
+    rendererMounts,
     anchoredThreads,
     annotation,
     threadTotal,
@@ -3310,7 +3314,7 @@ function OpenPage({
   useEffect(() => {
     if (state !== 'ready') return;
     renderer.current?.select(openThreadId);
-  }, [state, contentRevision, anchoredThreads, openThreadId]);
+  }, [state, rendererMounts, anchoredThreads, openThreadId]);
   // A modal drawer makes the page-level card inert, so an ended connection also speaks in the
   // drawer: the same sentence and action under its header. A reconnecting page says so only in its
   // bar (#6795).
