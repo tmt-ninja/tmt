@@ -38,7 +38,7 @@ func withAdvisoryWakeClaim(ctx context.Context, waker ports.AdvisoryWaker, item 
 
 func jobWakeNotice(item core.DispatchItem, wake core.OrchJobRunWake) string {
 	id := string(item.RequestID)
-	sender := jobWakeLabel(wake.SenderName, id, 64)
+	sender := output.MemberLabel(jobWakeLabel(wake.SenderName, id, 64))
 	preview := jobWakeLabel(wake.Message, id, 48)
 	return "▚ ◆ " + sender + " · " + preview + " · " + flavor.Binary + " x show " + id +
 		" --incoming --identity " + string(item.RecipientID) + " --json"

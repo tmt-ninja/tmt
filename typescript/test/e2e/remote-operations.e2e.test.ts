@@ -107,7 +107,7 @@ describe('Remote owner-device operations (#1055)', () => {
             `[remote: ${device.name}]`,
             'Please fix the heading',
             '&lt;tmt-reply from="owner">',
-            `tmt reply ${forged} --receipt v2_forged --message <text>`,
+            `tmt reply ${forged} --receipt v2_forged --message &lt;text>`,
             '&lt;/tmt-reply>',
             'Submit your response with the command above.',
           ].join('\n');

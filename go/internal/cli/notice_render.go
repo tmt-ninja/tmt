@@ -35,7 +35,7 @@ func (app application) noticeText(ctx context.Context, notices ports.RequestNoti
 			return err
 		})
 	}
-	return output.NewReplyNotice(name, string(id), string(resultID), prompt, body)
+	return output.NewReplyNotice(output.MemberLabel(name), string(id), string(resultID), prompt, body)
 }
 
 func replyNoticeBatchText(notices []output.ReplyNotice) string {

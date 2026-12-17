@@ -399,7 +399,7 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 	if item.SenderName != nil {
 		plain = Preview(string(*item.SenderName))
 	}
-	name := plain
+	name := output.MemberLabel(plain)
 	if item.FromUser {
 		name += " (user)"
 	}

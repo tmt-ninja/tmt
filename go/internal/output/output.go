@@ -235,7 +235,15 @@ func EscapeFrameText(text string) string {
 	return frameMarkers.Replace(text)
 }
 
-var frameMarkers = strings.NewReplacer("▚", "&#9626;", "<tmt-", "&lt;tmt-", "</tmt-", "&lt;/tmt-")
+var frameMarkers = strings.NewReplacer("▚", "&#9626;", "<", "&lt;", "[SYSTEM:", "&#91;SYSTEM:")
+
+// MemberLabel reserves attribution syntax for the renderer. Apply it before
+// appending any trusted person marker, without changing the identity itself.
+func MemberLabel(name string) string {
+	return memberMarkers.Replace(name)
+}
+
+var memberMarkers = strings.NewReplacer("(user)", "&#40;user)", "·", "&#183;")
 
 func requestBody(message string, thread *RequestThreadRoot) string {
 	if thread != nil {
@@ -255,13 +263,13 @@ func RequestFrame(message, sender, requestID, receipt string, thread *RequestThr
 // without the closing guidance a Digest paste states once for all items.
 func RequestWithReply(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
 	return fmt.Sprintf("%s\n\n<tmt-reply from=\"%s\">\n%s\n</tmt-reply>",
-		requestBody(message, thread), requestSenderEscape.Replace(sender), ReplyCommand(requestID, receipt))
+		requestBody(message, thread), MemberLabel(requestSenderEscape.Replace(sender)), ReplyCommand(requestID, receipt))
 }
 
 // CapturedRequest is the exact frame for a driver whose turn final is the reply.
 func CapturedRequest(message, sender string, thread *RequestThreadRoot) string {
 	return fmt.Sprintf("%s\n\n<tmt-request from=\"%s\">Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>",
-		requestBody(message, thread), requestSenderEscape.Replace(sender))
+		requestBody(message, thread), MemberLabel(requestSenderEscape.Replace(sender)))
 }
 
 // RequestThreadRoot carries the retained root for the display-only thread line.

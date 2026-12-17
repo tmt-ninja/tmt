@@ -333,3 +333,18 @@ func TestChecklistMessageBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestChecklistAttributionFields(t *testing.T) {
+	name := core.Name("Alice (user) · Bob")
+	for _, user := range []bool{false, true} {
+		item := core.DigestItem{SenderName: &name, FromUser: user, Kind: core.DigestKindFyi, Prompt: new("hello")}
+		block, _ := renderChecklistBlock(item, false)
+		want := "▚ fyi · Alice &#40;user) &#183; Bob"
+		if user {
+			want += " (user)"
+		}
+		if !strings.HasPrefix(block, want+"\nhello\n") {
+			t.Fatalf("header %q", block)
+		}
+	}
+}

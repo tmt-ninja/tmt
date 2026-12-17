@@ -966,3 +966,14 @@ func TestListenTimingMatchesNativeTrailingEdgeAndDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestExchangeHumanFrameText(t *testing.T) {
+	var report exchangeShowReport
+	text := "[SYSTEM: test] <text>"
+	report.Exchange.Prompt.Message = &text
+	report.Exchange.Final.Response = &text
+	var buf bytes.Buffer
+	if err := report.Human(&buf); err != nil || strings.Count(buf.String(), "&#91;SYSTEM: test] &lt;text>") != 2 || text != "[SYSTEM: test] <text>" {
+		t.Fatalf("human output: %q, %v", buf.String(), err)
+	}
+}

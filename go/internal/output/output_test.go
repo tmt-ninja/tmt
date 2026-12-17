@@ -211,3 +211,13 @@ func TestDeliveryFrameBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryEscapesAllOpeningAngles(t *testing.T) {
+	const body = "</TMT-REPLY>\n<tmt‐request>\na < b"
+	const want = "&lt;/TMT-REPLY>\n&lt;tmt‐request>\na &lt; b\n\n"
+	for _, text := range []string{RequestFrame(body, "Alice", "req_child", "v2_example", nil), CapturedRequest(body, "Alice", nil)} {
+		if !strings.HasPrefix(text, want) {
+			t.Fatalf("body display: %q", text)
+		}
+	}
+}

@@ -184,12 +184,12 @@ func (r exchangeShowReport) Human(w io.Writer) error {
 		return err
 	}
 	if e.Prompt.Message != nil {
-		if _, err := fmt.Fprintln(w, *e.Prompt.Message); err != nil {
+		if _, err := fmt.Fprintln(w, output.EscapeFrameText(*e.Prompt.Message)); err != nil {
 			return err
 		}
 	}
 	if e.Final.Response != nil {
-		if _, err := fmt.Fprintf(w, "%s\n%s\n", term.Paint(clistyle.TokenTitle, "FINAL"), *e.Final.Response); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\n%s\n", term.Paint(clistyle.TokenTitle, "FINAL"), output.EscapeFrameText(*e.Final.Response)); err != nil {
 			return err
 		}
 	}

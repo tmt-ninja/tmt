@@ -20,6 +20,7 @@ type releasedRequest struct {
 	ID        core.RequestID
 	Recipient core.IdentityID
 	Message   string
+	Preamble  string
 	Sender    string
 	Receipt   string
 	Thread    *output.RequestThreadRoot
@@ -44,10 +45,20 @@ func releasedRequestText(ctx context.Context, requests replyCapturer, request re
 // recipient captures replies; talk passes the selection it froze before
 // storing (talk_command.rs:402-413), the released routes their fresh read.
 func requestText(ctx context.Context, requests replyCapturer, request releasedRequest, captured bool) (string, bool, error) {
-	if !captured {
-		return output.RequestFrame(request.Message, request.Sender, string(request.ID), request.Receipt, request.Thread), true, nil
+	var text string
+	if captured {
+		text = output.CapturedRequest(request.Message, request.Sender, request.Thread)
+	} else {
+		text = output.RequestFrame(request.Message, request.Sender, string(request.ID), request.Receipt, request.Thread)
 	}
-	text := output.CapturedRequest(request.Message, request.Sender, request.Thread)
+	// Only the configured preamble is added outside the rendered message.
+	// The capture must see exactly the same text as the transport.
+	if request.Preamble != "" {
+		text = "[SYSTEM: " + output.EscapeFrameText(request.Preamble) + "]\n\n" + text
+	}
+	if !captured {
+		return text, true, nil
+	}
 	started, err := requests.StartReplyCapture(ctx, request.ID, text)
 	if err != nil || !started {
 		return "", false, err
