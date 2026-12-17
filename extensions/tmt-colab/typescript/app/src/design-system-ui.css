@@ -68,3 +68,8 @@
 .design-library-versions select {
   width: auto;
 }
+/* A proposal's two actions stay together when the row wraps. */
+.design-library-proposal-actions {
+  display: flex;
+  gap: var(--tmt-ui-space-xs);
+}

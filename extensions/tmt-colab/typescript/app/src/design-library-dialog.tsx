@@ -267,22 +267,24 @@ export function DesignLibraryDialog({
                       {' · proposed by '}
                       {item.proposer}
                     </span>
-                    <BrowserAction
-                      type="button"
-                      variant="secondary"
-                      label={`Add ${item.package}@${item.version}`}
-                      visibleLabel="Add"
-                      disabled={busy}
-                      onActivate={() => fromProposal(item)}
-                    />
-                    <BrowserAction
-                      type="button"
-                      variant="secondary"
-                      label={`Decline ${item.package}@${item.version}`}
-                      visibleLabel="Decline"
-                      disabled={busy}
-                      onActivate={() => void decline(item)}
-                    />
+                    <span className="design-library-proposal-actions">
+                      <BrowserAction
+                        type="button"
+                        variant="secondary"
+                        label={`Add ${item.package}@${item.version}`}
+                        visibleLabel="Add"
+                        disabled={busy}
+                        onActivate={() => fromProposal(item)}
+                      />
+                      <BrowserAction
+                        type="button"
+                        variant="secondary"
+                        label={`Decline ${item.package}@${item.version}`}
+                        visibleLabel="Decline"
+                        disabled={busy}
+                        onActivate={() => void decline(item)}
+                      />
+                    </span>
                   </li>
                 ))}
               </ul>
