@@ -55,6 +55,7 @@ import {
   selectColabServed,
   selectColabAcceptance,
   selectsColabFull,
+  colabSharedInputs,
   readGoTmtSources,
   goTmtSourcesInclude,
   selectNativeNotices,
@@ -878,7 +879,7 @@ describe('native dependency notices selection', () => {
     expect(notices).toContain(
       "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_notices == 'true'"
     );
-    expect(notices).toContain('uses: actions/setup-go@v5');
+    expect(notices).toContain('uses: ./.github/actions/setup-go-toolchain');
     expect(notices).not.toMatch(/cargo fetch|cargo-about/);
     expect(notices).toContain('node typescript/scripts/verify-native-notices.mjs');
     expect(notices).not.toMatch(
@@ -2196,22 +2197,312 @@ describe('Colab real-binary acceptance selection', () => {
     selectColabAcceptance([path], undefined, sources);
 
   it.each([
-    ['.github/workflows/ci.yml', 'workflow'],
-    ['.github/components.json', 'component map'],
-    ['contracts/discovery-v1.json', 'shared contract'],
+    ['.github/workflows/colab-browser.yml', 'Colab workflow'],
+    ['.github/actions/install-chromium-deps/action.yml', 'composite action a Colab job uses'],
+    ['.github/actions/apt-install/action.yml', 'action used by a used action'],
+    ['.github/actions/setup-go-toolchain/action.yml', 'Go setup action'],
+    ['.github/workflows/report-scheduled-failure.yml', 'reusable workflow it calls'],
     ['typescript/scripts/colab-acceptance-shards.mjs', 'shard script'],
-    ['typescript/scripts/anything-new.mjs', 'tooling script'],
+    ['typescript/scripts/colab-acceptance-report.mjs', 'report script'],
+    ['scripts/retry-command.sh', 'script an action runs'],
+    ['typescript/test/support/executable-fixture.mjs', 'fixture a Colab spec imports'],
+    ['contracts/colab-origins-v1.json', 'contract Colab sources read'],
+    [
+      'extensions/tmt-remote/typescript/remote-client/e2e/core-fixture.mjs',
+      'Remote file Colab specs import',
+    ],
     ['rust/Cargo.lock', 'Cargo lockfile'],
     ['go/go.sum', 'Go module sums'],
     ['go/go.mod', 'Go module'],
     ['typescript/package.json', 'workspace manifest'],
-    ['typescript/test/e2e/Dockerfile', 'Dockerfile'],
-    ['typescript/test/native/artifact.Dockerfile', 'named Dockerfile'],
-    ['go/internal/adapters/storage/schema/v1.sql', 'schema'],
     ['docs/unmapped.md', 'unmapped path'],
+    ['dist-workspace.toml', 'unmapped root file'],
+    ['extensions/tmt-colab/unmapped/new.txt', 'unmapped Colab file'],
   ])('fails safe to the whole Colab browser suite for %s (%s)', (path) => {
     expect(selectsColabFull(path)).toBe(true);
     expect(select(path)).toBe(true);
+  });
+
+  // #8028: these shared trees selected every Colab browser job; no Colab job reads these paths.
+  it.each([
+    ['.github/workflows/ci.yml', 'other workflow'],
+    ['.github/components.json', 'component map'],
+    ['.github/release-parity.json', 'release parity manifest'],
+    ['.github/actions/warm-xcrun/action.yml', 'action no Colab job uses'],
+    ['contracts/discovery-v1.json', 'shared contract'],
+    ['contracts/remote-channel-v1.md', 'contract prose'],
+    ['typescript/scripts/ci-scope.mjs', "the selector, which only the selector's job runs"],
+    ['typescript/scripts/anything-new.mjs', 'tooling script'],
+    ['typescript/test/support/go-migrations.ts', 'native test support'],
+    ['typescript/test/e2e/Dockerfile', 'Dockerfile'],
+    ['typescript/test/native/artifact.Dockerfile', 'named Dockerfile'],
+  ])('does not select the whole suite for %s (%s)', (path) => {
+    expect(selectsColabFull(path)).toBe(false);
+    expect(select(path)).toBe(false);
+  });
+
+  it('classifies go/ schemas through the Go closure and other extensions by acceptance root', () => {
+    const schema = 'go/internal/adapters/storage/schema/104.sql';
+    expect(selectsColabFull(schema)).toBe(false);
+    expect(
+      select(schema, () => ({ ...closure, embedded: ['go/internal/adapters/storage/schema'] }))
+    ).toBe(true);
+    expect(select(schema)).toBe(false);
+    for (const path of [
+      'extensions/tmt-digest/contracts/digest-v1.md',
+      'extensions/tmt-remote/unmapped/new.txt',
+    ]) {
+      expect(selectsColabFull(path)).toBe(false);
+      expect(select(path)).toBe(true);
+    }
+  });
+
+  // The PRs #8028 found selecting every Colab browser job without touching a Colab file. Acceptance
+  // stays selected only through its own roots: Digest's contract (#7891) and the archive note (#8011).
+  // #8011 still selects the suite through dist-workspace.toml, an unmapped root file (fail-safe).
+  const studyPullRequests: Record<
+    string,
+    { paths: string[]; acceptance: boolean; full?: string[] }
+  > = {
+    '8000': {
+      acceptance: false,
+      paths: [
+        '.agents/skills/tmt-release/references/ci-selection.md',
+        '.github/release-parity.json',
+        '.github/workflows/ci.yml',
+        'typescript/scripts/release-parity.mjs',
+        'typescript/test/tooling/release-parity.test.ts',
+      ],
+    },
+    '7986': {
+      acceptance: false,
+      paths: [
+        '.agents/skills/tmt-release/references/ci-selection.md',
+        '.github/workflows/ci.yml',
+        'typescript/test/tooling/ci-scope.test.ts',
+      ],
+    },
+    '7891': {
+      acceptance: true,
+      paths: [
+        '.agents/skills/tmt-ops-dev/references/board-home.md',
+        '.github/workflows/go.yml',
+        'ARCHITECTURE.md',
+        'contracts/extension-api.md',
+        'contracts/request-response-v1.md',
+        'extensions/tmt-digest/contracts/digest-v1.md',
+        'go/PORTING.md',
+        'go/README.md',
+        'go/internal/adapters/api/ops_kept_replies.go',
+        'go/internal/adapters/api/ops_kept_replies_test.go',
+        'go/internal/adapters/install/native_rust_rollback_test.go',
+        'go/internal/adapters/release/native_archive.go',
+        'go/internal/adapters/storage/dispatch_policy.go',
+        'go/internal/adapters/storage/kept_replies.go',
+        'go/internal/adapters/storage/kept_replies_test.go',
+        'go/internal/adapters/storage/migration_names.go',
+        'go/internal/adapters/storage/migrations_test.go',
+        'go/internal/adapters/storage/schema.go',
+        'go/internal/adapters/storage/schema/104.sql',
+        'go/internal/adapters/storage/trial_schema_pin_test.go',
+        'go/internal/adapters/storage/trial_storage_test.go',
+        'go/internal/core/kept_replies.go',
+        'go/internal/ops/board_conversation.go',
+        'go/internal/ops/board_conversation_timeline.go',
+        'go/internal/ops/board_kept_replies.go',
+        'go/internal/ops/board_kept_replies_test.go',
+        'go/internal/ops/board_kept_scene_test.go',
+        'go/internal/ops/board_mouse.go',
+        'go/internal/ops/board_row_actions.go',
+        'go/internal/ops/board_selection.go',
+        'go/internal/ops/board_selection_anchored.go',
+        'go/internal/ops/board_session.go',
+        'go/internal/ops/run/loop.go',
+        'go/internal/ops/run/loop_test.go',
+        'go/internal/ops/run/session.go',
+        'go/internal/ops/run/session_test.go',
+        'go/internal/ops/testdata/board/home/tests/oracle.json',
+        'go/scripts/pairs-shards.py',
+        'go/test/parity/native-release.pins',
+        'go/test/parity/rollback_test.go',
+        'typescript/test/native/response.test.ts',
+        'typescript/test/native/storage-fixture.ts',
+        'typescript/test/native/storage.test.ts',
+        'typescript/test/support/go-migrations.ts',
+        'typescript/test/tooling/native-application-schema.test.ts',
+        'typescript/test/tooling/publication-gates.test.ts',
+      ],
+    },
+    '7992': {
+      acceptance: false,
+      paths: [
+        '.github/release-parity.json',
+        '.github/workflows/native-release-smoke.yml',
+        'typescript/test/tooling/release-publish.test.ts',
+        'typescript/test/tooling/release-workflow.test.ts',
+      ],
+    },
+    '7996': {
+      acceptance: false,
+      paths: [
+        '.agents/skills/tmt-release/references/main-cuts.md',
+        'typescript/scripts/publication-gates.d.mts',
+        'typescript/scripts/publication-gates.mjs',
+        'typescript/scripts/release-cut-live.d.mts',
+        'typescript/scripts/release-cut-live.mjs',
+        'typescript/test/tooling/release-cut-live.test.ts',
+      ],
+    },
+    '8012': {
+      acceptance: false,
+      paths: [
+        '.agents/skills/tmt-core-runtime/references/requests-storage.md',
+        'go/internal/adapters/storage/baseline/core.sql',
+        'go/internal/adapters/storage/migration_baseline.go',
+        'go/internal/adapters/storage/migrations.go',
+        'go/internal/adapters/storage/migrations_test.go',
+        'go/internal/adapters/storage/schema.go',
+        'go/internal/adapters/storage/store_baseline_test.go',
+        'typescript/scripts/native-application-schema.mjs',
+        'typescript/test/tooling/native-application-schema.test.ts',
+      ],
+    },
+    '8011': {
+      acceptance: true,
+      full: ['dist-workspace.toml'],
+      paths: [
+        '.agents/skills/tmt-release/references/ci-selection.md',
+        '.agents/skills/tmt-release/references/native-release.md',
+        '.github/components.json',
+        '.github/repository-layout.json',
+        '.github/workflows/ci.yml',
+        '.github/workflows/e2e-dependency-cache.yml',
+        '.github/workflows/remote-pairing.yml',
+        'ARCHITECTURE.md',
+        'dist-workspace.toml',
+        'go/scripts/archive/NATIVE-INSTALL.md',
+        'go/scripts/go-native-artifact.sh',
+        'typescript/scripts/bundled-license-policy.mjs',
+        'typescript/scripts/bundled-license-policy.toml',
+        'typescript/scripts/ci-scope.mjs',
+        'typescript/scripts/e2e-dependency-cache.d.mts',
+        'typescript/scripts/e2e-dependency-cache.mjs',
+        'typescript/scripts/format-workspace.mjs',
+        'typescript/scripts/release-rehearsal.mjs',
+        'typescript/test/fixtures/cargo/rust-toolchain.toml',
+        'typescript/test/fixtures/previous-repository-links.json',
+        'typescript/test/native/artifact.Dockerfile',
+        'typescript/test/tooling/bundled-license-policy.test.ts',
+        'typescript/test/tooling/ci-scope.test.ts',
+        'typescript/test/tooling/docker-workspace.test.ts',
+        'typescript/test/tooling/onboarding.test.ts',
+        'typescript/test/tooling/publication-gates-script.test.ts',
+        'typescript/test/tooling/release-attribution.test.ts',
+        'typescript/test/tooling/release-rehearsal.test.ts',
+        'typescript/test/tooling/release-workflow.test.ts',
+      ],
+    },
+    '8010': {
+      acceptance: false,
+      paths: [
+        'contracts/remote-channel-v1.md',
+        'go/internal/adapters/remote/door/reads_test.go',
+        'go/internal/adapters/remote/door/site.go',
+        'go/internal/adapters/remote/mount/mount.go',
+        'go/internal/adapters/remote/mount/refusal_test.go',
+      ],
+    },
+  };
+
+  it.each(Object.entries(studyPullRequests))(
+    'no longer selects the Colab browser suite for #%s',
+    (_, { paths, acceptance, full = [] }) => {
+      expect(paths.filter((path) => selectsColabFull(path))).toEqual(full);
+      expect(selectColabHarness(paths)).toBe(false);
+      expect(selectColabApp(paths)).toBe(false);
+      expect(selectColabServed(paths)).toBe(false);
+      expect(
+        selectColabAcceptance(
+          paths.filter((path) => !full.includes(path)),
+          undefined,
+          () => closure
+        )
+      ).toBe(acceptance);
+    }
+  );
+
+  it('derives the shared inputs from the Colab workflow, its actions, scripts and source reads', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'colab-inputs-'));
+    try {
+      const files: Record<string, string> = {
+        '.github/workflows/colab-browser.yml': [
+          'on: pull_request',
+          'jobs:',
+          '  changes:',
+          '    steps:',
+          '      - uses: ./.github/actions/selector-only',
+          '      - run: node typescript/scripts/ci-scope.mjs',
+          '  browser:',
+          '    steps:',
+          '      - uses: ./.github/actions/outer',
+          '      - name: Shards',
+          '        working-directory: typescript',
+          '        run: node scripts/shards.mjs 1 8',
+          '',
+        ].join('\n'),
+        '.github/actions/selector-only/action.yml': 'runs:\n  using: composite\n  steps: []\n',
+        '.github/actions/outer/action.yml': [
+          'runs:',
+          '  using: composite',
+          '  steps:',
+          '    - uses: ./.github/actions/inner',
+          '    - shell: bash',
+          '      run: \'"$GITHUB_WORKSPACE/scripts/retry.sh" 3 5 true\'',
+          '',
+        ].join('\n'),
+        '.github/actions/inner/action.yml': 'runs:\n  using: composite\n  steps: []\n',
+        'typescript/scripts/ci-scope.mjs': "import './selector-helper.mjs';\n",
+        'typescript/scripts/selector-helper.mjs': '',
+        'typescript/scripts/shards.mjs': "import { x } from './helper.mjs';\n",
+        'typescript/scripts/helper.mjs': 'export const x = 1;\n',
+        'typescript/scripts/unused.mjs': '',
+        'scripts/retry.sh': '',
+        'typescript/test/support/fixture.mjs': '',
+        'extensions/tmt-colab/typescript/app/e2e/a.spec.ts': [
+          "import '../../../../../typescript/test/support/fixture.mjs';",
+          "import '../src/b';",
+          "const built = new URL('../../../../../go/bin/tmt', import.meta.url);",
+          '',
+        ].join('\n'),
+        'extensions/tmt-colab/typescript/app/src/b.ts': '',
+        'extensions/tmt-colab/typescript/app/node_modules/dep/index.js':
+          "import '../../../../../../../contracts/skipped.json';\n",
+        'contracts/skipped.json': '{}',
+        'extensions/tmt-colab/typescript/colab-client/src/c.ts': '',
+      };
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        writeFileSync(path.join(root, file), text);
+      }
+      expect([...colabSharedInputs(root)].sort()).toEqual([
+        '.github/actions/inner',
+        '.github/actions/outer',
+        '.github/workflows/colab-browser.yml',
+        'scripts/retry.sh',
+        'typescript/scripts/helper.mjs',
+        'typescript/scripts/shards.mjs',
+        'typescript/test/support/fixture.mjs',
+      ]);
+      rmSync(path.join(root, '.github/actions/inner'), { recursive: true });
+      expect(() => colabSharedInputs(root)).toThrow('uses missing .github/actions/inner');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails safe in the shared trees when the Colab inputs cannot be read', () => {
+    for (const path of ['.github/workflows/ci.yml', 'typescript/scripts/x.mjs', 'contracts/a.md'])
+      expect(selectsColabFull(path, undefined, null)).toBe(true);
   });
 
   it.each([
@@ -3726,7 +4017,6 @@ describe('required CI gate', () => {
         "key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
       );
       expect(restore).not.toContain('restore-keys');
-      expect(workflow).not.toMatch(/go-version-file: go\/go\.mod\n(?! +cache: false)/);
       expect(workflow).toContain('      - *go-cache-restore');
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
@@ -4667,8 +4957,8 @@ describe('required CI gate', () => {
     expect(macos).toContain('playwright install webkit');
     expect(macos).toContain('test:browser --engines webkit 2>&1 | tee');
     for (const platform of [linux, macos]) {
-      expect(platform).toContain('uses: actions/setup-go@v5');
-      expect(platform).toContain('go-version-file: go/go.mod');
+      expect(platform).toContain('uses: ./.github/actions/setup-go-toolchain');
+      expect(platform).toContain('go-mod: go/go.mod');
       expect(platform).not.toMatch(/install-ci-rust|rust-cache|cargo build/);
     }
     const runner = readFileSync(

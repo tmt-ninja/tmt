@@ -88,10 +88,9 @@ jobs:
       TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - &go-cache-restore
         name: Restore Go modules and build cache
         id: go-cache
@@ -213,10 +212,9 @@ jobs:
       CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
@@ -261,10 +259,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
@@ -329,10 +326,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: native oracle
         # The published Rust release pinned in test/parity/native-release.pins,
@@ -388,10 +384,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: tmux and zsh
         # zsh: the zsh half of the completion pair runs /bin/zsh and skips
@@ -510,10 +505,9 @@ jobs:
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: cross-build
         run: |
@@ -617,10 +611,9 @@ jobs:
             exit 1
           }
           rm image.tar.zst fixtures.tar.zst
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - *parity-cli-version
       - name: Build the Go CLI
@@ -1012,10 +1005,9 @@ jobs:
           ], check=True)
           PY
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: Build Go Colab for TypeScript fixtures
         working-directory: go
@@ -1170,10 +1162,9 @@ jobs:
       - name: Select the Colab parity shards for this ref
         id: colab-matrix
         run: printf 'shards=[%s]\n' "$(seq -s, 1 "$COLAB_PARITY_SHARD_COUNT")" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - uses: ./.github/actions/setup-tooling
       - name: Install frozen app tooling
@@ -1516,10 +1507,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - &inject-version

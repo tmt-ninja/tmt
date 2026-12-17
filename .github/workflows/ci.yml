@@ -123,10 +123,9 @@ jobs:
         run: node typescript/scripts/pr-commit-email-check.mjs
       - name: Set up Go for the wire contracts
         if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/tools/proto/go.mod
-          cache: false
+          go-mod: go/tools/proto/go.mod
       # A cold build of the pinned tools takes ~2 min. Only main saves the entry
       # (#7096 quota); pull requests and merge groups restore it.
       - name: Restore the wire tools' Go cache
@@ -165,10 +164,9 @@ jobs:
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
       - name: Set up Go for the private release helper
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
@@ -252,10 +250,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Reject placeholder notices for every active product and release target
         run: node typescript/scripts/verify-native-notices.mjs
       - name: Preserve notices and generator diagnostics
@@ -494,10 +491,9 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full'
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Set up Go for the shipped CLI
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - &go-cache-restore
         name: Restore Go modules and build cache
         id: go-cache
@@ -886,10 +882,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: Format, vet every flavour and build
         run: |
@@ -946,10 +941,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: Install tmux
         uses: ./.github/actions/apt-install
@@ -1004,10 +998,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: Install tmux
         uses: ./.github/actions/apt-install
@@ -1235,10 +1228,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Go for the shipped CLI
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - *go-cache-restore
       - name: Build the reviewed native runtime
         env:
