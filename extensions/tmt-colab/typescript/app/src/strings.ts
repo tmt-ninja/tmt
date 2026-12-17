@@ -1303,6 +1303,8 @@ export const text = {
     'This address does not match the pinned space. Return to the original space address.',
   noWraps: 'This device has no verified page key yet. The page remains blocked.',
   save: 'Save source',
+  /** The New design system dialog, after creation, while Design opens the new system (#7952). */
+  designSystemDialog: { opening: 'Opening the design system…' },
   taskCheckbox: {
     location: (ordinal: number) => `Checkbox ${ordinal + 1} on this page`,
     check: { title: 'Check saved checkbox?', save: 'Check and save' },

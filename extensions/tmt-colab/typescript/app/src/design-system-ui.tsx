@@ -5,6 +5,7 @@ import {
   type CreationProgress,
   type DesignSystemCreation,
 } from './design-system-pages.js';
+import { text } from './strings.js';
 import type { PageTransport } from './transport.js';
 import { SaveOutcomeUnknown, SaveRefused } from './save.js';
 import './design-system-ui.css';
@@ -160,7 +161,7 @@ export function DesignSystemDialog({
         {busy && (
           <p role="status">
             {opening
-              ? 'Opening the design system…'
+              ? text.designSystemDialog.opening
               : stalled
                 ? `Still creating${progress && progress.phase !== 'publishing' ? ` (${progress.done} of ${progress.total})` : ''}. This can take a while.`
                 : progress?.phase === 'creating'
