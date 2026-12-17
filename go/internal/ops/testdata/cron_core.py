@@ -1,5 +1,5 @@
 # The cron fake Core, copied from cron_service/test_support.rs and its jobs.rs port.
-import json,sys,pathlib,fcntl,os,signal,tempfile,hashlib,uuid
+import json,sys,pathlib,fcntl,os,tempfile
 p=pathlib.Path(__file__).parent
 def save(m):
  fd,tmp=tempfile.mkstemp(dir=p)
@@ -29,6 +29,7 @@ def job_row(job,full=False):
  if full: out['definition']=dict(d,pause=pause)
  return out
 def job_preview(mutation,at=None):
+ import hashlib
  kind=mutation['kind']; current=m.setdefault('jobs',{}).get(mutation.get('jobId'))
  if kind not in ['job.add','job.addSquad']:
   if current is None: job_fail('ORCH_JOB_NOT_FOUND')
@@ -63,6 +64,7 @@ def job_operation(q,op,i):
   if kind in ['job.add','job.addSquad']:
    definition=mutation['candidate']; owner=definition['ownerIdentityId']
    if owner is not None and owner in m['retired']:job_fail('ORCH_JOB_NO_OWNER')
+   import uuid
    number=m.get('jobLastNumber',0)+1; m['jobLastNumber']=number; id=str(uuid.uuid4())
    pause={'by':mutation['pausedBy'],'atMs':preview['previewAtMs']} if mutation.get('pausedBy') else None
    if owner is None and pause is None:pause={'by':'no owner','atMs':preview['previewAtMs']}
@@ -105,6 +107,7 @@ if a[0]=='api':
  q=json.load(sys.stdin); op=q['operation']; i=q['input']; locked=False
  if m.get('blockOn')==op:
   fcntl.flock(guard,fcntl.LOCK_UN)
+  import signal
   (p/'blocked.pid').write_text(str(os.getpid()))
   signal.pause()
   fcntl.flock(guard,fcntl.LOCK_EX); m=json.loads((p/'model.json').read_text())
@@ -296,6 +299,7 @@ elif a[0]=='tick':
   print(json.dumps({'schemaVersion':1,'complete':True,'jobs':{'accepted':0,'failures':[]},'stopped':True}));sys.exit(0)
  if m.get('clockEndFixture')=='error':print('invalid clock frame');sys.exit(1)
  if m.get('clockSignalFixture'):
+  import signal
   def stop(_signum,_frame):
    signal.signal(signal.SIGTERM,signal.SIG_IGN)
    raise InterruptedError

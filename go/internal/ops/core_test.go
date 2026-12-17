@@ -12,6 +12,35 @@ import (
 // sources the test's body from path.sh.
 const executableStub = "#!/bin/sh\n. \"$0.sh\"\n"
 
+// The Cron and Checklist fakes use only the standard library. Skip site
+// initialization on every call while retaining the interpreter's bytecode cache.
+const pythonCoreCommand = `if [ "$1" = api ] && [ "$2" = --session ]; then
+  exec python3 -S "${0%/*}/core_session.py"
+fi
+exec python3 -S "${0%/*}/core.py" "$@"
+`
+
+// Serial service tests can share the interpreter within one private fixture.
+// Non-API commands still launch separately. Keep the one-shot path for tests
+// of command dispatch, interruption and process lifetime.
+func fixtureSession(t *testing.T, core *Core) *Core {
+	t.Helper()
+	script, err := os.ReadFile("testdata/core_session.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(core.executable), "core_session.py"), script, 0600); err != nil {
+		t.Fatal(err)
+	}
+	session := core.BoardReader()
+	t.Cleanup(func() {
+		if err := session.CloseReader(); err != nil {
+			t.Error(err)
+		}
+	})
+	return session
+}
+
 // writeExecutable makes path run body. Parallel tests fork all the time,
 // and a child forked while this process holds an executed file open for
 // writing keeps that descriptor until its own exec, so running the file
