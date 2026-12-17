@@ -15,6 +15,7 @@ import {
   freePort,
   openPage,
   composeChat,
+  expectLive,
   openChat,
   run,
   sendChat,
@@ -141,6 +142,8 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
         await expect(turn.locator('.agent-chip .lucide-bot')).toHaveCount(0);
         await captureResponsive(page, `real-driver-${driver ?? 'absent'}`);
         await page.reload();
+        // Reload returns after navigation; wait for the verified page before opening its rail.
+        await expectLive(page);
         await openChat(page);
         await expect(askEntry(page, ask.operationId).getByTestId('ask-reply')).toHaveText(
           replyBody(ask.delivered()),

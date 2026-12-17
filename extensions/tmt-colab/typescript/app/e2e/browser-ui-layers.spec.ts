@@ -636,19 +636,24 @@ for (const width of [320, 390, 1440])
         );
         await closeAndReturn(page, 'Dialog', 'Escape', trigger(page, 'Dialog'));
       });
-      test('a leaving Popover releases input: a second Escape 20ms after the first closes the Dialog', async ({
+      test('a leaving Popover releases input: a second Escape during its exit closes the Dialog', async ({
         page,
       }) => {
         await prepare(page, width, theme);
-        // Real exit motion, so the popover is still leaving when the second Escape lands.
+        // Hold the real exit animation in progress so browser scheduling cannot end it
+        // between the assertion and the second Escape.
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.addStyleTag({
+          content:
+            '[data-slot="popover-content"][data-state="closed"] { animation-play-state: paused !important; }',
+        });
         await trigger(page, 'Dialog').click();
         const parent = surface(page, 'Dialog');
         await parent.getByRole('button', { name: 'Nested fixture Popover', exact: true }).click();
         const popover = page.locator('[data-slot="popover-content"]');
         await expect(popover).toBeVisible();
         await page.keyboard.press('Escape');
-        await page.waitForTimeout(20);
+        await expect(popover).toHaveAttribute('data-state', 'closed');
         const leaving = await popover.evaluateAll((nodes) =>
           nodes.map((node) => [
             node.getAttribute('data-state'),

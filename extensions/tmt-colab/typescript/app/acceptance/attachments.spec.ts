@@ -212,6 +212,11 @@ test('files attached in Chat reach a second paired device, preview and download 
       // Visible raster tiles use the same admitted read; non-images remain click-only.
       await expect(rows.filter({ hasText: 'clip.mp4' }).locator('img')).toHaveCount(0);
       await expect(rows.filter({ hasText: 'notes.txt' }).locator('img')).toHaveCount(0);
+      // Attachment rows can be present before Chat brings the tile into its scrollport.
+      // The preview read starts only after the image tile is in view.
+      const tile = row('dot.png').getByRole('button', { name: 'Preview dot.png', exact: true });
+      await tile.scrollIntoViewIfNeeded();
+      await expect(tile).toBeInViewport();
       await expect(row('dot.png').locator('img')).toHaveAttribute(
         'src',
         /^data:image\/png;base64,/,

@@ -100,4 +100,15 @@ test('an update that changes no thread leaves the document alone on a large page
   await run(page, 'unrelatedWindowUpdate');
   await expect(page).toHaveTitle(/Unrelated live title/);
   expect(await quiet(page)).toEqual(before);
+
+  const renderer = page.locator('#ask-page-fixture iframe');
+  const renderId = await renderer.getAttribute('data-render-id');
+  const digest = await renderer.getAttribute('data-source-digest');
+  const source = await run(page, 'currentSource');
+  await run(page, 'change', `${source}<p>Content added after the threads.</p>`);
+  await expect(frame(page).getByText('Content added after the threads.')).toBeVisible();
+  await expect(renderer).not.toHaveAttribute('data-source-digest', digest!);
+  await expect(renderer).toHaveAttribute('data-render-id', renderId!);
+  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+  expect((await quiet(page))['colab.render.highlight']).toBe(before['colab.render.highlight']);
 });

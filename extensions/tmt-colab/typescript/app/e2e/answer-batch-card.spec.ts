@@ -67,6 +67,9 @@ test('an empty group keeps the lone label and omits a zero count; a recorded ans
     await expect(send).toBeEnabled();
     await send.click();
     await recorded(page, 1);
+    // Sending can scroll the footer to the bottom. Return to the question so the
+    // frame shrinking after the answer folds cannot shift the click target.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await openRecorded(group, 0);
     await expect(
       page

@@ -332,7 +332,7 @@ export function usePageRenderer({
     });
   }, [renderSource, renderer]);
 
-  return { resolved, anchorsChecked, pageScheme, missingAnchor, outline };
+  return { resolved, anchorsChecked, pageScheme, missingAnchor, outline, rendererMounts };
 }
 
 export function useMockupMount(
