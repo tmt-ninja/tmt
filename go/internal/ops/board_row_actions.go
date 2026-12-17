@@ -13,8 +13,36 @@ import (
 type rowAction struct {
 	target  OpsTarget
 	binding string
+	message string
+	unkeep  bool
 	action  *Action
 	draft   *workspaceDraft
+}
+
+func (a *boardApp) openMessageActions(at tui.Position) bool {
+	state := &a.conversation
+	surface := state.surface
+	if a.modalOpen() || a.loading || a.searching || !a.keepMessageCapable() || state.screenMode || state.active == nil || surface == nil || !surface.area.Contains(at) {
+		return false
+	}
+	r := a.activeRendered(*state.active)
+	line := a.scrollOffset(PaneReplies) + int(at.Y-surface.area.Y)
+	if r == nil || r.keepKeyAt(line) == "" || !a.kept.owns(state.active.agent) {
+		return false
+	}
+	if a.input != nil {
+		if a.input.compose != composeTalk || a.input.draftKey == nil {
+			return false
+		}
+		a.rememberDraft()
+		a.input = nil
+		a.updateMentions()
+	}
+	a.kept.unfocus()
+	a.focus = 1
+	state.selection = startAnchored(surface.target, *state.active, surface.area.Width, r, line, int(at.X-surface.area.X), displayedLine(r, line), false)
+	a.openRowActions()
+	return true
 }
 
 func (a *boardApp) openRowActionsAt(at tui.Position) {
@@ -46,6 +74,11 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 	}
 	if ui := action.UI; ui != nil {
 		switch ui.action {
+		case "KeepReply":
+			if key := a.selectedKeepKey(); key != "" {
+				return a.keepLabel(key)
+			}
+			return ""
 		case "MonitorDetails":
 			return "Observed values (Measure)"
 		case "MemberLabel":
@@ -68,7 +101,7 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 			return "Timers"
 		case "AllTimers":
 			return "All timers"
-		case "Agents", "Activity", "Previous", "Next", "First", "Last", "Search", "Expand", "Fold", "Help", "RunCommand", "TerminalNew", "NewMember", "Rename", "SwitchTool", "IdleAlert", "WorkspaceSnapshots", "Unread", "KeepReply", "PaneTalk", "PaneMeasure", "DeleteSquad", "OrderMember":
+		case "Agents", "Activity", "Previous", "Next", "First", "Last", "Search", "Expand", "Fold", "Help", "RunCommand", "TerminalNew", "NewMember", "Rename", "SwitchTool", "IdleAlert", "WorkspaceSnapshots", "Unread", "PaneTalk", "PaneMeasure", "DeleteSquad", "OrderMember":
 			return ui.label
 		}
 		return ""
@@ -149,7 +182,12 @@ func (a *boardApp) showRowActions() {
 				}
 			}
 		}
-		menu.entries = append(menu.entries, boardMenuEntry{key: key, label: label, rowAction: &rowAction{target: target, binding: binding, action: action}})
+		item := &rowAction{target: target, binding: binding, action: action}
+		if uiIs(action, "KeepReply") {
+			item.message = a.selectedKeepKey()
+			item.unkeep = a.kept.holds(item.message)
+		}
+		menu.entries = append(menu.entries, boardMenuEntry{key: key, label: label, rowAction: item})
 	}
 	bindings := a.bindings()
 	for _, key := range slices.Sorted(maps.Keys(bindings)) {
@@ -193,6 +231,16 @@ func (a *boardApp) showRowActions() {
 	if a.snapshot() != nil {
 		extra("quota-details")
 	}
+	if a.selectedKeepKey() != "" {
+		extra("keep-reply")
+		// Bring the selected message action into view even in a short pane.
+		for i, entry := range menu.entries {
+			if entry.rowAction.message != "" {
+				menu.selected = i
+				break
+			}
+		}
+	}
 	menu.entries = append(menu.entries, boardMenuEntry{label: "Checklist", rowAction: &rowAction{target: target}})
 	a.menu = menu
 }
@@ -222,6 +270,13 @@ func (a *boardApp) chooseRowAction(entry boardMenuEntry) {
 	if item.binding != "" && !sameAction(a.bindings()[item.binding], item.action) || a.rowActionLabel(item.action, target) == "" {
 		a.say("This action changed. Open Actions again.")
 		return
+	}
+	if item.message != "" {
+		if item.message != a.selectedKeepKey() || item.unkeep != a.kept.holds(item.message) {
+			a.say("The message changed. Open Actions again.")
+			return
+		}
+		a.focus = 1
 	}
 	a.perform(item.action)
 }

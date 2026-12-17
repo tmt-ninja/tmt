@@ -309,16 +309,20 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 			if started, ok := gate.takeSpawned(); ok {
 				trace.Stage("clock.feed", started, true)
 			}
-			// The painted frame decides the selected conversation's read.
-			reads.Submit(board.ReadJobs()...)
 			return nil
+		},
+		hoverFrame: func(width, height uint16) error {
+			return write(board.DrawHover(width, height))
 		},
 		pulse: write,
 		apply: func(event tui.Event) {
-			gate.typed(time.Now())
+			if !isPointerMove(event) {
+				gate.typed(time.Now())
+			}
 			trace.Input(board, event)
 			loop.meter.enabled = board.PerformanceEnabled()
 		},
+		submitReads:   reads.Submit,
 		submitActions: actions.Submit,
 		submitRuns:    runs.Submit,
 		reload:        reload,

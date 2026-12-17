@@ -33,6 +33,9 @@ const keptReplyProjection = `WITH kept AS (
 	UNION ALL
 	SELECT 'rsp_'||sequence,identity_id,'terminal',ended_ms,text,truncated
 	FROM recent_responses WHERE kept_owner_identity_id=?1
+	UNION ALL
+	SELECT 'msg_'||request_id,member_id,'sent',at_ms,body,0
+	FROM kept_messages WHERE owner_id=?1
 )`
 
 func (s *Storage) ListKeptReplies(ctx context.Context, owner core.IdentityID, member *core.IdentityID, before *core.KeptReplyCursor, limit uint32) (core.KeptReplyPage, error) {
@@ -109,6 +112,15 @@ func (s *Storage) RemoveKeptReply(ctx context.Context, owner core.IdentityID, ke
 	}
 	var removed bool
 	err := s.transact(ctx, false, func(r records) error {
+		if request, ok := strings.CutPrefix(key, "msg_"); ok {
+			result, err := r.exec("DELETE FROM kept_messages WHERE owner_id=? AND request_id=?", owner, request)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			removed = n == 1
+			return err
+		}
 		var capture *int64
 		var err error
 		if seq := keptReplySequence(key); seq != 0 {
@@ -139,7 +151,7 @@ func (s *Storage) RemoveKeptReply(ctx context.Context, owner core.IdentityID, ke
 }
 
 func validKeptReplyKey(key string) bool {
-	if id, ok := strings.CutPrefix(key, "req_"); ok {
+	if id, ok := strings.CutPrefix(strings.TrimPrefix(key, "msg_"), "req_"); ok {
 		return canonicalBindingID(id)
 	}
 	return keptReplySequence(key) != 0
@@ -177,6 +189,9 @@ func (s *Storage) AddKeptReply(ctx context.Context, owner core.IdentityID, key s
 }
 
 func addKeptReply(r records, owner core.IdentityID, key string, now uint64) (core.KeptReplyAdd, error) {
+	if request, ok := strings.CutPrefix(key, "msg_"); ok {
+		return keepSentMessage(r, owner, request, now)
+	}
 	request := key
 	if sequence := keptReplySequence(key); sequence != 0 {
 		owned, linked, err := keptTerminalOwner(r, owner, sequence, now)
@@ -329,4 +344,33 @@ func keptReplyItem(r records, owner core.IdentityID, key string) (*core.KeptRepl
 		return nil, errors.New("invalid UTF-8 in stored kept reply excerpt")
 	}
 	return optional(&item, err)
+}
+
+// Keep only the configured person's retained direct input. The request and
+// its answer have independent keys. Repeating a pin after expiry is a no-op.
+func keepSentMessage(r records, owner core.IdentityID, request string, now uint64) (core.KeptReplyAdd, error) {
+	key := "msg_" + request
+	item, err := keptReplyItem(r, owner, key)
+	if err != nil || item != nil {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAdded, Item: item}, err
+	}
+	var mine bool
+	err = r.one(`SELECT originator_identity_id IS ?2 FROM request_attempts
+        WHERE request_id=?1 AND room_id IS NULL AND recipient_identity_id IS NOT NULL
+            AND route_kind!='remote' AND withdrawn_at_ms IS NULL AND status IN ('sent','queued','uncertain')
+            AND message_text IS NOT NULL AND message_expires_at_ms>?3`, request, owner, now).Scan(&mine)
+	if isNoRows(err) {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotFound}, nil
+	}
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	if !mine {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotYours}, nil
+	}
+	return keepReply(r, owner, key, now, func() (sql.Result, error) {
+		return r.exec(`INSERT INTO kept_messages(owner_id,request_id,member_id,at_ms,body)
+        SELECT originator_identity_id,request_id,recipient_identity_id,prepared_at_ms,message_text
+        FROM request_attempts WHERE request_id=? AND originator_identity_id=?`, request, owner)
+	})
 }

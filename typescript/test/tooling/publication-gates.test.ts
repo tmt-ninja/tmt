@@ -26,6 +26,8 @@ import {
   runGates,
 } from '../../scripts/publication-gates.mjs';
 
+import { EXPECTED_GO_SCHEMA_VERSION } from '../support/go-migrations.js';
+
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (relative: string) => readFileSync(path.join(repository, relative), 'utf8');
 const SHA = 'a'.repeat(40);
@@ -84,7 +86,7 @@ describe('countMigrations', () => {
   it('counts every persisted Go migration name, including names containing commas', () => {
     const cli = read('go/internal/adapters/storage/migration_names.go');
     expect(countMigrations(cli)).toBe(cli.match(/^\s*"[^"]+",$/gm)?.length);
-    expect(countMigrations(cli)).toBe(103);
+    expect(countMigrations(cli)).toBe(EXPECTED_GO_SCHEMA_VERSION);
     expect(countMigrations('var migrationNames = [...]string{"a, b", "c",}')).toBe(2);
     expect(() => countMigrations('var migrationNames = [...]string{"a",')).toThrow('not closed');
   });
@@ -389,7 +391,7 @@ describe('checkMonotonic', () => {
 });
 
 describe('checkMigration', () => {
-  const files = ['rust/crates/tmt-adapters/src/storage/migrations.rs'];
+  const files = ['go/internal/adapters/storage/migration_names.go'];
   const previous = { tag: 'v5.0.0-alpha.8', counts: { [files[0]]: 24 } };
   const commit = (subject: string, body = '') => ({ sha: 'b'.repeat(40), subject, body });
   const check = (counts: Record<string, number>, commits = [commit('fix: a bug')], alpha = false) =>

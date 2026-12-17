@@ -13,7 +13,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   ./cmd/tmt` in the native `tmt-cli-<target>` archive; the isolated `tmt-go`
   is a development build with no archive or installer. The trial tag stays
   for its guarded build only.
-- [x] Go-only guard narrowed for the Rust rollback archive, lead decision under
+- [x] Go-only guard narrowed for historical Rust upgrade inputs, lead decision under
   Ben's delegation (2026-12-11, #6938). `release.CheckNativeCLIExecutable`:
   a Go binary must still be this cmd/tmt for this target and flavor; a binary
   without Go build information is admitted as the Rust CLI by the
@@ -316,8 +316,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
        exactly Alpha there.
     CI runs the trial build's own tests in the native-pairs `trial build
     tests` step (`-tags nativecompat,trial`). `TestTrialSchemaPinsMatchNativeSources`
-    fails with 'trial needs a migration port' when native's migration list or
-    hook-queue version moves past Go's (Ben's alpha.765 and main: 103 and 3).
+    checks the persisted migration names, SQL bytes and hook-queue version
+    against a reviewed digest and version pins.
     Trial-tag hook-flusher tests use fixture copies of both already-migrated
     databases, so the tests exercise trial admission without provisioning.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.

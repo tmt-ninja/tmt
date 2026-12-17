@@ -85,13 +85,16 @@ type feedbackSpan struct {
 	sequence   uint64
 }
 
-// keepableReply is one of the agent's replies the viewer can keep.
+// keepableReply describes one selectable message and its Core key.
 type keepableReply struct {
+	// A linked capture retains its response identity when Core canonicalizes its pin.
+	response   string
 	key        string
 	start, end int
 	atMS       *uint64
 	excerpt    string
 	kept       bool
+	sent       bool
 }
 
 // renderedTranscript is the session's painted transcript and the inputs
@@ -664,7 +667,12 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
 	}
 	if picker := a.kept.picker; picker != nil && picker.member == id {
-		paintKeepPicker(buffer, picker, body, look, a.glyphs())
+		// Leave the viewport's overflow hint visible when the picker fits.
+		pickerArea := body
+		if shown >= 5 {
+			pickerArea.Height = uint16(shown)
+		}
+		paintKeepPicker(buffer, picker, pickerArea, look, a.glyphs())
 	}
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
@@ -759,6 +767,15 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	}
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
+	}
+	if key := a.selectedKeepKey(); key != "" {
+		if binding := a.composerKeepReplyKey(); binding != "" {
+			hint := binding + " " + a.keepLabel(key) + " · right-click Actions"
+			if a.conversation.selection.hasRange() {
+				hint += " · y copy · q quote"
+			}
+			return hint + " · Esc clear"
+		}
 	}
 	if selection := a.conversation.selection; selection != nil && selection.hasRange() {
 		return "select text to copy · y copy · q quote · Esc clear"

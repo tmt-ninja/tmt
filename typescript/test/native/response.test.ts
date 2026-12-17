@@ -1,7 +1,8 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { EXPECTED_NATIVE_SCHEMA_VERSION, initializeHistoricalDatabase } from './storage-fixture.js';
+import { EXPECTED_GO_SCHEMA_VERSION } from '../support/go-migrations.js';
+import { initializeHistoricalDatabase } from './storage-fixture.js';
 import {
   expectError,
   expectJsonSuccess,
@@ -107,7 +108,7 @@ describe('native reply/result process contract', () => {
         body,
         submission.submittedAtMs
       );
-      expect(schemaVersion(sandbox.database)).toBe(EXPECTED_NATIVE_SCHEMA_VERSION);
+      expect(schemaVersion(sandbox.database)).toBe(EXPECTED_GO_SCHEMA_VERSION);
     }));
 
   it(

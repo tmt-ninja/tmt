@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { AFTER_SCHEMA_8, EXPECTED_GO_SCHEMA_VERSION } from '../support/go-migrations.js';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vite-plus/test';
 import { resolveCliExecutables } from '../support/cli-executable.mjs';
@@ -10,7 +11,6 @@ import {
   type Sandbox,
 } from '../support/cli-process.js';
 import {
-  EXPECTED_NATIVE_SCHEMA_VERSION,
   FIXTURE_ATTEMPT_COUNT,
   FIXTURE_FINAL_BODY,
   FIXTURE_FINAL_REQUEST_ID,
@@ -55,138 +55,8 @@ function expectNativeSchema(
   migrated: ReturnType<typeof storageSnapshot>
 ): void {
   expect(migrated.migrations.slice(0, 8)).toEqual(reference.migrations);
-  expect(migrated.migrations).toHaveLength(EXPECTED_NATIVE_SCHEMA_VERSION);
-  const additions = [
-    { version: 9, name: 'add identity lifetimes and reusable retired names' },
-    { version: 10, name: 'add durable identity retirement hooks' },
-    { version: 11, name: 'add installation-owned local Office blocks' },
-    { version: 12, name: 'add durable inbox routes and recipient attention' },
-    { version: 13, name: 'add searchable identity metadata' },
-    { version: 14, name: 'add local Office discussion board' },
-    { version: 15, name: 'add identity-owned local Office presentation profiles' },
-    { version: 16, name: 'add installation-owned local Office prop catalog' },
-    { version: 17, name: 'add installation-owned local Office avatar catalog' },
-    { version: 18, name: 'admit bounded directional Office prop packs' },
-    { version: 19, name: 'add installation lobby target to local Office layouts' },
-    { version: 20, name: 'allow bounded local Office placement customization' },
-    { version: 21, name: 'add local whiteboard documents and operation receipts' },
-    { version: 22, name: 'capture immutable whiteboard revisions and annotations' },
-    { version: 23, name: 'retain Office request dispatch operation receipts' },
-    { version: 24, name: 'add explicit local Office meeting membership' },
-    { version: 25, name: 'distinguish inbox announcements from replyable requests' },
-    { version: 26, name: 'retain original room context on durable requests' },
-    { version: 27, name: 'index retained request conversations' },
-    { version: 28, name: 'add atomic user-built Office world layouts' },
-    { version: 29, name: 'add identity-owned expiring self-reported status' },
-    { version: 30, name: 'extend shared Office discussions with room scopes' },
-    { version: 31, name: 'retain retired meeting rooms without accepting new work' },
-    { version: 32, name: 'track advisory wake attempts on durable inbox requests' },
-    {
-      version: 33,
-      name: 'separate remembered harness preferences from binding runtime observations',
-    },
-    {
-      version: 34,
-      name: 'retain foreground launch ownership for binding runtime observations',
-    },
-    { version: 35, name: 'claim originator reply and detached timeout hints' },
-    { version: 36, name: 'record extension storage cutovers and fence moved Office rows' },
-    { version: 37, name: 'keep driver-owned resume state beside remembered sessions' },
-    { version: 38, name: 'mark resume launches pending until a provider start confirms them' },
-    {
-      version: 39,
-      name: 'admit a second terminal host in bindings, request fences and host servers',
-    },
-    { version: 40, name: 'advance one change cursor on every change to core-owned records' },
-    {
-      version: 41,
-      name: 'admit any approved host driver in bindings, request fences and host servers',
-    },
-    {
-      version: 42,
-      name: "record the observed pane process incarnation beside each binding's pane pid",
-    },
-    { version: 43, name: 'record explicit automatic identity name provenance' },
-    { version: 44, name: 'persist pane reply notice batches and one-shot worker claims' },
-    { version: 45, name: 'remember runtime channel preference for exact resume' },
-    { version: 46, name: 'retain bounded consumption sources and timestamped history' },
-    { version: 47, name: 'index originator results by final submission time' },
-    { version: 48, name: 'retain originator withdrawal of unanswered requests' },
-    { version: 49, name: 'hold focus delivery and seal ordered checklists' },
-    { version: 50, name: 'retain consumption cache-write and per-turn model attribution' },
-    {
-      version: 51,
-      name: 'retain digest due ranges, arrival context and successful delivery counters',
-    },
-    { version: 52, name: 'retain content-free exchange flow aggregates' },
-    { version: 53, name: 'retain checklist settlement order and delivery inputs' },
-    { version: 54, name: 'keep a 30-day five-minute consumption rollup' },
-    { version: 55, name: 'retain recent provider-final responses' },
-    {
-      version: 56,
-      name: 'keep the last credit balance and service tier per consumption rollup bucket',
-    },
-    { version: 57, name: 'record whether a person or automation made each request' },
-    { version: 58, name: 'follow the Codex sessions a bound session started as part of its seat' },
-    {
-      version: 59,
-      name: "record whether a request is a request or a person's passthrough text",
-    },
-    { version: 60, name: "keep the turn output a person's passthrough message earned" },
-    { version: 61, name: "record how long a digest rule keeps a member's oldest held message" },
-    { version: 62, name: 'retain an inactive resume record per driver' },
-    { version: 63, name: 'record refused runtime starts on their binding' },
-    { version: 64, name: 'index the passthrough turns an originator has had answered' },
-    { version: 65, name: 'let a request carry a remote route' },
-    { version: 66, name: 'let a final answer a remote request' },
-    { version: 67, name: 'retain early provider starts until exact launch admission' },
-    { version: 68, name: 'confirm a checklist only when a prompt carries it' },
-    { version: 69, name: 'mark a passthrough folded into a running turn' },
-    { version: 70, name: 'record the turn that began after a request was handed over' },
-    { version: 71, name: "keep an agent's answers 7 days, 16 KiB each, and say what was dropped" },
-    { version: 72, name: 'name the retained final a captured passthrough answer came from' },
-    { version: 73, name: 'store orchestration plans and their decision journal' },
-    {
-      version: 74,
-      name: 'count usage writes on their own cursor, so the sampler does not wake the board',
-    },
-    { version: 75, name: 'let a session-learning diagnostic name what its step stopped on' },
-    { version: 76, name: 'record ordered conversation input batches and finals' },
-    {
-      version: 77,
-      name: 'let a session-learning diagnostic name why a decoded hook admitted nothing',
-    },
-    { version: 78, name: 'publish typed configured Digest receiving' },
-    { version: 79, name: 'admit every full runtime in retained finals' },
-    { version: 80, name: 'let a session-learning diagnostic name why a Digest Stop refused' },
-    { version: 81, name: 'record pending orchestration wakes and summary projection' },
-    { version: 82, name: 'name a Stop rejected without an admitted start' },
-    { version: 83, name: 'reserve binding publication outside the writer' },
-    { version: 84, name: 'receipt durable hook capture ingestion' },
-    { version: 85, name: 'name bounded Digest worker and caller failure stages' },
-    { version: 86, name: 'record a binding that runs a plain program, not an agent' },
-    { version: 87, name: 'record leads, route grants and talk-limit holds' },
-    { version: 88, name: 'index each direction of a two-party conversation' },
-    { version: 89, name: 'create canonical agent jobs and legacy import receipts' },
-    { version: 90, name: 'record an empty Digest turn boundary while references are due' },
-    { version: 91, name: 'record the interactive forms a provider session waits on' },
-    { version: 92, name: 'stamp which identity each usage write changed' },
-    { version: 93, name: 'record thread roots and stamp room request changes' },
-    { version: 94, name: 'measure wake-up turns and the phase a held message arrived in' },
-    {
-      version: 95,
-      name: 'record the provider version of a form and when a client sent its answer',
-    },
-    { version: 96, name: 'admit PerLaunch runtimes (pi) in retained finals' },
-    { version: 97, name: 'retain standalone terminal command results' },
-    { version: 98, name: 'bound channel receipt evidence to its attempt deadline' },
-    { version: 99, name: 'widen driver_state cap from 1024 to 4096 bytes' },
-    { version: 100, name: 'retain person-marked reply intent and pins' },
-    { version: 101, name: 'mark confirmation-only replies quiet' },
-    { version: 102, name: 'record capture-only replies by their typed text' },
-    { version: 103, name: "hold lines agents ask to type into another member's terminal" },
-  ];
-  expect(migrated.migrations.slice(8)).toEqual(additions);
+  expect(migrated.migrations).toHaveLength(EXPECTED_GO_SCHEMA_VERSION);
+  expect(migrated.migrations.slice(8)).toEqual(AFTER_SCHEMA_8);
   expect(migrated.tables.map(({ name }) => name)).toEqual(
     [
       ...reference.tables.map(({ name }) => name),
@@ -269,6 +139,7 @@ function expectNativeSchema(
       'saved_terminals',
       'quiet_responses',
       'terminal_sends',
+      'kept_messages',
     ].sort()
   );
   expect(table(migrated, 'office_avatar_catalog').rows).toEqual([
@@ -284,6 +155,7 @@ function expectNativeSchema(
   expect(table(migrated, 'orchestration_settings').rows).toEqual([]);
   for (const name of [
     'binding_reservations',
+    'kept_messages',
     'orchestration_plans',
     'orchestration_plan_targets',
     'orchestration_member_overrides',
@@ -645,7 +517,7 @@ function expectNativeSchema(
   expect(newHistory.columns).toEqual(oldHistory.columns);
   expect(newHistory.indexes).toEqual(oldHistory.indexes);
   expect(newHistory.foreignKeys).toEqual(oldHistory.foreignKeys);
-  expect(newHistory.rows).toEqual([...oldHistory.rows, ...additions]);
+  expect(newHistory.rows).toEqual([...oldHistory.rows, ...AFTER_SCHEMA_8]);
   const oldAttempts = table(reference, 'request_attempts');
   const newAttempts = table(migrated, 'request_attempts');
   expect(newAttempts.rows).toEqual(
@@ -801,7 +673,7 @@ describe('native SQLite lifecycle compatibility', () => {
         expect(parseWholeStdout(result)).toEqual({
           path: sandbox.database,
           open: true,
-          schemaVersion: EXPECTED_NATIVE_SCHEMA_VERSION,
+          schemaVersion: EXPECTED_GO_SCHEMA_VERSION,
           journalMode: 'wal',
           foreignKeys: true,
           busyTimeoutMs: 5000,
@@ -840,7 +712,7 @@ describe('native SQLite lifecycle compatibility', () => {
           );
         }
         const timestamps = migrationTimestamps(sandbox.database);
-        expect(timestamps).toHaveLength(EXPECTED_NATIVE_SCHEMA_VERSION);
+        expect(timestamps).toHaveLength(EXPECTED_GO_SCHEMA_VERSION);
         expect(timestamps.slice(0, version)).toEqual(originalTimestamps);
         for (const timestamp of timestamps) {
           expect(timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -866,7 +738,7 @@ describe('native SQLite lifecycle compatibility', () => {
         expect(result.status).toBe('fulfilled');
         if (result.status === 'fulfilled') {
           expect(result.value.status, result.value.stdout).toBe(0);
-          expect(parseWholeStdout(result.value).schemaVersion).toBe(EXPECTED_NATIVE_SCHEMA_VERSION);
+          expect(parseWholeStdout(result.value).schemaVersion).toBe(EXPECTED_GO_SCHEMA_VERSION);
         }
       }
       expectNativeSchema(storageSnapshot(reference), storageSnapshot(sandbox.database));
@@ -1127,7 +999,7 @@ describe('native SQLite lifecycle compatibility', () => {
       }
       expect((await runStorage(sandbox)).status).toBe(0);
       expect(parseWholeStdout(await runStorage(sandbox))).toMatchObject({
-        schemaVersion: EXPECTED_NATIVE_SCHEMA_VERSION,
+        schemaVersion: EXPECTED_GO_SCHEMA_VERSION,
       });
     });
   });
@@ -1358,7 +1230,7 @@ describe('native SQLite lifecycle compatibility', () => {
           const upgraded = await runStorage(sandbox);
           expect(upgraded.status).toBe(0);
           expect(parseWholeStdout(upgraded)).toMatchObject({
-            schemaVersion: EXPECTED_NATIVE_SCHEMA_VERSION,
+            schemaVersion: EXPECTED_GO_SCHEMA_VERSION,
           });
         }
         const writer = new Database(sandbox.database);
@@ -1369,7 +1241,7 @@ describe('native SQLite lifecycle compatibility', () => {
           else
             writer
               .prepare("INSERT INTO _migrations VALUES (?, 'future', 'timestamp')")
-              .run(EXPECTED_NATIVE_SCHEMA_VERSION + 1);
+              .run(EXPECTED_GO_SCHEMA_VERSION + 1);
         } finally {
           writer.close();
         }

@@ -45,13 +45,14 @@ func resolveDispatchThreadRoot(r records, in dispatchIntent, now uint64) (*core.
 
 const keptReplyBudget = 64
 
-// The native admission budget is shared by dispatched keeps and prompt pins.
+// Sent inputs, dispatched answers and terminal pins share the same budget.
 var keptReplyCountSQL = `(
 	(SELECT COUNT(*) FROM request_attempts a
 		WHERE a.originator_identity_id=?1 AND a.keep_reply=1 AND a.keep_removed=0 AND (
 			EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
 			OR EXISTS (SELECT 1 FROM recent_responses f WHERE f.sequence=a.kept_capture_sequence)
 			OR (` + keptRequestPendingSQL("?2", "?3") + `)))
+	+ (SELECT COUNT(*) FROM kept_messages WHERE owner_id=?1)
 	+ (SELECT COUNT(*) FROM recent_responses WHERE kept_owner_identity_id=?1)
 	+ (SELECT COUNT(*) FROM capture_batches WHERE kept_owner_identity_id=?1 AND closed_ms IS NULL)
 )`

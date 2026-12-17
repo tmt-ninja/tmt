@@ -20,6 +20,7 @@ func HasKeepPromptPrefix(prompt string) bool {
 type KeptReplySource string
 
 const (
+	KeptReplySent        KeptReplySource = "sent"
 	KeptReplyRequest     KeptReplySource = "request"
 	KeptReplyPassthrough KeptReplySource = "passthrough"
 	KeptReplyTerminal    KeptReplySource = "terminal"

@@ -377,7 +377,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Keep pinned state handoff and rollback independent of command
+      # Keep state handoff and Go reopen checks independent of command
       # comparisons. Workspace retains verbose evidence and trial checks.
       matrix:
         shard: [cli-0, cli-1, remainder, compatibility, workspace]

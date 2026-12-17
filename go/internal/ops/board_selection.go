@@ -516,6 +516,7 @@ func (a *boardApp) selectionMouse(event tui.MouseEvent, now time.Time) bool {
 		if ranged {
 			selection.extend(rendered, line, end)
 		}
+		a.kept.unfocus()
 		state.selection = selection
 		if session := state.sessions[*state.active]; session != nil {
 			session.setFollow(false)

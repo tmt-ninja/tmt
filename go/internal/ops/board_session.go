@@ -263,6 +263,15 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 // Draw paints the whole frame at width × height. Like Animate, the output
 // remains valid through the next frame for the terminal diff.
 func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
+	return b.draw(width, height, false)
+}
+
+// DrawHover repaints existing data without advancing reads, jumps or runs.
+func (b *BoardSession) DrawHover(width, height uint16) *tui.Buffer {
+	return b.draw(width, height, true)
+}
+
+func (b *BoardSession) draw(width, height uint16, hover bool) *tui.Buffer {
 	buffer := b.app.pulse.beginPaint(tui.NewRect(0, 0, width, height))
 	b.app.nowMS = nowMS()
 	if b.app.view == nil {
@@ -270,12 +279,14 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 		paintOpening(buffer, b.app.look, &tab)
 		return b.app.pulse.publish(buffer)
 	}
-	if b.app.standalone.tick(time.Now()) {
+	if !hover && b.app.standalone.tick(time.Now()) {
 		b.app.syncTalkRunCard()
 	}
 	b.app.renderFrame(buffer)
-	b.app.unreadDrawn()
-	b.app.advanceKeptJump()
+	if !hover {
+		b.app.unreadDrawn()
+		b.app.advanceKeptJump()
+	}
 	return b.capturePulse(buffer)
 }
 
@@ -299,6 +310,10 @@ func (b *BoardSession) TakesText() bool {
 func (b *BoardSession) Input(event tui.Event) {
 	if event.Kind == tui.EventFocusLost || event.Kind == tui.EventFocusGained {
 		b.app.unread.unfocused = event.Kind == tui.EventFocusLost
+	}
+	if event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseMoved {
+		b.app.mouse(event.Mouse)
+		return
 	}
 	if r := b.registration; r != nil && (event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventFocusGained || event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseDown) && time.Since(r.used) >= time.Second {
 		r.touch()

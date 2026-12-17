@@ -1,3 +1,4 @@
+import { EXPECTED_GO_SCHEMA_VERSION } from '../support/go-migrations.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -172,7 +173,7 @@ function goFixture(owners = GO_OWNERS) {
     schema_version: 1,
     product: 'cli',
     source_sha: snapshot.cut,
-    databases: [{ domain: 'tmt-core-db', version: 103 }],
+    databases: [{ domain: 'tmt-core-db', version: EXPECTED_GO_SCHEMA_VERSION }],
     source_files: [...owners, 'schema/001.sql', 'schema/006_indexes.sql']
       .map(source)
       .sort((a, b) => (a.path < b.path ? -1 : 1)),
@@ -181,36 +182,9 @@ function goFixture(owners = GO_OWNERS) {
 }
 
 describe('compiled CLI schema carrier', () => {
-  it('admits the frozen Rust closure including all SQL paths from the rollback baseline', () => {
-    // tmt-adapters at 7bb31fbfa9 embedded three source files and the same SQL
-    // files now pinned by the Go storage rollback test.
-    const owner = 'rust/crates/tmt-adapters/src/storage/';
-    const direct = ['migrations.rs', 'hook_queue.rs', 'migrations/host_names.rs'].map(
-      (name) => owner + name
-    );
-    const migrations = fs
-      .readdirSync(new URL('../../../go/internal/adapters/storage/schema/', import.meta.url))
-      .map((name) => owner + 'schema/' + name);
-    expect(migrations).toHaveLength(104);
+  it('accepts historical releases from before the hook queue owner was embedded', () => {
     const f = fixture(false);
-    for (const name of new Set([...direct, ...migrations])) {
-      if (name in f.snapshot.hashes) continue;
-      const bytes = `Synthetic declared input: ${name}\n`;
-      const file = path.join(f.root, name);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, bytes);
-      f.snapshot.hashes[name] = hash(bytes);
-      f.record.source_files.push({ path: name, sha256: hash(bytes) });
-      f.record.source_files.sort((a, b) => (a.path < b.path ? -1 : 1));
-      try {
-        assertCompiledSource(f.record, f.snapshot, f.root);
-      } catch (error) {
-        throw new Error(`Compiled schema source not admitted: ${name}`, { cause: error });
-      } finally {
-        delete f.snapshot.hashes[name];
-        f.record.source_files = f.record.source_files.filter((entry) => entry.path !== name);
-      }
-    }
+    expect(() => assertCompiledSource(f.record, f.snapshot, f.root)).not.toThrow();
   });
 
   it('binds three records and independently checks the final field, archived bytes and exporter output', () => {
@@ -254,9 +228,28 @@ describe('compiled CLI schema carrier', () => {
     // Admission with exactly the embedded owners proves the script's fixed Go table equals
     // them: a table name missing here fails its owner check, an extra name here fails the
     // exact closure comparison.
+    // Check every SQL input with its real Go path and bytes. Migration 6
+    // deliberately has two files, so file count is not the schema version.
+    const root = path.resolve(import.meta.dirname, '../../..');
+    const sqlNames = fs.readdirSync(new URL('schema/', owner)).sort();
+    const expected = Array.from({ length: EXPECTED_GO_SCHEMA_VERSION }, (_, index) =>
+      index === 5
+        ? ['006_columns.sql', '006_indexes.sql']
+        : [String(index + 1).padStart(3, '0') + '.sql']
+    ).flat();
+    expect(sqlNames).toEqual(expected);
     const f = goFixture(owners!);
+    f.record.source_files = [...owners!, ...sqlNames.map((name) => 'schema/' + name)]
+      .sort()
+      .map((name) => ({
+        path: GO_OWNER + name,
+        sha256: hash(fs.readFileSync(new URL(name, owner))),
+      }));
+    f.snapshot.hashes = Object.fromEntries(
+      f.record.source_files.map((entry) => [entry.path, entry.sha256])
+    );
     expect(() =>
-      assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, f.root)
+      assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, root)
     ).not.toThrow();
   });
 

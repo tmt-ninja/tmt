@@ -807,6 +807,6 @@ delta. Other changes may overlap. These are observed differences.
 
 Go provisions the optional Digest v1 tables atomically on the first committed
 rule or explicitly prioritized request. Reads and previews leave an untouched
-store unchanged. The shared migration ledger stays at version 103 for rollback.
-The pinned Rust CLI can read the requests and preserve the extra tables but
-does not enforce Go's priority or rule semantics.
+store unchanged. Digest provisioning does not advance the shared migration
+ledger. Migration 104 adds storage for kept sent messages. Go refuses to open
+a database whose schema version exceeds the version the binary supports.

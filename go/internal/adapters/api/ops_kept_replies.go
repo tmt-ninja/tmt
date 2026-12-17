@@ -74,6 +74,9 @@ func (s *requestSession) respondOpsKept(ctx context.Context, request Request) (a
 			item := added.Item
 			return opsKeptItem{item.Key, item.MemberID, item.Source, item.AtMs, item.Excerpt}, nil
 		case core.KeptReplyAddNotYours:
+			if strings.HasPrefix(input.key, "msg_") {
+				return nil, &Fault{Code: "KEPT_REPLY_NOT_YOURS", Message: "You can only keep your own sent messages."}
+			}
 			return nil, &Fault{Code: "KEPT_REPLY_NOT_YOURS", Message: "This reply answers a message someone else sent."}
 		case core.KeptReplyAddNoAnswer:
 			return nil, &Fault{Code: "KEPT_REPLY_NO_ANSWER", Message: "This message has no answer to keep yet."}
@@ -156,7 +159,7 @@ func decodeOpsKept(operation string, raw jsontext.Value) (opsKeptInput, bool) {
 }
 
 func validOpsKeptKey(key string) bool {
-	if id, ok := strings.CutPrefix(key, "req_"); ok {
+	if id, ok := strings.CutPrefix(strings.TrimPrefix(key, "msg_"), "req_"); ok {
 		return validOpsReferenceID(id)
 	}
 	digits, ok := strings.CutPrefix(key, "rsp_")

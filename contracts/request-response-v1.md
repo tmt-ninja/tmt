@@ -785,11 +785,18 @@ and verified final capture. The prompt text is unchanged, and a terminal mark
 that cannot be admitted adds no kept reply. A linked Talk dispatch uses its
 existing keep intent.
 
-The person's count limit is 64 kept or pending, across agents and capture
-sources. A mark that ends without an answer releases its slot. Kept finals are
+The person can also keep the input of a local one-to-one request they sent.
+Core stores a snapshot of the retained message text and original timestamp
+under the person's and recipient's UUIDs. The snapshot survives ordinary
+history expiry until its owner removes it. A removed snapshot can be created
+again only while the original input is available. Neither operation changes
+delivery, attention or the answer's keep state.
+
+The person's count limit is 64 kept or pending across sent messages, agents and
+capture sources. A mark that ends without an answer releases its slot. Kept finals are
 exempt from ordinary deletion until removal. Their original retention still
-governs ordinary history, including expiry, bounds and dropped coverage. No
-body is copied and no retention clock is renewed. Removing a keep neither
+governs ordinary history, including expiry, bounds and dropped coverage. Keeping a final
+does not copy its body or renew its retention clock. Removing a keep neither
 acknowledges the exchange nor allows a replay to restore the keep. The person
 can also keep an answer already received, under the same rules; that explicit
 keep may follow a removal while the answer is still retained.

@@ -22,9 +22,9 @@ COMPATIBILITY = {
     "test/parity": (
         "TestFreshSchemaMatchesNative",
         "TestNativeReleasePinsNameEveryNativeTarget",
-        "TestRollbackToTheRustReleaseKeepsTheGoStoreAndReceipts",
-        "TestRollbackAfterManagedCodexCapture",
-        "TestRollbackFlushesPendingAgyFinalAsEmpty",
+        "TestGoReopenKeepsStoreAndReceipts",
+        "TestGoReopenAfterManagedCodexCapture",
+        "TestGoReopenFlushesAgyStops",
     ),
     "internal/adapters/storage": ("TestTrialRehearsalOnNativeRootMatchesNative",),
     "internal/adapters/install": (

@@ -90,8 +90,11 @@ func selectionGlyphs(row string, width uint16, from, to int) (tui.Editor, tui.By
 }
 
 type anchoredSelection struct {
-	target OpsTarget
-	key    sessionKey
+	// Only a stable Core key can authorize a keep. Text matching on repaint
+	// is sufficient for copying, but identical bodies may be different sends.
+	message string
+	target  OpsTarget
+	key     sessionKey
 	// width is the displayed rows' cell width; wrap the transcript's.
 	width         uint16
 	wrap          int
@@ -104,7 +107,7 @@ type anchoredSelection struct {
 
 func startAnchored(target OpsTarget, key sessionKey, width uint16, rendered *renderedTranscript, line, column int, row string, dragging bool) *anchoredSelection {
 	spot := spotAt(rendered, line, column)
-	return &anchoredSelection{target: target, key: key, width: width, wrap: rendered.width, rendered: rendered, fixed: spot, moving: spot,
+	return &anchoredSelection{message: rendered.keepKeyAt(line), target: target, key: key, width: width, wrap: rendered.width, rendered: rendered, fixed: spot, moving: spot,
 		rows: map[int]string{line: strings.TrimRight(row, " ")}, dragging: dragging}
 }
 
