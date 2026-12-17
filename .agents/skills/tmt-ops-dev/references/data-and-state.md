@@ -232,7 +232,8 @@ chosen owner and at most 10 open and 50 settled suggestion cards, replaced under
 check) and one `checklist` document per canonical room UUID, plus the checklist mutation
 log (`checklist_events`, `checklist_event_floor`, below). Admission, the five-second
 write queue, crash-atomic commits and the refusal of a database written by a newer Ops belong
-to the shared `tmt-extension-state` leaf (Store); `state` adds the slots and hands callers a
+to `Store` in [`go/internal/extstate`](../../../../go/internal/extstate/store.go).
+`state` adds the slots and hands callers a
 `Refusal` (`Busy`, `Newer`, `Failed`) to present under their own codes
 (`CHECKLIST_STORAGE_ERROR`). Callers keep their codecs; the database stores bytes.
 Constructing or reading an absent store creates nothing. Rows an earlier alpha left (the

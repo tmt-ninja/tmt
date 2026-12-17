@@ -20,10 +20,10 @@ board-only home/meter/`usage.*` data.
 - `Config::write` owns format-preserving replacement for the legacy `me`/`me_id` removal, tab order, board
   views, theme bases and settings edits. It checks the original bytes, edits a cloned
   document, skips unchanged bytes and assigns the new document only after successful
-  publication. A changed file is refused, not overwritten. The shared
-  `tmt-extension-state` Document lock serializes runtime writers: the byte check and the
-  atomic replacement run under it, a busy file is refused after five seconds, and a
-  no-op edit takes no lock. Publication remains bounded to 1 MiB, and no backups are
+  publication. A changed file is refused, not overwritten. The shared `Document` lock in
+  [`go/internal/extstate`](../../../../go/internal/extstate/document.go) serializes runtime writers.
+  It covers the byte check and atomic replacement. A busy file is refused after
+  five seconds. A no-op edit takes no lock. Publication remains bounded to 1 MiB, and no backups are
   created. Every named `Config::set_*`/`remove_*` edit uses this owner.
 - Source-bearing readers (`config::sourced`) carry provenance; presentation never
   inspects TOML or resolves values. `config::duration` converts UTF-8-safe whole-unit
