@@ -50,6 +50,42 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 	return event.Kind == kind && event.Button == tui.MouseLeft
 }
 
+// BoardHover identifies what a pointer highlights across a batch of moves.
+// Compare targets by value, since paint rebuilds the hit rectangles.
+type BoardHover struct {
+	Message                                        string
+	held                                           OpsTarget
+	link                                           notesLinkRef
+	hasLink                                        bool
+	route                                          flowRoute
+	toolbar, composer, command, standalone, inline tui.Rect
+	divider                                        string
+}
+
+func (b *BoardSession) HoverTarget() BoardHover {
+	a := b.app
+	h := BoardHover{route: a.flow.heat.hovered, toolbar: a.toolbarHover, composer: a.composerHover, divider: a.resize.hover}
+	if a.menu != nil {
+		h.command = a.menu.hovered
+	}
+	if a.standalone.hovered != nil {
+		h.standalone = *a.standalone.hovered
+	}
+	if a.links.hovered != nil {
+		h.inline = a.links.hovered.area
+	}
+	if a.kept.hover != nil {
+		h.Message = *a.kept.hover
+	}
+	if a.digest.hover != nil {
+		h.held = *a.digest.hover
+	}
+	if c := a.notesOverlay; c != nil && c.hovered != nil {
+		h.link, h.hasLink = *c.hovered, true
+	}
+	return h
+}
+
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.resizeMouse(event, time.Now()) {
@@ -180,10 +216,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.frameMouse(event) {
 		return
 	}
-	a.selectionOutsidePress(event)
 	if a.overlayMouse(event) {
 		return
 	}
+	a.selectionOutsidePress(event)
 	if hit := a.conversation.sendNowHit; hit != nil && !a.modalOpen() && left(event, tui.MouseDown) && hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 		a.pressSendNow()
 		return
@@ -201,6 +237,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown {
+		a.kept.hover = nil
 		if !a.modalOpen() {
 			lines := 3
 			if event.Kind == tui.MouseScrollUp {
@@ -282,6 +319,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		}
 	}
 	if event.Kind == tui.MouseDown && event.Button == tui.MouseRight {
+		if a.openMessageActions(at) {
+			return
+		}
 		a.openRowActionsAt(at)
 		return
 	}

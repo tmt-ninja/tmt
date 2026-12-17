@@ -40,6 +40,15 @@ func (f *fakeBoard) SetKeyboardEnhanced(bool)              {}
 func (f *fakeBoard) TakesText() bool                       { return f.takesText }
 func (f *fakeBoard) Apply(ops.BoardEvent) bool             { f.applied++; return f.applyChanges }
 func (f *fakeBoard) Tick(time.Time) bool                   { f.ticks++; return f.tickChanges }
+func (f *fakeBoard) HoverTarget() ops.BoardHover {
+	if len(f.seen) > 0 {
+		event := f.seen[len(f.seen)-1]
+		if isPointerMove(event) {
+			return ops.BoardHover{Message: string(rune('a' + event.Mouse.Row))}
+		}
+	}
+	return ops.BoardHover{}
+}
 func (f *fakeBoard) Input(event tui.Event) {
 	f.inputs++
 	f.seen = append(f.seen, event)
@@ -80,6 +89,7 @@ func newLoopHarness(board *fakeBoard) *loopHarness {
 		},
 		apply: board.Input,
 	}
+	h.loop.hoverFrame = h.loop.frame
 	return h
 }
 
@@ -231,5 +241,42 @@ func TestTypedTextSharesAFrameAndEnterStartsTheNext(t *testing.T) {
 		if !reflect.DeepEqual(board.seen[:len(read)], read) {
 			t.Fatalf("takes text %v: applied %+v; want the read in order", c.takesText, board.seen)
 		}
+	}
+}
+
+func TestHoverOnlyDrawsOnTargetChange(t *testing.T) {
+	board := &fakeBoard{}
+	h := newLoopHarness(board)
+	reads, actions := 0, 0
+	h.loop.submitActions = func(...ops.LaneJob) { actions++ }
+	h.loop.submitReads = func(...ops.LaneJob) { reads++ }
+	// Queue each move separately so burst coalescing cannot hide extra paints.
+	h.loop.afterIdle = func() bool {
+		if board.inputs == 102 {
+			close(h.input)
+			return false
+		}
+		row := uint16(12)
+		if board.inputs == 101 {
+			row++
+		}
+		h.input <- []tui.Event{{Kind: tui.EventMouse, Mouse: tui.MouseEvent{Kind: tui.MouseMoved, Row: row, Column: uint16(6 + board.inputs%30)}}}
+		return true
+	}
+	if status := h.loop.run(); status != 0 || !slices.Equal(h.draws, []int{0, 1, 102}) || reads != 1 || actions != 1 {
+		t.Fatalf("status %d, frames at %v, read passes %d, action passes %d", status, h.draws, reads, actions)
+	}
+}
+
+func TestHoverBurstPaintsBeforePress(t *testing.T) {
+	events := rawBoardEvents(t, "\x1b[<35;6;12M\x1b[<35;7;12M\x1b[<0;7;12M")
+	if len(events) != 3 || !isPointerMove(events[0]) || !isPointerMove(events[1]) || events[1].Mouse.Column != 6 || events[2].Mouse.Kind != tui.MouseDown {
+		t.Fatalf("unexpected pointer events %+v", events)
+	}
+	board := &fakeBoard{quitAfterInputs: 4}
+	h := newLoopHarness(board)
+	h.input <- slices.Concat(events, []tui.Event{quitKey()})
+	if status := h.loop.run(); status != 0 || !slices.Equal(h.draws, []int{0, 2, 3}) {
+		t.Fatalf("status %d, draws after %v inputs", status, h.draws)
 	}
 }

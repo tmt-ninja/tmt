@@ -139,6 +139,7 @@ function expectNativeSchema(
       'saved_terminals',
       'quiet_responses',
       'terminal_sends',
+      'kept_messages',
     ].sort()
   );
   expect(table(migrated, 'office_avatar_catalog').rows).toEqual([
@@ -154,6 +155,7 @@ function expectNativeSchema(
   expect(table(migrated, 'orchestration_settings').rows).toEqual([]);
   for (const name of [
     'binding_reservations',
+    'kept_messages',
     'orchestration_plans',
     'orchestration_plan_targets',
     'orchestration_member_overrides',

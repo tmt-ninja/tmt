@@ -21,6 +21,7 @@ const textBatch = 1024
 // loopBoard is what the loop asks of the board. Apply and Tick say whether
 // anything visible changed, so unchanged reads and idle ticks paint nothing.
 type loopBoard interface {
+	ReadJobs() []ops.LaneJob
 	TakeJobs() []ops.LaneJob
 	RunJobs() []ops.LaneJob
 	WantsReload() bool
@@ -37,6 +38,7 @@ type loopBoard interface {
 	// TakesText: plain text typed now goes into a draft or search field,
 	// so a run of it can share one frame.
 	TakesText() bool
+	HoverTarget() ops.BoardHover
 }
 
 // boardLoop is the board session's event loop (board/mod.rs session): it
@@ -55,12 +57,14 @@ type boardLoop struct {
 	// events are the actions, terminal, reads and runs lanes' results.
 	events [4]<-chan ops.BoardEvent
 
-	size  func() (int, int, error)
-	frame func(width, height uint16) error
-	apply func(tui.Event)
+	size       func() (int, int, error)
+	frame      func(width, height uint16) error
+	hoverFrame func(width, height uint16) error
+	apply      func(tui.Event)
 
 	// Terminal and lane hooks; a nil hook does nothing.
 	pulse         func(*tui.Buffer) error
+	submitReads   func(...ops.LaneJob)
 	submitActions func(...ops.LaneJob)
 	submitRuns    func(...ops.LaneJob)
 	reload        func()
@@ -153,6 +157,10 @@ func (l *boardLoop) wait(block bool, animate <-chan time.Time) (loopWake, bool) 
 	return wake, true
 }
 
+func isPointerMove(event tui.Event) bool {
+	return event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseMoved
+}
+
 func isWheel(event tui.Event) bool {
 	return event.Kind == tui.EventMouse && (event.Mouse.Kind == tui.MouseScrollUp || event.Mouse.Kind == tui.MouseScrollDown)
 }
@@ -169,14 +177,14 @@ func plainText(event tui.Event) bool {
 
 // drain takes in, after first, the input already read that belongs in the
 // same frame, in order and without dropping any: behind a wheel step the
-// queued wheel and pointer-move events (board/mod.rs coalesce_wheel), and
+// queued wheel and pointer-move events, behind a move only other moves, and
 // while a draft or search field takes text, the plain text typed after it
 // (board/mod.rs apply_ready_events). Enter, control keys and presses stay
 // pending for the next pass, after this frame's hit areas.
 func (l *boardLoop) drain(first tui.Event) {
-	wheel := isWheel(first)
+	wheel, move := isWheel(first), isPointerMove(first)
 	limit := textBatch
-	if wheel {
+	if wheel || move {
 		limit = wheelBurst
 	}
 	for range limit - 1 {
@@ -196,8 +204,8 @@ func (l *boardLoop) drain(first tui.Event) {
 		}
 		next := l.pending[0]
 		joins := plainText(next) && l.board.TakesText()
-		if wheel {
-			joins = isWheel(next) || next.Kind == tui.EventMouse && next.Mouse.Kind == tui.MouseMoved
+		if wheel || move {
+			joins = isPointerMove(next) || wheel && isWheel(next)
 		}
 		if !joins {
 			return
@@ -277,6 +285,10 @@ func (l *boardLoop) run() int {
 			if l.frame(uint16(min(width, 0xffff)), uint16(min(height, 0xffff))) != nil {
 				return 1
 			}
+			// Only a regular frame can request new conversation data.
+			if l.submitReads != nil {
+				l.submitReads(board.ReadJobs()...)
+			}
 			l.draws++
 			l.causes[cause]++
 			if cause == "lane" && len(l.laneAt) < 256 {
@@ -332,6 +344,22 @@ func (l *boardLoop) run() int {
 			}
 			event := l.pending[0]
 			l.pending = l.pending[1:]
+			// Motion only changes highlights. Skip job discovery and the
+			// normal frame's read submission, even when the target changes.
+			if isPointerMove(event) {
+				before := board.HoverTarget()
+				l.apply(event)
+				l.drain(event)
+				if sized && before != board.HoverTarget() {
+					if l.hoverFrame(uint16(min(width, 0xffff)), uint16(min(height, 0xffff))) != nil {
+						return 1
+					}
+					l.draws++
+					l.causes["hover"]++
+					schedule()
+				}
+				goto waitEvent
+			}
 			lastInput = time.Now()
 			renewMouse = event.Kind == tui.EventFocusGained
 			l.apply(event)

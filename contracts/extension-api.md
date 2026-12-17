@@ -153,7 +153,7 @@ remain independent of storage access.
 | `requests.list`          | `recipientId` and/or `roomId` (`roomId` alone: `since`), or `originatorId` + `view:"results"`/`"answers"`, or `view:"conversation"` + `memberId` (`since`); `limit`, `before` | `items`, `nextBefore` (room and conversation: also `changePosition`, `changedSince`; conversation: `viewerId`, `member`)                                                                                                                                                               |
 | `requests.show`          | `requestId`                                                                                                                                                                   | Request detail including retained prompt/final state; a passthrough adds its turn-output capture ([Passthrough](request-response-v1.md#passthrough))                                                                                                                                   |
 | `keptReplies.list`       | Optional `memberId`, `limit`, `before`                                                                                                                                        | `items`, `nextBefore` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                  |
-| `keptReplies.show`       | `key`                                                                                                                                                                         | The exact retained reply ([Kept replies](#kept-replies))                                                                                                                                                                                                                               |
+| `keptReplies.show`       | `key`                                                                                                                                                                         | The retained message ([Kept replies](#kept-replies))                                                                                                                                                                                                                                   |
 | `keptReplies.remove`     | `key`                                                                                                                                                                         | `key`, `removed: true` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                 |
 | `keptReplies.add`        | `key`                                                                                                                                                                         | The kept item: `key`, `memberId`, `source`, `atMs`, `excerpt` ([Kept replies](#kept-replies))                                                                                                                                                                                          |
 | `requests.sendNow`       | `requestId`; the envelope names the caller (originator or the user)                                                                                                           | `status` (`sent`/`already`), `requestId`, `state`; a refusal is a `SEND_NOW_*` or `DELIVERY_*` fault ([Send now](request-response-v1.md#send-now))                                                                                                                                     |
@@ -2757,31 +2757,37 @@ available to its owner. A new identity with that name inherits nothing.
 List accepts an optional exact canonical `memberId`, `limit` from 1 through
 64 (default 32), and `before` as the prior page's `nextBefore`.
 Items are newest first by `(atMs,key)` and carry `key`, `memberId`, `source`
-(`request`, `passthrough` or `terminal`), `atMs`, and an excerpt of at most
-160 Unicode scalars. `nextBefore` is null or `{atMs,key}`. The kept key is the
-request ID for a dispatched request and an opaque capture key for direct typing.
+(`sent`, `request`, `passthrough` or `terminal`), `atMs`, and an excerpt of at most
+160 Unicode scalars. `nextBefore` is null or `{atMs,key}`. The key for an
+answer is the request ID or an opaque capture key for direct typing.
+
+For a sent message, prefix the complete request ID with `msg_`, giving
+`msg_req_<uuid>`. Add accepts the configured person's retained local one-to-one
+input even before an answer arrives. The item has source `sent`, the recipient's
+`memberId` and the original preparation time as `atMs`. Show returns the exact
+input with `truncated: false`. The input and answer use separate keys and slots.
+Removing either leaves the other unchanged.
 
 Show reads the item by `key` and returns `key`, `memberId`, `source`, `atMs`,
 `text`, and `truncated`. Remove by `key` drops only the keep and returns
 `{key,removed:true}`. Both return `KEPT_REPLY_NOT_FOUND` when that key is
 unavailable to the person.
 
-Add keeps an answer the person already received, by `key`, and returns the
-kept item as List shows it. A request ID keeps that request's answer when the
+Add returns the kept item as List shows it. A request ID keeps its answer when the
 person sent the request. A capture key for the answer to a linked passthrough
 keeps that request instead, and the item carries its request ID, so one
-exchange holds one keep. Any other capture key keeps the terminal final unless
+answer uses one slot. Any other capture key keeps the terminal final unless
 it answers a message someone else sent. What is pinned, the retention and the
 64 limit are those of a keep marked when sent. Adding an item already kept
 returns it unchanged. After Remove, an explicit Add keeps the answer again
 while it is still retained.
 
-| Code                   | When                                                            |
-| ---------------------- | --------------------------------------------------------------- |
-| `KEPT_REPLY_NOT_FOUND` | Show, Remove, Add: the key is unknown or its answer has expired |
-| `KEPT_REPLY_NOT_YOURS` | Add: the answer belongs to a message someone else sent          |
-| `KEPT_REPLY_NO_ANSWER` | Add: the request has no answer yet                              |
-| `KEEP_REPLY_LIMIT`     | Add: the person already keeps 64 kept or pending replies        |
+| Code                   | When                                                          |
+| ---------------------- | ------------------------------------------------------------- |
+| `KEPT_REPLY_NOT_FOUND` | Show, Remove, Add: the key is unknown or its text has expired |
+| `KEPT_REPLY_NOT_YOURS` | Add: the request belongs to someone else                      |
+| `KEPT_REPLY_NO_ANSWER` | Add: the request has no answer yet                            |
+| `KEEP_REPLY_LIMIT`     | Add: the person has 64 kept or pending items                  |
 
 An older Core answers `keptReplies.add` with `API_INPUT_INVALID`. None of
 these operations acknowledges a message.

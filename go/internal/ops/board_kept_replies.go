@@ -9,11 +9,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// Kept replies (kept_replies.rs): the replies a person keeps for an agent,
-// listed above its conversation. A row jumps to its reply, expands its
-// kept text inline, or unpins it; K keeps one of the recent replies.
+// Kept lists sent messages and answers above a one-to-one conversation.
+// Ctrl+K acts on the selected message or marks a draft for its future answer.
+// K opens the recent-answer picker.
 
-const keptListLimit = 32
+const keptListLimit = 64
 
 type keptSource int
 
@@ -21,10 +21,13 @@ const (
 	keptFromRequest keptSource = iota
 	keptFromPassthrough
 	keptFromTerminal
+	keptFromSent
 )
 
 func parseKeptSource(raw any) keptSource {
 	switch raw {
+	case "sent":
+		return keptFromSent
 	case "passthrough":
 		return keptFromPassthrough
 	case "terminal":
@@ -62,8 +65,9 @@ type keptRowHit struct {
 	member, key  string
 }
 
-// keepHit is where the pointer keeps a painted reply.
+// keepHit ties each visible message to its last painted button.
 type keepHit struct {
+	unkeep bool
 	rows   tui.Rect
 	button *tui.Rect
 	key    string
@@ -183,7 +187,7 @@ func (s *keptState) reconcileSelection() {
 	}
 	s.unpinFocused, s.selectedKey = false, nil
 	if s.focused {
-		s.selectedKey = &s.items[0].key
+		s.selectedKey = ptr(s.items[0].key)
 	}
 }
 
@@ -195,7 +199,7 @@ func (s *keptState) focus() bool {
 	s.focused, s.unpinFocused = true, false
 	s.reconcileSelection()
 	if s.selectedKey == nil {
-		s.selectedKey = &s.items[0].key
+		s.selectedKey = ptr(s.items[0].key)
 	}
 	return true
 }
@@ -220,7 +224,7 @@ func (s *keptState) moveSelection(delta int) {
 		current = max(slices.IndexFunc(s.items, func(item keptSummary) bool { return item.key == *s.selectedKey }), 0)
 	}
 	next := min(max(current+delta, 0), len(s.items)-1)
-	s.selectedKey = &s.items[next].key
+	s.selectedKey = ptr(s.items[next].key)
 }
 
 func (s *keptState) selectedItem() *keptSummary {
@@ -318,8 +322,8 @@ func showKept(core *Core, key string) (*keptDetail, string) {
 		return nil, err.Error()
 	}
 	held, ok := Str(Path(document, "key"))
-	if !ok {
-		return nil, "Kept reply response missing key."
+	if !ok || held != key {
+		return nil, "Core did not return the requested kept message."
 	}
 	text, ok := Str(Path(document, "text"))
 	if !ok {
@@ -336,7 +340,7 @@ func removeKept(core *Core, key string) string {
 	if err != nil {
 		return err.Error()
 	}
-	if Path(document, "removed") != true {
+	if Path(document, "removed") != true || Path(document, "key") != key {
 		return "Core did not confirm removing the kept reply."
 	}
 	return ""
@@ -440,7 +444,62 @@ func (a *boardApp) ownsKeepReplyKey() bool {
 	return projection != nil && projection.focused
 }
 
+func (r *renderedTranscript) keepTarget(line int) *keepableReply {
+	if items := visibleKeepable(r.keepable, line, line+1); len(items) > 0 {
+		return &items[0]
+	}
+	return nil
+}
+
+func (r *renderedTranscript) keepKeyAt(line int) string {
+	if item := r.keepTarget(line); item != nil {
+		if item.response != "" {
+			return item.response
+		}
+		return item.key
+	}
+	return ""
+}
+
+func (a *boardApp) selectedKeepKey() string {
+	sel := a.conversation.selection
+	if sel == nil || sel.message == "" || !a.keepMessageCapable() || a.kept.focused || a.conversation.screenMode || !a.kept.owns(sel.key.agent) {
+		return ""
+	}
+	r := a.activeRendered(sel.key)
+	target := a.conversationTarget()
+	if r == nil || target == nil || sel.target != *target {
+		return ""
+	}
+	first, last := sel.lines()
+	item := r.keepTarget(first)
+	if item == nil || last >= item.end || r.keepKeyAt(first) != sel.message {
+		return ""
+	}
+	return item.key
+}
+
+func (a *boardApp) keepLabel(key string) string {
+	if a.kept.holds(key) {
+		return "Unkeep message"
+	}
+	return "Keep message"
+}
+
 func (a *boardApp) toggleKeepReply() {
+	if a.input == nil && a.focused() == PaneReplies {
+		if key := a.selectedKeepKey(); key != "" {
+			member := a.conversation.selection.key.agent
+			if a.kept.holds(key) {
+				a.keptRemove(member, key)
+			} else {
+				a.keptAdd(member, key)
+			}
+		} else {
+			a.say("Select one of your sent messages or an agent reply in Talk.")
+		}
+		return
+	}
 	switch {
 	case !a.ownsKeepReplyKey():
 		a.say("Keep reply is only available while composing a one-to-one Talk message.")
@@ -453,23 +512,27 @@ func (a *boardApp) toggleKeepReply() {
 }
 
 func (a *boardApp) keptShow(member, key string) {
-	a.submit("Loading kept reply…", func(core *Core) func(*boardApp) {
+	a.submit("Loading kept message…", func(core *Core) func(*boardApp) {
 		detail, failure := showKept(core, key)
 		return func(a *boardApp) { a.finishedKeptShow(member, detail, failure) }
 	})
 }
 
 func (a *boardApp) keptRemove(member, key string) {
-	a.submit("Removing kept reply…", func(core *Core) func(*boardApp) {
+	a.submit("Removing kept message…", func(core *Core) func(*boardApp) {
 		failure := removeKept(core, key)
 		return func(a *boardApp) { a.finishedKeptRemove(member, key, failure) }
 	})
 }
 
 func (a *boardApp) keptAdd(member, key string) {
-	a.submit("Keeping reply…", func(core *Core) func(*boardApp) {
+	progress := "Keeping reply…"
+	if strings.HasPrefix(key, "msg_") {
+		progress = "Keeping message…"
+	}
+	a.submit(progress, func(core *Core) func(*boardApp) {
 		item, err := addKept(core, key)
-		return func(a *boardApp) { a.finishedKeptAdd(member, item, err) }
+		return func(a *boardApp) { a.finishedKeptAdd(member, key, item, err) }
 	})
 }
 
@@ -510,7 +573,9 @@ func (a *boardApp) advanceKeptJump() {
 		return
 	}
 	prefix := "req_"
-	if jump.item.source == keptFromTerminal {
+	if jump.item.source == keptFromSent {
+		prefix = "msg_req_"
+	} else if jump.item.source == keptFromTerminal {
 		prefix = "rsp_"
 	}
 	if strings.HasPrefix(jump.item.key, prefix) && session.rendered != nil {
@@ -539,7 +604,7 @@ func (a *boardApp) advanceKeptJump() {
 	a.kept.jump = nil
 	key := jump.item.key
 	a.kept.selectedKey = &key
-	a.notice = &boardNotice{text: "Original message not found in loaded history. Showing kept reply."}
+	a.notice = &boardNotice{text: "Original not in loaded history. Showing kept message."}
 	if a.kept.expandedKey == nil || *a.kept.expandedKey != key {
 		a.keptShow(jump.item.member, key)
 	}
@@ -621,16 +686,13 @@ func replyEndButton(buffer *tui.Buffer, rows tui.Rect, label string) *tui.Rect {
 }
 
 func (a *boardApp) keepHitsFor(buffer *tui.Buffer, keepable []keepableReply, hovered *string, body tui.Rect, from, to int) []keepHit {
-	if !a.keepMessageCapable() {
+	if !a.keepMessageCapable() || a.kept.picker != nil || body.IsEmpty() || a.modalOpen() {
 		return nil
 	}
 	look := a.look
 	mark := clistyle.MarkKeepReply.Glyph(a.glyphs())
 	var hits []keepHit
 	for _, reply := range keepable {
-		if reply.kept {
-			continue
-		}
 		start, end := max(reply.start, from), min(reply.end, to)
 		if start >= end {
 			continue
@@ -638,7 +700,11 @@ func (a *boardApp) keepHitsFor(buffer *tui.Buffer, keepable []keepableReply, hov
 		rows := tui.NewRect(body.X, body.Y+uint16(start-from), body.Width, uint16(end-start))
 		label := " " + mark + " Keep "
 		var button *tui.Rect
-		if reply.end <= to {
+		if reply.kept {
+			// A kept message always has a one-cell removal target in the gutter.
+			button = ptr(tui.NewRect(rows.X, rows.Bottom()-1, 1, 1))
+			buffer.SetString(button.X, button.Y, mark, look.keycap(true))
+		} else if reply.end <= to {
 			button = replyEndButton(buffer, rows, label)
 			if button != nil && button.Width == bodyIndent {
 				label = mark + " "
@@ -655,30 +721,47 @@ func (a *boardApp) keepHitsFor(buffer *tui.Buffer, keepable []keepableReply, hov
 				buffer.SetString(button.X, button.Y, label, look.role(clistyle.RoleText).Patch(look.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold))
 			}
 		}
-		hits = append(hits, keepHit{rows: rows, button: button, key: reply.key})
+		hits = append(hits, keepHit{rows: rows, button: button, key: reply.key, unkeep: reply.kept})
 	}
 	return hits
 }
 
-func (a *boardApp) finishedKeptAdd(member string, item *keptSummary, err *SquadError) {
+// A list read started before a completed mutation cannot undo it.
+func (a *boardApp) cancelStaleKeptRead() {
+	if a.selected.requested != nil {
+		a.selected.revision++
+		a.selected.requested = nil
+	}
+}
+
+func (a *boardApp) finishedKeptAdd(member, key string, item *keptSummary, err *SquadError) {
 	a.kept.picker = nil
 	agent := a.conversationAgentName()
 	if err != nil {
-		if err.Code == "API_INPUT_INVALID" {
+		if strings.HasPrefix(key, "msg_") && err.Code == "KEPT_REPLY_NOT_YOURS" {
+			a.notice = &boardNotice{text: "Only your own sent messages can be kept.", failed: true}
+			return
+		}
+		if err.Code == "API_INPUT_INVALID" && !strings.HasPrefix(key, "msg_") {
 			a.kept.addSupport, a.kept.hover = ptr(false), nil
 		}
 		a.notice = &boardNotice{text: keepRefusal(err, agent), failed: true}
 		return
 	}
-	if item.member != member || !a.kept.addConfirmed(*item) {
+	if item == nil || item.member != member || !a.kept.addConfirmed(*item) {
 		return
 	}
+	a.cancelStaleKeptRead()
 	zone := a.localZone
 	if zone == nil {
 		zone = time.UTC
 	}
+	if item.source == keptFromSent {
+		a.say("✓ Kept your message.")
+		return
+	}
 	clock := timeIn(item.atMS, nowMS(), zone)
-	a.notice = &boardNotice{text: "✓ Kept " + agent + "'s " + clock + " reply. It stays in Kept replies until you unpin it."}
+	a.notice = &boardNotice{text: "✓ Kept " + agent + "'s " + clock + " reply. It stays in Kept until you unpin it."}
 }
 
 func (a *boardApp) finishedKeptShow(member string, detail *keptDetail, failure string) {
@@ -689,7 +772,7 @@ func (a *boardApp) finishedKeptShow(member string, detail *keptDetail, failure s
 		a.notice = &boardNotice{text: failure, failed: true}
 		return
 	}
-	if a.kept.selectedKey == nil || *a.kept.selectedKey != detail.key {
+	if detail == nil || detail.member != member || a.kept.selectedKey == nil || *a.kept.selectedKey != detail.key {
 		return
 	}
 	key := detail.key
@@ -709,7 +792,8 @@ func (a *boardApp) finishedKeptRemove(member, key, failure string) {
 		}
 	}
 	if a.kept.removeConfirmed(member, key) {
-		text := "Unpinned kept reply."
+		a.cancelStaleKeptRead()
+		text := "Unpinned message."
 		if found {
 			text = "Unpinned \"" + unpinExcerpt(excerpt) + "\"."
 		}
@@ -733,7 +817,11 @@ func (a *boardApp) keptRepliesKey(key tui.KeyEvent) bool {
 	code := key.Code
 	if !a.kept.focused {
 		show := code.Kind == tui.KeyUp && a.scrollOffset(PaneReplies) == 0 || code.Kind == tui.KeyEnter && a.kept.collapsedHit != nil
-		return show && plain && a.kept.show()
+		if show && plain && a.kept.show() {
+			a.conversation.selection = nil
+			return true
+		}
+		return false
 	}
 	switch {
 	case code.Kind == tui.KeyUp && plain, code.Kind == tui.KeyDown && plain:
@@ -795,6 +883,7 @@ func (a *boardApp) keptRepliesMouse(event tui.MouseEvent) bool {
 		if !hit {
 			return false
 		}
+		a.focus = 1
 		a.kept.focused, a.kept.selectedKey, a.kept.unpinFocused = true, &key, action == keptUnpin
 		switch action {
 		case keptUnpin:
@@ -830,9 +919,10 @@ func (a *boardApp) keptRepliesMouse(event tui.MouseEvent) bool {
 	return false
 }
 
-// keepClick is a press on the hovered reply's keep button.
+// Only the last painted button can mutate a pin. A refresh may already
+// have changed its state before the next paint.
 func (a *boardApp) keepClick(event tui.MouseEvent) bool {
-	if !left(event, tui.MouseDown) || !a.keepMessageCapable() {
+	if !left(event, tui.MouseDown) || !a.keepMessageCapable() || a.modalOpen() || a.kept.picker != nil || a.loading {
 		return false
 	}
 	at := tui.Position{X: event.Column, Y: event.Row}
@@ -840,9 +930,24 @@ func (a *boardApp) keepClick(event tui.MouseEvent) bool {
 	if !ok {
 		return false
 	}
+	if sel := a.conversation.selection; sel != nil && sel.control != nil && sel.control.bounds.Contains(at) {
+		return false
+	}
 	for _, hit := range a.kept.keepHits {
-		if hit.button != nil && hit.button.Contains(at) && a.kept.hover != nil && *a.kept.hover == hit.key {
-			a.keptAdd(member, hit.key)
+		if hit.button != nil && hit.button.Contains(at) {
+			if !hit.unkeep && (a.kept.hover == nil || *a.kept.hover != hit.key) {
+				// The final-line button has geometry even while hidden.
+				return false
+			}
+			if !a.kept.owns(member) || hit.unkeep != a.kept.holds(hit.key) {
+				return true
+			}
+			if hit.unkeep {
+				a.keptRemove(member, hit.key)
+			} else {
+				a.keptAdd(member, hit.key)
+			}
+			a.kept.hover = nil
 			return true
 		}
 	}
@@ -869,6 +974,9 @@ func (a *boardApp) openKeepPicker() {
 			keepable := session.rendered.keepable
 			for index := len(keepable) - 1; index >= 0 && len(rows) < 8; index-- {
 				reply := keepable[index]
+				if reply.sent {
+					continue
+				}
 				clock := ""
 				if reply.atMS != nil {
 					clock = timeIn(*reply.atMS, nowMS(), zone)
@@ -950,7 +1058,10 @@ func paintKeepPicker(buffer *tui.Buffer, picker *keepPicker, body tui.Rect, look
 		text := head + fit(row.excerpt, room) + suffix
 		lines = append(lines, boxed([]tui.Span{tui.StyledSpan(fit(text, inner), style)}, style))
 	}
-	lines = append(lines, boxed(nil, look.role(clistyle.RoleText)),
+	if len(picker.rows)+4 <= int(area.Height) {
+		lines = append(lines, boxed(nil, look.role(clistyle.RoleText)))
+	}
+	lines = append(lines,
 		boxed([]tui.Span{tui.StyledSpan("↑↓ choose  ⏎ keep  Esc close", look.role(clistyle.RoleDim))}, look.role(clistyle.RoleText)),
 		tui.LineFromSpans(tui.StyledSpan("└", border), tui.StyledSpan(strings.Repeat("─", int(area.Width)-2), border), tui.StyledSpan("┘", border)))
 	shown := int(area.Height)
@@ -985,6 +1096,9 @@ func paintKeptRule(buffer *tui.Buffer, area tui.Rect, title, note string, look L
 // a five-cell indent, fences as their strips.
 func (a *boardApp) keptExpandedLines(detail *keptDetail, memberName string, width uint16, now uint64) ([]tui.Line, [][]paintedLink) {
 	const indent = 5
+	if detail.source == keptFromSent {
+		memberName = "You"
+	}
 	look := a.look
 	bodyWidth := max(int(width)-indent, 1)
 	lines := []tui.Line{tui.StyledLine(fit("     "+sanitize(memberName)+" · "+a.clock.age(now, detail.atMS), int(width)), look.role(clistyle.RoleMuted))}
@@ -1018,7 +1132,7 @@ func (a *boardApp) paintKeptReplies(buffer *tui.Buffer, body tui.Rect, member st
 	}
 	if a.kept.collapsed {
 		area := tui.NewRect(body.X, body.Y, body.Width, 1)
-		paintKeptRule(buffer, area, "▸ Kept replies · "+itoa(len(a.kept.items)), "⏎ show", look)
+		paintKeptRule(buffer, area, "▸ Kept · "+itoa(len(a.kept.items)), "⏎ show", look)
 		if interactive {
 			a.kept.collapsedHit = &area
 		}
@@ -1060,12 +1174,17 @@ func (a *boardApp) paintKeptReplies(buffer *tui.Buffer, body tui.Rect, member st
 		note = "⏎ jump · Space collapse · x unpin"
 	}
 	keepMark := clistyle.MarkKeepReply.Glyph(a.glyphs())
-	paintKeptRule(buffer, tui.NewRect(keptArea.X, keptArea.Y, keptArea.Width, 1), keepMark+" Kept replies", note, look)
+	paintKeptRule(buffer, tui.NewRect(keptArea.X, keptArea.Y, keptArea.Width, 1), keepMark+" Kept", note, look)
 	unpinLabel := " " + keepMark + " unpin "
 	unpinWidth := clistyle.DisplayWidth(unpinLabel)
 	y := keptArea.Y + 1
 	var paintedLinks [][]paintedLink
-	for _, item := range a.kept.items[:visible] {
+	first := 0
+	if key := a.kept.selectedKey; key != nil {
+		at := slices.IndexFunc(a.kept.items, func(item keptSummary) bool { return item.key == *key })
+		first = max(0, at-visible+1)
+	}
+	for _, item := range a.kept.items[first : first+visible] {
 		row := tui.NewRect(keptArea.X, y, keptArea.Width, 1)
 		selected := a.kept.selectedKey != nil && *a.kept.selectedKey == item.key
 		expanded := a.kept.expandedKey != nil && *a.kept.expandedKey == item.key
@@ -1078,7 +1197,11 @@ func (a *boardApp) paintKeptReplies(buffer *tui.Buffer, body tui.Rect, member st
 		if showUnpin {
 			budget = max(int(row.Width)-(unpinWidth+2), 0)
 		}
-		text := fit(marker+a.clock.age(now, item.atMS)+"  "+sanitize(item.excerpt), budget)
+		sender := sanitize(memberName)
+		if item.source == keptFromSent {
+			sender = "You"
+		}
+		text := fit(marker+strings.TrimSpace(fit(sender, max(3, budget/3)))+" · "+a.clock.age(now, item.atMS)+"  "+singleLine(item.excerpt), budget)
 		style := look.role(clistyle.RoleText)
 		switch {
 		case selected && a.kept.focused && !a.kept.unpinFocused:
@@ -1134,17 +1257,17 @@ func (a *boardApp) paintKeptReplies(buffer *tui.Buffer, body tui.Rect, member st
 	return tui.NewRect(body.X, body.Y+total, body.Width, body.Height-total)
 }
 
-// keepHover is the reply under the pointer that a press could keep.
+// keepHover tracks the visible message under the pointer.
 func (a *boardApp) keepHover(event tui.MouseEvent) {
 	a.kept.hover = nil
 	if !a.keepMessageCapable() {
 		return
 	}
 	at := tui.Position{X: event.Column, Y: event.Row}
-	for _, hit := range a.kept.keepHits {
+	for i := range a.kept.keepHits {
+		hit := &a.kept.keepHits[i]
 		if hit.rows.Contains(at) {
-			key := hit.key
-			a.kept.hover = &key
+			a.kept.hover = &hit.key
 			return
 		}
 	}

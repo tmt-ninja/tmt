@@ -2,11 +2,14 @@ package storage
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -237,5 +240,80 @@ func TestAddKeptReplyKeepsReceivedAnswersUnderTheNativeRules(t *testing.T) {
 		if _, err := store.AddKeptReply(ctx, bindingOwnerID, key, keptAtMs); !errors.Is(err, errInvalidKeptReply) {
 			t.Fatalf("noncanonical add key %q: %v", key, err)
 		}
+	}
+}
+
+func TestKeptSentMessageSurvivesExpiryAndReopen(t *testing.T) {
+	parallelStorageFixture(t)
+	s, answer := keptReplyFixture(t)
+	ctx := t.Context()
+	key := "msg_" + string(keptRequestID)
+	if got, err := s.AddKeptReply(ctx, keptOutsideOwner, key, keptAtMs); err != nil || got.Outcome != core.KeptReplyAddNotYours {
+		t.Fatalf("other owner %+v %v", got, err)
+	}
+	got, err := s.AddKeptReply(ctx, bindingOwnerID, key, keptAtMs)
+	if err != nil || got.Item == nil || got.Item.Source != core.KeptReplySent || got.Item.MemberID != bindingOtherID || got.Item.Key != key || got.Item.AtMs != keptAtMs {
+		t.Fatalf("pin %+v %v", got, err)
+	}
+	editResumeFixture(t, s, "UPDATE request_attempts SET message_text=NULL,message_bytes=NULL WHERE request_id=?", keptRequestID)
+	root := home.Root{Dir: filepath.Dir(s.path), Database: s.path}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if detail, err := s.ReadKeptReply(ctx, bindingOwnerID, key); err != nil || detail == nil || detail.Text != inboxRequest(keptRequestID).Message || detail.Truncated {
+		t.Fatalf("snapshot %+v %v", detail, err)
+	}
+	if again, err := s.AddKeptReply(ctx, bindingOwnerID, key, keptAtMs+1); err != nil || !reflect.DeepEqual(again, got) {
+		t.Fatalf("repeat %+v %v", again, err)
+	}
+	member := bindingOtherID
+	page, err := s.ListKeptReplies(ctx, bindingOwnerID, &member, nil, 64)
+	if err != nil || len(page.Items) != 4 || !slices.Contains(page.Items, *got.Item) {
+		t.Fatalf("list %+v %v", page, err)
+	}
+	if ok, err := s.RemoveKeptReply(ctx, keptOutsideOwner, key); err != nil || ok {
+		t.Fatalf("other removal %v %v", ok, err)
+	}
+	if ok, err := s.RemoveKeptReply(ctx, bindingOwnerID, key); err != nil || !ok {
+		t.Fatalf("remove %v %v", ok, err)
+	}
+	if detail, err := s.ReadKeptReply(ctx, bindingOwnerID, string(keptRequestID)); err != nil || detail == nil || detail.Text != answer {
+		t.Fatalf("independent answer %+v %v", detail, err)
+	}
+	if got, err := s.AddKeptReply(ctx, bindingOwnerID, key, keptAtMs+1); err != nil || got.Outcome != core.KeptReplyAddNotFound {
+		t.Fatalf("expired %+v %v", got, err)
+	}
+}
+
+func TestKeptSentSharesAnswerBudget(t *testing.T) {
+	parallelStorageFixture(t)
+	s, _ := keptReplyFixture(t)
+	ctx := t.Context()
+	// The fixture starts with one request answer, a passthrough and a terminal pin.
+	editResumeFixture(t, s, `WITH RECURSIVE pins(n) AS (VALUES(10) UNION ALL SELECT n+1 FROM pins WHERE n<69)
+ INSERT INTO recent_responses(sequence,identity_id,text,ended_ms,provider,truncated,expires_ms,original_bytes,kept_owner_identity_id,ordinary_dropped)
+ SELECT n,?,'pin',?,'codex',0,?,3,?,0 FROM pins`, bindingOtherID, keptAtMs, keptAtMs+1, bindingOwnerID)
+	pin := func(request core.RequestID, want core.KeptReplyAddOutcome) {
+		t.Helper()
+		got, err := s.AddKeptReply(ctx, bindingOwnerID, "msg_"+string(request), keptAtMs)
+		if err != nil || got.Outcome != want {
+			t.Fatalf("pin %s = %s %v, want %s", request, got.Outcome, err, want)
+		}
+	}
+	pin(keptRequestID, core.KeptReplyAdded)
+	pin(keptCaptureID, core.KeptReplyAddFull)
+	pin(keptRequestID, core.KeptReplyAdded)
+	if ok, err := s.RemoveKeptReply(ctx, bindingOwnerID, "rsp_10"); err != nil || !ok {
+		t.Fatalf("unpin %v %v", ok, err)
+	}
+	pin(keptCaptureID, core.KeptReplyAdded)
+	page, err := s.ListKeptReplies(ctx, bindingOwnerID, nil, nil, 64)
+	if err != nil || len(page.Items) != 64 || page.NextBefore != nil {
+		t.Fatalf("budget = %d %v", len(page.Items), err)
 	}
 }

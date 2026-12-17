@@ -132,3 +132,42 @@ func TestKPicksARecentReplyAndEnterKeepsItThroughCore(t *testing.T) {
 		t.Fatal("Esc closes the picker")
 	}
 }
+
+func TestOldCoreSentRefusalPreservesAnswerPicker(t *testing.T) {
+	a := keepCase(t, "kept-reply-keep-hover", boardLooks()[0].look)
+	a.finishedKeptAdd(sceneMember, "msg_req_12345678-1111-4111-8111-111111111111", nil, newError("API_INPUT_INVALID", "unsupported key"))
+	if a.notice == nil || !a.notice.failed || !a.keepMessageCapable() {
+		t.Fatal("older Core should refuse only the sent pin")
+	}
+	a.key(tui.KeyEvent{Code: tui.CharKey('K'), Modifiers: tui.KeyModShift, Kind: tui.KeyPress})
+	if a.kept.picker == nil {
+		t.Fatal("lost existing answer picker")
+	}
+}
+
+func TestKeepPickerShowsLegacyCaptureAndPreservesScrollHint(t *testing.T) {
+	for _, theme := range boardLooks() {
+		t.Run(theme.name, func(t *testing.T) {
+			app := keepCase(t, "kept-reply-keep-picker", theme.look)
+			rows := app.kept.picker.rows
+			if len(rows) != 5 || rows[0].key != "person" || rows[0].excerpt != timelineA || rows[1].key != "rsp-3" {
+				t.Fatalf("expected one restored capture followed by four committed answers, got %+v", rows)
+			}
+			draw := func() *tui.Buffer {
+				buf := tui.EmptyBuffer(tui.NewRect(0, 0, 100, 36))
+				app.renderFrame(buf)
+				return buf
+			}
+			frame := draw()
+			for _, text := range []string{timelineA, "Answer 0:", "Esc close", "26 more ↑ · PgUp"} {
+				if !bufferContains(frame, text) {
+					t.Fatalf("picker obscures %q", text)
+				}
+			}
+			pressKey(app, tui.KeyEsc, 0)
+			if app.kept.picker != nil || !bufferContains(draw(), "26 more ↑ · PgUp") {
+				t.Fatal("closing picker lost scroll position")
+			}
+		})
+	}
+}
