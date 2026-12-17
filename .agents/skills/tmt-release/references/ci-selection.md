@@ -96,8 +96,11 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-On full native scope `Go checks` runs formatting, vet, builds, script tests and
-the pre-merge standalone smoke. PRs and merge groups test the shipped
+Full-scope PRs run Go formatting, vet, builds, standalone smoke and script tests
+after the shell and release suites on the same worker. A suite failure still lets
+Go run. The `Unit tests` gate requires the worker and all three Go steps to pass.
+Merge groups and main retain the separate `Go checks` job, with standalone smoke
+only before merge. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
 [`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
 goroutine owners from `concurrentPackages` and targeted CLI, storage and Remote

@@ -560,7 +560,7 @@ jobs:
         continue-on-error: true
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
-        with:
+        with: &go-cache-inputs
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
@@ -934,12 +934,16 @@ jobs:
     if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && !contains(needs.changes.outputs.reused, '|unit-release|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      go_checks: ${{ steps.pr-go-build.outcome == 'success' && steps.pr-go-smoke.outcome == 'success' && steps.pr-go-scripts.outcome == 'success' && 'success' || 'incomplete' }}
     steps:
       - uses: actions/checkout@v4
+        id: unit-checkout
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tooling
       - name: Install dependencies
+        id: unit-deps
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
       # Resolve rust/rust-toolchain.toml once before both strict Cargo fixtures start.
@@ -964,16 +968,21 @@ jobs:
           if-no-files-found: warn
 
       - name: Install zsh for the documented shell contracts
+        id: unit-zsh
+        if: ${{ success() || (!cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native_scope == 'full' && steps.unit-deps.outcome == 'success') }}
         uses: ./.github/actions/apt-install
         with:
           packages: zsh
       - name: Download the native selector input
+        id: unit-runtime
+        if: ${{ success() || (!cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native_scope == 'full' && steps.unit-zsh.outcome == 'success') }}
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
         with:
           name: runtime-x86_64-unknown-linux-musl
           path: rust/target/debug
       - name: Run shell onboarding contracts
+        if: ${{ success() || (!cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native_scope == 'full' && steps.unit-runtime.outcome == 'success') }}
         working-directory: typescript
         env:
           UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-shell
@@ -993,12 +1002,67 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+      # Full PRs share this runner. A failing shell or release suite must not skip Go.
+      - name: Set up Go for full PR checks
+        id: pr-go
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native_scope == 'full' && steps.unit-checkout.outcome == 'success' }}
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Restore Go modules and build cache for PR checks
+        if: ${{ !cancelled() && steps.pr-go.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with: *go-cache-inputs
+      - name: Format, vet every flavour and build
+        id: pr-go-build
+        if: ${{ !cancelled() && steps.pr-go.outcome == 'success' }}
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: &go-format-build |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go vet -tags nativecompat ./...
+          go vet -tags nativecompat,trial ./...
+          go test -count=1 -run '^TestTrialSchemaPinsMatchNativeSources$' ./internal/adapters/storage
+          go build ./...
+          go build -tags nativecompat ./...
+      - name: Standalone smoke
+        id: pr-go-smoke
+        if: ${{ !cancelled() && steps.pr-go.outcome == 'success' }}
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        shell: bash
+        run: &go-smoke |
+          # Exercise the isolated binary without the shipped version injection.
+          tests='TestVersionWithoutInjectionIsTheFlavorDevVersion|TestDefaultRootIsolatedFlavorIgnoresLegacyRoots|TestChildEnvPinsTheIsolatedRoot'
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -v -count=1 -timeout 2m \
+            -run "^($tests)$" ./internal/cli ./internal/home | tee "$RUNNER_TEMP/standalone.log"
+          for name in ${tests//|/ }; do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
+          done
+      - name: Go script tests
+        id: pr-go-scripts
+        if: ${{ !cancelled() && steps.pr-go.outcome == 'success' }}
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: &go-scripts |
+          python3 -I scripts/race-shards-test.py
+          node --test scripts/go-dist-plan.test.mjs
+          node --test scripts/colab-parity-identities.test.mjs
+
   # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
   # legs, which run on dispatch only until phase 2 deletes them.
   go-checks:
     name: Go checks
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|go-checks|')
+    if: github.event_name != 'pull_request' && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|go-checks|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -1016,32 +1080,15 @@ jobs:
           cache: false
       - *go-cache-restore
       - name: Format, vet every flavour and build
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-          go vet ./...
-          go vet -tags nativecompat ./...
-          go vet -tags nativecompat,trial ./...
-          go test -count=1 -run '^TestTrialSchemaPinsMatchNativeSources$' ./internal/adapters/storage
-          go build ./...
-          go build -tags nativecompat ./...
+        run: *go-format-build
       - name: Standalone smoke
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group'
         shell: bash
-        run: |
-          # Exercise the isolated binary without the shipped version injection.
-          tests='TestVersionWithoutInjectionIsTheFlavorDevVersion|TestDefaultRootIsolatedFlavorIgnoresLegacyRoots|TestChildEnvPinsTheIsolatedRoot'
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -v -count=1 -timeout 2m \
-            -run "^($tests)$" ./internal/cli ./internal/home | tee "$RUNNER_TEMP/standalone.log"
-          for name in ${tests//|/ }; do
-            grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
-          done
+        run: *go-smoke
       - name: Go script tests
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
         # Colab parity identities; go.yml also checks them on dispatch.
-        run: |
-          python3 -I scripts/race-shards-test.py
-          node --test scripts/go-dist-plan.test.mjs
-          node --test scripts/colab-parity-identities.test.mjs
+        run: *go-scripts
 
   go-tests:
     name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
@@ -1172,13 +1219,22 @@ jobs:
         env:
           SCOPE: ${{ needs.changes.outputs.native_scope }}
           GO_SELECTED: ${{ needs.changes.outputs.go_tests }}
+          PR_GO_CHECKS: ${{ needs.unit-release.outputs.go_checks }}
+          PR_WORKER: ${{ needs.unit-release.result }}
           GO_CHECKS: ${{ needs.go-checks.result == 'skipped' && contains(needs.changes.outputs.reused, '|go-checks|') && 'success' || needs.go-checks.result }}
           GO_TESTS: ${{ needs.go-tests.result }}
           GO_RACE: ${{ needs.go-race.result }}
           EVENT: ${{ github.event_name }}
         run: |
           case "$SCOPE:$GO_SELECTED" in
-            full:true) checks=success; tests=success ;;
+            full:true)
+              checks=success; tests=success
+              if [[ "$EVENT" == pull_request ]]; then
+                checks=skipped
+                [[ "$PR_WORKER" == success && "$PR_GO_CHECKS" == success ]] || {
+                  echo "::error::Full PR worker $PR_WORKER, Go checks $PR_GO_CHECKS"; exit 1; }
+              fi
+              ;;
             ops:true) checks=skipped; tests=success ;;
             ops:false) checks=skipped; tests=skipped ;;
             *) echo "::error::Unexpected Go selection $SCOPE:$GO_SELECTED"; exit 1 ;;

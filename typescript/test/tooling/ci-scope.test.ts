@@ -3991,8 +3991,35 @@ describe('required CI gate', () => {
     expect(warm).toContain('go build -o /dev/null ./cmd/tmt');
     expect(warm).toContain('go build -tags nativecompat -o /dev/null ./cmd/tmt');
     expect(race.indexOf(warm)).toBeLessThan(race.indexOf('scripts/race-shards.py concurrent'));
-    const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
-    expect(smoke).toContain(`if: ${beforeMerge}`);
+    const shared = job('unit-release');
+    expect(checks).toContain(
+      "if: github.event_name != 'pull_request' && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+    );
+    expect(checks).toContain("if: github.event_name == 'merge_group'");
+    expect(shared).toContain(
+      "!cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.native_scope == 'full' && steps.unit-checkout.outcome == 'success'"
+    );
+    expect(shared.indexOf('id: pr-go\n')).toBeGreaterThan(
+      shared.indexOf('Preserve shell contract evidence')
+    );
+    expect(shared).toContain('with: *go-cache-inputs');
+    expect(job('native-clippy')).toContain('with: &go-cache-inputs');
+    for (const [id, anchor] of [
+      ['build', 'format-build'],
+      ['smoke', 'smoke'],
+      ['scripts', 'scripts'],
+    ]) {
+      const step = shared.split(`id: pr-go-${id}\n`)[1]!.split('\n      - ')[0]!;
+      expect(step).toContain("if: ${{ !cancelled() && steps.pr-go.outcome == 'success' }}");
+      expect(step).toContain('working-directory: go');
+      expect(step).toContain("CGO_ENABLED: '0'");
+      expect(step).toContain(`run: &go-${anchor} |`);
+      expect(checks).toContain(`run: *go-${anchor}`);
+    }
+    expect(shared).toContain(
+      "go_checks: ${{ steps.pr-go-build.outcome == 'success' && steps.pr-go-smoke.outcome == 'success' && steps.pr-go-scripts.outcome == 'success' && 'success' || 'incomplete' }}"
+    );
+    const smoke = shared.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
     expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');
     expect(smoke).toContain('TestChildEnvPinsTheIsolatedRoot');
     expect(smoke).toContain('TestVersionWithoutInjectionIsTheFlavorDevVersion');
@@ -4121,6 +4148,8 @@ describe('required CI gate', () => {
     for (const [variable, expression] of [
       ['GO_SELECTED', 'needs.changes.outputs.go_tests'],
       ['GO_CHECKS', 'needs.go-checks.result'],
+      ['PR_GO_CHECKS', 'needs.unit-release.outputs.go_checks'],
+      ['PR_WORKER', 'needs.unit-release.result'],
       ['GO_TESTS', 'needs.go-tests.result'],
       ['GO_RACE', 'needs.go-race.result'],
     ]) {
@@ -4136,17 +4165,36 @@ describe('required CI gate', () => {
       selected: string,
       checks: string,
       ordinary: string,
-      race: string
+      race: string,
+      event = 'merge_group',
+      worker = 'success',
+      combined = ''
     ) =>
       spawnSync('bash', ['-ec', script], {
         env: {
           SCOPE: scope,
           GO_SELECTED: selected,
+          EVENT: event,
+          PR_WORKER: worker,
+          PR_GO_CHECKS: combined,
           GO_CHECKS: checks,
           GO_TESTS: ordinary,
           GO_RACE: race,
         },
       }).status === 0;
+    const fullPr = (worker: string, combined: string) =>
+      passes('full', 'true', 'skipped', 'success', 'success', 'pull_request', worker, combined);
+    expect(fullPr('success', 'success')).toBe(true);
+    for (const bad of ['', 'incomplete', 'failure', 'skipped', 'cancelled']) {
+      expect(fullPr(bad, 'success')).toBe(false);
+      expect(fullPr('success', bad)).toBe(false);
+    }
+    for (const event of ['push', 'merge_group']) {
+      expect(
+        passes('full', 'true', 'skipped', 'success', 'success', event, 'success', 'success')
+      ).toBe(false);
+    }
+    expect(passes('ops', 'true', 'skipped', 'success', 'success', 'pull_request')).toBe(true);
     expect(passes('full', 'true', 'success', 'success', 'success')).toBe(true);
     expect(passes('full', 'false', 'success', 'skipped', 'skipped')).toBe(false);
     expect(passes('ops', 'false', 'skipped', 'skipped', 'skipped')).toBe(true);
