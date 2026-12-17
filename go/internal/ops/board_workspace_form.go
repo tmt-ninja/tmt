@@ -458,7 +458,12 @@ func (d *workspaceDraft) reviewText() string {
 		if d.losesLead {
 			outcome += " " + op.room.name + " loses its lead."
 		}
-		if timers, ok := d.timerOutcome(); ok {
+		timers, ok := d.timerOutcome()
+		// Leaving always pauses the member's timers here, counted or not.
+		if d.offerDelete && d.timerImpact == nil {
+			timers = "Any timers it has in " + op.room.name + " pause until resumed."
+		}
+		if ok {
 			outcome += " " + timers
 		}
 		lines = append(lines, outcome)
