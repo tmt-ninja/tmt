@@ -72,10 +72,17 @@
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
 }
+/* The rows share one set of columns: the list's sizer is the grid and each row a subgrid, so names,
+   versions and descriptions line up; the name and version keep their width first and only the
+   description gives way. */
+.design-library-options [cmdk-list-sizer] {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+}
 .design-library-option {
   display: grid;
-  /* The name and version keep their width first; only the description gives way. */
-  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   gap: var(--tmt-ui-space-s);
   align-items: baseline;
 }
