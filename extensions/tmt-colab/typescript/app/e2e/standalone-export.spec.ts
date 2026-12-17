@@ -770,6 +770,8 @@ test('a release with libraries at exactly the total binds and draws in the frame
     })),
   );
   const source = `<meta name="tmt-ds" content="local@1.0.0#${release.hash}"><local-wide></local-wide>`;
+  await servePageRuntime(page);
+  await page.goto('/');
   await page.evaluate(
     async ({ source, release }) => {
       const path = '/src/renderer.ts';
