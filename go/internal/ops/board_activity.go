@@ -233,6 +233,7 @@ func activityRole(state string) clistyle.Role {
 // activityProjection is a member's STATE spans in width cells: the glyph,
 // the activity words, then the task when it fits.
 func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, width int) (primary []tui.Span, task *tui.Span, todo *tui.Span) {
+	label = a.withWorkingTool(row.Target.Identity, label)
 	if width == 0 {
 		return nil, nil, a.todoSpan(row, 0, width)
 	}
@@ -375,4 +376,17 @@ var _ = strings.Repeat
 func (a *boardApp) activityStale() bool {
 	snapshot := a.snapshot()
 	return snapshot == nil || snapshot.Roster.Observation != ObservationComplete
+}
+
+// withWorkingTool names a working agent's running tool after its turn age
+// (#8040).
+func (a *boardApp) withWorkingTool(identity string, label activityLabel) activityLabel {
+	if tool := a.workingToolOf(identity); tool != nil && label.state == "working" {
+		age := "· " + singleLine(tool.name)
+		if label.age != nil {
+			age = *label.age + " " + age
+		}
+		label.age = &age
+	}
+	return label
 }

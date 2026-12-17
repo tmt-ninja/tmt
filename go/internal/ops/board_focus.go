@@ -232,6 +232,12 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if selected.Kind == TargetMember {
 		content = a.paintKeptReplies(buffer, content, selected.Identity, retained == nil)
 	}
+	// The working status line (#8040) is pinned to the transcript area's
+	// last row, above the composer, whatever the reader has scrolled to.
+	if status := a.workingStatusFor(*recipient); status != "" && content.Height >= 2 {
+		content.Height--
+		paintWorkingStatus(buffer, tui.NewRect(content.X, content.Bottom(), content.Width, 1), status, look)
+	}
 	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
 	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
 	if admitted {
