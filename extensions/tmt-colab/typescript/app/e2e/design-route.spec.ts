@@ -1599,12 +1599,12 @@ test('Design library proposals wait for the owner to add or decline them', async
         await pickSystem(page, 'Acme');
         await page.getByRole('button', { name: 'Libraries', exact: true }).click();
         const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
-        const proposed = libraries.getByRole('list', { name: 'Proposed libraries' });
+        const proposed = libraries.getByRole('region', { name: 'Proposed by agents' });
         await expect(proposed.getByRole('listitem')).toHaveCount(2);
         // The proposer's label is text: its markup is shown, not drawn.
-        await expect(proposed.getByRole('listitem').first()).toContainText(
-          '@radix-ui/react-checkbox@1.3.3 as checkbox · proposed by <b>gui-1</b>',
-        );
+        const first = proposed.getByRole('listitem').first();
+        await expect(first).toContainText('@radix-ui/react-checkbox@1.3.3 as checkbox');
+        await expect(first).toContainText('proposed by <b>gui-1</b>');
         await expect(proposed.locator('b')).toHaveCount(0);
         await capture(page, `library-proposals-${width}-${theme}.png`);
 
@@ -1652,26 +1652,35 @@ test('Design library autocomplete suggests packages and versions', async ({ brow
         const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
         const entry = libraries.getByRole('textbox', { name: 'Package and exact version' });
         await entry.fill('mui');
-        const suggestions = libraries.getByRole('list', { name: 'Package suggestions' });
-        await expect(suggestions.getByRole('listitem')).toHaveCount(2);
-        await expect(suggestions.getByRole('listitem').first()).toContainText(
-          '7.3.4 · <i>React</i> components that implement Material Design.',
+        const suggestions = libraries.getByRole('listbox', { name: 'Package suggestions' });
+        const options = suggestions.getByRole('option');
+        await expect(options).toHaveCount(2);
+        await expect(options.first()).toContainText('@mui/material');
+        await expect(options.first()).toContainText(
+          '<i>React</i> components that implement Material Design.',
         );
         await expect(suggestions.locator('i')).toHaveCount(0);
         await capture(page, `library-suggestions-${width}-${theme}.png`);
 
-        await suggestions.getByRole('button', { name: 'Use @mui/material', exact: true }).click();
+        // Arrow keys move through the rows and Enter picks one.
+        await entry.press('ArrowDown');
+        await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+        await entry.press('ArrowUp');
+        await entry.press('Enter');
         await expect(entry).toHaveValue('@mui/material');
         await expect(libraries.getByRole('textbox', { name: 'Library name' })).toHaveValue(
           'material',
         );
-        const versions = libraries.getByRole('group', { name: 'Versions of @mui/material' });
-        await versions.getByRole('button', { name: 'latest 7.3.4', exact: true }).click();
+        // One control: the tags first, then the full list once the owner opens it.
+        const version = libraries.getByRole('combobox', { name: 'Version', exact: true });
+        await version.click();
+        await page.getByRole('option', { name: 'latest · 7.3.4', exact: true }).click();
         await expect(entry).toHaveValue('@mui/material@7.3.4');
-        await versions.getByRole('button', { name: 'All versions', exact: true }).click();
-        await versions.getByRole('combobox', { name: 'All versions' }).selectOption('7.3.3');
-        await expect(entry).toHaveValue('@mui/material@7.3.3');
+        await version.click();
+        await expect(page.getByRole('option', { name: '7.3.3', exact: true })).toBeVisible();
         await capture(page, `library-versions-${width}-${theme}.png`);
+        await page.getByRole('option', { name: '7.3.3', exact: true }).click();
+        await expect(entry).toHaveValue('@mui/material@7.3.3');
         await libraries.getByRole('button', { name: 'Continue', exact: true }).click();
         const confirm = page.getByRole('dialog', { name: 'Confirm library download', exact: true });
         await expect(confirm.getByText('@mui/material@7.3.3', { exact: true })).toBeVisible();

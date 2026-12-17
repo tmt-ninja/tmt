@@ -1,5 +1,19 @@
 import { BrowserAction, BrowserDialog, BrowserField } from '@tmt/browser-ui/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Command,
+  CommandItem,
+  CommandList,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+  UiTheme,
+} from '@tmt/browser-ui/ui';
+import '@tmt/browser-ui/ui.css';
+import { getTheme, subscribeTheme } from './theme.js';
 import {
   validLibraryPackage,
   validUserLibraryAlias,
@@ -79,6 +93,8 @@ export function DesignLibraryDialog({
   const [suggestions, setSuggestions] = useState<DesignLibraryLookupResult['packages']>([]);
   const [picked, setPicked] = useState<string>();
   const [versions, setVersions] = useState<{ tags: [string, string][]; all?: readonly string[] }>();
+  const [versionKey, setVersionKey] = useState<string>();
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
   const canLookup = !!transport.lookupDesignLibrary;
   useEffect(() => {
     const text = input.trim().toLowerCase();
@@ -103,6 +119,7 @@ export function DesignLibraryDialog({
     setSuggestions([]);
     setInput(name);
     setVersions(undefined);
+    setVersionKey(undefined);
     setError(undefined);
     if (!alias)
       setAlias(
@@ -247,48 +264,54 @@ export function DesignLibraryDialog({
           </p>
         ) : (
           <>
+            {pending.length > 0 && (
+              <section aria-labelledby={id + '-proposed'} className="design-library-proposals">
+                <h3 id={id + '-proposed'}>Proposed by agents</h3>
+                <ul>
+                  {pending.map((item) => (
+                    <li key={item.id}>
+                      <span className="design-library-proposal-text">
+                        <span>
+                          {item.package}@{item.version}
+                          {item.alias && (
+                            <>
+                              {' as '}
+                              <code>{item.alias}</code>
+                            </>
+                          )}
+                        </span>
+                        <span className="design-library-secondary">
+                          proposed by {item.proposer}
+                        </span>
+                      </span>
+                      <span className="design-library-proposal-actions">
+                        <BrowserAction
+                          type="button"
+                          variant="secondary"
+                          label={`Add ${item.package}@${item.version}`}
+                          visibleLabel="Add"
+                          disabled={busy}
+                          onActivate={() => fromProposal(item)}
+                        />
+                        <BrowserAction
+                          type="button"
+                          variant="secondary"
+                          label={`Decline ${item.package}@${item.version}`}
+                          visibleLabel="Decline"
+                          disabled={busy}
+                          onActivate={() => void decline(item)}
+                        />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {/* #7828: Tailwind needs no library entry. */}
             <p className="tmt-ui-field-description design-system-dialog-hint">
               Tailwind is built in: mockups use its classes and default palette without adding it
               here.
             </p>
-            {pending.length > 0 && (
-              <ul aria-label="Proposed libraries" className="design-library-proposals">
-                {pending.map((item) => (
-                  <li key={item.id}>
-                    <span>
-                      {item.package}@{item.version}
-                      {item.alias && (
-                        <>
-                          {' as '}
-                          <code>{item.alias}</code>
-                        </>
-                      )}
-                      {' · proposed by '}
-                      {item.proposer}
-                    </span>
-                    <span className="design-library-proposal-actions">
-                      <BrowserAction
-                        type="button"
-                        variant="secondary"
-                        label={`Add ${item.package}@${item.version}`}
-                        visibleLabel="Add"
-                        disabled={busy}
-                        onActivate={() => fromProposal(item)}
-                      />
-                      <BrowserAction
-                        type="button"
-                        variant="secondary"
-                        label={`Decline ${item.package}@${item.version}`}
-                        visibleLabel="Decline"
-                        disabled={busy}
-                        onActivate={() => void decline(item)}
-                      />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
             {libraries.length > 0 && (
               <ul aria-label="Stored libraries">
                 {libraries.map((item) => (
@@ -298,88 +321,96 @@ export function DesignLibraryDialog({
                 ))}
               </ul>
             )}
-            <BrowserField
-              controlId={id + '-package'}
-              label="Package and exact version"
-              renderControl={(props) => (
-                <input
-                  {...props}
-                  value={input}
-                  placeholder="clsx@2.1.1"
-                  maxLength={280}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setInput(event.target.value);
-                    if (picked && !event.target.value.startsWith(picked)) {
-                      setPicked(undefined);
-                      setVersions(undefined);
-                    }
-                  }}
-                />
-              )}
-            />
-            {suggestions && suggestions.length > 0 && (
-              <ul aria-label="Package suggestions" className="design-library-options">
-                {suggestions.map((item) => (
-                  <li key={item.name}>
-                    <BrowserAction
-                      type="button"
-                      variant="secondary"
-                      presentation="compact"
-                      label={`Use ${item.name}`}
-                      visibleLabel={item.name}
-                      onActivate={() => pick(item.name)}
-                    />
-                    <span>
-                      {item.version}
-                      {item.description && ` · ${item.description}`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {picked && versions && (
-              <div
-                role="group"
-                aria-label={`Versions of ${picked}`}
-                className="design-library-versions"
+            {/* #7826: one inline listbox under the field: arrow keys and Enter pick a row. */}
+            <UiTheme theme={theme}>
+              <Command
+                label="Package suggestions"
+                shouldFilter={false}
+                className="design-library-search"
               >
-                {versions.tags.map(([tag, exact]) => (
-                  <BrowserAction
-                    key={tag}
-                    type="button"
-                    variant="secondary"
-                    presentation="compact"
-                    label={`${tag} ${exact}`}
-                    onActivate={() => setInput(`${picked}@${exact}`)}
-                  />
-                ))}
-                {versions.all ? (
-                  <select
-                    aria-label="All versions"
-                    className="tmt-ui-field-control"
-                    value={version && versions.all.includes(version) ? version : ''}
-                    onChange={(event) =>
-                      event.target.value && setInput(`${picked}@${event.target.value}`)
-                    }
-                  >
-                    <option value="">Choose a version</option>
-                    {versions.all.map((exact) => (
-                      <option key={exact} value={exact}>
-                        {exact}
-                      </option>
+                <BrowserField
+                  controlId={id + '-package'}
+                  label="Package and exact version"
+                  renderControl={(props) => (
+                    <input
+                      {...props}
+                      value={input}
+                      placeholder="clsx@2.1.1"
+                      maxLength={280}
+                      autoComplete="off"
+                      onChange={(event) => {
+                        setInput(event.target.value);
+                        if (picked && !event.target.value.startsWith(picked)) {
+                          setPicked(undefined);
+                          setVersions(undefined);
+                        }
+                      }}
+                    />
+                  )}
+                />
+                {suggestions && suggestions.length > 0 && (
+                  <CommandList aria-label="Package suggestions" className="design-library-options">
+                    {suggestions.map((item) => (
+                      <CommandItem
+                        key={item.name}
+                        value={item.name}
+                        className="design-library-option"
+                        onSelect={() => pick(item.name)}
+                      >
+                        <span>{item.name}</span>
+                        <span className="design-library-secondary">{item.version}</span>
+                        <span className="design-library-secondary">{item.description}</span>
+                      </CommandItem>
                     ))}
-                  </select>
-                ) : (
-                  <BrowserAction
-                    type="button"
-                    variant="secondary"
-                    presentation="compact"
-                    label="All versions"
-                    onActivate={() => void allVersions(picked)}
-                  />
+                  </CommandList>
                 )}
-              </div>
+              </Command>
+            </UiTheme>
+            {picked && versions && (
+              <BrowserField
+                controlId={id + '-version'}
+                label="Version"
+                renderControl={(props) => (
+                  <UiTheme theme={theme}>
+                    <Select
+                      value={versionKey ?? ''}
+                      onValueChange={(key) => {
+                        const exact = key.startsWith('tag:')
+                          ? versions.tags.find(([tag]) => 'tag:' + tag === key)?.[1]
+                          : key.slice(2);
+                        if (!exact) return;
+                        setVersionKey(key);
+                        setInput(`${picked}@${exact}`);
+                      }}
+                      // The full list loads only when the owner opens the control.
+                      onOpenChange={(open) => open && !versions.all && void allVersions(picked)}
+                    >
+                      <SelectTrigger {...props} className="tmt:w-full">
+                        <SelectValue placeholder="Choose a version" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {versions.tags.map(([tag, exact]) => (
+                          <SelectItem key={tag} value={'tag:' + tag}>
+                            {tag} · {exact}
+                          </SelectItem>
+                        ))}
+                        <SelectSeparator />
+                        {versions.all ? (
+                          versions.all.map((exact) => (
+                            <SelectItem key={exact} value={'v:' + exact}>
+                              {exact}
+                            </SelectItem>
+                          ))
+                        ) : (
+                          <SelectItem value="loading" disabled>
+                            Loading all versions…
+                          </SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </UiTheme>
+                )}
+              />
             )}
             <BrowserField
               controlId={id + '-alias'}
