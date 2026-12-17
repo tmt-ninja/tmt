@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import sources from '../../../contracts/vectors/design-library-intake/sources.json';
 import { libraryPeers, lowerUserLibrary } from '../src/design-library-lower.js';
+import { USER_LIBRARY_BYTES } from '../../../../../design/systems/compiler.mjs';
 
 const fixtures = new URL('../../../contracts/vectors/design-library-intake/', import.meta.url);
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -79,5 +80,22 @@ describe('Design library peers', () => {
         `import a from "${REACT_PEER}";import b from "/@emotion/react@^11.0.0?external=react&target=es2022";export {a,b};`,
       ),
     ).toThrow('two ranges');
+  });
+});
+
+// #8033: a library's source and lowered script are each at most USER_LIBRARY_BYTES (1 MiB).
+describe('Design library cap', () => {
+  const sized = (bytes: number) => {
+    const shell = 'const a="";export{a};';
+    return `const a="${'x'.repeat(bytes - shell.length)}";export{a};`;
+  };
+  it('lowers a package just under the cap and refuses one over it', () => {
+    expect(USER_LIBRARY_BYTES).toBe(1024 * 1024);
+    const under = sized(USER_LIBRARY_BYTES - 1024);
+    expect(new TextEncoder().encode(under).byteLength).toBe(USER_LIBRARY_BYTES - 1024);
+    expect(lowerUserLibrary(under, 'big')).toMatch(/^\(function\(/);
+    expect(() => lowerUserLibrary(sized(USER_LIBRARY_BYTES + 1), 'big')).toThrow(
+      'exceeds the library byte limit',
+    );
   });
 });

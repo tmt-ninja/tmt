@@ -191,7 +191,16 @@ export async function addDesignLibrary(
       throw new Error('This package version is already stored.');
     const files = await readyFiles(root);
     const added: { item: UserLibraryReference; bytes: Uint8Array }[] = [];
-    let total = 0;
+    // The release cap counts every stored library too, by its attached file's size.
+    let total = libraries.reduce(
+      (sum, item) =>
+        sum +
+        Number(
+          root.attachments?.find((entry) => entry.attachmentId === item.attachment)
+            ?.plaintextBytes ?? 0,
+        ),
+      0,
+    );
     // Download, check and lower one package; its peers first, so each is stored before its user.
     const take = async (
       name: string,

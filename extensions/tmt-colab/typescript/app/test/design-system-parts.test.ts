@@ -162,6 +162,27 @@ it('locks the library version independently of runtime chunks and loads only dec
     [added('emotion-react', '@emotion/react'), added('mui', '@mui/material')],
   ])
     expect(manifest(libraries)).toThrow('Invalid added library manifest');
+  // A release's libraries together, peers counted, are at most USER_LIBRARY_TOTAL_BYTES (2 MiB).
+  const big = (name: string, pkg: string, peers?: Record<string, string>) => ({
+    ...added(name, pkg, peers),
+    script: `(function(){return {a:"${'x'.repeat(700 * 1024)}"};})`,
+  });
+  expect(
+    manifest([
+      big('emotion-react', '@emotion/react'),
+      big('mui', '@mui/material', { '@emotion/react': 'emotion-react' }),
+    ]),
+  ).not.toThrow();
+  expect(
+    manifest([
+      big('emotion-react', '@emotion/react'),
+      big('emotion-styled', '@emotion/styled', { '@emotion/react': 'emotion-react' }),
+      big('mui', '@mui/material', {
+        '@emotion/react': 'emotion-react',
+        '@emotion/styled': 'emotion-styled',
+      }),
+    ]),
+  ).toThrow('exceed the bundle limit');
   expect(runtimeChunkNames(built.components, prefix, new Set(['demo-date']))).toEqual([
     'base',
     'react',
