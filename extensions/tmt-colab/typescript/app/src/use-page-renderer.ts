@@ -338,13 +338,26 @@ export function usePageRenderer({
 export function useMockupMount(
   designSystems: DesignSystemSource | undefined,
   requestPageLink: NonNullable<RendererOptions['onLink']>,
+  images: DocumentImageInput,
 ) {
+  // A mockup's markup and screens read the page's own `colab-attachment:` images through the same
+  // gated binding and list as the page frame (#8036): every open mockup frame follows each change.
+  const imageInput = useRef(images);
+  imageInput.current = images;
+  const frames = useRef(new Set<Awaited<ReturnType<typeof mountRenderer>>>());
+  const imageBinding = images.binding;
+  const imageScope = imageBinding?.scope?.();
+  const imageDescriptors = JSON.stringify(images.descriptors);
+  useEffect(() => {
+    for (const frame of frames.current) frame.images(imageInput.current);
+  }, [imageBinding, imageScope, imageDescriptors, images.ready]);
   // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
   // page (#6005): never in the parent's DOM.
   return useCallback<MountMockup>(
     (frameHost, source, signal, theme, onReady, fit, onFitWidth, onEscape) =>
       mountRenderer(frameHost, source, {
         signal,
+        images: imageInput.current,
         fitContent: true,
         // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
         inlinePreview: true,
@@ -371,6 +384,18 @@ export function useMockupMount(
           },
           watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
         },
+      }).then((frame) => {
+        // A change while the frame was being created reaches it here.
+        frame.images(imageInput.current);
+        frames.current.add(frame);
+        signal.addEventListener('abort', () => frames.current.delete(frame), { once: true });
+        return {
+          ...frame,
+          destroy: () => {
+            frames.current.delete(frame);
+            frame.destroy();
+          },
+        };
       }),
     [designSystems, requestPageLink],
   );

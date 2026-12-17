@@ -18,7 +18,6 @@ import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { ParentPageViewSource } from '../src/parent-page-view.js';
 import { applyOps } from '../src/block-apply.js';
 import { BlockTree } from '../src/block-tree.js';
-import { mountRenderer } from '../src/renderer.js';
 import { pageDesignSystems } from '../src/design-system-pages.js';
 import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
 import type { RegisteredQuestion } from '../src/question-registry.js';
@@ -26,6 +25,7 @@ import { destination, id as fixtureId } from './ask-fixtures.js';
 import { StructuredPage } from '../src/structured-page.js';
 import { resendStale, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
 import { useBlockEditing } from '../src/use-block-editing.js';
+import { useMockupMount } from '../src/use-page-renderer.js';
 import {
   BlockDraftSession,
   restorable,
@@ -1063,34 +1063,8 @@ export function mount(
       },
     } as unknown as AttachmentBinding,
   };
-  const mountMockup = (
-    frameHost: HTMLElement,
-    source: string,
-    signal: AbortSignal,
-    theme?: 'light' | 'dark',
-    onReady?: () => void,
-    fit?: boolean,
-    onFitWidth?: (width: number) => void,
-    onEscape?: () => void,
-  ) =>
-    mountRenderer(frameHost, source, {
-      signal,
-      onState: () => onReady?.(),
-      designSystem,
-      fitContent: true,
-      inlinePreview: true,
-      mockupFit: fit === true,
-      ...(onFitWidth ? { onFitWidth } : {}),
-      // As the router does: Escape in a full-screen mockup's frame leaves full screen (#7449).
-      ...(onEscape
-        ? {
-            onKey: (key) => {
-              if (key === 'Escape') onEscape();
-            },
-          }
-        : {}),
-      theme,
-    });
+  // The router's own mockup mount (#8036): the real sandboxed renderer, reading the page's images.
+  const noLink = () => {};
   const pageViewSource: ParentPageViewSource = (publish, failed) => {
     if (!owner) failed();
     else
@@ -1258,6 +1232,7 @@ export function mount(
       return () => void descriptorListeners.delete(setListed);
     }, []);
     const pageImages = useMemo(() => ({ ...imageSource, descriptors: listed }), [listed]);
+    const mountMockup = useMockupMount(designSystem, noLink, pageImages);
     useEffect(() => {
       threadListeners.add(setPageThreads);
       return () => void threadListeners.delete(setPageThreads);

@@ -237,7 +237,10 @@ To show one design as several screens (desktop light, desktop dark, phone), writ
 `screens` instead of `markup`: one to eight `{markup, label, preset, width, theme}`, each checked as a
 block's markup is, all within the block's 72 KiB. `layout` is `carousel` (the default, a sideways
 strip), `grid` (tiles) or `single` (one at a time). Label every screen; a carousel draws a screen only
-when the reader reaches it, so put the screen that matters first.
+when the reader reaches it, so put the screen that matters first. For step-by-step screenshots, attach
+each image to the page and put `<img src="colab-attachment:TOKEN" alt="…">` in each screen's markup:
+a mockup resolves the page's own attachments as the page does, and the batch is refused if the page
+does not hold one it names.
 
 ## Limits and deleting
 

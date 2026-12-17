@@ -3258,6 +3258,11 @@ come near the viewport. The toolbar's size and theme change the screen shown; ti
 settings and each tile opens full screen on itself. Full screen shows one screen at a time and moves
 between them with Previous, Next and the arrow keys.
 
+A mockup's markup, and each screen's (#8036), shows the page's own attachments as the page does: its
+frame reads `<img src="colab-attachment:…">` through the page's verified list and binding, with the
+page's readiness gate and limits, and the [block attachment rules](#attachments-on-a-page-of-blocks)
+count those references for admission and the sweep.
+
 A `diagram` (#6746) holds its Mermaid source as plain text. The block stores any text, so typing through
 a half-written source is never refused; the page draws a source only when its first line that is neither
 blank nor a `%%` comment names one of five kinds: `flowchart` or `graph`, `sequenceDiagram`,
@@ -3554,7 +3559,11 @@ creator's own-stream creation proof, as for an HTML save.
 
 A reference is a string in an image's `props.images[].src` or a file's `props.files[].href` that
 starts with `colab-attachment:`; its token is the full attachment ID or the first 8 lowercase hex
-digits of exactly one ID on the page (the grammar of an HTML `<img>`). Anything else needs no
+digits of exactly one ID on the page (the grammar of an HTML `<img>`). A `mockup`'s `markup`, and each
+of its `screens`' markup (#8036), references what its frame resolves: each `<img>` whose `src` is a
+well-formed `colab-attachment:` reference, as the page check's markup parser finds it (at most 128
+per markup, its `attachment-ref-too-many` cap). Text, links and a malformed `src` there are no
+reference; the page check reports a malformed one. Anything else needs no
 attachment and is not judged here: the block schema's URL rule (above) refuses what may not appear,
 such as a `data:` URI. A batch is refused as `COLAB_BLOCK_ATTACHMENT`, with
 nothing written, when:

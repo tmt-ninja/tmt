@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -22,6 +23,9 @@ func references(blocks fieldsMap, includeDeleted bool) map[string]bool {
 			continue
 		}
 		props := obj(block["props"])
+		if stringOf(block["type"]) == "mockup" {
+			mockupReferences(props, result)
+		}
 		for _, key := range [][2]string{{"images", "src"}, {"files", "href"}} {
 			list, _ := props[key[0]].([]any)
 			for _, item := range list {
@@ -33,6 +37,31 @@ func references(blocks fieldsMap, includeDeleted bool) map[string]bool {
 	}
 	return result
 }
+
+// mockupReferences adds the tokens a mockup's markup and each of its screens'
+// markup name (#8036): the well-formed `<img src="colab-attachment:…">` the
+// page check's bounded parser finds, which are what its frame resolves.
+func mockupReferences(props fieldsMap, result map[string]bool) {
+	sources := []any{props["markup"]}
+	screens, _ := props["screens"].([]any)
+	for _, screen := range screens {
+		sources = append(sources, obj(screen)["markup"])
+	}
+	for _, source := range sources {
+		markup, ok := source.(string)
+		if !ok || !strings.Contains(markup, "colab-attachment:") {
+			continue
+		}
+		report, err := pagecheck.Check(markup)
+		if err != nil {
+			continue
+		}
+		for _, reference := range report.References {
+			result[reference.Token] = true
+		}
+	}
+}
+
 func matches(token, id string) bool {
 	return token == id || len(token) == 8 && strings.HasPrefix(id, token)
 }

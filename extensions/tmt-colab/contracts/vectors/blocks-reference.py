@@ -867,6 +867,23 @@ for bad_token in ("", "zz", "0000001", "00000001A", "00000001-0000-4000-8000-000
     case(f"a malformed or unknown token {bad_token!r} is refused", {}, {A: image("colab-attachment:" + bad_token)}, refused, current=[aid(1)])
 case("a file's href is a reference too", {}, {A: block("image", props={"files": [{"name": "a", "href": ref(1)}]})}, refused)
 case("a file's href that names a held descriptor is admitted", {}, {A: block("image", props={"files": [{"name": "a", "href": ref(1)}]})}, unchanged, current=[aid(1)])
+# A mockup's markup and each of its screens' markup (#8036) name attachments as an image does: the
+# renderer resolves them through the page's list, so a batch may add only references it holds.
+def mockup(markup, **extra):
+    return block("mockup", props={"markup": markup}, **extra)
+def screens(*markups, **extra):
+    return block("mockup", props={"screens": [{"markup": m} for m in markups]}, **extra)
+def shot(src):
+    return f'<img src="{src}" alt="Step">'
+case("a mockup's markup naming a descriptor the page does not hold is refused", {}, {A: mockup(shot(ref(1)))}, refused)
+case("a mockup's markup naming a held descriptor is admitted", {}, {A: mockup(shot(ref(1)))}, unchanged, current=[aid(1)])
+case("a mockup screen's markup is judged as the markup is", {}, {A: screens(shot(ref(1)), shot(ref(2)))}, refused, current=[aid(1)])
+case("every screen naming a held descriptor is admitted", {}, {A: screens(shot(ref(1)), shot("colab-attachment:00000002"))}, unchanged, current=[aid(1), aid(2)])
+case("a short form in markup two descriptors share names neither", {}, {A: mockup(shot("colab-attachment:00000001"))}, refused, current=[aid(1), TWIN])
+case("a malformed token in markup is no reference and is left to the page check", {}, {A: mockup(shot("colab-attachment:0000001"))}, unchanged)
+case("a mockup names an attachment only as an image's src, as its frame resolves it", {}, {A: mockup('<a href="' + ref(1) + '">Get</a><p>colab-attachment:00000001</p>')}, unchanged)
+case("a descriptor a mockup screen shows cannot be removed", {A: screens(shot(ref(1)))}, {A: screens(shot(ref(1)))}, refused, current=[aid(1), aid(2)], remove=[aid(1)])
+case("a set whose prefix a mockup's short reference already uses is refused", {A: mockup(shot("colab-attachment:00000001"))}, {A: mockup(shot("colab-attachment:00000001"))}, refused, current=[aid(1)], set=[TWIN])
 case("an https source needs no attachment", {}, {A: image("https://example.com/a.png")}, unchanged)
 case("a source that is no attachment reference is left to the block schema, which refuses a data URL", {}, {A: image("data:image/png;base64,AAAA")}, unchanged)
 case("a reference already dangling in the base is not judged again", {A: image(ref(7))}, {A: image(ref(7)), B: image("https://example.com/b.png")}, unchanged)
@@ -909,6 +926,10 @@ keeps("a short reference keeps the one descriptor with that prefix", {A: image("
 keeps("a short reference two descriptors share keeps both: a sweep only ever widens what is kept", {A: image("colab-attachment:00000001")}, [aid(1), TWIN], [aid(1), TWIN])
 keeps("a reference to a descriptor the page does not hold keeps nothing", {A: image(ref(7))}, [aid(1)], [])
 keeps("a malformed reference keeps nothing", {A: image("colab-attachment:zz")}, [aid(1)], [])
+keeps("a mockup's markup keeps the descriptor it names", {A: mockup(shot(ref(1)))}, [aid(1), aid(2)], [aid(1)])
+keeps("each mockup screen keeps the descriptor it names", {A: screens(shot(ref(1)), shot("colab-attachment:00000002"))}, [aid(1), aid(2), aid(3)], [aid(1), aid(2)])
+keeps("a mockup's text or link naming an attachment keeps nothing", {A: mockup('<a href="' + ref(1) + '">Get</a>')}, [aid(1)], [])
+keeps("a deleted mockup still keeps its descriptor until it is purged", {A: screens(shot(ref(1)), deleted=5)}, [aid(1)], [aid(1)])
 keeps("a page with no descriptors keeps none", {A: image(ref(1))}, [], [])
 # A converted page keeps its old HTML in the `html` root (the frozen legacy source), so a revert can
 # bring it back with its files. That source can name an attachment outside an `<img>` (a

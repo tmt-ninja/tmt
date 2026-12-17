@@ -5,6 +5,7 @@
 // the other inserts an image that names it) must still merge into a page that folds.
 import { attachment, generatedId } from '@tmt/colab-client';
 import type { BlockEntry } from './blocks.js';
+import { IMAGE_REFERENCE } from './document-images.js';
 
 const REFERENCE = 'colab-attachment:';
 
@@ -16,13 +17,36 @@ export class AttachmentRefusal extends Error {
   }
 }
 
-/** The live references: each `colab-attachment:` string in an image's `src` or a file's `href` on
- * a block that is not deleted. */
+/** An `<img>` start tag and its `src` value. */
+const IMG_TAG = /<img\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+const SRC = /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+
+/** The references in a mockup's `markup` and in each of its `screens`' markup (#8036): each
+ * well-formed `<img src="colab-attachment:…">`, what its frame resolves and the native side's page
+ * check parser counts. A malformed one is left to the page check. */
+function markupReferences(props: Record<string, unknown>, found: Set<string>) {
+  const sources = [props.markup];
+  if (Array.isArray(props.screens)) {
+    for (const screen of props.screens as Record<string, unknown>[]) sources.push(screen?.markup);
+  }
+  for (const source of sources) {
+    if (typeof source !== 'string' || !source.includes(REFERENCE)) continue;
+    for (const tag of source.matchAll(IMG_TAG)) {
+      const src = SRC.exec(tag[1] ?? '');
+      const value = src?.[1] ?? src?.[2] ?? src?.[3];
+      if (value && IMAGE_REFERENCE.test(value)) found.add(value);
+    }
+  }
+}
+
+/** The live references: each `colab-attachment:` string in an image's `src` or a file's `href`, and
+ * each one a mockup's markup or screens name (#8036), on a block that is not deleted. */
 function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
   const found = new Set<string>();
   for (const block of Object.values(blocks)) {
     if (Object.hasOwn(block, 'deleted')) continue;
     const props = block.props as Record<string, unknown>;
+    if (block.type === 'mockup') markupReferences(props, found);
     for (const [list, key] of [
       ['images', 'src'],
       ['files', 'href'],
