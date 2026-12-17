@@ -937,6 +937,9 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 				}
 				body := public[raw]
 				status := http.StatusOK
+				if body == nil && !isAPI && raw != catalogZIPURL && raw != payloadZIPURL {
+					status = http.StatusNotFound
+				}
 				switch raw {
 				case catalogZIPURL:
 					status = http.StatusFound
@@ -1046,5 +1049,7 @@ func fixtureNativePRAlphaRoutes(t *testing.T, candidate nativePRCandidate) ([]st
 		"schemaVersion": 1, "product": "cli", "tag": tag, "version": version, "channel": "alpha",
 		"record": asset("tmt-release-record.json", recordURL, record),
 	})
-	return []string{index + "channels/cli/alpha.json", recordURL, releaseURL + "dist-manifest.json"}, [][]byte{pointer, record, manifest}
+	// The alpha pointer has no .sig, as before signing; a nil body answers 404 (#8009).
+	return []string{index + "channels/cli/alpha.json", index + "channels/cli/alpha.json.sig", recordURL, releaseURL + "dist-manifest.json"},
+		[][]byte{pointer, nil, record, manifest}
 }

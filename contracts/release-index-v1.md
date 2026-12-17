@@ -149,8 +149,12 @@ before the client change still use the API for their first upgrade.
 
 ## Signatures (rollout in progress, #8009)
 
-Labeled proposal: published clients do not fetch or verify these signatures yet. The
-rollout order is on #8009.
+The client verifies these signatures in a transition release; the rollout order is on
+#8009. It reads `<pointer>.sig` on the channel path, where the pointer's digest binds
+the record, and `tmt-release-record.json.sig` for an exact `--to` record. A published
+sidecar must verify, with no fallback. A sidecar the index does not serve (404) is
+still tolerated, so releases from before signing install; the next phase refuses it
+with `RELEASE_SIGNATURE_MISSING`. Offline archive installs are not verified until then.
 
 **Sidecars.** Each pointer and record is signed over its exact served bytes. The
 signature sits in a sidecar `<document>.sig` at the same location as the document.
@@ -184,3 +188,13 @@ one of these codes:
 - `RELEASE_SIGNATURE_INVALID`: the sidecar is malformed, or the signature or kind does
   not match.
 - `RELEASE_KEY_UNTRUSTED`: the key ID is unknown or revoked.
+- `RELEASE_INDEX_ROLLBACK`: a signed pointer's `sequence` is below the last one this
+  installation accepted.
+
+**Sequence.** A signed pointer must carry `sequence`. The client keeps the last
+accepted value per product and channel under its data root, in
+`release-index/<product>.<channel>.sequence`, and raises it only after the record
+the pointer names has verified. An unsigned pointer never changes it.
+
+These codes are the `code` of the upgrade, extension install and extension upgrade
+failures.

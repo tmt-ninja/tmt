@@ -45,7 +45,18 @@ type coreUpgradeSource interface {
 	Acquire(context.Context, release.NativeUpgradeMetadata, func(release.NativeProgress)) (release.NativeCandidate, error)
 }
 
-var defaultCoreUpgradeSource = release.NewNativeSource
+var defaultCoreUpgradeSource = publishedReleaseSource
+
+// publishedReleaseSource reads published releases and keeps the last accepted
+// signed pointer sequences under the tmt home. A trial never installs, and a
+// root that cannot be resolved keeps no sequences.
+func publishedReleaseSource() *release.NativeSource {
+	root, failure := adapterRoot()
+	if failure != nil || flavor.Trial {
+		return release.NewNativeSource("")
+	}
+	return release.NewNativeSource(root.Dir)
+}
 
 func (app application) runUpgrade(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
 	if flavor.Trial {

@@ -156,7 +156,7 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 	if inv.has("check") {
 		latest = app.extensionLatest
 		if latest == nil {
-			latest = release.NewNativeSource().LatestExtensionVersion
+			latest = publishedReleaseSource().LatestExtensionVersion
 		}
 	}
 	// Native prefix() (extension_install_command.rs :155-162), the one every

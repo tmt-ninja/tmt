@@ -768,7 +768,7 @@ func (app application) runCompleteExtensionUpgradeWorker(ctx context.Context, in
 	if inv.has("plan") {
 		latest := app.extensionLatest
 		if approved == nil && latest == nil {
-			latest = release.NewNativeSource().LatestExtensionVersion
+			latest = publishedReleaseSource().LatestExtensionVersion
 		}
 		plan := prepareCompleteExtensionProducts(ctx, root, prefix, false, approved, latest)
 		plan.providers = prepareCompleteExtensionProviders(root, prefix)

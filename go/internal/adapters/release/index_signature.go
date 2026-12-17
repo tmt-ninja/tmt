@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/edsig"
@@ -21,6 +22,8 @@ const (
 // indexSignatureLimit bounds the <document>.sig sidecar.
 const indexSignatureLimit = 1024
 
+const indexSignatureSuffix = ".sig"
+
 const indexSignatureDomain = "tmt-release-index-v1"
 
 // Refusal codes carried as the reason of install, upgrade and extension
@@ -29,7 +32,18 @@ const (
 	CodeReleaseSignatureMissing = "RELEASE_SIGNATURE_MISSING"
 	CodeReleaseSignatureInvalid = "RELEASE_SIGNATURE_INVALID"
 	CodeReleaseKeyUntrusted     = "RELEASE_KEY_UNTRUSTED"
+	CodeReleaseIndexRollback    = "RELEASE_INDEX_ROLLBACK"
 )
+
+// IndexRefusalCode returns the refusal code when err refuses a release-index
+// document that could not be authenticated, for the failure envelope.
+func IndexRefusalCode(err error) (string, bool) {
+	var refusal *IndexAuthenticationError
+	if errors.As(err, &refusal) {
+		return refusal.Code, true
+	}
+	return "", false
+}
 
 // IndexAuthenticationError refuses a release-index document before any of
 // its bytes are parsed or trusted.

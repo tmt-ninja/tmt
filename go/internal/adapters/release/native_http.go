@@ -146,6 +146,7 @@ func (s *NativeActionsSource) ReadArtifactZIP(ctx context.Context, raw string, l
 
 func (s *NativeActionsSource) ReadLatestAlphaManifest(ctx context.Context, target string) (NativeAlphaManifest, error) {
 	// The current alpha index, record and manifest are public assets.
+	// Pointer sequences are kept by the published-release source only.
 	source := NativeSource{get: nativeHTTPSGet(s.https.client)}
 	return source.ReadLatestAlphaManifest(ctx, target)
 }
