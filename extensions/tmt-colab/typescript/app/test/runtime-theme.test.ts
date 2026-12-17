@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vite-plus/test';
 // @ts-expect-error The generator is a plain script with no type declarations.
 import { buildTheme, excluded } from '../../../scripts/generate-runtime-theme.mjs';
+import { MOCKUP_THEME } from '../src/runtime/mockup-theme.js';
 
 const tokens = JSON.parse(
   readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
@@ -106,4 +107,15 @@ it('accepts system font stacks and strips legacy web families without adding fon
   expect(css).toContain('--font-display: system-ui, sans-serif;');
   expect(css).toContain('--font-mono: ui-monospace, monospace;');
   expect(css).not.toMatch(/Legacy Web|@font-face|url\(/);
+});
+
+it("gives a mockup Tailwind's default theme back with the same roles, fonts and dark switch (#7828)", () => {
+  const mockup: string = buildTheme(tokens, { defaults: true });
+  expect(MOCKUP_THEME).toBe(mockup);
+  expect(mockup).not.toContain(': initial;');
+  expect(mockup).not.toMatch(/--radius-(?:xs|sm|md|lg|xl)/);
+  const roles = (css: string) => css.match(/--color-[a-z0-9-]+: var\(--tmt-[^)]+\);/g) ?? [];
+  expect(roles(mockup)).toEqual(roles(theme));
+  for (const line of ['--font-sans:', '@custom-variant dark', ":root[data-theme='dark'] {"])
+    expect(mockup).toContain(line);
 });

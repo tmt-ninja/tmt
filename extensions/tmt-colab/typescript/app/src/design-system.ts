@@ -88,6 +88,8 @@ export interface FrameDesignSystem {
   /** The page runtime's chunks this page needs (#6085), from the verified bundle; the base alone
    * when absent. */
   readonly runtimeChunks?: readonly string[];
+  /** A mockup's Tailwind layer of the system's own tokens (#7828), from the verified bundle. */
+  readonly tailwindTheme?: string;
 }
 function supportsCapabilities(bundle: DesignSystemBundle): boolean {
   try {
@@ -460,6 +462,38 @@ function framedOnce(bundle: DesignSystemBundle, pin: DesignSystemPin): FrameDesi
 
 /** The frame's design system for a page, or undefined when it needs none: the components of the
  * draft or locked release, the page check's findings, or the notice that they cannot be used. */
+/** Tailwind's theme namespaces a system token may name to get utilities (#7828); breakpoints are
+ * left out, so a system never changes a mockup's responsive steps. */
+const TAILWIND_NAMESPACES =
+  /^--(?:color|font|text|font-weight|tracking|leading|radius|shadow|inset-shadow|drop-shadow|text-shadow|blur|spacing|ease|animate|aspect)(?:-[a-z0-9][a-z0-9-]*)?$/;
+const THEME_SELECTOR = /^(?::root|html)?(?:\[data-theme(?:=(?:'[a-z-]+'|"[a-z-]+"|[a-z-]+))?\])?$/;
+const MAX_TAILWIND_TOKENS = 256;
+const MAX_TAILWIND_BYTES = 64 * 1024;
+
+/**
+ * A mockup's Tailwind layer of a system's own tokens (#7828): each custom property the system's
+ * `tokensCss` defines in a top-level `:root` or `[data-theme]` rule whose name is a Tailwind theme
+ * namespace (`--color-primary`, `--radius-card`, ...), aliased to itself as `var()`, so its utilities
+ * (`bg-primary`) follow the system's light and dark values. `reference` emits no variables of its
+ * own; at most 256 names and 64 KiB. A system that names its tokens otherwise gets none.
+ */
+export function tailwindThemeLayer(tokensCss: string): string {
+  const names = new Set<string>();
+  const css = tokensCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  // A top-level rule: one at the start or right after another rule's `}`, never inside an at-rule.
+  for (const rule of css.matchAll(/(?:^|(?<=\}))\s*([^{}@]+?)\s*\{([^{}]*)\}/g)) {
+    const selectors = rule[1]!.split(',').map((selector) => selector.trim());
+    if (!selectors.every((selector) => selector !== '' && THEME_SELECTOR.test(selector))) continue;
+    for (const declaration of rule[2]!.matchAll(/(?:^|;)\s*(--[a-z0-9-]+)\s*:/g)) {
+      const name = declaration[1]!;
+      if (TAILWIND_NAMESPACES.test(name) && names.size < MAX_TAILWIND_TOKENS) names.add(name);
+    }
+  }
+  if (!names.size) return '';
+  const layer = `@theme inline reference {\n${[...names].map((name) => `  ${name}: var(${name});`).join('\n')}\n}\n`;
+  return layer.length <= MAX_TAILWIND_BYTES ? layer : '';
+}
+
 export async function loadDesignSystem(
   source: string,
   from: DesignSystemSource | undefined,
@@ -497,5 +531,6 @@ export async function loadDesignSystem(
       bundle.prefix,
       new Set(elements.map((element) => element.tag)),
     ),
+    tailwindTheme: tailwindThemeLayer(bundle.tokensCss),
   };
 }

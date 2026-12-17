@@ -3,6 +3,7 @@ import type { BlockRecord } from './block-model.js';
 import type { ParentPageViewSpec } from './parent-page-view.js';
 import { pinContent } from './design-system.js';
 import { writePin } from './design-system-pages.js';
+import { MOCKUP_THEME } from './runtime/mockup-theme.js';
 
 /** A page writer's props are untrusted (#6005): each part reads only the fields it draws, as plain
  * values of their schema type; an enum outside its set takes the part's default. */
@@ -99,9 +100,27 @@ export const mockupStage = (block: BlockRecord) => stageOf(block.props);
  * looks the same in Light and Dark, so the block draws it once (#7244). A space system's tag prefix
  * and token names are known only to its bundle, which the frame resolves: its markup always offers
  * the themes, as offering them where they change nothing costs less than withholding them. */
+/** The paint roles a mockup's Tailwind names (#7828), from the app's mockup theme. */
+const PAINT_ROLES = new Set(
+  [...MOCKUP_THEME.matchAll(/--color-([a-z0-9-]+): var\(--tmt-/g)].map((match) => match[1]!),
+);
+const CLASS_VALUE = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+/** A Tailwind class that follows the viewer's theme (#7828): a `dark:` variant, or a utility in a
+ * paint role (`bg-paper`, `text-text`, `border-edge/50`). */
+function followsTheme(token: string): boolean {
+  if (token.startsWith('dark:')) return true;
+  const utility = token.slice(token.lastIndexOf(':') + 1).replace(/\/\d+$/, '');
+  const role = utility.slice(utility.indexOf('-') + 1);
+  return utility.includes('-') && PAINT_ROLES.has(role);
+}
+
 function themedMarkup(system: unknown, markup: string): boolean {
   if ((typeof system === 'string' ? system : 'tmt-gui') !== 'tmt-gui') return true;
-  return /var\(\s*--tmt-ui-|<tmt-ui-|\bclass\s*=\s*["'](?:[^"']*\s)?tmt-ui-/i.test(markup);
+  if (/var\(\s*--tmt-ui-|<tmt-ui-|\bclass\s*=\s*["'](?:[^"']*\s)?tmt-ui-/i.test(markup))
+    return true;
+  for (const match of markup.matchAll(CLASS_VALUE))
+    if ((match[1] ?? match[2] ?? '').split(/\s+/).some(followsTheme)) return true;
+  return false;
 }
 export const mockupThemed = (block: BlockRecord): boolean =>
   themedMarkup(block.props.system, text(block.props.markup) ?? '');

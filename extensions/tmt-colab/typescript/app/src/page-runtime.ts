@@ -1,4 +1,5 @@
 import pin from '../runtime-pin.json';
+import { MOCKUP_THEME } from './runtime/mockup-theme.js';
 
 /** The marker a page uses to ask for React (#1693, #6077): the first
  * `<meta name="tmt-colab-runtime" content="react">` in document order. Every page gets Tailwind, so
@@ -117,16 +118,32 @@ function pinnedText(baseUri: string, file: PinnedFile): Promise<string> {
  * load; a lazy chunk that fails to load or verify is left out, so only the components that need it
  * show as unavailable. Without React the theme compiles Tailwind's utilities alone (#6077).
  */
+/** A mockup frame's Tailwind (#7828): present for a mockup, with its pinned system's own layer. */
+export interface MockupTailwind {
+  /** `tailwindThemeLayer` of the verified bundle, when the mockup pins a system. */
+  readonly system?: string;
+}
+
+/**
+ * The one place that decides a frame's Tailwind source (#7828): a page takes the pinned runtime
+ * theme; a mockup takes the app's mockup theme (Tailwind's defaults under the same paint roles),
+ * then its system's own layer. Without React the source compiles Tailwind's utilities alone.
+ */
+export function tailwindSource(theme: string, react: boolean, mockup?: MockupTailwind): string {
+  return `${react ? '' : UTILITIES_ONLY}${mockup ? MOCKUP_THEME : theme}${mockup?.system ?? ''}`;
+}
+
 export async function loadRuntime(
   baseUri: string,
   names: readonly string[] = ['base'],
+  mockup?: MockupTailwind,
 ): Promise<PageRuntime> {
   const wanted = runtimePin.chunks.filter(
     (chunk) => chunk.name === 'base' || names.includes(chunk.name),
   );
   const react = wanted.some((chunk) => chunk.name === 'react');
   const [style, ...scripts] = await Promise.all([
-    pinnedText(baseUri, runtimePin.theme),
+    mockup ? '' : pinnedText(baseUri, runtimePin.theme),
     ...wanted.map((chunk) =>
       chunk.name === 'base' || chunk.name === 'react'
         ? pinnedText(baseUri, chunk)
@@ -134,7 +151,7 @@ export async function loadRuntime(
     ),
   ]);
   return Object.freeze({
-    style: react ? style! : `${UTILITIES_ONLY}${style!}`,
+    style: tailwindSource(style!, react, mockup),
     scripts: Object.freeze(scripts.filter((script): script is string => script !== undefined)),
   });
 }

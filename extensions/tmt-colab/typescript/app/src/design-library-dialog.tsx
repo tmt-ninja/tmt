@@ -108,6 +108,11 @@ export function DesignLibraryDialog({
           </p>
         ) : (
           <>
+            {/* #7828: Tailwind needs no library entry. */}
+            <p className="tmt-ui-field-description design-system-dialog-hint">
+              Tailwind is built in: mockups use its classes and default palette without adding it
+              here.
+            </p>
             {libraries.length > 0 && (
               <ul aria-label="Stored libraries">
                 {libraries.map((item) => (

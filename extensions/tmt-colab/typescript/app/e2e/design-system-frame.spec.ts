@@ -1244,3 +1244,62 @@ test('Work tags translate visible and accessible words and reject incomplete wor
     'Next No ranked items',
   ]);
 });
+
+// #7828: a mockup that pins a system gets that system's Tailwind-namespaced tokens as utilities,
+// painting its own light and dark values; a page frame of the same source does not.
+for (const theme of ['light', 'dark'] as const)
+  test(`a mockup's utilities follow its system's own tokens in ${theme} (#7828)`, async ({
+    page,
+  }) => {
+    await servePageRuntime(page);
+    await page.goto('/');
+    const brand = { light: 'rgb(34, 85, 170)', dark: 'rgb(136, 170, 255)' }[theme];
+    await page.evaluate(
+      async ({ initial, theme }) => {
+        const { mountRenderer } = await import('/src/renderer.ts' as string);
+        const system = {
+          ...initial,
+          tokensCss: `${initial.tokensCss}\n:root{--color-brand:#2255aa}\n:root[data-theme='dark']{--color-brand:#88aaff}`,
+        };
+        const read = async (mockupTheme: boolean) => {
+          const host = document.createElement('div');
+          document.body.prepend(host);
+          const ready = new Promise<void>((resolve) => {
+            void mountRenderer(
+              host,
+              '<meta name="tmt-ds" content="tmt-gui"><p id="brand" class="bg-brand p-2">Brand</p>',
+              {
+                signal: new AbortController().signal,
+                theme,
+                fitContent: true,
+                inlinePreview: true,
+                ...(mockupTheme ? { mockupTheme: true } : {}),
+                onState: (state: string) => {
+                  if (state === 'ready') resolve();
+                },
+                designSystem: {
+                  release: async () => undefined,
+                  draft: async () => system,
+                  watch: () => () => {},
+                },
+              },
+            );
+          });
+          await ready;
+          const frame = host.querySelector('iframe')!;
+          // Read through Playwright below: the frame's document is sandboxed.
+          frame.dataset.mockup = String(mockupTheme);
+        };
+        await read(true);
+        await read(false);
+      },
+      { initial: bundle as typeof bundle & { tokensCss: string }, theme },
+    );
+    const color = (mockup: boolean) =>
+      page
+        .frameLocator(`iframe[data-mockup="${mockup}"]`)
+        .locator('#brand')
+        .evaluate((node) => getComputedStyle(node).backgroundColor);
+    await expect.poll(() => color(true)).toBe(brand);
+    await expect.poll(() => color(false)).toBe('rgba(0, 0, 0, 0)');
+  });

@@ -61,6 +61,11 @@ the person that publishing is their step in the Design tab.
 5. Plain HTML can sit around the components for layout and text. Do not restyle a component's
    inside with your own CSS; choose its props instead. Your own CSS reads only the `--tmt-ui-*`
    tokens that `show --json` lists as `tokens`: the check refuses any other.
+   In a mockup, Tailwind classes work with Tailwind's default palette, shadows and radii. A
+   system's own tokens become classes there only when its tokens CSS defines them on `:root` or
+   `[data-theme]` with Tailwind names (`--color-primary` gives `bg-primary`; also `--font-*`,
+   `--radius-*`, `--shadow-*`, `--spacing`, `--text-*`, not `--breakpoint-*`). When you write a
+   system's tokens, name them that way to give its mockups those classes.
 6. On a page in another language, give the words a component would otherwise show in English.
    Each takes one comma list with an exact count; any other count keeps the English words:
 

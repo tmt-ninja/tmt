@@ -4486,6 +4486,58 @@ test("each mockup screen shows the page's attached images, read through the page
       .toBe(320);
   }
 });
+// Tailwind in mockups (#7828): the default palette, shadows and the dark variant compile in every
+// mockup combination, beside the tmt paint roles, and each paints its real light and dark colour.
+const PALETTE =
+  '<div id="tw" class="bg-blue-500 dark:bg-blue-900 shadow-lg p-4"><span id="role" class="bg-accent text-on-accent">Role</span></div>';
+for (const [combination, markup] of [
+  ['without React', PALETTE],
+  ['with React', `<meta name="tmt-colab-runtime" content="react">${PALETTE}`],
+  ['with design-system components', `<tmt-ui-button>Go</tmt-ui-button>${PALETTE}`],
+] as const)
+  for (const theme of ['light', 'dark'] as const)
+    test(`a mockup ${combination} paints Tailwind's default palette and the paint roles in ${theme} (#7828)`, async ({
+      page,
+    }) => {
+      await servePageRuntime(page);
+      await page.goto('/');
+      await mountMockup(page, { preset: '390', theme, markup });
+      await page.evaluate(() => window.releaseMockup());
+      const mock = page.locator('[data-block-id="mock"]').first();
+      await mock.scrollIntoViewIfNeeded();
+      const frame = mock.frameLocator('iframe');
+      await expect(frame.locator('#tw')).toBeVisible();
+      // What each class must paint, as the frame's own browser writes the literal colour.
+      const accent = { light: '#1f1d1a', dark: '#ece9e3' }[theme];
+      const blue = { light: 'oklch(62.3% 0.214 259.815)', dark: 'oklch(37.9% 0.146 265.522)' }[
+        theme
+      ];
+      await expect
+        .poll(() =>
+          frame.locator('#tw').evaluate(
+            (node, { blue, accent }) => {
+              const probe = (value: string) => {
+                const span = node.ownerDocument.createElement('span');
+                span.style.backgroundColor = value;
+                node.ownerDocument.body.append(span);
+                const painted = getComputedStyle(span).backgroundColor;
+                span.remove();
+                return painted;
+              };
+              const role = node.querySelector('#role')!;
+              const root = node.ownerDocument.documentElement;
+              return {
+                theme: root.dataset.theme,
+                palette: getComputedStyle(node).backgroundColor === probe(blue),
+                shadow: getComputedStyle(node).boxShadow !== 'none',
+                role: getComputedStyle(role).backgroundColor === probe(accent),
+              };
+            },
+            { blue, accent },
+          ),
+        )
+        .toEqual({ theme, palette: true, shadow: true, role: true });
+    });
 
 test('a carousel of screens draws the shown one, the next when reached, and full screen moves between them (#7449)', async ({
   page,

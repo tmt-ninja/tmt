@@ -310,6 +310,9 @@ export async function mountRenderer(
     fitContent?: boolean;
     /** A desktop block preview uses the full iframe width, without a page annotation lane. */
     inlinePreview?: boolean;
+    /** A mockup's frame (#7828): Tailwind's whole default theme (palette, shadows, radii) under the
+     * same paint roles, where a page keeps the restricted runtime theme. */
+    mockupTheme?: boolean;
     /** A mockup's Auto stage (#7244): the frame lays the page out at its natural width, centred,
      * and a root that would collapse at that width takes the whole width. The handle's `setFit`
      * changes it in place. */
@@ -1873,10 +1876,14 @@ export async function mountRenderer(
   // The base starts loading at once; the chunks follow from the verified design system (#6085).
   const runtime = needsRuntime
     ? designSystem.then((ds) =>
-        loadRuntime(base, [...(react ? ['react'] : []), ...(ds?.runtimeChunks ?? [])]),
+        loadRuntime(
+          base,
+          [...(react ? ['react'] : []), ...(ds?.runtimeChunks ?? [])],
+          options.mockupTheme ? (ds?.tailwindTheme ? { system: ds.tailwindTheme } : {}) : undefined,
+        ),
       )
     : wantsUtilities(source)
-      ? loadRuntime(base)
+      ? loadRuntime(base, undefined, options.mockupTheme ? {} : undefined)
       : undefined;
   // Awaited when the frame loads; a failure meanwhile is not an unhandled rejection.
   runtime?.catch(() => {});
