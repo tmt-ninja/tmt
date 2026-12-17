@@ -16,6 +16,7 @@ import {
   type Bundle,
   type ComponentDoc,
   type DesignSystemConfig,
+  type LibraryProposal,
 } from '../../../../../design/systems/compiler.mjs';
 import {
   DesignDraftError,
@@ -270,6 +271,14 @@ export async function addDesignLibrary(
         ...config,
         runtime: '5',
         userLibraries: [...libraries, ...added.map(({ item }) => item)],
+        // A pending proposal of this package version is added in the same save (#8034).
+        ...(config.libraryProposals && {
+          libraryProposals: decideProposals(
+            config.libraryProposals,
+            (item) => item.package === choice.package && item.version === choice.version,
+            'added',
+          ),
+        }),
       };
       await files.add(stored, {
         base: root.source,
@@ -282,6 +291,44 @@ export async function addDesignLibrary(
         );
       throw error;
     }
+  });
+}
+
+/** Decided proposals a root keeps; older decided entries drop first (#8034). */
+export const DECIDED_PROPOSALS = 32;
+
+/** The proposals with the pending ones `pick` selects set to `state`, keeping 32 decided. */
+export function decideProposals(
+  proposals: readonly LibraryProposal[],
+  pick: (proposal: LibraryProposal) => boolean,
+  state: 'added' | 'declined',
+): LibraryProposal[] {
+  const next = proposals.map((item) =>
+    item.state === 'pending' && pick(item) ? { ...item, state } : item,
+  );
+  let drop = next.filter((item) => item.state !== 'pending').length - DECIDED_PROPOSALS;
+  return next.filter((item) => item.state === 'pending' || drop-- <= 0);
+}
+
+/** The owner declines a pending proposal: its state changes and nothing is fetched (#8034). */
+export async function declineLibraryProposal(
+  transport: PageTransport,
+  rootId: string,
+  id: string,
+): Promise<void> {
+  await withPage(transport, rootId, async (root) => {
+    const config = readBlock<DesignSystemConfig>(root.source, 'design-system');
+    const binding = root.binding;
+    if (!config || !binding?.canMetadata?.())
+      throw new Error('Only the owner of this design system can decline a proposal.');
+    const proposals = config.libraryProposals ?? [];
+    if (!proposals.some((item) => item.id === id && item.state === 'pending'))
+      throw new Error('This proposal is no longer pending.');
+    const next = {
+      ...config,
+      libraryProposals: decideProposals(proposals, (item) => item.id === id, 'declined'),
+    };
+    await binding.edit(writeBlock(root.source, 'design-system', next), root.source);
   });
 }
 

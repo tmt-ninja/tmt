@@ -36,7 +36,8 @@ async function open(
     at = '/',
     holdHome = false,
     libraryIntake = false,
-  }: { at?: string; holdHome?: boolean; libraryIntake?: boolean } = {},
+    libraryProposals = false,
+  }: { at?: string; holdHome?: boolean; libraryIntake?: boolean; libraryProposals?: boolean } = {},
 ) {
   // Match the native door's renderer entry; Vite otherwise returns the parent SPA.
   await page.route('**/colab/renderer.html', async (route) =>
@@ -59,7 +60,7 @@ async function open(
   await page.route('**/src/main.tsx', (route) =>
     route.fulfill({
       contentType: 'text/javascript',
-      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}${at}',${owner},{terminal:${terminal},holdHome:${holdHome},libraryIntake:${libraryIntake}});`,
+      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}${at}',${owner},{terminal:${terminal},holdHome:${holdHome},libraryIntake:${libraryIntake},libraryProposals:${libraryProposals}});`,
     }),
   );
   await page.goto(`${routeBase}${at}`);
@@ -1573,6 +1574,57 @@ test('Design library confirmation names the package and host', async ({ browser 
         await expect(libraries.getByRole('textbox', { name: 'Library name' })).toHaveValue(
           'checkbox',
         );
+        expect(external).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+});
+
+// #8034: agents' proposals are inert text; Add opens the same confirmation naming the proposer,
+// and only the owner's Download runs the intake; Decline fetches nothing.
+test('Design library proposals wait for the owner to add or decline them', async ({ browser }) => {
+  test.setTimeout(90000);
+  for (const width of [1440, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await browser.newPage({ viewport: { width, height: 950 }, colorScheme: theme });
+      const external: string[] = [];
+      page.on('request', (request) => {
+        const host = new URL(request.url()).hostname;
+        if (host === 'esm.sh' || host === 'registry.npmjs.org') external.push(request.url());
+      });
+      try {
+        await open(page, true, base, false, { libraryIntake: true, libraryProposals: true });
+        await pickSystem(page, 'Acme');
+        await page.getByRole('button', { name: 'Libraries', exact: true }).click();
+        const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
+        const proposed = libraries.getByRole('list', { name: 'Proposed libraries' });
+        await expect(proposed.getByRole('listitem')).toHaveCount(2);
+        // The proposer's label is text: its markup is shown, not drawn.
+        await expect(proposed.getByRole('listitem').first()).toContainText(
+          '@radix-ui/react-checkbox@1.3.3 as checkbox · proposed by <b>gui-1</b>',
+        );
+        await expect(proposed.locator('b')).toHaveCount(0);
+        await capture(page, `library-proposals-${width}-${theme}.png`);
+
+        await proposed
+          .getByRole('button', { name: 'Add @radix-ui/react-checkbox@1.3.3', exact: true })
+          .click();
+        const confirm = page.getByRole('dialog', { name: 'Confirm library download', exact: true });
+        await expect(confirm).toContainText('Proposed by <b>gui-1</b>.');
+        await expect(confirm.getByText('esm.sh', { exact: true })).toBeVisible();
+        await capture(page, `library-proposal-confirm-${width}-${theme}.png`);
+        // The fixture refuses the download: the proposal stays pending.
+        await confirm.getByRole('button', { name: 'Download and add', exact: true }).click();
+        await expect(confirm.getByRole('alert')).toHaveText('Fixture download is disabled.');
+        await confirm.getByRole('button', { name: 'Back', exact: true }).click();
+        await expect(proposed.getByRole('listitem')).toHaveCount(2);
+
+        await proposed.getByRole('button', { name: 'Decline clsx@1.3.3', exact: true }).click();
+        // The dialog stays open and the list follows the saved root.
+        await expect(proposed.getByRole('listitem')).toHaveCount(1);
+        await expect(proposed).not.toContainText('clsx');
         expect(external).toEqual([]);
       } finally {
         await page.close();

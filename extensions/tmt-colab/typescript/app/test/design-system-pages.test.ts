@@ -17,6 +17,8 @@ import {
 } from '../src/design-built-in.js';
 import {
   addDesignLibrary,
+  declineLibraryProposal,
+  decideProposals,
   adoptDesignSystem,
   createDesignSystem,
   DESIGN_PROJECT,
@@ -472,6 +474,92 @@ it('stores a library with its peers in one save and publishes them in order', as
   expect(
     readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!.userLibraries,
   ).toHaveLength(3);
+});
+
+// #8034: the owner adds or declines an agent's proposal; adding marks it in the same save as the
+// library, declining fetches nothing, and a root keeps 32 decided entries.
+it('adds or declines a proposal only through the owner, in the same save', async () => {
+  const { pages, make, transport, write } = space();
+  const root = make('System');
+  const proposal = (id: string, pkg: string, state = 'pending' as const) => ({
+    id,
+    package: pkg,
+    version: '1.0.0',
+    proposer: 'gui-1',
+    proposedAt: '2026-12-18T00:00:00Z',
+    state,
+  });
+  write(
+    root,
+    writeBlock('', 'design-system', {
+      schema: 1,
+      kind: 'design-system',
+      name: 'System',
+      prefix: 'library',
+      runtime: '5',
+      version: '1.0.0',
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+      libraryProposals: [proposal('p1', 'clsx'), proposal('p2', 'dayjs')],
+    } satisfies DesignSystemConfig),
+  );
+  const download = vi.fn(async (pkg: string, version: string | { readonly range: string }) => ({
+    package: pkg,
+    version: String(version),
+    source: pkg,
+    sourceUrl: `https://esm.sh/${pkg}@${String(version)}?bundle&external=react,react-dom&target=es2022`,
+  }));
+  const owner: PageTransport = { ...transport, intakeDesignLibrary: download };
+  const config = () => readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!;
+  await declineLibraryProposal(owner, root, 'p2');
+  expect(download).not.toHaveBeenCalled();
+  expect(config().libraryProposals!.map((item) => item.state)).toEqual(['pending', 'declined']);
+  await expect(declineLibraryProposal(owner, root, 'p2')).rejects.toThrow('no longer pending');
+  await addDesignLibrary(
+    owner,
+    root,
+    { alias: 'clsx', package: 'clsx', version: '1.0.0' },
+    { lower: () => '(function(){return {};})', peers: () => [] },
+  );
+  expect(config().libraryProposals!.map((item) => item.state)).toEqual(['added', 'declined']);
+  expect(config().userLibraries!.map((item) => item.name)).toEqual(['clsx']);
+  // A reader without the owner's binding cannot decline.
+  pages.get(root)!.source = writeBlock(pages.get(root)!.source, 'design-system', {
+    ...config(),
+    libraryProposals: [...config().libraryProposals!, proposal('p3', 'zod')],
+  });
+  const reader: PageTransport = {
+    ...owner,
+    page: async (id: string) => {
+      const page = await owner.page(id);
+      return { ...page, binding: page.binding && { ...page.binding, canMetadata: () => false } };
+    },
+  };
+  await expect(declineLibraryProposal(reader, root, 'p3')).rejects.toThrow('Only the owner');
+  expect(config().libraryProposals!.at(-1)!.state).toBe('pending');
+});
+
+it('keeps pending proposals and the 32 newest decided ones', () => {
+  const entries = Array.from({ length: 40 }, (_, index) => ({
+    id: `p${index}`,
+    package: `pkg-${index}`,
+    version: '1.0.0',
+    proposer: 'gui-1',
+    proposedAt: '2026-12-18T00:00:00Z',
+    state: (index < 35 ? 'declined' : 'pending') as 'declined' | 'pending',
+  }));
+  const next = decideProposals(entries, (item) => item.id === 'p35', 'added');
+  expect(next.filter((item) => item.state === 'pending').map((item) => item.id)).toEqual([
+    'p36',
+    'p37',
+    'p38',
+    'p39',
+  ]);
+  const decided = next.filter((item) => item.state !== 'pending');
+  expect(decided).toHaveLength(32);
+  expect(decided[0]!.id).toBe('p4');
+  expect(decided.at(-1)).toMatchObject({ id: 'p35', state: 'added' });
 });
 
 describe('data blocks', () => {

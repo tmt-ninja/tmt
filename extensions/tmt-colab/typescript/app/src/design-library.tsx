@@ -613,7 +613,9 @@ export function DesignLibrary({
           advanceDraft={selected.config.runtime === '4'}
           transport={transport}
           libraries={selected.config.userLibraries ?? []}
+          proposals={selected.config.libraryProposals ?? []}
           onDismiss={() => setLibrariesOpen(undefined)}
+          onDeclined={() => void refresh()}
           onAdded={() => {
             setLibrariesOpen(undefined);
             setNotice({ system: selected.id, text: 'Library added.' });

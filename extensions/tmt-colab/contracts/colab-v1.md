@@ -6396,8 +6396,8 @@ use, is refused as `COLAB_INPUT_INVALID`. `tmt colab design library proposals SY
 them with their state.
 
 The owner's Libraries dialog lists pending proposals as inert text (package, version, alias, the
-proposer's label). **Add** opens the same confirmation as a typed entry, naming the package, version
-and `esm.sh`; only the owner's own click there runs the owner-only intake above, with all its rules,
+proposer's label). **Add** opens the same confirmation as a typed entry, naming the package, version,
+`esm.sh` and the proposer's label (a proposal without a free alias first fills the form); only the owner's own click there runs the owner-only intake above, with all its rules,
 and a successful intake sets the proposal's state to `added` in the same save. **Decline** sets it to
 `declined` and fetches nothing. A failed intake leaves the proposal pending. Confirmation is a
 person-only browser action: no CLI command, agent, page, renderer, annotation or Chat request can

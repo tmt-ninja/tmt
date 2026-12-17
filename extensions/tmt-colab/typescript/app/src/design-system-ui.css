@@ -17,3 +17,23 @@
   color: var(--tmt-ui-color-text);
   -webkit-text-fill-color: var(--tmt-ui-color-text);
 }
+/* Agents' library proposals (#8034): one row each, the text first and the owner's two actions at
+   its end; on a narrow dialog the actions wrap under the text. */
+.design-library-proposals {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.design-library-proposals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.design-library-proposals li > span {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
