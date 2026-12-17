@@ -248,6 +248,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, 403, object{"code": "owner-required"})
 			return
 		}
+		select {
+		case s.lookupSlot <- struct{}{}:
+			defer func() { <-s.lookupSlot }()
+		default:
+			respond(w, 503, object{"code": "lookup-busy"})
+			return
+		}
 		data, err := (libraryFetcher{designLibraryHTTP}).lookupBody(ctx, body)
 		result(w, data, err)
 		return

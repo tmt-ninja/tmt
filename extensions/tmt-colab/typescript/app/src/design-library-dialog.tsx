@@ -349,7 +349,7 @@ export function DesignLibraryDialog({
                   )}
                 />
                 {suggestions && suggestions.length > 0 && (
-                  <CommandList aria-label="Package suggestions" className="design-library-options">
+                  <CommandList label="Package suggestions" className="design-library-options">
                     {suggestions.map((item) => (
                       <CommandItem
                         key={item.name}

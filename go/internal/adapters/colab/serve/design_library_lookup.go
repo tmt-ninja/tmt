@@ -12,11 +12,13 @@ import (
 )
 
 // The Libraries dialog's autocomplete (#7826): owner-only lookups on the npm
-// registry, the second host intake may reach. The caller sends only checked
-// text; replies are plain data the dialog shows as text, and nothing is stored.
+// registry (libraryHosts). The caller sends only checked text; replies are
+// plain names, exact versions and descriptions the dialog shows as text. A
+// picked version is only ever a string the exact intake checks again
+// (validLibraryVersion) and fetches from esm.sh, pinning its own sha256:
+// nothing here is a download URL or an integrity value, and nothing is stored.
 const (
 	libraryLookupPath   = "/api/design-libraries/lookup"
-	libraryRegistryHost = "registry.npmjs.org"
 	librarySearchBytes  = 128 << 10 // ten search results with their descriptions
 	libraryTagsBytes    = 8 << 10   // one package's dist-tags
 	libraryListBytes    = 4 << 20   // abbreviated metadata, for the full version list

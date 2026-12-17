@@ -27,6 +27,16 @@ const (
 
 const libraryIntakePath = "/api/design-libraries/intake"
 
+// The hosts library work may reach, the one list (#7826): esm.sh serves the
+// code the intake pins by sha256; the npm registry only answers the dialog's
+// lookups, whose names and versions then go through the same exact intake.
+const (
+	libraryCodeHost     = "esm.sh"
+	libraryRegistryHost = "registry.npmjs.org"
+)
+
+var libraryHosts = []string{libraryCodeHost, libraryRegistryHost}
+
 var (
 	libraryInvalid     = codedError{status: 400, code: "invalid-package"}
 	libraryTimeout     = codedError{status: 504, code: "intake-deadline"}
@@ -70,6 +80,9 @@ func (f libraryFetcher) get(ctx context.Context, endpoint url.URL, limit int64) 
 // fetch reads one bounded response of an allowed media type, counting the
 // bytes received whatever Content-Length says.
 func (f libraryFetcher) fetch(ctx context.Context, endpoint url.URL, limit int64, accept string, types ...string) ([]byte, error) {
+	if endpoint.Scheme != "https" || !slices.Contains(libraryHosts, endpoint.Host) {
+		return nil, libraryUnavailable
+	}
 	if ctx.Err() != nil {
 		return nil, libraryFetchError(ctx, libraryUnavailable)
 	}
@@ -211,7 +224,7 @@ func (f libraryFetcher) resolvePeer(ctx context.Context, name, caret string) (st
 	}
 	stub := url.URL{
 		Scheme:   "https",
-		Host:     "esm.sh",
+		Host:     libraryCodeHost,
 		Path:     "/" + name + "@" + caret,
 		RawQuery: "bundle&external=react,react-dom&target=es2022",
 	}
@@ -269,7 +282,7 @@ func (f libraryFetcher) intake(ctx context.Context, request libraryIntakeRequest
 	exact := request.Package + "@" + request.Version
 	esm := url.URL{
 		Scheme:   "https",
-		Host:     "esm.sh",
+		Host:     libraryCodeHost,
 		Path:     "/" + exact,
 		RawQuery: "bundle&external=react,react-dom&target=es2022",
 	}

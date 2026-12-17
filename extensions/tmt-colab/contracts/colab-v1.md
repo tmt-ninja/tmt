@@ -6372,7 +6372,11 @@ four-second deadline. Bodies are capped on the bytes received: 128 KiB for a sea
 named package first, descriptions trimmed to 200 characters), `{tags}` (at most 16 valid exact
 versions) or `{versions}` (the newest 200 exact versions). The dialog shows every value as text, fills
 the entry and a free library name from the owner's picks, and stores nothing; only the confirmation
-below downloads. A page, renderer, Chat request or agent CLI cannot reach the lookup.
+below downloads. A page, renderer, Chat request or agent CLI cannot reach the lookup. One serve runs
+at most one lookup at a time; another is refused as `lookup-busy` (503). `esm.sh` and
+`registry.npmjs.org` are the only hosts library work reaches, and a registry answer is never a
+download URL or an integrity value: a picked version goes through the exact intake above, which
+checks it and pins its own SHA-256.
 
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
 synchronous classic script with a final local export list. Only `react`, `react-dom` and
