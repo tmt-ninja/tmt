@@ -245,7 +245,23 @@ export interface DesignLibraryIntakeSource {
   readonly source: string;
 }
 
+/** The Libraries dialog's autocomplete (#7826): a search, or one package's tags or full list. */
+export type DesignLibraryLookup =
+  | { readonly search: string }
+  | { readonly package: string; readonly all?: true };
+export interface DesignLibraryLookupResult {
+  readonly packages?: readonly {
+    readonly name: string;
+    readonly version: string;
+    readonly description?: string;
+  }[];
+  readonly tags?: Readonly<Record<string, string>>;
+  readonly versions?: readonly string[];
+}
+
 export interface PageTransport {
+  /** Owner Design chrome only: registry data shown as text; it downloads and stores nothing. */
+  lookupDesignLibrary?(request: DesignLibraryLookup): Promise<DesignLibraryLookupResult>;
   /** Owner Design chrome only. This is the one explicit download operation. */
   /** `version` is exact, or an allowlisted peer's caret `range` (#8033) that the native side
    * resolves once; the result names the exact version. */

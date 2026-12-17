@@ -27,41 +27,43 @@ import (
 type Server struct {
 	root, exe    string
 	templateSlot chan struct{}
-	objects      objectchannel.Owner
-	core         string
-	objectSlots  chan struct{}
-	releaseInfo  release
-	activity     activityCache
-	facts        workReader
-	replacing    bool
-	Path         string
-	app          *App
-	owner        *page.Owner
-	local        page.Writer
-	lock         *os.File
-	listener     *net.UnixListener
-	identity     os.FileInfo
-	door         string
-	writer       sync.Mutex
-	links        map[string]workLinks // guarded by writer
-	managed      managedReplies
-	hub          sync.Mutex
-	peers        map[*peer]bool
-	readers      readerSessions
-	attach       attachSlots
-	tunnels      sync.WaitGroup
-	gate         sync.Mutex
-	draining     bool
-	admitted     sync.WaitGroup
-	pending      map[string]pendingSave
-	closed       chan struct{}
-	closing      sync.Once
-	doorCleanup  func() error
-	diagnostic   *extserve.ErrorRecord
-	record       *os.File
-	shutdown     bool
-	holds        chan struct{}
-	rekeyDue     chan struct{}
+	// lookupSlot keeps at most one registry lookup in flight per serve (#7826).
+	lookupSlot  chan struct{}
+	objects     objectchannel.Owner
+	core        string
+	objectSlots chan struct{}
+	releaseInfo release
+	activity    activityCache
+	facts       workReader
+	replacing   bool
+	Path        string
+	app         *App
+	owner       *page.Owner
+	local       page.Writer
+	lock        *os.File
+	listener    *net.UnixListener
+	identity    os.FileInfo
+	door        string
+	writer      sync.Mutex
+	links       map[string]workLinks // guarded by writer
+	managed     managedReplies
+	hub         sync.Mutex
+	peers       map[*peer]bool
+	readers     readerSessions
+	attach      attachSlots
+	tunnels     sync.WaitGroup
+	gate        sync.Mutex
+	draining    bool
+	admitted    sync.WaitGroup
+	pending     map[string]pendingSave
+	closed      chan struct{}
+	closing     sync.Once
+	doorCleanup func() error
+	diagnostic  *extserve.ErrorRecord
+	record      *os.File
+	shutdown    bool
+	holds       chan struct{}
+	rekeyDue    chan struct{}
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -122,6 +124,7 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 	s.app = app
 	s.root, s.exe = root, exe
 	s.templateSlot = make(chan struct{}, 1)
+	s.lookupSlot = make(chan struct{}, 1)
 	s.holds = make(chan struct{}, 4)
 	s.objectSlots = make(chan struct{}, 2)
 	s.rekeyDue = make(chan struct{}, 1)

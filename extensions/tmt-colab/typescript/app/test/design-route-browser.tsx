@@ -9,7 +9,9 @@ import {
   componentPageSource,
   createDesignSystem,
   DESIGN_PROJECT,
+  readBlock,
   rootPageSource,
+  writeBlock,
   writePin,
 } from '../src/design-system-pages.js';
 import { SaveOutcomeUnknown } from '../src/save.js';
@@ -31,7 +33,13 @@ interface PageRecord {
 export async function mountDesign(
   url = '/colab/design/',
   owner = true,
-  options: { terminal?: boolean; holdHome?: boolean; libraryIntake?: boolean } = {},
+  options: {
+    terminal?: boolean;
+    holdHome?: boolean;
+    libraryIntake?: boolean;
+    /** Seed Acme with two agents' library proposals (#8034). */
+    libraryProposals?: boolean;
+  } = {},
 ) {
   const controls = {
     releaseHome: undefined as (() => void) | undefined,
@@ -124,6 +132,7 @@ export async function mountDesign(
     } as unknown as NonNullable<PageBinding['discussion']>;
     return {
       discussion,
+      canMetadata: () => owner,
       close: () => {
         if (!closed) {
           closed = true;
@@ -203,8 +212,13 @@ export async function mountDesign(
       }),
       files: {
         target: () => ({ kind: 'document', source: page.source }),
-        add: async (stored: { id: string; bytes: Uint8Array }[]) => {
+        add: async (
+          stored: { id: string; bytes: Uint8Array }[],
+          change?: { base: string; source: string },
+        ) => {
+          if (change && change.base !== page.source) throw new Error('stale base');
           page.attachments.push(...stored);
+          if (change) page.source = change.source;
           notify(page);
         },
         attachments: {
@@ -231,6 +245,22 @@ export async function mountDesign(
     ...(owner &&
       options.libraryIntake && {
         intakeDesignLibrary: () => Promise.reject(new Error('Fixture download is disabled.')),
+        // Registry answers for the autocomplete (#7826); a description stays text.
+        lookupDesignLibrary: async (request: { search?: string; package?: string; all?: true }) =>
+          request.search !== undefined
+            ? {
+                packages: [
+                  {
+                    name: '@mui/material',
+                    version: '7.3.4',
+                    description: '<i>React</i> components that implement Material Design.',
+                  },
+                  { name: 'mui-datatables', version: '4.3.0' },
+                ],
+              }
+            : request.all
+              ? { versions: ['7.3.4', '7.3.3', '7.3.2', '6.5.0'] }
+              : { tags: { latest: '7.3.4', next: '8.0.0-beta.1' } },
       }),
     page: async (id: string) => ({ ...snapshot(id), binding: binding(id) }),
     watchPages: (changed: (revisions: ReadonlyMap<string, string>) => void) => {
@@ -264,6 +294,28 @@ export async function mountDesign(
   await import('@tmt/browser-ui/docs-embed');
   const home = make('Notes');
   const initial = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
+  if (options.libraryProposals) {
+    const root = pages.get(initial)!;
+    const config = readBlock<Record<string, unknown>>(root.source, 'design-system')!;
+    const proposal = (id: string, pkg: string, proposer: string, alias?: string) => ({
+      id,
+      package: pkg,
+      version: '1.3.3',
+      ...(alias && { alias }),
+      proposer,
+      proposedAt: '2026-12-18T00:00:00Z',
+      state: 'pending',
+    });
+    root.source = writeBlock(root.source, 'design-system', {
+      ...config,
+      runtime: '5',
+      libraryProposals: [
+        // A label is shown as text, never as markup.
+        proposal('p1', '@radix-ui/react-checkbox', '<b>gui-1</b>', 'checkbox'),
+        proposal('p2', 'clsx', 'gui-2'),
+      ],
+    });
+  }
   if (options.holdHome) homeHeld = new Promise<void>((resolve) => (controls.releaseHome = resolve));
   if (!owner) delete (transport as { management?: unknown }).management;
   /** A system shaped like tmt-tui's in a space: no CSS of its own, and component pages titled by

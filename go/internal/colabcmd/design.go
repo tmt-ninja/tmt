@@ -35,23 +35,48 @@ type designRelease struct {
 type designSystem struct {
 	id         string
 	builtin    []byte
-	Name       string           `json:"name"`
-	Prefix     string           `json:"prefix"`
-	Components []jsontext.Value `json:"components"`
-	Releases   []designRelease  `json:"releases"`
+	Name       string            `json:"name"`
+	Prefix     string            `json:"prefix"`
+	Components []jsontext.Value  `json:"components"`
+	Releases   []designRelease   `json:"releases"`
+	Proposals  []libraryProposal `json:"libraryProposals"`
 }
 
 func (c *command) design(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "library" {
+		return c.designLibrary(ctx, args[1:])
+	}
 	list := len(args) == 1 && (args[0] == "ls" || args[0] == "list")
 	if !list && (len(args) != 2 || args[0] != "show") {
 		return errInputInvalid
 	}
+	var name, version string
+	if !list {
+		name, version, _ = strings.Cut(args[1], "@")
+	}
+	space, systems, direct, err := c.designSystems(ctx, name)
+	if err != nil {
+		return err
+	}
+	if list {
+		return c.listDesign(space, systems)
+	}
+	system, err := pickDesign(systems, name, direct)
+	if err != nil {
+		return err
+	}
+	return c.showDesign(ctx, space, system, version)
+}
+
+// designSystems reads the built-in system and every Design root of the local
+// space; direct is the page a name resolves to, if any.
+func (c *command) designSystems(ctx context.Context, name string) (space *string, systems []designSystem, direct string, err error) {
 	if c.app == nil {
-		return errDesignInvalid
+		return nil, nil, "", errDesignInvalid
 	}
 	raw, err := fs.ReadFile(c.app, "design.json")
 	if err != nil {
-		return err
+		return nil, nil, "", err
 	}
 	var built struct {
 		designSystem
@@ -60,23 +85,18 @@ func (c *command) design(ctx context.Context, args []string) error {
 		Hash    string `json:"hash"`
 	}
 	if json.Unmarshal(raw, &built) != nil {
-		return errDesignInvalid
+		return nil, nil, "", errDesignInvalid
 	}
 	built.id, built.builtin = built.System, raw
 	built.Releases = []designRelease{{Version: built.Version, Bundle: built.Hash}}
-	systems := []designSystem{built.designSystem}
-	var space *string
-	var direct, name, version string
-	if !list {
-		name, version, _ = strings.Cut(args[1], "@")
-	}
+	systems = []designSystem{built.designSystem}
 	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
 		}
 		space = &catalog.Space
-		if !list {
+		if name != "" {
 			direct, _ = resolvePage(catalog, name)
 		}
 		for _, p := range catalog.Pages {
@@ -88,11 +108,7 @@ func (c *command) design(ctx context.Context, args []string) error {
 				continue
 			}
 			source, _ := v.Content["html"].(string)
-			_, rest, ok := strings.Cut(source, `<script type="application/json" data-tmt-ds="design-system">`)
-			if !ok {
-				continue
-			}
-			config, _, ok := strings.Cut(rest, "</script>")
+			config, _, ok := designBlock(source)
 			system := designSystem{id: p.ID}
 			if ok && json.Unmarshal([]byte(config), &system) == nil {
 				systems = append(systems, system)
@@ -101,25 +117,44 @@ func (c *command) design(ctx context.Context, args []string) error {
 		return nil
 	})
 	if err != nil && err != fs.ErrNotExist {
-		return err
+		return nil, nil, "", err
 	}
-	if list {
-		return c.listDesign(space, systems)
-	}
-	// IDs take precedence. For names and tag prefixes, local systems win.
+	return space, systems, direct, nil
+}
+
+// pickDesign resolves a system: IDs take precedence; for names and tag
+// prefixes, local systems win over the built-in one.
+func pickDesign(systems []designSystem, name, direct string) (designSystem, error) {
 	for _, system := range systems {
 		if system.id == name || system.id == direct {
-			return c.showDesign(ctx, space, system, version)
+			return system, nil
 		}
 	}
 	for _, group := range [][]designSystem{systems[1:], systems[:1]} {
 		for _, system := range group {
 			if system.Prefix == name || designName(system.Name) == designName(name) {
-				return c.showDesign(ctx, space, system, version)
+				return system, nil
 			}
 		}
 	}
-	return errors.New("COLAB_DESIGN_SYSTEM_NOT_FOUND")
+	return designSystem{}, errors.New("COLAB_DESIGN_SYSTEM_NOT_FOUND")
+}
+
+const designBlockOpen = `<script type="application/json" data-tmt-ds="design-system">`
+
+// designBlock finds a Design root's configuration block: its JSON and the
+// byte range of that JSON in source.
+func designBlock(source string) (config string, at [2]int, ok bool) {
+	start := strings.Index(source, designBlockOpen)
+	if start < 0 {
+		return "", at, false
+	}
+	start += len(designBlockOpen)
+	length := strings.Index(source[start:], "</script>")
+	if length < 0 {
+		return "", at, false
+	}
+	return source[start : start+length], [2]int{start, start + length}, true
 }
 
 // Rust matches names case-insensitively only for ASCII letters.

@@ -9,7 +9,7 @@ import {
   type ManagementView,
   type Pending,
 } from './management.js';
-import type { PageTransport, SpaceHome } from './transport.js';
+import type { DesignLibraryLookupResult, PageTransport, SpaceHome } from './transport.js';
 import { type Bootstrap, discover, heldPageList, mountUrl, pageList } from './bootstrap.js';
 import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
 import { AdmissionRefusedError, register, remoteSdk } from './registration.js';
@@ -24,7 +24,10 @@ import { blockDraftStore } from './block-drafts.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
 import { Connection } from './connection.js';
-import { USER_LIBRARY_BYTES } from '../../../../../design/systems/compiler.mjs';
+import {
+  USER_LIBRARY_BYTES,
+  validLibraryPackage,
+} from '../../../../../design/systems/compiler.mjs';
 
 /** A session lent by the host: `open` returns the tab's current one, `forget` drops an ended one. */
 export interface SharedSession {
@@ -427,6 +430,64 @@ export async function mountedTransport(
         return current.remote ?? undefined;
       },
       management,
+      lookupDesignLibrary(request) {
+        return owned(async () => {
+          const response = await fetch(new URL('api/design-libraries/lookup', mount), {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(7000)]),
+          });
+          if (!response.ok) {
+            const error: unknown = await jsonResponse(response, 1024).catch(
+              (failure: unknown) => failure,
+            );
+            throw new Error(
+              error instanceof AdmissionRefusedError && error.code === 'intake-deadline'
+                ? 'The npm registry did not answer in time.'
+                : 'The npm registry lookup failed.',
+            );
+          }
+          // Ten suggestions or 200 versions, each checked here as the dialog's own rules say.
+          const raw: unknown = await jsonResponse(response, 64 * 1024);
+          requireValue(!!raw && typeof raw === 'object' && !Array.isArray(raw));
+          const data = raw as Record<string, unknown>;
+          const known = ['packages', 'tags', 'versions'];
+          requireValue(Object.keys(data).every((key) => known.includes(key)));
+          const packages = data.packages ?? [];
+          const tags = (data.tags ?? {}) as Record<string, unknown>;
+          const versions = data.versions ?? [];
+          requireValue(
+            Array.isArray(packages) &&
+              packages.length <= 10 &&
+              packages.every(
+                (item: unknown) =>
+                  !!item &&
+                  typeof item === 'object' &&
+                  validLibraryPackage(
+                    (item as { name?: unknown }).name,
+                    (item as { version?: unknown }).version,
+                  ) &&
+                  ['undefined', 'string'].includes(
+                    typeof (item as { description?: unknown }).description,
+                  ) &&
+                  String((item as { description?: string }).description ?? '').length <= 200,
+              ) &&
+              !!tags &&
+              typeof tags === 'object' &&
+              !Array.isArray(tags) &&
+              Object.keys(tags).length <= 16 &&
+              Object.values(tags).every((version) => validLibraryPackage('x', version)) &&
+              Array.isArray(versions) &&
+              versions.length <= 200 &&
+              versions.every((version: unknown) => validLibraryPackage('x', version)),
+          );
+          return { packages, tags, versions } as DesignLibraryLookupResult;
+        });
+      },
       intakeDesignLibrary(name, version) {
         return owned(async () => {
           const response = await fetch(new URL('api/design-libraries/intake', mount), {

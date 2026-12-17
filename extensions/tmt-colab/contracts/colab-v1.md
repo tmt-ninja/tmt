@@ -6359,6 +6359,25 @@ re-export may repeat that path. Redirects, path traversal, extra modules and oth
 refused. The stub is limited to 4 KiB and the terminal body to `USER_LIBRARY_BYTES` (1 MiB, #8033; counted on the bytes received, whatever `Content-Length` says), with a single four-second
 deadline and no retries. Native returns an explicit refusal or timeout without publishing data.
 
+**Lookup (#7826).** While the owner types, the dialog may ask the mounted owner-only
+`POST /api/design-libraries/lookup` for exactly one of `{search}` (lowercase package-name text of 2–64
+characters, at most once per 250 ms pause and once per session for the same text), `{package}` (its
+dist-tags) or `{package, all: true}` (its full version list, only when the owner asks). Native Colab
+answers from `https://registry.npmjs.org` only (`/-/v1/search?text=…&size=10`, `/-/package/<name>/dist-tags`,
+or the abbreviated metadata `/<name>`), under the intake's rules: the owner check before any request,
+a generic user agent, no cookies or credentials, verified TLS, no redirects, no retries and the same
+four-second deadline. Bodies are capped on the bytes received: 128 KiB for a search, 8 KiB for tags and
+4 MiB for the abbreviated metadata, of which only the version keys are read. It returns
+`{packages: [{name, version, description?}]}` (at most 10, valid names and exact versions, the exactly
+named package first, descriptions trimmed to 200 characters), `{tags}` (at most 16 valid exact
+versions) or `{versions}` (the newest 200 exact versions). The dialog shows every value as text, fills
+the entry and a free library name from the owner's picks, and stores nothing; only the confirmation
+below downloads. A page, renderer, Chat request or agent CLI cannot reach the lookup. One serve runs
+at most one lookup at a time; another is refused as `lookup-busy` (503). `esm.sh` and
+`registry.npmjs.org` are the only hosts library work reaches, and a registry answer is never a
+download URL or an integrity value: a picked version goes through the exact intake above, which
+checks it and pins its own SHA-256.
+
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
 synchronous classic script with a final local export list. Only `react`, `react-dom` and
 `react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances, plus the
@@ -6396,8 +6415,8 @@ use, is refused as `COLAB_INPUT_INVALID`. `tmt colab design library proposals SY
 them with their state.
 
 The owner's Libraries dialog lists pending proposals as inert text (package, version, alias, the
-proposer's label). **Add** opens the same confirmation as a typed entry, naming the package, version
-and `esm.sh`; only the owner's own click there runs the owner-only intake above, with all its rules,
+proposer's label). **Add** opens the same confirmation as a typed entry, naming the package, version,
+`esm.sh` and the proposer's label (a proposal without a free alias first fills the form); only the owner's own click there runs the owner-only intake above, with all its rules,
 and a successful intake sets the proposal's state to `added` in the same save. **Decline** sets it to
 `declined` and fetches nothing. A failed intake leaves the proposal pending. Confirmation is a
 person-only browser action: no CLI command, agent, page, renderer, annotation or Chat request can

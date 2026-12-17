@@ -59,6 +59,15 @@ export interface ComponentDoc {
   source: string;
   css: string;
 }
+export interface LibraryProposal {
+  readonly id: string;
+  readonly package: string;
+  readonly version: string;
+  readonly alias?: string;
+  readonly proposer: string;
+  readonly proposedAt: string;
+  readonly state: 'pending' | 'added' | 'declined';
+}
 export interface DesignSystemConfig {
   schema: number;
   kind: 'design-system';
@@ -73,6 +82,8 @@ export interface DesignSystemConfig {
   patterns?: { page: string; title: string; uses: string[] }[];
   site?: { nav: string[]; controls: string[]; previewWidths: number[] };
   userLibraries?: UserLibraryReference[];
+  /** Agents' proposals (#8034); only the owner's browser click adds or declines one. */
+  libraryProposals?: LibraryProposal[];
   releases: {
     version: string;
     bundle: string;

@@ -17,3 +17,77 @@
   color: var(--tmt-ui-color-text);
   -webkit-text-fill-color: var(--tmt-ui-color-text);
 }
+/* Agents' library proposals (#8034): a quiet group above the form, set off by the dialog's own
+   rule. Each row is the package on one line and its proposer below in secondary text, with the
+   owner's two actions at the row's end; on a narrow dialog the actions wrap under the text,
+   together. */
+.design-library-proposals {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  padding-bottom: var(--tmt-ui-space-m);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.design-library-proposals h3 {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+  font: 400 var(--tmt-ui-host-field-label-size) / var(--tmt-ui-host-field-label-line-height)
+    var(--tmt-ui-font-body);
+}
+.design-library-proposals ul {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.design-library-proposals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.design-library-proposal-text {
+  display: grid;
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.design-library-proposal-actions {
+  display: flex;
+  gap: var(--tmt-ui-space-xs);
+}
+.design-library-secondary {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-host-field-label-size);
+}
+/* The registry's suggestions (#7826): the field and its listbox share one command root, so arrow
+   keys and Enter move through the rows; each row aligns name, version and description columns. */
+.design-library-search {
+  display: grid;
+  gap: var(--tmt-ui-space-xs);
+  background: transparent;
+}
+.design-library-options {
+  max-height: 16rem;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+}
+/* The rows share one set of columns: the list's sizer is the grid and each row a subgrid, so names,
+   versions and descriptions line up; the name and version keep their width first and only the
+   description gives way. */
+.design-library-options [cmdk-list-sizer] {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+}
+.design-library-option {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: var(--tmt-ui-space-s);
+  align-items: baseline;
+}
+.design-library-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

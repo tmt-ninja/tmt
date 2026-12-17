@@ -1,0 +1,34 @@
+{
+  "note": "Library package, version and alias rules shared by compiler.mjs (validLibraryPackage, validUserLibraryAlias), the Go intake and the CLI's proposals (#8034).",
+  "packages": [
+    { "package": "clsx", "version": "2.1.1", "valid": true },
+    { "package": "@mui/material", "version": "7.3.4", "valid": true },
+    { "package": "@radix-ui/react-checkbox", "version": "1.3.3-rc.1", "valid": true },
+    { "package": "a.b_c-d", "version": "0.0.0", "valid": true },
+    { "package": "Clsx", "version": "2.1.1", "valid": false },
+    { "package": "@mui", "version": "7.3.4", "valid": false },
+    { "package": "@mui/", "version": "7.3.4", "valid": false },
+    { "package": "../x", "version": "1.0.0", "valid": false },
+    { "package": "_x", "version": "1.0.0", "valid": false },
+    { "package": "clsx", "version": "^2.1.1", "valid": false },
+    { "package": "clsx", "version": "2.1", "valid": false },
+    { "package": "clsx", "version": "02.1.1", "valid": false },
+    { "package": "clsx", "version": "2.1.1-01", "valid": false },
+    { "package": "clsx", "version": "2.1.1+build", "valid": false },
+    { "package": "clsx", "version": "latest", "valid": false }
+  ],
+  "aliases": [
+    { "alias": "mui", "valid": true },
+    { "alias": "emotion-react", "valid": true },
+    { "alias": "a0", "valid": true },
+    { "alias": "icons", "valid": false },
+    { "alias": "layers", "valid": false },
+    { "alias": "dates", "valid": false },
+    { "alias": "Mui", "valid": false },
+    { "alias": "0mui", "valid": false },
+    { "alias": "mui_x", "valid": false },
+    { "alias": "", "valid": false },
+    { "alias": "a123456789012345678901234567890123456789012345678901234567890123", "valid": true },
+    { "alias": "a1234567890123456789012345678901234567890123456789012345678901234", "valid": false }
+  ]
+}
