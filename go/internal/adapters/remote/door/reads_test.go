@@ -217,6 +217,7 @@ func TestOwnerReadsRecheckEvenCachedAnswers(t *testing.T) {
 				p := prefix + "/x/-/" + key
 				exchange(t, d, request(d, "GET", p, "", ""), 404)
 				exchange(t, d, request(d, "GET", p, ownerCookie+"Sec-Fetch-Site: cross-site\r\n", ""), 403)
+				exchange(t, d, request(d, "GET", p, ownerCookie+"Sec-Fetch-Site: same-site\r\n", ""), 403)
 				exchange(t, d, request(d, "POST", p, ownerCookie, ""), 404)
 				exchange(t, d, request(d, "GET", p, ownerCookie, "x"), 404)
 				if change == "end" && a.state.Load().Ended() {
@@ -256,6 +257,8 @@ func TestObservationNeverRefreshesIdleOrAcceptsForeignData(t *testing.T) {
 	exchange(t, d, request(d, "POST", p, fields, b), 400)
 	exchange(t, d, request(d, "POST", p, fields+jsonType, "[]"), 400)
 	exchange(t, d, request(d, "POST", p, fields+jsonType+"Sec-Fetch-Site: cross-site\r\n", b), 403)
+	exchange(t, d, request(d, "POST", p, fields+jsonType+"Sec-Fetch-Site: same-site\r\n", b), 403)
+	exchange(t, d, request(d, "POST", p, fields+jsonType+"Sec-Fetch-Site: none\r\n", b), 403)
 	a.state.Load().End()
 	exchange(t, d, request(d, "POST", p, fields+jsonType, b), 404)
 	if a.calls.Load() != 0 || a.observations.Load() != 4 || len(s.Diagnostics.Snapshot(dayMS).(event)["tab"].([]event)) != 1 {
