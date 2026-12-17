@@ -13,6 +13,7 @@ import {
   findingText,
   validateCapabilities,
   validateLibraryManifest,
+  USER_LIBRARY_TOTAL_BYTES,
   type LibraryVersion,
   type UserLibraryArtifact,
   BLOCK_UI_PARTS,
@@ -33,8 +34,10 @@ import editorialCss from '@tmt/browser-ui/editorial.css?inline';
 export const SKELETON_RUNTIME = '2';
 const supportsRuntime = (runtime: string) => [SKELETON_RUNTIME, '3', '4', '5'].includes(runtime);
 const MARKER = 'tmt-ds';
-/** The bootstrap's caps for the two strings, mirrored in renderer.html. */
-export const DS_SCRIPT_BYTES = 512 * 1024;
+/** The bootstrap's caps for the two strings, mirrored in renderer.html. The script carries the
+ * release's added libraries inline (#8033), so its cap is their total plus the 512 KiB the system's
+ * own code had (escaping adds about 4% to a library, measured on @mui/material). */
+export const DS_SCRIPT_BYTES = USER_LIBRARY_TOTAL_BYTES + 512 * 1024;
 export const DS_STYLE_BYTES = 512 * 1024;
 
 /** A page's pin: the system, and the release it is locked to; without a lock it follows the draft. */

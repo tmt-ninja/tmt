@@ -24,6 +24,7 @@ import { blockDraftStore } from './block-drafts.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
 import { Connection } from './connection.js';
+import { USER_LIBRARY_BYTES } from '../../../../../design/systems/compiler.mjs';
 
 /** A session lent by the host: `open` returns the tab's current one, `forget` drops an ended one. */
 export interface SharedSession {
@@ -463,7 +464,7 @@ export async function mountedTransport(
             }
           }
           // JSON escaping can expand the bounded UTF-8 payload to six bytes per input byte.
-          const data = await jsonResponse(response, 6 * 256 * 1024 + 1024);
+          const data = await jsonResponse(response, 6 * USER_LIBRARY_BYTES + 1024);
           exactKeys(data, ['package', 'version', 'sourceUrl', 'source']);
           requireValue(
             data.package === name &&

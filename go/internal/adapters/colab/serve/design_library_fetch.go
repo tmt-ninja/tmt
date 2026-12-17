@@ -13,10 +13,15 @@ import (
 	"unicode/utf8"
 )
 
+// One library's bytes (#8033), design/systems/compiler.mjs USER_LIBRARY_BYTES:
+// the one Go place for it. A release's total (USER_LIBRARY_TOTAL_BYTES) is
+// enforced where libraries are lowered and released, not on a single fetch.
+const userLibraryBytes = 1 << 20
+
 const (
 	libraryDeadline    = 4 * time.Second
 	libraryStubBytes   = 4 << 10
-	librarySourceBytes = 256 << 10
+	librarySourceBytes = userLibraryBytes
 )
 
 const libraryIntakePath = "/api/design-libraries/intake"

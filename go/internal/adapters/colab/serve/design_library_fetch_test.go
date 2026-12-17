@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -217,5 +218,42 @@ func TestLibraryPeerRangeRefusals(t *testing.T) {
 				t.Fatalf("wanted %s, got %d %s", tc.code, response.Code, response.Body)
 			}
 		})
+	}
+}
+
+// countingBody serves an endless body and counts what the intake read.
+type countingBody struct{ read int64 }
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	b.read += int64(len(p))
+	return len(p), nil
+}
+func (*countingBody) Close() error { return nil }
+
+// The library cap (#8033) holds on the bytes received, whatever Content-Length
+// claims: a short or absent claim never lets more than the cap in.
+func TestLibraryCapCountsReceivedBytes(t *testing.T) {
+	for _, length := range []string{"", "10"} {
+		body := &countingBody{}
+		fetcher := libraryFetcher{libraryHTTP(libraryTestTransport(func(*http.Request) (*http.Response, error) {
+			response := fakeLibraryResponse(200, "application/javascript", "")
+			response.Body = body
+			if length != "" {
+				response.Header.Set("Content-Length", length)
+				response.ContentLength = 10
+			}
+			return response, nil
+		}))}
+		esm := url.URL{Scheme: "https", Host: "esm.sh", Path: "/clsx@2.1.1/X-Q/es2022/clsx.bundle.mjs"}
+		_, err := fetcher.get(context.Background(), esm, librarySourceBytes)
+		if err != libraryTooLarge || body.read < librarySourceBytes || body.read > librarySourceBytes+64<<10 {
+			t.Fatalf("Content-Length %q: err %v after reading %d bytes", length, err, body.read)
+		}
+	}
+	if librarySourceBytes != 1<<20 {
+		t.Fatal("the fetch cap is the per-library cap, 1 MiB")
 	}
 }

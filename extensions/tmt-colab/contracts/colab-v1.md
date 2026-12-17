@@ -2739,7 +2739,9 @@ message containing `type:"colab.render.bind"`, `renderId`, `sourceDigest`,
 `source` and `theme` (`"light"` or `"dark"`), and optionally `layout` (`"column"`,
 `"full"`, `"canvas"` or `"freeform"`; absent is `freeform`), `runtime`, `ds`,
 `taskCheckboxes: true`, `inlinePreview: true` and `mockupFit: true`, plus one MessagePort. The renderer accepts only these exact fields,
-valid UUIDv4/digest metadata and source at most 2 MiB UTF-8, from
+valid UUIDv4/digest metadata and source at most 2 MiB UTF-8 (`ds` is `{script, style}`: the style at most 512 KiB, the
+script at most `DS_SCRIPT_BYTES`, `USER_LIBRARY_TOTAL_BYTES` + 512 KiB, since it carries a release's added libraries
+inline, #8033), from
 `event.source === window.parent`; origin is not an admission predicate for this
 opaque channel. Direct top-level opening cannot initialize source. Invalid or
 non-parent messages do not initialize it; after one valid init all later init
@@ -6354,7 +6356,7 @@ Native Colab requests `https://esm.sh/<package>@<version>?bundle&external=react,
 over normally verified TLS, with a generic user agent and no cookies or credentials. It follows
 one terminal bundle path from the stub on the exact origin, package and version. A default
 re-export may repeat that path. Redirects, path traversal, extra modules and other hosts are
-refused. The stub is limited to 4 KiB and the terminal body to 256 KiB, with a single four-second
+refused. The stub is limited to 4 KiB and the terminal body to `USER_LIBRARY_BYTES` (1 MiB, #8033; counted on the bytes received, whatever `Content-Length` says), with a single four-second
 deadline and no retries. Native returns an explicit refusal or timeout without publishing data.
 
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
@@ -6403,7 +6405,7 @@ approve, add or decline a proposal, and a proposal grants no capability. Decided
 their state for the CLI to report; the root keeps at most 32 decided entries, dropping the oldest.
 
 A release includes the declarations it uses as `userLibraries` entries
-`{name, package, version, sourceUrl, sha256, script}`, with up to 256 KiB of combined script
+`{name, package, version, sourceUrl, sha256, script, peers?}`, each script at most `USER_LIBRARY_BYTES` (1 MiB) and with up to `USER_LIBRARY_TOTAL_BYTES` (2 MiB, peers counted, #8033) of combined script
 bytes. The release hash covers these exact bytes and metadata. The opaque frame and standalone
 verify each stored digest before executing an inline classic script and only expose its frozen
 exports under the declared `libs[alias]`. Missing, mismatched or failing libraries produce the

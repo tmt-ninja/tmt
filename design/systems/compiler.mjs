@@ -114,10 +114,10 @@ export function validateComponent(doc, where = 'component') {
     fail(`${where}: css must be text without <!-- or </style`);
 }
 
-// One library's lowered script, and every added library of a release together, peers included
-// (#8033). The numbers wait for the Core lead's fetch-limit decision.
-export const USER_LIBRARY_BYTES = 256 * 1024;
-export const USER_LIBRARY_TOTAL_BYTES = 256 * 1024;
+// One library's source and lowered script, and every added library of a release together, peers
+// included (#8033, accepted by the Core lead). Native Colab's fetch cap is the same per-library number.
+export const USER_LIBRARY_BYTES = 1024 * 1024;
+export const USER_LIBRARY_TOTAL_BYTES = 2 * 1024 * 1024;
 export const USER_LIBRARY_COUNT = 8;
 /** The peer modules an added library may import (#8033), each stored once as its own library. */
 export const USER_LIBRARY_PEERS = Object.freeze(['@emotion/react', '@emotion/styled']);
