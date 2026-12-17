@@ -145,6 +145,8 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return err == nil && main.PID != 0
 	}
 	decorate := legacyDigestDecoration(inv.legacyDigest, root, core.DriverClaude, stop.Session)
+	// The settlement already retried within its own window; a printed batch
+	// is never printed again, and one still claimed is reaped as uncertain.
 	learning, _ = publishStopDigest(ctx, store, claim, recheck, decorate, write, hookNowMs)
 	if proofRefusal != "" {
 		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}

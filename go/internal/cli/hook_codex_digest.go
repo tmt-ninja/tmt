@@ -87,6 +87,8 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 		return process.WriteHandoff(ctx, out, body)
 	}
 	decorate := legacyDigestDecoration(legacy, root, core.DriverCodex, session)
+	// The settlement already retried within its own window; a printed batch
+	// is never printed again, and one still claimed is reaped as uncertain.
 	learning, _ = publishStopDigest(ctx, store, claim, recheck, decorate, write, hookNowMs)
 	if proofRefusal != "" {
 		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}

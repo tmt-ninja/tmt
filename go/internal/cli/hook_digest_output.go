@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
@@ -32,10 +33,17 @@ func publishProviderStopDigest(ctx context.Context, store ports.DigestStore, cla
 	var learning core.DigestLearningOutcome
 	batch := claim.Batch
 	settle := func(outcome core.DigestState) error {
-		_, err := store.Settle(ctx, core.DigestSettlement{
+		settlement := core.DigestSettlement{
 			IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
 			Outcome: outcome, NowMs: now(),
-		})
+		}
+		if outcome == core.DigestStateDelivered {
+			return settleDeliveredStopDigest(ctx, store, settlement)
+		}
+		// A partial handoff keeps its claim on the work context, as native
+		// does: the batch stays sealed and blocks later arrivals until the
+		// next claim reaps it as uncertain.
+		_, err := store.Settle(ctx, settlement)
 		return err
 	}
 	payload := encode(claim.Text)
@@ -177,4 +185,35 @@ func publishLegacyDigestNotice(ctx context.Context, root home.Root, out *os.File
 	// attempted notice suppresses the earlier empty diagnostic, as native does.
 	_, _ = process.WriteHandoff(ctx, out, []byte(legacyDigestNotice))
 	return core.DigestLearningOutcome{}, true
+}
+
+// digestSettleWindow bounds the settlement of a Stop Digest attempt after the
+// work deadline: within the provider's 3 s hook timeout (work budget 2 s).
+const digestSettleWindow = 600 * time.Millisecond
+
+// settleDeliveredStopDigest records a completely printed attempt. It must not
+// stay claimed (#7989): the settlement has its own window past the work
+// deadline and retries a failed write within it, and the caller never prints
+// again. A settlement still failing at the end is returned; the next claim
+// reaps that attempt as uncertain.
+func settleDeliveredStopDigest(ctx context.Context, store ports.DigestStore, settlement core.DigestSettlement) error {
+	deadline, ok := ctx.Deadline()
+	if !ok || deadline.Before(time.Now()) {
+		deadline = time.Now()
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(digestSettleWindow))
+	defer cancel()
+	for {
+		_, err := store.Settle(ctx, settlement)
+		if err == nil {
+			return nil
+		}
+		retry := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-retry.C:
+		case <-ctx.Done():
+			retry.Stop()
+			return err
+		}
+	}
 }
