@@ -1024,6 +1024,8 @@ jobs:
           go test -count=1 -run '^TestTrialSchemaPinsMatchNativeSources$' ./internal/adapters/storage
           go build ./...
           go build -tags nativecompat ./...
+      - name: Compile the release upgrade adapter
+        run: go test -mod=readonly -tags nativecompat,releaseproof -c -o /dev/null ./internal/adapters/release
       - name: Standalone smoke
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash

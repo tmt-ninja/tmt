@@ -1380,6 +1380,26 @@
           ]
         }
       ]
+    },
+    "7998": {
+      "release": {
+        "workflow": "native-release-upgrade-prove.yml",
+        "job": "prove",
+        "step": "name:Prove the real-archive CLI upgrade adapter"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-parity.test.ts"]
+        }
+      ]
     }
   }
 }
