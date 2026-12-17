@@ -19,16 +19,17 @@
         "releaseOnly": "The bundle call adds draft admission, attachment and publication to the prepare stages; those stages are inventoried under native-release-bundle.yml and native-release-prepare.yml, where the prepare jobs have a main-push rehearsal and the publishing jobs carry their own entries."
       },
       "release-index": {
-        "releaseOnly": "Environment secrets are unreachable from reusable workflows under the enforced owner boundary. The top-level main-only release-index job verifies fresh published bytes before minting the App token; inert release-workflow controls pin this boundary, failure visibility and job ordering, while actual environment/App delivery and protected branch advancement require owner-authorized live release evidence.",
+        "releaseOnly": "The release App credentials stay in this top-level main-only job, outside the reusable bundle. It verifies fresh published bytes and the published record's .sig before minting the App token, then signs the pointer with TMT_RELEASE_SIGNING_KEY (#8009). Signing, sequence, sidecar and every fail-closed path are covered by release-index/release-publish tooling tests, and the main-push release-rehearsal signing job signs and verifies each rehearsed bundle with a throwaway key; actual environment, signing-secret and App delivery and protected branch advancement require owner-authorized live release evidence.",
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/setup-node@v4",
           "name:Verify the published release in this job's download directory",
           "name:Require release index App credentials",
           "id:index-app",
+          "name:Set up Go for the pinned index key list",
           "name:Advance the verified release index"
         ],
-        "sha256": "782569d62ffcd9ccc73dff4ee533543f9ecc3afc0ecac38f293236d2203a896d"
+        "sha256": "683907a2444fb554d94f5fb2c8d2e1965ff8834cd87164de3d4aa7e120cae7a6"
       }
     },
     "native-release-bundle.yml": {
@@ -104,10 +105,12 @@
           "name:Install reviewed publication-gate dependencies",
           "id:colab",
           "id:finish",
+          "name:Set up Go for the pinned index key list",
+          "id:sign",
           "id:publish"
         ],
-        "sha256": "44e7799055788efc73a6056346efd682459eff75352477cd2b6dfa9f7c166aed",
-        "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold and publishing only a cleared draft require authorized mutations unavailable before merge."
+        "sha256": "4f675b9eff8cf6b9c93bead52566267ba7468c721ba5e9ea9ccc5aad16b791e6",
+        "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Signing the stored draft record with the release Environment's TMT_RELEASE_SIGNING_KEY (#8009; its checks and fail-closed paths are release-draft-assets tooling tests, and the release-rehearsal signing job signs each rehearsed bundle with a throwaway key), recording the live hold and publishing only a signed, cleared draft require authorized mutations unavailable before merge."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],

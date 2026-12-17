@@ -1,22 +1,37 @@
-import { createHash } from 'node:crypto';
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  verify as cryptoVerify,
+} from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import {
   channelPointer,
   updateReleaseIndex,
   ghIndexApi,
   type IndexApi,
+  type IndexSigner,
   createReleaseRecord,
   parseChannelPointer,
   parseReleaseRecord,
   releaseRecordBytes,
   verifyReleaseRecord,
+  verifyIndexSignature,
+  indexSignatureMessage,
+  parseIndexKeys,
+  readIndexKeys,
+  takeIndexSigner,
+  KEYS_LIMIT,
+  SIGNATURE_LIMIT,
+  SIGNING_KEY_ENV,
   POINTER_LIMIT,
   RECORD_LIMIT,
 } from '../../scripts/release-index.mjs';
 import { writeRecordFixture, RECORD_TARGETS } from '../support/release-record-fixture.js';
+import { keyList, throwawayKey, throwawaySigner } from '../support/release-index-keys.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -220,7 +235,7 @@ describe('release-index v1', () => {
     // So do its pointers, in both the release-asset and the backfill form.
     for (const bootstrap of [false, true]) {
       const pointer = earlier(
-        JSON.stringify(channelPointer(releaseRecordBytes(record), { bootstrap }))
+        JSON.stringify(channelPointer(releaseRecordBytes(record), { bootstrap, sequence: 1 }))
       );
       expect(parseChannelPointer(pointer)).toEqual(JSON.parse(pointer));
     }
@@ -274,6 +289,10 @@ function indexFixture() {
 }
 
 describe('protected release-index updates', () => {
+  let signer: IndexSigner;
+  beforeEach(() => {
+    ({ signer } = throwawaySigner());
+  });
   it('binds exact record bytes and updates only the selected channel, idempotently', () => {
     const { record } = fixture();
     const recordBytes = releaseRecordBytes(record);
@@ -285,18 +304,37 @@ describe('protected release-index updates', () => {
       channel: 'alpha',
       version: '5.0.0-alpha.9',
       tag: 'v5.0.0-alpha.9',
+      sequence: 1,
       record: {
         url: 'https://github.com/tmt-ninja/tmt/releases/download/v5.0.0-alpha.9/tmt-release-record.json',
         size: recordBytes.length,
         sha256: sha256(recordBytes),
       },
     };
-    expect(channelPointer(recordBytes)).toEqual(expected);
-    expect(updateReleaseIndex({ api, recordBytes })).toMatchObject({ changed: true, attempts: 1 });
+    expect(channelPointer(recordBytes, { sequence: 1 })).toEqual(expected);
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: true,
+      attempts: 1,
+    });
     expect(JSON.parse(documents.get('channels/cli/alpha.json')!.toString())).toEqual(expected);
     expect(documents.get('channels/ops/alpha.json')!.toString()).toBe('untouched');
-    expect(calls).toEqual([{ tip: '0'.repeat(39) + '1', paths: ['channels/cli/alpha.json'] }]);
-    expect(updateReleaseIndex({ api, recordBytes }).changed).toBe(false);
+    expect(calls).toEqual([
+      {
+        tip: '0'.repeat(39) + '1',
+        paths: ['channels/cli/alpha.json', 'channels/cli/alpha.json.sig'],
+      },
+    ]);
+    const signed = documents.get('channels/cli/alpha.json')!;
+    expect(
+      verifyIndexSignature({
+        kind: 'pointer',
+        bytes: signed,
+        signatureBytes: documents.get('channels/cli/alpha.json.sig')!,
+        keys: signer.keys,
+        requireActive: true,
+      })
+    ).toBe(signer.keyId);
+    expect(updateReleaseIndex({ api, signer, recordBytes }).changed).toBe(false);
     const older = { ...record, version: '5.0.0-alpha.8', tag: 'v5.0.0-alpha.8' };
     const olderPointer = {
       ...expected,
@@ -306,18 +344,20 @@ describe('protected release-index updates', () => {
     };
     // Lower versions are no-ops even if their valid record bytes differ.
     const bytes = recordBytes.toString().replaceAll('alpha.9', 'alpha.8');
-    expect(updateReleaseIndex({ api, recordBytes: bytes }).changed).toBe(false);
+    expect(updateReleaseIndex({ api, signer, recordBytes: bytes }).changed).toBe(false);
     expect(parseChannelPointer(JSON.stringify(olderPointer)).version).toBe(older.version);
     expect(calls).toHaveLength(1);
     expect(
       updateReleaseIndex({
         api,
+        signer,
         recordBytes: recordBytes.toString().replaceAll('alpha.9', 'alpha.10'),
       }).changed
     ).toBe(true);
-    expect(parseChannelPointer(documents.get('channels/cli/alpha.json')!).version).toBe(
-      '5.0.0-alpha.10'
-    );
+    expect(parseChannelPointer(documents.get('channels/cli/alpha.json')!)).toMatchObject({
+      version: '5.0.0-alpha.10',
+      sequence: 2,
+    });
     expect(calls).toHaveLength(2);
   });
 
@@ -325,18 +365,23 @@ describe('protected release-index updates', () => {
     const recordBytes = releaseRecordBytes(fixture().record);
     for (const pointer of [
       Buffer.from('bad'),
-      Buffer.from(JSON.stringify({ ...channelPointer(recordBytes), product: 'ops' })),
+      Buffer.from(
+        JSON.stringify({ ...channelPointer(recordBytes, { sequence: 1 }), product: 'ops' })
+      ),
       Buffer.from(
         JSON.stringify({
-          ...channelPointer(recordBytes),
-          record: { ...channelPointer(recordBytes).record, sha256: 'f'.repeat(64) },
+          ...channelPointer(recordBytes, { sequence: 1 }),
+          record: {
+            ...channelPointer(recordBytes, { sequence: 1 }).record,
+            sha256: 'f'.repeat(64),
+          },
         })
       ),
       Buffer.alloc(POINTER_LIMIT + 1),
     ]) {
       const { api, documents, calls } = indexFixture();
       documents.set('channels/cli/alpha.json', pointer);
-      expect(() => updateReleaseIndex({ api, recordBytes })).toThrow();
+      expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow();
       expect(calls).toEqual([]);
     }
   });
@@ -356,7 +401,10 @@ describe('protected release-index updates', () => {
     };
     const readTip = api.readTip;
     api.readTip = () => ({ ...readTip(), sha: String(attempts + 1).padStart(40, '0') });
-    expect(updateReleaseIndex({ api, recordBytes })).toMatchObject({ changed: true, attempts: 5 });
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: true,
+      attempts: 5,
+    });
     expect(calls.map(({ tip }) => tip)).toEqual(
       [1, 2, 3, 4, 5].map((n) => String(n).padStart(40, '0'))
     );
@@ -364,7 +412,7 @@ describe('protected release-index updates', () => {
     api.advance = () => 'race';
     documents.delete('channels/cli/alpha.json');
     const before = calls.length;
-    expect(() => updateReleaseIndex({ api, recordBytes })).toThrow('5 attempts');
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow('5 attempts');
     expect(calls.length - before).toBe(5);
   });
 
@@ -375,21 +423,28 @@ describe('protected release-index updates', () => {
       documents.set(
         'channels/cli/alpha.json',
         Buffer.from(
-          JSON.stringify(channelPointer(recordBytes.toString().replaceAll('alpha.9', 'alpha.10')))
+          JSON.stringify(
+            channelPointer(recordBytes.toString().replaceAll('alpha.9', 'alpha.10'), {
+              sequence: 1,
+            })
+          )
         )
       );
       return 'race';
     };
-    expect(updateReleaseIndex({ api, recordBytes })).toMatchObject({ changed: false, attempts: 2 });
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: false,
+      attempts: 2,
+    });
     expect(calls).toHaveLength(1);
     documents.clear();
     api.advance = () => {
       throw new Error('permission denied');
     };
-    expect(() => updateReleaseIndex({ api, recordBytes })).toThrow('permission denied');
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow('permission denied');
     expect(calls).toHaveLength(2);
     api.advance = () => 'updated';
-    expect(() => updateReleaseIndex({ api, recordBytes, sleep: () => {} })).toThrow(
+    expect(() => updateReleaseIndex({ api, signer, recordBytes, sleep: () => {} })).toThrow(
       'readback failed'
     );
   });
@@ -402,11 +457,11 @@ describe('protected release-index updates', () => {
       const result = advance(commit);
       documents.set(
         'channels/cli/alpha.json',
-        Buffer.from(JSON.stringify(channelPointer(recordBytes)))
+        Buffer.from(JSON.stringify(channelPointer(recordBytes, { sequence: 1 })))
       );
       return result;
     };
-    expect(() => updateReleaseIndex({ api, recordBytes })).toThrow('readback bytes failed');
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow('readback bytes failed');
   });
 
   it.each([
@@ -421,8 +476,8 @@ describe('protected release-index updates', () => {
     ['invalid JSON', 'invalid', 1, 'invalid'],
   ] as const)('bounds post-update reads: %s', (name, shape, reads, message) => {
     const recordBytes = releaseRecordBytes(fixture().record);
-    const wanted = `${JSON.stringify(channelPointer(recordBytes), null, 2)}\n`;
-    const { api, calls } = indexFixture();
+    const wanted = `${JSON.stringify(channelPointer(recordBytes, { sequence: 1 }), null, 2)}\n`;
+    const { api, calls, documents } = indexFixture();
     const readTip = api.readTip;
     const advance = api.advance;
     let updated = false;
@@ -442,9 +497,10 @@ describe('protected release-index updates', () => {
       tips.push(sha);
       return { ...readTip(), sha };
     };
-    api.readFile = (tip) => {
+    api.readFile = (tip, file) => {
       if (!updated) return null;
       expect(tip).toBe(tips.at(-1));
+      if (file.endsWith('.sig')) return documents.get(file) ?? null;
       if (name.endsWith('then fresh') && readbacks > 1) return Buffer.from(wanted);
       if (shape === 'api') throw failure;
       if (shape === 'absent') return null;
@@ -458,7 +514,8 @@ describe('protected release-index updates', () => {
     };
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      const run = () => updateReleaseIndex({ api, recordBytes, sleep: (ms) => waits.push(ms) });
+      const run = () =>
+        updateReleaseIndex({ api, signer, recordBytes, sleep: (ms) => waits.push(ms) });
       if (message) {
         if (shape === 'api') {
           let caught: unknown;
@@ -504,20 +561,20 @@ describe('protected release-index updates', () => {
     const { record } = fixture();
     const recordBytes = releaseRecordBytes(record);
     const { api, documents } = indexFixture();
-    const pointer = channelPointer(recordBytes);
+    const pointer = channelPointer(recordBytes, { sequence: 1 });
     const earlier = Buffer.from(
       `${JSON.stringify(pointer, null, 2).replaceAll('tmt-ninja/tmt', 'pj-tmt/tmt')}\n`
     );
     documents.set('channels/cli/alpha.json', earlier);
     // Re-indexing the same tag after the rename is a no-op, not an identity conflict.
-    expect(updateReleaseIndex({ api, recordBytes }).changed).toBe(false);
+    expect(updateReleaseIndex({ api, signer, recordBytes }).changed).toBe(false);
     expect(documents.get('channels/cli/alpha.json')).toEqual(earlier);
     // A newer release advances over it and is written under the new name.
     const newer = { ...record, version: '5.0.0-alpha.10', tag: 'v5.0.0-alpha.10' };
     const newerBytes = Buffer.from(
       releaseRecordBytes(record).toString().replaceAll('alpha.9', 'alpha.10')
     );
-    expect(updateReleaseIndex({ api, recordBytes: newerBytes }).changed).toBe(true);
+    expect(updateReleaseIndex({ api, signer, recordBytes: newerBytes }).changed).toBe(true);
     const written = documents.get('channels/cli/alpha.json')!.toString();
     expect(JSON.parse(written).tag).toBe(newer.tag);
     expect(written).toContain('github.com/tmt-ninja/tmt/releases/download/');
@@ -527,17 +584,34 @@ describe('protected release-index updates', () => {
   it('writes the historical record and pointer atomically, retaining immutable record bytes', () => {
     const recordBytes = releaseRecordBytes(fixture().record);
     const { api, documents, calls } = indexFixture();
-    expect(updateReleaseIndex({ api, recordBytes, bootstrap: true }).changed).toBe(true);
-    expect(calls[0].paths).toEqual(['channels/cli/alpha.json', 'records/v5.0.0-alpha.9.json']);
+    expect(updateReleaseIndex({ api, signer, recordBytes, bootstrap: true }).changed).toBe(true);
+    expect(calls[0].paths).toEqual([
+      'channels/cli/alpha.json',
+      'channels/cli/alpha.json.sig',
+      'records/v5.0.0-alpha.9.json',
+      'records/v5.0.0-alpha.9.json.sig',
+    ]);
+    expect(
+      verifyIndexSignature({
+        kind: 'record',
+        bytes: recordBytes,
+        signatureBytes: documents.get('records/v5.0.0-alpha.9.json.sig')!,
+        keys: signer.keys,
+      })
+    ).toBe(signer.keyId);
     expect(documents.get('records/v5.0.0-alpha.9.json')).toEqual(recordBytes);
-    expect(channelPointer(recordBytes, { bootstrap: true }).record.url).toBe(
+    expect(channelPointer(recordBytes, { bootstrap: true, sequence: 1 }).record.url).toBe(
       'https://raw.githubusercontent.com/tmt-ninja/tmt/release-index/records/v5.0.0-alpha.9.json'
     );
-    expect(updateReleaseIndex({ api, recordBytes, bootstrap: true }).changed).toBe(false);
+    expect(updateReleaseIndex({ api, signer, recordBytes, bootstrap: true }).changed).toBe(false);
     documents.delete('records/v5.0.0-alpha.9.json');
-    expect(() => updateReleaseIndex({ api, recordBytes, bootstrap: true })).toThrow('no record');
+    expect(() => updateReleaseIndex({ api, signer, recordBytes, bootstrap: true })).toThrow(
+      'no record'
+    );
     documents.set('records/v5.0.0-alpha.9.json', Buffer.from('conflict'));
-    expect(() => updateReleaseIndex({ api, recordBytes, bootstrap: true })).toThrow('immutable');
+    expect(() => updateReleaseIndex({ api, signer, recordBytes, bootstrap: true })).toThrow(
+      'immutable'
+    );
   });
 });
 
@@ -678,5 +752,295 @@ describe('release-index Git API boundary', () => {
       }).readTip()
     ).toThrow(error);
     expect(() => ghIndexApi({ repository: 'other/repo' })).toThrow('repository mismatch');
+  });
+});
+
+describe('release-index signatures (#8009)', () => {
+  const pointerBytes = () =>
+    Buffer.from(
+      `${JSON.stringify(channelPointer(releaseRecordBytes(fixture().record), { sequence: 3 }), null, 2)}\n`
+    );
+
+  it("signs Core's exact domain-separated message into a bounded sidecar", () => {
+    const { signer, entry } = throwawaySigner();
+    const bytes = pointerBytes();
+    const sidecar = signer.sign('pointer', bytes);
+    expect(sidecar.length).toBeLessThanOrEqual(SIGNATURE_LIMIT);
+    expect(sidecar.toString().endsWith('}\n')).toBe(true);
+    const parsed = JSON.parse(sidecar.toString());
+    expect(Object.keys(parsed)).toEqual(['schemaVersion', 'keyId', 'signature']);
+    expect(parsed).toMatchObject({ schemaVersion: 1, keyId: signer.keyId });
+    expect(parsed.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
+    // An independent check with the raw public key, outside the module's own verifier.
+    const message = Buffer.concat([Buffer.from('tmt-release-index-v1\0pointer\0'), bytes]);
+    expect(indexSignatureMessage('pointer', bytes)).toEqual(message);
+    const publicKey = createPublicKey({
+      key: { kty: 'OKP', crv: 'Ed25519', x: entry.publicKey },
+      format: 'jwk',
+    });
+    expect(cryptoVerify(null, message, publicKey, Buffer.from(parsed.signature, 'base64url'))).toBe(
+      true
+    );
+    // Ed25519 is deterministic: a rerun signs the same bytes identically.
+    expect(signer.sign('pointer', bytes)).toEqual(sidecar);
+    expect(() => indexSignatureMessage('go-sums' as never, bytes)).toThrow('kind');
+  });
+
+  it('refuses tampered pointer and record bytes, swapped kinds, a wrong key and malformed sidecars', () => {
+    const { signer } = throwawaySigner();
+    const record = releaseRecordBytes(fixture().record);
+    const pointer = pointerBytes();
+    const recordSig = signer.sign('record', record);
+    const pointerSig = signer.sign('pointer', pointer);
+    const verify = (kind: 'record' | 'pointer', bytes: Buffer, signatureBytes: Buffer) =>
+      verifyIndexSignature({ kind, bytes, signatureBytes, keys: signer.keys });
+    expect(verify('record', record, recordSig)).toBe(signer.keyId);
+    expect(verify('pointer', pointer, pointerSig)).toBe(signer.keyId);
+    const flip = (bytes: Buffer) => {
+      const copy = Buffer.from(bytes);
+      copy[copy.length - 3] ^= 1;
+      return copy;
+    };
+    expect(() => verify('record', flip(record), recordSig)).toThrow('does not verify');
+    expect(() => verify('pointer', flip(pointer), pointerSig)).toThrow('does not verify');
+    expect(() => verify('record', pointer, pointerSig)).toThrow('does not verify');
+    expect(() => verify('pointer', record, recordSig)).toThrow('does not verify');
+    // Another key claiming the pinned key ID does not verify; an unpinned key ID is untrusted.
+    const other = throwawaySigner();
+    const forged = Buffer.from(
+      other.signer.sign('record', record).toString().replace(other.keyId, signer.keyId)
+    );
+    expect(() => verify('record', record, forged)).toThrow('does not verify');
+    expect(() => verify('record', record, other.signer.sign('record', record))).toThrow(
+      'not trusted'
+    );
+    const sidecar = JSON.parse(recordSig.toString());
+    for (const [bad, message] of [
+      [{ ...sidecar, signature: `${sidecar.signature}==` }, 'base64url'],
+      [{ ...sidecar, signature: sidecar.signature.slice(0, -2) }, 'canonical'],
+      [{ ...sidecar, extra: 1 }, 'shape'],
+      [{ ...sidecar, schemaVersion: 2 }, 'shape'],
+      [{ ...sidecar, keyId: 'ABC' }, 'key ID'],
+    ] as const)
+      expect(() => verify('record', record, Buffer.from(JSON.stringify(bad)))).toThrow(message);
+    expect(() => verify('record', record, Buffer.alloc(SIGNATURE_LIMIT + 1, 32))).toThrow(
+      'byte cap'
+    );
+  });
+
+  it('parses the pinned list strictly; revoked entries only refuse', () => {
+    const active = throwawayKey();
+    const standby = throwawayKey('standby');
+    const revoked = throwawayKey('revoked');
+    const keys = parseIndexKeys(
+      keyList(active.entry, standby.entry, { keyId: revoked.keyId, state: 'revoked' })
+    );
+    expect(keys.map(({ keyId, state }) => [keyId, state])).toEqual([
+      [active.keyId, 'active'],
+      [standby.keyId, 'standby'],
+      [revoked.keyId, 'revoked'],
+    ]);
+    for (const [entries, message] of [
+      [[{ ...active.entry, keyId: standby.keyId }], 'does not match'],
+      [[active.entry, active.entry], 'repeats'],
+      [[active.entry, { ...standby.entry, state: 'active' }], 'more than one active'],
+      [[{ ...active.entry, state: 'retired' }], 'state'],
+      [[{ ...active.entry, publicKey: `${active.entry.publicKey}=` }], 'base64url'],
+    ] as const)
+      expect(() => parseIndexKeys(keyList(...entries))).toThrow(message);
+    expect(() => parseIndexKeys('{"schemaVersion":2,"keys":[]}')).toThrow('shape');
+    expect(() => parseIndexKeys(' '.repeat(KEYS_LIMIT + 1))).toThrow('byte cap');
+    // Standby keys verify; revoked ones never do.
+    const standbyKeys = parseIndexKeys(keyList(standby.entry));
+    const standbySigner = takeIndexSigner({
+      env: { [SIGNING_KEY_ENV]: standby.pem },
+      readKeys: () => parseIndexKeys(keyList({ ...standby.entry, state: 'active' })),
+    });
+    const bytes = Buffer.from('record');
+    const signature = standbySigner.sign('record', bytes);
+    expect(
+      verifyIndexSignature({ kind: 'record', bytes, signatureBytes: signature, keys: standbyKeys })
+    ).toBe(standby.keyId);
+    expect(() =>
+      verifyIndexSignature({
+        kind: 'record',
+        bytes,
+        signatureBytes: signature,
+        keys: standbyKeys,
+        requireActive: true,
+      })
+    ).toThrow('not the active key');
+    expect(() =>
+      verifyIndexSignature({
+        kind: 'record',
+        bytes,
+        signatureBytes: signature,
+        keys: parseIndexKeys(keyList({ keyId: standby.keyId, state: 'revoked' })),
+      })
+    ).toThrow('not trusted');
+  });
+
+  it('fails closed on a missing, malformed, non-Ed25519, unknown or inactive key, never echoing it', () => {
+    const key = throwawayKey();
+    const pinned =
+      (...entries: object[]) =>
+      () =>
+        parseIndexKeys(keyList(...entries));
+    const take = (pem: string | undefined, readKeys = pinned(key.entry)) => {
+      const env: Record<string, string | undefined> = { [SIGNING_KEY_ENV]: pem, OTHER: 'kept' };
+      let error: unknown;
+      try {
+        takeIndexSigner({ env, readKeys });
+      } catch (failure) {
+        error = failure;
+      }
+      expect(env).toEqual({ OTHER: 'kept' });
+      return String((error as Error)?.message);
+    };
+    expect(take(undefined)).toContain('is missing');
+    expect(take('')).toContain('is missing');
+    const garbage = '-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n';
+    expect(take(garbage)).toContain('not a PKCS#8 PEM Ed25519');
+    expect(take(garbage)).not.toContain('bm90IGEga2V5');
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .privateKey.export({ format: 'pem', type: 'pkcs8' })
+      .toString();
+    expect(take(ec)).toContain('not a PKCS#8 PEM Ed25519');
+    const { privateKey: other } = generateKeyPairSync('ed25519');
+    for (const pem of [
+      other
+        .export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase: 'x' })
+        .toString(),
+      other.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      `${key.pem}${key.pem}`,
+    ])
+      expect(take(pem)).toContain('not a PKCS#8 PEM Ed25519');
+    expect(take(key.pem, pinned(throwawayKey().entry))).toContain('is not the active pinned');
+    expect(take(key.pem, pinned({ ...key.entry, state: 'standby' }))).toContain(
+      'is not the active pinned'
+    );
+    expect(take(key.pem, pinned({ keyId: key.keyId, state: 'revoked' }))).toContain(
+      'is not the active pinned'
+    );
+    expect(take(key.pem, pinned())).toContain('is not the active pinned');
+    for (const message of [take(key.pem, pinned()), take(ec)])
+      expect(message).not.toContain('PRIVATE KEY');
+    // The key list is read only after the key has left the environment.
+    const env: Record<string, string | undefined> = { [SIGNING_KEY_ENV]: key.pem };
+    takeIndexSigner({
+      env,
+      readKeys: () => {
+        expect(env).not.toHaveProperty(SIGNING_KEY_ENV);
+        return parseIndexKeys(keyList(key.entry));
+      },
+    });
+  });
+
+  it("reads Core's pinned list through its go run tool, or the fixture file, and refuses a failing tool", () => {
+    const key = throwawayKey();
+    const calls: { command: string; args: readonly string[]; cwd: string }[] = [];
+    const keys = readIndexKeys({
+      env: {},
+      spawn: (command, args, options) => {
+        calls.push({ command, args, cwd: (options as { cwd: string }).cwd });
+        return { status: 0, stdout: keyList(key.entry).toString(), stderr: '' };
+      },
+    });
+    expect(keys[0].keyId).toBe(key.keyId);
+    expect(calls).toEqual([
+      {
+        command: 'go',
+        args: ['run', './cmd/release-index-keys'],
+        cwd: expect.stringMatching(/\/go\/$/),
+      },
+    ]);
+    expect(() =>
+      readIndexKeys({ spawn: () => ({ status: 1, stdout: '', stderr: 'no such package' }) })
+    ).toThrow('no such package');
+    const directory = mkdtempSync(path.join(tmpdir(), 'index-keys-'));
+    roots.push(directory);
+    writeFileSync(path.join(directory, 'keys.json'), keyList(key.entry));
+    expect(readIndexKeys({ file: path.join(directory, 'keys.json') })[0].keyId).toBe(key.keyId);
+  });
+
+  it('derives sequence from the captured tip and re-signs after a race; a failing signer writes nothing', () => {
+    const { signer } = throwawaySigner();
+    const recordBytes = releaseRecordBytes(fixture().record);
+    const { api, documents, calls } = indexFixture();
+    const older = recordBytes.toString().replaceAll('alpha.9', 'alpha.8');
+    // A pointer from before signing has no sequence: the first signed one is 1.
+    documents.set(
+      'channels/cli/alpha.json',
+      Buffer.from(
+        JSON.stringify(channelPointer(older, { sequence: 1 })).replace('"sequence":1,', '')
+      )
+    );
+    expect(parseChannelPointer(documents.get('channels/cli/alpha.json')!)).not.toHaveProperty(
+      'sequence'
+    );
+    const advance = api.advance;
+    let raced = false;
+    api.advance = (commit) => {
+      if (raced) return advance(commit);
+      raced = true;
+      // A concurrent writer advanced the same channel to an older-but-newer-sequence pointer.
+      documents.set(
+        'channels/cli/alpha.json',
+        Buffer.from(JSON.stringify(channelPointer(older, { sequence: 6 })))
+      );
+      return 'race';
+    };
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: true,
+      attempts: 2,
+    });
+    const written = documents.get('channels/cli/alpha.json')!;
+    expect(parseChannelPointer(written).sequence).toBe(7);
+    expect(
+      verifyIndexSignature({
+        kind: 'pointer',
+        bytes: written,
+        signatureBytes: documents.get('channels/cli/alpha.json.sig')!,
+        keys: signer.keys,
+      })
+    ).toBe(signer.keyId);
+    expect(() =>
+      parseChannelPointer(JSON.stringify({ ...JSON.parse(written.toString()), sequence: 0 }))
+    ).toThrow('sequence');
+    expect(() => channelPointer(recordBytes, { sequence: 0 })).toThrow('positive sequence');
+    // No signer, or a signer that refuses, leaves the branch untouched.
+    const empty = indexFixture();
+    expect(() =>
+      updateReleaseIndex({ api: empty.api, recordBytes } as unknown as Parameters<
+        typeof updateReleaseIndex
+      >[0])
+    ).toThrow('nothing is written unsigned');
+    const refusing: IndexSigner = {
+      ...signer,
+      sign: () => {
+        throw new Error('Index pointer signature does not verify');
+      },
+    };
+    expect(() => updateReleaseIndex({ api: empty.api, recordBytes, signer: refusing })).toThrow(
+      'does not verify'
+    );
+    expect(empty.calls).toEqual([]);
+    expect(empty.documents.size).toBe(0);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('refuses a stored pointer signature that differs from what was signed', () => {
+    const { signer } = throwawaySigner();
+    const recordBytes = releaseRecordBytes(fixture().record);
+    const { api, documents } = indexFixture();
+    const advance = api.advance;
+    api.advance = (commit) => {
+      const outcome = advance(commit);
+      documents.set('channels/cli/alpha.json.sig', Buffer.from('{}'));
+      return outcome;
+    };
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow(
+      'Index pointer signature readback failed'
+    );
   });
 });

@@ -20,6 +20,8 @@ const componentMap = fileURLToPath(new URL('../../../.github/components.json', i
 
 import { declarationMarker } from '../../scripts/release-declaration.mjs';
 import { writeRecordFixture, RECORD_TARGETS } from '../support/release-record-fixture.js';
+import { keyList, throwawayKey } from '../support/release-index-keys.js';
+import { parseIndexKeys, SIGNING_KEY_ENV, takeIndexSigner } from '../../scripts/release-index.mjs';
 
 const SHA = 'a'.repeat(40);
 const TAG = 'v5.0.0-alpha.9';
@@ -28,6 +30,7 @@ const ASSETS = [
   'dist-manifest.json',
   ...RECORD_TARGETS.map((target) => `tmt-cli-${target}.tar.gz`),
   'tmt-release-record.json',
+  'tmt-release-record.json.sig',
 ];
 
 let root: string;
@@ -45,6 +48,8 @@ const path = require('node:path');
 const state = JSON.parse(fs.readFileSync(process.env.FAKE_GH_STATE, 'utf8'));
 const args = process.argv.slice(2);
 fs.appendFileSync(state.calls, JSON.stringify(args) + '\\n');
+// No child process may inherit the release signing key (#8009).
+if (process.env.TMT_RELEASE_SIGNING_KEY !== undefined) fs.appendFileSync(state.calls, JSON.stringify(['LEAKED-SIGNING-KEY']) + '\\n');
 const out = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
 const fail = (message) => { process.stderr.write(message); process.exit(1); };
 const [command, sub] = args;
@@ -155,6 +160,8 @@ interface Scenario {
   sourceRoot?: string;
   indexRefusal?: boolean;
   indexRefResponses?: { status: number; message: string }[];
+  /** Run without the signing key in the environment (the fail-closed path). */
+  withoutSigningKey?: boolean;
 }
 
 function scenario(options: Scenario = {}, retrySleepMs?: number) {
@@ -177,7 +184,21 @@ process.exit(result.status ?? 1);
     );
   const calls = path.join(directory, 'calls');
   writeFileSync(calls, '');
-  const fixture = writeRecordFixture(path.join(directory, 'record-fixture'));
+  // A throwaway key per scenario: the record fixture is signed with it, and `index` reads it from
+  // the environment and the fixture-only key list, as the rehearsal does.
+  const key = throwawayKey();
+  const keysFile = path.join(directory, 'index-keys.json');
+  writeFileSync(keysFile, keyList(key.entry));
+  const fixture = writeRecordFixture(
+    path.join(directory, 'record-fixture'),
+    'cli',
+    TAG,
+    false,
+    takeIndexSigner({
+      env: { [SIGNING_KEY_ENV]: key.pem },
+      readKeys: () => parseIndexKeys(keyList(key.entry)),
+    })
+  );
   const assetBytes = Object.fromEntries(
     ASSETS.map((name) => [
       name,
@@ -204,7 +225,9 @@ process.exit(result.status ?? 1);
   writeFileSync(summary, '');
   return {
     directory,
+    keysFile,
     run(args: string[], repository = 'wkh237/tmt') {
+      if (['index', 'backfill'].includes(args[0])) args = [...args, '--index-keys', keysFile];
       // Normal scenarios keep the literal CLI entry. Retry scenarios call that
       // same owner with a short sleep adapter; attempt counts and gates stay real.
       const entry =
@@ -229,6 +252,7 @@ process.exit(result.status ?? 1);
           GITHUB_OUTPUT: output,
           GITHUB_STEP_SUMMARY: summary,
           FAKE_GH_STATE: stateFile,
+          ...(options.withoutSigningKey ? {} : { [SIGNING_KEY_ENV]: key.pem }),
         },
         timeout: 30_000,
       });
@@ -496,7 +520,7 @@ describe('release-publish.mjs verify', () => {
     expect(result.summary).not.toContain('FAILED');
     expect(result.summary).toContain('- passed `attestation`: gh release verify passed');
     expect(result.summary).toContain(
-      '- passed `assets`: gh release verify-asset passed for 6 assets'
+      '- passed `assets`: gh release verify-asset passed for 7 assets'
     );
     expect(fake.calls().some(([, endpoint]) => endpoint.includes('/issues'))).toBe(false);
   });
@@ -715,6 +739,44 @@ describe('release-publish.mjs report', () => {
 });
 
 describe('release-publish.mjs index entry', () => {
+  it('signs the pointer, never hands the key to a child process, and fails closed without it', () => {
+    const fixture = scenario();
+    const args = [
+      'index',
+      '--product',
+      'cli',
+      '--tag',
+      TAG,
+      '--directory',
+      path.join(fixture.directory, 'record-fixture'),
+    ];
+    expect(fixture.run(args, 'tmt-ninja/tmt').status).toBe(0);
+    expect(fixture.calls().flat()).not.toContain('LEAKED-SIGNING-KEY');
+    const blobs = fixture.calls().filter((call) => call[1] === 'repos/tmt-ninja/tmt/git/blobs');
+    expect(blobs).toHaveLength(2);
+    // Every non-signing command drops the key before its first child process as well.
+    expect(
+      fixture.run(['verify', '--product', 'cli', '--tag', TAG, '--directory', fixture.directory])
+    ).toBeDefined();
+    expect(fixture.calls().flat()).not.toContain('LEAKED-SIGNING-KEY');
+    for (const [options, message] of [
+      [{ withoutSigningKey: true }, 'TMT_RELEASE_SIGNING_KEY is missing'],
+    ] as const) {
+      const refused = scenario(options);
+      const result = refused.run(args, 'tmt-ninja/tmt');
+      expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining(message) });
+      expect(refused.calls()).toEqual([]);
+    }
+    // A key that is not the pinned active key refuses before any read or write.
+    const foreign = scenario();
+    writeFileSync(foreign.keysFile, keyList(throwawayKey().entry));
+    expect(foreign.run(args, 'tmt-ninja/tmt')).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining('is not the active pinned index key'),
+    });
+    expect(foreign.calls()).toEqual([]);
+  });
+
   it('reads the actual verified directory, writes only a non-force pointer and is idempotent', () => {
     const fixture = scenario();
     const args = [
@@ -736,6 +798,7 @@ describe('release-publish.mjs index entry', () => {
     });
     const writes = fixture.calls().filter((args) => args.includes('--input'));
     expect(writes.map((args) => args[1])).toEqual([
+      'repos/tmt-ninja/tmt/git/blobs',
       'repos/tmt-ninja/tmt/git/blobs',
       'repos/tmt-ninja/tmt/git/trees',
       'repos/tmt-ninja/tmt/git/commits',
