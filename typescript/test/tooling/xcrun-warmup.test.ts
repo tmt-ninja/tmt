@@ -175,11 +175,23 @@ jobs:
         run: node ${scripts}/verify-native-runtime.mjs
 `;
 
+// A macOS job that runs the host consumer before any warm-up, as the per-target build did.
+const unwarmedHostWorkflow = `name: Fixture
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Capture
+        run: node ${scripts}/${hostConsumer} capture
+`;
+
 describe('macOS toolchain warm-up before the native runtime proof', () => {
   it('finds all module consumers and exactly the real proof and pure declaration inventories', () => {
     assertConsumerInventory();
     const prepare = read('.github/workflows/native-release-prepare.yml');
     expect(proofJobs(prepare).map(([name]) => name)).toEqual(['verify']);
+    // The build host is Linux (#8028); the schema export there needs no warm-up.
+    expect(runsOnMacOs(prepare, jobs(prepare).get('build')!)).toBe(false);
     expect(steps(prepare, jobs(prepare).get('build')!).join('\n')).toContain(
       `${scripts}/${hostConsumer}`
     );
@@ -230,11 +242,7 @@ describe('macOS toolchain warm-up before the native runtime proof', () => {
         expect(proofConsumers(sources)).toContain(hostConsumer);
         expect(() => assertConsumerInventory(sources)).toThrow();
         expect(() =>
-          assertWorkflowWarmup(
-            read('.github/workflows/native-release-prepare.yml'),
-            'prepare',
-            proofConsumers(sources)
-          )
+          assertWorkflowWarmup(unwarmedHostWorkflow, 'fixture', proofConsumers(sources))
         ).toThrow('build: the warm-up step is missing');
       }
     }
@@ -283,11 +291,7 @@ describe('macOS toolchain warm-up before the native runtime proof', () => {
     // The old module-only classification is sensitive to the actual module/proof distinction.
     expect(() => expect(runtimeModuleConsumers()).toEqual(expectedProofConsumers)).toThrow();
     expect(() =>
-      assertWorkflowWarmup(
-        read('.github/workflows/native-release-prepare.yml'),
-        'old inventory',
-        runtimeModuleConsumers()
-      )
+      assertWorkflowWarmup(unwarmedHostWorkflow, 'old inventory', runtimeModuleConsumers())
     ).toThrow('build: the warm-up step is missing');
   });
 

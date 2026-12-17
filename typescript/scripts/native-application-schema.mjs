@@ -268,14 +268,14 @@ export function attachApplicationSchema({ manifest, evidence, snapshot, root, di
     !Object.hasOwn(manifest, 'tmt_application_schema'),
     'Schema field already exists before assembly'
   );
+  // Every captured target must agree; the release preparation captures one (the linux x64 build
+  // host) and each matching-host verifier proves its own target's export against this field.
+  assert(Array.isArray(evidence) && evidence.length > 0, 'Target schema record required');
+  const captured = evidence.map((entry) => entry.target);
   assert(
-    Array.isArray(evidence) && evidence.length === CLI_SCHEMA_TARGETS.length,
-    'Three target schema records required'
-  );
-  assert.deepEqual(
-    evidence.map((entry) => entry.target).sort(),
-    CLI_SCHEMA_TARGETS,
-    'Missing or duplicate schema target'
+    new Set(captured).size === captured.length &&
+      captured.every((target) => CLI_SCHEMA_TARGETS.includes(target)),
+    'Unknown or duplicate schema target'
   );
   for (const entry of evidence) {
     fields(entry, [
@@ -385,11 +385,12 @@ export function verifyApplicationSchema(
   return { manifest_sha256: digest(manifestBytes), ...actual };
 }
 
-function main([command, root, snapshotFile, targetOrDirectory, executable, archive, output]) {
+function main([command, root, snapshotFile, targetOrDirectory, ...rest]) {
   const snapshot = JSON.parse(readBoundedFile(snapshotFile, 4 * MiB));
   if (command === 'capture') {
+    const [executable, archive, output] = rest;
     assert(
-      root && targetOrDirectory && executable && archive && output,
+      root && targetOrDirectory && executable && archive && output && rest.length === 3,
       'Schema capture arguments required'
     );
     const evidence = captureSchema({
@@ -401,21 +402,21 @@ function main([command, root, snapshotFile, targetOrDirectory, executable, archi
     });
     fs.writeFileSync(output, `${JSON.stringify(evidence)}\n`, { flag: 'wx' });
   } else if (command === 'assemble') {
-    assert(
-      root && targetOrDirectory && !executable && !archive && !output,
-      'Schema assemble arguments required'
-    );
+    assert(root && targetOrDirectory, 'Schema assemble arguments required');
     const directory = targetOrDirectory;
     const file = path.join(directory, 'dist-manifest.json');
     const manifest = JSON.parse(readBoundedFile(file, 4 * MiB));
-    const evidence = CLI_SCHEMA_TARGETS.map((target) =>
-      readSchemaEvidence(path.join(directory, `${target}-application-schema.json`))
-    );
+    // The captured targets; all three when none are named.
+    const evidence = (rest.length > 0 ? rest : CLI_SCHEMA_TARGETS).map((target) => {
+      const entry = readSchemaEvidence(path.join(directory, `${target}-application-schema.json`));
+      assert.equal(entry.target, target, 'Schema evidence names another target');
+      return entry;
+    });
     const updated = attachApplicationSchema({ manifest, evidence, snapshot, root, directory });
     fs.writeFileSync(file, `${JSON.stringify(updated, null, 2)}\n`);
   } else
     throw new Error(
-      'Usage: native-application-schema.mjs capture|assemble <source-root> <version-snapshot> <target|bundle-dir> [binary archive output]'
+      'Usage: native-application-schema.mjs capture <source-root> <version-snapshot> <target> <binary> <archive> <output> | assemble <source-root> <version-snapshot> <bundle-dir> [captured-target...]'
     );
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))

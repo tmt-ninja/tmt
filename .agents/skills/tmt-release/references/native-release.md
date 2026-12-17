@@ -44,10 +44,14 @@ The packaging stages (build, assemble, final verification on the three matching 
 read-only reusable `.github/workflows/native-release-prepare.yml`, called with an exact source SHA
 by `native-release-bundle.yml` for a draft and by the rehearsal before merge, so a release is never
 the first run of a packaging check. The rehearsal has no secrets, Environment, repository write
-access, tags or draft access. For historical Cargo cuts only, main saves the Rust
-dependency cache. Packaging tools are cached on a miss within the run's scope.
-Historical Rust manifest assembly retries its required exact-key restore once.
-A final miss or restore failure fails verification and retains the failed-draft policy.
+access, tags or draft access. One `ubuntu-24.04` job builds every target with `GOOS`/`GOARCH`
+(#8028): all products are pure Go (`CGO_ENABLED=0`, `-trimpath`, the same tags and ldflags), and
+`go-native-artifact.sh` archives them with that host's one tar. It saves no cache and refuses a cut
+without a Go build, which only per-target Cargo hosts could package. Steps that execute a target
+binary run in the per-target `verify` matrix on its own host: the version or Herdr capabilities
+check against the final manifest, the CLI schema export, and the executable format checks
+(`file`; on macOS `lipo -archs`, `otool -hv`, `codesign --verify --strict` and the Go linker's
+ad-hoc signature).
 
 **Release rehearsal.** `release-rehearsal.yml` runs it on each main push, never for a pull
 request or merge group, and apart from `ci.yml` so main verification never waits on macOS
@@ -499,8 +503,8 @@ readers retain their compatibility. The schema carrier supplies no producer trus
 tuple, RC catalog, cleanup qualification or publishing authorization. Exporter integration and
 separately authorized three-host proof are delivery gates; tooling fixtures prove no native archive.
 
-The existing target jobs export from their verified archive's CLI with matching-host
-execution and no extra build. `native-application-schema.mjs` checks the strict compact v1 record
+The linux x64 build host exports from its archived CLI, the one binary it can run, and each
+`verify` target exports its own archived CLI on its matching host; no extra build runs. `native-application-schema.mjs` checks the strict compact v1 record
 against the exact-cut snapshot. Go owns the SQL inventory and the six sources embedded by
 `go/internal/adapters/storage/schema.go`. Historical Rust archives retain their own closure.
 Publication compares the ordered Go migration list with the previous cut, including Rust-only cuts.
@@ -511,8 +515,11 @@ empty PATH and isolated HOME/cwd/config, no credentials, and refuses observed st
 this observation is not an OS sandbox or proof of no external effects. Red roots are retained.
 
 Target evidence binds captured source, binary/output and unchanged archive hashes. After the
-ordinary release-manifest merge, all three records must agree before the carrier adds
-`tmt_application_schema`, still within the 4 MiB final manifest bound. Bootstrap generation and
+ordinary release-manifest merge, every captured record (release preparation: linux x64; the Go
+CI mirror: all three) must agree before the carrier adds
+`tmt_application_schema`, still within the 4 MiB final manifest bound. Each `verify` target's own
+capture must equal the build host's byte for byte where both ran (linux x64) and becomes that
+target's evidence otherwise. Bootstrap generation and
 final upload follow; final matching-host archive verification independently exports the extracted
 CLI and compares the whole field and target evidence. It refuses a changed manifest through the
 end of runtime verification. Sidecars remain preparation evidence, not a new release asset policy.

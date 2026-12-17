@@ -399,7 +399,7 @@ describe('release gate parity inventory', () => {
       release: {
         workflow: 'native-release-prepare.yml',
         job: 'build',
-        step: 'name:Capture compiled CLI schema from the verified target archive',
+        step: 'name:Capture compiled CLI schema from the linux x64 archive',
       },
       preMerge: [
         {
