@@ -107,6 +107,9 @@ func (w nativePRResolverWorld) client(t *testing.T, observe func(string)) *http.
 		header := make(http.Header)
 		status := http.StatusOK
 		body, ok := w.public[raw]
+		if ok && body == nil {
+			status = http.StatusNotFound
+		}
 		switch {
 		case route == fixturePRCatalogRoute+"/zip":
 			status, ok = http.StatusFound, true

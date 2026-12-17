@@ -115,8 +115,17 @@ type upgradeGuidance struct {
 	Actions []extensionAction `json:"actions"`
 }
 
+// releaseFailureCode is code, unless err refused a release index that could
+// not be authenticated: then the envelope carries that refusal (#8009).
+func releaseFailureCode(code string, err error) string {
+	if refusal, ok := release.IndexRefusalCode(err); ok {
+		return refusal
+	}
+	return code
+}
+
 func failedUpgrade(err error) upgradeReport {
-	code := "NATIVE_UPGRADE_FAILED"
+	code := releaseFailureCode("NATIVE_UPGRADE_FAILED", err)
 	status := 1
 	switch {
 	case errors.Is(err, release.ErrNativeSchemaUnknown):

@@ -39,6 +39,10 @@ func ArchiveSource(t *testing.T, version, target string, manifest, archive []byt
 		if url == recordURL {
 			want = "application/json"
 		}
+		// Rehearsed releases publish no .sig yet; this release tolerates that (#8009).
+		if url == recordURL+indexSignatureSuffix {
+			return nil, errNativeReleaseNotFound
+		}
 		data, ok := routes[url]
 		if !ok || accept != want || len(data) > limit || ctx.Err() != nil {
 			return nil, fmt.Errorf("unexpected acquisition %s (%s, limit %d)", url, accept, limit)

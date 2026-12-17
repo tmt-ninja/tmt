@@ -119,19 +119,20 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 		wantError    string
 		wantRequests []string
 	}{
-		{name: "latest rewrites previous repository", wantRequests: []string{pointerPath, recordPath, manifestPath}},
-		{name: "exact skips pointer", exact: version, wantRequests: []string{exactPath, manifestPath}},
+		// No .sig is published for this release, as before signing (#8009).
+		{name: "latest rewrites previous repository", wantRequests: []string{pointerPath, pointerPath + ".sig", recordPath, manifestPath}},
+		{name: "exact skips pointer", exact: version, wantRequests: []string{exactPath, exactPath + ".sig", manifestPath}},
 		{name: "record tampering stops before manifest", adjust: func(routes map[string][]byte) {
 			routes[recordPath] = []byte(strings.Replace(string(recordBytes), strings.Repeat("f", 40), strings.Repeat("e", 40), 1))
-		}, wantError: "size and SHA-256", wantRequests: []string{pointerPath, recordPath}},
+		}, wantError: "size and SHA-256", wantRequests: []string{pointerPath, pointerPath + ".sig", recordPath}},
 		{name: "manifest tampering stops before archive", adjust: func(routes map[string][]byte) {
 			routes[manifestPath] = []byte(strings.Replace(string(manifest), candidateChecksum, strings.Repeat("0", 64), 1))
-		}, wantError: "size and SHA-256", wantRequests: []string{pointerPath, recordPath, manifestPath}},
+		}, wantError: "size and SHA-256", wantRequests: []string{pointerPath, pointerPath + ".sig", recordPath, manifestPath}},
 		{name: "pointer cannot select a new origin", adjust: func(routes map[string][]byte) {
 			bad := pointer
 			bad.Record.URL = "https://example.invalid/" + tag + ".json"
 			routes[pointerPath] = marshal(bad)
-		}, wantError: "record URL mismatch", wantRequests: []string{pointerPath}},
+		}, wantError: "record URL mismatch", wantRequests: []string{pointerPath, pointerPath + ".sig"}},
 		{name: "absent pointer has native diagnostic", adjust: func(routes map[string][]byte) {
 			delete(routes, pointerPath)
 		}, wantError: "No published cli release in the alpha channel yet. Nothing was changed.", wantRequests: []string{pointerPath}},
@@ -297,6 +298,8 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 						return nil, errNativeReleaseNotFound
 					}
 					return marshal(pointer), nil
+				case pointerURL + ".sig":
+					return nil, errNativeReleaseNotFound
 				case recordURL:
 					if limit != len(recordBytes) || accept != "application/octet-stream" {
 						t.Fatal("record read did not use the declared bound")
@@ -311,8 +314,11 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 			if state == "valid" && (err != nil || got != version) || state != "valid" && (err == nil || got != "") {
 				t.Fatalf("version=%q error=%v", got, err)
 			}
-			want := []string{pointerURL, recordURL}
-			if state == "wrong product" || state == "missing pointer" {
+			want := []string{pointerURL, pointerURL + ".sig", recordURL}
+			switch state {
+			case "wrong product":
+				want = want[:2]
+			case "missing pointer":
 				want = want[:1]
 			}
 			if !reflect.DeepEqual(calls, want) {
@@ -334,27 +340,27 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 		wantEvents    string
 		skip          bool
 	}{
-		{name: "latest alpha", channel: NativeAlpha, wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
-		{name: "lagging pointer skips strict verification", channel: NativeAlpha, defect: "manifest checksum", skip: true, wantRequests: 4, wantEvents: "selected download downloaded"},
-		{name: "lagging decision requires intact download", channel: NativeAlpha, defect: "archive changed", skip: true, wantRequests: 4, wantEvents: "selected download"},
-		{name: "exact stable", channel: NativeStable, exact: "1.2.3", wantRequests: 3, wantEvents: "selected download downloaded verifying verified"},
+		{name: "latest alpha", channel: NativeAlpha, wantRequests: 5, wantEvents: "selected download downloaded verifying verified"},
+		{name: "lagging pointer skips strict verification", channel: NativeAlpha, defect: "manifest checksum", skip: true, wantRequests: 5, wantEvents: "selected download downloaded"},
+		{name: "lagging decision requires intact download", channel: NativeAlpha, defect: "archive changed", skip: true, wantRequests: 5, wantEvents: "selected download"},
+		{name: "exact stable", channel: NativeStable, exact: "1.2.3", wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
 		{name: "missing pointer", channel: NativeAlpha, defect: "pointer not found", wantRequests: 1},
 		{name: "missing exact", channel: NativeStable, exact: "1.2.3", defect: "record not found", wantRequests: 1},
 		{name: "wrong exact channel", channel: NativeStable, exact: "1.2.3-alpha.4"},
-		{name: "record size and digest", channel: NativeAlpha, defect: "record changed", wantRequests: 2},
-		{name: "three supported targets required", channel: NativeAlpha, defect: "missing target", wantRequests: 2},
+		{name: "record size and digest", channel: NativeAlpha, defect: "record changed", wantRequests: 3},
+		{name: "three supported targets required", channel: NativeAlpha, defect: "missing target", wantRequests: 3},
 		// Native release_tests.rs (#7275): an index from before the Intel Mac
 		// drop is read and its Intel archive never chosen; a malformed retired
 		// entry or an unknown target still refuses.
-		{name: "older index with Intel Mac", channel: NativeAlpha, defect: "retired target", wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
-		{name: "retired target malformed", channel: NativeAlpha, defect: "retired target malformed", wantRequests: 2},
-		{name: "unknown target", channel: NativeAlpha, defect: "unknown target", wantRequests: 2},
-		{name: "manifest bytes", channel: NativeAlpha, defect: "manifest changed", wantRequests: 3, wantEvents: "selected"},
-		{name: "manifest identity", channel: NativeAlpha, defect: "manifest version", wantRequests: 3, wantEvents: "selected"},
-		{name: "manifest ambiguity", channel: NativeAlpha, defect: "manifest ambiguous", wantRequests: 3, wantEvents: "selected"},
-		{name: "archive bytes", channel: NativeAlpha, defect: "archive changed", wantRequests: 4, wantEvents: "selected download"},
-		{name: "archive checksum differs from manifest", channel: NativeAlpha, defect: "manifest checksum", wantRequests: 4, wantEvents: "selected download downloaded verifying"},
-		{name: "invalid inventory", channel: NativeAlpha, defect: "inventory", wantRequests: 4, wantEvents: "selected download downloaded verifying"},
+		{name: "older index with Intel Mac", channel: NativeAlpha, defect: "retired target", wantRequests: 5, wantEvents: "selected download downloaded verifying verified"},
+		{name: "retired target malformed", channel: NativeAlpha, defect: "retired target malformed", wantRequests: 3},
+		{name: "unknown target", channel: NativeAlpha, defect: "unknown target", wantRequests: 3},
+		{name: "manifest bytes", channel: NativeAlpha, defect: "manifest changed", wantRequests: 4, wantEvents: "selected"},
+		{name: "manifest identity", channel: NativeAlpha, defect: "manifest version", wantRequests: 4, wantEvents: "selected"},
+		{name: "manifest ambiguity", channel: NativeAlpha, defect: "manifest ambiguous", wantRequests: 4, wantEvents: "selected"},
+		{name: "archive bytes", channel: NativeAlpha, defect: "archive changed", wantRequests: 5, wantEvents: "selected download"},
+		{name: "archive checksum differs from manifest", channel: NativeAlpha, defect: "manifest checksum", wantRequests: 5, wantEvents: "selected download downloaded verifying"},
+		{name: "invalid inventory", channel: NativeAlpha, defect: "inventory", wantRequests: 5, wantEvents: "selected download downloaded verifying"},
 		{name: "PR channel", channel: NativeChannel("pr19")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -422,12 +428,15 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				limit       int
 				body        []byte
 			}
+			// No .sig is published for this release, as before signing (#8009).
 			want := []read{{pointerURL, "application/json", nativePointerLimit, pointer},
+				{pointerURL + ".sig", "application/json", indexSignatureLimit, nil},
 				{recordURL, "application/octet-stream", len(recordBody), recordBody},
 				{record.Manifest.URL, "application/octet-stream", len(manifest), manifest},
 				{archive.URL, "application/octet-stream", len(compressed), compressed}}
 			if tc.exact != "" {
-				want = append([]read{{exactURL, "application/json", nativeRecordLimit, recordBody}}, want[2:]...)
+				want = append([]read{{exactURL, "application/json", nativeRecordLimit, recordBody},
+					{exactURL + ".sig", "application/json", indexSignatureLimit, nil}}, want[3:]...)
 			}
 			want = want[:tc.wantRequests]
 			calls := 0
@@ -450,7 +459,7 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 					observe(uint64(len(compressed)), nil)
 				}
 				switch {
-				case (tc.defect == "pointer not found" && address == pointerURL) ||
+				case expected.body == nil || (tc.defect == "pointer not found" && address == pointerURL) ||
 					(tc.defect == "record not found" && address == exactURL):
 					return nil, errNativeReleaseNotFound
 				case (tc.defect == "record changed" && address == recordURL) ||
@@ -938,24 +947,28 @@ func TestReadLatestAlphaManifestStopsBeforeArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	urls := []string{nativeIndexURL(repository, "channels/cli/alpha.json"), recordURL, record.Manifest.URL}
+	pointerURL := nativeIndexURL(repository, "channels/cli/alpha.json")
+	urls := []string{pointerURL, pointerURL + ".sig", recordURL, record.Manifest.URL}
 	for _, tainted := range []bool{false, true} {
 		calls := 0
 		source := &NativeSource{get: func(_ context.Context, url, _ string, _ int, _ nativeDownloadObserver) ([]byte, error) {
 			if calls >= len(urls) || url != urls[calls] {
 				t.Fatalf("unexpected alpha request %d: %s", calls, url)
 			}
-			body := [][]byte{pointerBytes, recordBytes, manifest}[calls]
+			body := [][]byte{pointerBytes, nil, recordBytes, manifest}[calls]
 			calls++
-			if tainted && calls == 3 {
+			if body == nil {
+				return nil, errNativeReleaseNotFound
+			}
+			if tainted && calls == 4 {
 				body = bytes.Clone(body)
 				body[0] = ' '
 			}
 			return body, nil
 		}}
 		got, err := source.ReadLatestAlphaManifest(t.Context(), target)
-		if calls != 3 {
-			t.Fatalf("alpha requests = %d, want 3", calls)
+		if calls != 4 {
+			t.Fatalf("alpha requests = %d, want 4", calls)
 		}
 		if tainted {
 			if err == nil || !strings.Contains(err.Error(), "size and SHA-256") || got.Bytes != nil {
@@ -998,7 +1011,8 @@ func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
 		nativeIdentity: identity, Channel: NativeAlpha,
 		Record: nativeAsset{URL: recordURL, Size: len(recordBytes), SHA256: fmt.Sprintf("%x", sha256.Sum256(recordBytes))},
 	})
-	urls := []string{nativeIndexURL(repository, "channels/ops/alpha.json"), recordURL}
+	pointerURL := nativeIndexURL(repository, "channels/ops/alpha.json")
+	urls := []string{pointerURL, pointerURL + ".sig", recordURL}
 	for _, triple := range []string{target, "unsupported"} {
 		t.Run(triple, func(t *testing.T) {
 			calls := 0
@@ -1009,18 +1023,21 @@ func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
 				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 3*time.Second || observe != nil {
 					t.Fatal("preview escaped the three-second metadata deadline")
 				}
-				bodies := [][]byte{pointerBytes, recordBytes}
-				limits := []int{nativePointerLimit, len(recordBytes)}
-				accepts := []string{"application/json", "application/octet-stream"}
+				bodies := [][]byte{pointerBytes, nil, recordBytes}
+				limits := []int{nativePointerLimit, indexSignatureLimit, len(recordBytes)}
+				accepts := []string{"application/json", "application/json", "application/octet-stream"}
 				if limit != limits[calls] || accept != accepts[calls] {
 					t.Fatalf("request %d: accept %q, limit %d", calls, accept, limit)
 				}
 				calls++
+				if bodies[calls-1] == nil {
+					return nil, errNativeReleaseNotFound
+				}
 				return bodies[calls-1], nil
 			}}
 			got, err := source.PreviewExtension(t.Context(), product, triple)
-			if calls != 2 {
-				t.Fatalf("preview made %d requests, want 2", calls)
+			if calls != 3 {
+				t.Fatalf("preview made %d requests, want 3", calls)
 			}
 			if triple != target {
 				if err == nil || err.Error() != "Unsupported release-index target." || got != (NativeExtensionPreview{}) {

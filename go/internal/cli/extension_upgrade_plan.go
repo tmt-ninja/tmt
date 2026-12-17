@@ -99,7 +99,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 	if targets := decodeFrozenExtensionTargets(input); targets != nil {
 		latest = targets.discover
 	} else if latest == nil {
-		latest = release.NewNativeSource().LatestExtensionVersion
+		latest = publishedReleaseSource().LatestExtensionVersion
 	}
 	plan := planInstalledExtensionUpgrades(ctx, current.Prefix(), latest)
 	if err := output.EncodeJSON(stdout, plan, ""); err != nil {
@@ -190,7 +190,7 @@ func installedExtensionPlan(entries []extensionUpgradeInventoryEntry, checked bo
 			row.Hint = "tmt extension upgrade " + entry.product
 		case entry.err != nil:
 			row.Status = "failed"
-			row.Error = &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: entry.err.Error() + " Inspect with: tmt extension ls"}
+			row.Error = &extensionUpgradePlanError{Code: releaseFailureCode("EXTENSION_UPGRADE_FAILED", entry.err), Message: entry.err.Error() + " Inspect with: tmt extension ls"}
 		case entry.newer:
 			plan.Pending = append(plan.Pending, extensionUpgradePlanPending{Product: entry.product, Version: *entry.installed.Version, Selected: entry.selected})
 			continue
@@ -515,6 +515,6 @@ func describeExtensionUpgradeApplyError(product string, err error) *extensionUpg
 	case errors.As(err, &required):
 		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: err.Error(), Suggestion: "tmt upgrade"}
 	default:
-		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: err.Error() + inspect}
+		return &extensionUpgradePlanError{Code: releaseFailureCode("EXTENSION_UPGRADE_FAILED", err), Message: err.Error() + inspect}
 	}
 }

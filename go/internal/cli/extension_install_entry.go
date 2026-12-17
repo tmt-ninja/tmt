@@ -25,7 +25,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-var defaultPublishedExtensionSource = release.NewNativeSource
+var defaultPublishedExtensionSource = publishedReleaseSource
 
 func acquireDefaultPublishedExtension(ctx context.Context, product string, channel release.NativeChannel, exact, target string,
 	observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
@@ -235,6 +235,7 @@ func extensionInstallFailure(code string, result install.LocalExtensionInstallat
 	if result.Executable == "" && errors.As(err, &occupied) {
 		code = "EXTENSION_INSTALLATION_INVALID"
 	}
+	code = releaseFailureCode(code, err)
 	failure := bindingFailure(code, message+" Inspect with: "+flavor.Binary+" extension ls", status)
 	return retainRemoteRestartHint(failure, result.RestartHint)
 }
@@ -669,7 +670,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
 		}
 		var occupied *install.LocalExtensionSlotConflict
-		code := "EXTENSION_UPGRADE_FAILED"
+		code := releaseFailureCode("EXTENSION_UPGRADE_FAILED", err)
 		if errors.As(err, &occupied) {
 			code = "EXTENSION_INSTALLATION_INVALID"
 		}
