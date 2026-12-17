@@ -768,3 +768,54 @@ func TestQuestionReaskRecordsRound(t *testing.T) {
 		t.Fatal("refused round changed page")
 	}
 }
+
+// Every page operand resolves through the one owner-catalog resolver (#8039): a unique prefix works
+// wherever a full ID does, and an unknown one is named.
+func TestPageOperandsTakeUniquePrefixes(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Prefixes", "--no-open")["pageId"].(string)
+	prefix := id[:8]
+	inserted := run("block", "insert", prefix, "--type", "todo", "--text", "Ship", "--props", `{"assignee":"tmt-tui-lead"}`)
+	block := inserted["blockIds"].([]any)[0].(string)
+	listed := run("block", "ls", prefix)
+	if listed["pageId"] != id || len(listed["blocks"].([]any)) != 1 {
+		t.Fatal(listed)
+	}
+	got := run("block", "get", prefix, block)["block"].(object)
+	if got["props"].(object)["assignee"] != "tmt-tui-lead" {
+		t.Fatal(got)
+	}
+	c.stdin = strings.NewReader("<p>Checked.</p>")
+	run("check", "-", "--page", prefix)
+	unknown := "ffffffff"
+	if id[:8] == unknown {
+		unknown = "eeeeeeee"
+	}
+	for _, args := range [][]string{
+		{"block", "ls", unknown},
+		{"patch", unknown, "--find", "a", "--replace", "b"},
+		{"check", "-", "--page", unknown},
+	} {
+		c.stdin = strings.NewReader("<p>Checked.</p>")
+		if err := c.local(t.Context(), args); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
+// A command the CLI does not have says what it takes instead of a store error (#8039).
+func TestUnknownColabOptionsNameTheReason(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Refusals", "--no-open")["pageId"].(string)
+	for args, want := range map[string]string{
+		"block": "Name a block command and a page",
+		"question add PAGE --id " + newID() + " --choice A": "does not take --choice",
+		"threads reply PAGE --thread " + newID():            "replies are written in the browser",
+	} {
+		argv := strings.Fields(strings.ReplaceAll(args, "PAGE", id))
+		err := c.local(t.Context(), argv)
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%v: %v", argv, err)
+		}
+	}
+}

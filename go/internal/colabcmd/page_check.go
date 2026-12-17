@@ -10,7 +10,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // checkRefusal is a page check that found something: under --json the
@@ -28,8 +27,11 @@ func (r *checkRefusal) Error() string { return r.message }
 func (c *command) pageCheck(ctx context.Context, args []string) error {
 	file, id := args[0], ""
 	switch {
-	case len(args) == 3 && args[1] == "--page" && colabmodel.ValidGeneratedID(args[2]):
-		id = args[2]
+	case len(args) == 3 && args[1] == "--page":
+		var err error
+		if id, err = c.expandPageID(ctx, args[2]); err != nil {
+			return err
+		}
 	case len(args) != 1:
 		return errors.New("invalid Colab command")
 	}

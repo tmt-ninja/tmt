@@ -291,8 +291,9 @@ func applyChanges(source string, edits []sourceChange) (string, error) {
 }
 
 func (c *command) patch(ctx context.Context, id string, args []string) error {
-	if !colabmodel.ValidGeneratedID(id) {
-		return errPatch
+	id, err := c.expandPageID(ctx, id)
+	if err != nil {
+		return err
 	}
 	flags := map[string]string{}
 	var finds, replacements []string
