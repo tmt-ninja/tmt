@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { standaloneDocument } from '../src/standalone.js';
-import { buildBundle } from '../../../../../design/systems/compiler.mjs';
+import {
+  buildBundle,
+  USER_LIBRARY_BYTES,
+  USER_LIBRARY_TOTAL_BYTES,
+} from '../../../../../design/systems/compiler.mjs';
 import { lowerUserLibrary } from '../src/design-library-lower.js';
 import { sealedRuntimeScript, servePageRuntime } from './page-runtime.js';
 
@@ -717,6 +721,81 @@ test('a library and its emotion peer share one instance in the frame and offline
   } finally {
     await copy.context.close();
   }
+});
+
+// #8033: a release whose added libraries total exactly USER_LIBRARY_TOTAL_BYTES binds: the frame
+// bootstrap admits its design-system script (DS_SCRIPT_BYTES = total + 512 KiB) and it draws.
+test('a release with libraries at exactly the total binds and draws in the frame', async ({
+  page,
+}) => {
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  const shell = '(function(){return {a:""};})';
+  const script = (bytes: number) =>
+    `(function(){return {a:"${'x'.repeat(bytes - shell.length)}"};})`;
+  const sizes = [USER_LIBRARY_BYTES, USER_LIBRARY_TOTAL_BYTES - USER_LIBRARY_BYTES];
+  const release = await buildBundle(
+    'local',
+    {
+      schema: 1,
+      kind: 'design-system',
+      name: 'Local',
+      version: '1.0.0',
+      runtime: '5',
+      prefix: 'local',
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+    },
+    [
+      {
+        schema: 1,
+        kind: 'component',
+        tag: 'wide',
+        props: {},
+        slots: ['default'],
+        libraries: ['lib-0', 'lib-1'],
+        css: '',
+        source: `export default ({ React, libs }) => () =>
+        React.createElement('p', { id: 'wide' }, 'Wide ' + libs['lib-1'].a.length);`,
+      },
+    ],
+    async (text) => digest(text),
+    sizes.map((bytes, index) => ({
+      name: `lib-${index}`,
+      package: `wide-${index}`,
+      version: '1.0.0',
+      sourceUrl: `https://esm.sh/wide-${index}@1.0.0?bundle&external=react,react-dom&target=es2022`,
+      sha256: digest(script(bytes)),
+      script: script(bytes),
+    })),
+  );
+  const source = `<meta name="tmt-ds" content="local@1.0.0#${release.hash}"><local-wide></local-wide>`;
+  await page.evaluate(
+    async ({ source, release }) => {
+      const path = '/src/renderer.ts';
+      const { mountRenderer } = await import(path);
+      const host = document.createElement('div');
+      host.id = 'wide-frame';
+      host.style.cssText = 'width:100%;height:200px';
+      document.body.replaceChildren(host);
+      await mountRenderer(host, source, {
+        signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
+        },
+        designSystem: {
+          release: async () => release,
+          draft: async () => release,
+          watch: () => () => {},
+        },
+      });
+    },
+    { source, release },
+  );
+  await expect(page.locator('#wide-frame')).toHaveAttribute('data-state', 'ready');
+  await expect(page.frameLocator('#wide-frame iframe').locator('#wide')).toHaveText(
+    `Wide ${sizes[1]! - shell.length}`,
+  );
 });
 
 test('a plain page exported from the app compiles its Tailwind classes offline, with no reset and no React', async ({
