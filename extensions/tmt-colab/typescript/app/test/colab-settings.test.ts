@@ -10,7 +10,11 @@ test('reference defaults agree with the cited native definitions', () => {
   const defaults = source.match(/out := object\{([^\n]+)\}/)?.[1];
   expect(defaults).toContain('"source": "default"');
   expect(defaults).toContain('"open": true');
-  const expiry = Number(defaults?.match(/"pageExpiryDays": (\d+)/)?.[1]);
+  expect(defaults).toContain('"pageExpiryDays": expiryDays(fields)');
+  const expiryReader = source.match(
+    /^func expiryDays\(fields object\) \*uint64 \{([\s\S]*?)^\}/m,
+  )?.[1];
+  const expiry = Number(expiryReader?.match(/days := uint64\((\d+)\)/)?.[1]);
   expect(Number.isSafeInteger(expiry)).toBe(true);
   expect(settings).toHaveProperty('colabSettingsReferenceDefaults', {
     open: true,
