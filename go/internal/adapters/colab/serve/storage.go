@@ -94,8 +94,12 @@ func (s *Server) combineStorage(ctx context.Context, usage *colabstore.Usage, v 
 	if usage.Skipped == nil {
 		// Never discard history here. Merge only admitted owner streams and
 		// announce each durable pair just like the explicit compact operation.
+		// notifyCheckpoint reads the page sockets under the hub, as the
+		// explicit compact routes hold it.
 		combine, cancel := context.WithDeadline(ctx, until)
+		s.hub.Lock()
 		combined, combineErr := s.owner.CompactPage(combine, v, s.local, s.notifyCheckpoint)
+		s.hub.Unlock()
 		cancel()
 		if combineErr != nil {
 			report.Error = &CleanupError{Code: "COLAB_UNAVAILABLE", Message: "Cleanup stopped before all streams could be processed."}
