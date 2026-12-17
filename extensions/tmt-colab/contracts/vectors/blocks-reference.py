@@ -881,6 +881,7 @@ case("a mockup screen's markup is judged as the markup is", {}, {A: screens(shot
 case("every screen naming a held descriptor is admitted", {}, {A: screens(shot(ref(1)), shot("colab-attachment:00000002"))}, unchanged, current=[aid(1), aid(2)])
 case("a short form in markup two descriptors share names neither", {}, {A: mockup(shot("colab-attachment:00000001"))}, refused, current=[aid(1), TWIN])
 case("a malformed token in markup is no reference and is left to the page check", {}, {A: mockup(shot("colab-attachment:0000001"))}, unchanged)
+case("a mockup names an attachment only as an image's src, as its frame resolves it", {}, {A: mockup('<a href="' + ref(1) + '">Get</a><p>colab-attachment:00000001</p>')}, unchanged)
 case("a descriptor a mockup screen shows cannot be removed", {A: screens(shot(ref(1)))}, {A: screens(shot(ref(1)))}, refused, current=[aid(1), aid(2)], remove=[aid(1)])
 case("a set whose prefix a mockup's short reference already uses is refused", {A: mockup(shot("colab-attachment:00000001"))}, {A: mockup(shot("colab-attachment:00000001"))}, refused, current=[aid(1)], set=[TWIN])
 case("an https source needs no attachment", {}, {A: image("https://example.com/a.png")}, unchanged)
@@ -927,6 +928,7 @@ keeps("a reference to a descriptor the page does not hold keeps nothing", {A: im
 keeps("a malformed reference keeps nothing", {A: image("colab-attachment:zz")}, [aid(1)], [])
 keeps("a mockup's markup keeps the descriptor it names", {A: mockup(shot(ref(1)))}, [aid(1), aid(2)], [aid(1)])
 keeps("each mockup screen keeps the descriptor it names", {A: screens(shot(ref(1)), shot("colab-attachment:00000002"))}, [aid(1), aid(2), aid(3)], [aid(1), aid(2)])
+keeps("a mockup's text or link naming an attachment keeps nothing", {A: mockup('<a href="' + ref(1) + '">Get</a>')}, [aid(1)], [])
 keeps("a deleted mockup still keeps its descriptor until it is purged", {A: screens(shot(ref(1)), deleted=5)}, [aid(1)], [aid(1)])
 keeps("a page with no descriptors keeps none", {A: image(ref(1))}, [], [])
 # A converted page keeps its old HTML in the `html` root (the frozen legacy source), so a revert can

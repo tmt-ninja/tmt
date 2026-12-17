@@ -5,6 +5,7 @@
 // the other inserts an image that names it) must still merge into a page that folds.
 import { attachment, generatedId } from '@tmt/colab-client';
 import type { BlockEntry } from './blocks.js';
+import { IMAGE_REFERENCE } from './document-images.js';
 
 const REFERENCE = 'colab-attachment:';
 
@@ -16,20 +17,25 @@ export class AttachmentRefusal extends Error {
   }
 }
 
-/** A well-formed reference inside a mockup's markup (#8036): a full ID or 8 lowercase hex digits,
- * not followed by another ID character. A malformed one is left to the page check. */
-const MARKUP_REFERENCE =
-  /colab-attachment:(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})(?![0-9a-f-])/g;
+/** An `<img>` start tag and its `src` value. */
+const IMG_TAG = /<img\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+const SRC = /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
-/** The references in a mockup's `markup` and in each of its `screens`' markup. */
+/** The references in a mockup's `markup` and in each of its `screens`' markup (#8036): each
+ * well-formed `<img src="colab-attachment:…">`, what its frame resolves and the native side's page
+ * check parser counts. A malformed one is left to the page check. */
 function markupReferences(props: Record<string, unknown>, found: Set<string>) {
   const sources = [props.markup];
   if (Array.isArray(props.screens)) {
     for (const screen of props.screens as Record<string, unknown>[]) sources.push(screen?.markup);
   }
   for (const source of sources) {
-    if (typeof source !== 'string') continue;
-    for (const match of source.matchAll(MARKUP_REFERENCE)) found.add(match[0]);
+    if (typeof source !== 'string' || !source.includes(REFERENCE)) continue;
+    for (const tag of source.matchAll(IMG_TAG)) {
+      const src = SRC.exec(tag[1] ?? '');
+      const value = src?.[1] ?? src?.[2] ?? src?.[3];
+      if (value && IMAGE_REFERENCE.test(value)) found.add(value);
+    }
   }
 }
 

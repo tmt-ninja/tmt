@@ -3560,9 +3560,10 @@ creator's own-stream creation proof, as for an HTML save.
 A reference is a string in an image's `props.images[].src` or a file's `props.files[].href` that
 starts with `colab-attachment:`; its token is the full attachment ID or the first 8 lowercase hex
 digits of exactly one ID on the page (the grammar of an HTML `<img>`). A `mockup`'s `markup`, and each
-of its `screens`' markup (#8036), references each `colab-attachment:` followed by a full ID or 8
-lowercase hex digits and then no further hex digit or `-`; a malformed one there is no reference and is
-left to the page check. Anything else needs no
+of its `screens`' markup (#8036), references what its frame resolves: each `<img>` whose `src` is a
+well-formed `colab-attachment:` reference, as the page check's markup parser finds it (at most 128
+per markup, its `attachment-ref-too-many` cap). Text, links and a malformed `src` there are no
+reference; the page check reports a malformed one. Anything else needs no
 attachment and is not judged here: the block schema's URL rule (above) refuses what may not appear,
 such as a `data:` URI. A batch is refused as `COLAB_BLOCK_ATTACHMENT`, with
 nothing written, when:

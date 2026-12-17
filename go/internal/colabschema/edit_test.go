@@ -120,7 +120,7 @@ func TestBlockAttachments(t *testing.T) {
 	}
 	readVector(t, "block-attachments-v1.json", &v)
 	v.Descriptor.Signature = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 64))
-	if len(v.Cases) != 39 || len(v.Kept) != 16 {
+	if len(v.Cases) != 48 || len(v.Kept) != 20 {
 		t.Fatal("attachment vectors")
 	}
 	descriptors := func(ids []string, source string) []colabmodel.AttachmentDescriptor {

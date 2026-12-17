@@ -517,6 +517,25 @@
       }
     },
     {
+      "name": "a mockup names an attachment only as an image's src, as its frame resolves it",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<a href=\"colab-attachment:00000001-0000-4000-8000-000000000000\">Get</a><p>colab-attachment:00000001</p>"
+          }
+        }
+      },
+      "current": [],
+      "expect": {
+        "list": null
+      }
+    },
+    {
       "name": "a descriptor a mockup screen shows cannot be removed",
       "source": "",
       "before": {
@@ -1802,6 +1821,24 @@
         "00000001-0000-4000-8000-000000000000",
         "00000002-0000-4000-8000-000000000000"
       ]
+    },
+    {
+      "name": "a mockup's text or link naming an attachment keeps nothing",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<a href=\"colab-attachment:00000001-0000-4000-8000-000000000000\">Get</a>"
+          }
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": []
     },
     {
       "name": "a deleted mockup still keeps its descriptor until it is purged",
