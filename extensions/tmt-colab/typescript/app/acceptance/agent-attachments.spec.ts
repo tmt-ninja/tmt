@@ -245,7 +245,9 @@ test('an agent sees the files of a Chat message in its request and reads them by
         /^- \[1 of 2\] [0-9a-f]{8} "notes \\"v2\\"\.txt" \(application\/octet-stream, 40960 bytes\)$/,
       );
       expect(listed[1]).toMatch(/^- \[2 of 2\] [0-9a-f]{8} "dot\.png" \(image\/png, \d+ bytes\)$/);
-      expect(lines[start + 3]).toBe(`Read one: tmt colab attachment read ${created.pageId} <id>`);
+      expect(lines[start + 3]).toBe(
+        `Read one: tmt colab attachment read ${created.pageId} &lt;id>`,
+      );
       expect(request).not.toContain(notes.toString('latin1').slice(0, 64));
 
       const colab = (args: string[]) =>

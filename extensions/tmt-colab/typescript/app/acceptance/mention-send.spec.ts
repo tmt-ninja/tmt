@@ -84,7 +84,7 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
     expect(pending.items[0].requestId).toMatch(/^req_[0-9a-f-]+$/);
     expect(pending.items[0].preview).toContain('[remote: mention-author]');
     for (const agent of [alpha, beta])
-      expect(agent.received()[0].message).toContain('<script>Keep exact bytes.</script>');
+      expect(agent.received()[0].message).toContain('&lt;script>Keep exact bytes.&lt;/script>');
     await page.reload();
     await openChat(page);
     await expect(page.getByTestId('ask-entry')).toHaveCount(3);
