@@ -399,18 +399,79 @@ export async function sendChat(page: Page, composed: ComposedChat) {
   await expect(
     panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
-  await panel.getByRole('combobox', { name: 'Message' }).press('Enter');
+  // DIAGNOSTIC (not for merge): time each door request and the entry's appearance.
+  const t0 = performance.now();
+  const at = () => Math.round(performance.now() - t0);
+  const net: string[] = [];
+  const shown = (url: string) => {
+    const u = new URL(url);
+    return u.pathname
+      .split('/')
+      .map((part) => (part.length > 40 ? `<${part.length}>` : part))
+      .join('/');
+  };
+  const onRequest = (r: { method(): string; url(): string }) => net.push(`${at()} > ${r.method()} ${shown(r.url())}`);
+  const onResponse = (r: { status(): number; url(): string }) => net.push(`${at()} < ${r.status()} ${shown(r.url())}`);
+  const logs: string[] = [];
+  const onConsole = (m: { type(): string; text(): string }) => {
+    if (m.type() === 'error' || m.type() === 'warning') logs.push(`${at()} ${m.type()} ${m.text().slice(0, 160)}`);
+  };
+  page.on('request', onRequest);
+  page.on('response', onResponse);
+  page.on('console', onConsole);
+  const combobox = panel.getByRole('combobox', { name: 'Message' });
+  const before = {
+    expanded: await combobox.getAttribute('aria-expanded'),
+    hint: await panel.locator('.annotation-hint[role="status"]').textContent().catch(() => null),
+    earlier: earlier.length,
+  };
+  await combobox.press('Enter');
   const entries = panel.getByTestId('ask-entry');
-  await expect
-    .poll(
-      async () =>
-        (
-          await entries.evaluateAll((nodes) =>
-            nodes.map((node) => (node as HTMLElement).dataset.operationId),
-          )
-        ).filter((id) => !earlier.includes(id)).length,
-    )
-    .toBe(1);
+  const fresh = async () =>
+    (
+      await entries.evaluateAll((nodes) =>
+        nodes.map((node) => (node as HTMLElement).dataset.operationId),
+      )
+    ).filter((id) => !earlier.includes(id)).length;
+  let failure: unknown;
+  try {
+    await expect.poll(fresh).toBe(1);
+  } catch (error) {
+    failure = error;
+  }
+  const firstMs = at();
+  let lateMs: number | null = null;
+  if (failure) {
+    const deadline = performance.now() + 30_000;
+    while (performance.now() < deadline) {
+      if ((await fresh()) >= 1) {
+        lateMs = at();
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  page.off('request', onRequest);
+  page.off('response', onResponse);
+  page.off('console', onConsole);
+  console.log(
+    'colab-diag ' +
+      JSON.stringify({
+        diag: 'sendChat',
+        ok: !failure,
+        firstMs,
+        lateMs,
+        before,
+        expandedAfter: await combobox.getAttribute('aria-expanded'),
+        composer: (await combobox.innerText().catch(() => '')).slice(0, 80),
+        entries: await entries.evaluateAll((nodes) =>
+          nodes.map((node) => `${(node as HTMLElement).dataset.ledgerState}:${(node as HTMLElement).dataset.writer?.slice(0, 8)}`),
+        ),
+        net: net.slice(0, 80),
+        logs: logs.slice(0, 20),
+      }),
+  );
+  if (failure) throw failure;
   const operationId = (
     await entries.evaluateAll((nodes) =>
       nodes.map((node) => (node as HTMLElement).dataset.operationId),

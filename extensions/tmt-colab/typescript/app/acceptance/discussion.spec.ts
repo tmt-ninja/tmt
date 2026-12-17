@@ -229,7 +229,8 @@ test('a same-request annotation reply recovers from a visible transient read fai
     }
   });
 });
-test('paired writers retain anchored annotation conversations, direct exact sends and one window scroll through restart', async () => {
+for (let rep = 0; rep < 14; rep++)
+test(`paired writers retain anchored annotation conversations, direct exact sends and one window scroll through restart #${rep}`, async () => {
   const captureDir = process.env.COLAB_DISCUSSION_CAPTURE_DIR ?? test.info().outputPath('captures');
   mkdirSync(captureDir, { recursive: true });
   await withWorld(async (world) => {
@@ -420,8 +421,56 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await expect(t1.getByText(text.commentQuoteChanged)).toBeVisible();
     // The agent reply is a concurrent page write; observe its admitted publication before patching.
     await expect(t1.getByTestId('ask-reply')).toHaveCount(1);
+    // DIAGNOSTIC (not for merge): time the restore and the re-attachment.
+    const d0 = performance.now();
+    const frameState = async () => ({
+      ms: Math.round(performance.now() - d0),
+      frames: await first.locator('iframe').count(),
+      digest: (await first.locator('iframe').first().getAttribute('data-source-digest'))?.slice(0, 12),
+      status: await first.locator('.tmt-ui-topbar .status').first().textContent().catch(() => null),
+      anchor: await t1.getAttribute('data-anchor'),
+      traffic: await first
+        .frameLocator('iframe')
+        .locator('html')
+        .evaluate((node) => ((node.ownerDocument.defaultView as unknown as { anchorTraffic?: string[] }).anchorTraffic ?? []).length)
+        .catch(() => -1),
+      prepared: await first
+        .frameLocator('iframe')
+        .locator('html')
+        .getAttribute('data-colab-prepared')
+        .catch(() => 'n/a'),
+    });
+    const restoreLogs: string[] = [];
+    const onRestoreConsole = (m: { type(): string; text(): string }) => {
+      if (m.type() === 'error' || m.type() === 'warning')
+        restoreLogs.push(`${Math.round(performance.now() - d0)} ${m.type()} ${m.text().slice(0, 160)}`);
+    };
+    first.on('console', onRestoreConsole);
+    const beforeRestore = await frameState();
     await replaceSource(html);
-    await expect(t1).toHaveAttribute('data-anchor', 'attached');
+    const afterRestore = await frameState();
+    let restoreFailure: unknown;
+    try {
+      await expect(t1).toHaveAttribute('data-anchor', 'attached');
+    } catch (error) {
+      restoreFailure = error;
+    }
+    const samples = [await frameState()];
+    if (restoreFailure) {
+      const until30 = performance.now() + 30_000;
+      while (performance.now() < until30) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const sample = await frameState();
+        samples.push(sample);
+        if (sample.anchor === 'attached') break;
+      }
+    }
+    first.off('console', onRestoreConsole);
+    console.log(
+      'colab-diag ' +
+        JSON.stringify({ diag: 'restore', ok: !restoreFailure, beforeRestore, afterRestore, samples, logs: restoreLogs.slice(0, 20) }),
+    );
+    if (restoreFailure) throw restoreFailure;
     await expect(t1.getByText(text.commentQuoteChanged)).toHaveCount(0);
     const threadId = (await t1.getAttribute('data-thread-id'))!;
     const messageId = await t1.getByTestId('comment-entry').first().getAttribute('data-message-id');

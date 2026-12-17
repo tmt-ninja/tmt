@@ -17,7 +17,8 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 // #2359: pairing for page access and pairing to send are different grants. A device without
 // sending reads the page and the agent list, and a real Ask is refused before any effect.
 test.afterEach(disposeActiveWorlds);
-test('a device paired without sending reads the page, is refused with the sending notice, keeps that refusal across reload and wakes nothing; a sending device does', async () => {
+for (let rep = 0; rep < 25; rep++)
+test(`a device paired without sending reads the page, is refused with the sending notice, keeps that refusal across reload and wakes nothing; a sending device does #${rep}`, async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('talk-scope-agent');
