@@ -1345,6 +1345,54 @@ describe('live release cut lifecycle', () => {
       }
     }
   );
+  it('re-reads until the 15 s deadline, accepting a title that settles after the 3rd read (#8062)', () => {
+    const cut = 'a'.repeat(40);
+    let clock = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const delays: number[] = [];
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, ms) => {
+      delays.push(ms ?? 0);
+      clock += ms ?? 0;
+      return 'timed-out';
+    });
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const run = (settlesAfter: number) => {
+      const calls: string[] = [];
+      const client = createCutClient(
+        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+        (_command, args) => {
+          const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+          calls.push(route);
+          const response = colabResponse(route, args, cut);
+          if (!response) throw new Error(`unexpected request ${route}`);
+          const reads = calls.length - 1;
+          return route.endsWith('/dispatches') || reads > settlesAfter
+            ? response
+            : JSON.stringify({ ...JSON.parse(response), display_title: '' });
+        }
+      );
+      return { calls, dispatch: () => client.dispatchColab(cut) };
+    };
+    try {
+      const settled = run(3);
+      expect(settled.dispatch()).toBe(902);
+      expect(settled.calls.filter((route) => route.endsWith('/dispatches'))).toHaveLength(1);
+      expect(settled.calls.filter((route) => route === 'actions/runs/902')).toHaveLength(4);
+      expect(delays).toEqual([1_000, 2_000, 2_000]);
+      // A run that never settles is refused with its mismatch, without sleeping past 15 s.
+      clock = 0;
+      delays.length = 0;
+      const never = run(Infinity);
+      expect(never.dispatch).toThrow(`Colab run 902 does not match main cut ${cut}.`);
+      expect(never.calls.filter((route) => route.endsWith('/dispatches'))).toHaveLength(1);
+      expect(delays).toEqual([1_000, 2_000, 2_000, 2_000, 2_000, 2_000, 2_000]);
+      expect(never.calls.filter((route) => route === 'actions/runs/902')).toHaveLength(8);
+    } finally {
+      stderr.mockRestore();
+      wait.mockRestore();
+      now.mockRestore();
+    }
+  });
   it('bounds the Colab readback even if a late response matches', () => {
     const cut = 'a'.repeat(40);
     let clock = 0;
@@ -1497,8 +1545,9 @@ describe('live release cut lifecycle', () => {
       } finally {
         wait.mockRestore();
       }
+      // A mismatch is re-read until the readback deadline (8 reads, #8062), then refused.
       expect(execute.mock.calls.filter(([, args]) => args.includes('GET'))).toHaveLength(
-        bad === 'no-id' ? 0 : 3
+        bad === 'no-id' ? 0 : 8
       );
       expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
       expect(f.client.draft).not.toHaveBeenCalled();

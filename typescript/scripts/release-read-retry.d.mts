@@ -2,7 +2,9 @@ export function retryReleaseRead<T>(
   read: () => T,
   options: {
     label: string;
-    retryIf?: (failure: unknown) => boolean;
+    attempts?: number;
+    maxDelay?: number;
+    retryIf?: (failure: unknown, delay: number) => boolean;
     sleep?: (milliseconds: number) => void;
   }
 ): T;
