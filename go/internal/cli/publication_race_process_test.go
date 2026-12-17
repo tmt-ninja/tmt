@@ -169,7 +169,11 @@ func TestPublicationRaceProcess(t *testing.T) {
 				peer := w.mockAgent(base, self.server, nil)
 				traced, _ := traceTmux(t, caller)
 				barrier := newMetadataBarrier(t, traced)
-				binder := traced.startCLI("--json", "name", "Anchor")
+				// The held binder outlasts the 1 s tmux budget while the
+				// contender runs; its go build raises that budget.
+				held := *traced
+				held.executable = budgetFixture(t, w)
+				binder := held.startCLI("--json", "name", "Anchor")
 				barrier.entered()
 				if w.writerIsLocked() {
 					t.Fatal("writer locked during publication")
