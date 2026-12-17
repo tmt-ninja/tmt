@@ -1,4 +1,5 @@
 import pin from '../runtime-pin.json';
+import { MOCKUP_THEME } from './runtime/mockup-theme.js';
 
 /** The marker a page uses to ask for React (#1693, #6077): the first
  * `<meta name="tmt-colab-runtime" content="react">` in document order. Every page gets Tailwind, so
@@ -120,13 +121,14 @@ function pinnedText(baseUri: string, file: PinnedFile): Promise<string> {
 export async function loadRuntime(
   baseUri: string,
   names: readonly string[] = ['base'],
+  mockup = false,
 ): Promise<PageRuntime> {
   const wanted = runtimePin.chunks.filter(
     (chunk) => chunk.name === 'base' || names.includes(chunk.name),
   );
   const react = wanted.some((chunk) => chunk.name === 'react');
   const [style, ...scripts] = await Promise.all([
-    pinnedText(baseUri, runtimePin.theme),
+    mockup ? MOCKUP_THEME : pinnedText(baseUri, runtimePin.theme),
     ...wanted.map((chunk) =>
       chunk.name === 'base' || chunk.name === 'react'
         ? pinnedText(baseUri, chunk)

@@ -1549,6 +1549,10 @@ test('Design library confirmation names the package and host', async ({ browser 
 
         await page.getByRole('button', { name: 'Libraries', exact: true }).click();
         const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
+        // Tailwind needs no entry here (#7828).
+        await expect(libraries).toContainText(
+          'Tailwind is built in: mockups use its classes and default palette without adding it here.',
+        );
         await libraries
           .getByRole('textbox', { name: 'Package and exact version' })
           .fill('@radix-ui/react-checkbox@1.3.3');

@@ -361,6 +361,8 @@ export function useMockupMount(
         fitContent: true,
         // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
         inlinePreview: true,
+        // Tailwind's default palette, shadows and radii in every mockup (#7828).
+        mockupTheme: true,
         // The stage's Auto turns on and off in the open frame (`setFit`), so the width it fits in
         // is always reported back.
         mockupFit: fit === true,
