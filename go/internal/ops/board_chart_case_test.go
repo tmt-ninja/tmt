@@ -786,6 +786,11 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		app.workspace.Selected = &target
 	case "crud-leave-squad":
 		app.workspaceBegin(kindRemove)
+	case "crud-remove-choice":
+		app.removeMember()
+	case "crud-remove-choice-delete":
+		app.removeMember()
+		app.form.review.Focus = tui.Focus{Kind: tui.FocusButtons, Index: 1}
 	case "close-member-confirm", "close-member-delete-focused", "close-member-refused", "close-member-signalled",
 		"close-member-unavailable", "close-member-running", "close-member-pending", "close-member-pane-kept":
 		app.workspaceBegin(kindRemoveMember)

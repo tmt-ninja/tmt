@@ -83,7 +83,8 @@ Membership reviews show what changes. Rename uses the UUID and expected-name
 check; `c` copies the reviewed command.
 Management reviews freeze exact room/identity UUIDs and revisions and show timer
 impact. Non-destructive reviews open on the apply button, so Enter applies what was
-reviewed; Leave squad and Close and delete open on Cancel. ←→ move between Cancel and
+reviewed; Leave squad and Close and delete open on Cancel, except the choice `x` opens
+for a squad member, which starts on Leave squad. ←→ move between Cancel and
 Apply, ↑↓ and the page keys read, and Tab does nothing. Clipped or stale Apply controls
 cannot submit. Pending prevents repeated applies.
 Esc, Cancel or a click outside hides a management form and keeps what you typed or
@@ -100,7 +101,7 @@ accessible through Cancel and Discard, with no Save offered. Closing a running S
 reopening shows that same operation/result, never another launch. Explicit
 authored switch-tool bindings retain their review.
 Results retain per-item success/failure and explicit repair guidance, with no
-automatic retry; Enter or Esc closes a result. `x` removes membership, not an identity, process, draft or history.
+automatic retry; Enter or Esc closes a result. Leave squad removes membership, not an identity, process, draft or history.
 Source timers pause before leave; re-add/reassign never resumes them. Explicit
 Resume is separate.
 

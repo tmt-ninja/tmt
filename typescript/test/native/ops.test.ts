@@ -7113,8 +7113,14 @@ describe('close and delete through Core', () => {
           await painted('▾ product');
           tmux(['send-keys', '-t', pane, 'End']);
           await painted('⏎ to message worker');
-          tmux(['send-keys', '-t', pane, 'x']);
-          await painted('Delete worker');
+          // In a squad, x first offers Leave squad; Close and delete is beside it.
+          const openDelete = async () => {
+            tmux(['send-keys', '-t', pane, 'x']);
+            await painted('Remove worker from product');
+            tmux(['send-keys', '-t', pane, 'Right', 'Enter']);
+            await painted('Delete worker');
+          };
+          await openDelete();
           // The default Cancel leaves the identity untouched.
           tmux(['send-keys', '-t', pane, 'Enter']);
           await vi.waitFor(() => expect(screen()).not.toContain('Delete worker'), {
@@ -7122,8 +7128,7 @@ describe('close and delete through Core', () => {
             interval: 50,
           });
           expect(await active(worker)).toBe(true);
-          tmux(['send-keys', '-t', pane, 'x']);
-          await painted('Delete worker');
+          await openDelete();
           tmux(['send-keys', '-t', pane, 'Left', 'Enter']);
           if (binding === 'offline') {
             // Core proves an unbound saved identity is not running, so the

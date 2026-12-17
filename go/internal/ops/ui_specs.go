@@ -73,7 +73,7 @@ var uiSpecs = []uiSpec{
 	{"DiscoverAgents", "discover-agents", "add agent", "find an agent already running and review its binding", 13},
 	{"Manage", "manage", "manage", "manage the selected squad", 6},
 	{"RenameMember", "rename-member", "rename", "review a UUID-safe member rename", 7},
-	{"RemoveMember", "remove-member", "close", "stop through its host and delete this identity after confirmation", 8},
+	{"RemoveMember", "remove-member", "close", "leave the squad, or stop and delete, after confirmation", 8},
 	{"DeleteSquad", "delete-squad", "delete", "move this squad's agents to Common pool, then close its room after confirmation", 8},
 	{"CreateSquad", "create-squad", "create", "create a squad with reviewed lead and members", 7},
 	{"RemoveMembership", "remove-membership", "leave squad", "confirm removal of this squad membership only", 8},

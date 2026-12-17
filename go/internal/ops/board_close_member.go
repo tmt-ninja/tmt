@@ -295,7 +295,7 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	if areas.Position.Height > 0 && draft.scroll.Limit() > 0 {
 		tui.PaintLeft(buffer, areas.Position, tui.StyledLine("Read · "+draft.scroll.Position(), look.role(clistyle.RoleMuted)))
 	}
-	var controls [3]*tui.Rect
+	var controls [4]*tui.Rect
 	for i, rect := range hits.Buttons {
 		if i < 3 && dialog.Buttons[i].IsEnabled() {
 			controls[i] = rect

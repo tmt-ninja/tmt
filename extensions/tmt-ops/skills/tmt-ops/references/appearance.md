@@ -282,8 +282,9 @@ sorts by `SQUAD / AGENT` (name) and STATE (attention). The sorted word shows `â†
 on TOK the mark takes the blank cell before the word. A click changes only the saved
 order, never the selection or a message.
 In Agents, `n` opens New member on any row. `N` creates a squad on a squad row or the Common pool, `C` opens the member's Checklist on a
-member row, `e` manages a squad or the Common pool, `m` arranges an agent in the tree, and `x` opens Close and
-delete for the selected agent. On a squad row, `x` (`delete-squad`) deletes the squad after a
+member row, `e` manages a squad or the Common pool, `m` arranges an agent in the tree, and `x` removes the selected
+agent: in a squad it offers Leave squad (focused; only this membership ends) or Close and delete, and
+in Common pool it opens Close and delete. On a squad row, `x` (`delete-squad`) deletes the squad after a
 confirmation: its agents move to Common pool and keep running, its lead setting is cleared and
 any of their timers in it pause; only then does its room close, keeping history (`tmt room rm`).
 If a move fails, the board stops, says who moved, and the squad stays. When the squad had a
@@ -302,7 +303,8 @@ only affects the board. Left/Right fold and unfold a member's children, includin
 A removed parent leaves its children one level higher. Use Actions â†’ Move to squad to change
 membership (Common pool leaves the squad); `tmt ops squad add` keeps the old membership.
 Right-click a visible Agents row to select it and open Actions, or open Settings
-(default comma) and choose Actions. Close and delete is also a named action. Its
+(default comma) and choose Actions. Leave squad and Close and delete are also named actions, each opening its own
+review. The delete
 confirmation starts on Cancel. Confirm stops the agent through Core and closes
 only a pane TMT opened, then deletes the identity after Core proves it stopped.
 Conversation history and notes are kept. A kept pane's reason remains in the result.

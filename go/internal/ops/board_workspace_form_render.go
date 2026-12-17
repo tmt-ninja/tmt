@@ -81,7 +81,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	var order []reviewButton
 	switch {
 	case review:
-		order = reviewButtons(draft.reopened)
+		order = draft.buttons()
 	case draft.reopened && fields:
 		order = []reviewButton{buttonCancel, buttonDiscard}
 	default:
@@ -90,6 +90,9 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	applyLabel := ""
 	if draft.operation != nil {
 		applyLabel = draft.operation.confirmLabel()
+		if draft.offerDelete && draft.room != nil {
+			applyLabel += " " + draft.room.name
+		}
 	}
 	kind := tui.DialogConfirm
 	if fields {
@@ -100,6 +103,8 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		switch slot {
 		case buttonApply:
 			dialog.Buttons = append(dialog.Buttons, tui.PrimaryButton(applyLabel).WithDestructive(draft.kind == kindRemove))
+		case buttonDelete:
+			dialog.Buttons = append(dialog.Buttons, tui.PrimaryButton(kindRemoveMember.label()).WithDestructive(true))
 		case buttonCancel:
 			label := "Close"
 			if review || fields {
@@ -108,6 +113,17 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 			dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton(label))
 		default:
 			dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("Discard"))
+		}
+	}
+	// x's choice shortens its labels rather than lose a button on a narrow board.
+	if review && draft.offerDelete {
+		room := int(min(bounds.Width, 80)) - 4
+		for _, short := range [][2]string{{"Leave squad", kindRemoveMember.label()}, {"Leave", "Delete"}} {
+			if int(dialog.FooterWidth()) <= room {
+				break
+			}
+			dialog.Buttons[0] = tui.PrimaryButton(short[0]).WithDestructive(true)
+			dialog.Buttons[1] = tui.PrimaryButton(short[1]).WithDestructive(true)
 		}
 	}
 	hints := [][2]string{{"Esc", "close"}, {"Read:", "arrows/PgUp/PgDn"}, {"no", "automatic retry"}}
@@ -216,9 +232,13 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		if review && state.Focus.Kind == tui.FocusButtons && state.Focus.Index == 0 {
 			footer = wholeHints(draft.reviewHints(true), available)
 		}
+		if review && draft.offerDelete && state.Focus.Kind == tui.FocusButtons && state.Focus.Index > 0 {
+			word := map[reviewButton]string{buttonDelete: "delete", buttonCancel: "cancel"}[order[state.Focus.Index]]
+			footer = wholeHints([][2]string{{"⏎", word}, {"Esc", "cancel"}}, available)
+		}
 		tui.PaintRight(buffer, tui.NewRect(start, areas.Footer.Y, available, areas.Footer.Height), tui.StyledLine(footer, look.role(clistyle.RoleDim)))
 	}
-	var controls [3]*tui.Rect
+	var controls [4]*tui.Rect
 	if compact {
 		controls[buttonCancel] = hits.Buttons[0]
 	} else {

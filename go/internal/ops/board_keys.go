@@ -636,7 +636,7 @@ func (a *boardApp) workspaceAction(name string) {
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":
-		a.workspaceBegin(kindRemoveMember)
+		a.removeMember()
 	case "DeleteSquad":
 		a.deleteSquadBegin()
 	case "OrderMember":
