@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -199,6 +200,7 @@ type hookBudgetReport struct {
 	empty   string
 	turnEnd bool
 	debug   bool
+	diag    string // DIAGNOSTIC #8023, not for merge
 }
 
 func (r hookBudgetReport) Human(w io.Writer) error {
@@ -215,7 +217,7 @@ func (r hookBudgetReport) HumanDiagnostic(w io.Writer) error {
 			return err
 		}
 	}
-	_, err := io.WriteString(w, flavor.Binary+": lifecycle context unavailable; continuing without context.\n")
+	_, err := io.WriteString(w, flavor.Binary+": lifecycle context unavailable; continuing without context.\n"+r.diag)
 	return err
 }
 
@@ -224,7 +226,7 @@ func (hookBudgetReport) HumanStream() output.Stream { return output.Stdout }
 // hookFailed is native execute's Err output; spent selects the budget-spent
 // debug line (Reason::BudgetTimeout, the work deadline passed).
 func (app application) hookFailed(provider string, body []byte, spent bool) output.Report {
-	report := hookBudgetReport{turnEnd: hookTurnEnd(provider, body)}
+	report := hookBudgetReport{turnEnd: hookTurnEnd(provider, body), diag: "DIAG8023 " + time.Now().Format(time.RFC3339Nano) + "\n" + string(debug.Stack())}
 	if provider == "pi" || provider == "agy" {
 		report.empty = "{}"
 	}
