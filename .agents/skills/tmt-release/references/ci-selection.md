@@ -20,8 +20,7 @@ excluding fences, inline code and HTML comments; it does not fetch URLs or valid
 [`go.yml`](../../../../.github/workflows/go.yml) is the Core gate. It builds,
 vets and tests Go packages, runs `go/internal/archtest` and checks exact shard
 coverage. Process and archive jobs select the nativecompat Go command explicitly.
-The remaining Cargo procedures in this reference apply to Rust extension and
-driver inputs, tooling and their CI producers.
+Cargo remains for historical release fixtures and independent peers built from pinned source.
 
 ## Tooling workspace and component map
 
@@ -29,7 +28,7 @@ The `typescript` pnpm workspace owns private Node tooling/tests and one lockfile
 with parent-relative packages for the parked browser-addon shell, Remote client SDK,
 and Colab browser/client packages. Packages resolve declared dependencies, never
 root-hoisted tooling; browser specs reach the tooling SQLite oracle through
-`typescript/test/support`. Go Core, Rust extension/driver sources, root launchers, contracts and canonical
+`typescript/test/support`. Go Core, extension and driver sources, root launchers, contracts and canonical
 skills stay outside this boundary; extension contracts stay with their product.
 
 Vite+ supplies one Vitest runner, aliased Vite core and bundled Oxfmt/Oxlint.
@@ -48,14 +47,10 @@ packaged consumers of private components. Registration alone never authorizes ac
 
 `typescript/scripts/ci-scope.mjs` owns map validation, path ownership, conservative
 CI selection and final gate validation. Its `releasedComponentsForPath` is the
-shared release-attribution owner: released roots plus each binary's transitive
-Cargo normal/build workspace dependencies; dev edges do not count. The CLI is the
-Go tmt (#6938): its `go` block makes `go/` and `rust/crates/` count for it only
-through the `go build -tags nativecompat` closure of its archive `commands` (./cmd/tmt
-and the Go Herdr companion) on its release platforms (`readGoTmtSources`) or its listed
-build inputs, so a commit touching only other Rust crates or Go code no longer cuts a CLI alpha. Explicit
-private non-Rust consumers are additive. `cargo-workspace.mjs` supplies resolved
-Cargo metadata; version inheritance/editing has its own private release-tool owner.
+shared release-attribution owner. For each product, `readGoTmtSources` reads the
+Go command closure on every declared platform and includes listed build inputs.
+The retained `closureOnly` roots keep retired source paths out of Go cuts. Historical
+cuts can also require normal and build edges from locked Cargo metadata.
 CI scope, ownership, binary consumption and version inheritance are separate contracts.
 
 ## Diff and scope selection
@@ -81,8 +76,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
 - Colab `contracts/colab-v1.md` prose selects Code quality, whose app unit tests
   check shipped-skill error codes; native jobs do not read it. Contract vectors
   and unknown contract paths retain full scope.
-- Workspace Rust checks retain every member, without retired product exclusions
-  or producers. Remote pairing requires explicit passes for both interop directions.
+- Remote pairing requires explicit passes for both interop directions.
 
 The required `Unit tests` context collects three Vitest projects from two workers. Retained
 tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
@@ -121,17 +115,10 @@ are read-only. Tests still run with `-count=1` on a hit.
 
 ## Worker gates
 
-On PRs, `rust_tests` selects the workspace and portable CLI style tests for
-`rust/`, `extensions/tmt-colab/rust/`, Cargo.toml, Cargo.lock, rust-toolchain
-or rust-toolchain.toml changes. Empty diffs retain the tests. Merge groups and
-main run the full workspace independently of native scope. The Ops producer
-still runs the Go suites on Ops PRs and adds Rust architecture on merge groups.
-
-The Cargo checks cover retained Rust extension and driver inputs, including
-fmt, Clippy, workspace test/build and MSRV. In the full scope, the Clippy worker lints all workspace targets.
-The same worker reads MSRV from `rust/Cargo.toml` and checks every retained package target; extension process
-verification discovers every retained suite without a product blacklist.
-The aggregate validates workspace evidence even for native scope `none`. Invalid
+Scoped Ops changes retain the Go Ops, TUI and architecture suites in the process build.
+The build supplies Go executables to both shards. Go architecture tests cover leaf
+dependencies, and Code quality compiles the portable CLI style package for WebAssembly.
+Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
 
 The [apt action](../../../../.github/actions/apt-install/action.yml) allows three
@@ -143,7 +130,7 @@ timeout of either network phase, only Azure is removed from the verified runner-
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Native-process contracts retain a 20-minute job limit and unchanged test deadlines.
 
-`Native package matrix` checks process and Rust results directly. Its process step gates one `Native process build` and two `Native process
+`Native package matrix` checks process results directly. Its process step gates one `Native process build` and two `Native process
 shard` jobs (#3836). The extension process build compiles its selected process fixtures once, and uploads the executables as one zstd tar; the shards download it
 and never compile. `typescript/scripts/native-shards.mjs` splits the serial suite
 with the `e2e-shards.mjs` algorithm and `typescript/scripts/native-shard-weights.json`;
@@ -188,12 +175,11 @@ owns installed-byte architecture admission.
 installation and nonempty filtered CSS-equality/type/lint/format/package checks.
 Its import guard confines production to the leaf and excludes React from the static
 entry. The component rule keeps full native scope; this is not product adoption
-or broader advisory browser coverage. E2E/artifacts prepare checked CSS; all three native
-stages retain the actual Rust embedded-input guard.
+or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
 `colab-chrome` runs `e2e/chrome.spec.ts` against the native fallback chrome. `colab_chrome`
-selects app-suite inputs, `ci.yml`, or `chrome.rs`, `socket.rs`, `assets.rs` and
-`tests/socket.rs`, in PR, merge-group and main-full runs. The job builds the `tmt-colab`
+selects app-suite inputs, `ci.yml`, and the Go chrome build, asset and IPC inputs.
+The job checks out an independent pinned reference for the `tmt-colab`
 `socket` test fixture, sets `COLAB_CHROME_REQUIRED=1` (a missing fixture fails, never skips)
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
@@ -264,18 +250,12 @@ recording remains disabled. Temporary traces still exist during a test.
 
 ## Cache ownership
 
-Docker PR/MG shards restore exact main-owned dependency archives; the purpose-specific
-main seed exports Cargo target/debug and registry. The image's Cargo commands keep the
-package scope the seed cooks, or archived dependencies rebuild. Misses build cold; real compiler
-failures never retry cold. Pinned `Swatinem/rust-cache` has one main-ref writer per
-key: workspace for shared dev dependencies, process for its dev/release builds
-(`native-process-rust`), the locked Colab and Remote store peers in their separate
-checkout (`native-process-store-peers`), and MSRV for its toolchain. On full scope, the Rust lint
-job runs both store proofs before switching to MSRV, in parallel with process
-fixture production. Both checks still rebuild with `--locked` and run both directions on a cache hit.
-The Go runtime builds need no Cargo cache.
-Only admitted main-full or `verify=false` seed events write; PRs, merge groups and
-other workers restore only. The process cache is cold until its first main save.
+The mixed SQLite parity peer uses a separate pinned source checkout. The cache
+seed and the native Docker target read that exact tree. The key includes the
+revision and the current recipes. Misses build cold and real build failures propagate.
+The Go test image always builds from the reviewed working tree.
+The native process build restores a dedicated cache for the pinned Remote and
+Colab store peers. Only main seeds it, and both reopen tests run even on a hit.
 `ci.yml` sets `SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'`, so a throttled or stalled restore
 (Actions cache egress limit) becomes a miss within two minutes, and every
 `setup-buildx-action` keeps `cache-binary: false` to avoid a stalled binary-cache
@@ -285,12 +265,6 @@ version input, so fallback reuses that plugin without a GitHub Releases download
 A missing local plugin fails closed before the fallback action (#6129). The fallback
 pulls the same BuildKit digest from `registry-1.docker.io` to bypass the daemon mirror.
 Quota errors get two retries after 5 and 15 seconds, with a 60-second pull limit per attempt.
-The pinned nextest archive comes from the
-[fetch-pinned-archive](../../../../.github/actions/fetch-pinned-archive/action.yml) action. It
-restores an `actions/cache` entry keyed on the archive's sha256 (a stalled restore is a miss
-after two minutes), downloads only on a miss with `curl --retry 3 --retry-all-errors` (60 s per
-attempt, no new attempt after 150 s), and checks the pinned digest on every path before the
-main ref saves the entry or a caller extracts it. Callers keep only the URL and digest (#6212).
 Artifact downloads in CI jobs and the release manifest step retry once after 45
 seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
@@ -306,9 +280,8 @@ product/target keys. [Workflow definitions](../../../../.github/workflows) own t
 settings. Keys bind compiler/platform/environment/manifests; exact hits do not prove
 complete feature/profile population.
 
-Weekly/manual seeds have no diff and select full scope: the Rust aggregate validates
-workers, outer verification gates skip. Main-full keeps the same owners/keys;
-feature-branch dispatches restore only.
+Weekly and manual seeds have no diff and select full scope. Feature-branch
+dispatches restore only.
 
 ## Advisory browser selection
 
@@ -342,12 +315,7 @@ per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
 The `colab-binaries` job builds Core, Remote, Colab and the provider fixture
-from Go. Colab uses the extension's own VERSION. Main pushes, schedules and
-release cuts use these Go binaries. On selected PRs and non-release manual runs,
-`colab-served` and `colab-acceptance` also run a Rust comparison with the same
-app, Core, Remote and provider fixture. Each comparison checks the reference
-digest before replacing only `tmt-colab`. The two implementations have separate
-concurrency groups and acceptance artifacts.
+from Go. Colab uses the extension's own VERSION. All served and acceptance jobs use these same binaries.
 
 `colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
@@ -381,55 +349,6 @@ with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
 six days run stress at 02:37 UTC without the weekly matrix. The job checks the
 same binary digests as acceptance and keeps traces private. Only the scheduled
 failure reporter can write the tracking issue.
-
-## Workspace compilation and partitions
-
-Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
-keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
-discovery, separate doctests and a development build. Remote runs the Go door and
-its pinned Rust comparison outside the workspace partitions. Required `partitions`
-(K) admits 2–4 for full scope and 2–3 for Ops. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
-separately from execution attempt, proves its slice and records actual PASS identities.
-The always-run collector rejects missing/skipped/failed/overlapping/foreign results
-before native aggregation; counts never replace exact non-ignored case coverage.
-
-Producer/consumers share pinned nextest and record actual Cargo/rustc versions.
-Consumers install pinned Rust for tests using Cargo metadata, pass real Cargo in
-`CARGO`, extract/run without cache restore or build. Only the admitted main producer
-writes caches. Phase evidence covers compile/list/archive/extract/execute; Actions
-steps retain setup/transfer/collection cost. Separate VMs own cleanup;
-local heavy proofs require Infra's run grant. All phases drain captured output
-before returning or throwing, keeping names/details/summary in job logs and phase artifacts. Identity failures name the partition, binary/case and terminal status; leaked handles remain rejected and are distinguished from missing completion evidence. `nextest list` (inventory, slice checks and downloaded-archive extraction/listing) has a 60 s command bound; compile/archive/execute retain 18 min. A timeout names the phase and bound while preserving its original cause/output and `timeoutMs`/`errorCode` phase evidence. It is not retried.
-
-Only a fully successful producer job and both uploads yield its receipt, binding
-original attempt, exact manifest bytes, archive hash/size and immutable inventory/
-closure IDs/digests. Schema 2 separates producer from actual execution attempt;
-result names contain both. Cargo-built runtime examples are archive inputs and
-consumers verify restored executable paths before testing.
-
-`ci.yml` uses four consumers for full scope (#7096). Ops runs its Go and Rust architecture checks without partition consumers. The trusted-main workspace result
-requires collection bound to the requested count. Recovery admits 2–4 partitions
-and selects each partition's latest actual success
-within three attempts of one producer generation. Newer failed/cancelled/incomplete executions refuse,
-never falling back. Attempt start time plus exact earlier-success fingerprint
-identifies copied retained jobs with new IDs. Ambiguous/unavailable metadata,
-changed source/toolchain, expired/missing/duplicate artifacts, digest mismatch or
-different producer refuses. Recovery reads GET only, <=20 requests/90 seconds;
-single attempts make no recovery calls or added job/step. Only the collector has
-`actions: read`, with the reusable caller's matching ceiling.
-
-Downloads use `actions/download-artifact@v8`, `digest-mismatch: error`, through the
-[retry action](../../../../.github/actions/download-artifact-retry/action.yml); uploads use
-v4. Original artifact IDs and `selection.json` retain job/artifact identities/result
-hashes with unchanged aggregate counts and exact-once proof. Failed-jobs recovery
-is [qualified for unchanged-source K=2](https://github.com/pj-tmt/tmt/issues/3571#issuecomment-6250385665)
-within these bounds; missing/expired/ambiguous evidence or changed producer requires
-re-run all jobs. This grants no publication/workflow-dispatch authority.
-Existing workspace job budgets retain their measured rows during the transition.
-Record a budget for partition 4 after hosted PR and merge-group measurements.
-Infra reverts if those runs exceed the pre-rollout 886 s MG median wall or 13.9
-workspace runner-minutes, or show an unexplained equivalence failure.
-Budget provenance stays in the JSON below.
 
 ## Gate-time budgets
 

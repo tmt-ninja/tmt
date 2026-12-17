@@ -1,22 +1,2 @@
-# Generate runtime dependency notices, not developer/build-tool inventories.
-# The HTTPS runtime adds ISC crypto code and CDLA-permissive root-certificate
-# data. Preserve their complete generated texts and copyright notices.
-# Zlib covers foldhash.
-# 0BSD covers shipped browser tslib; append it to preserve existing OR-choice preference.
+# License preference order for the bundled browser inventories.
 accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0", "Zlib", "0BSD"]
-ignore-dev-dependencies = true
-ignore-build-dependencies = true
-private = { ignore = true }
-
-# build-native-artifact.sh verifies each vendored crate's version and checksum, then resolves
-# the __TMT_<CRATE>_LICENSE__ token to an absolute vendored path for cargo-about's files.
-
-# yrs 0.28.0 omits its license file from the crate archive, so cargo-about would fall back to the
-# SPDX MIT template with "<year> <copyright holders>". This is the exact LICENSE at its
-# .cargo_vcs_info.json revision, 23b7f5693bbf9e7d26340c521ee8647f79bdfba2:
-# https://github.com/y-crdt/y-crdt/blob/23b7f5693bbf9e7d26340c521ee8647f79bdfba2/LICENSE
-[yrs.clarify]
-license = "MIT"
-[[yrs.clarify.files]]
-path = "__TMT_YRS_LICENSE__"
-checksum = "b6d81564e9c46473907bd3c09d4d5ab0f21cfbe6ac35d46daf1bdb0423182a5b"

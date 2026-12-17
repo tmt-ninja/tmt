@@ -95,9 +95,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Select one isolated Cargo target directory
-        if: matrix.product != 'cli'
-        run: printf 'CARGO_TARGET_DIR=%s/injection-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-tooling
       - name: Install version-verification dependencies
         working-directory: typescript
@@ -112,33 +109,9 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: Install pinned Rust
-        if: matrix.product != 'cli'
-        run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.host.target }}'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: matrix.product != 'cli'
-        with:
-          workspaces: rust
-          shared-key: release-injection-${{ matrix.product }}-${{ matrix.host.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Cache packaging tools
-        if: matrix.product != 'cli'
-        id: tools
-        uses: actions/cache@v4
-        with:
-          path: ~/.tmt-packaging
-          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
-      - name: Build pinned packaging tools
-        if: matrix.product != 'cli' && steps.tools.outputs.cache-hit != 'true'
-        run: |
-          cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
-          cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
       - name: Test the private production TOML owner and injection contracts
         if: matrix.product == 'ops' && matrix.host.target == 'x86_64-unknown-linux-musl'
-        env:
-          RUSTUP_TOOLCHAIN: 1.97.0
         run: |
-          sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 cargo fetch --locked --manifest-path rust/Cargo.toml
           (cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version && go test -mod=readonly ./cmd/release-version)
           (cd typescript && pnpm exec vp test run --config vitest.config.ts test/tooling/release-cut.test.ts test/tooling/release-version-injection.test.ts)
       - name: Exercise the production injection and stale-lock gate
@@ -179,12 +152,8 @@ jobs:
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
           else
-            export PATH="$HOME/.tmt-packaging/bin:$PATH"
-            export RUSTUP_TOOLCHAIN=1.97.0 CARGO_NET_OFFLINE=true
-            TMT_NATIVE_REAL_CARGO=$(command -v cargo)
-            export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
-            dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
-            scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/build.json"
+            echo "Unsupported product $PRODUCT" >&2
+            exit 2
           fi
           mkdir "$RUNNER_TEMP/extracted"
           tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/extracted"

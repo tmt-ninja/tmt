@@ -42,7 +42,6 @@ jobs:
       main_full_admitted: ${{ steps.main.outputs.admitted || 'false' }}
       native: ${{ steps.mainfull.outputs.native || steps.scope.outputs.native || steps.queue.outputs.native || steps.seed.outputs.native }}
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
-      rust_tests: ${{ steps.mainfull.outputs.rust_tests || steps.scope.outputs.rust_tests || steps.queue.outputs.rust_tests || steps.seed.outputs.rust_tests }}
       go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
       wire_contracts: ${{ steps.mainfull.outputs.wire_contracts || steps.scope.outputs.wire_contracts || steps.queue.outputs.wire_contracts || 'false' }}
@@ -170,30 +169,21 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: rust
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Build the Go TOML helper for cut and source-gate fixtures
-        env:
-          RUSTUP_TOOLCHAIN: 1.97.0
-        run: |
-          rustup toolchain install 1.97.0 --profile minimal
-          # Offline metadata tests require every locked workspace dependency.
-          cargo fetch --locked --manifest-path rust/Cargo.toml
-          (cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version)
+        run: cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
       - name: Check portable CLI style on WebAssembly
-        working-directory: rust
-        run: |
-          rustup target add --toolchain 1.97.0 wasm32-unknown-unknown
-          cargo check -p tmt-cli-style --no-default-features --target wasm32-unknown-unknown
-      - name: Test portable CLI style
-        if: needs.changes.outputs.rust_tests == 'true'
-        working-directory: rust
-        run: cargo test -p tmt-cli-style --no-default-features --lib
+        working-directory: go
+        run: GOOS=js GOARCH=wasm go test -c -o "$RUNNER_TEMP/clistyle.wasm" ./internal/clistyle
       - name: Run code quality checks
         working-directory: typescript
         env:
           TMT_CHECK_GUIDE_BYTE_NEUTRALITY: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           pnpm check:tooling
-          pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/workspace-nextest.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
+          pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
       - name: Verify isolated browser presentation leaf
         working-directory: typescript
         run: |
@@ -266,28 +256,6 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Restore pinned packaging tools
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.tmt-packaging
-          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
-      - name: Install cargo-about when the release tool cache is absent
-        run: |
-          if [ ! -x "$HOME/.tmt-packaging/bin/cargo-about" ]; then
-            cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
-          fi
-          echo "$HOME/.tmt-packaging/bin" >> "$GITHUB_PATH"
-      - name: Fetch locked dependencies before offline notice generation
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Reject placeholder notices for every active product and release target
         run: node typescript/scripts/verify-native-notices.mjs
       - name: Preserve notices and generator diagnostics
@@ -344,18 +312,18 @@ jobs:
           key: ${{ steps.browsers.outputs.cache-primary-key }}
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore shared Rust dependencies without saving
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Check out the frozen socket fixture alongside the current browser tests
+        uses: actions/checkout@v4
         with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: chrome-reference
+          persist-credentials: false
       - name: Build the native chrome fixture
         id: fixture
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --test socket --no-run --message-format=json > "$RUNNER_TEMP/chrome-fixture-build.json"
+          cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml -j 2 -p tmt-colab --test socket --no-run --message-format=json > "$RUNNER_TEMP/chrome-fixture-build.json"
           executable="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "socket" and .executable != null) | .executable' "$RUNNER_TEMP/chrome-fixture-build.json")"
           test -x "$executable"
           echo "executable=$executable" >> "$GITHUB_OUTPUT"
@@ -511,144 +479,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  native-clippy:
-    name: Native Rust clippy
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: |
-          sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Reject an unknown native scope
-        if: needs.changes.outputs.native_scope != 'full' && needs.changes.outputs.native_scope != 'ops'
-        run: |
-          echo "No native checks are defined for scope '${{ needs.changes.outputs.native_scope }}'." >&2
-          exit 1
-      - name: Check Rust formatting
-        working-directory: rust
-        run: cargo fmt --all --check
-      - name: Lint workspace
-        if: needs.changes.outputs.native_scope == 'full'
-        working-directory: rust
-        run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Store proofs use the pinned toolchain before the MSRV switch. Their
-      # checkout and binaries are independent of the process-shard artifacts.
-      - name: Set up Go for store parity
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - &go-cache-restore
-        name: Restore Go modules and build cache
-        id: go-cache
-        if: runner.os == 'Linux' && (github.job != 'native-clippy' || needs.changes.outputs.native_scope == 'full')
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        env:
-          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
-      - name: Check out the locked Rust Remote store peer
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/checkout@v4
-        with:
-          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
-          path: remote-reference
-          persist-credentials: false
-      - name: Cache locked store peer dependencies
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: remote-reference/rust
-          shared-key: native-process-store-peers
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      # The same pinned workspace contains the independent Colab store peer.
-      - name: Reopen private Colab stores across Go and Rust
-        if: needs.changes.outputs.native_scope == 'full'
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
-        run: |
-          set -euo pipefail
-          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
-          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
-          report="$RUNNER_TEMP/colab-store-reopens.json"
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore | tee "$report"
-          for row in Rust-to-Go Go-to-Rust; do
-            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
-              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
-          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        if: needs.changes.outputs.native_scope == 'full'
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
-          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
-          report="$RUNNER_TEMP/remote-store-parity.json"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
-          for row in Go_then_Rust Rust_then_Go; do
-            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
-      - name: Read the declared minimum Rust version
-        run: |
-          msrv="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
-          printf 'MSRV=%s\nRUSTUP_TOOLCHAIN=%s\n' "$msrv" "$msrv" >> "$GITHUB_ENV"
-      - name: Install the declared minimum Rust version
-        run: sh scripts/install-ci-rust.sh "$MSRV" --profile minimal
-      - name: Restore Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust-msrv
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      - name: Check all workspace targets at MSRV
-        working-directory: rust
-        run: cargo +"$MSRV" check --locked --workspace --all-targets
-
-  native-workspace-tests:
-    name: Native Rust workspace tests
-    needs: changes
-    if: needs.changes.outputs.rust_tests == 'true' || needs.changes.outputs.native_scope == 'ops'
-    # Ceiling for the reusable collector; producer/consumers keep contents: read only.
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/workspace-partitions.yml
-    with:
-      scope: ${{ needs.changes.outputs.rust_tests == 'true' && 'full' || 'ops' }}
-      ops: ${{ needs.changes.outputs.native_scope == 'ops' }}
-      save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      partitions: ${{ needs.changes.outputs.rust_tests == 'true' && 4 || 3 }}
-
-  # Native process contracts runs as one fixture build and two test shards, so the
-  # serial process suite is about half as long on the merge-group path. The shards
-  # reuse the build's executables and never compile. Native package matrix checks all three.
   native-process-build:
     name: Native process build
     needs: changes
@@ -660,40 +490,42 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: |
-          sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-process-rust
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Install Rust for the pinned store peers
+        if: needs.changes.outputs.native_scope == 'full'
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Set up Go for the shipped CLI
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
-      - *go-cache-restore
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        if: needs.changes.outputs.native_scope == 'full'
-        working-directory: rust
-        run: |
-          extension_started=$SECONDS
-          cargo build --locked -p tmt-colab --bins
-          echo "Built Colab process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build Ops process fixtures
+      - name: Test Ops and architecture
         if: needs.changes.outputs.native_scope == 'ops'
-        working-directory: rust
+        working-directory: go
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...
+      - name: Build Go Colab for process tests
         run: |
-          extension_started=$SECONDS
-          cargo build --locked -p tmt-colab --bins
-          echo "Built Colab process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -756,12 +588,62 @@ jobs:
           fixture=../rust/target/debug/tmt-digest
           go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
           test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Cache locked store peer dependencies
+        if: needs.changes.outputs.native_scope == 'full'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: remote-reference/rust
+          shared-key: native-process-store-peers
+          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      # The same pinned workspace contains the independent Colab store peer.
+      - name: Reopen private Colab stores across Go and Rust
+        if: needs.changes.outputs.native_scope == 'full'
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
+          report="$RUNNER_TEMP/colab-store-reopens.json"
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore | tee "$report"
+          for row in Rust-to-Go Go-to-Rust; do
+            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
+              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
+          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        if: needs.changes.outputs.native_scope == 'full'
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
+          report="$RUNNER_TEMP/remote-store-parity.json"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
+          for row in Go_then_Rust Rust_then_Go; do
+            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
           cd rust/target
           list="$RUNNER_TEMP/native-process-fixtures.txt"
-          # Cargo supplies the extension binary. Go peers travel in go-cli-fixtures.
+          # Go builds the extension fixtures in the native harness layout. CLI peers travel in go-cli-fixtures.
           {
             find debug -maxdepth 1 -type f -perm -u+x
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
@@ -810,10 +692,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      # Native tests read Cargo metadata, which needs the locked crate sources; nothing compiles.
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -879,9 +757,6 @@ jobs:
       - name: Install locked browser presentation guard inputs
         working-directory: typescript
         run: pnpm --filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the native executable for tooling tests
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -902,6 +777,9 @@ jobs:
         with:
           name: go-tooling-fixtures-x86_64-unknown-linux-musl
           path: go/bin/fixtures
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: rust
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Prepare retained tooling evidence
         working-directory: typescript
         run: |
@@ -942,10 +820,9 @@ jobs:
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
-      # Resolve rust/rust-toolchain.toml once before both strict Cargo fixtures start.
-      - name: Prepare pinned Cargo for release fixtures
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: rust
-        run: cargo --version
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Run release subprocess tests
         working-directory: typescript
         env:
@@ -1533,8 +1410,6 @@ jobs:
         native-notices,
         colab-chrome,
         browser-ui,
-        native-clippy,
-        native-workspace-tests,
         native-process-build,
         native-process-shard-1,
         native-process-shard-2,
@@ -1565,20 +1440,10 @@ jobs:
           SHARD_2_RESULT: ${{ needs.native-process-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-2|') && 'success' || needs.native-process-shard-2.result }}
         run: |
           node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
-      - name: Require every selected Rust worker
-        id: rust
-        env:
-          RUST_TESTS: ${{ needs.changes.outputs.rust_tests }}
-          NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          CLIPPY_RESULT: ${{ needs.native-clippy.result }}
-          TESTS_RESULT: ${{ needs.native-workspace-tests.result }}
-          NATIVE_RESULT: ${{ steps.process.outcome }}
-          MSRV_RESULT: ${{ needs.native-clippy.result }}
-        run: node typescript/scripts/ci-scope.mjs gate-rust "$NATIVE_SCOPE" "$RUST_TESTS" "$CLIPPY_RESULT" "$TESTS_RESULT" "$NATIVE_RESULT" "$MSRV_RESULT"
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
-          CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.rust.outcome }}
+          CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.process.outcome }}
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|') && 'success' || needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-2|') && 'success' || needs.docker-e2e-shard-2.result }}
@@ -1614,8 +1479,6 @@ jobs:
       - native-notices
       - colab-chrome
       - browser-ui
-      - native-clippy
-      - native-workspace-tests
       - native-process-build
       - native-process-shard-1
       - native-process-shard-2

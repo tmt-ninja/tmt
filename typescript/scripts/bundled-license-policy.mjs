@@ -6,7 +6,7 @@ import { assertDependencyNotices, readBoundedFile } from './native-artifact-poli
 import { runPackedCommand } from './packed-command.mjs';
 import { clarifyBundledLicenses } from './bundled-license-clarification.mjs';
 
-/** Rust and browser distributions share the reviewed policy, including whole WITH terms. */
+/** Bundled browser inventories use the reviewed policy, including whole WITH terms. */
 export function acceptedLicenses(root, runner = runPackedCommand) {
   const accepted = JSON.parse(
     runner(

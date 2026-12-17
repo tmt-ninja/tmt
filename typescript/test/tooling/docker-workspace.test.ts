@@ -1,6 +1,5 @@
 import {
   readFileSync,
-  readdirSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -20,7 +19,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vite-plus/test';
 import ts from 'typescript';
-import { readCargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 import { imports } from '../support/source-imports.js';
 
 const { runPackedCommand } = await import(
@@ -28,15 +26,6 @@ const { runPackedCommand } = await import(
 );
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-// COPY guards inspect workspace sources, not external dependency packages.
-// --no-deps also keeps Code quality independent of a warmed native Cargo cache.
-const { packages: crates } = readCargoWorkspace(root, {
-  runner: (
-    command: string,
-    args: string[],
-    options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
-  ) => runPackedCommand(command, [...args, '--no-deps'], options),
-});
 const nativeStages = [
   ['typescript/test/e2e/Dockerfile', 'native-tests', '/native'],
   ['typescript/test/native/artifact.Dockerfile', 'build', '/workspace'],
@@ -84,16 +73,6 @@ function copyLocations(copies: Copy[], input: string): string[] {
         ? [path.posix.resolve(workdir, target, input.slice(prefix.length))]
         : [];
     })
-  );
-}
-
-function copiedAt(text: string, input: string, workdir: string): string[] {
-  return copyLocations(
-    instructions(text).flatMap((line) => {
-      const copy = copyInstruction(line, workdir);
-      return copy ? [copy] : [];
-    }),
-    input
   );
 }
 
@@ -193,115 +172,19 @@ function missingScriptInputs(
   return [...missing].sort();
 }
 
-function rustFiles(directory: string): string[] {
-  return readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-    const file = path.posix.join(directory, entry.name);
-    if (entry.isDirectory()) return entry.name === 'target' ? [] : rustFiles(file);
-    return entry.name.endsWith('.rs') ? [file] : [];
-  });
-}
-
-function embeddedInputs(crate: (typeof crates)[number], withTests: boolean): string[] {
-  return rustFiles(crate.dir).flatMap((source) => {
-    if (!withTests && source.startsWith(`${crate.dir}/tests/`)) return [];
-    const text = readFileSync(path.join(root, source), 'utf8');
-    // Generated include_bytes! output in build scripts is not a source input.
-    // Literal paths and manifest-relative concat! inputs are resolved as Rust does.
-    const literal = [...text.matchAll(/include_(?:str|bytes)!\s*\(\s*"([^"\n]+)"/g)].map(
-      ([, value]) => path.posix.normalize(path.posix.join(path.posix.dirname(source), value))
-    );
-    const manifest = [
-      ...text.matchAll(
-        /include_(?:str|bytes)!\s*\(\s*concat!\(\s*env!\("CARGO_MANIFEST_DIR"\),\s*"([^"\n]+)"/g
-      ),
-    ].map(([, value]) => path.posix.normalize(`${crate.dir}${value}`));
-    return [...literal, ...manifest];
-  });
-}
-
-it.each(nativeStages)('preserves every Cargo member in %s', (file, stage, destination) => {
-  const dockerfile = readFileSync(path.join(root, file), 'utf8');
-  const block = dockerfile
-    .split(/^FROM /m)
-    .find((part) => part.split('\n')[0].endsWith(` AS ${stage}`));
-  expect(block, stage).toBeDefined();
-  const workdir = block!.match(/^WORKDIR (\S+)$/m)![1];
-  const missing = (text: string) =>
-    crates
-      .filter(
-        ({ manifest }) =>
-          !copiedAt(text, manifest, workdir).includes(path.posix.join(destination, manifest))
-      )
-      .map(({ name }) => name);
-  expect(missing(block!)).toEqual([]);
-  const absent = block!.replace(/^COPY extensions\/tmt-colab\/rust.*\n/gm, '');
-  expect(missing(absent).sort()).toEqual(['tmt-colab', 'tmt-colab-model']);
-  const misplaced = block!.replace(/^(COPY extensions\/tmt-colab\/rust\/? )\S+$/m, '$1/wrong');
-  expect(missing(misplaced).sort()).toEqual(['tmt-colab', 'tmt-colab-model']);
+it('supplies Go Colab sources to the archive build without the retired workspace', () => {
+  const file = readFileSync(path.join(root, 'typescript/test/native/artifact.Dockerfile'), 'utf8');
+  const build = file.split('FROM node-tooling AS verification')[0];
+  for (const input of [
+    'go/cmd/',
+    'go/internal/',
+    'go/scripts/build-colab.sh',
+    'extensions/tmt-colab/skills/',
+    'rust/archive/',
+  ])
+    expect(build).toContain('COPY ' + input + ' ');
+  expect(file).not.toMatch(/COPY extensions\/tmt-colab\/rust|cargo fetch|rustup target/);
 });
-
-it('copies every external Cargo workspace member into the dependency cache planner', () => {
-  const dockerfile = readFileSync(
-    path.join(root, 'typescript/test/e2e/dependency-cache.Dockerfile'),
-    'utf8'
-  );
-  const block = dockerfile
-    .split(/^FROM /m)
-    .find((part) => part.split('\n')[0].endsWith(' AS ci-planner'))!;
-  const workdir = block.match(/^WORKDIR (\S+)$/m)![1];
-  const external = crates.filter(({ manifest }) => !manifest.startsWith('rust/'));
-  const missing = (text: string) =>
-    external
-      .filter(
-        ({ manifest }) =>
-          !copiedAt(text, manifest, workdir).includes(path.posix.join('/native', manifest))
-      )
-      .map(({ name }) => name);
-  expect(external.length).toBeGreaterThan(0);
-  expect(missing(block)).toEqual([]);
-  for (const line of block
-    .split('\n')
-    .filter((line) => /^COPY (?:extensions|drivers)\//.test(line))) {
-    const omitted = block.replace(`${line}\n`, '');
-    const members = external
-      .filter(({ manifest }) => copiedAt(line, manifest, workdir).length > 0)
-      .map(({ name }) => name);
-    expect(members.length).toBeGreaterThan(0);
-    expect(missing(omitted)).toEqual(members);
-  }
-});
-
-it.each(nativeStages)('preserves Rust embedded source inputs in %s', (file, stage, destination) => {
-  const dockerfile = readFileSync(path.join(root, file), 'utf8');
-  const block = dockerfile
-    .split(/^FROM /m)
-    .find((part) => part.split('\n')[0].endsWith(` AS ${stage}`))!;
-  const workdir = block.match(/^WORKDIR (\S+)$/m)![1];
-  // These stages preserve the full workspace. Check source/build inputs for every
-  // member, plus integration-test inputs for packages whose test targets compile.
-  const inputs = [
-    ...new Set(
-      crates.flatMap((crate) =>
-        embeddedInputs(crate, new RegExp(`cargo test[^\\n]* -p ${crate.name}(?:\\s|$)`).test(block))
-      )
-    ),
-  ];
-  const missing = (text: string) =>
-    inputs.filter(
-      (input) => !copiedAt(text, input, workdir).includes(path.posix.join(destination, input))
-    );
-  expect(missing(block)).toEqual([]);
-  const stylesheet = 'design/browser-ui/generated/static.css';
-  expect(inputs).toContain(stylesheet);
-  const absent = block.replace(/^COPY design\/browser-ui\/generated\/static\.css.*\n/gm, '');
-  expect(missing(absent)).toEqual([stylesheet]);
-  const misplaced = block.replace(
-    /^(COPY design\/browser-ui\/generated\/static\.css )\S+$/m,
-    '$1/wrong/static.css'
-  );
-  expect(missing(misplaced)).toEqual([stylesheet]);
-});
-
 it('places the native caller fixture in the Docker E2E image', () => {
   const dockerfile = readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
   expect(dockerfile).toContain(

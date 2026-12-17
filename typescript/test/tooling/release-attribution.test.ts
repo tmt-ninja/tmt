@@ -45,7 +45,10 @@ const driver = {
 };
 const goTmt = { packages: ['go/cmd/tmt', ...driver.packages], embedded: driver.embedded };
 const workspace = {
-  ...readCargoWorkspace(root),
+  packages: [],
+  closure() {
+    throw new Error('Go release consulted Cargo');
+  },
   goSources: {
     'tmt-colab': {
       packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
@@ -103,7 +106,8 @@ describe('Project-only never-shipped declarations', () => {
       'extensions/tmt-colab/skills/tmt-colab/references/future.md',
       'go/scripts/build-colab.sh',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
-      'rust/crates/tmt-cli-style/src/theme.rs',
+      'go/internal/clistyle/theme.go',
+      'go/go.sum',
       'go/internal/colabcmd/VERSION',
       'go/cmd/tmt-colab/main.go',
       'extensions/tmt-colab/typescript/app/src/main.ts',
@@ -162,8 +166,8 @@ it('adds Colab to the design bundle consumers without changing CLI ownership', (
 });
 it.each([
   'go/internal/colabmodel/object.go',
-  ...readdirSync(join(root, 'extensions/tmt-colab/rust/tmt-colab/templates')).map(
-    (name) => 'extensions/tmt-colab/rust/tmt-colab/templates/' + name
+  ...readdirSync(join(root, 'go/internal/colabcmd/templates')).map(
+    (name) => 'go/internal/colabcmd/templates/' + name
   ),
 ])('attributes the Go Colab input %s to Colab alone', (path) => {
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
@@ -204,7 +208,6 @@ it('preserves Herdr attribution and CI selection', () => {
   ]);
   const before = JSON.parse(source);
   delete before.components['browser-addon'].releaseStatus;
-  delete before.components['tmt-test-support'].releaseStatus;
   delete before.components['colab-app'].releaseConsumers;
   delete before.components['colab-client'].releaseConsumers;
   // Release ownership must not change CI selection, including the pre-activation map.
@@ -225,7 +228,7 @@ it('attributes embedded app changes to Colab, rejecting invalid marker combinati
     { releaseStatus: 'never', releaseConsumers: ['cli'] },
   ]) {
     const value = JSON.parse(source);
-    Object.assign(value.components['tmt-test-support'], patch);
+    Object.assign(value.components['browser-addon'], patch);
     expect(() => parseComponentMap(JSON.stringify(value))).toThrow();
   }
 });
@@ -258,6 +261,7 @@ describe('explicit private delivery status', () => {
     issues: new Map([['issue', new Set(['pr'])]]),
   };
   const parked = JSON.parse(source);
+  parked.components['browser-addon'].releaseStatus = 'never';
   parked.components['tmt-colab'].release = false;
   parked.components['tmt-colab'].releaseStatus = 'parked';
   const parkedColab = parseComponentMap(JSON.stringify(parked));
@@ -271,7 +275,7 @@ describe('explicit private delivery status', () => {
       workspace
     ).get('issue');
   it('marks an explicitly never-shipped leaf Done with no release evidence', () => {
-    expect(evidence(['rust/crates/tmt-test-support/src/lib.rs'])).toMatchObject({
+    expect(evidence(['extensions/tmt-remote/typescript/browser-addon/a.ts'])).toMatchObject({
       status: 'Done',
       text: '',
       waiting: [],
@@ -368,36 +372,56 @@ it.each([false, true])(
           components: { cli: { package: 'tmt-cli', release: true, owns: ['rust/**'] } },
         })
       );
+      const git = (args: string[], cwd = checkout) => {
+        const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000 });
+        expect(result.status, result.stderr).toBe(0);
+        return result.stdout.trim();
+      };
+      const commit = (cwd: string, files: string[]) => {
+        git(['init', '--quiet'], cwd);
+        git(['add', ...files], cwd);
+        git(
+          [
+            '-c',
+            'user.name=TMT Test',
+            '-c',
+            'user.email=test@example.invalid',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '--quiet',
+            '-m',
+            'fixture\n\nCo-authored-by: Codex <codex@openai.com>',
+          ],
+          cwd
+        );
+      };
+      // Seed a private cache from a file-only Git dependency. No registry or runner cache
+      // is needed, and a second empty CARGO_HOME must still fail locked offline resolution.
+      const dependency = join(directory, 'dependency');
+      mkdirSync(join(dependency, 'src'), { recursive: true });
+      writeFileSync(
+        join(dependency, 'Cargo.toml'),
+        '[package]\nname = "fixture-dep"\nversion = "0.1.0"\nedition = "2024"\n'
+      );
+      writeFileSync(join(dependency, 'src/lib.rs'), '');
+      commit(dependency, ['Cargo.toml', 'src']);
+      const cargoHome = join(directory, 'cached-cargo-home');
       writeFileSync(
         join(checkout, 'rust/Cargo.toml'),
-        '[package]\nname = "tmt-cli"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nlibc = "0.2"\n'
+        '[package]\nname = "tmt-cli"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nfixture-dep = { git = "' +
+          pathToFileURL(dependency).href +
+          '" }\n'
       );
       writeFileSync(join(checkout, 'rust/src/lib.rs'), 'pub fn fixture() {}\n');
-      const locked = spawnSync('cargo', ['generate-lockfile', '--offline'], {
+      const locked = spawnSync('cargo', ['generate-lockfile'], {
         cwd: join(checkout, 'rust'),
+        env: { ...process.env, CARGO_HOME: cargoHome },
         encoding: 'utf8',
         timeout: 30_000,
       });
       expect(locked.status, locked.stderr).toBe(0);
-      const git = (args: string[]) => {
-        const result = spawnSync('git', args, { cwd: checkout, encoding: 'utf8', timeout: 10_000 });
-        expect(result.status, result.stderr).toBe(0);
-        return result.stdout.trim();
-      };
-      git(['init', '--quiet']);
-      git(['add', 'rust', '.github/components.json']);
-      git([
-        '-c',
-        'user.name=TMT Test',
-        '-c',
-        'user.email=test@example.invalid',
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '--quiet',
-        '-m',
-        'fixture\n\nCo-authored-by: Codex <codex@openai.com>',
-      ]);
+      commit(checkout, ['rust', '.github/components.json']);
       const cut = git(['rev-parse', 'HEAD']);
       git(['update-ref', 'refs/remotes/origin/main', cut]);
       // Reading the running checkout instead of the captured commit would fail.
@@ -426,6 +450,7 @@ it.each([false, true])(
       const env = {
         ...process.env,
         TMPDIR: temporary,
+        CARGO_HOME: cargoHome,
         PATH: selectedGit
           ? `${dirname(selectedGit.stdout.trim())}:${process.env.PATH}`
           : process.env.PATH,
@@ -458,7 +483,8 @@ it.each([false, true])(
 it('cuts Remote from its Go command and excludes the Rust objects leaf from Go closures', () => {
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
-  expect(affectedProducts([leaf], map, workspace).products).toEqual(['remote']);
+  // Project still records the repository owner. Neither Go archive consumes this leaf.
+  expect(affectedProducts([leaf], map, workspace).products).toEqual(['cli']);
   expect(releasedComponentsForPath(leaf, map, workspace)).toEqual([]);
   const cuts = (path: string) =>
     attributeCutCommits(
@@ -473,6 +499,8 @@ it('cuts Remote from its Go command and excludes the Rust objects leaf from Go c
 
 describe('historical Cargo extension objects leaf attribution', () => {
   const historical = JSON.parse(source);
+  historical.components.cli.excludes.push('rust/crates/tmt-extension-objects');
+  historical.components['tmt-remote'].selectedBy.push('rust/crates/tmt-extension-objects/**');
   delete historical.components['tmt-remote'].go;
   delete historical.components['tmt-colab'].go;
   const map = parseComponentMap(JSON.stringify(historical));

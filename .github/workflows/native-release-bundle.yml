@@ -203,15 +203,15 @@ jobs:
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Read the release commit's CLI toolchain
+      - name: Read the release commit's toolchain
         id: cut
-        if: inputs.product == 'cli'
         env:
+          PRODUCT: ${{ inputs.product }}
           CUT: ${{ inputs.sha || github.sha }}
         run: |
           [[ "$CUT" =~ ^[0-9a-f]{40}$ ]]
           git cat-file -e "$CUT^{commit}"
-          if git cat-file -e "$CUT:go/cmd/tmt-driver-herdr/main.go" 2>/dev/null; then
+          if ! git cat-file -e "$CUT:rust/Cargo.toml" 2>/dev/null || { [ "$PRODUCT" = cli ] && git cat-file -e "$CUT:go/cmd/tmt-driver-herdr/main.go" 2>/dev/null; }; then
             echo "go_only=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Install the pinned metadata toolchain
@@ -224,7 +224,7 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Restore dependency cache for locked source acquisition
-        if: steps.cut.outputs.go_only != 'true'
+        if: hashFiles('rust/Cargo.toml') != '' && (steps.cut.outputs.go_only != 'true')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust

@@ -17,12 +17,14 @@ export const RC_REPOSITORY = 'tmt-ninja/tmt';
 export const RC_TARGETS = CLI_SCHEMA_TARGETS;
 export const PR_RC_REQUIRED_PATHS = Object.freeze([
   '.github/components.json',
-  'rust/Cargo.toml',
-  'rust/Cargo.lock',
+  'go/go.mod',
+  'go/go.sum',
+  'go/VERSION',
   'go/cmd/tmt-driver-herdr/VERSION',
   'skills/tmt/SKILL.md',
   'skills/tmt-inbox/SKILL.md',
-  'scripts/native-cargo.sh',
+  'go/scripts/go-native-artifact.sh',
+  'go/scripts/build-cli.sh',
   'scripts/build-native-artifact.sh',
   'scripts/run-native-verification.sh',
 ]);

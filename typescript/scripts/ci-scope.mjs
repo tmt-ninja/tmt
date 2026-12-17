@@ -584,7 +584,6 @@ export function selectNativeNotices(paths) {
 // from the component map; these are its concrete browser/model/vector inputs.
 const COLAB_HARNESS_ROOTS = [
   'extensions/tmt-colab/typescript/colab-client',
-  'extensions/tmt-colab/rust/tmt-colab-model',
   'extensions/tmt-colab/contracts/vectors',
 ];
 
@@ -877,13 +876,6 @@ const COLAB_SERVED_INPUTS = new Set([
   'go/scripts/build-colab.sh',
   'go/cmd/tmt-colab/main.go',
   'go/internal/colabcmd/serve.go',
-  // Exact serve-surface inputs approved in #3126; adjacent Rust helpers/tests stay out.
-  'extensions/tmt-colab/rust/tmt-colab/src/serve.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/door.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/assets.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/readers.rs',
-  'extensions/tmt-colab/rust/tmt-colab/build.rs',
   'extensions/tmt-colab/typescript/app/public/reader.html',
   'extensions/tmt-colab/typescript/app/src/reader-link.ts',
   'extensions/tmt-colab/typescript/app/src/reader-main.tsx',
@@ -926,7 +918,7 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'extensions/tmt-digest',
   'design/browser-ui',
   'design/tokens',
-  // Keep Rust baseline coverage through retirement. The Go closure covers all three commands.
+  // Include archive and browser policy changes alongside the Go command closure.
   'rust',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
@@ -1050,10 +1042,10 @@ export function readGoTmtSources(cwd, run = runPackedCommand, platforms, command
 // Unlike the advisory browser jobs it gates: ci.yml's `colab-chrome` job feeds `Native package matrix`.
 const COLAB_CHROME_NATIVE_INPUTS = new Set([
   '.github/workflows/ci.yml',
-  'extensions/tmt-colab/rust/tmt-colab/src/chrome.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
-  'extensions/tmt-colab/rust/tmt-colab/src/assets.rs',
-  'extensions/tmt-colab/rust/tmt-colab/tests/socket.rs',
+  'go/scripts/build-colab.sh',
+  'go/internal/adapters/colab/serve/ipc.go',
+  'go/internal/adapters/colab/serve/assets.go',
+  'go/internal/adapters/colab/serve/assets_test.go',
 ]);
 
 /** Empty/unknown diffs select nothing; main-full verification selects it unconditionally. */
@@ -1134,19 +1126,6 @@ export function selectNativeScope(paths, map = componentMap()) {
     : 'full';
 }
 
-/** Empty or unavailable path evidence retains the full workspace. */
-export function selectRustTests(paths) {
-  return (
-    paths.length === 0 ||
-    paths.some(
-      (path) =>
-        within('rust', path) ||
-        within('extensions/tmt-colab/rust', path) ||
-        /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)
-    )
-  );
-}
-
 /** The tests a scoped component runs, for the workflow to pass on as word lists. */
 export function scopedChecks(scope, map = componentMap()) {
   const checks = map.components.find(({ name }) => name === scope)?.scopedChecks;
@@ -1204,7 +1183,7 @@ export function ciGatePasses(selected, results) {
 }
 
 const NATIVE_JOBS = [
-  'nativeRust',
+  'nativeProcess',
   'unitTests',
   'e2eShard1',
   'e2eShard2',
@@ -1215,8 +1194,6 @@ const NATIVE_JOBS = [
   'macosPackedInstall',
 ];
 const E2E_JOBS = ['e2eShard1', 'e2eShard2', 'e2eShard3'];
-/** Positional result order accepted by the gate-rust CLI. */
-export const RUST_WORKERS = ['clippy', 'tests', 'process', 'msrv'];
 /** Positional result order accepted by the gate-process CLI. */
 export const PROCESS_JOBS = ['build', 'shard1', 'shard2'];
 
@@ -1227,8 +1204,6 @@ export const MAIN_FULL_JOBS = [
   'native-notices',
   'colab-chrome',
   'browser-ui',
-  'native-clippy',
-  'native-workspace-tests',
   'native-process-build',
   'native-process-shard-1',
   'native-process-shard-2',
@@ -1359,7 +1334,6 @@ export function mainFullGatePasses(context, needs) {
       'verify',
       'macos',
       'main_full_admitted',
-      'rust_tests',
       'native',
       'native_notices',
       'colab_chrome',
@@ -1484,7 +1458,7 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
 
 /**
  * What each native job must have reported for the scope. A scoped component runs
- * its Rust checks, the first E2E shard (which holds them) when it names E2E files,
+ * its process checks, the first E2E shard (which holds them) when it names E2E files,
  * and the Linux runtime builds with tooling unit tests when `unitTests` is true
  * because tooling tests read its sources; the other shards, packed installs and
  * macOS jobs are skipped because the CLI is unchanged. `none` skips everything. Anything
@@ -1506,7 +1480,7 @@ function expectedNativeResults(scope, map, macos = 'true') {
   const checks = scopedChecks(scope, map);
   const unitTests = checks.unitTests ? 'success' : 'skipped';
   return {
-    nativeRust: 'success',
+    nativeProcess: 'success',
     unitTests,
     e2eShard1: checks.e2eFiles.length > 0 ? 'success' : 'skipped',
     e2eShard2: 'skipped',
@@ -1515,16 +1489,6 @@ function expectedNativeResults(scope, map, macos = 'true') {
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
     macosPackedInstall: 'skipped',
-  };
-}
-
-function expectedRustResults(scope, selected, map) {
-  const native = expectedNativeResults(scope, map)?.nativeRust;
-  if (!native) return undefined;
-  return {
-    ...Object.fromEntries(RUST_WORKERS.map((worker) => [worker, native])),
-    // The Ops-only producer still runs the scoped Go suites on non-Rust PRs.
-    tests: selected === 'true' || scope === 'ops' ? 'success' : 'skipped',
   };
 }
 
@@ -1543,17 +1507,6 @@ export function nativeGatePasses(scope, results, macos, map = componentMap()) {
 /** `Docker E2E`: the three shards alone, with the same expectations. */
 export function e2eGatePasses(scope, results, map = componentMap()) {
   return gatePasses(E2E_JOBS, scope, results, map);
-}
-
-/** `Native Rust contracts`: clippy, tests, native fixtures and MSRV. */
-export function rustGatePasses(scope, results, selected, map = componentMap()) {
-  if (!['true', 'false'].includes(selected)) return false;
-  const expected = expectedRustResults(scope, selected, map);
-  if (!expected || results?.length !== RUST_WORKERS.length) return false;
-  const byWorker = Object.fromEntries(
-    RUST_WORKERS.map((worker, index) => [worker, results[index]])
-  );
-  return RUST_WORKERS.every((worker) => byWorker[worker] === expected[worker]);
 }
 
 /**
@@ -1703,18 +1656,6 @@ export function runCiScope(
     if (!ciGatePasses(args[1], args.slice(2))) {
       throw new Error(
         'Selected CI work did not complete successfully, or skip evidence is invalid.'
-      );
-    }
-    return;
-  }
-  if (args[0] === 'gate-rust') {
-    const [, scope, selected, ...results] = args;
-    if (
-      (selected !== 'true' && env.GITHUB_EVENT_NAME !== 'pull_request') ||
-      !rustGatePasses(scope, results, selected)
-    ) {
-      throw new Error(
-        'Selected native Rust workers did not complete successfully, or skip evidence is invalid.'
       );
     }
     return;
@@ -1880,7 +1821,6 @@ export function runCiScope(
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +
-      `rust_tests=${!pullRequest || selectRustTests(selection.paths)}\n` +
       `go_tests=${goTests}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +

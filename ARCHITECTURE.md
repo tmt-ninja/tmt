@@ -163,14 +163,14 @@ regression together.
 
 ## Release boundary
 
-Release tooling verifies native runtime and linkage across Go CLI, Ops, Remote and Digest archives,
-cargo-dist Colab and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
+Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Colab and
+Herdr driver archives. It also checks installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 The CLI verifies real archive upgrades through its Go release and install adapters.
 Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
 and [records](contracts/release-index-v1.md) bind release bytes to identity.
 Archive, installer, verifier, publication, compiled schema and PR producer/cleanup sources belong to [tmt-release](.agents/skills/tmt-release/SKILL.md).
-`rust/about.toml` owns the Rust dependency license policy. Browser-build
+`rust/about.toml` owns the bundled browser license allowlist. Browser-build
 verification uses Vite's emitted metadata, kept outside served and archived inventories.
 
 ### Main release cuts
@@ -218,21 +218,21 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 
 - **Core.** Core distrusts Remote. Remote calls only public Core JSON through the absolute
   `TMT_EXECUTABLE` through `go/internal/invoke`.
-- **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
-  private Remote state. Its Go port is `go/internal/extobjects` and, for the carrier,
-  `go/internal/extobjects/carrier`; neither imports a product package.
+- **Extensions.** Extensions use Remote's public CLI, browser SDK and the object protocol.
+  Neither `go/internal/extobjects` nor its carrier imports a product package.
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
   Its tab reports bounded, redacted recovery observations to the local door.
   Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
-- **State leaf.** Go Remote and Colab use `go/internal/extstate`. The Rust Colab baseline
-  uses `rust/crates/tmt-extension-state`. Core and Colab's model cannot consume these leaves.
+- **State leaf.** Go Remote and Colab use `go/internal/extstate`. Core and Colab's
+  model cannot consume this leaf.
 
 ## Colab extension
 
 Remote mounts Colab over an owner-only socket and owns Host/Origin checks, pairing
 and grants. Colab owns content admission and sealing. It uses only public Core and
-Remote interfaces. Rust checks enforce dependency and decoder boundaries.
-`go/internal/colabmodel` reads the same frozen wire vectors. The release command in
+Remote interfaces. Dependency guards live in `go/internal/archtest`. Decoder isolation
+is tested in `go/internal/adapters/colabdecoder`. The model in `go/internal/colabmodel`
+reads the frozen wire vectors. The release command in
 `go/cmd/tmt-colab` uses `internal/adapters/colab/serve` for the socket, registration,
 sync and Remote lifecycle.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.

@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 export const DEPENDENCY_PREFIX = 'tmt-e2e-native-archive-v1-';
 const NATIVE_BASE =
   'rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073';
+// The mixed SQLite peer is the only consumer of this archived workspace.
+// Its immutable tree pins the lock, toolchain, auto-targets and manifests together.
+const PEER_REVISION = 'e5b6d0f57e9005dda5605073c885db5aba346dbe';
 const RECIPE_FILES = [
   'typescript/scripts/e2e-dependency-cache.mjs',
   'typescript/test/e2e/dependency-cache.Dockerfile',
@@ -31,7 +34,11 @@ export function dependencyCacheKey(
         RECIPE_FILES.includes(file)
     )
     .sort();
-  for (const required of [...RECIPE_FILES, 'rust/Cargo.lock', 'rust/rust-toolchain.toml']) {
+  hash.update(PEER_REVISION);
+  const requiredFiles = inputs.some((file) => file.endsWith('/Cargo.toml'))
+    ? [...RECIPE_FILES, 'rust/Cargo.lock', 'rust/rust-toolchain.toml']
+    : RECIPE_FILES;
+  for (const required of requiredFiles) {
     if (!inputs.includes(required)) throw new Error(`Missing E2E dependency input: ${required}`);
   }
   for (const file of inputs)
@@ -103,7 +110,7 @@ export function renderDependencyDockerfile(text) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, bundle, key] = process.argv.slice(2);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  if (command === 'key') console.log(`key=${dependencyCacheKey(root)}`);
+  if (command === 'key') console.log(`key=${dependencyCacheKey(root)}\npeer=${PEER_REVISION}`);
   else if (command === 'stamp') {
     fs.writeFileSync(path.join(bundle, 'cache-key'), key + '\n', { flag: 'wx' });
     const result = inspectDependencyCache(bundle, key);

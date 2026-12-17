@@ -7,23 +7,22 @@ import { spawn } from 'node:child_process';
 import { runPackedCommand } from './packed-command.mjs';
 import { writeExecutable } from '../test/support/executable-fixture.mjs';
 
-// The app's total bytes, the native inventory's APP_BYTES (app_inventory.rs).
+// The app's total bytes, the Go server's inventory limit.
 const APP_BYTES = 24 * 1024 * 1024;
-// A packaging sanity cap on the app's file count, the native inventory's APP_FILES (app_inventory.rs).
+// A packaging sanity cap on the app's file count, matching the Go server.
 const APP_FILES = 160;
 const context = JSON.stringify({ owner: true, deviceId: 'packaging-proof', name: 'Packaging' });
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-const ENTRIES = new URL(
-  '../../extensions/tmt-colab/rust/tmt-colab/app-entries.txt',
-  import.meta.url
-);
+// Independent packaging expectation for go/internal/adapters/colab/serve/assets.go.
+// HTML is required. Text entries are optional and must be served as plain text.
+const ENTRIES = [
+  'html index.html',
+  'html renderer.html',
+  'html reader.html',
+  'text THIRD-PARTY-NOTICES.txt',
+].join('\n');
 
-/**
- * The app's top-level files from the one declaration the native inventory also compiles in
- * (`app-entries.txt`): `html` entries are required, `text` entries optional. Read lazily so
- * only a Colab proof needs the file.
- */
-export function appEntries(text = fs.readFileSync(ENTRIES, 'utf8')) {
+export function appEntries(text = ENTRIES) {
   const entries = { html: [], text: [] };
   for (const line of text.split('\n')) {
     if (line === '' || line.startsWith('#')) continue;
@@ -332,7 +331,7 @@ export async function verifyColabApp({
         const frontend = bytes.toString('utf8');
         assert(
           notices.endsWith(frontend) && notices.length > frontend.length,
-          'Colab combined notices omit Rust or frontend attribution'
+          'Colab combined notices omit Go or frontend attribution'
         );
       }
     }

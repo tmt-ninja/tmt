@@ -46,7 +46,7 @@ CI builds the store peer and comparison door there using its original lockfile.
 | `reads`                                  | Owner browser reads: Digest usage, savings, interval simulation and limits, with serve-local single flight ([contract](../../../../contracts/remote-channel-v1.md#owner-browser-reads)); public CLI only, no state or worker |
 | `objects`                                | Object backend trait and `LocalFs`: the `objects.db` ledger and extension-private payload trees under the serve lease; the channel and config belong to `object_service`                                                     |
 | `object_service`                         | Lease-bound single-flight setup and recovery, readiness, origins, admitted observation and upload                                                                                                                            |
-| `tmt-extension-objects`                  | Shared object protocol DTOs, bounds and Unix carrier; no backend or policy                                                                                                                                                   |
+| `go/internal/extobjects`                 | Shared object protocol DTOs, bounds and Unix carrier; no backend or policy                                                                                                                                                   |
 
 Local object recovery stays in `object_service::activation`'s existing scoped worker.
 Failed startup setup seeds its queue; each Local dispatch Hub has a weak sink to the same
@@ -265,36 +265,16 @@ retain their shared grant/session owner and wire shapes.
 
 ## Shared extension state
 
-`rust/crates/tmt-extension-state` is Remote's unpublished leaf; its consumers and
-dependency limits are in [ARCHITECTURE](../../../../ARCHITECTURE.md#remote-extension). It
-owns SQLite and atomic document updates and fail-fast guards: newer state is refused, and
-admission preserves live locks. Guards check reviewed manifest and source edges across
-dependency kinds, aliases and targets. The
-[crate docs](../../../../rust/crates/tmt-extension-state/src/lib.rs) own admission and
-publication mechanics. Schemas, identity derivation and Remote's serve-lock proof stay
-extension-owned; the leaf discovers no roots and interprets no Core state or provider
-configuration. Its checks:
+`go/internal/extstate` owns SQLite admission, atomic document updates and live-lock
+preservation. Each extension owns its schema, identity and serve-lock proof.
+The leaf discovers no roots and interprets no Core or provider state. Synced
+publication tests cover filesystem behavior and make no power-loss guarantee.
+
+`go/internal/extobjects` defines neutral object frames and limits. Its carrier owns
+bounded Unix transport. Colab consumes the protocol without importing Remote.
+See [ARCHITECTURE](../../../../ARCHITECTURE.md#remote-extension) for these boundaries.
 
 ```bash
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-extension-state -p tmt-extension-serve)
-(cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-colab --test state)
-(cd rust && CARGO_BUILD_JOBS=2 cargo clippy --offline --locked -p tmt-extension-state -p tmt-extension-serve -p tmt-colab --all-targets -- -D warnings)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-test-support --test architecture)
-```
-
-Synced publication tests prove filesystem behavior, not power-loss recovery.
-
-The wire leaf `tmt-extension-objects` is library-only, consumed by Remote's
-`object_service` and Colab's `object_channel` (policy-guarded; no other Remote file).
-Colab consumes neutral wire types, never Remote implementation types. Its Unix-only
-`carrier` module (handshake, bounded frame I/O, correlation ledger, `Bus` driver) is the only part that names `httparse` or `nix`
-(`cfg(unix)` dependencies, guarded); the protocol modules stay free of OS dependencies. It owns the wire
-bounds (`limits`: chunk, policy input, payload); the `tmt-remote` limits of the same value do not
-depend on it, so consumer slices must reuse the leaf bounds or equality-test them against the
-backend limits. Its tests are in-crate, so run it alone and keep it in the architecture guard:
-
-```bash
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-extension-objects)
-(cd rust && CARGO_BUILD_JOBS=2 cargo test --offline --locked -p tmt-test-support --test architecture)
+(cd go && go test ./internal/extstate ./internal/extobjects/... ./internal/adapters/extserve ./internal/archtest)
+(cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore ./internal/adapters/storage/colabstore)
 ```

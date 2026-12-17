@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { componentMap, releasedComponentNamesOfPath } from '../../scripts/ci-scope.mjs';
-import { readCargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 import {
   activeProducts,
   runReleaseRehearsal,
@@ -35,8 +34,6 @@ describe('active products', () => {
     expect(activeProducts(map)).toEqual(all);
   });
   it('uses the same Go driver in standalone and CLI archives', () => {
-    const workspace = readCargoWorkspace(path.resolve(import.meta.dirname, '../../..'));
-    expect(workspace.packages.some(({ name }) => name === 'tmt-driver-herdr')).toBe(false);
     expect(map.components.find(({ name }) => name === 'driver-herdr')?.go?.commands).toEqual([
       './cmd/tmt-driver-herdr',
     ]);

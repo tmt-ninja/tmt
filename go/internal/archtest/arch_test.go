@@ -1104,29 +1104,29 @@ func TestColabV1ObjectParserGuardProbe(t *testing.T) {
 	}
 }
 
-// The publisher requires the whole run to succeed. Release cuts must run
-// the shipped Go binary without building or running the Rust reference.
+// Every invocation must exercise the same Go artifact that ships on a release cut.
 func TestColabReleaseCutUsesShippedBinary(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "..", ".github", "workflows", "colab-browser.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const guard = "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)"
 	workflow := string(data)
-	if !strings.Contains(workflow, `cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"`) {
-		t.Error("the release artifact must contain the shipped Go Colab binary")
-	}
-	for _, marker := range []string{
-		"name: Install pinned Rust toolchain",
-		"name: Restore shared Rust dependencies without saving",
-		"id: reference",
-		"name: Publish the Rust reference separately from the release binaries",
+	for _, step := range []string{
+		`sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"`,
+		`cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"`,
+		`sha256sum --strict --quiet --check SHA256SUMS`,
+		`cp -R "$src/real-binaries" go/bin/real-binaries`,
+		`TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab`,
+		`COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab`,
 	} {
-		if !strings.Contains(workflow, marker+"\n        if: "+guard+"\n") {
-			t.Errorf("%s must exclude release cuts", marker)
+		if strings.Count(workflow, step) != 1 {
+			t.Errorf("expected one shipped Colab step %q", step)
 		}
 	}
-	if strings.Count(workflow, `colab: ${{ fromJSON((`+guard+`) && '["go","rust"]' || '["go"]') }}`) != 2 {
-		t.Error("both served and acceptance must run Go alone on release cuts")
+	lower := strings.ToLower(workflow)
+	for _, marker := range []string{"rust", "cargo", "matrix.colab", "reference_sha", "id: reference", "install-colab-", "download-colab-reference"} {
+		if strings.Contains(lower, marker) {
+			t.Errorf("Colab must use the shipped Go product on every run, found %q", marker)
+		}
 	}
 }

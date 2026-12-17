@@ -2,9 +2,10 @@ package colabcmd
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
-
+	"io/fs"
 	"strings"
 	"time"
 	"unicode"
@@ -16,6 +17,19 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
+
+//go:embed templates/*.html
+var builtInTemplateFiles embed.FS
+
+// Both the CLI and the owner read the same templates alongside the staged app and skills.
+type commandAssets struct{ fs.FS }
+
+func (a commandAssets) Open(name string) (fs.File, error) {
+	if name == "templates" || strings.HasPrefix(name, "templates/") {
+		return builtInTemplateFiles.Open(name)
+	}
+	return a.FS.Open(name)
+}
 
 func (c *command) template(ctx context.Context, args []string) error {
 	if len(args) > 1 && args[0] == "save" {

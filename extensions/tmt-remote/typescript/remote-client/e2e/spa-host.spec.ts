@@ -314,14 +314,16 @@ test.describe('the door', () => {
     // Pairing keeps its own document and the page policy, with its bootstrap's hash only.
     const pairing = (await get('/remote/pair')).headers.get('content-security-policy')!;
     expect(pairing.replace(/ 'sha256-[^']+'/, '')).toBe(page);
-    // No wider than Colab's app document policy (tmt-colab browser_policy.rs POLICY).
+    // No wider than Colab's app document policy.
     const source = await readFile(
       fileURLToPath(
-        new URL('../../../../tmt-colab/rust/tmt-colab/src/browser_policy.rs', import.meta.url),
+        new URL('../../../../../go/internal/adapters/colab/serve/assets.go', import.meta.url),
       ),
       'utf8',
     );
-    const colab = parsePolicy(/pub const POLICY: &str = "([^"]+)"/.exec(source)![1]!);
+    const policy = source.match(/^const policy = "([^"]+)"$/m)?.[1];
+    if (!policy) throw new Error('Missing Colab app document policy in assets.go');
+    const colab = parsePolicy(policy);
     for (const [name, sources] of parsePolicy(shell)) {
       const allowed = new Set(colab.get(name) ?? colab.get('default-src') ?? ["'none'"]);
       for (const value of sources) expect(allowed, `${name} ${value}`).toContain(value);

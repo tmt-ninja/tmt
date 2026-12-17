@@ -159,7 +159,7 @@ case "$*" in
       extension.binary
         ? `mkdir -p "$prefix/lib/tmt-colab/releases/fixture" "$prefix/bin"
     cp ${shellQuote(extension.binary)} "$prefix/lib/tmt-colab/releases/fixture/tmt-colab"
-    printf '%s' ${shellQuote(extension.notices ?? 'Rust attribution\nTiny app attribution\n')} > "$prefix/lib/tmt-colab/releases/fixture/THIRD-PARTY-NOTICES.txt"
+    printf '%s' ${shellQuote(extension.notices ?? 'Go attribution\nTiny app attribution\n')} > "$prefix/lib/tmt-colab/releases/fixture/THIRD-PARTY-NOTICES.txt"
     ln -s ../lib/tmt-colab/releases/fixture/tmt-colab "$prefix/bin/tmt-colab"`
         : ''
     }
@@ -950,7 +950,7 @@ describe('public Colab embedded app smoke', () => {
           product: 'colab',
           binary: colabFixtureBinary(base),
           installs: '0.1.0-alpha.1',
-          notices: 'Rust attribution\n',
+          notices: 'Go attribution\n',
         },
       },
       { product: 'colab', tag: 'tmt-colab-v0.1.0-alpha.1' }
@@ -960,7 +960,7 @@ describe('public Colab embedded app smoke', () => {
       ok: false,
     });
     expect((await attempt.results).at(-1)?.reason).toContain(
-      'combined notices omit Rust or frontend'
+      'combined notices omit Go or frontend'
     );
   });
 });

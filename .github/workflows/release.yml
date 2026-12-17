@@ -114,7 +114,7 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Restore dependency cache for locked source acquisition
-        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
+        if: hashFiles('rust/Cargo.toml') != '' && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust

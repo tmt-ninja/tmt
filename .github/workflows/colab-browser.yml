@@ -315,8 +315,6 @@ jobs:
   colab-binaries:
     name: Colab real executables (built once)
     needs: changes
-    outputs:
-      reference_sha: ${{ steps.reference.outputs.sha }}
     if: >-
       !cancelled() && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
@@ -330,11 +328,6 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
-      # tmt-colab's build script embeds the app from this directory.
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
         with:
@@ -346,17 +339,7 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore shared Rust dependencies without saving
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Set up Go for the shipped CLI
+      - name: Set up Go for the shipped executables
         uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -367,22 +350,6 @@ jobs:
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-      # A release cut gates the whole run on the shipped Go binary alone.
-      - name: Build the Rust reference from the same app
-        id: reference
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
-          echo "sha=$(sha256sum rust/target/debug/tmt-colab | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Publish the Rust reference separately from the release binaries
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-rust-reference
-          path: rust/target/debug/tmt-colab
-          if-no-files-found: error
-          retention-days: 1
       - name: Build Core's interpreted provider fixture
         working-directory: go
         run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
@@ -404,26 +371,22 @@ jobs:
           retention-days: 1
 
   colab-served:
-    name: Colab native served specs (Chromium) / ${{ matrix.colab }}
+    name: Colab native served specs (Chromium)
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' &&
       (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
     concurrency:
-      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.colab }}
+      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["go","rust"]' || '["go"]') }}
     permissions:
       contents: read
     env:
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-      # The isolated door runs the once-built executables, not a checkout's Cargo output.
+      # The isolated door runs the verified executables from the shared artifact.
       TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
       TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
     steps:
@@ -464,23 +427,6 @@ jobs:
           cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
           # Artifacts drop the executable bit.
           chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
-      - &download-colab-rust
-        if: matrix.colab == 'rust'
-        uses: actions/download-artifact@v4
-        with:
-          name: colab-rust-reference
-          path: ${{ runner.temp }}/colab-rust-reference
-      - &install-colab-rust
-        name: Verify and install only the Rust Colab reference
-        if: matrix.colab == 'rust'
-        env:
-          REFERENCE_SHA: ${{ needs.colab-binaries.outputs.reference_sha }}
-        run: |
-          set -euo pipefail
-          reference="$RUNNER_TEMP/colab-rust-reference/tmt-colab"
-          test -n "$REFERENCE_SHA"
-          test "$(sha256sum "$reference" | cut -d' ' -f1)" = "$REFERENCE_SHA"
-          install -m 0755 "$reference" go/bin/real-binaries/tmt-colab
       # The embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
@@ -510,13 +456,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-served-results-${{ matrix.colab }}
+          name: colab-served-results
           path: ${{ runner.temp }}/colab-served-results
           if-no-files-found: warn
           retention-days: 7
 
   colab-acceptance:
-    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8) / ${{ matrix.colab }}
+    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
@@ -531,17 +477,16 @@ jobs:
     # admits it: `labeled` starts the wave (a PR created with the label gets `opened` and
     # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
     concurrency:
-      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.colab }}-${{ matrix.shard }}
+      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Eight single-worker jobs per Colab implementation run whole spec files. The allocator balances measured test time
+    # Eight single-worker jobs run whole spec files. The allocator balances measured test time
     # against each setup-inclusive cutoff.
     strategy:
       fail-fast: false
       matrix:
-        colab: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && '["go","rust"]' || '["go"]') }}
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     permissions:
       contents: read
@@ -574,8 +519,6 @@ jobs:
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - *download-colab-binaries
       - *place-colab-binaries
-      - *download-colab-rust
-      - *install-colab-rust
       - name: Record the tested source and exact build hashes
         shell: bash
         env:
@@ -605,7 +548,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-acceptance-results-${{ matrix.shard }}-${{ matrix.colab }}
+          name: colab-acceptance-results-${{ matrix.shard }}
           path: ${{ runner.temp }}/colab-acceptance-results
           if-no-files-found: warn
           retention-days: 7
