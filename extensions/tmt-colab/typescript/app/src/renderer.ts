@@ -1880,6 +1880,11 @@ export async function mountRenderer(
           base,
           [...(react ? ['react'] : []), ...(ds?.runtimeChunks ?? [])],
           options.mockupTheme === true,
+        ).then((loaded) =>
+          // A mockup's utilities of the pinned system's own tokens (#7828), after the theme.
+          options.mockupTheme && ds?.tailwindTheme
+            ? { ...loaded, style: `${loaded.style}${ds.tailwindTheme}` }
+            : loaded,
         ),
       )
     : wantsUtilities(source)
