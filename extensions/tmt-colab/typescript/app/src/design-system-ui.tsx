@@ -25,7 +25,9 @@ export function DesignSystemDialog({
   open: boolean;
   transport: PageTransport;
   onDismiss(): void;
-  onCreated(rootId: string, open: boolean): void;
+  /** Settles once the new system is listed and, when `open`, shown; the dialog stays busy until
+   * then, so the page it covers is never clickable while Design catches up (#7952). */
+  onCreated(rootId: string, open: boolean): Promise<void>;
 }) {
   const id = useId().replace(/:/g, '');
   const [name, setName] = useState('My design system');
@@ -35,15 +37,16 @@ export function DesignSystemDialog({
   const [progress, setProgress] = useState<CreationProgress>();
   const [stalled, setStalled] = useState(false);
   const [uncertain, setUncertain] = useState(false);
+  const [opening, setOpening] = useState(false);
   const dismissed = useRef(false);
   useEffect(() => {
     if (open) dismissed.current = false;
   }, [open]);
   useEffect(() => {
-    if (!busy) return;
+    if (!busy || opening) return;
     const timer = setTimeout(() => setStalled(true), 60_000);
     return () => clearTimeout(timer);
-  }, [busy, progress]);
+  }, [busy, opening, progress]);
   // A started system keeps its name and prefix: Create again continues it, never a second copy.
   const creation = useRef<DesignSystemCreation>(undefined);
   const prefixValid = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(prefix);
@@ -53,17 +56,12 @@ export function DesignSystemDialog({
     setError(undefined);
     setUncertain(false);
     creation.current ??= designSystemCreation(transport, { name: name.trim(), prefix });
+    let root: string;
     try {
-      const root = await creation.current.run((state) => {
+      root = await creation.current.run((state) => {
         setStalled(false);
         setProgress(state);
       });
-      creation.current = undefined;
-      setBusy(false);
-      setProgress(undefined);
-      setName('My design system');
-      setPrefix('my-ui');
-      onCreated(root, !dismissed.current);
     } catch (failure) {
       const unknown = failure instanceof SaveOutcomeUnknown;
       setUncertain(unknown);
@@ -76,6 +74,20 @@ export function DesignSystemDialog({
       );
       setBusy(false);
       setStalled(false);
+      return;
+    }
+    // The finished creation stays named until Design has opened it, so its fields stay read-only.
+    setStalled(false);
+    setOpening(true);
+    try {
+      await onCreated(root, !dismissed.current);
+    } finally {
+      creation.current = undefined;
+      setOpening(false);
+      setBusy(false);
+      setProgress(undefined);
+      setName('My design system');
+      setPrefix('my-ui');
     }
   };
   const started = creation.current !== undefined;
@@ -147,15 +159,17 @@ export function DesignSystemDialog({
         />
         {busy && (
           <p role="status">
-            {stalled
-              ? `Still creating${progress && progress.phase !== 'publishing' ? ` (${progress.done} of ${progress.total})` : ''}. This can take a while.`
-              : progress?.phase === 'creating'
-                ? `Creating pages: ${progress.done} of ${progress.total}`
-                : progress?.phase === 'pages'
-                  ? `Writing pages: ${progress.done} of ${progress.total}`
-                  : progress?.phase === 'publishing'
-                    ? 'Publishing the first version…'
-                    : 'Preparing the design system…'}
+            {opening
+              ? 'Opening the design system…'
+              : stalled
+                ? `Still creating${progress && progress.phase !== 'publishing' ? ` (${progress.done} of ${progress.total})` : ''}. This can take a while.`
+                : progress?.phase === 'creating'
+                  ? `Creating pages: ${progress.done} of ${progress.total}`
+                  : progress?.phase === 'pages'
+                    ? `Writing pages: ${progress.done} of ${progress.total}`
+                    : progress?.phase === 'publishing'
+                      ? 'Publishing the first version…'
+                      : 'Preparing the design system…'}
           </p>
         )}
         {error && <p role="alert">{error}</p>}
