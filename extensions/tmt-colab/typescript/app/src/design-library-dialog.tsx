@@ -5,7 +5,7 @@ import {
   validUserLibraryAlias,
   type UserLibraryReference,
 } from '../../../../../design/systems/compiler.mjs';
-import { lowerUserLibrary } from './design-library-lower.js';
+import { libraryPeers, lowerUserLibrary } from './design-library-lower.js';
 import { addDesignLibrary } from './design-system-pages.js';
 import type { PageTransport } from './transport.js';
 
@@ -49,7 +49,10 @@ export function DesignLibraryDialog({
     setBusy(true);
     setError(undefined);
     try {
-      await addDesignLibrary(transport, root, choice, lowerUserLibrary);
+      await addDesignLibrary(transport, root, choice, {
+        lower: lowerUserLibrary,
+        peers: libraryPeers,
+      });
       onAdded();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The library could not be added.');
@@ -102,7 +105,9 @@ export function DesignLibraryDialog({
               {confirming.package}@{confirming.version}
             </strong>{' '}
             from <strong>esm.sh</strong> and store it as <code>{confirming.alias}</code> in this
-            design system. Its code will run in the page’s sandbox when a component uses it.
+            design system. Its code will run in the page’s sandbox when a component uses it. If it
+            needs <code>@emotion/react</code> or <code>@emotion/styled</code>, they are downloaded
+            from esm.sh too and stored once for every library that uses them.
             {advanceDraft &&
               ' This draft will move to runtime 5. Published releases keep their runtime.'}
           </p>

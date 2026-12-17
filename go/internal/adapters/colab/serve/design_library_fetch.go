@@ -13,10 +13,15 @@ import (
 	"unicode/utf8"
 )
 
+// One library's bytes (#8033), design/systems/compiler.mjs USER_LIBRARY_BYTES:
+// the one Go place for it. A release's total (USER_LIBRARY_TOTAL_BYTES) is
+// enforced where libraries are lowered and released, not on a single fetch.
+const userLibraryBytes = 1 << 20
+
 const (
 	libraryDeadline    = 4 * time.Second
 	libraryStubBytes   = 4 << 10
-	librarySourceBytes = 256 << 10
+	librarySourceBytes = userLibraryBytes
 )
 
 const libraryIntakePath = "/api/design-libraries/intake"
@@ -138,6 +143,86 @@ type libraryIntakeRequest struct {
 	Version string `json:"version"`
 }
 
+// The peer modules a library may import from esm.sh (#8033): one instance each,
+// taken through this same intake. Nothing else may be fetched as a peer.
+var libraryPeers = map[string]bool{"@emotion/react": true, "@emotion/styled": true}
+
+var libraryCaretRange = regexp.MustCompile(`^\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[[:alnum:]-]+(\.[[:alnum:]-]+)*)?$`)
+
+// libraryRelease is a version's major, minor and patch, or false for a
+// prerelease: a peer always resolves to a release.
+func libraryRelease(version string) ([3]int, bool) {
+	var out [3]int
+	core, pre, _ := strings.Cut(version, "-")
+	if pre != "" && !strings.HasPrefix(version, "^") {
+		return out, false
+	}
+	for i, part := range strings.SplitN(strings.TrimPrefix(core, "^"), ".", 3) {
+		n := 0
+		for _, c := range part {
+			n = n*10 + int(c-'0')
+			if n > 1<<30 {
+				return out, false
+			}
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// librarySatisfies reports whether a release is in a caret range, as npm reads
+// one: at least the range's version, below its next breaking version.
+func librarySatisfies(version, caret string) bool {
+	v, okV := libraryRelease(version)
+	base, okB := libraryRelease(caret)
+	if !okV || !okB {
+		return false
+	}
+	for i := range 3 {
+		if v[i] != base[i] {
+			if v[i] < base[i] {
+				return false
+			}
+			break
+		}
+	}
+	switch {
+	case base[0] > 0:
+		return v[0] == base[0]
+	case base[1] > 0:
+		return v[0] == 0 && v[1] == base[1]
+	default:
+		return v == base
+	}
+}
+
+// resolvePeer reads, once, the exact release esm.sh serves for an allowlisted
+// peer's caret range: the range stub's own path names it. The caller records it.
+func (f libraryFetcher) resolvePeer(ctx context.Context, name, caret string) (string, error) {
+	if !libraryPeers[name] || len(caret) > 64 || !libraryCaretRange.MatchString(caret) {
+		return "", libraryInvalid
+	}
+	stub := url.URL{
+		Scheme:   "https",
+		Host:     "esm.sh",
+		Path:     "/" + name + "@" + caret,
+		RawQuery: "bundle&external=react,react-dom&target=es2022",
+	}
+	entry, err := f.get(ctx, stub, libraryStubBytes)
+	if err != nil {
+		return "", err
+	}
+	_, rest, found := strings.Cut(string(entry), `export * from "/`+name+"@")
+	version, _, slash := strings.Cut(rest, "/")
+	if !found || !slash || !validLibraryVersion(version) || !librarySatisfies(version, caret) {
+		return "", libraryBadEntry
+	}
+	if _, err := libraryStubPath(string(entry), name+"@"+version); err != nil {
+		return "", err
+	}
+	return version, nil
+}
+
 type libraryIntakeSource struct {
 	Package   string `json:"package"`
 	Version   string `json:"version"`
@@ -149,13 +234,25 @@ func (f libraryFetcher) intakeBody(ctx context.Context, body []byte) (libraryInt
 	var req struct {
 		Package *string `json:"package"`
 		Version *string `json:"version"`
+		// A peer's caret range (#8033) in place of an exact version.
+		Range *string `json:"range"`
 	}
-	if strict(body, &req) != nil || req.Package == nil || req.Version == nil {
+	if strict(body, &req) != nil || req.Package == nil || (req.Version == nil) == (req.Range == nil) {
 		return libraryIntakeSource{}, codedError{status: 400, code: "invalid-intake"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, libraryDeadline)
 	defer cancel()
-	return f.intake(ctx, libraryIntakeRequest{*req.Package, *req.Version})
+	version := ""
+	if req.Range != nil {
+		resolved, err := f.resolvePeer(ctx, *req.Package, *req.Range)
+		if err != nil {
+			return libraryIntakeSource{}, err
+		}
+		version = resolved
+	} else {
+		version = *req.Version
+	}
+	return f.intake(ctx, libraryIntakeRequest{*req.Package, version})
 }
 
 func (f libraryFetcher) intake(ctx context.Context, request libraryIntakeRequest) (libraryIntakeSource, error) {

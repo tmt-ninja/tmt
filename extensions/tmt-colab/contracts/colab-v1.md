@@ -2739,7 +2739,9 @@ message containing `type:"colab.render.bind"`, `renderId`, `sourceDigest`,
 `source` and `theme` (`"light"` or `"dark"`), and optionally `layout` (`"column"`,
 `"full"`, `"canvas"` or `"freeform"`; absent is `freeform`), `runtime`, `ds`,
 `taskCheckboxes: true`, `inlinePreview: true` and `mockupFit: true`, plus one MessagePort. The renderer accepts only these exact fields,
-valid UUIDv4/digest metadata and source at most 2 MiB UTF-8, from
+valid UUIDv4/digest metadata and source at most 2 MiB UTF-8 (`ds` is `{script, style}`: the style at most 512 KiB, the
+script at most `DS_SCRIPT_BYTES`, `USER_LIBRARY_TOTAL_BYTES` + 512 KiB, since it carries a release's added libraries
+inline, #8033), from
 `event.source === window.parent`; origin is not an admission predicate for this
 opaque channel. Direct top-level opening cannot initialize source. Invalid or
 non-parent messages do not initialize it; after one valid init all later init
@@ -6354,16 +6356,32 @@ Native Colab requests `https://esm.sh/<package>@<version>?bundle&external=react,
 over normally verified TLS, with a generic user agent and no cookies or credentials. It follows
 one terminal bundle path from the stub on the exact origin, package and version. A default
 re-export may repeat that path. Redirects, path traversal, extra modules and other hosts are
-refused. The stub is limited to 4 KiB and the terminal body to 256 KiB, with a single four-second
+refused. The stub is limited to 4 KiB and the terminal body to `USER_LIBRARY_BYTES` (1 MiB, #8033; counted on the bytes received, whatever `Content-Length` says), with a single four-second
 deadline and no retries. Native returns an explicit refusal or timeout without publishing data.
 
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
 synchronous classic script with a final local export list. Only `react`, `react-dom` and
-`react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances.
+`react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances, plus the
+allowlisted peers (#8033) `@emotion/react` and `@emotion/styled`, imported exactly as esm.sh names them in
+a bundle (`/<peer>@^<version>?external=react&target=es2022`); any other import, a peer under another shape,
+or one peer under two ranges refuses the intake. An import with no bindings is dropped.
+
+**Peers (#8033).** Each peer a package imports is taken through the same owner-only intake: the request
+names the allowlisted package and its caret `range` instead of `version`; native Colab reads the range stub
+`https://esm.sh/<peer>@<range>?bundle&external=react,react-dom&target=es2022` under the same rules (no
+redirects, byte caps, one deadline for the whole request), takes the exact release its path names, checks
+it is in the range, and runs the exact intake, returning that version. A peer is stored once as its own
+library (alias `emotion-react`, `emotion-styled`), before the libraries that use it, and is reused only when
+the range resolves to the stored version; otherwise the intake is refused. A `userLibraries` entry may
+carry `peers: {<peer package>: <alias of an earlier entry of that package>}`; a peer entry needs no
+component naming it when a later entry names it. The resolved version and digest are recorded and
+released; nothing is resolved again when a page renders. The frame installs a release's libraries in
+order and gives each its peers by package beside React, so every library shares one instance of each
+peer. The confirmation names the peers that may be downloaded with the package.
 Dynamic imports, import metadata, top-level await and additional files are refused. Package
 installation scripts never run. The verified result is stored as one attachment of the Design
 root along with its SHA-256 and acquisition metadata. The root's `userLibraries` records
-`{name, package, version, sourceUrl, sha256, attachment}`. A failed download or parse creates
+`{name, package, version, sourceUrl, sha256, attachment, peers?}`. A failed download or parse creates
 no attachment. The root records at most eight distinct aliases and rejects a repeated package
 version instead of replacing its bytes.
 
@@ -6387,7 +6405,7 @@ approve, add or decline a proposal, and a proposal grants no capability. Decided
 their state for the CLI to report; the root keeps at most 32 decided entries, dropping the oldest.
 
 A release includes the declarations it uses as `userLibraries` entries
-`{name, package, version, sourceUrl, sha256, script}`, with up to 256 KiB of combined script
+`{name, package, version, sourceUrl, sha256, script, peers?}`, each script at most `USER_LIBRARY_BYTES` (1 MiB) and with up to `USER_LIBRARY_TOTAL_BYTES` (2 MiB, peers counted, #8033) of combined script
 bytes. The release hash covers these exact bytes and metadata. The opaque frame and standalone
 verify each stored digest before executing an inline classic script and only expose its frozen
 exports under the declared `libs[alias]`. Missing, mismatched or failing libraries produce the

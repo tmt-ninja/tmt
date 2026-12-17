@@ -18,10 +18,10 @@
     },
     {
       "name": "react",
-      "path": "assets/colab-runtime-react-313eb195cf470452.js",
-      "sha256": "313eb195cf4704529fb90749b2a24fdbf5669cc4559e99ff19a5792d1448d0aa",
-      "length": 232881,
-      "gzip": 73422
+      "path": "assets/colab-runtime-react-e81201f3ea9df3b5.js",
+      "sha256": "e81201f3ea9df3b5d03bc715869b7792cf6f5dc5fb5d3022f0ad9dec67f3bc62",
+      "length": 233021,
+      "gzip": 73496
     },
     {
       "name": "dates",
@@ -73,7 +73,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "8e4e364d535adfd9580e4d8c31611cb9f3635621e9c741428abe579ef55f55bc",
-    "length": 111693
+    "sha256": "1a3e0f13c532eb28f361014e5209c8378314142bc129b7ef67b10a24cc8cadd5",
+    "length": 112298
   }
 }

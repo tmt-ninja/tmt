@@ -23,6 +23,8 @@ export interface LibraryVersion {
   readonly version: string;
 }
 export const USER_LIBRARY_BYTES: number;
+export const USER_LIBRARY_TOTAL_BYTES: number;
+export const USER_LIBRARY_PEERS: readonly string[];
 export const USER_LIBRARY_COUNT: number;
 export function validLibraryPackage(name: unknown, version: unknown): boolean;
 export function validUserLibraryAlias(name: unknown): boolean;
@@ -33,6 +35,8 @@ export interface UserLibraryMetadata {
   readonly version: string;
   readonly sourceUrl: string;
   readonly sha256: string;
+  /** Allowlisted peer package to the alias of the earlier library that provides it (#8033). */
+  readonly peers?: Readonly<Record<string, string>>;
 }
 export interface UserLibraryReference extends UserLibraryMetadata {
   readonly attachment: string;

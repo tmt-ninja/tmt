@@ -7,6 +7,35 @@ import { parse, type Identifier, type Literal } from 'acorn';
 import { parse as lex } from 'es-module-lexer/minimal/js';
 
 const externals = new Set(['react', 'react-dom', 'react/jsx-runtime']);
+/** An allowlisted peer module as esm.sh names it inside a bundle (#8033): its package and caret range. */
+const PEER_IMPORT =
+  /^\/(@emotion\/(?:react|styled))@(\^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?)\?external=react&target=es2022$/;
+
+/** The module a lowered import reads from the frame's map: an external, or a peer's package. */
+function moduleKey(specifier: string): string | undefined {
+  if (externals.has(specifier)) return specifier;
+  return PEER_IMPORT.exec(specifier)?.[1];
+}
+
+/**
+ * The allowlisted peers a package imports (#8033), each with the caret range it asks for. One
+ * package imported under two ranges is refused: the frame holds one instance of each peer.
+ */
+export function libraryPeers(source: string): { package: string; range: string }[] {
+  const [imports] = lex(source);
+  const peers = new Map<string, string>();
+  for (const entry of imports) {
+    const match = typeof entry.n === 'string' ? PEER_IMPORT.exec(entry.n) : null;
+    if (!match) continue;
+    const known = peers.get(match[1]!);
+    requireSource(
+      known === undefined || known === match[2],
+      'The package asks for one peer under two ranges.',
+    );
+    peers.set(match[1]!, match[2]!);
+  }
+  return [...peers].map(([name, range]) => ({ package: name, range }));
+}
 const runtime = '__tmtLibraryRuntime';
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 const identifier = (node: Identifier | Literal) =>
@@ -28,7 +57,7 @@ export function lowerUserLibrary(source: string, alias: string): string {
         entry.t === 1 &&
         entry.a === -1 &&
         typeof entry.n === 'string' &&
-        externals.has(entry.n) &&
+        moduleKey(entry.n) !== undefined &&
         source.slice(entry.ss, entry.ss + 6) === 'import',
     ),
     'The package imports an unsupported dependency or uses unsupported module syntax.',
@@ -49,11 +78,11 @@ export function lowerUserLibrary(source: string, alias: string): string {
     const entry = imports[index]!;
     requireSource(
       node.start === entry.ss &&
-        (node.end === entry.se || (node.end === entry.se + 1 && source[entry.se] === ';')) &&
-        node.specifiers.length,
+        (node.end === entry.se || (node.end === entry.se + 1 && source[entry.se] === ';')),
       'The package has an unsupported import declaration.',
     );
-    const namespace = runtime + '[' + JSON.stringify(entry.n) + ']';
+    // An import with no bindings only loads a module the frame already holds: it is dropped.
+    const namespace = runtime + '[' + JSON.stringify(moduleKey(entry.n!)) + ']';
     for (const spec of node.specifiers) {
       const member =
         spec.type === 'ImportNamespaceSpecifier'

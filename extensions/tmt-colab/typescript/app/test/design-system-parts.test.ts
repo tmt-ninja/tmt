@@ -116,6 +116,73 @@ it('locks the library version independently of runtime chunks and loads only dec
   expect(() => validateLibraryManifest({ ...built, libraries: [] })).toThrow(
     'Invalid built-in library manifest',
   );
+  // #8033: a peer needs no component naming it when a later library names it as its peer, and a
+  // library's peers name an earlier library of that allowlisted package.
+  const added = (name: string, pkg: string, peers?: Record<string, string>) => ({
+    name,
+    package: pkg,
+    version: '1.0.0',
+    sourceUrl: `https://esm.sh/${pkg}@1.0.0?bundle&external=react,react-dom&target=es2022`,
+    sha256: 'a'.repeat(64),
+    script: '(function(){return {};})',
+    ...(peers ? { peers } : {}),
+  });
+  const withMui = {
+    ...built,
+    components: built.components.map((component) => ({
+      ...component,
+      libraries: [...(component.libraries ?? []), 'mui'],
+    })),
+  };
+  const manifest = (userLibraries: ReturnType<typeof added>[]) => () =>
+    validateLibraryManifest({ ...withMui, userLibraries });
+  expect(
+    manifest([
+      added('emotion-react', '@emotion/react'),
+      added('mui', '@mui/material', { '@emotion/react': 'emotion-react' }),
+    ]),
+  ).not.toThrow();
+  for (const libraries of [
+    // The peer comes after its user.
+    [
+      added('mui', '@mui/material', { '@emotion/react': 'emotion-react' }),
+      added('emotion-react', '@emotion/react'),
+    ],
+    // A peer outside the allowlist.
+    [
+      added('emotion-css', '@emotion/css'),
+      added('mui', '@mui/material', { '@emotion/css': 'emotion-css' }),
+    ],
+    // The alias is another package.
+    [
+      added('emotion-react', '@emotion/styled'),
+      added('mui', '@mui/material', { '@emotion/react': 'emotion-react' }),
+    ],
+    // A library nothing uses.
+    [added('emotion-react', '@emotion/react'), added('mui', '@mui/material')],
+  ])
+    expect(manifest(libraries)).toThrow('Invalid added library manifest');
+  // A release's libraries together, peers counted, are at most USER_LIBRARY_TOTAL_BYTES (2 MiB).
+  const big = (name: string, pkg: string, peers?: Record<string, string>) => ({
+    ...added(name, pkg, peers),
+    script: `(function(){return {a:"${'x'.repeat(700 * 1024)}"};})`,
+  });
+  expect(
+    manifest([
+      big('emotion-react', '@emotion/react'),
+      big('mui', '@mui/material', { '@emotion/react': 'emotion-react' }),
+    ]),
+  ).not.toThrow();
+  expect(
+    manifest([
+      big('emotion-react', '@emotion/react'),
+      big('emotion-styled', '@emotion/styled', { '@emotion/react': 'emotion-react' }),
+      big('mui', '@mui/material', {
+        '@emotion/react': 'emotion-react',
+        '@emotion/styled': 'emotion-styled',
+      }),
+    ]),
+  ).toThrow('exceed the bundle limit');
   expect(runtimeChunkNames(built.components, prefix, new Set(['demo-date']))).toEqual([
     'base',
     'react',

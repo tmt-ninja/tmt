@@ -3859,7 +3859,8 @@
             typeof text === 'string' ? new TextEncoder().encode(text).byteLength : -1;
           return (
             size(value.script) >= 0 &&
-            size(value.script) <= 512 * 1024 &&
+            // DS_SCRIPT_BYTES: the added libraries' total (2 MiB, #8033) plus 512 KiB.
+            size(value.script) <= 2.5 * 1024 * 1024 &&
             size(value.style) >= 0 &&
             size(value.style) <= 512 * 1024 &&
             !closes(value.script, 'script') &&

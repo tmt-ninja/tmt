@@ -46,5 +46,37 @@
       "file": "boundary.module.mjs",
       "sha256": "a6ad48903a3103e6a7672e1c50d1cfabf292dc1e456679ac52c133acf679b828"
     }
+  },
+  {
+    "alias": "emotion-react",
+    "package": "@emotion/react",
+    "version": "11.14.0",
+    "license": "MIT",
+    "entry": {
+      "url": "https://esm.sh/@emotion/react@11.14.0?bundle&external=react,react-dom&target=es2022",
+      "file": "emotion-react.entry.mjs",
+      "sha256": "38a7d1e98914ee273f23cbaa68c7867a517e40191c3c57f08b5c78adf561ce53"
+    },
+    "payload": {
+      "url": "https://esm.sh/@emotion/react@11.14.0/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/react.bundle.mjs",
+      "file": "emotion-react.module.mjs",
+      "sha256": "d525efef9151f1c958d13388b034698d499bcc6604674dc74dc412e25aca23a0"
+    }
+  },
+  {
+    "alias": "emotion-styled",
+    "package": "@emotion/styled",
+    "version": "11.14.1",
+    "license": "MIT",
+    "entry": {
+      "url": "https://esm.sh/@emotion/styled@11.14.1?bundle&external=react,react-dom&target=es2022",
+      "file": "emotion-styled.entry.mjs",
+      "sha256": "63dcccd6623d008aca87b567e7209609513eb5645aa09ab84fd0475d0e2e2b7d"
+    },
+    "payload": {
+      "url": "https://esm.sh/@emotion/styled@11.14.1/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/styled.bundle.mjs",
+      "file": "emotion-styled.module.mjs",
+      "sha256": "0205a5a795eb547ae1d6087fd89787d39e93296587ce3d76a83105908075fa9a"
+    }
   }
 ]

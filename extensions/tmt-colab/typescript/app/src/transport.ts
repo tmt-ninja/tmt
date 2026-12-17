@@ -247,7 +247,12 @@ export interface DesignLibraryIntakeSource {
 
 export interface PageTransport {
   /** Owner Design chrome only. This is the one explicit download operation. */
-  intakeDesignLibrary?(name: string, version: string): Promise<DesignLibraryIntakeSource>;
+  /** `version` is exact, or an allowlisted peer's caret `range` (#8033) that the native side
+   * resolves once; the result names the exact version. */
+  intakeDesignLibrary?(
+    name: string,
+    version: string | { readonly range: string },
+  ): Promise<DesignLibraryIntakeSource>;
   readonly orderAgents?: Pick<
     import('./ask-remote.js').RemoteClient,
     'listAgents' | 'send' | 'terminalSendsOffered' | 'terminalSends' | 'answerTerminalSend'

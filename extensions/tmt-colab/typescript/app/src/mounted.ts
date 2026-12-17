@@ -24,6 +24,7 @@ import { blockDraftStore } from './block-drafts.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
 import { Connection } from './connection.js';
+import { USER_LIBRARY_BYTES } from '../../../../../design/systems/compiler.mjs';
 
 /** A session lent by the host: `open` returns the tab's current one, `forget` drops an ended one. */
 export interface SharedSession {
@@ -434,7 +435,11 @@ export async function mountedTransport(
             cache: 'no-store',
             redirect: 'error',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ package: name, version }),
+            body: JSON.stringify(
+              typeof version === 'string'
+                ? { package: name, version }
+                : { package: name, range: version.range },
+            ),
             signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(7000)]),
           });
           if (!response.ok) {
@@ -459,15 +464,21 @@ export async function mountedTransport(
             }
           }
           // JSON escaping can expand the bounded UTF-8 payload to six bytes per input byte.
-          const data = await jsonResponse(response, 6 * 256 * 1024 + 1024);
+          const data = await jsonResponse(response, 6 * USER_LIBRARY_BYTES + 1024);
           exactKeys(data, ['package', 'version', 'sourceUrl', 'source']);
           requireValue(
             data.package === name &&
-              data.version === version &&
+              typeof data.version === 'string' &&
+              (typeof version === 'string' ? data.version === version : data.version !== '') &&
               typeof data.sourceUrl === 'string' &&
               typeof data.source === 'string',
           );
-          return { package: name, version, sourceUrl: data.sourceUrl, source: data.source };
+          return {
+            package: name,
+            version: data.version as string,
+            sourceUrl: data.sourceUrl,
+            source: data.source,
+          };
         });
       },
       remotePresence,
