@@ -757,10 +757,8 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(gates).not.toContain('id: colab');
     expect(gates).toContain('colab_started: ${{ steps.gates.outputs.colab_started }}');
     expect(gates).toContain('colab_sha: ${{ steps.gates.outputs.colab_sha }}');
-    const finish = bundle.slice(
-      bundle.indexOf('\n  publish:\n'),
-      bundle.indexOf('        id: publish')
-    );
+    // `decide` is the bundle's last job; signing and publication follow in the caller.
+    const finish = bundle.slice(bundle.indexOf('\n  decide:\n'));
     const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(finish)?.[1]);
     expect(timeout * 60_000).toBeGreaterThanOrEqual(COLAB_WAIT_MS + 10 * 60_000);
     expect(finish).toContain('needs: [gates, upgrade]');

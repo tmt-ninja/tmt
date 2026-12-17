@@ -141,6 +141,7 @@ export function writeVerifiedReleaseIndex(input: {
   product: string;
   tag: string;
   directory: string;
+  signer: import('./release-index.mjs').IndexSigner;
 }): import('./release-index.mjs').IndexResult;
 export function backfillInventory(input: {
   api: PublishedApi;
@@ -155,5 +156,6 @@ export function backfillReleaseIndex(
     attempts?: number;
     sleep?: (milliseconds: number) => void;
     clock?: () => number;
+    signer: import('./release-index.mjs').IndexSigner;
   }
 ): import('./release-index.mjs').IndexResult;

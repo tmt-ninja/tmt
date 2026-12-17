@@ -18,7 +18,7 @@ describe('release gate parity inventory', () => {
   it('covers all three release entry points and every local reusable workflow with current evidence', () => {
     expect(checkReleaseParity(manifest(), { read })).toEqual({
       workflows: 8,
-      jobs: 29,
+      jobs: 30,
       publicationGates: 7,
     });
     expect(Object.keys(releaseInventory(read))).toContain('release-index-bootstrap.yml');
@@ -317,13 +317,49 @@ describe('release gate parity inventory', () => {
   });
 
   it('keeps Colab in Decide after upgrade and only publishes a successful unheld decision', () => {
-    const jobs = manifest().workflows['native-release-bundle.yml'];
+    const { workflows } = manifest();
+    const jobs = workflows['native-release-bundle.yml'];
     expect(jobs.gates.steps).not.toContain('id:colab');
-    expect(jobs.publish.steps.slice(-3)).toEqual(['id:colab', 'id:finish', 'id:publish']);
-    const workflow = read(bundle);
-    expect(workflow.slice(workflow.indexOf('        id: publish\n'))).toContain(
-      "steps.finish.outcome == 'success' && steps.finish.outputs.held == ''"
+    expect(jobs.decide.steps.slice(-2)).toEqual(['id:colab', 'id:finish']);
+    expect(workflows['native-release.yml'].publish.steps.slice(-3)).toEqual([
+      'name:Set up Go for the pinned index key list',
+      'id:sign',
+      'id:publish',
+    ]);
+    expect(read(bundle)).toContain(
+      "cleared: ${{ steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}"
     );
+  });
+
+  it('pins #8057: the signing key reaches only top-level release jobs', () => {
+    const value = manifest();
+    expect(value.incidents['8057']).toEqual({
+      release: { workflow: 'native-release.yml', job: 'publish', step: 'id:sign' },
+      preMerge: [
+        {
+          workflow: 'ci.yml',
+          job: 'unit-tooling',
+          selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
+          coverage: 'policy',
+          tests: ['typescript/test/tooling/release-workflow.test.ts'],
+        },
+      ],
+      mainPush: [
+        {
+          workflow: 'release-rehearsal.yml',
+          job: 'signing',
+          selection: {
+            kind: 'ci-scope',
+            output: 'release_rehearsal',
+            value: 'true',
+            source: 'typescript/scripts/release-rehearsal.mjs',
+          },
+          coverage: 'runtime',
+        },
+      ],
+    });
+    delete value.incidents['8057'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8057');
   });
 
   it('compiles the release-only upgrade adapter before merge (#7998)', () => {
@@ -375,7 +411,7 @@ describe('release gate parity inventory', () => {
   it('maps #5744 post-publication latest convergence to bounded pre-merge policy tests', () => {
     expect(manifest().incidents['5744']).toEqual({
       release: {
-        workflow: 'native-release-bundle.yml',
+        workflow: 'native-release.yml',
         job: 'publish',
         step: 'id:publish',
       },

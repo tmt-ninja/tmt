@@ -525,7 +525,10 @@ describe('mandatory publication compatibility preflight', () => {
         target_commitish: f.context.cut,
         created_at: '2026-10-17T00:00:00Z',
         body: declarationMarker(record),
-        assets: [{ id: 1, name: 'release-publication.json' }],
+        assets: [
+          { id: 1, name: 'release-publication.json' },
+          { id: 2, name: 'tmt-release-record.json.sig' },
+        ],
       });
       const observeCli =
         mode === 'diverged'
@@ -581,7 +584,10 @@ describe('targeted declaration evidence', () => {
         created_at: '2026-10-17T00:00:00Z',
         target_commitish: f.context.cut,
         body: declarationMarker(f.record),
-        assets: [{ id: 10, name: 'release-publication.json' }],
+        assets: [
+          { id: 10, name: 'release-publication.json' },
+          { id: 11, name: 'tmt-release-record.json.sig' },
+        ],
       };
       const unrelated = Array.from({ length: count }, (_, index): DraftRelease => ({
         id: 100 + index,

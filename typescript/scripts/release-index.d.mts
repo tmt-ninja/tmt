@@ -2,6 +2,10 @@ export const RELEASE_TARGETS: readonly string[];
 export const RELEASE_RECORD: string;
 export const RECORD_LIMIT: number;
 export const POINTER_LIMIT: number;
+export const SIGNATURE_SUFFIX: string;
+export const SIGNATURE_LIMIT: number;
+export const KEYS_LIMIT: number;
+export const SIGNING_KEY_ENV: string;
 export interface IndexAsset {
   name: string;
   url: string;
@@ -24,8 +28,59 @@ export interface ChannelPointer {
   channel: 'alpha' | 'stable';
   version: string;
   tag: string;
+  sequence?: number;
   record: Omit<IndexAsset, 'name'>;
 }
+export type SignatureKind = 'record' | 'pointer';
+export interface IndexKey {
+  keyId: string;
+  state: 'active' | 'standby' | 'revoked';
+  publicKey?: import('node:crypto').KeyObject;
+}
+export interface IndexSigner {
+  keyId: string;
+  keys: readonly IndexKey[];
+  sign(kind: SignatureKind, bytes: Buffer | string): Buffer;
+}
+export function signaturePath(file: string): string;
+export function indexSignatureMessage(kind: SignatureKind, bytes: Buffer | string): Buffer;
+export function parseIndexKeys(bytes: Buffer | string): readonly IndexKey[];
+export function readIndexKeys(input?: {
+  file?: string;
+  env?: NodeJS.ProcessEnv;
+  spawn?: (
+    command: string,
+    args: readonly string[],
+    options: object
+  ) => { error?: Error; status: number | null; stdout: string; stderr: string };
+}): readonly IndexKey[];
+export function indexSignatureBytes(input: { keyId: string; signature: Buffer }): Buffer;
+export function parseIndexSignature(bytes: Buffer | string): { keyId: string; signature: Buffer };
+export function verifyIndexSignature(input: {
+  kind: SignatureKind;
+  bytes: Buffer | string;
+  signatureBytes: Buffer | string;
+  keys: readonly IndexKey[];
+  requireActive?: boolean;
+}): string;
+export const SIGNING_PREFLIGHT_WORKFLOW: string;
+export interface WorkflowRun {
+  status?: string;
+  conclusion?: string | null;
+  head_branch?: string;
+  event?: string;
+  path?: string;
+  html_url?: string;
+}
+export function signingPreflight(input?: {
+  env?: Record<string, string | undefined>;
+  readKeys?: () => readonly IndexKey[];
+}): string;
+export function requireSigningPreflight(latestRun: WorkflowRun | undefined): string;
+export function takeIndexSigner(input: {
+  env?: Record<string, string | undefined>;
+  readKeys: () => readonly IndexKey[];
+}): IndexSigner;
 export interface RecordInput {
   product: string;
   tag: string;
@@ -60,13 +115,14 @@ export interface IndexResult {
 }
 export function channelPointer(
   bytes: Buffer | string,
-  options?: { bootstrap?: boolean }
+  options: { bootstrap?: boolean; sequence: number }
 ): ChannelPointer;
 export function updateReleaseIndex(input: {
   api: IndexApi;
   recordBytes: Buffer | string;
   bootstrap?: boolean;
   sleep?: (milliseconds: number) => void;
+  signer: IndexSigner;
 }): IndexResult;
 export function ghIndexApi(input: {
   sleep?: (milliseconds: number) => void;

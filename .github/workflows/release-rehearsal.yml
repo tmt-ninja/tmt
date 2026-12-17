@@ -1,7 +1,8 @@
 name: Release rehearsal
 
 # Rehearses the prepare pipeline (build, assemble, final verification on the three matching hosts)
-# on main, so drift in release inputs shows up here and never for the first time in a release.
+# and release-index signing with a throwaway key on main, so drift in release inputs shows up here
+# and never for the first time in a release.
 # A main push rehearses the products its before..sha diff selects; the nightly and manual runs
 # rehearse every active product, which also covers a superseded or unrehearsed push. Pull requests
 # and merge groups never rehearse, and this workflow runs apart from `ci.yml` so main verification
@@ -85,3 +86,44 @@ jobs:
       product: ${{ matrix.product }}
       sha: ${{ github.sha }}
       upgrade: true
+
+  # Release-index signing (#8009) on each rehearsed bundle, with a throwaway Ed25519 key made inside
+  # the step and never stored or uploaded: the record and pointer sidecars must be accepted, and
+  # tampered pointer bytes, tampered record bytes, a swapped kind and a wrong key must each be
+  # refused. The artifact holds only the signed documents, their sidecars and the public key.
+  signing:
+    name: Rehearse ${{ matrix.product }} index signing
+    needs: [changes, prepare]
+    if: needs.changes.outputs.release_rehearsal == 'true' && needs.prepare.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(needs.changes.outputs.release_rehearsal_products) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-release-${{ matrix.product }}-bundle-main
+          path: ${{ runner.temp }}/bundle
+      - name: Sign and verify the record and pointer with a throwaway key
+        env:
+          PRODUCT: ${{ matrix.product }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node typescript/scripts/release-rehearsal.mjs sign "$PRODUCT" "$RUNNER_TEMP/bundle" \
+            "$RUNNER_TEMP/signed-index" "$SOURCE_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-index-signing-${{ matrix.product }}
+          path: ${{ runner.temp }}/signed-index
+          if-no-files-found: error
+          retention-days: 7

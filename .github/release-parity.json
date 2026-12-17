@@ -15,20 +15,47 @@
       },
       "bundle": {
         "steps": ["uses:./.github/workflows/native-release-bundle.yml"],
-        "sha256": "97e540892c8e36b07380c41ce965db1b0088be3b5f82dd87859eeb9ceea8d48c",
-        "releaseOnly": "The bundle call adds draft admission, attachment and publication to the prepare stages; those stages are inventoried under native-release-bundle.yml and native-release-prepare.yml, where the prepare jobs have a main-push rehearsal and the publishing jobs carry their own entries."
+        "sha256": "dd00dfe338acac8b0e2cd41410c38fcdeb8966dfaf7aad5f3a36421ecc2f4a9b",
+        "releaseOnly": "The bundle call adds draft admission, attachment and the publication decision to the prepare stages; those stages are inventoried under native-release-bundle.yml and native-release-prepare.yml, where the prepare jobs have a main-push rehearsal. Signing, publication and post-publication checks are this workflow's own top-level jobs."
+      },
+      "publish": {
+        "steps": [
+          "uses:actions/checkout@v4",
+          "uses:actions/setup-node@v4",
+          "name:Set up Go for the pinned index key list",
+          "id:sign",
+          "id:publish"
+        ],
+        "sha256": "a80ca917ff05df3a1b793fc8df3646181fabfca5d497755d3084e03c1a739e40",
+        "releaseOnly": "Signing the stored draft record with the release Environment's TMT_RELEASE_SIGNING_KEY and publishing the signed, cleared draft are authorized mutations unavailable before merge, and the Environment secret is main-only (#8009, #8057). The key placement is pinned by release-workflow.test.ts and asserted by the release-rehearsal signing job, which signs each rehearsed bundle with a throwaway key; the sign-record checks, the preflight gate and every fail-closed path are release-draft-assets and release-index tooling tests, and release-signing-preflight.yml proves the real key on main before signing may run."
+      },
+      "published": {
+        "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],
+        "sha256": "859e914075751cb8316b56196c855bae1e55ea32c9a241ff33563898e0e46296",
+        "releaseOnly": "Public immutable flags, exact tag ancestry and GitHub release/asset attestations can only be read back after publication. This top-level verifier returns verified-publication evidence without environment secrets; smoke, Project dispatch and indexing remain its dependents."
+      },
+      "smoke": {
+        "steps": ["uses:./.github/workflows/native-release-smoke.yml"],
+        "sha256": "dfa923ac517416bb0ed7aa245e4e02b815d48a16ab11958d443f400189187a87",
+        "releaseOnly": "The public URLs and release metadata under test exist only after publication. Matching-host candidate installation/upgrade remains a separate rehearsal gap."
+      },
+      "project-release": {
+        "steps": ["name:Dispatch the full Project sweep"],
+        "sha256": "022e0727a249025cd2cdb6a62755a1592386e85c18494e6c2cfafbf4804dc803",
+        "releaseOnly": "Dispatching the Project sweep changes delivery tracking after publication and successful public smoke; it is not a pre-merge release verification gate."
       },
       "release-index": {
-        "releaseOnly": "Environment secrets are unreachable from reusable workflows under the enforced owner boundary. The top-level main-only release-index job verifies fresh published bytes before minting the App token; inert release-workflow controls pin this boundary, failure visibility and job ordering, while actual environment/App delivery and protected branch advancement require owner-authorized live release evidence.",
+        "releaseOnly": "The release App credentials stay in this top-level main-only job, outside the reusable bundle. It verifies fresh published bytes and the published record's .sig before minting the App token, then signs the pointer with TMT_RELEASE_SIGNING_KEY (#8009). Signing, sequence, sidecar and every fail-closed path are covered by release-index/release-publish tooling tests, and the main-push release-rehearsal signing job signs and verifies each rehearsed bundle with a throwaway key; actual environment, signing-secret and App delivery and protected branch advancement require owner-authorized live release evidence.",
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/setup-node@v4",
           "name:Verify the published release in this job's download directory",
           "name:Require release index App credentials",
           "id:index-app",
+          "name:Set up Go for the pinned index key list",
           "name:Advance the verified release index"
         ],
-        "sha256": "782569d62ffcd9ccc73dff4ee533543f9ecc3afc0ecac38f293236d2203a896d"
+        "sha256": "860cb1146d5b1d0af6d890e0cf41a1de82f591fb1248f59a91604a1d9a79b687"
       }
     },
     "native-release-bundle.yml": {
@@ -97,32 +124,16 @@
         "sha256": "b6ca7271302c4756fc0be8568041b3d9b5a1d95c671c334108d2d5cc8219e96f",
         "releaseOnly": "Calls the upgrade workflow for the real draft after the early publication gates, whose write-token fetch needs live draft state. Its proof stages run in the main-push and nightly rehearsals (native-release-upgrade-prove.yml), including the CLI adapter acceptance."
       },
-      "publish": {
+      "decide": {
         "steps": [
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
           "id:colab",
-          "id:finish",
-          "id:publish"
+          "id:finish"
         ],
-        "sha256": "44e7799055788efc73a6056346efd682459eff75352477cd2b6dfa9f7c166aed",
-        "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold and publishing only a cleared draft require authorized mutations unavailable before merge."
-      },
-      "published": {
-        "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],
-        "sha256": "45a1486c6b92ea9f569e0b8dd3b15239fabd3fdb7ad280b81be65ed2e6d51c41",
-        "releaseOnly": "Public immutable flags, exact tag ancestry and GitHub release/asset attestations can only be read back after publication. This reusable verifier returns verified-publication evidence without environment App secrets; smoke and Project dispatch remain its dependents."
-      },
-      "smoke": {
-        "steps": ["uses:./.github/workflows/native-release-smoke.yml"],
-        "sha256": "9710f250905f97606e58d12d96b051084ab23a233622b6a2b2d2d043189ddc48",
-        "releaseOnly": "The public URLs and release metadata under test exist only after publication. Matching-host candidate installation/upgrade remains a separate rehearsal gap."
-      },
-      "project-release": {
-        "steps": ["name:Dispatch the full Project sweep"],
-        "sha256": "022e0727a249025cd2cdb6a62755a1592386e85c18494e6c2cfafbf4804dc803",
-        "releaseOnly": "Dispatching the Project sweep changes delivery tracking after publication and successful public smoke; it is not a pre-merge release verification gate."
+        "sha256": "c53546f42438ab09e808109f5eee7c45e78eb37936d36e90be58f8c4e951a1ab",
+        "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold on a real draft requires authorized mutations unavailable before merge; a cleared draft is signed and published by native-release.yml's top-level publish job."
       }
     },
     "native-release-prepare.yml": {
@@ -841,7 +852,7 @@
     },
     "1593": {
       "release": {
-        "workflow": "native-release-bundle.yml",
+        "workflow": "native-release.yml",
         "job": "project-release",
         "step": "name:Dispatch the full Project sweep"
       },
@@ -927,7 +938,7 @@
     },
     "1661": {
       "release": {
-        "workflow": "native-release-bundle.yml",
+        "workflow": "native-release.yml",
         "job": "project-release",
         "step": "name:Dispatch the full Project sweep"
       },
@@ -1039,7 +1050,7 @@
     },
     "2241": {
       "release": {
-        "workflow": "native-release-bundle.yml",
+        "workflow": "native-release.yml",
         "job": "published",
         "step": "id:verify"
       },
@@ -1102,7 +1113,7 @@
     },
     "3106": {
       "release": {
-        "workflow": "native-release-bundle.yml",
+        "workflow": "native-release.yml",
         "job": "publish",
         "step": "id:publish"
       },
@@ -1245,7 +1256,7 @@
     },
     "5744": {
       "release": {
-        "workflow": "native-release-bundle.yml",
+        "workflow": "native-release.yml",
         "job": "publish",
         "step": "id:publish"
       },
@@ -1396,6 +1407,39 @@
           },
           "coverage": "policy",
           "tests": ["typescript/test/tooling/release-parity.test.ts"]
+        }
+      ]
+    },
+    "8057": {
+      "release": {
+        "workflow": "native-release.yml",
+        "job": "publish",
+        "step": "id:sign"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-workflow.test.ts"]
+        }
+      ],
+      "mainPush": [
+        {
+          "workflow": "release-rehearsal.yml",
+          "job": "signing",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "release_rehearsal",
+            "value": "true",
+            "source": "typescript/scripts/release-rehearsal.mjs"
+          },
+          "coverage": "runtime"
         }
       ]
     }
