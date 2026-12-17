@@ -84,7 +84,13 @@ func TestHookRetentionSkipsBusyCoreAndQueueAndProtectsReplay(t *testing.T) {
 		}
 	}
 
-	coreBusy, err := store.db.BeginTx(ctx, nil)
+	// Another opener holds the Core writer: retention does not wait for it.
+	other, err := openSQLite(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	coreBusy, err := other.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +100,20 @@ func TestHookRetentionSkipsBusyCoreAndQueueAndProtectsReplay(t *testing.T) {
 	}
 	if !isBusy(coreBusyErr) {
 		t.Fatalf("busy Core result = %v", coreBusyErr)
+	}
+	receipts(102)
+	cursor(-1, "")
+	// This store's own connection in use is busy too, never a wait for it.
+	held, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heldErr := store.pruneHookReceipts(ctx, now)
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if !IsBusy(heldErr) {
+		t.Fatalf("in-use Core result = %v", heldErr)
 	}
 	receipts(102)
 	cursor(-1, "")
@@ -558,5 +578,37 @@ func TestHookQueueLaunchPayloadMatchesNativeStartupInput(t *testing.T) {
 	entry, err := queue.Next(ctx)
 	if err != nil || entry == nil || entry.Event.FollowUp.Learning.Launch.StartupInput {
 		t.Fatalf("omitted startup_input must decode false: %+v, %v", entry, err)
+	}
+}
+
+// Retention after a committed request runs on that request's own Core
+// connection: it opens no second Core connection, whose first statement would
+// load the whole schema again (#7907). A Core file that refuses new opens
+// leaves retention working.
+func TestHookRetentionUsesTheRequestConnection(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store, service, clock := seedRequestService(t)
+	testHookOpen(t, home.Root{Dir: filepath.Dir(store.path), Database: store.path})
+	const cutoff = 10_000
+	editResumeFixture(t, store, `INSERT INTO hook_capture_receipts(event_id,outcome,committed_ms)
+		VALUES('expired','not_applicable',?)`, cutoff)
+	if err := os.Chmod(store.path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(store.path, 0o600) })
+	clock.ms = hookRetentionMs + cutoff
+	in := paneRequest("after-retention")
+	in.ExpiresAtMs = uint64(clock.ms) + 1000
+	if _, err := service.Prepare(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	var receipts int
+	if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts").Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("expired receipts after retention = %d, %v; want 0", receipts, err)
+	}
+	var wait int
+	if err := store.db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil || wait != int(busyTimeout.Milliseconds()) {
+		t.Fatalf("Core busy timeout after retention = %d, %v; want %d", wait, err, busyTimeout.Milliseconds())
 	}
 }
