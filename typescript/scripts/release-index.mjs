@@ -380,7 +380,13 @@ export function takeIndexSigner({ env = process.env, readKeys }) {
   );
   let privateKey = null;
   try {
-    privateKey = createPrivateKey({ key: pem, format: 'pem' });
+    // Strictly unencrypted PKCS#8 PEM: no SEC1, OpenSSH, encrypted or concatenated keys.
+    if (
+      /^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PRIVATE KEY-----\r?\n?$/.test(
+        pem.trim() + '\n'
+      )
+    )
+      privateKey = createPrivateKey({ key: pem, format: 'pem', type: 'pkcs8' });
   } catch {
     // The parser's message is dropped: it is never allowed near the key text.
   }

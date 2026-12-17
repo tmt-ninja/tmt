@@ -906,6 +906,15 @@ describe('release-index signatures (#8009)', () => {
       .privateKey.export({ format: 'pem', type: 'pkcs8' })
       .toString();
     expect(take(ec)).toContain('not a PKCS#8 PEM Ed25519');
+    const { privateKey: other } = generateKeyPairSync('ed25519');
+    for (const pem of [
+      other
+        .export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase: 'x' })
+        .toString(),
+      other.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      `${key.pem}${key.pem}`,
+    ])
+      expect(take(pem)).toContain('not a PKCS#8 PEM Ed25519');
     expect(take(key.pem, pinned(throwawayKey().entry))).toContain('is not the active pinned');
     expect(take(key.pem, pinned({ ...key.entry, state: 'standby' }))).toContain(
       'is not the active pinned'

@@ -139,8 +139,13 @@ jobs:
       hold: ${{ inputs.hold != '' && inputs.hold == matrix.tag }}
       rerun: ${{ inputs.rerun != '' && inputs.rerun == matrix.tag }}
 
-  # The release App credentials belong to this top-level job, never the reusable bundle; the
-  # bundle's publish job holds the Environment only for its record-signing step (#8009).
+  # The release App credentials belong to this top-level job, never the reusable bundle.
+  # The release-index signing key (#8009) reaches exactly two steps, each the only key step of a
+  # `release`-Environment job: the bundle publish job's 'Sign the release record', because the
+  # record's .sig must be attached before publication (an immutable release takes no later
+  # assets), and this job's 'Advance the verified release index', because the pointer's
+  # sequence is read from the index tip at write time. The bundle job reads the Environment
+  # secret itself; it is never passed or inherited through workflow_call.
   # Its successful bundle already completed smoke and dispatched Project reconciliation.
   release-index:
     name: Index the verified ${{ matrix.tag }}
