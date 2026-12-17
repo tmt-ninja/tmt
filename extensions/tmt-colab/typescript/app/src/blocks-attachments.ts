@@ -16,13 +16,31 @@ export class AttachmentRefusal extends Error {
   }
 }
 
-/** The live references: each `colab-attachment:` string in an image's `src` or a file's `href` on
- * a block that is not deleted. */
+/** A well-formed reference inside a mockup's markup (#8036): a full ID or 8 lowercase hex digits,
+ * not followed by another ID character. A malformed one is left to the page check. */
+const MARKUP_REFERENCE =
+  /colab-attachment:(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})(?![0-9a-f-])/g;
+
+/** The references in a mockup's `markup` and in each of its `screens`' markup. */
+function markupReferences(props: Record<string, unknown>, found: Set<string>) {
+  const sources = [props.markup];
+  if (Array.isArray(props.screens)) {
+    for (const screen of props.screens as Record<string, unknown>[]) sources.push(screen?.markup);
+  }
+  for (const source of sources) {
+    if (typeof source !== 'string') continue;
+    for (const match of source.matchAll(MARKUP_REFERENCE)) found.add(match[0]);
+  }
+}
+
+/** The live references: each `colab-attachment:` string in an image's `src` or a file's `href`, and
+ * each one a mockup's markup or screens name (#8036), on a block that is not deleted. */
 function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
   const found = new Set<string>();
   for (const block of Object.values(blocks)) {
     if (Object.hasOwn(block, 'deleted')) continue;
     const props = block.props as Record<string, unknown>;
+    if (block.type === 'mockup') markupReferences(props, found);
     for (const [list, key] of [
       ['images', 'src'],
       ['files', 'href'],

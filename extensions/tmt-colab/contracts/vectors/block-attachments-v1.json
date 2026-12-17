@@ -379,6 +379,219 @@
       }
     },
     {
+      "name": "a mockup's markup naming a descriptor the page does not hold is refused",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+          }
+        }
+      },
+      "current": [],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a mockup's markup naming a held descriptor is admitted",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "list": null
+      }
+    },
+    {
+      "name": "a mockup screen's markup is judged as the markup is",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              },
+              {
+                "markup": "<img src=\"colab-attachment:00000002-0000-4000-8000-000000000000\" alt=\"Step\">"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "every screen naming a held descriptor is admitted",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              },
+              {
+                "markup": "<img src=\"colab-attachment:00000002\" alt=\"Step\">"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "list": null
+      }
+    },
+    {
+      "name": "a short form in markup two descriptors share names neither",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001\" alt=\"Step\">"
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000001-0000-4000-8000-0000000000ff"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a malformed token in markup is no reference and is left to the page check",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:0000001\" alt=\"Step\">"
+          }
+        }
+      },
+      "current": [],
+      "expect": {
+        "list": null
+      }
+    },
+    {
+      "name": "a descriptor a mockup screen shows cannot be removed",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "remove": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a set whose prefix a mockup's short reference already uses is refused",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001\" alt=\"Step\">"
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001\" alt=\"Step\">"
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "set": [
+        "00000001-0000-4000-8000-0000000000ff"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
       "name": "an https source needs no attachment",
       "source": "",
       "before": {},
@@ -1538,6 +1751,82 @@
         "00000001-0000-4000-8000-000000000000"
       ],
       "expect": []
+    },
+    {
+      "name": "a mockup's markup keeps the descriptor it names",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+          }
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": [
+        "00000001-0000-4000-8000-000000000000"
+      ]
+    },
+    {
+      "name": "each mockup screen keeps the descriptor it names",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              },
+              {
+                "markup": "<img src=\"colab-attachment:00000002\" alt=\"Step\">"
+              }
+            ]
+          }
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000",
+        "00000003-0000-4000-8000-000000000000"
+      ],
+      "expect": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ]
+    },
+    {
+      "name": "a deleted mockup still keeps its descriptor until it is purged",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "mockup",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "screens": [
+              {
+                "markup": "<img src=\"colab-attachment:00000001-0000-4000-8000-000000000000\" alt=\"Step\">"
+              }
+            ]
+          },
+          "deleted": 5
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": [
+        "00000001-0000-4000-8000-000000000000"
+      ]
     },
     {
       "name": "a page with no descriptors keeps none",

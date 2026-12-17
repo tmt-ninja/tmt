@@ -4454,6 +4454,39 @@ const SCREENS = [
   { markup: '<main><h1>Phone</h1></main>', label: 'Phone', preset: '390' },
 ];
 
+test("each mockup screen shows the page's attached images, read through the page's own list (#8036)", async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  // A short reference and a full ID, one per screen: both name descriptors this page holds.
+  await mountMockup(page, {
+    layout: 'grid',
+    screens: [
+      { markup: '<img src="colab-attachment:a1b2c3d4" alt="Step 1">', label: 'Step 1' },
+      {
+        markup: '<img src="colab-attachment:b2c3d4e5-0000-4000-8000-000000000002" alt="Step 2">',
+        label: 'Step 2',
+      },
+    ],
+  });
+  await page.evaluate(() => window.releaseMockup());
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  const shown = (index: number, name: string) =>
+    mock.locator(`[data-screen="${index}"]`).frameLocator('iframe').getByRole('img', { name });
+  for (const [index, name] of [
+    [0, 'Step 1'],
+    [1, 'Step 2'],
+  ] as const) {
+    await expect(shown(index, name)).toBeVisible();
+    await expect
+      .poll(() => shown(index, name).evaluate((node) => (node as HTMLImageElement).naturalWidth))
+      .toBe(320);
+  }
+});
+
 test('a carousel of screens draws the shown one, the next when reached, and full screen moves between them (#7449)', async ({
   page,
 }) => {
