@@ -181,3 +181,27 @@ TMT does not rely on that guard: an `Interrupt` that carries `agent_id` or
 `agent_type` is not decoded as activity. The turn-end decoder still recognizes it,
 so its hook stays silent and writes no activity. The output schema allows only
 `systemMessage`; the TMT observer prints nothing.
+
+## Working state (#8040)
+
+`claude-working.jsonl`, `codex-working.jsonl` and `agy-working.jsonl` are **real,
+minimized by tui-claude-2** on 2026-12-18 from this project's own sessions: Claude Code
+(claude-opus-5-5), codex-cli 0.178.0 and agy 1.5.29. Each file is one turn's structural
+lines only. Every text, tool argument and tool result value is replaced with `<redacted>`.
+IDs are replaced by consistent synthetic IDs that preserve equality. Timestamps, record
+types, tool names, roles, phases and statuses are kept verbatim.
+
+- **Claude:** the prompt, a main-chain assistant `text` line, then a `tool_use` line with
+  the same `message.id` (one content block per line), the matching `tool_result`, and the
+  final `text` line. Preamble is a `text` block followed by a `tool_use` in the same turn.
+  A running tool is a `tool_use` without a `tool_result` of the same id.
+- **Codex:** the rollout's first five and last eight turn lines. They show
+  `response_item` / `message` with `phase: "commentary"` (preamble) and `"final_answer"`,
+  `custom_tool_call` / `custom_tool_call_output` paired by `call_id`, and `task_complete`.
+  In 0.178.0 the only custom tool in this session is `exec`, whose `input` is a JavaScript
+  program that calls `tools.<name>(...)` (`exec_command`, `apply_patch`, `write_stdin`).
+  Codex says its rollout is not a stable interface.
+- **agy:** `USER_INPUT`, then a `PLANNER_RESPONSE` with both `content` (preamble) and
+  `tool_calls` (`name`, `args`), `GENERIC` step results, and a final `PLANNER_RESPONSE`
+  with `content` only. A running tool is a `PLANNER_RESPONSE` tool call with no later
+  step result. In the local transcripts, 24 records in 3 files carry text with a tool call.

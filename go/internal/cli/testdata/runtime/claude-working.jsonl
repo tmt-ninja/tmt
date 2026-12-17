@@ -1,0 +1,5 @@
+{"type":"user","isSidechain":false,"uuid":"uuid_0001","timestamp":"2026-12-17T15:37:09.558Z","message":{"role":"user","content":"<redacted>"}}
+{"type":"assistant","isSidechain":false,"uuid":"uuid_0003","timestamp":"2026-12-17T15:37:34.882Z","message":{"role":"assistant","content":[{"type":"text","text":"<redacted>"}],"id":"msg_0002"}}
+{"type":"assistant","isSidechain":false,"uuid":"uuid_0005","timestamp":"2026-12-17T15:37:35.886Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0004","name":"Bash","input":{"command":"<redacted>","description":"<redacted>"}}],"id":"msg_0002"}}
+{"type":"user","isSidechain":false,"uuid":"uuid_0006","timestamp":"2026-12-17T15:37:36.052Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_0004","content":"<redacted>"}]}}
+{"type":"assistant","isSidechain":false,"uuid":"uuid_0008","timestamp":"2026-12-17T15:41:00.640Z","message":{"role":"assistant","content":[{"type":"text","text":"<redacted>"}],"id":"msg_0007"}}
