@@ -1900,14 +1900,22 @@ a.tmt-block-mention:focus-visible {
   flex: 1;
 }
 .tmt-block-question-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-caption-size);
+  line-height: var(--tmt-ui-caption-line-height);
+}
+.tmt-block-question-status-mark {
+  display: inline-block;
+  line-height: 1;
 }
 
 .tmt-block-question-eyebrow[data-control] {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  justify-content: flex-start;
   gap: 4px 8px;
 }
 

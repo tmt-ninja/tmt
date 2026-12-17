@@ -816,19 +816,56 @@ test('a CSS-only draft refresh keeps the frame and falls back when component cod
     await expect(content).toHaveCSS('color', 'rgb(10, 11, 12)');
     await expect(iframe).toHaveAttribute('data-render-id', before!);
   }
+  // Unused component code edits stay applied without a remount under tree-shaking (#8043).
   expect(
     await page.evaluate(async () => {
       const state = (window as any).draftProbe;
       state.bundle = {
         ...state.bundle,
         components: state.bundle.components.map((component: any, index: number) =>
-          index ? component : { ...component, code: `${component.code}\n// changed` },
+          index ? component : { ...component, code: `${component.code}\n// unused-changed` },
         ),
       };
       return state.handle.refreshDesign(
         '<meta name="tmt-ds" content="tmt-gui"><p class="refresh-test">Hello</p>',
       );
     }),
+  ).toBe('applied');
+  // Editing the code of a component the page actually uses falls back to a remount.
+  expect(
+    await page.evaluate(async (initial) => {
+      const { mountRenderer } = await import('/src/renderer.ts' as string);
+      const usedHost = document.createElement('div');
+      usedHost.id = 'probe-used';
+      document.body.prepend(usedHost);
+      let current: any = initial;
+      const usedSource = '<meta name="tmt-ds" content="tmt-gui"><tmt-ui-button>Hi</tmt-ui-button>';
+      let markReady!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        markReady = resolve;
+      });
+      const handle = await mountRenderer(usedHost, usedSource, {
+        signal: new AbortController().signal,
+        onState: (value: string) => {
+          if (value === 'ready') markReady();
+        },
+        designSystem: {
+          release: async () => undefined,
+          draft: async () => current,
+          watch: () => () => {},
+        },
+      });
+      await ready;
+      current = {
+        ...current,
+        components: current.components.map((component: any) =>
+          component.tag === 'tmt-ui-button'
+            ? { ...component, code: `${component.code}\n// changed` }
+            : component,
+        ),
+      };
+      return handle.refreshDesign(usedSource);
+    }, bundle),
   ).toBe('remount');
 });
 

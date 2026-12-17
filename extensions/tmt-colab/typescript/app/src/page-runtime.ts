@@ -137,13 +137,14 @@ export async function loadRuntime(
   baseUri: string,
   names: readonly string[] = ['base'],
   mockup?: MockupTailwind,
+  { utilities = true }: { utilities?: boolean } = {},
 ): Promise<PageRuntime> {
   const wanted = runtimePin.chunks.filter(
     (chunk) => chunk.name === 'base' || names.includes(chunk.name),
   );
   const react = wanted.some((chunk) => chunk.name === 'react');
   const [style, ...scripts] = await Promise.all([
-    mockup ? '' : pinnedText(baseUri, runtimePin.theme),
+    mockup || !utilities ? '' : pinnedText(baseUri, runtimePin.theme),
     ...wanted.map((chunk) =>
       chunk.name === 'base' || chunk.name === 'react'
         ? pinnedText(baseUri, chunk)
@@ -151,7 +152,7 @@ export async function loadRuntime(
     ),
   ]);
   return Object.freeze({
-    style: tailwindSource(style!, react, mockup),
+    style: utilities ? tailwindSource(style!, react, mockup) : '',
     scripts: Object.freeze(scripts.filter((script): script is string => script !== undefined)),
   });
 }

@@ -88,6 +88,16 @@ export function scrollerOf(node: Element): Element | null {
 /** How long the page must stop scrolling before a frame starts. */
 const SCROLL_SETTLE_MS = 150;
 
+/** Whether a captured scroll event scrolls the page rather than a mockup carousel well (#8043). */
+export function isPageScroll(target: EventTarget | null): boolean {
+  return !(
+    target &&
+    typeof (target as { classList?: { contains?(name: string): boolean } }).classList?.contains ===
+      'function' &&
+    (target as Element).classList.contains('tmt-block-mockup-well')
+  );
+}
+
 /** Whether no scroll has happened for a moment; `resume` runs once the page settles. */
 function scrollSettled(): (resume: () => void) => boolean {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,9 +113,12 @@ function scrollSettled(): (resume: () => void) => boolean {
     if (!listening && typeof document !== 'undefined') {
       listening = true;
       // Scroll events do not bubble; capturing on the document hears every scroller.
+      // Horizontal carousel sliding inside a mockup well does not scroll the page, so it never
+      // holds the start queue for 150ms.
       document.addEventListener(
         'scroll',
-        () => {
+        (event) => {
+          if (!isPageScroll(event.target)) return;
           clearTimeout(timer);
           timer = setTimeout(settle, SCROLL_SETTLE_MS);
         },
@@ -182,6 +195,6 @@ export const mockupStarts: StartQueue = createStartQueue(
       (root, report) => new IntersectionObserver(report, { root, rootMargin: '600px 0px' }),
     );
   },
-  () => (globalThis.matchMedia?.('(max-width: 600px)').matches ? 1 : 2),
+  () => (globalThis.matchMedia?.('(max-width: 600px)').matches ? 2 : 4),
   scrollSettled(),
 );

@@ -169,8 +169,9 @@ export interface RenderSnapshot {
 /** SHA-256 of the exact source UTF-8 bytes, which bind and every in-place update carry. */
 async function digestSource(source: string): Promise<string> {
   // Encoding a large page can take a full frame. Start it in a separate task from React's
-  // update/commit so its cost cannot turn the preceding page update into a long task.
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  // update/commit so its cost cannot turn the preceding page update into a long task. Small
+  // sources (such as mockup blocks) hash in under a millisecond and skip the timer hop.
+  if (source.length > 65_536) await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const bytes = new TextEncoder().encode(source);
   if (bytes.byteLength > MAX_RENDER_SOURCE_BYTES) throw new Error('Page exceeds preview limit');
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -414,6 +415,42 @@ export async function mountRenderer(
   // Keep the old layout while the replacement loads, so the browser does not
   // clamp the window offset to a temporary viewport-high document.
   const previousHeight = host.querySelector('iframe')?.getBoundingClientRect().height;
+  // Start design-system and runtime resolution before awaiting the source digest so they overlap.
+  const base = rendererBase();
+  const designSystem = loadDesignSystem(source, options.designSystem).catch(() =>
+    noticeFrame('unknown-release'),
+  );
+  const react = wantsReact(source);
+  const utilities = wantsUtilities(source);
+  const needsDesign = namesDesignSystem(source) || writesDesignSystemTags(source);
+  // The base starts loading at once; the chunks follow from the verified design system (#6085).
+  // A script-free mockup/page that writes zero design-system component tags skips React (and skips
+  // the entire runtime when it also uses no Tailwind utilities, #8043).
+  const runtime: Promise<PageRuntime | undefined> | undefined =
+    react || needsDesign
+      ? designSystem.then((ds) => {
+          const dsChunks = ds?.runtimeChunks ?? [];
+          const needsChunks = react || dsChunks.length > 0;
+          const needsTailwind =
+            !options.mockupTheme || react || utilities || ds?.componentsUseUtilities === true;
+          if (!needsChunks && !needsTailwind && (!ds || ds.script === '')) return undefined;
+          return loadRuntime(
+            base,
+            [...(react ? ['react'] : []), ...dsChunks],
+            options.mockupTheme
+              ? ds?.tailwindTheme
+                ? { system: ds.tailwindTheme }
+                : {}
+              : undefined,
+            { utilities: needsTailwind },
+          );
+        })
+      : utilities
+        ? loadRuntime(base, undefined, options.mockupTheme ? {} : undefined)
+        : undefined;
+  const needsRuntime = react || needsDesign;
+  // Awaited when the frame loads; a failure meanwhile is not an unhandled rejection.
+  runtime?.catch(() => {});
   const snapshot = await captureRender(source);
   let appliedSource = source;
   options.signal.throwIfAborted();
@@ -1866,27 +1903,6 @@ export async function mountRenderer(
   // A page that may use Tailwind utilities gets the runtime's base, which compiles them (#6077); one
   // that asks for React, or runs design-system components, also gets React and the chunks they
   // need. Any other page binds as before, with no compiler to load or run.
-  const base = rendererBase();
-  // A page that pins a design system runs its components on the page runtime, so it loads both.
-  const designSystem = loadDesignSystem(source, options.designSystem).catch(() =>
-    noticeFrame('unknown-release'),
-  );
-  const react = wantsReact(source);
-  const needsRuntime = react || namesDesignSystem(source) || writesDesignSystemTags(source);
-  // The base starts loading at once; the chunks follow from the verified design system (#6085).
-  const runtime = needsRuntime
-    ? designSystem.then((ds) =>
-        loadRuntime(
-          base,
-          [...(react ? ['react'] : []), ...(ds?.runtimeChunks ?? [])],
-          options.mockupTheme ? (ds?.tailwindTheme ? { system: ds.tailwindTheme } : {}) : undefined,
-        ),
-      )
-    : wantsUtilities(source)
-      ? loadRuntime(base, undefined, options.mockupTheme ? {} : undefined)
-      : undefined;
-  // Awaited when the frame loads; a failure meanwhile is not an unhandled rejection.
-  runtime?.catch(() => {});
   /** Whether the bound frame carries the runtime's compiler. */
   let compiled = false;
   frame.onload = async () => {
@@ -1919,10 +1935,10 @@ export async function mountRenderer(
         }
       }
     if (stopped) return;
-    compiled = bundle !== undefined;
+    compiled = bundle !== undefined && bundle.style !== '';
     // Parts still to paint: their arrival is not viewport-coupled growth until they settle.
     // A grace timer from an earlier render must not settle this one early.
-    if (bundle && ds) {
+    if (bundle && ds && ds.script !== '') {
       clearTimeout(settleTimer);
       settleTimer = undefined;
       settled = false;
@@ -1937,7 +1953,9 @@ export async function mountRenderer(
         ...(options.inlinePreview ? { inlinePreview: true } : {}),
         ...(fitting ? { mockupFit: true } : {}),
         ...(bundle ? { runtime: bundle } : {}),
-        ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
+        ...(ds && (bundle || ds.script === '')
+          ? { ds: { script: ds.script, style: ds.style } }
+          : {}),
       },
       '*',
       [channel.port2],

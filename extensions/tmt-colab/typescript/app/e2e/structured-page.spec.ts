@@ -5152,8 +5152,11 @@ for (const [width, theme] of [
           questionId: '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b',
         },
       ]);
-    // The recorded answer folds the question to its answered line.
-    await expect(question.getByRole('button', { name: /先做哪個區塊？.*圖片/ })).toBeVisible();
+    // The recorded answer stays in place at the card's height with Change answer, never folding
+    // or shifting blocks below (#8043).
+    await expect(question.getByRole('button', { name: 'Change answer' })).toBeVisible();
+    await expect(question.getByLabel('圖片', { exact: true })).toBeChecked();
+    await expect(question.getByLabel('圖片', { exact: true })).toBeDisabled();
     await page.mouse.move(0, 0);
     await question.screenshot({
       path: capturePath(`structured-question-${width}-${theme}-answered.png`),
@@ -5685,9 +5688,9 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
     .toContainEqual(expect.objectContaining({ questionId: id }));
   // Opened again to change it, the form holds the answer given, so adding a choice keeps the
   // first (#6749).
-  const strip = block.locator('.tmt-block-question-answered');
-  await expect(strip).toContainText('圖片');
-  await strip.click();
+  const change = block.getByRole('button', { name: 'Change answer' });
+  await expect(change).toBeVisible();
+  await change.click();
   await expect(card.getByLabel('圖片', { exact: true })).toBeChecked();
   await expect(card.getByLabel('表格', { exact: true })).not.toBeChecked();
   await card.getByLabel('表格', { exact: true }).check();
@@ -6548,9 +6551,231 @@ for (const kind of ['single', 'multiple', 'short'] as const) {
     await expect
       .poll(() => page.evaluate(() => window.answers()))
       .toContainEqual(expect.objectContaining({ questionId: QUESTION }));
-    await block
-      .getByRole('button', { name: kind === 'short' ? /Ship Friday/ : /先做哪個區塊？.*問題/ })
-      .click();
+    await block.getByRole('button', { name: 'Change answer' }).click();
     await expect(answer).toBeFocused();
   });
 }
+
+test('answering and re-answering a question block causes zero layout shift (#8043)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    const scope = globalThis as {
+      __cls8043?: number;
+      __shifts8043?: number;
+      __sources8043?: string[];
+    };
+    scope.__cls8043 = 0;
+    scope.__shifts8043 = 0;
+    scope.__sources8043 = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as (PerformanceEntry & {
+        value: number;
+        hadRecentInput: boolean;
+        sources?: Array<{
+          node?: Element | null;
+          previousRect?: DOMRectReadOnly;
+          currentRect?: DOMRectReadOnly;
+        }>;
+      })[]) {
+        scope.__shifts8043! += entry.value;
+        if (!entry.hadRecentInput) scope.__cls8043! += entry.value;
+        for (const source of entry.sources ?? []) {
+          const el = source.node;
+          const label = el
+            ? `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).trim().replace(/\s+/g, '.')}` : ''}`
+            : 'unknown';
+          const p = source.previousRect;
+          const c = source.currentRect;
+          scope.__sources8043!.push(
+            `${label} (${p?.x.toFixed(1)},${p?.y.toFixed(1)} ${p?.width.toFixed(1)}x${p?.height.toFixed(1)} -> ${c?.x.toFixed(1)},${c?.y.toFixed(1)} ${c?.width.toFixed(1)}x${c?.height.toFixed(1)})`,
+          );
+        }
+      }
+    }).observe({ type: 'layout-shift', buffered: true });
+  });
+  await servePageRuntime(page);
+  const host = await mountFixture(page, 'spec');
+  const question = host.locator(`[data-block-id="${QUESTION}"]`);
+  await expect(question.getByRole('group', { name: '先做哪個區塊？' })).toBeVisible();
+  await question.scrollIntoViewIfNeeded();
+  await expect(host.locator('[data-block-id="mock"] .tmt-block-mockup-frame')).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+  await expect(host.locator('[data-block-id="pics"] img').first()).toBeVisible();
+
+  const boxes = () =>
+    page.evaluate((qId) => {
+      const result: Record<string, { top: number; bottom: number; height: number }> = {};
+      for (const id of ['live', qId, 'mock', 'pics', 'order']) {
+        const rect = document.querySelector(`[data-block-id="${id}"]`)!.getBoundingClientRect();
+        result[id] = {
+          top: Math.round(rect.top),
+          bottom: Math.round(rect.bottom),
+          height: Math.round(rect.height),
+        };
+      }
+      return result;
+    }, QUESTION);
+  const resetShifts = () =>
+    page.evaluate(() => {
+      const scope = globalThis as {
+        __cls8043?: number;
+        __shifts8043?: number;
+        __sources8043?: string[];
+      };
+      scope.__cls8043 = 0;
+      scope.__shifts8043 = 0;
+      scope.__sources8043 = [];
+    });
+  const shifts = () =>
+    page.evaluate(() => {
+      const scope = globalThis as {
+        __cls8043?: number;
+        __shifts8043?: number;
+        __sources8043?: string[];
+      };
+      return {
+        cls: scope.__cls8043 ?? 0,
+        total: scope.__shifts8043 ?? 0,
+        sources: scope.__sources8043 ?? [],
+      };
+    });
+
+  await resetShifts();
+  const before = await boxes();
+  await question.getByLabel('圖片', { exact: true }).check();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(question.getByRole('button', { name: 'Change answer' })).toBeVisible();
+  const afterEcho = await boxes();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+  const afterConfirm = await boxes();
+
+  expect(afterEcho).toEqual(before);
+  expect(afterConfirm).toEqual(before);
+  expect(await shifts()).toEqual({ cls: 0, total: 0, sources: [] });
+
+  // Change answer and re-send: still zero shift across open, Send, and server confirm.
+  await question.getByRole('button', { name: 'Change answer' }).click();
+  await question.getByLabel('Mockup', { exact: true }).check();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(question.getByRole('button', { name: 'Change answer' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(2);
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+  const afterReanswer = await boxes();
+
+  expect(afterReanswer).toEqual(before);
+  expect(await shifts()).toEqual({ cls: 0, total: 0, sources: [] });
+});
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`a reloaded answered question renders compact during discussionPending and never shifts on confirm or re-answer (#8043) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.addInitScript(() => {
+      const scope = globalThis as { __cls8043?: number; __shifts8043?: number };
+      scope.__cls8043 = 0;
+      scope.__shifts8043 = 0;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & {
+          value: number;
+          hadRecentInput: boolean;
+        })[]) {
+          scope.__shifts8043! += entry.value;
+          if (!entry.hadRecentInput) scope.__cls8043! += entry.value;
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    await servePageRuntime(page);
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixture = '/test/structured-page-browser.tsx';
+      (await import(fixture)).mount('spec', {
+        questionAnswered: '圖片',
+        discussionPending: true,
+      });
+    });
+    const host = page.locator('#structured-page-fixture');
+    const question = host.locator(`[data-block-id="${QUESTION}"]`);
+    const strip = question.locator('.tmt-block-question-answered');
+    await expect(strip).toBeVisible();
+    await expect(strip).toContainText('圖片');
+    await question.scrollIntoViewIfNeeded();
+    await expect(
+      host.locator('[data-block-id="mock"] .tmt-block-mockup-frame'),
+    ).not.toHaveAttribute('aria-busy', 'true');
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: capturePath(`structured-question-${width}-${theme}-reloaded-answered.png`),
+    });
+
+    const boxes = () =>
+      page.evaluate((qId) => {
+        const result: Record<string, { top: number; bottom: number; height: number }> = {};
+        for (const id of ['live', qId, 'mock', 'pics', 'order']) {
+          const rect = document.querySelector(`[data-block-id="${id}"]`)!.getBoundingClientRect();
+          result[id] = {
+            top: Math.round(rect.top),
+            bottom: Math.round(rect.bottom),
+            height: Math.round(rect.height),
+          };
+        }
+        return result;
+      }, QUESTION);
+    const resetShifts = () =>
+      page.evaluate(() => {
+        const scope = globalThis as { __cls8043?: number; __shifts8043?: number };
+        scope.__cls8043 = 0;
+        scope.__shifts8043 = 0;
+      });
+    const shifts = () =>
+      page.evaluate(() => {
+        const scope = globalThis as { __cls8043?: number; __shifts8043?: number };
+        return { cls: scope.__cls8043 ?? 0, total: scope.__shifts8043 ?? 0 };
+      });
+
+    await resetShifts();
+    const whilePending = await boxes();
+    await page.evaluate(() => window.resolveDiscussion());
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    );
+    const afterResolved = await boxes();
+
+    expect(afterResolved).toEqual(whilePending);
+    expect(await shifts()).toEqual({ cls: 0, total: 0 });
+
+    // Expand the reloaded compact strip, then re-answer: zero shift on Send AND on server confirm.
+    await strip.click();
+    await expect(question.getByLabel('Mockup', { exact: true })).toBeVisible();
+    await resetShifts();
+    const beforeResend = await boxes();
+    await question.getByLabel('Mockup', { exact: true }).check();
+    await question.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(2);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    );
+    const afterResendConfirm = await boxes();
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: capturePath(`structured-question-${width}-${theme}-re-answer.png`),
+    });
+
+    expect(afterResendConfirm).toEqual(beforeResend);
+    expect(await shifts()).toEqual({ cls: 0, total: 0 });
+  });

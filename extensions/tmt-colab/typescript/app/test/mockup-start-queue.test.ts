@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import { createStartQueue, watchPerScroller } from '../src/mockup-start-queue.js';
+import { createStartQueue, isPageScroll, watchPerScroller } from '../src/mockup-start-queue.js';
 
 /** A queue over a hand-driven observer: `near` moves a node into or out of the start margin. */
 function queue(limit = 2) {
@@ -129,4 +129,12 @@ it('keeps one observer per scroller and drops it with its last node, so a remove
   watch.watch(a!);
   expect(made).toBe(3);
   expect([...alive.get(page)!]).toEqual([a]);
+});
+
+it('ignores horizontal mockup-well scroll events when gating page scroll settle (#8043)', () => {
+  const well = { classList: { contains: (name: string) => name === 'tmt-block-mockup-well' } };
+  const page = { classList: { contains: () => false } };
+  expect(isPageScroll(well as unknown as EventTarget)).toBe(false);
+  expect(isPageScroll(page as unknown as EventTarget)).toBe(true);
+  expect(isPageScroll(null)).toBe(true);
 });

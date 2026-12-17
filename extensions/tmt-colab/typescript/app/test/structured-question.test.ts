@@ -62,3 +62,51 @@ it('with no agent to ask, the block is an error that cannot send, never a blank 
   expect(markup).toContain(`<div role="alert">${text.questionNoRecipient}`);
   expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Send</);
 });
+
+it('renders answered and dismissed questions compact while discussionPending, then defers to verified state (#8043)', () => {
+  const answeredBlock: BlockRecord = {
+    ...question,
+    props: { ...question.props, state: 'answered', answer: 'A' },
+  };
+  const drawBlock = (block: BlockRecord, page: Partial<QuestionPage>) =>
+    renderToStaticMarkup(
+      createElement(StructuredPage, {
+        tree: new BlockTree([block]),
+        questionPage: {
+          title: 'Page',
+          threads: [],
+          discussion: {} as ThreadBinding,
+          blocked: false,
+          ...page,
+        },
+      }),
+    );
+  const pendingMarkup = drawBlock(answeredBlock, {
+    discussionPending: true,
+    threads: undefined,
+    questions: [entry({ id: '50000000-0000-4000-8000-000000000001', name: 'gui-lead' })],
+  });
+  expect(pendingMarkup).toContain('tmt-block-question-answered');
+  expect(pendingMarkup).toContain('Which first?');
+  expect(pendingMarkup).toContain('>A<');
+  expect(pendingMarkup).not.toContain('Waiting for your answer');
+
+  // Once discussion verification finishes without a verified answer, the open form takes over.
+  const verifiedOpen = drawBlock(answeredBlock, {
+    discussionPending: false,
+    threads: [],
+    questions: [entry({ id: '50000000-0000-4000-8000-000000000001', name: 'gui-lead' })],
+  });
+  expect(verifiedOpen).toContain('Waiting for your answer');
+  expect(verifiedOpen).not.toContain('tmt-block-question-answered');
+
+  const dismissedBlock: BlockRecord = {
+    ...question,
+    props: { ...question.props, state: 'dismissed' },
+  };
+  const pendingDismissed = drawBlock(dismissedBlock, {
+    discussionPending: true,
+    threads: undefined,
+  });
+  expect(pendingDismissed).toContain('tmt-block-question-dismissed');
+});

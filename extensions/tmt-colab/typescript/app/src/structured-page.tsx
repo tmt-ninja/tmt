@@ -938,7 +938,7 @@ function Blocks({
           event.target === event.currentTarget
         ) {
           const answer = event.currentTarget.querySelector<HTMLElement>(
-            '.tmt-block-question input:not(:disabled), .tmt-block-question textarea:not(:disabled), .tmt-block-question-answered',
+            '.tmt-block-question input:not(:disabled), .tmt-block-question textarea:not(:disabled), .tmt-block-question-change, .tmt-block-question-answered',
           );
           if (answer) {
             event.preventDefault();
@@ -1796,8 +1796,9 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
             onFitWidth={fitWidth}
             onFailed={() => setFailed(true)}
             onEscape={full ? closeFull : undefined}
-            // The full-screen view is in front of the person: a frame still waiting starts at once.
-            eager={full}
+            // Full screen and an explicit carousel/single screen switch are in front of the
+            // person: start at once without waiting in the page's queue.
+            eager={full || (several && mockupLayout(block) !== 'grid' && screen > 0)}
           />
         ))}
     </MockupBlock>

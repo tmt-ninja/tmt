@@ -96,6 +96,11 @@ function bootstrap() {
     window,
     ArrayBuffer,
     TextEncoder,
+    DOMParser: class {
+      parseFromString() {
+        return { querySelector: () => null };
+      }
+    },
     document: {
       open() {},
       close() {},
@@ -189,15 +194,33 @@ test('a bind without a runtime writes the head exactly as before', () => {
   ]);
 });
 test('a bind may carry the bundled runtime, written into the trusted head before the page', () => {
-  for (const extra of [{ runtime }, { runtime, layout: 'column' }]) {
+  const styled = { ...runtime, style: '@import "tailwindcss";' };
+  for (const extra of [{ runtime: styled }, { runtime: styled, layout: 'column' }]) {
     const frame = bootstrap();
     bound(frame, extra);
     expect(frame.writes).toEqual([
       '<!doctype html><html><head><script>window.__colabRenderStart();delete window.__colabRenderStart;</script>' +
-        '<style type="text/tailwindcss"></style><script>window.tmt = Object.freeze({});</script><script>window.ui = 1;</script>' +
+        '<style type="text/tailwindcss">@import "tailwindcss";</style><script>window.tmt = Object.freeze({});</script><script>window.ui = 1;</script>' +
         '<script>window.__colabRuntimeSeal?.();delete window.__colabRuntimeSeal;</script></head><body><p>Captured source</p></body></html>',
     ]);
   }
+  // Empty runtime.style omits the Tailwind style block so the compiler does not run (#8043).
+  const frame = bootstrap();
+  bound(frame, { runtime });
+  expect(frame.writes).toEqual([
+    '<!doctype html><html><head><script>window.__colabRenderStart();delete window.__colabRenderStart;</script>' +
+      '<script>window.tmt = Object.freeze({});</script><script>window.ui = 1;</script>' +
+      '<script>window.__colabRuntimeSeal?.();delete window.__colabRuntimeSeal;</script></head><body><p>Captured source</p></body></html>',
+  ]);
+  // Tokens-only design system (empty script) binds without the JS runtime (#8043).
+  const tokensOnly = bootstrap();
+  bound(tokensOnly, { ds: { script: '', style: '@layer tmt-ui{:root{--a:1}}' } });
+  expect(tokensOnly.writes).toHaveLength(1);
+  expect(tokensOnly.writes[0]).toContain(
+    '<style data-colab-design-style>@layer tmt-ui{:root{--a:1}}</style></head>',
+  );
+  expect(tokensOnly.writes[0]).not.toContain('<style type="text/tailwindcss">');
+  expect(tokensOnly.writes[0]).not.toContain('__colabRuntimeSeal');
 });
 test('a bind rejects any binary runtime field, including the old renderer envelope', () => {
   const invalid = [

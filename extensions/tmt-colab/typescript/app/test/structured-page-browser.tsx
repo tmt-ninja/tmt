@@ -530,6 +530,8 @@ const LAYOUT_PAGE: BlockRecord[] = (() => {
 declare global {
   interface Window {
     releaseMockup(): void;
+    /** Releases a held discussionPending state so verified threads appear (#8043). */
+    resolveDiscussion(): void;
     /** The scripted agent: one exact replacement in a block's text, as `block text --find`. */
     agentReplace(id: string, find: string, replacement: string): void;
     /** The serve's text for a block now. */
@@ -652,6 +654,10 @@ export function mount(
     mockups?: { id: string; props: Record<string, unknown> }[];
     /** The spec page's mockup, and the mockups after it, open the page (the perf table's open). */
     mockupsFirst?: boolean;
+    /** Pre-seed the spec page's question block as already answered (display props + verified thread). */
+    questionAnswered?: string;
+    /** Start with `discussionPending: true` until `window.resolveDiscussion()` is called. */
+    discussionPending?: boolean;
     copyBlockLink?: boolean;
   } = {},
 ) {
@@ -707,6 +713,12 @@ export function mount(
       b.id === QUESTION_ID
         ? { ...b, props: { ...b.props, kind, choices: kind === 'short' ? [] : b.props.choices } }
         : b,
+    );
+  }
+  if (options.questionAnswered) {
+    const answer = options.questionAnswered;
+    blocks = blocks.map((b) =>
+      b.id === QUESTION_ID ? { ...b, props: { ...b.props, state: 'answered', answer } } : b,
     );
   }
   // Each change is a new view with the next local order, as `PageView.seq` gives it.
@@ -812,13 +824,56 @@ export function mount(
   };
   // The page's discussion: an answer is a comment on its own thread, bound to the question, which
   // the page then shows as a verified record (as the serve's discussion read does).
-  let threads: ThreadView[] = [];
+  const scope = { spaceId: 'a'.repeat(32), pageId: '1'.repeat(32), epoch: '1' };
+  let threads: ThreadView[] = options.questionAnswered
+    ? ([
+        {
+          version: 1,
+          ...scope,
+          senderDevice: 'device-1',
+          deviceName: 'You',
+          revision: '1',
+          at: String(Date.now()),
+          deleted: false,
+          kind: 'thread',
+          threadId: 'answered-thread-1',
+          createdAt: String(Date.now()),
+          anchor: { exact: '先做哪個區塊？', prefix: '', suffix: '' },
+          resolved: false,
+          ref: { writer: 'device-1', id: 'answered-thread-1' },
+          comments: [
+            {
+              version: 1,
+              ...scope,
+              senderDevice: 'device-1',
+              deviceName: 'You',
+              revision: '1',
+              at: String(Date.now()),
+              deleted: false,
+              kind: 'comment',
+              deviceAuthor: true,
+              sequence: '1',
+              thread: { writer: 'device-1', id: 'answered-thread-1' },
+              body: `Answer to “先做哪個區塊？”: ${options.questionAnswered}\nPage: 區塊編輯器`,
+              messageId: 'answered-msg-1',
+              ref: { writer: 'device-1', id: 'answered-msg-1' },
+              questionId: QUESTION_ID,
+            },
+          ],
+        },
+      ] as unknown as ThreadView[])
+    : [];
   const threadListeners = new Set<(next: ThreadView[]) => void>();
+  let discussionPendingState = options.discussionPending === true;
+  const discussionPendingListeners = new Set<(pending: boolean) => void>();
+  window.resolveDiscussion = () => {
+    discussionPendingState = false;
+    for (const listener of discussionPendingListeners) listener(false);
+  };
   window.answers = () =>
     threads.flatMap((thread) =>
       thread.comments.map(({ body, questionId }) => ({ body, ...(questionId && { questionId }) })),
     );
-  const scope = { spaceId: 'a'.repeat(32), pageId: '1'.repeat(32), epoch: '1' };
   const discussion = {
     deviceId: 'device-1',
     scope,
@@ -1226,6 +1281,11 @@ export function mount(
       return () => void blockedListeners.delete(setBlocked);
     }, []);
     const [pageThreads, setPageThreads] = useState(threads);
+    const [pendingDiscussion, setPendingDiscussion] = useState(discussionPendingState);
+    useEffect(() => {
+      discussionPendingListeners.add(setPendingDiscussion);
+      return () => void discussionPendingListeners.delete(setPendingDiscussion);
+    }, []);
     const [listed, setListed] = useState(descriptors);
     useEffect(() => {
       descriptorListeners.add(setListed);
@@ -1358,7 +1418,8 @@ export function mount(
                 agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
                 attribution: { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 },
               },
-              threads: pageThreads,
+              threads: pendingDiscussion ? undefined : pageThreads,
+              discussionPending: pendingDiscussion,
               discussion,
               blocked: false,
               ...(options.recipients && {

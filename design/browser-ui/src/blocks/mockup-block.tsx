@@ -886,8 +886,16 @@ function MockupStage({
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
-    // A frame holds its own overlays and reports its own size: nothing deep in the stage to watch.
-    if (!measure) return () => observer.disconnect();
+    // A frame holds its own overlays and reports its own size: watch only its busy state so a
+    // height reported before `aria-busy` clears still sizes the stage once the frame is ready (#8043).
+    if (!measure) {
+      const busyObserver = new MutationObserver(update);
+      busyObserver.observe(node, { subtree: true, attributeFilter: ['aria-busy'] });
+      return () => {
+        observer.disconnect();
+        busyObserver.disconnect();
+      };
+    }
     // Any change deep in the stage can change its content's width or height, or open an overlay in
     // the stage's portal beside the content.
     const mutations = new MutationObserver(update);

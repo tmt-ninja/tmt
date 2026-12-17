@@ -7,7 +7,7 @@
  * below supports runtimes 2 through 5 and ships with the app, never in a bundle.
  */
 
-import { runtimeChunkNames, runtimeHasLibraries } from './runtime-chunks.js';
+import { runtimeChunkNames, runtimeHasLibraries, usedComponents } from './runtime-chunks.js';
 import {
   checkElements,
   findingText,
@@ -91,6 +91,8 @@ export interface FrameDesignSystem {
   /** The page runtime's chunks this page needs (#6085), from the verified bundle; the base alone
    * when absent. */
   readonly runtimeChunks?: readonly string[];
+  /** Whether any component active on this page references utility classes in its code (#8043). */
+  readonly componentsUseUtilities?: boolean;
   /** A mockup's Tailwind layer of the system's own tokens (#7828), from the verified bundle. */
   readonly tailwindTheme?: string;
 }
@@ -255,12 +257,23 @@ export function noticeFrame(
 export function frameDesignSystem(
   bundle: DesignSystemBundle,
   pin: DesignSystemPin = { system: bundle.system },
+  subset?: readonly DesignSystemComponent[],
 ): FrameDesignSystem {
   if (!supportsRuntime(bundle.runtime)) throw new Error('Unsupported design system runtime');
   validateCapabilities(bundle);
   validateLibraryManifest(bundle);
+  const components = subset ?? bundle.components;
+  const size = (text: string) => new TextEncoder().encode(text).byteLength;
+  if (components.length === 0) {
+    const style = `@layer tmt-ui{${bundle.tokensCss}}`;
+    if (closes(style, 'style'))
+      throw new Error('A design system bundle may not end its own element');
+    if (size(style) > DS_STYLE_BYTES)
+      throw new Error('A design system bundle is over the frame caps');
+    return { script: '', style };
+  }
   const meta = JSON.stringify(
-    bundle.components.map(({ tag, props, slots, parts, data, uiParts, libraries }) => ({
+    components.map(({ tag, props, slots, parts, data, uiParts, libraries }) => ({
       tag,
       props,
       slots,
@@ -272,23 +285,19 @@ export function frameDesignSystem(
   ).replace(/</g, '\\u003c');
   // An element is only its rendered component's host, except at the top of the page: there it is
   // the box the frame's column rules (width, inset) apply to, so it stands on the column with the text.
-  const tags = bundle.components.map(({ tag }) => tag).join(',');
-  const hasPageList = bundle.components.some((component) =>
-    component.parts?.includes('PageListTable'),
-  );
+  const tags = components.map(({ tag }) => tag).join(',');
+  const hasPageList = components.some((component) => component.parts?.includes('PageListTable'));
   const hasDataTable =
-    hasPageList || bundle.components.some((component) => component.uiParts?.includes('DataTable'));
-  const hasRichInput = bundle.components.some((component) =>
-    component.uiParts?.includes('RichInput'),
-  );
-  const hasBlocks = bundle.components.some((component) =>
+    hasPageList || components.some((component) => component.uiParts?.includes('DataTable'));
+  const hasRichInput = components.some((component) => component.uiParts?.includes('RichInput'));
+  const hasBlocks = components.some((component) =>
     component.uiParts?.some((part) => BLOCK_UI_PARTS.includes(part)),
   );
-  const hasEditorial = bundle.components.some((component) =>
+  const hasEditorial = components.some((component) =>
     component.uiParts?.includes('BrowserEditorial'),
   );
-  const hasTree = bundle.components.some((component) => component.uiParts?.includes('BrowserTree'));
-  const hasDocumentTabs = bundle.components.some((component) =>
+  const hasTree = components.some((component) => component.uiParts?.includes('BrowserTree'));
+  const hasDocumentTabs = components.some((component) =>
     component.uiParts?.includes('BrowserDocumentTabs'),
   );
   const workParts = new Set([
@@ -299,11 +308,11 @@ export function frameDesignSystem(
     'WorkFieldChips',
     'WorkNextLine',
   ]);
-  const hasWork = bundle.components.some((component) =>
+  const hasWork = components.some((component) =>
     component.uiParts?.some((part) => workParts.has(part)),
   );
   const sharedCss = `${hasWork ? workCss : ''}\n${hasPageList ? pageListCss : ''}\n${hasDataTable ? dataTableCss : ''}\n${hasRichInput ? richInputCss : ''}\n${hasBlocks ? blocksCss : ''}\n${hasEditorial ? editorialCss : ''}\n${hasTree ? treeCss : ''}\n${hasDocumentTabs ? documentTabsCss : ''}`;
-  const style = `@layer tmt-ui{${bundle.tokensCss}\n:where(${tags}){display:contents}body>:where(${tags}){display:block}\n${sharedCss}\n${bundle.components.map(({ css }) => css).join('\n')}}`;
+  const style = `@layer tmt-ui{${bundle.tokensCss}\n:where(${tags}){display:contents}body>:where(${tags}){display:block}\n${sharedCss}\n${components.map(({ css }) => css).join('\n')}}`;
   const prefix = JSON.stringify(bundle.prefix).replace(/</g, '\\u003c');
   const pagePin = JSON.stringify({
     system: pin.system,
@@ -357,7 +366,7 @@ const declaredLibraries = names => freezeEntries(names.map(name => [name, ${inst
   const script = `(()=>{const t=window.tmt;const meta=${meta},prefix=${prefix},pagePin=Object.freeze(${pagePin});
 if(!t||!t.React||!t.html||!t.createRoot)return;
 ${installedLibraries}
-const factories=[${bundle.components.map(({ code }) => `(function(){${code}})()`).join(',')}];
+const factories=[${components.map(({ code }) => `(function(){${code}})()`).join(',')}];
 const React=t.React,cn=(...parts)=>parts.filter(Boolean).join(' ');
 const Unavailable=()=>React.createElement('span',{role:'status','data-tmt-part-unavailable':''},'Part unavailable');
 ${libraries}
@@ -374,7 +383,6 @@ for(const slot of spec.slots){const nodes=this.slots[slot];if(nodes&&nodes.lengt
 this.root.render(React.createElement(Painted,{el:this},React.createElement(Component,props)));}});});})();`;
   if (closes(script, 'script') || closes(style, 'style'))
     throw new Error('A design system bundle may not end its own element');
-  const size = (text: string) => new TextEncoder().encode(text).byteLength;
   if (size(script) > DS_SCRIPT_BYTES || size(style) > DS_STYLE_BYTES)
     throw new Error('A design system bundle is over the frame caps');
   return { script, style };
@@ -456,18 +464,33 @@ export function followedSystem(source: string): string | undefined {
 const usesDocsChrome = (source: string) => /\btmt-design-docs\b/.test(source);
 const docsChrome = () => import('./design-docs-chrome.js').then((module) => module.default);
 
-/** The frame's script and style for a bundle and pin, built once per bundle (#7449): a page of
- * mockups on one system builds them once, not once per frame. A draft that changes is a new bundle,
- * so it is built again, and an old bundle's entry goes with it. */
+/** The frame's script and style for a bundle, pin and component subset, built once per bundle
+ * (#7449, #8043): a page of mockups on one system builds each used subset once, not once per
+ * frame. A draft that changes is a new bundle, so it is built again, and an old bundle's entry
+ * goes with it. */
 const framed = new WeakMap<DesignSystemBundle, Map<string, FrameDesignSystem>>();
-function framedOnce(bundle: DesignSystemBundle, pin: DesignSystemPin): FrameDesignSystem {
-  const key = JSON.stringify([pin.system, pin.lock?.version, pin.lock?.hash]);
+function framedOnce(
+  bundle: DesignSystemBundle,
+  pin: DesignSystemPin,
+  subset?: readonly DesignSystemComponent[],
+): FrameDesignSystem {
+  const key = JSON.stringify([
+    pin.system,
+    pin.lock?.version,
+    pin.lock?.hash,
+    subset ? subset.map((component) => component.tag) : '*',
+  ]);
   let byPin = framed.get(bundle);
   if (!byPin) framed.set(bundle, (byPin = new Map()));
   let frame = byPin.get(key);
-  if (!frame) byPin.set(key, (frame = frameDesignSystem(bundle, pin)));
+  if (!frame) byPin.set(key, (frame = frameDesignSystem(bundle, pin, subset)));
   return frame;
 }
+
+const COMPONENT_UTILITY_CLASS = /\bclass(?:Name)?\b/;
+const componentUsesUtilities = (component: DesignSystemComponent) =>
+  COMPONENT_UTILITY_CLASS.test(component.code);
+const isScriptedPage = (source: string) => /<script|\bon[a-z]+\s*=/i.test(source);
 
 /** The frame's design system for a page, or undefined when it needs none: the components of the
  * draft or locked release, the page check's findings, or the notice that they cannot be used. */
@@ -522,24 +545,27 @@ export async function loadDesignSystem(
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle) return noticeFrame(bundle.failure, bundle.detail);
   if (!runtimeHasLibraries(bundle.libraries)) return noticeFrame('library-unavailable');
-  const frame = framedOnce(bundle, pin);
+  const tags = new Set(elements.map((element) => element.tag));
+  const subset = isScriptedPage(source)
+    ? undefined
+    : usedComponents(bundle.components, bundle.prefix, tags);
+  const activeComponents = subset ?? bundle.components;
+  const frame = framedOnce(bundle, pin, subset);
   const findings = findingsScript(checkPageElements(elements, pin, bundle as unknown as Bundle));
   // In the system's layer, after its own rules, as the tmt GUI's bundle carried them before.
   const docs = usesDocsChrome(source) ? await docsChrome() : '';
   return {
     style: docs ? `${frame.style}\n@layer tmt-ui{${docs}}` : frame.style,
     script: `${frame.script}${findings}`,
-    pageViewTags: bundle.components
+    pageViewTags: activeComponents
       .filter((component) => component.parts?.includes('PageListTable'))
       .map((component) => component.tag),
-    pageDataTags: bundle.components
+    pageDataTags: activeComponents
       .filter((component) => component.data?.includes('page'))
       .map((component) => component.tag),
-    runtimeChunks: runtimeChunkNames(
-      bundle.components,
-      bundle.prefix,
-      new Set(elements.map((element) => element.tag)),
-    ),
+    runtimeChunks:
+      activeComponents.length > 0 ? runtimeChunkNames(bundle.components, bundle.prefix, tags) : [],
+    componentsUseUtilities: activeComponents.some(componentUsesUtilities),
     tailwindTheme: tailwindThemeLayer(bundle.tokensCss),
   };
 }
