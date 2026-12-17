@@ -1907,7 +1907,10 @@ work through serve's control socket when running, or directly under the serve lo
 `/r/<prefix>/x/<extension>/`, inside the machine's route prefix, forwarding HTTP requests, static
 assets and WebSocket upgrades to the extension process over an owner-only local socket in the
 extension's data subtree, together with the device context. Remote owns Host, Origin and CSRF
-admission, framing and connection/body limits; the extension owns its responses, content security
+admission, framing and connection/body limits. A request to a non-public mount route or a door
+`-/` route (one that may carry the mount-space cookie) is 403 unless its `Sec-Fetch-Site` is
+absent, `same-origin`, or `none` on a GET without an upgrade; `same-site`, `cross-site` and
+repeated values refuse. The extension owns its responses, content security
 policy and headers. All mounted extensions share one browser origin and therefore one browser trust
 domain; mounting is limited to owner-installed extensions, and untrusted content renders only in
 sandboxed opaque-origin frames. There is no mount space at the door root: `/x/` answers 404 without
@@ -2106,8 +2109,9 @@ channel, and dispatch stays unreachable from them. They are siblings of the comp
 
 The range and interval are path segments because the edge target grammar admits no query string beyond its two
 fixed forms; any other path, a bare `/digest` or `/digest/savings`, a savings range without an interval, an unknown range or interval, another method or an upgrade is the
-generic 404 (a query string is refused by the edge before any session check). Cross-site
-`Sec-Fetch-Site` is 403. A request needs a live owner-device session (the mount-space cookie); the
+generic 404 (a query string is refused by the edge before any session check). A
+`Sec-Fetch-Site` other than absent, `same-origin` or `none` is 403 (Route mounting). A request
+needs a live owner-device session (the mount-space cookie); the
 same device and grant revision are rechecked after the read and a changed or ended session gets the
 generic 404, never the data. Replies carry the door's security headers (`no-store`, `nosniff`).
 Remote reaches Ops and Digest through the public CLI only, with no crate or state-file dependency.

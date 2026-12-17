@@ -251,7 +251,8 @@ func (m *Mounts) admit(r *http.Request) (route, int) {
 		}
 	}
 	site := r.Header.Values("Origin")
-	if len(site) == 0 && (upgrade || r.Method != "GET") || len(site) == 1 && site[0] != m.cfg.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	if len(site) == 0 && (upgrade || r.Method != "GET") || len(site) == 1 && site[0] != m.cfg.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" ||
+		!target.public && !SameOriginFetch(r) {
 		return target, 403
 	}
 	if upgrade && (!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || !hasUpgrade(r.Header)) {
@@ -273,6 +274,25 @@ func (m *Mounts) Admit(r *http.Request) (limit, status int) {
 		return 0, status
 	}
 	return maxBody, 0
+}
+
+// SameOriginFetch reports whether a request may use the door cookie. A browser
+// attaches that cookie to requests from any page on this host, another port
+// included (same-site), so an authenticated route admits only the door's own
+// pages, a top-level GET navigation the person started ("none"), or a client
+// that sends no fetch metadata.
+func SameOriginFetch(r *http.Request) bool {
+	site := r.Header.Values("Sec-Fetch-Site")
+	switch {
+	case len(site) == 0:
+		return true
+	case len(site) > 1:
+		return false
+	case site[0] == "same-origin":
+		return true
+	default:
+		return site[0] == "none" && r.Method == "GET" && r.Header.Get("Upgrade") == ""
+	}
 }
 
 func (m *Mounts) owner(r *http.Request, id *string) (session.Admitted, bool) {

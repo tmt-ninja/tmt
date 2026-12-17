@@ -135,7 +135,7 @@ func respond(w http.ResponseWriter, reply *Reply) {
 func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.RequestURI
 	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if !mount.SameOriginFetch(r) {
 			respond(w, Empty(403))
 			return
 		}

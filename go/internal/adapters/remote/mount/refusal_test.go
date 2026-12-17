@@ -219,6 +219,57 @@ func TestRejectsBeforeConnecting(t *testing.T) {
 		t.Fatal("refusal reached extension")
 	}
 }
+
+// The door cookie belongs to the door's own pages. Another page on this host
+// (same-site, another port) can make the browser attach it, so only same-origin
+// requests, a top-level navigation the person started, or a client without
+// fetch metadata reach an authenticated route.
+func TestAuthenticatedRoutesAdmitOnlySameOriginFetch(t *testing.T) {
+	f := setup(t, Config{Sessions: pairedOwner(), Shell: func(context.Context, session.Admitted) ([]byte, error) { return []byte(`{}`), nil }})
+	for _, row := range []struct {
+		method, path string
+		site         []string
+		admitted     bool
+	}{
+		{"GET", base + "api", nil, true},
+		{"GET", base + "api", []string{"same-origin"}, true},
+		{"GET", base + "api", []string{"none"}, true},
+		{"POST", base + "api", []string{"same-origin"}, true},
+		{"GET", base + "api", []string{"same-site"}, false},
+		{"GET", base + "api", []string{"cross-site"}, false},
+		{"GET", base + "api", []string{"unknown"}, false},
+		{"GET", base + "api", []string{"same-origin", "same-site"}, false},
+		{"POST", base + "api", []string{"none"}, false},
+		{"POST", base + "api", []string{"same-site"}, false},
+		{"GET", prefix + "/x/-/shell", []string{"same-site"}, false},
+		{"GET", prefix + "/x/-/shell", []string{"same-origin"}, true},
+	} {
+		t.Run(row.method+row.path+fmt.Sprint(row.site), func(t *testing.T) {
+			r := request(row.method, row.path, origin)
+			r.Header.Set("Cookie", "tmt_door=owner")
+			for _, value := range row.site {
+				r.Header.Add("Sec-Fetch-Site", value)
+			}
+			if !row.admitted {
+				f.deny(r, 403)
+				return
+			}
+			if got := f.call(r); got.Code != 200 {
+				t.Fatal(got.Code, got.Body.String())
+			}
+			if strings.HasPrefix(row.path, base) {
+				f.seen()
+			}
+		})
+	}
+	r := ws(base)
+	r.Header.Set("Cookie", "tmt_door=owner")
+	r.Header.Set("Sec-Fetch-Site", "same-site")
+	f.deny(r, 403)
+	if len(f.requests) != 0 {
+		t.Fatal("refusal reached extension")
+	}
+}
 func TestPublicEntryAdmissionNeverUsesAuthority(t *testing.T) {
 	f := setup(t, Config{Sessions: noLookup{}})
 	for _, path := range []string{"/read", "/read/", "/read/abc", "/read/abcd/", "/read/abcd/other", "/read/a.b_", "/read/.tmt", "/read/abcd?tmt-session=00000000-0000-4000-8000-000000000004", "/read/ab%63d", "/read/abcd?cap=secret", "/read/" + strings.Repeat("a", 65), "/read/éabc", "/p/abcd", "/colab/other"} {
