@@ -1,5 +1,6 @@
 {
   "$comment": [
+    "The Colab app’s tuiOracle() embeds TUI board frames from the Ops oracle at go/internal/ops/testdata/board/home/tests/oracle.json.",
     "The one component map. typescript/scripts/ci-scope.mjs reads it to decide which CI consumers a changed path selects; release-cut.mjs reads it for released-root membership at the exact main cut.",
     "components: who owns which paths. `owns` roots minus `excludes` decide ownership, a `selectedBy` glob wins over the root, and `package` is the Cargo package, or for a component with `go` its release app name.",
     "go: the CLI, standalone Herdr, Ops, Digest, Remote and Colab each declare their own nativecompat build (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat` of one of the archive's `commands` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), or it is a listed build input in `files`. A historical snapshot without `commands` shipped ./cmd/tmt and the Cargo normal/build closure of its `cargoCompanions`, which only snapshots may name. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
@@ -167,13 +168,14 @@
           "go/internal/colabcmd/VERSION",
           "go/scripts/build-colab.sh",
           "design/systems/tmt-gui/generated/bundle.json",
-          "extensions/tmt-colab/rust/tmt-colab/templates/board.html",
-          "extensions/tmt-colab/rust/tmt-colab/templates/compare.html",
-          "extensions/tmt-colab/rust/tmt-colab/templates/gallery.html",
-          "extensions/tmt-colab/rust/tmt-colab/templates/report.html",
-          "extensions/tmt-colab/rust/tmt-colab/templates/review.html",
-          "extensions/tmt-colab/rust/tmt-colab/templates/starter.html",
+          "go/internal/colabcmd/templates/board.html",
+          "go/internal/colabcmd/templates/compare.html",
+          "go/internal/colabcmd/templates/gallery.html",
+          "go/internal/colabcmd/templates/report.html",
+          "go/internal/colabcmd/templates/review.html",
+          "go/internal/colabcmd/templates/starter.html",
           "go/internal/ops/testdata/board/home/tests/oracle.json",
+          "go/internal/clistyle/theme.go",
           "go/scripts/go-native-artifact.sh",
           "rust/archive/NATIVE-INSTALL.md",
           "LICENSE"

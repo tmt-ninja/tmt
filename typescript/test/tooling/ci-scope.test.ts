@@ -2184,6 +2184,7 @@ describe('Colab real-binary acceptance selection', () => {
       'go/internal/remotecmd',
     ],
     embedded: [
+      'go/internal/colabcmd/templates/starter.html',
       'go/internal/cli/help_native.json',
       'go/internal/adapters/skills/guides/tmt',
       'go/internal/adapters/remote/door/assets',
@@ -2220,7 +2221,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
     ['design/tokens/tokens.json', 'design tokens'],
     ['design/systems/tmt-gui/generated/bundle.json', 'embedded Colab design bundle'],
-    ['extensions/tmt-colab/rust/tmt-colab/templates/starter.html', 'embedded Colab template'],
+    ['go/internal/colabcmd/templates/starter.html', 'embedded Colab template'],
     ['rust/crates/tmt-adapters/src/lib.rs', 'Rust server source'],
     ['go/test/fixtures/provider-script-fixture/main.go', 'provider fixture'],
     ['go/scripts/build-cli.sh', 'Go tmt build script'],
@@ -5031,7 +5032,7 @@ describe('required CI gate', () => {
         'if: failure()',
         '        uses: actions/upload-artifact@v4',
         '        with:',
-        '          name: colab-served-results-${{ matrix.colab }}',
+        '          name: colab-served-results',
         '          path: ${{ runner.temp }}/colab-served-results',
         '          if-no-files-found: warn',
         '          retention-days: 7',
@@ -5540,4 +5541,16 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'go/internal/darwinonly',
     ]);
   });
+});
+
+it('assembles the CLI from the Go release plan and checks all three archives', () => {
+  const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
+  const assemble = go.split('  release-assemble:\n')[1]!.split('  release-verify:\n')[0]!;
+  expect(assemble).toContain('go-dist-plan.py "v$RELEASE_VERSION" > "$RUNNER_TEMP/plan.json"');
+  expect(assemble).toContain('go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/distrib"');
+  expect(assemble).toContain(
+    'expected="tmt-cli-aarch64-apple-darwin.tar.gz tmt-cli-aarch64-unknown-linux-musl.tar.gz tmt-cli-x86_64-unknown-linux-musl.tar.gz "'
+  );
+  expect(assemble).toContain('sha256sum --strict -c "$RUNNER_TEMP/sha256.lines"');
+  expect(assemble).not.toMatch(/cargo|rustup|dist (?:plan|build)/i);
 });

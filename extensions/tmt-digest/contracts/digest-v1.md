@@ -708,7 +708,7 @@ valuations are null before 2, decision records absent before 3) and never migrat
 them; the next writer atomically adds the missing tables and advances the version
 while preserving settlement cursors and lifetime totals. Digest admits
 its private file/schema and DELETE/FULL policy, then transfers the writer
-connection to the shared [Store](../../../rust/crates/tmt-extension-state/src/lib.rs).
+connection to the shared [Store](../../../go/internal/extstate/store.go).
 Every mutation, including initialization, uses one BEGIN IMMEDIATE with at most
 five seconds of admission; callbacks run once. Rollback-journal COMMIT uses only
 the remainder of that same window. A timeout keeps the existing

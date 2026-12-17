@@ -106,6 +106,7 @@ describe('Project-only never-shipped declarations', () => {
       'extensions/tmt-colab/skills/tmt-colab/references/future.md',
       'go/scripts/build-colab.sh',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
+      'go/internal/clistyle/theme.go',
       'go/go.sum',
       'go/internal/colabcmd/VERSION',
       'go/cmd/tmt-colab/main.go',
@@ -165,8 +166,8 @@ it('adds Colab to the design bundle consumers without changing CLI ownership', (
 });
 it.each([
   'go/internal/colabmodel/object.go',
-  ...readdirSync(join(root, 'extensions/tmt-colab/rust/tmt-colab/templates')).map(
-    (name) => 'extensions/tmt-colab/rust/tmt-colab/templates/' + name
+  ...readdirSync(join(root, 'go/internal/colabcmd/templates')).map(
+    (name) => 'go/internal/colabcmd/templates/' + name
   ),
 ])('attributes the Go Colab input %s to Colab alone', (path) => {
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
