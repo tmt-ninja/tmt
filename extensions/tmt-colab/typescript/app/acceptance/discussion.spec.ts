@@ -229,7 +229,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
     }
   });
 });
-for (let rep = 0; rep < 14; rep++)
+for (let rep = 0; rep < 40; rep++)
 test(`paired writers retain anchored annotation conversations, direct exact sends and one window scroll through restart #${rep}`, async () => {
   const captureDir = process.env.COLAB_DISCUSSION_CAPTURE_DIR ?? test.info().outputPath('captures');
   mkdirSync(captureDir, { recursive: true });
