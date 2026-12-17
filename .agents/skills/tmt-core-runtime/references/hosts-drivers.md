@@ -651,6 +651,13 @@ contract owns the shape and sources.
   under `go/internal/adapters/drivers`. Reuse the descriptor when selecting or
   displaying a driver.
 
+- Working state (`working.read`, [extension API](../../../../contracts/extension-api.md#working-state)):
+  the Claude, Codex and Antigravity drivers each own `WorkingSource` (the usage sampler's
+  transcript, locator and consent) and `ParseWorking` (one transcript line to events) in
+  `working.go`, next to `CollectUsage`. `go/internal/adapters/runtime/working` owns the bounded
+  tail reader, the in-memory state and every tool label and its redaction. A driver never builds
+  a label itself. Only the `tmt api --session` process holds the state; nothing is stored.
+
 ## Agent launch environment
 
 User-edited launch defaults and the read-only inspection surface are owned by

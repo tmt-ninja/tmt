@@ -192,6 +192,7 @@ remain independent of storage access.
 | `references.resolve`     | optional `identityIds`, `roomIds` (canonical UUIDs, at most 256 in total)                                                                                                     | `identities` (`id`, `found`, `name`, `lifetime`, `retired`) and `rooms` (`id`, `found`, `retired`)                                                                                                                                                                                     |
 | `consumption.history`    | `identityIds` (1–32 UUIDs), `windowsMs` (1–3), optional `maxBuckets`, `includeRetired`, `throughMs`                                                                           | Closed timestamped deltas, coverage and included cumulative seed watermark; windows above an hour read the 32-day rollup (see below)                                                                                                                                                   |
 | `consumption.changes`    | `since` (a `usage` cursor), optional `windowsMs` (0–3) and `maxBuckets`                                                                                                       | `usage`, `reset`, `identities`: the identities whose usage changed since `since` (see [below](#consumption-changes))                                                                                                                                                                   |
+| `working.read`           | `identityIds` (1–16 canonical UUIDs), optional `since` (UUID → opaque token)                                                                                                  | `identities`: per identity `available`, then `token`, `reset`, `items`, `dropped`, `tool`; session only (see [below](#working-state))                                                                                                                                                  |
 | `consumption.retired`    | `fromMs`                                                                                                                                                                      | `fromMs`, `identityIds` (at most 256) and `truncated`: retired identities with rollup evidence after `fromMs` (see [below](#retired-consumption))                                                                                                                                      |
 | `consumption.limits`     | `{}`                                                                                                                                                                          | `observedAtMs` and `accounts`: one entry per provider account Core can read without an agent, with the account's newest current limits or `null` and a reason (see [account limits](#account-limits))                                                                                  |
 | `drivers.models`         | `{}`                                                                                                                                                                          | `drivers`: one entry per AI tool TMT launches, with `source`, `models` and `efforts`, all best effort (see [launch choices](#launch-choices))                                                                                                                                          |
@@ -463,6 +464,60 @@ For painted-answer acknowledgement, every `kind: "final"` or `kind: "reply"` tim
 - Ops acknowledges only the viewer's keys for **painted reply bodies**, through the existing `requests.ack` batches of at most 50. A conflict stays unread. The existing explicit **Mark read** flow covers any extra keys when truncated; painting must not claim those unseen keys were acknowledged.
 - Attribution prefers these explicit keys. When the array is empty, or is truncated without a key for the viewer, attribution is unknown and Ops may use the same-batch preceding input group as fallback; page-start without that context stays normal/unattributed. This is the agreed display rule, not a Core inference from time or content.
 - Input `sender.identityId` equal to the viewer is normal; another sender is muted `from <name>`; `{}` means `from unknown sender`. `delivery: "uncertain"` renders `◌ delivery uncertain`. Local pending sends reconcile by requestId only once a timeline input exists.
+
+## Working state
+
+**Operation:** `working.read`, answered only inside [`tmt api --session`](#persistent-session).
+A one-shot request with valid input gets `WORKING_SESSION_ONLY`. Remote and Colab never forward it.
+Input: `{identityIds, since?}`. `identityIds` holds 1–16 canonical UUIDs; `since` maps an identity
+UUID to the `token` an earlier answer gave it. Unknown fields are invalid.
+
+The answer reports, for each identity, what its agent is doing now (#8040). Core derives it on
+demand from the transcript that the usage sampler reads, through the same driver seam, locator and
+usage consent. It holds the result only in the session process's memory. Nothing is written to
+storage, logs, notices or Digest. Closing the session discards it, and the change cursors do not move.
+
+```json
+{
+  "identities": [
+    {
+      "identityId": "<UUID>",
+      "available": true,
+      "token": "1.4",
+      "reset": false,
+      "items": [
+        {
+          "itemId": "<opaque>",
+          "inputBatchId": "<batch>",
+          "text": "Checking the test first.",
+          "truncated": false
+        }
+      ],
+      "dropped": false,
+      "tool": { "name": "Bash", "label": "go test ./internal/ops", "startedAtMs": 1797522821668 }
+    }
+  ]
+}
+```
+
+- `available: false` carries `reason`: `no_binding` (no eligible running binding), `unsupported`
+  (the driver has no working reader) or `unavailable` (no consent, or no readable transcript). It is
+  an answer, never a fault.
+- `items` are preamble: text the agent wrote before its final answer, oldest first, newer than `since`.
+  With `reset: true` they are every held item, and the caller replaces what it held for that identity.
+  An item has at most 2,048 UTF-8 bytes and is cut on a scalar boundary with `truncated`. An identity
+  holds at most 64 items and 32 KiB; `dropped` says older items left. `inputBatchId` is the
+  [timeline](#ordered-captured-conversation) batch of the turn the item belongs to, when Core saw that
+  batch open; without it, the item's turn is unknown.
+- `tool` is the main agent's running tool or `null`: `name` (at most 64 bytes), an optional `label`,
+  and `startedAtMs` from the transcript. The label is the only text derived from tool arguments.
+  For a shell it is up to three leading words, stopping before assignments, expansions, quotes,
+  redirections and credential-flag values. For a file it is the base name, for a URL the host, and
+  for MCP `server.tool`. There is none for other tools, and none when anything looks like a token.
+  The label is at most 48 bytes.
+- One call reads at most 256 KiB per transcript and 1 MiB in all, within 250 ms. A first read, or a
+  replaced or shrunk transcript, looks back at most 256 KiB, so after a new session only preamble
+  in that window returns.
 
 ## Pane screen
 
