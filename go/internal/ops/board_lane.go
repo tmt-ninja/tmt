@@ -100,6 +100,12 @@ func (a *boardApp) track(jobs []LaneJob) []LaneJob {
 				if apply != nil {
 					apply(a)
 				}
+				// A public Talk run that finished while this job was in
+				// flight queued its result; send it once the board is idle.
+				if a.inFlight == 0 && a.standalone.resultSend == resultQueued {
+					a.dispatchQueuedRunResult()
+					a.syncTalkRunCard()
+				}
 			}
 		}
 	}

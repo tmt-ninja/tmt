@@ -312,3 +312,37 @@ func TestLiveOutputJoinsPartialLinesOfOneStream(t *testing.T) {
 		t.Fatalf("%+v", s.live)
 	}
 }
+
+// A public Talk run that finishes while another job is in flight sends its
+// result once that job applies, instead of staying "Sending result…".
+func TestPublicTalkRunResultSendsAfterBusyJob(t *testing.T) {
+	app := talkRunCase(t, "talk-run-running", boardLooks()[0].look, 120)
+	run := app.conversation.activeTalkRun.id
+	busy := app.track([]LaneJob{{work: func(*Core) func(*boardApp) { return nil }}})
+	app.jobs = nil
+	finished := runSceneResult()
+	finished.Set("command", "pwd")
+	app.standaloneFinished(run, finished, nil)
+	if len(app.jobs) != 0 || app.standalone.resultSend != resultQueued {
+		t.Fatalf("a busy board queues the send: %d jobs, state %v", len(app.jobs), app.standalone.resultSend)
+	}
+	busy[0].work(nil)(app)
+	if len(app.jobs) != 1 || app.standalone.resultSend != resultSending {
+		t.Fatalf("the queued result did not send once idle: %d jobs, state %v", len(app.jobs), app.standalone.resultSend)
+	}
+	app.jobs = nil
+	var ticket *sendTicket
+	for _, session := range app.conversation.sessions {
+		for _, entry := range session.outgoing {
+			if entry.ticket.run != nil && *entry.ticket.run == run {
+				held := entry.ticket
+				ticket = &held
+			}
+		}
+	}
+	app.finishedSend(sendCompleted{ticket: ticket, what: "Message", to: "worker",
+		outcome: sendOutcome{accepted: &accepted{request: "run-busy-request", disposition: dispositionSent, passthrough: true}}})
+	if _, card := app.standalone.talkCard(); card == nil || card.delivery != "✓ sent to worker" {
+		t.Fatalf("delivery %+v", card)
+	}
+}
