@@ -10,6 +10,7 @@ import (
 
 func TestChecklistCollaboratorCreateAndManagerAssignmentAreDistinctAndInert(t *testing.T) {
 	f := newChecklistFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	service := f.service()
 	untouched := map[string][]byte{}
@@ -58,6 +59,7 @@ func TestChecklistCollaboratorCreateAndManagerAssignmentAreDistinctAndInert(t *t
 
 func TestChecklistIndependentItemEditsStaleGuardsAndFullArchivedOrderSurviveRestart(t *testing.T) {
 	f := newChecklistFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	service := f.manager()
 	mustApply := func(s *ChecklistService, request *ChecklistRequest) ChecklistApplied {
@@ -95,6 +97,9 @@ func TestChecklistIndependentItemEditsStaleGuardsAndFullArchivedOrderSurviveRest
 	}
 	mustApply(service, reorder(2, clOther, clItem))
 	mustApply(service, clMutate(clItem, 3, ChecklistMutation{Kind: MutationRestore}))
+	if err := f.core.CloseReader(); err != nil {
+		t.Fatal(err)
+	}
 	restarted := f.service()
 	all, _, err := restarted.List(ChecklistFilter{IncludeArchived: true})
 	if err != nil || *all.InventoryRevision != 3 || all.Items[0].Item.ID != clOther || all.Items[0].Item.Content.Title != "independent" ||
@@ -112,6 +117,7 @@ func TestChecklistIndependentItemEditsStaleGuardsAndFullArchivedOrderSurviveRest
 
 func TestChecklistARetiredUserLeavesNoActorAndASameNameMemberIsNeverAdopted(t *testing.T) {
 	f := newChecklistFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	user := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	f.change(func(m *Object) {
@@ -154,6 +160,7 @@ func TestChecklistTitleOnlyCreateNormalizesEmptyOptionalBodyBeforePublication(t 
 
 func TestChecklistTheLogNamesTheAdmittedCallerAndReadingItChangesNothing(t *testing.T) {
 	f := newChecklistFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	service := f.service()
 	if page, err := service.Events(0, 100); err != nil || len(page.Events) != 0 || page.Gap != "" || f.opsExists() {

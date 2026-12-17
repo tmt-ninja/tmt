@@ -209,6 +209,7 @@ func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
 
 func TestMissingSquadOwnerIsListedPausedAndReaddingItDoesNotResume(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	user := f.actor(cronUser)
 	job := f.must(f.add(user, cronWorker))
@@ -239,6 +240,7 @@ func TestMissingSquadOwnerIsListedPausedAndReaddingItDoesNotResume(t *testing.T)
 func TestManualAdmissionAndExplicitResumePersistMissingOwnerPauseBeforeRefusing(t *testing.T) {
 	for _, resume := range []bool{false, true} {
 		f := newCronFixture(t)
+		f.core = fixtureSession(t, f.core)
 		user := f.actor(cronUser)
 		job := f.must(f.add(user, cronWorker))
 		f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
@@ -264,6 +266,7 @@ func TestManualAdmissionAndExplicitResumePersistMissingOwnerPauseBeforeRefusing(
 
 func TestDirectReassignmentOfAMissingOwnerKeepsAPauseUntilExplicitResume(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	user := f.actor(cronUser)
 	job := f.must(f.add(user, cronWorker))
@@ -279,6 +282,7 @@ func TestDirectReassignmentOfAMissingOwnerKeepsAPauseUntilExplicitResume(t *test
 
 func TestCronNoticesTargetOwnersSuppressActorAndNeverUndoACommittedChange(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	user, lead := f.actor(cronUser), f.actor(cronLead)
 	job := f.must(f.add(user, cronWorker))
@@ -337,6 +341,7 @@ func TestScheduleTextRoundTripsThroughTheEditorGrammar(t *testing.T) {
 
 func TestLegacyAndCurrentRetirementHooksFollowRoomAfterRenameOnlyOnce(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	original := f.must(f.add(f.actor(cronUser), cronWorker))
 	f.change(func(m *Object) {
@@ -359,6 +364,7 @@ func TestLegacyAndCurrentRetirementHooksFollowRoomAfterRenameOnlyOnce(t *testing
 
 func TestFailedHookRegistrationRollsBackAndNonMembersCannotOwnJobs(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	user := f.actor(cronUser)
 	f.change(func(m *Object) { m.Set("hookFailure", true) })
@@ -389,6 +395,7 @@ func TestFailedHookRegistrationRollsBackAndNonMembersCannotOwnJobs(t *testing.T)
 
 func TestChangeAnnouncementsDeclareAutomationAndOnlyThatRefusalIsRetried(t *testing.T) {
 	f := newCronFixture(t)
+	f.core = fixtureSession(t, f.core)
 	t.Parallel()
 	dispatches := func() int {
 		calls, _ := Arr(f.model().Get("calls"))
