@@ -127,6 +127,11 @@ func (v SemanticVersion) Compare(other SemanticVersion) int {
 // answers false for one, so a caller that can hold a PR channel must decide
 // that case itself before asking.
 func (c NativeChannel) Accepts(version SemanticVersion) bool {
+	// PR admission verifies the archived version and source independently
+	// (native Channel::accepts).
+	if c.IsPR() {
+		return true
+	}
 	if c == NativeStable {
 		return len(version.pre) == 0
 	}

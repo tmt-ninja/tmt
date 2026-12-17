@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -40,7 +42,7 @@ func (e nativeHandoffReportMismatch) Is(target error) bool { return target == er
 
 // ActivateNativeHandoff gives one staged, verified candidate the publication
 // request. The parent holds no installation lock and never retries a child.
-func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []string, current NativeInstallation,
+func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []string, root home.Root, current NativeInstallation,
 	selection release.NativeUpgradeSelection, candidate release.NativeCandidate, observe func(release.NativeProgress)) (result NativeActivation, err error) {
 	if flavor.Trial {
 		return NativeActivation{}, ErrTrialInstallation
@@ -63,6 +65,12 @@ func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []stri
 	if len(archive) == 0 || len(manifest) == 0 || len(files["tmt"]) == 0 ||
 		evidence.ArchiveName != "tmt-cli-"+current.Target()+".tar.gz" || evidence.Target != current.Target() {
 		return NativeActivation{}, errors.New("Installer handoff requires the verified original archive and manifest.")
+	}
+	if current.State().Channel.IsPR() {
+		return activateNativePublishedReturn(ctx, runner, env, current, selection, evidence,
+			nativePRPayload{archive: archive, manifest: manifest}, func(ctx context.Context) (uint32, error) {
+				return storage.ReadApplicationSchema(ctx, root)
+			}, observe, activateNativePRHandoffParent)
 	}
 	staging, err := os.MkdirTemp("", "tmt-upgrade-")
 	if err != nil {

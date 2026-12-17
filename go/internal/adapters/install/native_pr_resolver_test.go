@@ -878,69 +878,14 @@ func (transport nativePRFixtureTransport) RoundTrip(request *http.Request) (*htt
 }
 
 func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
-	const token = "synthetic-PR-credential"
-	const second = "synthetic-secondary"
-	const pullRoute = "pulls/42"
-	const timelineRoute = "issues/42/timeline?per_page=100&page=1"
-	const inventoryRoute = "actions/artifacts?name=tmt-pr-rc-catalog-v2-pr42&per_page=100&page=1"
-	const runRoute = "actions/runs/9001"
-	const catalogRoute = "actions/artifacts/8201"
-	payloadRoute := fmt.Sprintf("actions/artifacts/%d", fixturePRLinuxCLIPayload)
-	const catalogBlob = "https://fixture.blob.core.windows.net/container/catalog.zip?signature=synthetic"
-	const payloadBlob = "https://fixture.blob.core.windows.net/container/payload.zip?signature=synthetic"
-	catalog := fixturePRCatalogDocument()
-	pull := []byte(strings.Replace(fixtureNativePRPull, "234", "42", 1))
-	timeline := []byte("[" + fixtureNativePREnabled + "]")
-	epoch, err := nativePREligibilityFromAPI(pull, timeline)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog.Eligibility = epoch
-	catalog.PublishedAtMS, catalog.ExpiresAtMS = epoch.EnabledAtMS, epoch.EnabledAtMS+60000
-	candidate := &catalog.Candidates[len(nativePRTargets)-1]
-	archive := []byte("synthetic archive")
-	candidate.Archive.Bytes, candidate.Archive.SHA256 = uint64(len(archive)), nativePRDigest(archive)
-	candidate.ApplicationSchema.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: uint32(storage.SchemaVersion)}}
-	// A product's candidates share one verified application schema.
-	for i := range catalog.Candidates {
-		if catalog.Candidates[i].Product == candidate.Product {
-			catalog.Candidates[i].ApplicationSchema = candidate.ApplicationSchema
-		}
-	}
-	manifest := fixturePRAdmissionManifest(t, *candidate, candidate.Version, candidate.ApplicationSchema)
-	candidate.DistManifest.Bytes, candidate.DistManifest.SHA256 = uint64(len(manifest)), nativePRDigest(manifest)
-	payloadZIP := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archive)
-	candidate.PayloadArtifact.ZipBytes, candidate.PayloadArtifact.ZipSHA256 = uint64(len(payloadZIP)), nativePRDigest(payloadZIP)
-	raw, err := json.Marshal(catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalogZIP := fixturePRCatalogZIP(t, "catalog.json", 0, 0644, raw, false)
-	catalogMetadata := fixturePRArtifact(8201, 9001, "tmt-pr-rc-catalog-v2-pr42", uint64(len(catalogZIP)), nativePRDigest(catalogZIP))
-	payloadMetadata := fixturePRArtifact(candidate.PayloadArtifact.ID, 9001, candidate.PayloadArtifact.Name,
-		uint64(len(payloadZIP)), nativePRDigest(payloadZIP))
-	alphaURLs, alphaBodies := fixtureNativePRAlphaRoutes(t, *candidate)
-	knownBodies := map[string][]byte{
-		pullRoute: pull, timelineRoute: timeline, inventoryRoute: []byte(fixturePRInventory(catalogMetadata)),
-		runRoute: []byte(fixturePRRun(9001, nativePRWorkflowID)), catalogRoute: []byte(catalogMetadata),
-		payloadRoute: []byte(payloadMetadata), fixturePRWorkflowRoute: []byte(`{"id":380603134,"path":".github/workflows/pr-rc.yml"}`),
-	}
-	public := map[string][]byte{catalogBlob: catalogZIP, payloadBlob: payloadZIP}
-	for i, rawURL := range alphaURLs {
-		public[rawURL] = alphaBodies[i]
-	}
-
-	lookup := home.Env(func(key string) (string, bool) {
-		switch key {
-		case "GH_TOKEN":
-			return token, true
-		case "GITHUB_TOKEN":
-			return second, true
-		default:
-			t.Fatal("unexpected credential key")
-			return "", false
-		}
-	})
+	const token, second = fixturePRToken, fixturePRSecondToken
+	const pullRoute, timelineRoute, inventoryRoute = fixturePRPullRoute, fixturePRTimelineRoute, fixturePRInventory42
+	const runRoute, catalogRoute = fixturePRRunRoute, fixturePRCatalogRoute
+	const catalogBlob, payloadBlob = fixturePRCatalogBlob, fixturePRPayloadBlob
+	w := fixtureNativePRResolverWorld(t, uint32(storage.SchemaVersion))
+	catalog, candidate, archive := w.catalog, &w.candidate, w.archive
+	payloadRoute, knownBodies, public, alphaURLs := w.payloadRoute, w.known, w.public, w.alphaURLs
+	lookup := fixtureNativePRLookup(t)
 	world := t.TempDir()
 	missingDir := filepath.Join(world, "missing")
 	missing := home.Root{Dir: missingDir, Database: filepath.Join(missingDir, home.DatabaseName)}

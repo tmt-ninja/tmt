@@ -14,6 +14,14 @@ var (
 	errNativeEqualPrecedence  = errors.New("Build metadata alone cannot select a different installed release.")
 )
 
+// Native SchemaError (tmt-core native_install/pr.rs :102-120): each value has
+// its own NATIVE_SCHEMA_* code.
+var (
+	ErrNativeSchemaUnknown   = errors.New("Candidate, latest alpha and local application schemas must all be known.")
+	ErrNativeSchemaAhead     = errors.New("The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required.")
+	ErrNativeSchemaDowngrade = errors.New("The selected application schema is older than local data; wait for a compatible release.")
+)
+
 // NativeInstalledVersion is the version policy recorded in a managed receipt.
 type NativeInstalledVersion struct {
 	Version       string
@@ -34,20 +42,26 @@ type NativeUpgradeSelection struct {
 	Exact         string
 	SkippedPinned bool
 	unpin         bool
+	explicit      bool
 }
+
+// Explicit reports whether the invocation named the channel (native
+// PreparedUpgrade explicit_channel).
+func (s NativeUpgradeSelection) Explicit() bool { return s.explicit }
 
 // SelectNativeUpgrade checks explicit intent before release discovery.
 func SelectNativeUpgrade(current NativeInstalledVersion, channel NativeChannel, exact string, unpin bool) (NativeUpgradeSelection, error) {
 	if err := current.Validate(); err != nil {
 		return NativeUpgradeSelection{}, err
 	}
-	if channel == "" {
+	explicit := channel != ""
+	if !explicit {
 		channel = current.Channel
 	}
-	if (unpin && exact != "") || !channel.valid() {
+	if (unpin && exact != "") || !channel.valid() && !channel.IsPR() {
 		return NativeUpgradeSelection{}, errNativeUpgradeSelection
 	}
-	selected := NativeUpgradeSelection{Channel: channel, Exact: exact, unpin: unpin}
+	selected := NativeUpgradeSelection{Channel: channel, Exact: exact, unpin: unpin, explicit: explicit}
 	if current.PinnedVersion != "" && exact == "" && !unpin {
 		if channel != current.Channel {
 			return NativeUpgradeSelection{}, errNativePinned
@@ -65,6 +79,18 @@ func SelectNativeUpgrade(current NativeInstalledVersion, channel NativeChannel, 
 		}
 	}
 	return selected, nil
+}
+
+// Pin is native PinAction: an exact version pins the candidate, unpin clears
+// the pin and any other selection preserves it.
+func (s NativeUpgradeSelection) Pin() string {
+	switch {
+	case s.Exact != "":
+		return "pin"
+	case s.unpin:
+		return "clear"
+	}
+	return "preserve"
 }
 
 // Plan resolves the candidate state. For an implicit same-channel latest
@@ -96,9 +122,15 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	case pin != "" && pin != candidate:
 		return NativeInstalledVersion{}, errNativePinned
 	}
+	// A PR installation may return to a published channel at a lower
+	// version (native plan_numeric_version :322-333).
+	if current.Channel.IsPR() && !s.Channel.IsPR() {
+		return NativeInstalledVersion{Version: candidate, Channel: s.Channel, PinnedVersion: pin}, nil
+	}
 	switch previous.Precedence(next) {
 	case 1:
-		if s.Channel == current.Channel && s.Exact == "" && !s.unpin {
+		// Only a published channel's pointer can lag (native upgrade.rs :459-468).
+		if s.Channel == current.Channel && s.Exact == "" && !s.unpin && !s.Channel.IsPR() {
 			return current, nil
 		}
 		return NativeInstalledVersion{}, errNativeDowngrade
@@ -141,10 +173,10 @@ func AdmitNativeCLISchemas(candidate, latestAlpha, local []NativeDatabaseSchema,
 	alphaVersion, alphaOK := nativeCoreSchemaVersion(latestAlpha)
 	localVersion, localOK := nativeCoreSchemaVersion(local)
 	if !candidateOK || !alphaOK || !localOK {
-		return NativeSchemaAdmission{}, errors.New("Candidate, latest alpha and local application schemas must all be known.")
+		return NativeSchemaAdmission{}, ErrNativeSchemaUnknown
 	}
 	if candidateVersion < localVersion {
-		return NativeSchemaAdmission{}, errors.New("The selected application schema is older than local data; wait for a compatible release.")
+		return NativeSchemaAdmission{}, ErrNativeSchemaDowngrade
 	}
 	admitted := NativeSchemaAdmission{
 		Candidate:   candidateVersion,
@@ -153,7 +185,7 @@ func AdmitNativeCLISchemas(candidate, latestAlpha, local []NativeDatabaseSchema,
 		OptedIn:     optedIn,
 	}
 	if admitted.AheadOfAlpha() && !optedIn {
-		return NativeSchemaAdmission{}, errors.New("The candidate schema is ahead of the latest alpha; explicit schema-ahead consent is required.")
+		return NativeSchemaAdmission{}, ErrNativeSchemaAhead
 	}
 	return admitted, nil
 }

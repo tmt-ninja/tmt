@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -75,8 +76,9 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
-		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
+	// Only the merged CLI has PR candidates and their installer protocol.
+	if !flavor.NativeCompatible && (channel.IsPR() || current.State().Channel.IsPR()) {
+		return publish(stdout, stderr, failedUpgrade(install.ErrNativeHandoffUnsupported), invocation.json)
 	}
 	if invocation.has("to") && exact == "" {
 		return publish(stdout, stderr, failedUpgrade(errors.New("Select a valid exact version or unpin, not both.")), invocation.json)
@@ -123,15 +125,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return report.publish(stdout, stderr, invocation.json)
 	}
 
-	source := app.upgradeSource
-	if source == nil {
-		source = defaultCoreUpgradeSource()
-	}
-	metadata, err := source.Metadata(ctx, selection.Channel, selection.Exact, current.Target())
+	candidate, err := app.upgradeCandidate(ctx, current, selection, invocation.has("allow-schema-ahead"))
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	next, err := selection.Plan(current.State(), metadata.Version)
+	next, err := selection.Plan(current.State(), candidate.version)
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
@@ -141,7 +139,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 	migration := "migration unknown"
 	if human {
-		migration = upgradeMigrationDetail(ctx, metadata)
+		migration = upgradeMigrationDetail(ctx, candidate.coreSchema)
 	}
 	preview := upgradePreview{current: current.State().Version, selected: next.Version, migration: migration, human: human, yes: yes, explicit: explicit}
 	proceed, extensionConsent, err := approveUpgradePlan(ctx, screen, preview, complete, stdout, stderr)
@@ -172,7 +170,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		report.readGuidance(ctx, current.Prefix())
 		return report.publish(stdout, stderr, invocation.json)
 	}
-	if next.Version != metadata.Version {
+	if next.Version != candidate.version {
 		return finish(nil, current.Executable())
 	}
 
@@ -181,17 +179,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		progress = newUpgradeProgress(stdout, invocation.json)
 		defer progress.close()
 	}
-	candidate, err := source.Acquire(ctx, metadata, progress.observe)
-	if err != nil {
-		progress.settle(true, false)
-		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
-	}
-	var activation install.NativeActivation
-	if flavor.NativeCompatible {
-		activation, err = install.ActivateNativeHandoff(ctx, runner, env, current, selection, candidate, progress.observe)
-	} else {
-		activation, err = install.ActivateNativeUpgrade(ctx, current, selection, candidate, progress.observe)
-	}
+	activation, err := candidate.activate(ctx, runner, env, progress.observe)
 	report.changed = activation.Changed
 	if activation.Changed {
 		report.state = activation.State
@@ -206,6 +194,64 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return report.publish(stdout, stderr, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
+}
+
+// upgradeCandidate is the release an upgrade previews and then activates:
+// published channel metadata, or an admitted PR candidate (native
+// upgrade/preview.rs prepare_product_with).
+type upgradeCandidate struct {
+	version    string
+	coreSchema func() (uint32, bool)
+	activate   func(context.Context, ports.Process, []string, func(release.NativeProgress)) (install.NativeActivation, error)
+}
+
+func (app application) upgradeCandidate(ctx context.Context, current install.NativeInstallation,
+	selection release.NativeUpgradeSelection, allowSchemaAhead bool,
+) (upgradeCandidate, error) {
+	var root home.Root
+	if selection.Channel.IsPR() || current.State().Channel.IsPR() {
+		// Native reads the local schema from the discovered Core database.
+		var failure *output.Failure
+		if root, failure = adapterRoot(); failure != nil {
+			return upgradeCandidate{}, errors.New(failure.Message)
+		}
+	}
+	if selection.Channel.IsPR() {
+		source := install.NativePRSource{Client: release.NewNativeHTTPSClient(), Lookup: invoke.LookupEnv, Root: root}
+		prepared, err := install.PrepareNativePRUpgrade(ctx, source, current, selection, allowSchemaAhead)
+		if err != nil {
+			return upgradeCandidate{}, err
+		}
+		return upgradeCandidate{
+			version:    prepared.Version,
+			coreSchema: func() (uint32, bool) { return prepared.CoreSchema, true },
+			activate: func(ctx context.Context, runner ports.Process, env []string, observe func(release.NativeProgress)) (install.NativeActivation, error) {
+				return install.ActivateNativePRUpgrade(ctx, runner, env, current, prepared, source, observe)
+			},
+		}, nil
+	}
+	source := app.upgradeSource
+	if source == nil {
+		source = defaultCoreUpgradeSource()
+	}
+	metadata, err := source.Metadata(ctx, selection.Channel, selection.Exact, current.Target())
+	if err != nil {
+		return upgradeCandidate{}, err
+	}
+	return upgradeCandidate{
+		version:    metadata.Version,
+		coreSchema: metadata.CoreSchemaVersion,
+		activate: func(ctx context.Context, runner ports.Process, env []string, observe func(release.NativeProgress)) (install.NativeActivation, error) {
+			acquired, err := source.Acquire(ctx, metadata, observe)
+			if err != nil {
+				return install.NativeActivation{}, err
+			}
+			if flavor.NativeCompatible {
+				return install.ActivateNativeHandoff(ctx, runner, env, root, current, selection, acquired, observe)
+			}
+			return install.ActivateNativeUpgrade(ctx, current, selection, acquired, observe)
+		},
+	}, nil
 }
 
 // showUpgradeProgress is native execute_with_schema_consent's show_progress:

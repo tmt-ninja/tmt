@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/nativegolden"
@@ -162,7 +163,7 @@ func testFormerNativeActivation(t *testing.T, original nativeInstallReceipt, bin
 				calls++
 				return invokeNativeManagedFixtureInput(t, spec.Path, "", spec.Stdin, spec.Args...), nil
 			})
-			result, err := ActivateNativeHandoff(t.Context(), publisher, nil, current, selection, candidate, nil)
+			result, err := ActivateNativeHandoff(t.Context(), publisher, nil, home.Root{}, current, selection, candidate, nil)
 			if calls != 2 || !result.Changed || filepath.Dir(filepath.Dir(result.ActiveExecutable)) != filepath.Join(root, "releases") ||
 				(scenario == "partial finalization") != (err != nil) ||
 				err != nil && !strings.Contains(err.Error(), "installation finalization failed") {
@@ -256,7 +257,7 @@ func testNativeMoveLinkRepair(t *testing.T, current NativeInstallation, selectio
 	kept := snapshotNativeInspection(t, filepath.Join(prefix, "lib"))
 	run := func() {
 		t.Helper()
-		result, err := ActivateNativeHandoff(t.Context(), publisher, nil, current, selection, candidate, nil)
+		result, err := ActivateNativeHandoff(t.Context(), publisher, nil, home.Root{}, current, selection, candidate, nil)
 		if err != nil || result.Changed || result.ActiveExecutable != current.Executable() || result.State != current.State() {
 			t.Fatalf("link-only activation = %+v, %v", result, err)
 		}

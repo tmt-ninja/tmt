@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
@@ -115,8 +114,8 @@ func approveUpgradePlan(ctx context.Context, screen upgradeTerminal, preview upg
 	return accepted, accepted, err
 }
 
-func upgradeMigrationDetail(ctx context.Context, metadata release.NativeUpgradeMetadata) string {
-	if candidate, available := metadata.CoreSchemaVersion(); available {
+func upgradeMigrationDetail(ctx context.Context, coreSchema func() (uint32, bool)) string {
+	if candidate, available := coreSchema(); available {
 		if root, failure := adapterRoot(); failure == nil {
 			if version, err := storage.ReadApplicationSchema(ctx, root); err == nil {
 				switch {

@@ -80,7 +80,8 @@ func nativeHTTPSGet(client *http.Client) nativeReleaseGet {
 	}
 }
 
-var errMissingNativeActionsAuth = errors.New("PR channels require GitHub Actions read authentication: supply GH_TOKEN or GITHUB_TOKEN for this invocation.")
+// ErrNativePRAuthRequired is native release_http.rs MissingAuth (NATIVE_PR_AUTH_REQUIRED).
+var ErrNativePRAuthRequired = errors.New("PR channels require GitHub Actions read authentication: supply GH_TOKEN or GITHUB_TOKEN for this invocation.")
 
 func nativeActionsToken(lookup func(string) (string, bool)) (string, error) {
 	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
@@ -90,11 +91,11 @@ func nativeActionsToken(lookup func(string) (string, bool)) (string, error) {
 			continue
 		}
 		if len(token) > 16<<10 || strings.IndexFunc(token, func(ch rune) bool { return ch < '!' || ch > '~' }) >= 0 {
-			return "", errMissingNativeActionsAuth
+			return "", ErrNativePRAuthRequired
 		}
 		return token, nil
 	}
-	return "", errMissingNativeActionsAuth
+	return "", ErrNativePRAuthRequired
 }
 
 type nativeActionsHTTPS struct {
@@ -113,6 +114,9 @@ func newNativeActionsHTTPS(client *http.Client, lookup func(string) (string, boo
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return nativeActionsHTTPS{client: &copy, token: token}, nil
 }
+
+// NewNativeHTTPSClient is the release transport, without a credential.
+func NewNativeHTTPSClient() *http.Client { return newNativeHTTPSClient() }
 
 // NativeActionsSource is the invocation-scoped transport for PR acquisition.
 type NativeActionsSource struct {
@@ -148,14 +152,14 @@ func (s *NativeActionsSource) ReadLatestAlphaManifest(ctx context.Context, targe
 
 func (c nativeActionsHTTPS) get(ctx context.Context, raw, accept string, limit int) (nativeHTTPResponse, error) {
 	if c.token == "" {
-		return nativeHTTPResponse{}, errMissingNativeActionsAuth
+		return nativeHTTPResponse{}, ErrNativePRAuthRequired
 	}
 	return nativeHTTPSRequest(ctx, c.client, raw, accept, limit, nil, c.token, false)
 }
 
 func (c nativeActionsHTTPS) zip(ctx context.Context, raw string, limit int, observe nativeDownloadObserver) (nativeHTTPResponse, error) {
 	if c.token == "" {
-		return nativeHTTPResponse{}, errMissingNativeActionsAuth
+		return nativeHTTPResponse{}, ErrNativePRAuthRequired
 	}
 	initial, ok := approvedNativeReleaseURL(raw)
 	if !ok || !strings.EqualFold(initial.Hostname(), "api.github.com") || initial.ForceQuery || initial.RawQuery != "" {

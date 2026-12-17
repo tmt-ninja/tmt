@@ -666,7 +666,7 @@ func TestNativeActionsTokenUsesOnlyInjectedEnvironment(t *testing.T) {
 					return "", false
 				}
 			})
-			if got != test.want || (test.want == "" && err != errMissingNativeActionsAuth) ||
+			if got != test.want || (test.want == "" && err != ErrNativePRAuthRequired) ||
 				(test.want != "" && err != nil) {
 				t.Fatal("unexpected selected credential or refusal")
 			}
