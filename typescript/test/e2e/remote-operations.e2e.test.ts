@@ -533,27 +533,43 @@ describe('Remote owner-device operations (#1055)', () => {
       const trace = installTmuxTrace(fixture);
       const errors: unknown[] = [];
       try {
-        await fixture.waitFor(
-          () => events().some((e) => e.event === 'initialized-sent'),
-          15_000,
-          'existing mock channel handshake'
-        );
-        await fixture.waitFor(
-          () => {
-            const directory = path.join(fixture.globalDir, 'channels');
-            if (!fs.existsSync(directory)) return false;
-            return fs
-              .readdirSync(directory)
-              .filter((file) => file.endsWith('.json'))
-              .some(
-                (file) =>
-                  object(JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'))).claude !==
-                  null
-              );
-          },
-          15_000,
-          'actual core channel enrollment published'
-        );
+        try {
+          await fixture.waitFor(
+            () => events().some((e) => e.event === 'initialized-sent'),
+            15_000,
+            'existing mock channel handshake'
+          );
+          await fixture.waitFor(
+            () => {
+              const directory = path.join(fixture.globalDir, 'channels');
+              if (!fs.existsSync(directory)) return false;
+              return fs
+                .readdirSync(directory)
+                .filter((file) => file.endsWith('.json'))
+                .some(
+                  (file) =>
+                    object(JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8')))
+                      .claude !== null
+                );
+            },
+            15_000,
+            'actual core channel enrollment published'
+          );
+        } catch (cause) {
+          // Name the cause: a launch that never ran, a refused enrollment or a silent server.
+          const exit = fs.existsSync(status) ? fs.readFileSync(status, 'utf8') : 'running';
+          const mockLog = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '[no mock log]';
+          let screen = '[capture unavailable]';
+          try {
+            screen = fixture.capture(40, pane);
+          } catch {
+            // Keep the readiness failure as the reported cause.
+          }
+          throw new Error(
+            `Channel launch did not become ready (exit ${exit}).\nMock log:\n${mockLog}\nPane:\n${screen}`,
+            { cause }
+          );
+        }
         const identity = expectJsonResult(
           await fixture.runJsonCli<{ id: string }>(['whoami'], { pane })
         );

@@ -28,7 +28,10 @@ export function installTmuxTrace(fixture: E2EFixture): TmuxTrace {
   if (fs.existsSync(delegatedWrapperPath)) {
     throw new Error('Tmux trace is already installed for this fixture. Reuse and clear it.');
   }
-  fs.renameSync(wrapperPath, delegatedWrapperPath);
+  // A CLI may already be running tmux through this path (#8052). Keep the
+  // wrapper in place under both names, then replace the traced name in one
+  // rename, so no lookup or exec ever finds it missing.
+  fs.linkSync(wrapperPath, delegatedWrapperPath);
   writeExecutable(
     wrapperPath,
     `#!/bin/sh

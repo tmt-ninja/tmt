@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,14 @@ import { describe, expect, it } from 'vite-plus/test';
 import { E2EFixture } from '../e2e/harness.js';
 import { installTmuxTrace } from '../e2e/tmux-trace.js';
 import { writeExecutable } from '../support/executable-fixture.mjs';
+
+async function waitFor(ready: () => boolean, description: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!ready()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}.`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 
 describe('fixture tmux tracing guards', () => {
   it('refuses a second installation without replacing either wrapper', () => {
@@ -30,6 +38,47 @@ describe('fixture tmux tracing guards', () => {
       trace.clear();
       expect(trace.invocations()).toEqual([]);
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('never leaves the wrapper path missing while a CLI is calling tmux (#8052)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tmt-tmux-trace-'));
+    let prober: ChildProcess | undefined;
+    try {
+      const wrapperDir = path.join(root, 'bin');
+      fs.mkdirSync(wrapperDir);
+      const wrapper = path.join(wrapperDir, 'tmux');
+      writeExecutable(wrapper, '#!/bin/sh\nexit 0\n', 0o755);
+      const ready = path.join(root, 'ready');
+      const stop = path.join(root, 'stop');
+      const misses = path.join(root, 'misses');
+      // A stand-in for a CLI already running when the scenario installs the trace:
+      // it calls the wrapper by path back to back and records every failed call.
+      prober = spawn(
+        '/bin/sh',
+        [
+          '-c',
+          'while [ ! -e "$2" ]; do "$1" display-message >/dev/null 2>&1 || echo miss >> "$4"; : > "$3"; done',
+          'prober',
+          wrapper,
+          stop,
+          ready,
+          misses,
+        ],
+        { stdio: 'ignore' }
+      );
+      const exited = new Promise((resolve) => prober?.once('exit', resolve));
+      await waitFor(() => fs.existsSync(ready), 'the prober calling the wrapper');
+      const trace = installTmuxTrace({ root, wrapperDir } as E2EFixture);
+      // The prober has called the traced wrapper, so its calls spanned the installation.
+      await waitFor(() => trace.commands().length > 0, 'a traced prober call');
+      fs.writeFileSync(stop, '');
+      await exited;
+      prober = undefined;
+      expect(fs.existsSync(misses) ? fs.readFileSync(misses, 'utf8') : '').toBe('');
+    } finally {
+      prober?.kill('SIGKILL');
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
