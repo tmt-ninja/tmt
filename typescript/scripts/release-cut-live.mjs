@@ -42,7 +42,7 @@ export function createCutClient(
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
   // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
   // 83.8 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 1 + 60 + 1 + 3 + 6*5 = 95; reserve three of 180 calls.
+  // Normal six-row REST work <= 2 + 60 + 1 + 3 + 6*5 = 96; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -85,12 +85,28 @@ export function createCutClient(
     );
     return output.trim() ? JSON.parse(output) : null;
   };
+  const main = () => {
+    const sha = api('git/ref/heads/main')?.object?.sha;
+    if (typeof sha !== 'string' || !SHA.test(sha))
+      throw new Error('Main ref has no exact cut SHA.');
+    return sha;
+  };
+  const isPush = Number.isSafeInteger(pushRunId) && pushRunId > 0;
+  const supersedingPush = (head, timeoutMs = 10_000) => {
+    const page = api(
+      `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`,
+      'GET',
+      [],
+      false,
+      timeoutMs
+    );
+    const push = page?.workflow_runs?.[0];
+    if (!isNewerReleasePush(push, head, pushRunId))
+      throw new Error(`Colab dispatch refused: no newer main release push for ${head}.`);
+    return { head, pushRunId: push.id };
+  };
   return {
-    main: () => {
-      const sha = api('git/ref/heads/main')?.object?.sha;
-      if (!SHA.test(sha ?? '')) throw new Error('Main ref has no exact cut SHA.');
-      return sha;
-    },
+    main,
     metadata: (cut) =>
       readCutMetadata({ repository, cut, token, draftVisibility: 'trusted' }, command),
     release: (id) => {
@@ -124,8 +140,12 @@ export function createCutClient(
     },
     dispatchColab: (cut) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
-      // Workflow dispatch takes a branch or tag. Main may advance between capture
-      // and dispatch. Confirm the actual run before allocating any tagless draft.
+      // Avoid starting a doomed browser run if main moved during planning.
+      if (isPush) {
+        const head = main();
+        if (head !== cut) return supersedingPush(head);
+      }
+      // Main can still advance between the ref read and the dispatch POST.
       const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
         '-f',
         'ref=main',
@@ -152,21 +172,11 @@ export function createCutClient(
             isColabCutDispatch(run, cut) &&
             typeof run.head_sha === 'string' &&
             SHA.test(run.head_sha) &&
-            Number.isSafeInteger(pushRunId) &&
-            pushRunId > 0
+            isPush
           ) {
-            const head = run.head_sha;
-            const page = api(
-              `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`,
-              'GET',
-              [],
-              false,
-              Math.min(10_000, end - Date.now())
-            );
+            const push = supersedingPush(run.head_sha, Math.min(10_000, end - Date.now()));
             if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
-            const push = page?.workflow_runs?.[0];
-            if (isNewerReleasePush(push, head, pushRunId))
-              return { head, pushRunId: push.id, colabRunId: id };
+            return { ...push, colabRunId: id };
           }
           throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
         },
@@ -345,7 +355,7 @@ export async function runReleaseCuts({
     if (typeof dispatch !== 'number') {
       git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
       if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)
-        throw new Error(`Colab run ${dispatch.colabRunId} does not match current main.`);
+        throw new Error(`Colab superseding head ${dispatch.head} does not match current main.`);
       git(['merge-base', '--is-ancestor', cut, dispatch.head]);
       observe?.({ kind: 'superseded', cut, ...dispatch });
       return { ...plan, mode: 'superseded', supersededBy: dispatch, actions: [] };
@@ -503,7 +513,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.env.GITHUB_STEP_SUMMARY) {
       const newer = result.supersededBy;
       const summary = newer
-        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (Colab run ${newer.colabRunId}). No drafts created.`
+        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (${newer.colabRunId ? `Colab run ${newer.colabRunId}` : 'Colab dispatch skipped'}). No drafts created.`
         : result.colabRunId
           ? `Colab dispatch: ${result.colabRunId}`
           : '';

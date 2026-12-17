@@ -1375,6 +1375,8 @@ describe('live release cut lifecycle', () => {
     }
   });
   it.each([
+    'before-post',
+    'before-post-no-push',
     'queued',
     'success',
     'no-push',
@@ -1394,6 +1396,7 @@ describe('live release cut lifecycle', () => {
       writeFileSync(join(f.root, 'next'), 'newer main');
       if (scenario === 'unrelated') f.command(['checkout', '--detach', f.previous]);
       const head = f.commit('feat: next push');
+      const beforePost = scenario.startsWith('before-post');
       const push = {
         id: scenario === 'older-run' ? 899 : 901,
         event: scenario === 'other-event' ? 'schedule' : 'push',
@@ -1408,11 +1411,15 @@ describe('live release cut lifecycle', () => {
       };
       const execute = vi.fn((_command: string, args: string[]) => {
         const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        if (route === 'git/ref/heads/main') {
+          if (beforePost) f.command(['update-ref', 'refs/remotes/origin/main', head]);
+          return JSON.stringify({ object: { sha: beforePost ? head : f.cut } });
+        }
         if (
           route ===
           `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
         ) {
-          return JSON.stringify({ workflow_runs: scenario === 'no-push' ? [] : [push] });
+          return JSON.stringify({ workflow_runs: scenario.endsWith('no-push') ? [] : [push] });
         }
         const result = colabResponse(route, args, f.cut);
         if (!result) throw new Error(`unexpected request ${route}`);
@@ -1436,9 +1443,9 @@ describe('live release cut lifecycle', () => {
       const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
       try {
         const result = runReleaseCuts({ ...f, live: true, observe });
-        if (scenario === 'queued' || scenario === 'success') {
+        if (scenario === 'before-post' || scenario === 'queued' || scenario === 'success') {
           const outcome = await result;
-          const evidence = { head, pushRunId: 901, colabRunId: 902 };
+          const evidence = { head, pushRunId: 901, ...(beforePost ? {} : { colabRunId: 902 }) };
           expect(outcome).toMatchObject({
             mode: 'superseded',
             cut: f.cut,
@@ -1457,7 +1464,9 @@ describe('live release cut lifecycle', () => {
       } finally {
         wait.mockRestore();
       }
-      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
+      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(
+        beforePost ? 0 : 1
+      );
       expect(f.client.draft).not.toHaveBeenCalled();
       expect(f.client.dispatch).not.toHaveBeenCalled();
     }

@@ -228,13 +228,14 @@ seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
-dispatch are never retried inside the cut. Before drafting, the Colab dispatch
+dispatch are never retried inside the cut. A push rechecks main immediately
+before Colab dispatch and skips the POST if main has moved. The Colab dispatch
 allows up to three GETs of its returned run ID within 15 seconds for the title
 and other identity fields to settle. Only an exact match to the captured main
-cut proceeds. A push cut exits as `superseded` without drafts if only the
-dispatch head differs, that head is still main and descends from the cut,
+cut proceeds. A push cut exits as `superseded` without drafts if the preflight
+head differs or only the dispatch head differs, that head is still main and descends from the cut,
 and a newer main push of `release.yml` is pending or successful for that
-exact head. The push lookup shares the readback deadline. Other mismatches
+exact head. During readback the push lookup shares its deadline. Other mismatches
 fail closed. A native dispatch transport timeout or HTTP
 5xx remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between

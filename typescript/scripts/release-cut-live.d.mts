@@ -24,7 +24,7 @@ export interface CutAction {
 interface SupersedingPush {
   head: string;
   pushRunId: number;
-  colabRunId: number;
+  colabRunId?: number;
 }
 export interface CutClient {
   main(): string;
