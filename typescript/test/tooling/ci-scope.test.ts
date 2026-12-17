@@ -816,13 +816,9 @@ describe('complete trusted-main verification', () => {
 
 describe('native dependency notices selection', () => {
   it.each([
-    'rust/Cargo.lock',
-    'rust/rust-toolchain.toml',
-    'rust/about.toml',
-    'rust/about.hbs',
-    'rust/licenses/yrs-0.28.0/LICENSE',
-    'rust/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'typescript/scripts/bundled-license-policy.toml',
+    'go/go.mod',
+    'go/go.sum',
     'go/cmd/tmt-driver-herdr/VERSION',
     'dist-workspace.toml',
     '.github/components.json',
@@ -836,8 +832,15 @@ describe('native dependency notices selection', () => {
   });
 
   it.each([
-    'rust/Cargo.lock.backup',
-    'rust/MyCargo.toml',
+    'rust/Cargo.lock',
+    'rust/rust-toolchain.toml',
+    'rust/about.toml',
+    'rust/about.hbs',
+    'rust/licenses/yrs-0.28.0/LICENSE',
+    'rust/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'typescript/test/fixtures/cargo/rust-toolchain.toml',
+    'typescript/scripts/bundled-license-policy.toml.backup',
     'rust/about.toml.backup',
     'rust/licenses-other/LICENSE',
     'extensions/tmt-colab/rust/tmt-colab/Cargo.toml.backup',
@@ -1289,7 +1292,6 @@ describe('CI area selection', () => {
       'typescript/package.json',
       'typescript/pnpm-workspace.yaml',
       'typescript/pnpm-lock.yaml',
-      'rust/Cargo.lock',
     ];
     const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map((m) => m[1]);
     expect(paths.sort()).toEqual(
@@ -1376,7 +1378,7 @@ describe('CI area selection', () => {
     'typescript/apps/office/src/main.tsx',
     'contracts/office/request.json',
     'docs/office.md.orig',
-    'rust/archive/NATIVE-INSTALL.md',
+    'go/scripts/archive/NATIVE-INSTALL.md',
   ])('keeps native verification without frozen Office work for %s', (file) => {
     expect(selectCiAreas([file])).toEqual({ native: true });
   });
@@ -1587,19 +1589,19 @@ describe('component map', () => {
   });
 
   it('renders the evidence table with the map digest, and bounds a large diff', () => {
-    const rows = explainCiSelection(['ARCHITECTURE.md', 'rust/lib.rs'], map);
+    const rows = explainCiSelection(['ARCHITECTURE.md', 'skills/tmt/SKILL.md'], map);
     const text = renderSelectionEvidence({
       base: 'a'.repeat(40),
       head: 'b'.repeat(40),
       rows,
-      areas: selectCiAreas(['ARCHITECTURE.md', 'rust/lib.rs'], map),
+      areas: selectCiAreas(['ARCHITECTURE.md', 'skills/tmt/SKILL.md'], map),
       digest: map.digest,
     });
     expect(text).toContain('Diff `aaaaaaaaaaaa...bbbbbbbbbbbb`, 2 changed path(s)');
     expect(text).toContain(`sha256:${map.digest}`);
     expect(text).toContain('Selected: native=true.');
     expect(text).toContain('| `ARCHITECTURE.md` | cli | prose | nothing |');
-    expect(text).toContain('| `rust/lib.rs` | cli | native-source | native |');
+    expect(text).toContain('| `skills/tmt/SKILL.md` | cli | native-source | native |');
     const many = explainCiSelection(
       Array.from({ length: 130 }, (_, index) => `.agents/file-${index}.md`),
       map
@@ -2222,7 +2224,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['design/tokens/tokens.json', 'design tokens'],
     ['design/systems/tmt-gui/generated/bundle.json', 'embedded Colab design bundle'],
     ['go/internal/colabcmd/templates/starter.html', 'embedded Colab template'],
-    ['rust/crates/tmt-adapters/src/lib.rs', 'Rust server source'],
+    ['go/scripts/archive/NATIVE-INSTALL.md', 'archive note'],
     ['go/test/fixtures/provider-script-fixture/main.go', 'provider fixture'],
     ['go/scripts/build-cli.sh', 'Go tmt build script'],
     ['typescript/pnpm-lock.yaml', 'pnpm lockfile'],
@@ -2390,8 +2392,8 @@ describe('CI diff and command integration', () => {
       expect(readChangedCiAreas(historical, added, root)).toEqual({
         native: false,
       });
-      mkdirSync(path.join(root, 'rust'));
-      const target = path.join(root, 'rust/fixture.rs');
+      mkdirSync(path.join(root, 'skills'));
+      const target = path.join(root, 'skills/fixture.md');
       renameSync(source, target);
       const moved = commit();
       expect(readChangedCiAreas(added, moved, root)).toEqual({
@@ -2419,8 +2421,8 @@ describe('CI diff and command integration', () => {
       git(['init', '--quiet']);
       writeFileSync(path.join(root, 'ARCHITECTURE.md'), 'fixture\n');
       const base = commit();
-      mkdirSync(path.join(root, 'rust'));
-      writeFileSync(path.join(root, 'rust/fixture.rs'), '// fixture\n');
+      mkdirSync(path.join(root, 'skills'));
+      writeFileSync(path.join(root, 'skills/fixture.md'), '// fixture\n');
       writeFileSync(path.join(root, 'ARCHITECTURE.md'), 'changed\n');
       const head = commit();
       // Outside the fixture repository, which commits everything it finds.
@@ -2444,7 +2446,7 @@ describe('CI diff and command integration', () => {
       expect(shardFiles.sort()).toEqual(listE2eFiles());
       expect(stderr.text()).toContain('### CI selection');
       expect(stderr.text()).toContain('native scope full.');
-      expect(stderr.text()).toContain('| `rust/fixture.rs` | cli | native-source | native |');
+      expect(stderr.text()).toContain('| `skills/fixture.md` | cli | native-source | native |');
       expect(stderr.text()).toContain('| `ARCHITECTURE.md` | cli | prose | nothing |');
       expect(readFileSync(summaryFile, 'utf8')).toBe(stderr.text());
       // Without a summary file nothing is written there, and a second run appends.
@@ -2492,6 +2494,7 @@ describe('CI diff and command integration', () => {
       runCiScope([opsHead, remoteHead], { cwd: root, stdout: remoteOutput, stderr: remoteLog });
       expect(outputs(remoteOutput.text())).toEqual({
         ...full,
+        colab_acceptance: 'true',
         remote_runtime_proof: 'true',
       });
       expect(remoteLog.text()).toContain('| tmt-remote | remote-inputs | native |');
@@ -2695,8 +2698,6 @@ describe('CI diff and command integration', () => {
     'go/go.sum',
     'extensions/tmt-colab/contracts/vectors/ed25519-829.jsonl',
     '.github/workflows/colab-browser.yml',
-    'rust/Cargo.lock',
-    'rust/Cargo.toml',
     'typescript/pnpm-lock.yaml',
   ])('selects the advisory Colab harness for %s', (file) => {
     expect(selectColabHarness([file])).toBe(true);
@@ -2716,8 +2717,8 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-office/typescript/apps/office/src/main.tsx',
     'typescript/scripts/ci-scope.mjs',
     'typescript/pnpm-lock.yaml.backup',
-    'rust/Cargo.lock.backup',
-    'rust/Cargo.toml.backup',
+    'rust/Cargo.lock',
+    'rust/Cargo.toml',
     '.github/workflows/ci.yml',
     '.agents/skills/tmt-dev/references/development.md',
     'unknown/input',
@@ -2980,16 +2981,16 @@ describe('CI diff and command integration', () => {
       galleryHead: ['base', 'design/browser-ui/gallery/main.tsx'],
       browser: ['base', 'extensions/tmt-colab/typescript/app/src/style.css'],
       browserTip: ['browser', 'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts'],
-      native: ['browserTip', 'rust/native.rs'],
+      native: ['browserTip', 'skills/native.md'],
       browserOnlyTip: ['native', 'extensions/tmt-colab/typescript/app/test/reader.test.ts'],
       contract: ['base', 'extensions/tmt-colab/contracts/colab-v1.md'],
       vector: ['contract', 'extensions/tmt-colab/contracts/vectors/fixture.json'],
       contractTip: ['vector', 'extensions/tmt-colab/contracts/colab-v1.md'],
-      workspace: ['base', 'rust/Cargo.toml', 'rust/Cargo.lock'],
+      workspace: ['base', 'go/go.mod', 'go/go.sum'],
       siteTip: ['workspace', 'site/src/chapters/start.mdx'],
       goOps: ['base', 'go/internal/ops/fixture.go'],
       goTui: ['base', 'go/internal/tui/fixture.go'],
-      core: ['base', 'rust/fixture.rs'],
+      core: ['base', 'skills/fixture.md'],
     } as const;
     const importHistory = () => {
       const marks = new Map<string, number>();
@@ -3170,7 +3171,7 @@ describe('CI diff and command integration', () => {
       expect(select([native, browserOnlyTip]).outputs.native_scope).toBe('none');
       const browserQueue = select(['merge-group', browserOnlyTip]);
       expect(browserQueue.outputs.native_scope).toBe('full');
-      expect(browserQueue.evidence).toContain('rust/native.rs');
+      expect(browserQueue.evidence).toContain('skills/native.md');
       expect(select(['merge-group', contract]).outputs.native_scope).toBe('none');
       expect(select([vector, contractTip]).outputs.native_scope).toBe('none');
       const contractQueue = select(['merge-group', contractTip]);
@@ -3184,9 +3185,9 @@ describe('CI diff and command integration', () => {
       expect(siteOnly.outputs.native_scope).toBe('none');
       expect(siteOnly.outputs.native_notices).toBe('false');
       const pending = select(['merge-group', siteTip]);
-      expect(pending.outputs).toEqual({ ...full, native_notices: 'true' });
+      expect(pending.outputs).toEqual({ ...full, native_notices: 'true', wire_contracts: 'true' });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
-      for (const file of ['rust/Cargo.toml', 'rust/Cargo.lock']) {
+      for (const file of ['go/go.mod', 'go/go.sum']) {
         expect(pending.evidence).toContain(file);
       }
       git(['update-ref', '-d', 'refs/remotes/origin/main']);
@@ -3771,7 +3772,7 @@ describe('required CI gate', () => {
       [release, 'Run release subprocess tests'],
     ] as const) {
       const prepare = consumer.indexOf(
-        'working-directory: rust\n        run: env -u RUSTUP_TOOLCHAIN cargo --version'
+        'working-directory: typescript/test/fixtures/cargo\n        run: env -u RUSTUP_TOOLCHAIN cargo --version'
       );
       expect(prepare).toBeGreaterThan(0);
       expect(consumer.indexOf('name: ' + step)).toBeGreaterThan(prepare);
@@ -3866,7 +3867,7 @@ describe('required CI gate', () => {
       'go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr'
     );
     expect(native).toContain(
-      'cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr'
+      'cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr'
     );
     expect(native).not.toContain('-p tmt-driver-herdr ');
     expect(native).not.toContain('-p tmt-cli ');
@@ -5103,8 +5104,13 @@ it('keeps native E2E archive consumers restore-only and the sole writer main-onl
   expect(seed).toContain('provenance: false');
   expect(seed).toContain('sbom: false');
   expect(seed).not.toMatch(/pull_request|merge_group|workflow_dispatch|restore-keys|type=gha/);
-  expect(seed).toContain("- '**/Cargo.toml'");
-  expect(seed).toContain('- rust/Cargo.lock');
+  expect(seed.split('permissions:')[0]).not.toMatch(/Cargo|rust-toolchain|\.rs|\.cargo/);
+  for (const recipe of [
+    'typescript/scripts/e2e-dependency-cache.mjs',
+    'typescript/test/e2e/dependency-cache.Dockerfile',
+    'typescript/test/e2e/Dockerfile',
+  ])
+    expect(seed).toContain('- ' + recipe);
   expect(seed).toContain('node typescript/scripts/e2e-dependency-cache.mjs stamp');
 });
 
@@ -5339,7 +5345,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
   const released = (path: string, workspace?: Parameters<typeof releasedComponentsForPath>[2]) =>
     releasedComponentsForPath(path, map, workspace).map(({ name }) => name);
 
-  it('counts go/ and rust/crates for the CLI only through its Go commands closure or build inputs', () => {
+  it('counts go/ for the CLI only through its Go commands closure or build inputs', () => {
     const workspace = {
       ...cargo,
       goSources: {
@@ -5376,9 +5382,16 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
     };
     // The path rule: a commit touching only these roots cuts a CLI alpha only when the shipped
     // archive reads the path (lead and Infra approval, 2026-12-12).
-    expect(map.components.find(({ name }) => name === 'cli')?.go?.closureOnly).toEqual([
-      'go',
-      'rust/crates',
+    for (const component of map.components)
+      if (component.name === 'cli' || component.name === 'tmt-colab')
+        expect(component.go?.closureOnly).toEqual(['go']);
+    expect(released('go/scripts/archive/NATIVE-INSTALL.md', workspace).sort()).toEqual([
+      'cli',
+      'digest',
+      'driver-herdr',
+      'ops',
+      'tmt-colab',
+      'tmt-remote',
     ]);
     expect(released('go/cmd/tmt/main.go', workspace)).toEqual(['cli']);
     expect(released('go/cmd/tmt-driver-herdr/main.go', workspace)).toEqual(['cli', 'driver-herdr']);
@@ -5423,8 +5436,8 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'driver-herdr',
     ]);
     expect(released('go/PORTING.md', workspace)).toEqual([]);
-    expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
-    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace)).toEqual([]);
+    expect(released('go/test/fixtures/example/main.go', workspace)).toEqual([]);
+    expect(released('go/internal/unused/main.go', workspace)).toEqual([]);
     // Outside the closure-only roots the CLI keeps its owned roots.
     expect(released('rust/Cargo.lock', workspace)).toContain('cli');
     expect(released('skills/tmt/SKILL.md', workspace)).toEqual(['cli']);

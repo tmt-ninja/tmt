@@ -128,8 +128,14 @@ function runGitFiles(): string[] {
 }
 const sha = 'a'.repeat(40);
 const colab = 'go/cmd/tmt-colab/main.go';
-const cli = 'rust/crates/tmt-cli/src/main.rs';
-it('keeps the frozen Rust baseline out of the Go Colab release closure', () => {
+const cli = 'go/cmd/tmt/main.go';
+// Cuts before retirement used closure-only roots to exclude deleted source trees.
+const snapshot = JSON.parse(source);
+snapshot.components.cli.go.closureOnly.push('rust/crates');
+snapshot.components['tmt-colab'].go.closureOnly.push('extensions/tmt-colab/rust');
+const transitionMap = parseComponentMap(JSON.stringify(snapshot));
+it('keeps the frozen Rust baseline out of the historical Go Colab release closure', () => {
+  const map = transitionMap;
   for (const path of [
     'extensions/tmt-colab/rust/tmt-colab/build.rs',
     'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
@@ -189,7 +195,8 @@ it.each([
     )
   ).toEqual([]);
 });
-it('does not attribute a dev-only crate to CLI', () => {
+it('does not attribute a historical dev-only crate to CLI', () => {
+  const map = transitionMap;
   const path = 'rust/crates/tmt-test-support/src/lib.rs';
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).not.toContain('cli');
   expect(
@@ -365,7 +372,10 @@ it.each([false, true])(
         join(checkout, 'typescript/node_modules'),
         'dir'
       );
-      cpSync(join(root, 'rust/rust-toolchain.toml'), join(checkout, 'rust/rust-toolchain.toml'));
+      cpSync(
+        join(root, 'typescript/test/fixtures/cargo/rust-toolchain.toml'),
+        join(checkout, 'rust/rust-toolchain.toml')
+      );
       writeFileSync(
         join(checkout, '.github/components.json'),
         JSON.stringify({
@@ -480,7 +490,8 @@ it.each([false, true])(
   70_000
 );
 
-it('cuts Remote from its Go command and excludes the Rust objects leaf from Go closures', () => {
+it('cuts Remote from its Go command and excludes the historical Rust objects leaf', () => {
+  const map = transitionMap;
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
   // Project still records the repository owner. Neither Go archive consumes this leaf.

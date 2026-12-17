@@ -57,7 +57,7 @@ owns moves and the tracked-file guard.
 component library. Products consume generated output, never copied implementations.
 GUI owns the [leaf boundaries and regeneration](design/browser-ui/README.md).
 [Release procedures](.agents/skills/tmt-release/SKILL.md) include the archive’s
-product-neutral `rust/archive/NATIVE-INSTALL.md`; [dev-only embed](site/README.md) stays site-owned.
+product-neutral `go/scripts/archive/NATIVE-INSTALL.md`; [dev-only embed](site/README.md) stays site-owned.
 
 ## Public blog boundary
 
@@ -170,7 +170,7 @@ The CLI verifies real archive upgrades through its Go release and install adapte
 Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
 and [records](contracts/release-index-v1.md) bind release bytes to identity.
 Archive, installer, verifier, publication, compiled schema and PR producer/cleanup sources belong to [tmt-release](.agents/skills/tmt-release/SKILL.md).
-`rust/about.toml` owns the bundled browser license allowlist. Browser-build
+`typescript/scripts/bundled-license-policy.toml` owns the bundled browser license allowlist. Browser-build
 verification uses Vite's emitted metadata, kept outside served and archived inventories.
 
 ### Main release cuts

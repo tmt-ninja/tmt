@@ -143,7 +143,7 @@ fi
 cp "$notices" "$stage/THIRD-PARTY-NOTICES.txt"
 cp "$notices" "$out/$target-notices.txt"
 cp "$repo/LICENSE" "$stage/LICENSE"
-cp "$repo/rust/archive/NATIVE-INSTALL.md" "$stage/$doc"
+cp "$repo/go/scripts/archive/NATIVE-INSTALL.md" "$stage/$doc"
 chmod 0755 "$stage" "$stage/$binary"
 chmod 0644 "$stage/LICENSE" "$stage/$doc" "$stage/THIRD-PARTY-NOTICES.txt"
 

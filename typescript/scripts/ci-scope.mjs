@@ -554,10 +554,7 @@ export function selectNativeNotices(paths) {
     'go/go.sum',
     'go/scripts/go-native-artifact.sh',
     'go/cmd/tmt-driver-herdr/VERSION',
-    'rust/Cargo.lock',
-    'rust/rust-toolchain.toml',
-    'rust/about.toml',
-    'rust/about.hbs',
+    'typescript/scripts/bundled-license-policy.toml',
     'dist-workspace.toml',
     '.github/components.json',
     '.github/workflows/ci.yml',
@@ -569,15 +566,7 @@ export function selectNativeNotices(paths) {
     'typescript/scripts/packed-command.mjs',
     'typescript/scripts/ci-scope.mjs',
   ]);
-  return (
-    paths.length === 0 ||
-    paths.some(
-      (path) =>
-        inputs.has(path) ||
-        path.startsWith('rust/licenses/') ||
-        /^(rust|extensions|drivers)\/(?:.*\/)?Cargo\.toml$/.test(path)
-    )
-  );
+  return paths.length === 0 || paths.some((path) => inputs.has(path));
 }
 
 // Keep the advisory harness narrower than required native CI. Ownership comes
@@ -591,8 +580,6 @@ const COLAB_HARNESS_INPUTS = new Set([
   'go/go.mod',
   'go/go.sum',
   '.github/workflows/colab-browser.yml',
-  'rust/Cargo.lock',
-  'rust/Cargo.toml',
   'typescript/pnpm-lock.yaml',
 ]);
 
@@ -903,13 +890,7 @@ export function selectColabServed(paths, selectApp = () => selectColabApp(paths)
 const COLAB_FULL_ROOTS = ['.github', 'contracts', 'typescript/scripts'];
 // The pnpm lockfile keeps its closure comparison for the component suite (selectColabApp), which
 // skips only on positive evidence; it always selects acceptance.
-const COLAB_FULL_INPUTS = new Set([
-  'typescript/package.json',
-  'rust/Cargo.lock',
-  'rust/Cargo.toml',
-  'go/go.mod',
-  'go/go.sum',
-]);
+const COLAB_FULL_INPUTS = new Set(['typescript/package.json', 'go/go.mod', 'go/go.sum']);
 const COLAB_FULL_PATTERNS = [/(?:^|\/)(?:[^/]*\.)?Dockerfile$/, /(?:^|\/)schemas?\//];
 // Served-page sources and the executables' own trees; the browser add-on ships separately.
 const COLAB_ACCEPTANCE_ROOTS = [
@@ -919,7 +900,7 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'design/browser-ui',
   'design/tokens',
   // Include archive and browser policy changes alongside the Go command closure.
-  'rust',
+  'go/scripts/archive/NATIVE-INSTALL.md',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
   'go/scripts/build-cli.sh',

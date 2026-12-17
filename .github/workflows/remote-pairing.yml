@@ -25,7 +25,6 @@ on:
       - 'typescript/package.json'
       - 'typescript/pnpm-workspace.yaml'
       - 'typescript/pnpm-lock.yaml'
-      - 'rust/Cargo.lock'
   workflow_dispatch:
 permissions:
   contents: read

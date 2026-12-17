@@ -56,8 +56,8 @@ request or merge group, and apart from `ci.yml` so main verification never waits
 (released components with a package, from the component map and native release policy) when a
 shared release input changes (lockfiles, workspace/toolchain/notice/dist configuration, the
 component map and parity manifest, packaging and verification scripts, the prepare, bundle,
-upgrade and rehearsal workflows and their local actions, and release metadata). Historical
-extension and driver Cargo manifest paths select only their owning products. Native-install and managed-skill
+upgrade and rehearsal workflows and their local actions, and release metadata). The archive note and bundled license policy select all products.
+The historical Cargo toolchain fixture selects none. Native-install and managed-skill
 installation modules, plus the CLI native-upgrade command and its tests, select CLI only for the
 existing real-archive upgrade proof. Other ordinary source and bundled-frontend edits never
 select it; their own jobs cover them, and a frontend-only change that needs packaging proof uses
@@ -120,8 +120,8 @@ mutation and outside hold-skip selection. A hold recovery grants no compatibilit
 Focused release-cut/publication and archive fixtures exercise generation, tampering and
 unpublished refusals; fake API mutation logs prove blocked candidates are not published.
 
-`rust/archive/NATIVE-INSTALL.md` supplies the archive note through
-`dist-workspace.toml` and extension includes. Keep it short, product-neutral and
+`go/scripts/archive/NATIVE-INSTALL.md` supplies the archive note through
+`dist-workspace.toml` and the Go archive builder. Keep it short, product-neutral and
 version-free; the handbook owns user guidance, and onboarding tests execute its
 PATH block in Bash and Zsh.
 
@@ -155,7 +155,7 @@ Colab's Vite notice output retains private JSON under
 `rust/target/bundled-notices/`, outside the served and embedded app inventories.
 Code quality evaluates the default build's JSON after `build:bundles` with
 `bundled-license-policy.mjs`; failure names the package at that step, not inside Vite.
-The SPDX allowlist is `rust/about.toml`. The one version/integrity/hash-bound npm
+The SPDX allowlist is `typescript/scripts/bundled-license-policy.toml`. The one version/integrity/hash-bound npm
 text clarification lives in `bundled-license-clarification.mjs`; no network fallback exists.
 Other build modes and final release npm-policy enforcement remain pending under #2991.
 

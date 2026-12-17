@@ -49,7 +49,7 @@ packaged consumers of private components. Registration alone never authorizes ac
 CI selection and final gate validation. Its `releasedComponentsForPath` is the
 shared release-attribution owner. For each product, `readGoTmtSources` reads the
 Go command closure on every declared platform and includes listed build inputs.
-The retained `closureOnly` roots keep retired source paths out of Go cuts. Historical
+The `closureOnly` root restricts Go attribution to these inputs. Historical
 cuts can also require normal and build edges from locked Cargo metadata.
 CI scope, ownership, binary consumption and version inheritance are separate contracts.
 
@@ -272,6 +272,8 @@ seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
 [Native release verification](native-release.md#cli-upgrade-proof) owns release/adapter caches.
 
+Tooling jobs warm the historical Cargo pin from `typescript/test/fixtures/cargo/`
+before parallel tests copy it into synthetic workspaces. Pinned peers retain their own manifests.
 Rust CI consumers use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
 to retain the requested host toolchain before restore, preserving components,
 targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
@@ -290,8 +292,8 @@ dispatches restore only.
 [Colab browser verification](../../../../.github/workflows/colab-browser.yml) is
 advisory on PRs and outside required aggregates. Its Linux release dispatch supplies the
 [Colab publication gate](main-cuts.md#publication-gates-and-recovery). There is no push or merge-group trigger.
-`colab_harness` selects client/model/contract vectors, its workflow, shared Cargo
-manifest/lockfile and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
+`colab_harness` selects client/model/contract vectors, its workflow, Go module
+manifest/checksums and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
 Chromium; weekly/manual runs require strict Chromium/Firefox and Linux WebKitGTK
 refusal, plus separate strict macOS WebKit corpus/interop. macOS never runs on PR/MG.
 Browser keys bind OS/architecture/pinned Playwright, and only

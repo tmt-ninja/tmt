@@ -14,7 +14,7 @@ export function acceptedLicenses(root, runner = runPackedCommand) {
       [
         '-c',
         'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["accepted"]))',
-        resolve(root, 'rust/about.toml'),
+        resolve(root, 'typescript/scripts/bundled-license-policy.toml'),
       ],
       { cwd: root, env: process.env }
     )

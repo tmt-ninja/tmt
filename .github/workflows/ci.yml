@@ -170,7 +170,7 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
-        working-directory: rust
+        working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Build the Go TOML helper for cut and source-gate fixtures
         run: cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
@@ -556,13 +556,12 @@ jobs:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
-        working-directory: rust
         run: |
           set -euo pipefail
           started=$SECONDS
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
           echo "Synthetic alpha installation fixture debug build: $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the synthetic alpha fixture source gate
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
@@ -778,7 +777,7 @@ jobs:
           name: go-tooling-fixtures-x86_64-unknown-linux-musl
           path: go/bin/fixtures
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
-        working-directory: rust
+        working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Prepare retained tooling evidence
         working-directory: typescript
@@ -821,7 +820,7 @@ jobs:
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
-        working-directory: rust
+        working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Run release subprocess tests
         working-directory: typescript
