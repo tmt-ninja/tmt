@@ -159,7 +159,16 @@ function TicketBlocks({
     inset: () => 0,
     pageSurface: () => host.current?.parentElement ?? null,
   });
-  const mountMockup = useMockupMount(designSystem, links.request);
+  // The preview's blocks and its mockups read the page's images through one input (#8036).
+  const imageSource = useMemo(
+    () => ({
+      binding: snapshot.binding?.files?.attachments,
+      descriptors: snapshot.attachments ?? [],
+      ready: snapshot.attachmentsReady ?? !snapshot.discussionPending,
+    }),
+    [snapshot.binding, snapshot.attachments, snapshot.attachmentsReady, snapshot.discussionPending],
+  );
+  const mountMockup = useMockupMount(designSystem, links.request, imageSource);
   const { tree, codes } = useMemo(() => {
     const { records } = blockRecords(snapshot.blocks ?? {});
     return { tree: new BlockTree(records), codes: topicCodes(records) };
@@ -209,11 +218,7 @@ function TicketBlocks({
         todoNumbers={snapshot.todoNumbers}
         mountMockup={mountMockup}
         {...sources}
-        imageSource={{
-          binding: snapshot.binding?.files?.attachments,
-          descriptors: snapshot.attachments ?? [],
-          ready: snapshot.attachmentsReady ?? !snapshot.discussionPending,
-        }}
+        imageSource={imageSource}
         blockPageHref={(page, block) => routing.pageHref(page, { anchor: 'block-' + block })}
         onLink={(href, newTab) => {
           links.request(

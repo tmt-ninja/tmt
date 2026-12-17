@@ -2711,7 +2711,7 @@ function OpenPage({
       viewBinding,
     ],
   );
-  const mountMockup = useMockupMount(designSystems, requestPageLink);
+  const mountMockup = useMockupMount(designSystems, requestPageLink, imageSource);
   const { pageViewSource, workSource } = useBlockSources(transport, space, routing, binding, view);
   // The @ picker's other pages (#6208): the same gated page list, and one page opened on choice.
   const atPages = useMemo(() => {
