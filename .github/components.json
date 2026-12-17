@@ -289,6 +289,12 @@
       "paths": ["design/cli-style.md", "go/scripts/archive/NATIVE-INSTALL.md"]
     },
     {
+      "id": "release-config",
+      "consumers": ["native"],
+      "why": "Release distribution configuration read by go/scripts/go-dist-plan.py, the release rehearsal, native notices and ci.yml; it retains full native verification. No Colab browser workflow input reads it (guarded by ci-scope.test.ts).",
+      "paths": ["dist-workspace.toml"]
+    },
+    {
       "id": "prose",
       "consumers": [],
       "why": "Prose read only by the formatter in Code quality, which always runs; no test or build input reads it (guarded by ci-scope.test.ts).",

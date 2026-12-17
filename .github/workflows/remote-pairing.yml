@@ -71,10 +71,9 @@ jobs:
           test -x "$TMT_REMOTE_BINARY"
           env -u TMUX -u TMUX_PANE pnpm --filter @tmt/remote-client --fail-if-no-match test:browser
       # Exercise the same suite with the shipped Go command.
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Build Go Remote
         working-directory: go
         run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote

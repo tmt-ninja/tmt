@@ -140,7 +140,12 @@ export interface GoTmtSources {
   readonly packages: readonly string[];
   readonly embedded: readonly string[];
 }
-export function selectsColabFull(path: string, map?: ComponentMap): boolean;
+export function colabSharedInputs(root?: string): Set<string>;
+export function selectsColabFull(
+  path: string,
+  map?: ComponentMap,
+  inputs?: ReadonlySet<string> | null
+): boolean;
 export function selectColabAcceptance(
   paths: readonly string[],
   map?: ComponentMap,

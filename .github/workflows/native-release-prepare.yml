@@ -102,10 +102,9 @@ jobs:
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
         if: (inputs.product == 'colab' && hashFiles('release-source/go/internal/colabcmd/VERSION') != '') || (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '') || (inputs.product == 'driver-herdr' && hashFiles('release-source/go/cmd/tmt-driver-herdr/VERSION') != '')
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: release-source/go/go.mod
-          cache: false
+          go-mod: release-source/go/go.mod
       - name: Install native build dependencies
         if: hashFiles('release-source/rust/Cargo.toml') != '' && (runner.os == 'Linux' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''))
         uses: ./.github/actions/apt-install
@@ -684,10 +683,9 @@ jobs:
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Set up Go for the CLI release closure
         # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Restore dependency cache for locked source acquisition
         if: hashFiles('rust/Cargo.toml') != '' && (steps.cut.outputs.go_only != 'true')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

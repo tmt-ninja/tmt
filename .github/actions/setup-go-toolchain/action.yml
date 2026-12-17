@@ -1,0 +1,41 @@
+name: Set up the exact Go toolchain
+description: >-
+  Installs exactly the Go version a go.mod names on its `toolchain` line, so every
+  runner image builds with the same patch release (#8028). `actions/setup-go` with
+  `go-version-file` resolved the newest cached patch of the `go` line instead
+  (go1.27.5 on arm, go1.27.4 on x64 and macOS), and once a setup exports
+  `GOTOOLCHAIN=local` a later setup in the same job reads only that floating line.
+  The go.mod stays the one owner of the version; a missing or inexact `toolchain`
+  line fails the step. The module cache is never used: jobs restore their own.
+inputs:
+  go-mod:
+    description: Path of the go.mod whose `toolchain` line names the Go version.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read the toolchain line
+      id: toolchain
+      shell: bash
+      env:
+        GO_MOD: ${{ inputs.go-mod }}
+      run: |
+        versions="$(sed -n 's/^toolchain go\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "$GO_MOD")"
+        if [ -z "$versions" ] || [ "$(printf '%s\n' "$versions" | wc -l)" -ne 1 ]; then
+          echo "::error file=$GO_MOD::expected one exact 'toolchain goX.Y.Z' line" >&2
+          exit 1
+        fi
+        echo "version=$versions" >> "$GITHUB_OUTPUT"
+    - name: Install Go ${{ steps.toolchain.outputs.version }}
+      uses: actions/setup-go@v6
+      with:
+        go-version: ${{ steps.toolchain.outputs.version }}
+        cache: false
+    - name: Confirm the installed Go version
+      shell: bash
+      env:
+        WANT: go${{ steps.toolchain.outputs.version }}
+      run: |
+        actual="$(go env GOVERSION)"
+        echo "Go toolchain: $actual"
+        test "$actual" = "$WANT" || { echo "::error::setup-go installed $actual, expected $WANT" >&2; exit 1; }

@@ -105,10 +105,9 @@ jobs:
         with:
           packages: musl-tools
       - name: Set up Go for Go archives
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Test the private production TOML owner and injection contracts
         if: matrix.product == 'ops' && matrix.host.target == 'x86_64-unknown-linux-musl'
         run: |

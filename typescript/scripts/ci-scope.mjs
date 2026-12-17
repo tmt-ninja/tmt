@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { posix, resolve } from 'node:path';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
@@ -887,11 +894,9 @@ export function selectColabServed(paths, selectApp = () => selectColabApp(paths)
 // (#6938 CI step 1). Until Connect replaces it, a PR selects it for anything those executables
 // are built from or a served page loads; it skips only paths that cannot reach a served page.
 // Shared and unknown inputs fail safe: they select the whole Colab browser suite.
-const COLAB_FULL_ROOTS = ['.github', 'contracts', 'typescript/scripts'];
 // The pnpm lockfile keeps its closure comparison for the component suite (selectColabApp), which
 // skips only on positive evidence; it always selects acceptance.
 const COLAB_FULL_INPUTS = new Set(['typescript/package.json', 'go/go.mod', 'go/go.sum']);
-const COLAB_FULL_PATTERNS = [/(?:^|\/)(?:[^/]*\.)?Dockerfile$/, /(?:^|\/)schemas?\//];
 // Served-page sources and the executables' own trees; the browser add-on ships separately.
 const COLAB_ACCEPTANCE_ROOTS = [
   'extensions/tmt-colab',
@@ -910,17 +915,132 @@ const COLAB_ACCEPTANCE_ROOTS = [
 ];
 const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-addon'];
 
-/** Whether a path is a shared or unknown input that selects the whole Colab browser suite. */
-export function selectsColabFull(path, map = componentMap()) {
-  if (
-    COLAB_FULL_INPUTS.has(path) ||
-    COLAB_FULL_ROOTS.some((root) => within(root, path)) ||
-    COLAB_FULL_PATTERNS.some((pattern) => pattern.test(path))
-  )
+// Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
+// reads it (colabSharedInputs); the rest of these trees is CI, release and native tooling that
+// no Colab job reads, so it no longer selects every Colab browser job.
+const COLAB_DERIVED_ROOTS = ['.github', 'contracts', 'typescript/scripts', 'typescript/test'];
+const COLAB_WORKFLOW = '.github/workflows/colab-browser.yml';
+// The selector's own job: its result is the selection, which ci-scope.test.ts proves.
+const COLAB_SELECTOR_JOBS = new Set(['changes']);
+// Colab sources whose relative reads outside their extension are shared inputs (served.spec.ts
+// imports typescript/test/support/executable-fixture.mjs, for example).
+const COLAB_SOURCE_ROOTS = [
+  'extensions/tmt-colab/typescript/app',
+  'extensions/tmt-colab/typescript/colab-client',
+];
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|mts)$/;
+const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
+const LOCAL_USES =
+  /^\s*(?:- )?uses: \.\/(\.github\/(?:actions\/[\w.-]+|workflows\/[\w.-]+\.ya?ml))\s*$/gm;
+const SCRIPT_PATH =
+  /(?:\$GITHUB_WORKSPACE\/|\$\{\{ github\.workspace \}\}\/)?((?:[\w.-]+\/)*[\w.-]+\.(?:mjs|cjs|js|sh|py))\b/g;
+const WORKING_DIRECTORY = /^\s*working-directory: (\S+)\s*$/gm;
+const RELATIVE_SPECIFIER = /['"`]((?:\.\.?\/)+[^'"`\s$]+)['"`]/g;
+
+/** The jobs of a workflow by id, so the selector job can be left out. */
+function workflowJobs(text) {
+  const body = text.split(/^jobs:\s*$/m)[1];
+  if (body === undefined) throw new Error('Workflow has no jobs.');
+  return body.split(/^(?=  [\w-]+:\s*$)/m).flatMap((chunk) => {
+    const id = chunk.match(/^  ([\w-]+):/)?.[1];
+    return id ? [[id, chunk]] : [];
+  });
+}
+
+/**
+ * The repository files the Colab browser jobs read besides their own trees: colab-browser.yml,
+ * the local actions and workflows it uses (transitively), the scripts its steps and actions run,
+ * the relative imports of those scripts, and what Colab sources read outside their extension.
+ * Each entry is a file, or an action directory that counts as a whole.
+ */
+export function colabSharedInputs(root = fileURLToPath(new URL('../../', import.meta.url))) {
+  const absolute = (path) => resolve(root, path);
+  const isFile = (path) => existsSync(absolute(path)) && statSync(absolute(path)).isFile();
+  const read = (path) => readFileSync(absolute(path), 'utf8');
+  const inputs = new Set();
+  const scripts = [];
+  const addScript = (path) => {
+    if (inputs.has(path)) return;
+    inputs.add(path);
+    if (/\.[cm]?[jt]sx?$/.test(path)) scripts.push(path);
+  };
+
+  const definitions = [COLAB_WORKFLOW];
+  inputs.add(COLAB_WORKFLOW);
+  for (let index = 0; index < definitions.length; index += 1) {
+    const file = definitions[index];
+    let text = read(file);
+    if (file === COLAB_WORKFLOW)
+      text = workflowJobs(text)
+        .filter(([id]) => !COLAB_SELECTOR_JOBS.has(id))
+        .map(([, chunk]) => chunk)
+        .join('');
+    for (const [, used] of text.matchAll(LOCAL_USES)) {
+      const definition = used.startsWith('.github/actions/') ? `${used}/action.yml` : used;
+      if (!isFile(definition)) throw new Error(`${file} uses missing ${used}.`);
+      if (inputs.has(used)) continue;
+      inputs.add(used);
+      definitions.push(definition);
+    }
+    // A script path counts where it names a file from the workspace or a step's working directory.
+    const directories = ['.', ...[...text.matchAll(WORKING_DIRECTORY)].map(([, dir]) => dir)];
+    for (const [, path] of text.matchAll(SCRIPT_PATH))
+      for (const directory of directories) {
+        const candidate = posix.normalize(posix.join(directory, path));
+        if (isFile(candidate)) addScript(candidate);
+      }
+  }
+
+  const sources = [];
+  const visit = (dir) => {
+    for (const entry of readdirSync(absolute(dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!SKIPPED_DIRS.has(entry.name)) visit(path);
+      } else if (SOURCE_FILE.test(entry.name)) sources.push(path);
+    }
+  };
+  for (const dir of COLAB_SOURCE_ROOTS) visit(dir);
+  const reads = (file) =>
+    [...read(file).matchAll(RELATIVE_SPECIFIER)]
+      .map(([, specifier]) => posix.normalize(posix.join(posix.dirname(file), specifier)))
+      .filter(isFile);
+  for (const file of sources)
+    for (const path of reads(file)) if (!within('extensions/tmt-colab', path)) addScript(path);
+  for (let index = 0; index < scripts.length; index += 1)
+    for (const path of reads(scripts[index])) addScript(path);
+  return inputs;
+}
+
+let defaultColabInputs;
+function defaultColabSharedInputs() {
+  if (defaultColabInputs === undefined) {
+    try {
+      defaultColabInputs = colabSharedInputs();
+    } catch {
+      defaultColabInputs = null;
+    }
+  }
+  return defaultColabInputs;
+}
+
+/**
+ * Whether a path is a shared or unknown input that selects the whole Colab browser suite.
+ * `inputs` is colabSharedInputs(); when it could not be read (null), the derived trees fail safe.
+ */
+export function selectsColabFull(path, map = componentMap(), inputs = defaultColabSharedInputs()) {
+  if (COLAB_FULL_INPUTS.has(path) || [...(inputs ?? [])].some((input) => within(input, path)))
     return true;
+  if (COLAB_DERIVED_ROOTS.some((root) => within(root, path))) return !inputs;
   // go/ has no component rule; its files are classified by the Go build closure below. The pnpm
   // lockfile and workspace keep their own closure comparison (selectColabApp).
   if (within('go', path) || path === PNPM_LOCKFILE || path === 'typescript/pnpm-workspace.yaml')
+    return false;
+  // Other extensions' trees select acceptance by root; only Colab's own unknown files select all.
+  if (
+    !within('extensions/tmt-colab', path) &&
+    COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path))
+  )
     return false;
   return !map.rules.some(({ patterns }) => patterns.some((pattern) => pattern.test(path)));
 }

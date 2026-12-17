@@ -50,10 +50,9 @@ runs:
         fi
     - name: Set up Go for the reviewed Cargo manifest editor
       if: steps.phase.outputs.cargo == 'true'
-      uses: actions/setup-go@v5
+      uses: ./.github/actions/setup-go-toolchain
       with:
-        go-version-file: ${{ inputs.tooling-root }}/go/go.mod
-        cache: false
+        go-mod: ${{ inputs.tooling-root }}/go/go.mod
     # The caller owns pinned Node setup for the verification host.
     - name: Build the reviewed TOML helper and inject the draft version
       id: inject

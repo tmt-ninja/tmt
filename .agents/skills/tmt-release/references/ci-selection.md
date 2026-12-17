@@ -21,6 +21,10 @@ excluding fences, inline code and HTML comments; it does not fetch URLs or valid
 vets and tests Go packages, runs `go/internal/archtest` and checks exact shard
 coverage. Process and archive jobs select the nativecompat Go command explicitly.
 Cargo remains for historical release fixtures and independent peers built from pinned source.
+Every workflow and composite action sets up Go through
+[`setup-go-toolchain`](../../../../.github/actions/setup-go-toolchain/action.yml). It installs
+the exact `toolchain` line of the named go.mod, which owns the version, on every runner image
+(#8028). `go-toolchain-pin.test.ts` rejects a direct `actions/setup-go`.
 
 ## Tooling workspace and component map
 
@@ -334,6 +338,12 @@ and captures as `colab-served-results-<implementation>` for seven days.
 Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
+A PR selects it through the Go `tmt`, `tmt-remote` and `tmt-colab` build closure and the
+acceptance roots in `ci-scope.mjs`. Go module files, the workspace manifest and unknown paths
+select every Colab browser job. Inside `.github/`, `contracts/`, `typescript/scripts/` and
+`typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
+actions and workflows it uses, the scripts they run with their relative imports, and files Colab
+sources read outside the extension. The selector's own `changes` job is not counted.
 If the diff selects acceptance, adding the label does not duplicate it. Otherwise
 adding `colab-acceptance` starts the wave, including for a PR opened with the label.
 New PR heads can cancel superseded work. Label edits never interrupt acceptance.

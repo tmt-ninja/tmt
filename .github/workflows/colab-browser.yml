@@ -51,10 +51,9 @@ jobs:
         uses: ./.github/actions/setup-tooling
       # Acceptance selection reads all three Go executable closures with go list.
       - if: github.event_name == 'pull_request'
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Select consumers from both sides of the diff
         if: github.event_name == 'pull_request'
         id: scope
@@ -150,10 +149,9 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-client exec playwright install chromium firefox webkit
       - name: Set up Go for the checkout-built browser peer
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Verify Chromium corpus and interop for PRs
         if: github.event_name == 'pull_request'
         working-directory: typescript
@@ -218,10 +216,9 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-client exec playwright install webkit
       - name: Set up Go for the checkout-built browser peer
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Verify strict WebKit corpus and interop
         working-directory: typescript
         shell: bash
@@ -340,10 +337,9 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
       - name: Set up Go for the shipped executables
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          go-version-file: go/go.mod
-          cache: false
+          go-mod: go/go.mod
       - name: Build all three real executables once
         # The release and its acceptance shards use the same Go products.
         run: |

@@ -453,7 +453,7 @@ describe('release version gate workflow boundaries', () => {
     expect(injection).toMatch(
       /if \[ "\$CARGO_MANIFEST" = true \]; then[\s\S]*?go build[\s\S]*?fi\n\s+snapshot=/
     );
-    expect(injection).toContain('go-version-file: ${{ inputs.tooling-root }}/go/go.mod');
+    expect(injection).toContain('go-mod: ${{ inputs.tooling-root }}/go/go.mod');
     expect(injection).toContain(
       'cd "$tooling_checkout/go" && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version'
     );
@@ -504,7 +504,7 @@ describe('release version gate workflow boundaries', () => {
         );
       }
     }
-    expect(prove).toContain('go-version-file: release-source/go/go.mod');
+    expect(prove).toContain('go-mod: release-source/go/go.mod');
     const download = prove
       .split('\n      - ')
       .find((step) => step.includes('run: go mod download'));
