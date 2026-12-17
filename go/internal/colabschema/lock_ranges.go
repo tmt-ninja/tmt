@@ -5,10 +5,17 @@ import (
 	"unicode/utf8"
 )
 
-// ChangedRanges uses the native page edit scale. Diff lines, then trim
-// common characters within each changed run. A large rewrite falls back
-// to one conservative span. Coordinates are bytes in the old source.
-func ChangedRanges(old, next string) [][2]int {
+// ContentHunk turns bytes Start..Start+Remove of the old source into Insert.
+type ContentHunk struct {
+	Start, Remove int
+	Insert        string
+}
+
+// ContentHunks uses the native page edit scale (edit_scale.rs content_hunks).
+// Diff lines, then trim common characters within each changed run. A large
+// rewrite falls back to one span. Hunks are in order and apart from each
+// other; offsets are bytes of the old source on character boundaries.
+func ContentHunks(old, next string) []ContentHunk {
 	if old == next {
 		return nil
 	}
@@ -30,9 +37,9 @@ func ChangedRanges(old, next string) [][2]int {
 	}
 	ops := boundedDiff(a, b, 400, 8_000_000)
 	if ops == nil {
-		return [][2]int{trimRange(old, next, 0)}
+		return []ContentHunk{trimHunk(old, next, 0)}
 	}
-	var ranges [][2]int
+	var hunks []ContentHunk
 	x, y := offset, offset
 	for len(ops) > 0 {
 		if ops[0] == '=' {
@@ -52,11 +59,21 @@ func ChangedRanges(old, next string) [][2]int {
 			}
 			ops = ops[1:]
 		}
-		ranges = append(ranges, trimRange(old[start:x], next[from:y], start))
+		hunks = append(hunks, trimHunk(old[start:x], next[from:y], start))
+	}
+	return hunks
+}
+
+// ChangedRanges is where ContentHunks edits the old source.
+func ChangedRanges(old, next string) [][2]int {
+	var ranges [][2]int
+	for _, hunk := range ContentHunks(old, next) {
+		ranges = append(ranges, [2]int{hunk.Start, hunk.Start + hunk.Remove})
 	}
 	return ranges
 }
-func trimRange(a, b string, at int) [2]int {
+
+func trimHunk(a, b string, at int) ContentHunk {
 	for len(a) > 0 && len(b) > 0 {
 		r, n := utf8.DecodeRuneInString(a)
 		s, _ := utf8.DecodeRuneInString(b)
@@ -73,5 +90,5 @@ func trimRange(a, b string, at int) [2]int {
 		}
 		a, b = a[:len(a)-n], b[:len(b)-n]
 	}
-	return [2]int{at, at + len(a)}
+	return ContentHunk{Start: at, Remove: len(a), Insert: b}
 }

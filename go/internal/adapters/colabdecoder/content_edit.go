@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -129,6 +128,81 @@ func contentDoc(inputs [][]byte) (*crdt.Doc, object, error) {
 	return d, view, err
 }
 
+// htmlStep removes old text at a UTF-16 offset and inserts new text there.
+type htmlStep struct {
+	at, remove int
+	text       string
+}
+
+// changeHTML rewrites only the regions that differ (native child.rs content
+// edit): one step per region, last to first so that an edit never moves the
+// offset of a region before it. A region's new text is cut into steps of at
+// most chunk bytes, the first of which removes the old text. Steps share an
+// update until their new text would pass the chunk size.
+func changeHTML(html *crdt.YText, old, source string, chunk int) []mutation {
+	hunks := colabschema.ContentHunks(old, source)
+	starts := make([]int, len(hunks))
+	at, units := 0, 0
+	for i, hunk := range hunks {
+		units += utf16Len(old[at:hunk.Start])
+		starts[i], at = units, hunk.Start
+	}
+	var steps []htmlStep
+	for i := len(hunks) - 1; i >= 0; i-- {
+		hunk := hunks[i]
+		step := htmlStep{at: starts[i], remove: utf16Len(old[hunk.Start : hunk.Start+hunk.Remove])}
+		rest := hunk.Insert
+		for {
+			n := min(len(rest), chunk)
+			for n < len(rest) && !utf8.RuneStart(rest[n]) {
+				n--
+			}
+			step.text, rest = rest[:n], rest[n:]
+			steps = append(steps, step)
+			step = htmlStep{at: step.at + utf16Len(step.text)}
+			if rest == "" {
+				break
+			}
+		}
+	}
+	var ops []mutation
+	var group []htmlStep
+	inserted := 0
+	flush := func() {
+		apply := group
+		ops = append(ops, func(tx *crdt.Transaction) {
+			for _, step := range apply {
+				if step.remove > 0 {
+					html.Delete(tx, step.at, step.remove)
+				}
+				if step.text != "" {
+					html.Insert(tx, step.at, step.text, nil)
+				}
+			}
+		})
+		group, inserted = nil, 0
+	}
+	for _, step := range steps {
+		if inserted+len(step.text) > chunk && len(group) > 0 {
+			flush()
+		}
+		inserted += len(step.text)
+		group = append(group, step)
+	}
+	if len(group) > 0 {
+		flush()
+	}
+	return ops
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
 // Replay every emitted delta in a second fresh document before release.
 func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int) ([][]byte, error) {
 	if colabschema.ValidateContent(next) != nil || chunk < 1024 || chunk > updateBytes-1024 {
@@ -145,27 +219,8 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 		}
 		ops = append(ops, changes...)
 	}
-	html := d.GetText("html")
-	source := next["html"].(string)
-	if before["html"] != source {
-		length := len(utf16.Encode([]rune(before["html"].(string))))
-		offset := 0
-		if strings.HasPrefix(source, before["html"].(string)) {
-			offset = length
-			source = source[len(before["html"].(string)):]
-		} else if length > 0 {
-			ops = append(ops, func(tx *crdt.Transaction) { html.Delete(tx, 0, length) })
-		}
-		for len(source) > 0 {
-			n := min(len(source), chunk)
-			for n < len(source) && !utf8.RuneStart(source[n]) {
-				n--
-			}
-			part, index := source[:n], offset
-			ops = append(ops, func(tx *crdt.Transaction) { html.Insert(tx, index, part, nil) })
-			source = source[n:]
-			offset += len(utf16.Encode([]rune(part)))
-		}
+	if old, source := before["html"].(string), next["html"].(string); old != source {
+		ops = append(ops, changeHTML(d.GetText("html"), old, source, chunk)...)
 	}
 	if len(ops) > 1 && len(next["html"].(string)) <= chunk {
 		changes := ops

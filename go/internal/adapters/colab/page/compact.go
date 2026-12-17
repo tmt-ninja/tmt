@@ -1,6 +1,7 @@
 package page
 
 import (
+	"bytes"
 	"context"
 	"maps"
 	"reflect"
@@ -36,8 +37,12 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			return 0, ErrInvalid
 		}
 		parts := v.streams[stream][ns]
-		count += len(parts)
 		merged := []byte{0, 0}
+		// A namespace with no update holds only the empty checkpoint its
+		// pair needs. Native has no object there, so nothing merges away.
+		if _, ok := st.Checkpoints[ns]; !ok || len(parts) != 1 || !bytes.Equal(parts[0], merged) {
+			count += len(parts)
+		}
 		if len(parts) > 0 {
 			merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
 			if err != nil {
