@@ -342,16 +342,19 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 			}
 		}
 	}
-	if entry == nil {
-		return
-	}
 	notice := completed.notice(a.glyphs())
 	if ticket.run != nil {
+		// Settle the run even when its row left the session, so its card and
+		// the next run never wait on a send Core already answered.
 		accepted := completed.outcome.accepted
 		delivered := completed.outcome.err == nil && accepted != nil && accepted.disposition == dispositionSent && accepted.warning == ""
 		a.standalone.resultSent(*ticket.run, notice, delivered)
 		a.syncTalkRunCard()
-	} else {
+	}
+	if entry == nil {
+		return
+	}
+	if ticket.run == nil {
 		a.finishDraft(ticket.sequence, completed.sendAccepted())
 	}
 	a.notice = &boardNotice{text: notice}
