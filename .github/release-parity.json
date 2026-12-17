@@ -208,7 +208,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "6c607d04ef0ac8bb5c57c24ef0ea634dfb3eaa0e36cf58eccc7efb0f56bce389",
+        "sha256": "343ea4f425eea8056858b46c3be803ae9ec40f18810a0e7db894110d5f0526d2",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

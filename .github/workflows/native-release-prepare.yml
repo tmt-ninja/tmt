@@ -476,11 +476,11 @@ jobs:
           PRODUCT: ${{ inputs.product }}
           TARGET: ${{ matrix.target }}
         run: |
-          binary="tmt-$PRODUCT"
-          if [ "$PRODUCT" = cli ]; then binary=tmt; fi
           # The build host checked each plan with its target manifest, and assemble the merged
           # manifest; this runs the target binary against that final manifest.
           scripts/run-native-verification.sh "$TARGET" <<'VERSION'
+          binary="tmt-$PRODUCT"
+          if [ "$PRODUCT" = cli ]; then binary=tmt; fi
           node "$GITHUB_WORKSPACE/typescript/scripts/release-version-injection.mjs" artifact "$PWD" "$RUNNER_TEMP/release-version-state.json" \
             target/distrib/dist-manifest.json target/distrib/dist-manifest.json "$RUNNER_TEMP/target-archive/tmt-$PRODUCT-$TARGET/$binary"
           VERSION
