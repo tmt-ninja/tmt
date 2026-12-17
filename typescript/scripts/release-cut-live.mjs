@@ -157,7 +157,8 @@ export function createCutClient(
       if (!Number.isSafeInteger(id) || id < 1)
         throw new Error('Colab dispatch returned no run ID.');
       // A newly created run can be readable before its identity fields settle.
-      // Retry reads only, never the dispatch or the captured cut.
+      // Re-read until the deadline (#8062); retry reads only, never the dispatch or the captured
+      // cut. A run whose fields never match is refused with the last read's reason.
       const end = Date.now() + 15_000;
       return retryReleaseRead(
         () => {
@@ -182,7 +183,10 @@ export function createCutClient(
         },
         {
           label: 'Colab dispatch readback',
-          retryIf: () => Date.now() < end,
+          // 8 reads, 1 + 6 x 2 s apart, fill the 15 s deadline without spinning.
+          attempts: 8,
+          maxDelay: 2_000,
+          retryIf: (_failure, delay) => Date.now() + delay < end,
         }
       );
     },
