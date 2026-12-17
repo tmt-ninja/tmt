@@ -6359,11 +6359,27 @@ deadline and no retries. Native returns an explicit refusal or timeout without p
 
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
 synchronous classic script with a final local export list. Only `react`, `react-dom` and
-`react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances.
+`react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances, plus the
+allowlisted peers (#8033) `@emotion/react` and `@emotion/styled`, imported exactly as esm.sh names them in
+a bundle (`/<peer>@^<version>?external=react&target=es2022`); any other import, a peer under another shape,
+or one peer under two ranges refuses the intake. An import with no bindings is dropped.
+
+**Peers (#8033).** Each peer a package imports is taken through the same owner-only intake: the request
+names the allowlisted package and its caret `range` instead of `version`; native Colab reads the range stub
+`https://esm.sh/<peer>@<range>?bundle&external=react,react-dom&target=es2022` under the same rules (no
+redirects, byte caps, one deadline for the whole request), takes the exact release its path names, checks
+it is in the range, and runs the exact intake, returning that version. A peer is stored once as its own
+library (alias `emotion-react`, `emotion-styled`), before the libraries that use it, and is reused only when
+the range resolves to the stored version; otherwise the intake is refused. A `userLibraries` entry may
+carry `peers: {<peer package>: <alias of an earlier entry of that package>}`; a peer entry needs no
+component naming it when a later entry names it. The resolved version and digest are recorded and
+released; nothing is resolved again when a page renders. The frame installs a release's libraries in
+order and gives each its peers by package beside React, so every library shares one instance of each
+peer. The confirmation names the peers that may be downloaded with the package.
 Dynamic imports, import metadata, top-level await and additional files are refused. Package
 installation scripts never run. The verified result is stored as one attachment of the Design
 root along with its SHA-256 and acquisition metadata. The root's `userLibraries` records
-`{name, package, version, sourceUrl, sha256, attachment}`. A failed download or parse creates
+`{name, package, version, sourceUrl, sha256, attachment, peers?}`. A failed download or parse creates
 no attachment. The root records at most eight distinct aliases and rejects a repeated package
 version instead of replacing its bytes.
 

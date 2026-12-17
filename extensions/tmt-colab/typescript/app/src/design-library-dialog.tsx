@@ -105,7 +105,9 @@ export function DesignLibraryDialog({
               {confirming.package}@{confirming.version}
             </strong>{' '}
             from <strong>esm.sh</strong> and store it as <code>{confirming.alias}</code> in this
-            design system. Its code will run in the page’s sandbox when a component uses it.
+            design system. Its code will run in the page’s sandbox when a component uses it. If it
+            needs <code>@emotion/react</code> or <code>@emotion/styled</code>, they are downloaded
+            from esm.sh too and stored once for every library that uses them.
             {advanceDraft &&
               ' This draft will move to runtime 5. Published releases keep their runtime.'}
           </p>
