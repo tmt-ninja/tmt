@@ -357,7 +357,7 @@ describe('native artifact stdout', () => {
   });
 });
 
-it('prepares the Colab output directory even when it builds before the CLI', () => {
+it('builds Colab before the CLI with the release tags and version flags', () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab fresh output ')));
   roots.push(root);
   const output = path.join(root, 'go/bin/tmt-colab');
@@ -367,7 +367,14 @@ it('prepares the Colab output directory even when it builds before the CLI', () 
     app,
     'go',
     `test "$1" = build
-    while [ "$1" != -o ]; do shift; done
+    test "$CGO_ENABLED" = 0
+    test "$2" = -trimpath
+    test "$3" = -tags
+    test "$4" = nativecompat
+    test "$5" = -ldflags
+    test "$6" = "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=1.0.0"
+    shift 6
+    test "$1" = -o
     test "$2" = "$EXPECTED_OUTPUT"
     printf 'built' > "$2"`
   );

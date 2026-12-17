@@ -46,8 +46,8 @@ var files embed.FS
 func init() { app = files }
 
 GO
-CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
+CGO_ENABLED=0 go build -trimpath -tags nativecompat \
+  -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then
   reported=$("$out" --version)
   if [ "$reported" != "colab $version" ]; then
