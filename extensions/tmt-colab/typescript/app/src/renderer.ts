@@ -1879,16 +1879,11 @@ export async function mountRenderer(
         loadRuntime(
           base,
           [...(react ? ['react'] : []), ...(ds?.runtimeChunks ?? [])],
-          options.mockupTheme === true,
-        ).then((loaded) =>
-          // A mockup's utilities of the pinned system's own tokens (#7828), after the theme.
-          options.mockupTheme && ds?.tailwindTheme
-            ? { ...loaded, style: `${loaded.style}${ds.tailwindTheme}` }
-            : loaded,
+          options.mockupTheme ? (ds?.tailwindTheme ? { system: ds.tailwindTheme } : {}) : undefined,
         ),
       )
     : wantsUtilities(source)
-      ? loadRuntime(base, undefined, options.mockupTheme === true)
+      ? loadRuntime(base, undefined, options.mockupTheme ? {} : undefined)
       : undefined;
   // Awaited when the frame loads; a failure meanwhile is not an unhandled rejection.
   runtime?.catch(() => {});
