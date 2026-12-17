@@ -1,0 +1,2438 @@
+name: Runner A/B experiment (do not merge)
+
+# Throwaway experiment for the runner study (Part of #7584). It runs the same
+# Go, native-process and Colab browser workloads on ubuntu-24.04 and
+# ubuntu-24.04-arm in three sequential rounds. Every cache is cold on both
+# architectures (no restore, no save) so compute is compared like for like.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-ab-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+
+jobs:
+  go_x64_r1:
+    name: r1 x64 Go tests (nativecompat, ${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_x64_r1:
+    name: r1 x64 Native process build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-x64-r1
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_x64_r1:
+    name: r1 x64 Native process shard ${{ matrix.shard }}/2
+    needs: [nb_x64_r1]
+    if: ${{ !cancelled() && needs.nb_x64_r1.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-x64-r1
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_x64_r1:
+    name: r1 x64 Colab app component specs (shard ${{ matrix.shard }}/14)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_x64_r1:
+    name: r1 x64 Colab real executables (built once)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-x64-r1
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_x64_r1:
+    name: r1 x64 Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_x64_r1]
+    if: ${{ !cancelled() && needs.cb_x64_r1.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-x64-r1
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  go_arm_r1:
+    name: r1 arm Go tests (nativecompat, ${{ matrix.shard }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_arm_r1:
+    name: r1 arm Native process build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-arm-r1
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_arm_r1:
+    name: r1 arm Native process shard ${{ matrix.shard }}/2
+    needs: [nb_arm_r1]
+    if: ${{ !cancelled() && needs.nb_arm_r1.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-arm-r1
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_arm_r1:
+    name: r1 arm Colab app component specs (shard ${{ matrix.shard }}/14)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_arm_r1:
+    name: r1 arm Colab real executables (built once)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-arm-r1
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_arm_r1:
+    name: r1 arm Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_arm_r1]
+    if: ${{ !cancelled() && needs.cb_arm_r1.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-arm-r1
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  go_x64_r2:
+    name: r2 x64 Go tests (nativecompat, ${{ matrix.shard }})
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_x64_r2:
+    name: r2 x64 Native process build
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-x64-r2
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_x64_r2:
+    name: r2 x64 Native process shard ${{ matrix.shard }}/2
+    needs: [nb_x64_r2]
+    if: ${{ !cancelled() && needs.nb_x64_r2.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-x64-r2
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_x64_r2:
+    name: r2 x64 Colab app component specs (shard ${{ matrix.shard }}/14)
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_x64_r2:
+    name: r2 x64 Colab real executables (built once)
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-x64-r2
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_x64_r2:
+    name: r2 x64 Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_x64_r2]
+    if: ${{ !cancelled() && needs.cb_x64_r2.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-x64-r2
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  go_arm_r2:
+    name: r2 arm Go tests (nativecompat, ${{ matrix.shard }})
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_arm_r2:
+    name: r2 arm Native process build
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-arm-r2
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_arm_r2:
+    name: r2 arm Native process shard ${{ matrix.shard }}/2
+    needs: [nb_arm_r2]
+    if: ${{ !cancelled() && needs.nb_arm_r2.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-arm-r2
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_arm_r2:
+    name: r2 arm Colab app component specs (shard ${{ matrix.shard }}/14)
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_arm_r2:
+    name: r2 arm Colab real executables (built once)
+    needs: [go_x64_r1, nb_x64_r1, ns_x64_r1, ca_x64_r1, cb_x64_r1, cx_x64_r1, go_arm_r1, nb_arm_r1, ns_arm_r1, ca_arm_r1, cb_arm_r1, cx_arm_r1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-arm-r2
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_arm_r2:
+    name: r2 arm Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_arm_r2]
+    if: ${{ !cancelled() && needs.cb_arm_r2.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-arm-r2
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  go_x64_r3:
+    name: r3 x64 Go tests (nativecompat, ${{ matrix.shard }})
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_x64_r3:
+    name: r3 x64 Native process build
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-x64-r3
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_x64_r3:
+    name: r3 x64 Native process shard ${{ matrix.shard }}/2
+    needs: [nb_x64_r3]
+    if: ${{ !cancelled() && needs.nb_x64_r3.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-x64-r3
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_x64_r3:
+    name: r3 x64 Colab app component specs (shard ${{ matrix.shard }}/14)
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_x64_r3:
+    name: r3 x64 Colab real executables (built once)
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-x64-r3
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_x64_r3:
+    name: r3 x64 Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_x64_r3]
+    if: ${{ !cancelled() && needs.cb_x64_r3.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-x64-r3
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  go_arm_r3:
+    name: r3 arm Go tests (nativecompat, ${{ matrix.shard }})
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ordinary-cli-0, ordinary-cli-1]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      GO_SPLIT_CONCURRENT: 'true'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        working-directory: .
+        run: |
+          version=$(cat go/VERSION)
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compile the shard's test binary (cold build cache)
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -run '^$' ./internal/cli
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+
+  nb_arm_r3:
+    name: r3 arm Native process build
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchains
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build independent native process fixtures
+        working-directory: rust
+        run: |
+          cargo build --locked -p tmt-colab -p tmt-digest --bins
+          cargo build --locked -p tmt-test-support --example recording-cli-fixture
+      - name: Reopen private Colab stores across Go and Rust
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Build the shipped Go CLI and its process fixtures
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha installation fixture in debug mode
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development source before process tests
+        run: |
+          git restore --source=HEAD -- go/VERSION
+          git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+      - name: Pack the process-test executables
+        run: |
+          set -euo pipefail
+          cd rust/target
+          list="$RUNNER_TEMP/native-process-fixtures.txt"
+          {
+            find debug -maxdepth 1 -type f -perm -u+x
+            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
+            if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
+          } | sort > "$list"
+          tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-process-fixtures-arm-r3
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  ns_arm_r3:
+    name: r3 arm Native process shard ${{ matrix.shard }}/2
+    needs: [nb_arm_r3]
+    if: ${{ !cancelled() && needs.nb_arm_r3.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install test dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install shell test dependency
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh tmux
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Prepare locked Cargo metadata inputs
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Download the process-test executables
+        uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          name: native-process-fixtures-arm-r3
+          path: ${{ runner.temp }}
+      - name: Unpack the process-test executables
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target
+          tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
+      - name: Verify this shard's native process contracts
+        working-directory: typescript
+        env:
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: '{"executable":"${{ github.workspace }}/go/bin/storage-probe","args":[]}'
+          NATIVE_SHARD: ${{ matrix.shard }}
+        run: |
+          selected=$(node scripts/native-shards.mjs "$NATIVE_SHARD" full)
+          read -ra names <<< "$selected"
+          test "${#names[@]}" -gt 0
+          files=()
+          for name in "${names[@]}"; do files+=("test/native/$name"); done
+          pnpm test:native --reporter=verbose "${files[@]}"
+
+  ca_arm_r3:
+    name: r3 arm Colab app component specs (shard ${{ matrix.shard }}/14)
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Prepare evidence and browser directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-app-results"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Run the app component specs
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot --output "$RUNNER_TEMP/colab-app-results/traces"
+
+  cb_arm_r3:
+    name: r3 arm Colab real executables (built once)
+    needs: [go_x64_r2, nb_x64_r2, ns_x64_r2, ca_x64_r2, cb_x64_r2, cx_x64_r2, go_arm_r2, nb_arm_r2, ns_arm_r2, ca_arm_r2, cb_arm_r2, cx_arm_r2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build all three real executables once
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+      - name: Build Core's interpreted provider fixture
+        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Package the executables and the embedded app with their digests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/colab-binaries"
+          mkdir -p "$out/real-binaries/examples"
+          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
+          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-binaries-arm-r3
+          path: ${{ runner.temp }}/colab-binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  cx_arm_r3:
+    name: r3 arm Colab real-binary acceptance (shard ${{ matrix.shard }}/8)
+    needs: [cb_arm_r3]
+    if: ${{ !cancelled() && needs.cb_arm_r3.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 5, 7]
+    env:
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - name: Record acceptance job start
+        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare public evidence and private browser output
+        run: |
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies (no apt archive cache)
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Install Chromium (no browser cache)
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries-arm-r3
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Check the once-built digests and place the executables and app
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/examples/provider-script-fixture
+      - name: Run this shard of the real-binary suite with one worker
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+          read -r -a files <<< "$shard_files"
+          test "${#files[@]}" -gt 0
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+
+  xc_linux:
+    name: Cross-compile every release target on one x64 runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Download modules (not timed)
+        working-directory: go
+        run: go mod download
+      - name: Cross-build linux/amd64, linux/arm64, darwin/arm64 (cold build cache)
+        run: |
+          set -euo pipefail
+          version=5.0.0-ab.1
+          build() { # <goos> <goarch> <outdir>
+            local goos=$1 goarch=$2 out=$3
+            mkdir -p "$out"
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+              -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" -o "$out/tmt" ./cmd/tmt)
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat -ldflags '-s -w' -o "$out/tmt-driver-herdr" ./cmd/tmt-driver-herdr)
+            for p in remote:remotecmd ops:ops digest:digestcmd; do
+              (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+                -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/${p#*:}.Version=$version" -o "$out/tmt-${p%%:*}" "./cmd/tmt-${p%%:*}")
+            done
+          }
+          for t in linux/amd64 linux/arm64 darwin/arm64; do
+            s=$SECONDS
+            build "${t%/*}" "${t#*/}" "$RUNNER_TEMP/xc/${t%/*}-${t#*/}"
+            echo "cross $t: $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          s=$SECONDS
+          build linux amd64 "$RUNNER_TEMP/xc-rebuild/linux-amd64"
+          echo "warm rebuild linux/amd64: $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Record digests, build IDs and module info
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xc"
+          sha256sum */* | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in */tmt; do echo "== $f"; go tool buildid "$f"; go version -m "$f" | head -20; done
+          cmp "$RUNNER_TEMP/xc/linux-amd64/tmt" "$RUNNER_TEMP/xc-rebuild/linux-amd64/tmt" && echo 'rebuild identical' | tee -a "$GITHUB_STEP_SUMMARY"
+          ./linux-amd64/tmt --version
+      - name: Archive with the release script for all three targets (timed)
+        run: |
+          set -euo pipefail
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            s=$SECONDS
+            sh go/scripts/go-native-artifact.sh "$t" 5.0.0-ab.1 "$RUNNER_TEMP/xc-archives"
+            echo "archive $t: $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          ls -l "$RUNNER_TEMP/xc-archives"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xc-linux
+          path: |
+            ${{ runner.temp }}/xc
+            ${{ runner.temp }}/xc-archives
+          retention-days: 3
+
+  xn_arm:
+    name: Native linux/arm64 build vs cross-built bytes
+    runs-on: ubuntu-24.04-arm
+    needs: [xc_linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Download modules (not timed)
+        working-directory: go
+        run: go mod download
+      - name: Native build of this target
+        run: |
+          set -euo pipefail
+          version=5.0.0-ab.1
+          build() { # <goos> <goarch> <outdir>
+            local goos=$1 goarch=$2 out=$3
+            mkdir -p "$out"
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+              -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" -o "$out/tmt" ./cmd/tmt)
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat -ldflags '-s -w' -o "$out/tmt-driver-herdr" ./cmd/tmt-driver-herdr)
+            for p in remote:remotecmd ops:ops digest:digestcmd; do
+              (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+                -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/${p#*:}.Version=$version" -o "$out/tmt-${p%%:*}" "./cmd/tmt-${p%%:*}")
+            done
+          }
+          s=$SECONDS
+          build "$(cd go && go env GOOS)" "$(cd go && go env GOARCH)" "$RUNNER_TEMP/native"
+          echo "native $(cd go && go env GOOS)/$(cd go && go env GOARCH): $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: xc-linux
+          path: ${{ runner.temp }}/xc-all
+      - name: Compare native and cross-built bytes
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="$(cd go && go env GOOS)-$(cd go && go env GOARCH)"
+          cross="$RUNNER_TEMP/xc-all/xc/$t"
+          chmod +x "$cross"/*
+          for b in tmt tmt-driver-herdr tmt-remote tmt-ops tmt-digest; do
+            if cmp -s "$RUNNER_TEMP/native/$b" "$cross/$b"; then r=identical; else r=DIFFERENT; fi
+            echo "$t $b: $r native=$(shasum -a 256 "$RUNNER_TEMP/native/$b" | cut -c1-16) cross=$(shasum -a 256 "$cross/$b" | cut -c1-16)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "cross buildid: $(go tool buildid "$cross/tmt")"
+          echo "native buildid: $(go tool buildid "$RUNNER_TEMP/native/tmt")"
+          "$cross/tmt" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          "$cross/tmt-driver-herdr" --version || true
+
+  xn_mac:
+    name: Native darwin/arm64 build vs cross-built bytes, codesign check
+    runs-on: macos-15
+    needs: [xc_linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Download modules (not timed)
+        working-directory: go
+        run: go mod download
+      - name: Native build of this target
+        run: |
+          set -euo pipefail
+          version=5.0.0-ab.1
+          build() { # <goos> <goarch> <outdir>
+            local goos=$1 goarch=$2 out=$3
+            mkdir -p "$out"
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+              -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" -o "$out/tmt" ./cmd/tmt)
+            (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat -ldflags '-s -w' -o "$out/tmt-driver-herdr" ./cmd/tmt-driver-herdr)
+            for p in remote:remotecmd ops:ops digest:digestcmd; do
+              (cd go && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags nativecompat \
+                -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/${p#*:}.Version=$version" -o "$out/tmt-${p%%:*}" "./cmd/tmt-${p%%:*}")
+            done
+          }
+          s=$SECONDS
+          build "$(cd go && go env GOOS)" "$(cd go && go env GOARCH)" "$RUNNER_TEMP/native"
+          echo "native $(cd go && go env GOOS)/$(cd go && go env GOARCH): $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: xc-linux
+          path: ${{ runner.temp }}/xc-all
+      - name: Compare native and cross-built bytes
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="$(cd go && go env GOOS)-$(cd go && go env GOARCH)"
+          cross="$RUNNER_TEMP/xc-all/xc/$t"
+          chmod +x "$cross"/*
+          for b in tmt tmt-driver-herdr tmt-remote tmt-ops tmt-digest; do
+            if cmp -s "$RUNNER_TEMP/native/$b" "$cross/$b"; then r=identical; else r=DIFFERENT; fi
+            echo "$t $b: $r native=$(shasum -a 256 "$RUNNER_TEMP/native/$b" | cut -c1-16) cross=$(shasum -a 256 "$cross/$b" | cut -c1-16)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "cross buildid: $(go tool buildid "$cross/tmt")"
+          echo "native buildid: $(go tool buildid "$RUNNER_TEMP/native/tmt")"
+          "$cross/tmt" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          "$cross/tmt-driver-herdr" --version || true
+      - name: Inspect the cross-built darwin/arm64 signature and load commands
+        shell: bash
+        run: |
+          set -uo pipefail
+          cross="$RUNNER_TEMP/xc-all/xc/darwin-arm64"
+          for b in tmt tmt-driver-herdr; do
+            echo "== codesign -dv $b (cross)"; codesign -dv --verbose=4 "$cross/$b" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "== codesign --verify $b (cross)"; codesign --verify --strict --verbose=2 "$cross/$b" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "== codesign -dv $b (native)"; codesign -dv --verbose=4 "$RUNNER_TEMP/native/$b" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            xcrun lipo -info "$cross/$b"
+            xcrun otool -l "$cross/$b" | grep -A4 -E 'LC_BUILD_VERSION|LC_CODE_SIGNATURE|LC_VERSION_MIN' | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run the cross-built archive's tmt from an extracted release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          tar -xzf "$RUNNER_TEMP/xc-all/xc-archives/tmt-cli-aarch64-apple-darwin.tar.gz" -C "$d"
+          ls -l "$d"/tmt-cli-aarch64-apple-darwin
+          "$d/tmt-cli-aarch64-apple-darwin/tmt" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          codesign --verify --strict "$d/tmt-cli-aarch64-apple-darwin/tmt" && echo 'archive tmt: signature valid' | tee -a "$GITHUB_STEP_SUMMARY"
+          s=$SECONDS
+          sh go/scripts/go-native-artifact.sh aarch64-apple-darwin 5.0.0-ab.1 "$RUNNER_TEMP/native-archive"
+          echo "native archive aarch64-apple-darwin: $((SECONDS - s)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir "$d/n" && tar -xzf "$RUNNER_TEMP/native-archive/tmt-cli-aarch64-apple-darwin.tar.gz" -C "$d/n"
+          for f in tmt tmt-driver-herdr LICENSE NATIVE-INSTALL.md THIRD-PARTY-NOTICES.txt; do
+            cmp -s "$d/tmt-cli-aarch64-apple-darwin/$f" "$d/n/tmt-cli-aarch64-apple-darwin/$f" && echo "archive member $f: identical" || echo "archive member $f: DIFFERENT"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+          cmp -s "$RUNNER_TEMP/xc-all/xc-archives/tmt-cli-aarch64-apple-darwin.tar.gz" "$RUNNER_TEMP/native-archive/tmt-cli-aarch64-apple-darwin.tar.gz" && echo 'archive bytes: identical' || echo 'archive bytes: DIFFERENT (tar/gzip host differences)'
