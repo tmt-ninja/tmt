@@ -60,3 +60,23 @@ func TestConfigWriteRefusesAFileChangedSinceItWasRead(t *testing.T) {
 		t.Fatalf("%q", body)
 	}
 }
+
+// The first write of a missing ops.toml creates its directory private to the
+// owner, as Digest's settings directory is (#7923).
+func TestConfigWriteCreatesAPrivateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "settings")
+	config, err := ReadConfig(filepath.Join(dir, "ops.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SetSetting(nil, "opener", `["firefox"]`); err != nil {
+		t.Fatal(err)
+	}
+	info, statErr := os.Stat(dir)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("directory mode %o, want 700", mode)
+	}
+}

@@ -54,7 +54,7 @@ func (c *Config) write(edit func(*editDocument) *SquadError) *SquadError {
 	if err != nil {
 		return configWriteFailed(c.path, err)
 	}
-	if err := os.MkdirAll(directory, 0o777); err != nil {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return configWriteFailed(c.path, err)
 	}
 	err = state.Update(context.Background(), func(current []byte) ([]byte, error) {
