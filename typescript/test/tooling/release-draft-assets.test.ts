@@ -9,8 +9,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import {
   attachBundle,
   bundleFiles,
-  signDraftRecord,
-  RECORD_SIGNATURE,
   checkDraft,
   ghApi,
   recordFailure,
@@ -23,9 +21,6 @@ import {
 } from '../../scripts/release-draft-assets.mjs';
 
 import { writeRecordFixture } from '../support/release-record-fixture.js';
-import { throwawaySigner } from '../support/release-index-keys.js';
-import { verifyIndexSignature, type IndexSigner } from '../../scripts/release-index.mjs';
-import { publishBlocker } from '../../scripts/release-publish.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/release-draft-assets.mjs', import.meta.url));
 const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
@@ -93,7 +88,6 @@ interface StoredAsset {
   id: number;
   name: string;
   digest?: string | null;
-  size?: number;
 }
 
 interface Fake {
@@ -137,7 +131,7 @@ function fakeApi(
       const target = mutable.find(({ id }) => id === release.id);
       const bytes = readFileSync(file, 'utf8');
       const digest = options.corrupt === name ? digestOf(`${bytes} corrupted`) : digestOf(bytes);
-      target?.assets.push({ id: (nextId += 1), name, digest, size: Buffer.byteLength(bytes) });
+      target?.assets.push({ id: (nextId += 1), name, digest });
       contents.set(nextId, bytes);
     },
     deleteAsset: (id) => {
@@ -245,115 +239,6 @@ describe('checkDraft', () => {
     const { api } = fakeApi([draft('v5.0.0-alpha.9', [], { draft: false })]);
     expect(() => checkDraft({ api, tag: 'v5.0.0-alpha.9' })).toThrow('is published');
     expect(() => checkDraft({ api, tag: 'v9.9.9' })).toThrow('There is no release v9.9.9.');
-  });
-});
-
-describe('signDraftRecord (#8009)', () => {
-  const TAG = 'v5.0.0-alpha.9';
-  const prepared = () => {
-    const fake = fakeApi([draft(TAG)]);
-    const directory = bundle('cli', TAG);
-    attachBundle({ api: fake.api, product: 'cli', tag: TAG, directory, sleep: () => {} });
-    return { fake, directory };
-  };
-  const sign = (fake: Fake, directory: string, signer: IndexSigner) =>
-    signDraftRecord({ api: fake.api, product: 'cli', tag: TAG, directory, signer });
-  /** The in-memory draft, which the fake store keeps mutable. */
-  const draftOf = (fake: Fake) =>
-    fake.releases[0] as unknown as { id: number; assets: StoredAsset[] };
-  const stored = (fake: Fake, name: string) =>
-    draftOf(fake).assets.filter((asset) => asset.name === name);
-
-  it('signs the exact stored record bytes onto the draft before publication, idempotently', () => {
-    const { signer } = throwawaySigner();
-    const { fake, directory } = prepared();
-    expect(publishBlocker({ release: fake.releases[0], product: 'cli', tag: TAG })).toContain(
-      'has no signed release record'
-    );
-    expect(sign(fake, directory, signer)).toEqual({ keyId: signer.keyId, uploaded: true });
-    const [signature] = stored(fake, RECORD_SIGNATURE);
-    const record = readFileSync(path.join(directory, 'tmt-release-record.json'));
-    expect(
-      verifyIndexSignature({
-        kind: 'record',
-        bytes: record,
-        signatureBytes: fake.api.downloadAsset(signature.id),
-        keys: signer.keys,
-        requireActive: true,
-      })
-    ).toBe(signer.keyId);
-    expect(publishBlocker({ release: fake.releases[0], product: 'cli', tag: TAG })).toBe('');
-    // A rerun of the publish job signs identically and uploads nothing.
-    const uploads = fake.calls.filter((call) => call.startsWith('upload')).length;
-    expect(sign(fake, directory, signer)).toEqual({ keyId: signer.keyId, uploaded: false });
-    expect(fake.calls.filter((call) => call.startsWith('upload'))).toHaveLength(uploads);
-    // A different active key replaces the stale signature instead of keeping two.
-    const next = throwawaySigner().signer;
-    expect(sign(fake, directory, next).uploaded).toBe(true);
-    expect(stored(fake, RECORD_SIGNATURE)).toHaveLength(1);
-  });
-
-  it('refuses, and attaches nothing, unless the stored record is the one for this exact draft', () => {
-    const { signer } = throwawaySigner();
-    const cases: [string, (fake: Fake) => void, string][] = [
-      [
-        'no bundle marker',
-        (fake) => {
-          draftOf(fake).assets = draftOf(fake).assets.filter(
-            ({ name }) => name !== 'release-publication.json'
-          );
-        },
-        'no complete bundle',
-      ],
-      [
-        'changed record bytes',
-        (fake) => {
-          const [record] = stored(fake, 'tmt-release-record.json');
-          const download = fake.api.downloadAsset;
-          fake.api.downloadAsset = (id, limit) =>
-            id === record.id
-              ? download(id, limit).replace('alpha.9', 'alpha.8')
-              : download(id, limit);
-        },
-        'differ from their digest',
-      ],
-      [
-        'another draft identity',
-        (fake) => {
-          draftOf(fake).id = 2;
-        },
-        'names another release',
-      ],
-      [
-        'a replaced archive',
-        (fake) => {
-          stored(fake, `tmt-cli-${targets[0]}.tar.gz`)[0].digest = digestOf('replaced');
-        },
-        'differs from the stored record',
-      ],
-      [
-        'a duplicated record',
-        (fake) => {
-          draftOf(fake).assets.push({ ...stored(fake, 'tmt-release-record.json')[0], id: 999 });
-        },
-        'exactly one tmt-release-record.json',
-      ],
-    ];
-    for (const [, change, message] of cases) {
-      const { fake, directory } = prepared();
-      change(fake);
-      expect(() => sign(fake, directory, signer)).toThrow(message);
-      expect(stored(fake, RECORD_SIGNATURE)).toEqual([]);
-    }
-    const { fake, directory } = prepared();
-    const refusing: IndexSigner = {
-      ...signer,
-      sign: () => {
-        throw new Error('Index record signature does not verify');
-      },
-    };
-    expect(() => sign(fake, directory, refusing)).toThrow('does not verify');
-    expect(stored(fake, RECORD_SIGNATURE)).toEqual([]);
   });
 });
 

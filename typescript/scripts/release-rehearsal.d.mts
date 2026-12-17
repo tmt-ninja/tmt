@@ -10,19 +10,3 @@ export function runReleaseRehearsal(
     summaryFile?: string;
   }
 ): void;
-export function rehearseIndexSigning(input: {
-  product: string;
-  directory: string;
-  output: string;
-  sourceSha: string;
-}): {
-  report: {
-    product: string;
-    tag: string;
-    keyId: string;
-    sequence: number;
-    accepted: { check: string; keyId: string }[];
-    refused: { check: string; refused: true; reason: string }[];
-  };
-  files: string[];
-};

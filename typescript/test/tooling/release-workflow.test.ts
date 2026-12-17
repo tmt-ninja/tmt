@@ -1344,7 +1344,7 @@ describe('shared prepare pipeline and release rehearsal', () => {
       /secrets\.|environment:|gh release|workflow_run|repository_dispatch/
     );
     expect(rehearsal).not.toMatch(/native-release\.yml|native-release-bundle\.yml#|release\.yml/);
-    expect([...jobs(rehearsal).keys()]).toEqual(['changes', 'prepare', 'signing']);
+    expect([...jobs(rehearsal).keys()]).toEqual(['changes', 'prepare']);
     expect(rehearsal).not.toContain('merge_group');
     expect(rehearsal).not.toContain('pull_request');
     expect(rehearsal).toMatch(
@@ -1644,7 +1644,7 @@ describe('publication (native-release-bundle.yml)', () => {
       publish.indexOf('        id: finish')
     );
     expect(mutation).toContain(
-      "if: ${{ !cancelled() && inputs.tag != '' && steps.finish.outcome == 'success' && steps.finish.outputs.held == '' && steps.sign.outcome == 'success' }}"
+      "if: ${{ !cancelled() && inputs.tag != '' && steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}"
     );
     expect(mutation).toContain(
       'node typescript/scripts/release-publish.mjs publish --product "$PRODUCT" --tag "$RELEASE_TAG"'
@@ -2413,65 +2413,5 @@ describe('cli release version source (#6938, phase 2)', () => {
     );
     // The injected checkout's version still has to match the draft tag.
     expect(step).toContain('if [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" != "$tag" ]; then');
-  });
-});
-
-describe('release signing key scope (#8009)', () => {
-  const SECRET = 'TMT_RELEASE_SIGNING_KEY';
-  const files = (directory: string): string[] =>
-    readdirSync(path.join(repository, directory), { withFileTypes: true }).flatMap((entry) =>
-      entry.isDirectory()
-        ? files(path.join(directory, entry.name))
-        : /\.ya?ml$/.test(entry.name)
-          ? [path.join(directory, entry.name)]
-          : []
-    );
-  const workflowFiles = [...files('.github/workflows'), ...files('.github/actions')];
-  /** Each reference with its workflow, job and step: the nearest enclosing declarations. */
-  const references = workflowFiles.flatMap((file) => {
-    const lines = read(file).split('\n');
-    return lines.flatMap((line, index) => {
-      if (!line.includes(SECRET)) return [];
-      const before = lines.slice(0, index).reverse();
-      const job = before.map((text) => /^ {2}([\w-]+):\s*$/.exec(text)?.[1]).find(Boolean);
-      const step = before.map((text) => /^ {6}- name: (.+)$/.exec(text)?.[1]).find(Boolean);
-      return [{ file, job, step, line }];
-    });
-  });
-
-  it('reaches exactly the two signing steps, each through env: in a release-Environment job', () => {
-    expect(references.map(({ file, job, step }) => [file, job, step])).toEqual([
-      ['.github/workflows/native-release-bundle.yml', 'publish', 'Sign the release record'],
-      [
-        '.github/workflows/native-release.yml',
-        'release-index',
-        'Advance the verified release index',
-      ],
-    ]);
-    for (const { file, job, line } of references) {
-      expect(line).toBe(`          ${SECRET}: \${{ secrets.${SECRET} }}`);
-      const body = read(file)
-        .split(`\n  ${job}:\n`)[1]
-        .split(/\n {2}[\w-]+:\n/)[0];
-      expect(body).toMatch(/^ {4}environment: release$/m);
-    }
-  });
-
-  it('is never echoed, written, passed on argv, inherited or replaced by a fixture key list', () => {
-    for (const file of workflowFiles) {
-      const text = read(file);
-      expect(text).not.toMatch(/secrets:\s*inherit/);
-      expect(text).not.toMatch(/\$\{?TMT_RELEASE_SIGNING_KEY/);
-      expect(text).not.toMatch(/secrets\[/);
-      // The fixture-only key list belongs to tests and the rehearsal's in-process signer.
-      expect(text).not.toContain('--index-keys');
-    }
-  });
-
-  it('publishes only after the signing step succeeded', () => {
-    const publish = bundle.split('\n  publish:\n')[1].split('\n  published:\n')[0];
-    const step = publish.split('\n      - name: Publish the draft')[1];
-    expect(step).toContain("steps.sign.outcome == 'success'");
-    expect(publish.indexOf('id: sign')).toBeLessThan(publish.indexOf('id: publish'));
   });
 });
