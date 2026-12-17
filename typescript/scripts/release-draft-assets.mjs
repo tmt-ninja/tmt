@@ -3,6 +3,7 @@
 // cancelled or repeated without losing or duplicating work:
 //   check         does the draft still need a build?          (todo=true|false, awaiting=true|false)
 //   attach        upload the verified bundle, marker last
+//   sign-record   sign the stored record and attach its .sig before publication (#8009)
 //   record-failure  upload verification-failed.json with the run URL
 // Publication is not done here: a draft that carries the bundle marker is complete, and
 // `release-publish.mjs` publishes it once the gates passed.
@@ -13,6 +14,7 @@ import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -34,10 +36,17 @@ import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET, releasesFrom } from './plan-re
 
 import {
   createReleaseRecord,
+  parseReleaseRecord,
+  readIndexKeys,
   releaseRecordBytes,
   RELEASE_RECORD,
   RELEASE_TARGETS,
   RECORD_LIMIT,
+  SIGNATURE_LIMIT,
+  SIGNING_KEY_ENV,
+  signaturePath,
+  takeIndexSigner,
+  verifyIndexSignature,
 } from './release-index.mjs';
 
 const MANIFEST = 'dist-manifest.json';
@@ -71,7 +80,8 @@ export function bundleFiles(product, manifest, tag) {
   ];
 }
 
-const sha256 = (file) => `sha256:${createHash('sha256').update(readFileSync(file)).digest('hex')}`;
+const sha256Bytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+const sha256 = (file) => sha256Bytes(readFileSync(file));
 
 function requireDraft(release, tag) {
   if (!release) throw new Error(`There is no release ${tag}.`);
@@ -205,6 +215,77 @@ export function attachBundle({ api, product, tag, directory, sleep = () => {} })
     throw new Error(`Stored ${RELEASE_RECORD} bytes mismatch.`);
   upload(BUNDLE_ASSET);
   return { uploaded: [...names, RELEASE_RECORD, BUNDLE_ASSET] };
+}
+
+/** The record's detached signature, a release asset next to it (#8009). */
+export const RECORD_SIGNATURE = signaturePath(RELEASE_RECORD);
+
+/**
+ * Signs the complete draft's stored record and attaches `tmt-release-record.json.sig` before
+ * publication, since a published immutable release takes no more assets. The record must be the
+ * one `attach` stored for this exact draft: its digest, identity and every asset it names are
+ * checked against the draft first. Signing is deterministic, so a rerun finds identical bytes.
+ * Any failure leaves the draft unsigned, and `publish` refuses a draft without the signature.
+ */
+export function signDraftRecord({ api, product, tag, directory, signer, sleep = () => {} }) {
+  if (productOfTag(tag) !== product) throw new Error(`Tag ${tag} is not a ${product} tag.`);
+  const release = findDraft(api.listReleases(), tag);
+  if (!hasAsset(release, BUNDLE_ASSET)) throw new Error(`Draft ${tag} has no complete bundle.`);
+  const only = (name) => {
+    const matches = assetsOf(release).filter((asset) => asset.name === name);
+    if (matches.length !== 1) throw new Error(`Draft ${tag} needs exactly one ${name}.`);
+    return matches[0];
+  };
+  const stored = only(RELEASE_RECORD);
+  const bytes = Buffer.from(api.downloadAsset(stored.id));
+  if (bytes.length > RECORD_LIMIT || sha256Bytes(bytes) !== stored.digest)
+    throw new Error(`Stored ${RELEASE_RECORD} bytes differ from their digest.`);
+  const record = parseReleaseRecord(bytes);
+  if (
+    record.product !== product ||
+    record.tag !== tag ||
+    record.releaseId !== release.id ||
+    record.sourceSha !== release.target_commitish
+  )
+    throw new Error(`Stored ${RELEASE_RECORD} names another release than draft ${tag}.`);
+  for (const asset of [record.manifest, ...Object.values(record.archives)]) {
+    const draft = only(asset.name);
+    if (draft.digest !== `sha256:${asset.sha256}` || draft.size !== asset.size)
+      throw new Error(`Draft ${asset.name} differs from the stored record.`);
+  }
+  const signature = signer.sign('record', bytes);
+  const existing = assetsOf(release).filter(({ name }) => name === RECORD_SIGNATURE);
+  if (
+    existing.length === 1 &&
+    Buffer.from(api.downloadAsset(existing[0].id, SIGNATURE_LIMIT)).equals(signature)
+  )
+    return { keyId: signer.keyId, uploaded: false };
+  for (const stale of existing) api.deleteAsset(stale.id);
+  const file = path.join(directory, RECORD_SIGNATURE);
+  writeFileSync(file, signature);
+  api.upload(release, RECORD_SIGNATURE, file);
+  for (let attempt = 1; attempt <= DIGEST_ATTEMPTS; attempt += 1) {
+    const current = findDraft(api.listReleases(), tag);
+    if (current.id !== release.id || current.target_commitish !== release.target_commitish)
+      throw new Error(`Draft ${tag} identity changed during signing.`);
+    const uploaded = assetsOf(current).filter(({ name }) => name === RECORD_SIGNATURE);
+    if (uploaded.length === 1 && uploaded[0].digest) {
+      const readback = Buffer.from(api.downloadAsset(uploaded[0].id, SIGNATURE_LIMIT));
+      if (uploaded[0].digest !== sha256Bytes(signature) || !readback.equals(signature))
+        throw new Error(`Stored ${RECORD_SIGNATURE} bytes mismatch.`);
+      verifyIndexSignature({
+        kind: 'record',
+        bytes,
+        signatureBytes: readback,
+        keys: signer.keys,
+        requireActive: true,
+      });
+      return { keyId: signer.keyId, uploaded: true };
+    }
+    if (attempt === DIGEST_ATTEMPTS)
+      throw new Error(`GitHub reports no single digest for ${RECORD_SIGNATURE}.`);
+    sleep(2000);
+  }
 }
 
 /** Parks the draft: uploads which run failed and on what, unless the draft is already complete. */
@@ -400,11 +481,22 @@ function main(argv) {
       'run-url': { type: 'string' },
       sha: { type: 'string' },
       jobs: { type: 'string', default: '' },
+      // Fixture-only pinned key list for tooling tests; no workflow passes it.
+      'index-keys': { type: 'string' },
     },
   });
   if (!values.tag) throw new Error('--tag is required.');
   const repository = process.env.GITHUB_REPOSITORY;
   if (!repository) throw new Error('GITHUB_REPOSITORY is not set.');
+  // Only `sign-record` takes the key, before any child process starts; every command drops it.
+  const signer =
+    command === 'sign-record'
+      ? takeIndexSigner({
+          env: process.env,
+          readKeys: () => readIndexKeys({ file: values['index-keys'] }),
+        })
+      : null;
+  delete process.env[SIGNING_KEY_ENV];
   const api = ghApi({ repository });
   if (command === 'check') {
     const { todo, awaiting, reason } = checkDraft({
@@ -430,6 +522,22 @@ function main(argv) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds),
     });
     process.stderr.write(`Attached to ${values.tag}: ${uploaded.join(', ')}.\n`);
+  } else if (command === 'sign-record') {
+    if (!values.product || !values.directory)
+      throw new Error('sign-record needs --product and --directory.');
+    mkdirSync(values.directory, { recursive: true });
+    const { keyId, uploaded } = signDraftRecord({
+      api,
+      product: values.product,
+      tag: values.tag,
+      directory: values.directory,
+      signer,
+      sleep: (milliseconds) =>
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds),
+    });
+    process.stderr.write(
+      `${RECORD_SIGNATURE} for ${values.tag} with key ${keyId}: ${uploaded ? 'attached' : 'already attached'}.\n`
+    );
   } else if (command === 'record-failure') {
     if (!values['run-url'] || !values.sha)
       throw new Error('record-failure needs --run-url and --sha.');
@@ -455,7 +563,7 @@ function main(argv) {
     );
   } else {
     throw new Error(
-      'Usage: release-draft-assets.mjs <check|attach|record-failure|record-plan-failure> --tag <tag> ...'
+      'Usage: release-draft-assets.mjs <check|attach|sign-record|record-failure|record-plan-failure> --tag <tag> ...'
     );
   }
 }

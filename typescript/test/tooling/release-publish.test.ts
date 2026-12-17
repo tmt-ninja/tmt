@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import {
   writeVerifiedReleaseIndex,
   backfillInventory,
@@ -22,18 +22,20 @@ import {
   type PublishedApi,
   type PublishedRelease,
 } from '../../scripts/release-publish.mjs';
-import type { IndexApi } from '../../scripts/release-index.mjs';
+import type { IndexApi, IndexSigner } from '../../scripts/release-index.mjs';
 import { releaseRecordBytes } from '../../scripts/release-index.mjs';
 import { declarationMarker } from '../../scripts/release-declaration.mjs';
 import { parseComponentMap } from '../../scripts/ci-scope.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
 
 import { writeRecordFixture, RECORD_TARGETS } from '../support/release-record-fixture.js';
+import { throwawaySigner } from '../support/release-index-keys.js';
 const PUBLISHED_ASSETS = [
   'release-publication.json',
   'dist-manifest.json',
   ...RECORD_TARGETS.map((target) => `tmt-cli-${target}.tar.gz`),
   'tmt-release-record.json',
+  'tmt-release-record.json.sig',
 ];
 let verifyDirectory: string;
 beforeAll(() => {
@@ -49,6 +51,8 @@ const PRICING_SOURCE = 'extensions/tmt-digest/pricing/pricing-v2.json';
 const PRICING_ASSET = 'tmt-digest-pricing-v2.json';
 // Exercise the release boundary with the canonical product file's exact bytes.
 const PRICING_BYTES = readFileSync(new URL(`../../../${PRICING_SOURCE}`, import.meta.url));
+/** A complete draft: the bundle marker and the record signature attached before publication. */
+const SIGNED_BUNDLE = ['release-publication.json', 'tmt-release-record.json.sig'];
 const assets = (...names: string[]) => names.map((name, index) => ({ id: index + 1, name }));
 
 function draft(tag: string, names: string[], overrides: Partial<DraftRelease> = {}): DraftRelease {
@@ -64,7 +68,7 @@ function draft(tag: string, names: string[], overrides: Partial<DraftRelease> = 
 }
 
 describe('publishBlocker', () => {
-  const complete = draft(TAG, ['release-publication.json', 'dist-manifest.json']);
+  const complete = draft(TAG, [...SIGNED_BUNDLE, 'dist-manifest.json']);
 
   it('lets a complete draft without a hold or a failure marker be published', () => {
     expect(publishBlocker({ release: complete, product: 'cli', tag: TAG })).toBe('');
@@ -82,43 +86,50 @@ describe('publishBlocker', () => {
       'no verified bundle',
     ],
     [
+      'a draft whose record is not signed',
+      draft(TAG, ['release-publication.json', 'tmt-release-record.json']),
+      'cli',
+      TAG,
+      'has no signed release record (tmt-release-record.json.sig)',
+    ],
+    [
       'a held draft',
-      draft(TAG, ['release-publication.json', 'publication-held.json']),
+      draft(TAG, [...SIGNED_BUNDLE, 'publication-held.json']),
       'cli',
       TAG,
       'is held',
     ],
     [
       'a draft with a recorded failure',
-      draft(TAG, ['release-publication.json', 'verification-failed.json']),
+      draft(TAG, [...SIGNED_BUNDLE, 'verification-failed.json']),
       'cli',
       TAG,
       'recorded failure',
     ],
     [
       'a stable release',
-      draft('v5.0.0', ['release-publication.json']),
+      draft('v5.0.0', [...SIGNED_BUNDLE]),
       'cli',
       'v5.0.0',
       'not an alpha release',
     ],
     [
       'a beta release',
-      draft('tmt-ops-v0.1.0-beta.1', ['release-publication.json']),
+      draft('tmt-ops-v0.1.0-beta.1', [...SIGNED_BUNDLE]),
       'ops',
       'tmt-ops-v0.1.0-beta.1',
       'not an alpha release',
     ],
     [
       'a release candidate',
-      draft('v5.0.0-rc.1', ['release-publication.json']),
+      draft('v5.0.0-rc.1', [...SIGNED_BUNDLE]),
       'cli',
       'v5.0.0-rc.1',
       'not an alpha release',
     ],
     [
       'a draft whose target is a branch',
-      draft(TAG, ['release-publication.json'], { target_commitish: 'main' }),
+      draft(TAG, [...SIGNED_BUNDLE], { target_commitish: 'main' }),
       'cli',
       TAG,
       'is not a commit',
@@ -373,7 +384,7 @@ describe('publishDraft', () => {
   it.each([false, true])(
     'keeps publication applied when correction 5xx is persistent=%s',
     (persistent) => {
-      const f = fakeApi([draft(TAG, ['release-publication.json'])]),
+      const f = fakeApi([draft(TAG, [...SIGNED_BUNDLE])]),
         setLatest = f.api.setLatest;
       let corrections = 0;
       f.api.setLatest = (tag) => {
@@ -410,6 +421,7 @@ describe('publishDraft', () => {
       'release-publication.json',
       ...(mode === 'missing asset' ? [] : [PRICING_ASSET]),
       ...(mode === 'duplicate asset' ? [PRICING_ASSET] : []),
+      'tmt-release-record.json.sig',
     ];
     const { api, published } = fakeApi([
       draft('v5.0.0-alpha.8', [], { draft: false }),
@@ -476,8 +488,8 @@ describe('publishDraft', () => {
       },
     };
     const { api, published } = fakeApi([
-      draft('v5.0.0-alpha.8', ['release-publication.json'], { draft: false }),
-      draft(tag, ['release-publication.json'], { body: declarationMarker(record) }),
+      draft('v5.0.0-alpha.8', [...SIGNED_BUNDLE], { draft: false }),
+      draft(tag, [...SIGNED_BUNDLE], { body: declarationMarker(record) }),
     ]);
     const declarationEvidence = {
       map: parseComponentMap(
@@ -503,7 +515,7 @@ describe('publishDraft', () => {
       expect(() => publishDraft({ api, product: 'cli', tag: TAG })).toThrow('Not publishing');
       expect(published).toEqual([]);
     }
-    const { api, published } = fakeApi([draft(TAG, ['release-publication.json'])]);
+    const { api, published } = fakeApi([draft(TAG, [...SIGNED_BUNDLE])]);
     expect(() => publishDraft({ api, product: 'ops', tag: TAG })).toThrow('Not publishing');
     const delays: number[] = [];
     expect(() =>
@@ -515,14 +527,14 @@ describe('publishDraft', () => {
 
   it('publishes nothing that is not an alpha release, however complete the draft', () => {
     for (const tag of ['v5.0.0', 'v5.0.0-beta.1', 'v5.0.0-rc.1']) {
-      const { api, published } = fakeApi([draft(tag, ['release-publication.json'])]);
+      const { api, published } = fakeApi([draft(tag, [...SIGNED_BUNDLE])]);
       expect(() => publishDraft({ api, product: 'cli', tag })).toThrow('not an alpha release');
       expect(published, tag).toEqual([]);
     }
   });
 
   it('publishes nothing of a component that is not released, even a complete alpha draft', () => {
-    const { api, published } = fakeApi([draft(TAG, ['release-publication.json'])]);
+    const { api, published } = fakeApi([draft(TAG, [...SIGNED_BUNDLE])]);
     expect(() => publishDraft({ api, product: 'cli', tag: TAG, released: false })).toThrow(
       'cli is not released'
     );
@@ -884,7 +896,7 @@ describe('verifyPublication', () => {
       expect(results.find(({ check }) => check === 'assets')).toEqual({
         check: 'assets',
         ok: true,
-        reason: 'gh release verify-asset passed for 6 assets',
+        reason: 'gh release verify-asset passed for 7 assets',
       });
       expect(reads).toBe(3);
       expect(waits).toEqual([15_000, 15_000]);
@@ -952,7 +964,7 @@ describe('verifyPublication', () => {
       });
       expect(last).toEqual(original);
       expect(calls.filter((call) => call.startsWith('verify-asset')).at(-1)).toBe(
-        `verify-asset ${TAG} ${verifyDirectory}/tmt-release-record.json`
+        `verify-asset ${TAG} ${verifyDirectory}/tmt-release-record.json.sig`
       );
     } finally {
       writer.mockRestore();
@@ -1074,7 +1086,7 @@ describe('verifyPublication', () => {
         clock: () => 0,
       });
       expect(releaseRead).toHaveBeenCalledTimes(1);
-      expect(assetRead).toHaveBeenCalledTimes(6);
+      expect(assetRead).toHaveBeenCalledTimes(7);
       expect(sleep).not.toHaveBeenCalled();
       expect(writer).not.toHaveBeenCalled();
       expect(failures(results).attestation).toBe(`gh release verify failed: ${output}`);
@@ -1246,6 +1258,13 @@ describe('the failure issue', () => {
 });
 
 describe('verified index and historical backfill', () => {
+  let signer: IndexSigner;
+  beforeEach(() => {
+    ({ signer } = throwawaySigner());
+  });
+  /** The record fixture plus the `.sig` asset the signing step attached before publication. */
+  const writeSignedRecord = (directory: string, sign = signer) =>
+    writeRecordFixture(directory, 'cli', TAG, false, sign);
   function readApi(overrides: Partial<PublishedApi> = {}): PublishedApi {
     return {
       listReleases: () => [published()],
@@ -1253,7 +1272,7 @@ describe('verified index and historical backfill', () => {
       latestRelease: () => published(),
       tagCommit: () => SHA,
       download: (_tag, directory) => {
-        writeRecordFixture(directory);
+        writeSignedRecord(directory);
         return { ok: true, output: '' };
       },
       verifyRelease: () => ({ ok: true, output: '' }),
@@ -1281,7 +1300,7 @@ describe('verified index and historical backfill', () => {
   }
 
   it('rechecks the actual verify directory and is idempotent when only the published job reruns', () => {
-    writeRecordFixture(verifyDirectory);
+    writeSignedRecord(verifyDirectory);
     const index = indexApi();
     const api = readApi();
     const input = {
@@ -1290,10 +1309,15 @@ describe('verified index and historical backfill', () => {
       product: 'cli',
       tag: TAG,
       directory: verifyDirectory,
+      signer,
     };
     expect(writeVerifiedReleaseIndex(input).changed).toBe(true);
     expect(writeVerifiedReleaseIndex(input).changed).toBe(false);
     expect(index.createCommit).toHaveBeenCalledTimes(1);
+    expect([...index.documents.keys()]).toEqual([
+      'channels/cli/alpha.json',
+      'channels/cli/alpha.json.sig',
+    ]);
     writeFileSync(path.join(verifyDirectory, 'tmt-cli-aarch64-apple-darwin.tar.gz'), 'changed');
     expect(() => writeVerifiedReleaseIndex(input)).toThrow();
     expect(index.createCommit).toHaveBeenCalledTimes(1);
@@ -1305,7 +1329,7 @@ describe('verified index and historical backfill', () => {
     { getRelease: () => published({ draft: true }) },
     { tagCommit: () => 'f'.repeat(40) },
   ])('refuses changed release identity before pointer effects', (overrides) => {
-    writeRecordFixture(verifyDirectory);
+    writeSignedRecord(verifyDirectory);
     const index = indexApi();
     expect(() =>
       writeVerifiedReleaseIndex({
@@ -1314,9 +1338,52 @@ describe('verified index and historical backfill', () => {
         product: 'cli',
         tag: TAG,
         directory: verifyDirectory,
+        signer,
       })
     ).toThrow();
     expect(index.createCommit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing, foreign or tampered record signature before pointer effects', () => {
+    const write = (directory: string) => writeSignedRecord(directory, throwawaySigner().signer);
+    for (const prepare of [
+      (directory: string) => {
+        writeSignedRecord(directory);
+        rmSync(path.join(directory, 'tmt-release-record.json.sig'));
+      },
+      write,
+      (directory: string) => {
+        writeSignedRecord(directory);
+        const file = path.join(directory, 'tmt-release-record.json.sig');
+        const sidecar = JSON.parse(readFileSync(file, 'utf8'));
+        sidecar.signature = `A${sidecar.signature.slice(1)}`;
+        writeFileSync(file, JSON.stringify(sidecar));
+      },
+    ]) {
+      prepare(verifyDirectory);
+      const index = indexApi();
+      expect(() =>
+        writeVerifiedReleaseIndex({
+          api: readApi(),
+          indexApi: index.api,
+          product: 'cli',
+          tag: TAG,
+          directory: verifyDirectory,
+          signer,
+        })
+      ).toThrow();
+      expect(index.createCommit).not.toHaveBeenCalled();
+    }
+    writeSignedRecord(verifyDirectory);
+    expect(() =>
+      writeVerifiedReleaseIndex({
+        api: readApi(),
+        indexApi: indexApi().api,
+        product: 'cli',
+        tag: TAG,
+        directory: verifyDirectory,
+      } as unknown as Parameters<typeof writeVerifiedReleaseIndex>[0])
+    ).toThrow('nothing is written unsigned');
   });
 
   it('selects newest alpha independently from stable, and requires reviewed ID/source at execution', () => {
@@ -1341,6 +1408,7 @@ describe('verified index and historical backfill', () => {
     expect(() =>
       backfillReleaseIndex({
         api,
+        signer,
         indexApi: index.api,
         product: 'cli',
         channel: 'alpha',
@@ -1375,6 +1443,7 @@ describe('verified index and historical backfill', () => {
     expect(
       backfillReleaseIndex({
         api,
+        signer,
         indexApi: index.api,
         product: 'cli',
         channel: 'alpha',
@@ -1386,7 +1455,12 @@ describe('verified index and historical backfill', () => {
       }).changed
     ).toBe(true);
     expect(verified).toEqual(names);
-    expect([...index.documents.keys()]).toEqual(['channels/cli/alpha.json', `records/${TAG}.json`]);
+    expect([...index.documents.keys()]).toEqual([
+      'channels/cli/alpha.json',
+      'channels/cli/alpha.json.sig',
+      `records/${TAG}.json`,
+      `records/${TAG}.json.sig`,
+    ]);
     expect(
       JSON.parse(index.documents.get(`records/${TAG}.json`)!.toString()).archives
     ).toMatchObject({
@@ -1423,6 +1497,7 @@ describe('verified index and historical backfill', () => {
     expect(() =>
       backfillReleaseIndex({
         api: readApi(overrides),
+        signer,
         indexApi: index.api,
         product: 'cli',
         channel: 'alpha',
@@ -1443,6 +1518,7 @@ describe('verified index and historical backfill', () => {
     expect(() =>
       backfillReleaseIndex({
         api,
+        signer,
         indexApi: index.api,
         product: 'cli',
         channel: 'alpha',
@@ -1467,6 +1543,7 @@ describe('verified index and historical backfill', () => {
     expect(() =>
       backfillReleaseIndex({
         api,
+        signer,
         indexApi: index.api,
         product: 'cli',
         channel: 'alpha',

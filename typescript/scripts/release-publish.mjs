@@ -32,6 +32,12 @@ import {
   releaseRecordBytes,
   updateReleaseIndex,
   ghIndexApi,
+  readIndexKeys,
+  signaturePath,
+  SIGNATURE_LIMIT,
+  SIGNING_KEY_ENV,
+  takeIndexSigner,
+  verifyIndexSignature,
 } from './release-index.mjs';
 import { readBoundedFile } from './native-artifact-policy.mjs';
 import {
@@ -99,6 +105,8 @@ export function publishBlocker({ release, product, tag, released = true }) {
   if (!names.has(BUNDLE_ASSET)) return `${tag} has no verified bundle (${BUNDLE_ASSET})`;
   if (names.has(HOLD_ASSET)) return `${tag} is held (${HOLD_ASSET})`;
   if (names.has(FAILURE_ASSET)) return `${tag} carries a recorded failure (${FAILURE_ASSET})`;
+  if (!names.has(signaturePath(RELEASE_RECORD)))
+    return `${tag} has no signed release record (${signaturePath(RELEASE_RECORD)})`;
   if (!COMMIT.test(release.target_commitish)) {
     return `the target ${release.target_commitish} of ${tag} is not a commit`;
   }
@@ -444,8 +452,13 @@ export function verifyPublication(input) {
   return results;
 }
 
-/** Recheck the same verified directory; no success flag or new handoff document is accepted. */
-export function writeVerifiedReleaseIndex({ api, indexApi, product, tag, directory }) {
+/**
+ * Recheck the same verified directory; no success flag or new handoff document is accepted. The
+ * pointer names the release-asset record, so that record's published `.sig` must verify against
+ * the pinned keys before the signed pointer is written.
+ */
+export function writeVerifiedReleaseIndex({ api, indexApi, product, tag, directory, signer }) {
+  assert(signer?.keys, 'Release index writes need the index signer; nothing is written unsigned');
   const release = api.getRelease(tag);
   assert(
     release && release.draft === false && release.immutable === true,
@@ -465,7 +478,16 @@ export function writeVerifiedReleaseIndex({ api, indexApi, product, tag, directo
     releaseId: release.id,
     sourceSha,
   });
-  return updateReleaseIndex({ api: indexApi, recordBytes: bytes });
+  verifyIndexSignature({
+    kind: 'record',
+    bytes,
+    signatureBytes: readBoundedFile(
+      path.join(directory, signaturePath(RELEASE_RECORD)),
+      SIGNATURE_LIMIT
+    ),
+    keys: signer.keys,
+  });
+  return updateReleaseIndex({ api: indexApi, recordBytes: bytes, signer });
 }
 
 /** Operator-reviewed selection, not permission to mutate historical release assets. */
@@ -501,6 +523,7 @@ export function backfillReleaseIndex({
   attempts,
   sleep,
   clock,
+  signer,
 }) {
   const expected = { product, channel, tag, releaseId, sourceSha };
   assert.deepEqual(
@@ -536,7 +559,7 @@ export function backfillReleaseIndex({
     expected,
     'Reviewed backfill inventory changed'
   );
-  return updateReleaseIndex({ api: indexApi, recordBytes, bootstrap: true });
+  return updateReleaseIndex({ api: indexApi, recordBytes, bootstrap: true, signer });
 }
 
 /** The monitor still recognizes historical anonymous rate-limit issues. */
@@ -760,6 +783,8 @@ function main(argv, environment, { sleep } = {}) {
       channel: { type: 'string' },
       'release-id': { type: 'string' },
       'source-sha': { type: 'string' },
+      // Fixture-only pinned key list for tooling tests; no workflow passes it.
+      'index-keys': { type: 'string' },
     },
   });
   for (const name of command === 'backfill-inventory' ? ['product'] : ['product', 'tag']) {
@@ -767,6 +792,15 @@ function main(argv, environment, { sleep } = {}) {
   }
   const repository = environment.GITHUB_REPOSITORY;
   if (!repository) throw new Error('GITHUB_REPOSITORY is not set.');
+  // The index key leaves the environment before any child process starts; only `index` and
+  // `backfill` sign, and they refuse without it.
+  const signer = ['index', 'backfill'].includes(command)
+    ? takeIndexSigner({
+        env: environment,
+        readKeys: () => readIndexKeys({ file: values['index-keys'], env: environment }),
+      })
+    : null;
+  delete environment[SIGNING_KEY_ENV];
   const api = ghPublishApi({ repository, sleep });
 
   if (command === 'backfill-inventory') {
@@ -786,6 +820,7 @@ function main(argv, environment, { sleep } = {}) {
     const input = {
       api,
       indexApi,
+      signer,
       product: values.product,
       tag: values.tag,
       directory: values.directory,

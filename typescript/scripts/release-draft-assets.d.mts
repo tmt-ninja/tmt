@@ -4,6 +4,7 @@ export interface DraftAsset {
   readonly id: number;
   readonly name: string;
   readonly digest?: string | null;
+  readonly size?: number;
 }
 
 export interface DraftRelease extends ReleaseObject {
@@ -33,6 +34,15 @@ export function checkDraft(input: { api: ReleaseApi; tag: string; retry?: boolea
   awaiting: boolean;
   reason: string;
 };
+export const RECORD_SIGNATURE: string;
+export function signDraftRecord(input: {
+  api: RecordUploadApi;
+  product: string;
+  tag: string;
+  directory: string;
+  signer: import('./release-index.mjs').IndexSigner;
+  sleep?: (milliseconds: number) => void;
+}): { keyId: string; uploaded: boolean };
 export function attachBundle(input: {
   api: RecordUploadApi;
   product: string;
