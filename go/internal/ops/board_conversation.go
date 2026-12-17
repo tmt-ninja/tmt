@@ -162,6 +162,8 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
+	// working is the in-memory preamble and running tool (#8040).
+	working  *workingView
 	reply    *convReply
 	finals   []convReply
 	rendered *renderedTranscript

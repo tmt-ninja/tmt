@@ -531,7 +531,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	var inputs []timelineEntry
-	paintedInputs := map[string]bool{}
+	paintedInputs, paintedWorking := map[string]bool{}, map[string]bool{}
 	blocks := committedBlocks(page.entries)
 	times := make([]*uint64, len(blocks))
 	for index, block := range blocks {
@@ -650,6 +650,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				break
 			}
 		case committedFinal, committedReply:
+			if entry := page.entries[block.start]; entry.batch != nil {
+				s.paintWorking(paint, entry.batch, paintedWorking)
+			}
 			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
 		case committedFailure:
 			paint.entries = append(paint.entries, page.entries[block.start].id)
@@ -657,6 +660,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	history.finish(s, paint)
+	s.paintWorking(paint, nil, paintedWorking)
 	for _, card := range runs {
 		s.timelineRun(paint, card)
 	}
