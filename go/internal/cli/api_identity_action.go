@@ -174,8 +174,10 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		var evidence core.BindingEvidence
 		if binding.Server.Host == "pty" {
 			// Native remove_entry evaluates the host snapshot even when its
-			// verified supervisor reports no marker.
-			probe, _ := pty.SnapshotMember(ctx, root, *binding)
+			// verified supervisor reports no marker. A supervisor proven gone
+			// (a stop closed the terminal) is a lost endpoint, not an
+			// unobservable one.
+			probe, _, _ := pty.ProbeMember(ctx, root, *binding)
 			evidence, _ = core.EvaluateBinding(identity, binding, probe)
 		} else {
 			evidence = lifecycleBindingEvidence(ctx, root, binder, identity, *binding)

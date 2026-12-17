@@ -87,3 +87,45 @@ func removeByAPI(t *testing.T) builtinRemoval {
 		return "api", status, strings.ReplaceAll(out, id, "<id>")
 	}
 }
+
+// The board's Close and delete: identity.stop closes the ended member's
+// terminal, so its supervisor is gone when identity.remove follows. That is a
+// lost endpoint, and the remove applies without waiting for a reconcile.
+func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-as-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	var stopped string
+	remove := removeByAPI(t)
+	result := removeBuiltinOutcomeVia(t, ctx, launcher, flavor.EnvHome, bin, "claude-session-ended",
+		func(ctx context.Context, root home.Root, runInput func(context.Context, []byte, ...string) (int, string)) (string, int, string) {
+			db, err := sql.Open("sqlite", piSnapshotDSN(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var id string
+			err = db.QueryRowContext(ctx, `SELECT id FROM identities WHERE name='Member' AND retired_at_ms IS NULL`).Scan(&id)
+			_ = db.Close()
+			if err != nil {
+				t.Fatalf("member id: %v", err)
+			}
+			frame, _ := json.Marshal(map[string]any{"version": 1, "operation": "identity.stop",
+				"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true}})
+			_, stopped = runInput(ctx, append(frame, '\n'), "api")
+			return remove(ctx, root, runInput)
+		})
+	if !strings.Contains(stopped, `"outcome":"already-ended"`) || !strings.Contains(stopped, `"pane":"closed"`) {
+		t.Fatalf("identity.stop = %s", stopped)
+	}
+	want := `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=gone`
+	if !strings.Contains(result, want) {
+		t.Fatalf("identity.remove after stop = %s; missing %q", result, want)
+	}
+}
