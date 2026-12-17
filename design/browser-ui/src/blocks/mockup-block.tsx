@@ -412,7 +412,7 @@ export function MockupBlock({
       style.boxSizing === 'border-box'
         ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
         : 0;
-    const update = () => setStripHeight(slide.offsetHeight + inset);
+    const update = () => setStripHeight(slide.getBoundingClientRect().height + inset);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(slide);

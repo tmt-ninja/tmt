@@ -576,10 +576,11 @@ for (const width of [1440, 390]) {
       node.setAttribute('answer', 'Something else');
       node.setAttribute('state', 'answered');
     });
-    const answered = question.getByRole('button', { name: /Which screen\? Something else/ });
-    await expect(answered).toHaveAttribute('aria-expanded', 'false');
-    await expect(answered).toHaveCSS('height', '32px');
-    await answered.click();
+    // Answering in this session keeps the card in place with Change answer (#8043).
+    await expect(question).toContainText('✓ Answered');
+    const change = question.getByRole('button', { name: 'Change answer' });
+    await expect(change).toBeVisible();
+    await change.click();
     await expect(question.getByRole('button', { name: 'Send' })).toBeVisible();
   });
   test(`image viewer stays inside its scope and restores focus at ${width}`, async ({ page }) => {

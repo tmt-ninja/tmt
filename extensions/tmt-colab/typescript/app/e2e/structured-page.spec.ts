@@ -5240,7 +5240,8 @@ for (const [width, theme] of [
           questionId: id,
         },
       ]);
-    await expect(question.getByRole('button', { name: /先做哪個區塊？.*先做上傳/ })).toBeVisible();
+    await expect(card).toContainText('✓ Answered · Round 2');
+    await expect(card.getByRole('button', { name: 'Change answer' })).toBeVisible();
     expect(await page.evaluate(() => window.sent)).toEqual([]);
   });
 
