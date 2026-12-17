@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -399,5 +400,106 @@ func TestLegacyDigestNoticeDoesNotClaimOnAnUnencodablePayload(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root.Dir, "hook-notices")); !os.IsNotExist(err) {
 		t.Fatalf("invalid payload consumed a notice: %v", err)
+	}
+}
+
+// faultyDigestSettlement fails the first failures settlements, as a lost
+// "delivered" update does (#7989), then commits.
+type faultyDigestSettlement struct {
+	claudeDigestFixture
+	failures int
+	attempts int
+	expired  bool
+}
+
+func (f *faultyDigestSettlement) Settle(ctx context.Context, settlement core.DigestSettlement) (bool, error) {
+	f.attempts++
+	if ctx.Err() != nil {
+		f.expired = true
+		return false, ctx.Err()
+	}
+	if f.attempts <= f.failures {
+		return false, errors.New("database is locked")
+	}
+	return f.claudeDigestFixture.Settle(ctx, settlement)
+}
+
+// A completely printed batch is settled even when its first settlement fails
+// or the work deadline has passed, and it is never printed again (#7989).
+func TestDigestSettlementAfterPublicationRetriesWithoutRepublishing(t *testing.T) {
+	batch := core.DigestChecklist{ID: "batch", IdentityID: "identity", AttemptToken: "attempt", State: core.DigestStateClaimed}
+	for _, tc := range []struct {
+		name     string
+		failures int
+		expire   bool
+		settled  bool
+	}{
+		{"first settlement fails", 2, false, true},
+		{"work deadline spent while writing", 0, true, true},
+		{"settlement keeps failing", 1 << 20, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &faultyDigestSettlement{failures: tc.failures}
+			store.policy = core.DigestPolicyView{IdentityID: batch.IdentityID, ActiveChecklist: &batch}
+			// A hook's work deadline is at most two seconds; a short one keeps this quick.
+			const work = 100 * time.Millisecond
+			ctx, cancel := context.WithTimeout(t.Context(), work)
+			defer cancel()
+			writes := 0
+			started := time.Now()
+			learning, err := publishStopDigest(ctx, store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
+				func(context.Context) bool { return true }, nil,
+				func(_ context.Context, payload []byte) (int, error) {
+					writes++
+					if tc.expire {
+						cancel()
+					}
+					return len(payload), nil
+				}, func() uint64 { return 10 })
+			if writes != 1 || learning != (core.DigestLearningOutcome{Kind: core.DigestLearningDelivered}) {
+				t.Fatalf("writes = %d, learning = %+v", writes, learning)
+			}
+			if store.expired {
+				t.Fatal("settlement ran on the spent work context")
+			}
+			want := []core.DigestSettlement{{IdentityID: batch.IdentityID, ChecklistID: batch.ID,
+				AttemptToken: batch.AttemptToken, Outcome: core.DigestStateDelivered, NowMs: 10}}
+			if !tc.settled {
+				// Bounded: the provider's hook timeout is never at risk, and the
+				// error is returned rather than lost.
+				if err == nil || len(store.settled) != 0 || store.attempts < 2 || time.Since(started) > work+2*digestSettleWindow {
+					t.Fatalf("error = %v, settled = %+v, attempts = %d, took %v", err, store.settled, store.attempts, time.Since(started))
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(store.settled, want) || store.attempts != tc.failures+1 {
+				t.Fatalf("error = %v, settled = %+v, attempts = %d", err, store.settled, store.attempts)
+			}
+		})
+	}
+}
+
+// A partial handoff keeps its claim: its uncertain settlement stays on the
+// spent work context and is not retried, so the sealed batch blocks later
+// arrivals until it is reaped (typescript/test/e2e/claude-channel.e2e.test.ts).
+func TestDigestPartialHandoffKeepsItsClaim(t *testing.T) {
+	batch := core.DigestChecklist{ID: "batch", IdentityID: "identity", AttemptToken: "attempt", State: core.DigestStateClaimed}
+	store := &faultyDigestSettlement{}
+	store.policy = core.DigestPolicyView{IdentityID: batch.IdentityID, ActiveChecklist: &batch}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	writes := 0
+	learning, err := publishStopDigest(ctx, store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
+		func(context.Context) bool { return true }, nil,
+		func(context.Context, []byte) (int, error) {
+			writes++
+			// The provider stopped reading until the work deadline.
+			cancel()
+			return 1, io.ErrShortWrite
+		}, func() uint64 { return 10 })
+	if writes != 1 || learning != (core.DigestLearningOutcome{}) || err == nil ||
+		store.attempts != 1 || !store.expired || len(store.settled) != 0 {
+		t.Fatalf("writes = %d, learning = %+v, error = %v, attempts = %d, settled = %+v",
+			writes, learning, err, store.attempts, store.settled)
 	}
 }
