@@ -626,11 +626,14 @@ export function DesignLibrary({
           open={creating}
           transport={transport}
           onDismiss={() => setCreating(false)}
-          onCreated={(id, open) => {
-            if (open) setCreating(false);
-            void refresh().then((ok) => {
-              if (ok && open) go(`${base}/systems/${encodeURIComponent(id)}`);
-            });
+          // The dialog stays over the page it covered until the new system is listed and opened, so
+          // nothing on that page is followed first and then overridden by this navigation (#7952).
+          // A failed list read still opens the system: the route names the failure there.
+          onCreated={async (id, open) => {
+            await refresh();
+            if (!open) return;
+            setCreating(false);
+            go(`${base}/systems/${encodeURIComponent(id)}`);
           }}
         />
       )}
