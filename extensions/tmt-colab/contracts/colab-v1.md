@@ -6324,7 +6324,7 @@ The owner can open **Libraries** in a runtime 4 or 5 Design system and enter an 
 an exact numeric version (optionally a prerelease) and a unique lowercase alias. The confirmation
 names the package, version and `esm.sh`. The first successful intake of a runtime 4 draft moves
 that draft to runtime 5 in the same save. Published releases retain their runtime. A page, renderer, annotation, Chat request or agent CLI
-cannot initiate intake. The mounted owner-only `POST /api/design-libraries/intake` accepts
+cannot initiate intake: an agent may only propose a library, and the owner confirms it in the browser (below). The mounted owner-only `POST /api/design-libraries/intake` accepts
 `{package, version}` and returns `{package, version, sourceUrl, source}` to the trusted Design
 chrome. It stores nothing. Non-owner requests are denied before acquisition.
 
@@ -6344,6 +6344,25 @@ root along with its SHA-256 and acquisition metadata. The root's `userLibraries`
 `{name, package, version, sourceUrl, sha256, attachment}`. A failed download or parse creates
 no attachment. The root records at most eight distinct aliases and rejects a repeated package
 version instead of replacing its bytes.
+
+**Proposals (#8034).** An agent proposes a library with `tmt colab design library propose SYSTEM
+PACKAGE@VERSION [--alias ALIAS] [--json]`. The CLI checks the package name, exact version and alias
+with the dialog's own rules and records one pending entry in the Design root's `libraryProposals`:
+`{id, package, version, alias?, proposer, proposedAt, state}`, with `proposer` the publishing agent's
+label and `state` `pending`. Recording a proposal fetches nothing: no request reaches esm.sh, the
+npm registry or any other host, and no attachment or `userLibraries` entry is written. A root holds
+at most eight pending proposals; one that repeats a pending or added package version, or an alias in
+use, is refused as `COLAB_INPUT_INVALID`. `tmt colab design library proposals SYSTEM [--json]` lists
+them with their state.
+
+The owner's Libraries dialog lists pending proposals as inert text (package, version, alias, the
+proposer's label). **Add** opens the same confirmation as a typed entry, naming the package, version
+and `esm.sh`; only the owner's own click there runs the owner-only intake above, with all its rules,
+and a successful intake sets the proposal's state to `added` in the same save. **Decline** sets it to
+`declined` and fetches nothing. A failed intake leaves the proposal pending. Confirmation is a
+person-only browser action: no CLI command, agent, page, renderer, annotation or Chat request can
+approve, add or decline a proposal, and a proposal grants no capability. Decided proposals keep
+their state for the CLI to report; the root keeps at most 32 decided entries, dropping the oldest.
 
 A release includes the declarations it uses as `userLibraries` entries
 `{name, package, version, sourceUrl, sha256, script}`, with up to 256 KiB of combined script
