@@ -828,6 +828,12 @@ const COLAB_APP_ROOTS = [
 ];
 
 const COLAB_APP_INPUTS = new Set([
+  // Go sources read by the app build and browser verification.
+  'go/internal/adapters/colab/serve/assets.go',
+  'go/internal/adapters/colab/pagecheck/catalog.json',
+  'go/internal/clistyle/theme.go',
+  'go/internal/colabcmd/settings.go',
+  'extensions/tmt-colab/scripts/page-ui-names.json',
   '.github/actions/install-chromium-deps/action.yml',
   '.github/workflows/colab-browser.yml',
 ]);
@@ -1061,7 +1067,7 @@ const BROWSER_UI_INPUTS = new Set([
   // The TUI docs read these at build time (design/browser-ui/docs/tui/generate.mjs `sources`), so
   // an Ops change that drops a listed scene fails its own audits.
   'go/internal/ops/testdata/board/home/tests/oracle.json',
-  'rust/crates/tmt-cli-style/src/theme.rs',
+  'go/internal/clistyle/theme.go',
 ]);
 
 /** Gallery-only Chromium audits: unrelated products and prose do not pay for a browser job. */

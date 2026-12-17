@@ -2940,6 +2940,11 @@ describe('CI diff and command integration', () => {
     '.github/workflows/colab-browser.yml',
     '.github/actions/install-chromium-deps/action.yml',
     'typescript/pnpm-lock.yaml',
+    'go/internal/adapters/colab/serve/assets.go',
+    'go/internal/adapters/colab/pagecheck/catalog.json',
+    'go/internal/clistyle/theme.go',
+    'go/internal/colabcmd/settings.go',
+    'extensions/tmt-colab/scripts/page-ui-names.json',
   ])('selects the advisory Colab app component suite for %s', (file) => {
     expect(selectColabApp([file])).toBe(true);
     expect(selectColabChrome([file])).toBe(true);
@@ -5773,7 +5778,7 @@ describe('browser UI gallery gate', () => {
       '.github/actions/apt-install/action.yml',
       '.github/actions/install-chromium-deps/action.yml',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
-      'rust/crates/tmt-cli-style/src/theme.rs',
+      'go/internal/clistyle/theme.go',
     ])
       expect(selectBrowserUi([input]), input).toBe(true);
     for (const input of [
