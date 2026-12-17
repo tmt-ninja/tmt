@@ -12,7 +12,12 @@ schema migrations, WAL/foreign-key/FTS5 setup, busy and transaction boundaries a
 cleanup, and exposes narrow ports to core services. Migrations keep recorded names
 and retention, refuse customized table definitions instead of rebuilding them, and
 board-relevant core tables advance the durable change cursor through triggers that a
-test requires new tables and columns to extend. Typed not-writable storage failures
+test requires new tables and columns to extend. A brand-new store is created in one
+transaction from `baseline/core.sql`, the full chain's schema and seed rows, with the
+ledger recorded; any store with objects or history migrates version by version. A new
+migration regenerates the baseline (`go test ./internal/adapters/storage -run
+TestStoreBaselineMatchesMigrations -update-baseline`); that test refuses a stale baseline
+and compares a baseline-created store with a migrated one. Typed not-writable storage failures
 are classified once and projected through the shared CLI storage failure mapping.
 
 The request service owns preparation, delivery-state transitions,

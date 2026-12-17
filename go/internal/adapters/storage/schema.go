@@ -19,7 +19,7 @@ var Schema embed.FS
 // Embed the approved Go migration owners themselves so that the exporter
 // describes the compiled binary even outside a source checkout.
 //
-//go:embed schema.go migration_names.go migrations.go migration_rebuilds.go hook_queue_schema.go hook_queue_bootstrap.go
+//go:embed schema.go migration_names.go migrations.go migration_baseline.go migration_rebuilds.go hook_queue_schema.go hook_queue_bootstrap.go baseline/core.sql
 var compiledSchemaOwners embed.FS
 
 type CompiledSchemaSource struct {
@@ -35,12 +35,15 @@ func CompiledSchemaSources() ([]CompiledSchemaSource, error) {
 	for _, input := range []struct {
 		files embed.FS
 		dir   string
-	}{{Schema, "schema"}, {compiledSchemaOwners, "."}} {
+	}{{Schema, "schema"}, {compiledSchemaOwners, "."}, {compiledSchemaOwners, "baseline"}} {
 		entries, err := fs.ReadDir(input.files, input.dir)
 		if err != nil {
 			return nil, err
 		}
 		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
 			name := entry.Name()
 			if input.dir != "." {
 				name = input.dir + "/" + name

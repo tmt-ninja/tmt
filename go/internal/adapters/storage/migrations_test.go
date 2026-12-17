@@ -700,8 +700,8 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 
 	want := make(map[string]bool)
 	for _, owner := range []string{
-		"schema.go", "migration_names.go", "migrations.go", "migration_rebuilds.go",
-		"hook_queue_schema.go", "hook_queue_bootstrap.go",
+		"schema.go", "migration_names.go", "migrations.go", "migration_baseline.go", "migration_rebuilds.go",
+		"hook_queue_schema.go", "hook_queue_bootstrap.go", "baseline/core.sql",
 	} {
 		want[storagePath+owner] = true
 	}
@@ -774,7 +774,7 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 		}
 	}
 	for path := range included {
-		if !want[path] || !(strings.HasPrefix(path, storagePath+"schema/") || filepath.Ext(path) == ".go") {
+		if !want[path] || !(strings.HasPrefix(path, storagePath+"schema/") || path == storagePath+"baseline/core.sql" || filepath.Ext(path) == ".go") {
 			t.Errorf("unexpected compiled schema source: %s", path)
 		}
 	}

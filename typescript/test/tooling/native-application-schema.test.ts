@@ -147,12 +147,14 @@ const GO_OWNERS = [
   'schema.go',
   'migration_names.go',
   'migrations.go',
+  'migration_baseline.go',
   'migration_rebuilds.go',
   'hook_queue_schema.go',
   'hook_queue_bootstrap.go',
+  'baseline/core.sql',
 ];
 
-/** Synthetic Go closure: the six embedded owners, two SQL copies and one unrelated Go file. */
+/** Synthetic Go closure: the embedded owners, two SQL copies and one unrelated Go file. */
 function goFixture(owners = GO_OWNERS) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-go-closure-fixture-'));
   roots.push(root);
@@ -206,7 +208,7 @@ describe('compiled CLI schema carrier', () => {
     expect(f.record.databases[0].version).toBe(48); // Core output, not a count of the two SQL fixtures.
   });
 
-  it('admits the fixed Go closure: six named owners and the SQL copies', () => {
+  it('admits the fixed Go closure: its named owners and the SQL copies', () => {
     const f = goFixture();
     expect(() =>
       assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, f.root)
