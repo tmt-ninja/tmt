@@ -3243,7 +3243,8 @@ whose stored heights match its mockups does not move as they draw; it never size
 viewing a page never writes it. `theme` paints the stage `light` or
 `dark`, or draws one of each (`both`), side by side when each keeps 11/14 of its size (an Auto stage
 320 px) and Light above Dark otherwise; absent follows the viewer. Built-in `tmt-gui` markup that
-reads no `--tmt-ui-*` token and uses no `tmt-ui-` tag or class paints its own colours: it draws once,
+reads no `--tmt-ui-*` token, uses no `tmt-ui-` tag or class, and has no Tailwind class that follows the
+theme (a `dark:` variant or a paint-role utility such as `bg-paper` or `text-text`, #7828) paints its own colours: it draws once,
 and Light, Dark and Both are off, each described by the reason. A space system's markup always offers
 them, since its names are known only to its bundle. `toolbarLabels` is the toolbar's words in the
 page's language, one comma list in the order Auto, Light, Dark, Both, Full screen, Close full screen,

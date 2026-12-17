@@ -4525,7 +4525,9 @@ for (const [combination, markup] of [
                 return painted;
               };
               const role = node.querySelector('#role')!;
+              const root = node.ownerDocument.documentElement;
               return {
+                theme: root.dataset.theme,
                 palette: getComputedStyle(node).backgroundColor === probe(blue),
                 shadow: getComputedStyle(node).boxShadow !== 'none',
                 role: getComputedStyle(role).backgroundColor === probe(accent),
@@ -4534,7 +4536,7 @@ for (const [combination, markup] of [
             { blue, accent },
           ),
         )
-        .toEqual({ palette: true, shadow: true, role: true });
+        .toEqual({ theme, palette: true, shadow: true, role: true });
     });
 
 test('a carousel of screens draws the shown one, the next when reached, and full screen moves between them (#7449)', async ({

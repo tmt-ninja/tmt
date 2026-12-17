@@ -434,6 +434,17 @@ it('a mockup follows the theme when its built-in markup reads a token or uses a 
     '<div class="my-tmt-ui-like">Not the prefix</div>',
   ])
     expect(mockupThemed(mockup({ markup }))).toBe(false);
+  // Tailwind that follows the theme (#7828): a dark variant, or a paint-role utility.
+  for (const markup of [
+    '<div class="bg-blue-500 dark:bg-blue-900">Variant</div>',
+    "<p class='p-2 text-text'>Role</p>",
+    '<p class="md:hover:border-edge/50">Role with variants and opacity</p>',
+  ])
+    expect(mockupThemed(mockup({ markup }))).toBe(true);
+  // Tailwind's fixed palette looks the same in any theme.
+  expect(mockupThemed(mockup({ markup: '<div class="bg-blue-500 text-white">Fixed</div>' }))).toBe(
+    false,
+  );
   // A space system's names are known only to its bundle: its markup always offers the themes.
   expect(
     mockupThemed(mockup({ system: 'acme', markup: '<main style="color:#222">x</main>' })),
