@@ -118,8 +118,19 @@ type upgradeGuidance struct {
 func failedUpgrade(err error) upgradeReport {
 	code := "NATIVE_UPGRADE_FAILED"
 	status := 1
-	if errors.Is(err, install.ErrNativeHandoffUnsupported) {
+	switch {
+	case errors.Is(err, release.ErrNativeSchemaUnknown):
+		code = "NATIVE_SCHEMA_UNKNOWN"
+	case errors.Is(err, release.ErrNativeSchemaAhead):
+		code = "NATIVE_SCHEMA_AHEAD"
+	case errors.Is(err, release.ErrNativeSchemaDowngrade):
+		code = "NATIVE_SCHEMA_DOWNGRADE"
+	case errors.Is(err, release.ErrNativePRAuthRequired):
+		code = "NATIVE_PR_AUTH_REQUIRED"
+	case errors.Is(err, install.ErrNativeHandoffUnsupported):
 		code = "NATIVE_UPGRADE_INSTALLER_UNSUPPORTED"
+	case errors.Is(err, release.ErrNativePRChannelUnavailable):
+		code = "NATIVE_PR_CHANNEL_UNAVAILABLE"
 	}
 	message := err.Error()
 	if errors.Is(err, context.Canceled) {

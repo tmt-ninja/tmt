@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -118,7 +119,7 @@ func proveNativeHandoffParent(t *testing.T, current NativeInstallation, transfer
 				}
 			})
 			result, err := ActivateNativeHandoff(ctx, publisher,
-				[]string{"PATH=/fixture/bin", "GH_TOKEN=fixture", "GITHUB_TOKEN=fixture"}, current, selection, candidate, nil)
+				[]string{"PATH=/fixture/bin", "GH_TOKEN=fixture", "GITHUB_TOKEN=fixture"}, home.Root{}, current, selection, candidate, nil)
 			switch scenario {
 			case "unsupported":
 				if !errors.Is(err, ErrNativeHandoffUnsupported) || calls != 1 {

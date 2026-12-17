@@ -315,7 +315,8 @@ func compiledNativePRSchema(sourceSHA string) (nativePRApplicationSchema, error)
 	return schema, nil
 }
 
-var errUnknownNativePRSchema = errors.New("Candidate, latest alpha and local application schemas must all be known.")
+// errUnknownNativePRSchema is native SchemaError::Unknown (NATIVE_SCHEMA_UNKNOWN).
+var errUnknownNativePRSchema = release.ErrNativeSchemaUnknown
 
 func verifyNativePRManifestSchema(manifest []byte, compiled func(string) (nativePRApplicationSchema, error), actions *nativePRActionsEvidence) (nativePRApplicationSchema, error) {
 	schema, err := readNativePRManifestSchema(manifest)

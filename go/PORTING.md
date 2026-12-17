@@ -6176,7 +6176,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     after the schema-ahead warning on stderr. Both unmanaged pairs add
     `--channel pr5`, `--allow-schema-ahead`, `--channel stable|alpha`, `--to`
     (valid and invalid), `--unpin`, `--yes` and `update --unpin`. A managed
-    PR upgrade still stops at Go's dormant guard (CLI-48c).
+    PR upgrade follows CLI-48c.
   - The Core progress block follows native `show_progress`: the selected
     version differs or the selection was explicit. A same-version move to
     the current layout draws none (`TestUpgradeProgressFollowsNativeShowProgress`;
@@ -7348,7 +7348,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   1de6038097. go-1/cli48b-wip (5864ab5e0e) is an ancestor of poc/go.
   - [ ] For the final gap review, with the CLI-48d archive fence: the
     current-layout path refuses a Rust predecessor under lib/tmt.
-- [ ] Deferred after merge (Ben 12-11, #6938): `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
+- [x] `CLI-48c` (#7987). PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
   published transition from a PR receipt. This also unblocks CLI-41a.
@@ -7432,7 +7432,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Transfer uses the 5-second, 64 KiB stdin bound. Trial refuses first and the
   default flavor retains its existing refusal. The private publication pair
   uses the actual hidden route in both runtimes. Handoff: go-1/cli48c-wip.
-  Await the hosted native pairs; public upgrade remains dormant.
+  Slice 8 (#7987) opens public dispatch. `tmt upgrade --channel pr<N>`
+  previews the candidate without its payload (`PrepareNativePRUpgrade`),
+  then acquires it, refuses a changed fingerprint and hands it to protocol 4
+  (`ActivateNativePRUpgrade`). A published release replacing a PR receipt
+  passes the local schema check first and also uses protocol 4.
+  `--allow-schema-ahead` is consent only; a published channel ignores it.
+  Failures carry native `UpgradeFailure::code`: `NATIVE_SCHEMA_UNKNOWN`,
+  `_AHEAD`, `_DOWNGRADE`, `NATIVE_PR_AUTH_REQUIRED`,
+  `NATIVE_PR_CHANNEL_UNAVAILABLE`. The default flavor refuses PR channels
+  as installer-unsupported.
 - [x] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
   The merged entry handles archive/manifest/prefix/channel/product and
   pin/unpin over the verified offline adapters. Trial refuses before opening

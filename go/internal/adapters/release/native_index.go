@@ -40,6 +40,14 @@ const (
 
 func (c NativeChannel) valid() bool { return c == NativeStable || c == NativeAlpha }
 
+// IsPR reports a pr<N> channel with a positive canonical 31-bit number
+// (native PrNumber::parse).
+func (c NativeChannel) IsPR() bool {
+	number, ok := strings.CutPrefix(string(c), "pr")
+	parsed, err := strconv.ParseUint(number, 10, 31)
+	return ok && err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == number
+}
+
 type nativeVersion struct {
 	components [3]uint64
 	alpha      *uint64
@@ -220,7 +228,14 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 	return s.productRecord(ctx, "cli", channel, exact)
 }
 
+// ErrNativePRChannelUnavailable is native pr_resolver::Unavailable: published
+// discovery cannot select a PR candidate (online.rs :224-229).
+var ErrNativePRChannelUnavailable = errors.New("PR channels require target-aware authenticated acquisition; published-release discovery cannot select a PR candidate.")
+
 func (s *NativeSource) productRecord(ctx context.Context, product string, channel NativeChannel, exact string) (nativeRecord, error) {
+	if channel.IsPR() {
+		return nativeRecord{}, ErrNativePRChannelUnavailable
+	}
 	if !channel.valid() {
 		return nativeRecord{}, errors.New("Published release channel required.")
 	}

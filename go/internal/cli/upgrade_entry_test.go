@@ -823,16 +823,20 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 	}
 }
 
-// A PR upgrade reads no metadata, acquires nothing and starts no child. An
-// unmanaged executable is refused as such first, after the schema-ahead
-// warning, like native prepare_upgrade; a managed one meets the dormant guard.
-func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
+// A PR upgrade without a credential is refused before any network use, after
+// the schema-ahead warning, like native prepare_upgrade (upgrade/preview.rs
+// :93-127, release_http.rs MissingAuth). The schema-ahead consent alone
+// changes nothing for a published channel. An unmanaged executable is
+// refused as such first.
+func TestNativePRPublicUpgradeRequiresCredential(t *testing.T) {
 	// The rows below run in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees them. This is the same
 	// refusal, stated here.
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
 	}
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
 	const warning = "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up.\n"
 	run := func(t *testing.T, executable, want, wantStderr string, selection ...string) {
 		t.Helper()
@@ -842,11 +846,13 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 		app := application{
 			hookFlusherExecutable: executable,
 			upgradeSource: fixtureCoreUpgradeSource{
-				metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
-				acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
+				metadata: func() (release.NativeUpgradeMetadata, error) {
+					return release.NativeUpgradeMetadata{}, errors.New("fixture published metadata")
+				},
+				acquire: func() (release.NativeCandidate, error) { panic("a refused upgrade acquired a payload") },
 			},
 			upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
-				panic("dormant PR upgrade started a child")
+				panic("a refused upgrade started a child")
 			}),
 		}
 		var stdout, stderr bytes.Buffer
@@ -855,7 +861,7 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 			want, wantStderr = "NATIVE_UPGRADE_TRIAL_REFUSED", ""
 		}
 		if status != 1 || stderr.String() != wantStderr || !strings.Contains(stdout.String(), want) {
-			t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+			t.Fatalf("PR upgrade exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
 		}
 	}
 	run(t, filepath.Join(t.TempDir(), "absent"), "This executable is not a managed native installation.", warning)
@@ -867,10 +873,13 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 		t.Fatal(err)
 	}
 	launcher := writeExtensionPlanRelease(t, filepath.Join(prefix, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
-	run(t, launcher, "Native PR upgrade admission is unavailable.", warning)
-	// Each half of the guard stops a managed installation on its own.
-	run(t, launcher, "Native PR upgrade admission is unavailable.", "", "--channel", "pr42")
-	run(t, launcher, "Native PR upgrade admission is unavailable.", warning, "--allow-schema-ahead")
+	refusal := `"code":"NATIVE_PR_AUTH_REQUIRED","message":"PR channels require GitHub Actions read authentication: supply GH_TOKEN or GITHUB_TOKEN for this invocation."`
+	if !flavor.NativeCompatible {
+		refusal = "NATIVE_UPGRADE_INSTALLER_UNSUPPORTED"
+	}
+	run(t, launcher, refusal, warning)
+	run(t, launcher, refusal, "", "--channel", "pr42")
+	run(t, launcher, "fixture published metadata", warning, "--allow-schema-ahead")
 }
 
 func TestNativeSchemaExport(t *testing.T) {

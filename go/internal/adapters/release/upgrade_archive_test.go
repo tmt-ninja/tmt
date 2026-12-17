@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -101,7 +102,7 @@ func TestRealArchiveUpgrade(t *testing.T) {
 	if bytes.Equal(checked(os.ReadFile(old)), candidate.Executable()) {
 		t.Fatal("same executable across versions")
 	}
-	activation := checked(install.ActivateNativeHandoff(ctx, process.Runner{}, env, current, selection, candidate, nil))
+	activation := checked(install.ActivateNativeHandoff(ctx, process.Runner{}, env, home.Root{}, current, selection, candidate, nil))
 	active := checked(install.ReadNativeInstallation(initial.Executable))
 	if !activation.Changed || activation.State.Version != version || active.State().Version != version || active.Target() != target || activation.ActiveExecutable != active.Executable() {
 		t.Fatal("candidate not activated")
