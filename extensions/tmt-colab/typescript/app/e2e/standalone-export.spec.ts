@@ -609,6 +609,116 @@ test('an added library renders from verified local bytes in the frame and offlin
   expect(outside).toEqual([]);
 });
 
+// #8033: a library's allowlisted peer is installed once and handed to it, in the frame and in an
+// offline copy. The styled button reads the theme a ThemeProvider of the stored @emotion/react gives,
+// so a second emotion instance would leave it without a colour.
+test('a library and its emotion peer share one instance in the frame and offline export', async ({
+  browser,
+  page,
+}) => {
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  const lowered = (alias: string) =>
+    lowerUserLibrary(
+      readFileSync(
+        new URL(
+          `../../../contracts/vectors/design-library-intake/${alias}.module.mjs`,
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+      alias,
+    );
+  const library = (alias: string, pkg: string, version: string, peers?: Record<string, string>) => {
+    const script = lowered(alias);
+    return {
+      name: alias,
+      package: pkg,
+      version,
+      sourceUrl: `https://esm.sh/${pkg}@${version}?bundle&external=react,react-dom&target=es2022`,
+      sha256: digest(script),
+      script,
+      ...(peers ? { peers } : {}),
+    };
+  };
+  const release = await buildBundle(
+    'local',
+    {
+      schema: 1,
+      kind: 'design-system',
+      name: 'Local',
+      version: '1.0.0',
+      runtime: '5',
+      prefix: 'local',
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+    },
+    [
+      {
+        schema: 1,
+        kind: 'component',
+        tag: 'themed',
+        props: {},
+        slots: ['default'],
+        libraries: ['emotion-react', 'emotion-styled'],
+        css: '',
+        source: `export default ({ React, libs }) => {
+        const Button = libs['emotion-styled'].default('button')((props) => ({ color: props.theme.ink }));
+        return () => React.createElement(libs['emotion-react'].ThemeProvider, { theme: { ink: 'rgb(1, 2, 3)' } },
+          React.createElement(Button, null, 'Themed'));
+      };`,
+      },
+    ],
+    async (text) => digest(text),
+    [
+      library('emotion-react', '@emotion/react', '11.14.0'),
+      library('emotion-styled', '@emotion/styled', '11.14.1', {
+        '@emotion/react': 'emotion-react',
+      }),
+    ],
+  );
+  const source = `<meta name="tmt-ds" content="local@1.0.0#${release.hash}"><local-themed></local-themed>`;
+  const made = await exportPinned(page, source, release);
+  expect(made.outcome).toEqual({ included: true });
+  await page.evaluate(
+    async ({ source, release }) => {
+      const path = '/src/renderer.ts';
+      const { mountRenderer } = await import(path);
+      const host = document.createElement('div');
+      host.id = 'peer-frame';
+      host.style.cssText = 'width:100%;height:300px';
+      document.body.replaceChildren(host);
+      await mountRenderer(host, source, {
+        signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
+        },
+        designSystem: {
+          release: async () => release,
+          draft: async () => release,
+          watch: () => () => {},
+        },
+      });
+    },
+    { source, release },
+  );
+  await expect(page.locator('#peer-frame')).toHaveAttribute('data-state', 'ready');
+  const button = page.frameLocator('#peer-frame iframe').getByRole('button', { name: 'Themed' });
+  await expect(button).toHaveCSS('color', 'rgb(1, 2, 3)');
+
+  const copy = await openOffline(browser, made.document!, 'peer-library.html');
+  try {
+    await expect(copy.opened.getByRole('button', { name: 'Themed' })).toHaveCSS(
+      'color',
+      'rgb(1, 2, 3)',
+    );
+    expect(copy.problems).toEqual([]);
+    expect(copy.requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
+  } finally {
+    await copy.context.close();
+  }
+});
+
 test('a plain page exported from the app compiles its Tailwind classes offline, with no reset and no React', async ({
   browser,
   page,
