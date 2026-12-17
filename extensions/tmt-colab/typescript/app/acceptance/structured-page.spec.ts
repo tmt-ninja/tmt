@@ -4961,8 +4961,8 @@ test('the agent picked in the question editor receives the answer, and the creat
     expect(creator.received()).toHaveLength(0);
 
     // Choosing the page creator clears the question's own agent: the registry follows the creator.
-    // An answered question is one line; pressing it opens the card again, with its Edit.
-    await block.getByRole('button', { name: /Which heading should we use\?/ }).click();
+    // Answering in this session keeps the card in place (#8043); Edit question lives in Block actions.
+    await expect(block.getByRole('button', { name: 'Change answer' })).toBeVisible();
     await expect(block.getByRole('button', { name: 'Edit question' })).toHaveCount(0);
     await block.hover();
     await block.getByRole('button', { name: 'Block actions' }).click();
