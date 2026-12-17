@@ -51,7 +51,7 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 	case editing:
 		a.workspaceFieldKey(key)
 	case draft.stage == stageReview || draft.stage == stageResult && draft.operation != nil && draft.operation.preview != nil:
-		order := reviewButtons(draft.reopened)
+		order := draft.buttons()
 		buttons := make([]tui.Button, len(order))
 		for index, slot := range order {
 			buttons[index] = tui.SecondaryButton("").WithEnabled(draft.controls[slot] != nil)
@@ -65,6 +65,8 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 				a.workspaceClose()
 			case buttonDiscard:
 				a.workspaceDiscard()
+			case buttonDelete:
+				a.workspaceDeleteInstead()
 			case buttonApply:
 				a.workspaceConfirm()
 			}
@@ -94,6 +96,8 @@ func (a *boardApp) workspaceFormMouse(event tui.MouseEvent) {
 				a.input = nil
 			case buttonDiscard:
 				a.workspaceDiscard()
+			case buttonDelete:
+				a.workspaceDeleteInstead()
 			case buttonApply:
 				a.workspaceConfirm()
 			}

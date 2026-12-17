@@ -87,6 +87,11 @@ func (a *boardApp) rowActionLabel(action *Action, target OpsTarget) string {
 			return "Rename agent"
 		case "RemoveMember":
 			return "Close and delete"
+		case "RemoveMembership":
+			if target.HasRoom {
+				return "Leave squad"
+			}
+			return ""
 		case "MoveMembership":
 			return "Move to squad"
 		case "MemberSession":
@@ -211,7 +216,7 @@ func (a *boardApp) showRowActions() {
 		extra("update-status")
 	}
 	if target.Kind == TargetMember {
-		for _, name := range []string{"monitor-details", "member-session", "member-label", "rename-member", "remove-member", "move-membership"} {
+		for _, name := range []string{"monitor-details", "member-session", "member-label", "rename-member", "remove-membership", "remove-member", "move-membership"} {
 			extra(name)
 		}
 		if a.unreadTarget(target).total > 0 {
@@ -277,6 +282,11 @@ func (a *boardApp) chooseRowAction(entry boardMenuEntry) {
 			return
 		}
 		a.focus = 1
+	}
+	// The menu names both outcomes, so its delete entry asks no choice.
+	if uiIs(item.action, "RemoveMember") {
+		a.workspaceBegin(kindRemoveMember)
+		return
 	}
 	a.perform(item.action)
 }

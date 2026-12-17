@@ -130,6 +130,8 @@ const (
 	buttonCancel reviewButton = iota
 	buttonApply
 	buttonDiscard
+	// buttonDelete leaves the Leave squad review for Close and delete.
+	buttonDelete
 )
 
 // reviewButtons: Discard sits after Cancel on a reopened form.
@@ -157,6 +159,14 @@ func reviewStart(kind workspaceKind, reopened bool) tui.DialogState {
 	return tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons}}
 }
 
+// buttons are the review's buttons; x's choice adds Close and delete.
+func (d *workspaceDraft) buttons() []reviewButton {
+	if d.offerDelete {
+		return []reviewButton{buttonApply, buttonDelete, buttonCancel}
+	}
+	return reviewButtons(d.reopened)
+}
+
 // workspaceDraft is manage.rs Draft.
 type workspaceDraft struct {
 	kind        workspaceKind
@@ -171,8 +181,8 @@ type workspaceDraft struct {
 	timerImpact *int
 	losesLead   bool
 	scroll      tui.ScrollState
-	// controls are the painted Cancel, apply and Discard buttons.
-	controls     [3]*tui.Rect
+	// controls are the painted buttons, by reviewButton.
+	controls     [4]*tui.Rect
 	editorArea   tui.Rect
 	typed        string
 	reopened     bool
@@ -180,6 +190,9 @@ type workspaceDraft struct {
 	fieldsButton *reviewButton
 	// close is the Close and delete dialog's state on a RemoveMember draft.
 	close *closeDialog
+	// offerDelete marks a Leave squad review opened by x, which also offers
+	// Close and delete.
+	offerDelete bool
 }
 
 func (d *workspaceDraft) prompts() []string {
@@ -449,6 +462,9 @@ func (d *workspaceDraft) reviewText() string {
 			outcome += " " + timers
 		}
 		lines = append(lines, outcome)
+		if d.offerDelete {
+			lines = append(lines, "Close and delete stops it and deletes it from every squad.")
+		}
 	case "assign":
 		source := "Common pool"
 		if op.source != nil {
@@ -469,7 +485,7 @@ func (d *workspaceDraft) reviewText() string {
 }
 
 func (d *workspaceDraft) invalidate() {
-	d.controls = [3]*tui.Rect{}
+	d.controls = [4]*tui.Rect{}
 	d.editorArea = tui.Rect{}
 }
 
@@ -630,6 +646,41 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 	}
 }
 
+// removeMember is x on an agent: in a squad, one choice between leaving it
+// and Close and delete; in Common pool, Close and delete.
+func (a *boardApp) removeMember() {
+	selected := a.workspace.Selected
+	if a.form != nil && a.form.stage == stagePending || selected == nil || selected.Kind != TargetMember ||
+		!selected.HasRoom || a.workspaceRoom(selected.Room) == nil {
+		a.workspaceBegin(kindRemoveMember)
+		return
+	}
+	if a.form != nil && a.form.kind == kindRemove {
+		a.form = nil
+	}
+	a.workspaceBegin(kindRemove)
+	if draft := a.form; draft != nil && draft.kind == kindRemove && draft.stage == stageReview {
+		draft.offerDelete = true
+		// The choice opens on Leave squad, the outcome that deletes nothing.
+		draft.review = tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons}}
+	}
+}
+
+// workspaceDeleteInstead turns x's choice into the Close and delete review of
+// the same agent.
+func (a *boardApp) workspaceDeleteInstead() {
+	draft := a.form
+	if draft == nil || !draft.offerDelete || draft.stage != stageReview || draft.member == nil {
+		return
+	}
+	a.form = nil
+	if selected := a.workspace.Selected; selected == nil || selected.Kind != TargetMember || selected.Identity != draft.member.ID {
+		a.say("The selected agent changed; select it and try again.")
+		return
+	}
+	a.workspaceBegin(kindRemoveMember)
+}
+
 // workspaceFormNext asks the next field, or freezes the operation for review.
 func (a *boardApp) workspaceFormNext() {
 	draft := a.form
@@ -694,7 +745,8 @@ func (a *boardApp) workspaceClose() {
 		a.say(message)
 		return
 	}
-	if draft.stage == stageResult {
+	// A Leave squad review holds nothing typed, so closing it keeps nothing.
+	if draft.stage == stageResult || draft.stage == stageReview && draft.kind == kindRemove {
 		a.form = nil
 		return
 	}
