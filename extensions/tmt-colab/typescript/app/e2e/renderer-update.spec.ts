@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
+import { discussionThread } from '../test/comments-region.js';
 import { servePageRuntime } from './page-runtime.js';
 
 /**
@@ -66,6 +67,12 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
   expect(threadId).not.toBeNull();
   const marker = frame(page).locator(`[data-colab-thread=${JSON.stringify(threadId)}]`);
   await expect(marker).toHaveCount(1);
+  await marker.click();
+  const discussion = discussionThread(page);
+  await expect(discussion).toBeVisible();
+  const openThreadId = await discussion.getAttribute('data-thread-id');
+  expect(openThreadId).toBeTruthy();
+  await expect(marker).toHaveAttribute('data-colab-selected', '');
   let before: number | undefined;
   await expect
     .poll(async () => {
@@ -74,12 +81,14 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
     })
     .toEqual(expect.any(Number));
 
+  const digest = await iframe(page).getAttribute('data-source-digest');
   await run(
     page,
     'change',
     long({ inserted: '<p id="inserted">A new line next to a passage.</p>' }),
   );
   await expect(frame(page).locator('#inserted')).toBeVisible();
+  await expect(iframe(page)).not.toHaveAttribute('data-source-digest', digest!);
   await expect(iframe(page)).toHaveAttribute('data-render-id', renderId!);
   expect(await sameDocument(page)).toBe(true);
   expect(await doc.locator('#scroller').evaluate((node) => node.scrollTop)).toBe(200);
@@ -90,6 +99,9 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
   await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(3);
   await expect(marker).toHaveCount(1);
   await expect.poll(async () => (await marker.boundingBox())?.y).toBeGreaterThan(before! + 10);
+  await expect(discussion).toHaveAttribute('data-thread-id', openThreadId!);
+  await expect(discussion).toBeVisible();
+  await expect(marker).toHaveAttribute('data-colab-selected', '');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 
   // A style-only patch: the author's <style> lives in the body and changes in place.
