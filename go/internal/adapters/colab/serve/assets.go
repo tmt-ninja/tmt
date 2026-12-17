@@ -29,7 +29,7 @@ var (
 	mountPath   = regexp.MustCompile(`^/r/[a-z2-7]{16}/x/colab/$`)
 	publicLink  = regexp.MustCompile(`^/(p|read)/[a-zA-Z0-9_-]{4,64}$`)
 	versioned   = regexp.MustCompile(`^/assets/([a-f0-9]{64})/([^/]+)$`)
-	runtimeFile = regexp.MustCompile(`^/assets/colab-runtime-(base|react|dates|ui|browser|blocks|rich-input|docs)-([a-f0-9]{16})\.js$`)
+	runtimeFile = regexp.MustCompile(`^/assets/colab-runtime-(base|tailwind|react|dates|ui|browser|blocks|rich-input|docs)-([a-f0-9]{16})\.js$`)
 	errAssets   = errors.New("invalid Colab app inventory")
 )
 
@@ -304,9 +304,9 @@ func (a *App) Standalone(source []byte) ([]byte, error) {
 	if theme == "" || !inlineSafe(theme, "</style") {
 		return nil, nil
 	}
-	names := []string{"base", "react", "dates", "ui", "browser", "blocks", "rich-input", "docs"}
+	names := []string{"base", "tailwind", "react", "dates", "ui", "browser", "blocks", "rich-input", "docs"}
 	if !react {
-		names = names[:1]
+		names = names[:2]
 		theme = utilitiesOnly + theme
 	}
 	chunks := map[string][]byte{}
