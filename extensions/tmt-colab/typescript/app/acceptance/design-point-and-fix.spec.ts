@@ -134,6 +134,9 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
     await awaitCreation(dialog, 120_000);
     const created = Date.now();
+    // The dialog closes before Design reads the new list and opens the system. Until then the tmt
+    // GUI overview it covered stays, and that has a Button card too.
+    await expect(page).toHaveURL(/\/design\/systems\/[0-9a-f-]+$/, { timeout: 60_000 });
     // The system opens at its overview (#7113): its Button card opens the page.
     const frame = page.locator('.design-workspace iframe').first().contentFrame();
     await frame.getByRole('link', { name: 'Button', exact: true }).click();
