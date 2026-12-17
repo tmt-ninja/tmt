@@ -137,3 +137,85 @@ func TestLibraryExpiredDeadlineMakesNoUpstreamCall(t *testing.T) {
 		t.Fatalf("got %v, want deadline", err)
 	}
 }
+
+func TestLibraryPeerCaretRanges(t *testing.T) {
+	for _, tc := range []struct {
+		version, caret string
+		want           bool
+	}{
+		{"11.14.0", "^11.5.0", true},
+		{"11.5.0", "^11.5.0", true},
+		{"11.4.9", "^11.5.0", false},
+		{"12.0.0", "^11.5.0", false},
+		{"11.14.0", "^11.0.0-rc.0", true},
+		{"11.14.0-beta.1", "^11.5.0", false},
+		{"0.4.2", "^0.4.0", true},
+		{"0.5.0", "^0.4.0", false},
+		{"0.0.3", "^0.0.3", true},
+		{"0.0.4", "^0.0.3", false},
+	} {
+		if got := librarySatisfies(tc.version, tc.caret); got != tc.want {
+			t.Errorf("%s in %s: got %v", tc.version, tc.caret, got)
+		}
+	}
+}
+
+// A peer's range (#8033) resolves once from the range stub's own path, then
+// takes the exact intake; all four requests share one deadline and stay on esm.sh.
+func TestLibraryPeerRangeResolvesToOneExactRelease(t *testing.T) {
+	const exact = "/@emotion/react@11.14.0/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/react.bundle.mjs"
+	stub := "/* esm.sh - @emotion/react@11.14.0 */\nexport * from \"" + exact + "\";\n"
+	targets := []string{
+		"https://esm.sh/@emotion/react@%5E11.5.0?bundle&external=react,react-dom&target=es2022",
+		"https://esm.sh/@emotion/react@11.14.0?bundle&external=react,react-dom&target=es2022",
+		"https://esm.sh" + exact,
+	}
+	bodies := []string{stub, stub, "export{a as b};var a=1;"}
+	calls := 0
+	var first time.Time
+	fetcher := libraryFetcher{libraryHTTP(libraryTestTransport(func(request *http.Request) (*http.Response, error) {
+		if calls >= len(targets) {
+			t.Fatal("unexpected extra fetch")
+		}
+		assertLibraryUpstream(t, request, targets[calls])
+		deadline, _ := request.Context().Deadline()
+		if calls > 0 && deadline != first {
+			t.Fatal("the range stub and the exact intake must share one deadline")
+		}
+		first = deadline
+		body := bodies[calls]
+		calls++
+		return fakeLibraryResponse(200, "application/javascript", body), nil
+	}))}
+	response := libraryTestRequest(`{"package":"@emotion/react","range":"^11.5.0"}`, fetcher)
+	var got libraryIntakeSource
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &got) != nil || calls != 3 ||
+		got.Version != "11.14.0" || got.SourceURL != targets[1] {
+		t.Fatalf("peer intake: status %d, calls %d, %+v", response.Code, calls, got)
+	}
+}
+
+func TestLibraryPeerRangeRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, body, stub, code string }{
+		{"not a peer", `{"package":"clsx","range":"^2.1.0"}`, "", "invalid-package"},
+		{"not a caret range", `{"package":"@emotion/react","range":">=11"}`, "", "invalid-package"},
+		{"version and range", `{"package":"@emotion/react","version":"11.14.0","range":"^11.5.0"}`, "", "invalid-intake"},
+		{"outside the range", `{"package":"@emotion/react","range":"^11.5.0"}`, "export * from \"/@emotion/react@12.0.0/X-Q/es2022/react.bundle.mjs\";", "unsupported-package-entry"},
+		{"another package", `{"package":"@emotion/react","range":"^11.5.0"}`, "export * from \"/@emotion/styled@11.14.0/X-Q/es2022/styled.bundle.mjs\";", "unsupported-package-entry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			fetcher := libraryFetcher{libraryHTTP(libraryTestTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				if tc.stub == "" || calls > 1 {
+					t.Fatal("a refused peer request reached esm.sh, or went past the range stub")
+				}
+				return fakeLibraryResponse(200, "application/javascript", tc.stub), nil
+			}))}
+			response := libraryTestRequest(tc.body, fetcher)
+			if !strings.Contains(response.Body.String(), tc.code) {
+				t.Fatalf("wanted %s, got %d %s", tc.code, response.Code, response.Body)
+			}
+		})
+	}
+}
