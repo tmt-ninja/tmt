@@ -326,6 +326,27 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 		stop()
 		programExit = "exited"
 	}
+	// "-session-": fake Claude reports its session, as a resumable member does.
+	if strings.Contains(mode, "-session-") {
+		pane, err := pty.ObservePane(ctx, root, recorded.PaneID)
+		if err == nil {
+			_, err = pty.DeliverPane(ctx, root, pane, "startup", 50*time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%s %s: report the session: %v", filepath.Base(executable), mode, err)
+		}
+		reported, stop := context.WithTimeout(ctx, 10*time.Second)
+		for !removeTestExists(filepath.Join(claudeDir, "startup")) && reported.Err() == nil {
+			select {
+			case <-reported.Done():
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		stop()
+		if !removeTestExists(filepath.Join(claudeDir, "startup")) {
+			t.Fatalf("%s %s: the session was never reported", filepath.Base(executable), mode)
+		}
+	}
 	if strings.HasSuffix(mode, "-ended") {
 		release(ctx)
 		ended, stop := context.WithTimeout(ctx, 15*time.Second)
