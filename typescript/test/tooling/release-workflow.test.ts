@@ -16,6 +16,12 @@ const run = read('.github/workflows/native-release.yml');
 const bundle = read('.github/workflows/native-release-bundle.yml');
 const prepare = read('.github/workflows/native-release-prepare.yml');
 const smokeWorkflow = read('.github/workflows/native-release-smoke.yml');
+const targets = (workflow: string) =>
+  [...workflow.matchAll(/- target: (\S+)\n\s+runner: (\S+)/g)].map(([, target, runner]) => [
+    target,
+    runner,
+  ]);
+const expectedSmokeResults = new RegExp(`--expected-results ${targets(smokeWorkflow).length}\\s`);
 
 describe('required manifest packaging cache restore (#2076)', () => {
   const assembly = prepare.split('  assemble:\n')[1].split('  verify:\n')[0];
@@ -1118,11 +1124,6 @@ describe('live main release cuts (release.yml)', () => {
 describe('release upgrade proof (native-release-upgrade.yml)', () => {
   const upgrade = read('.github/workflows/native-release-upgrade.yml');
   const proveWf = read('.github/workflows/native-release-upgrade-prove.yml');
-  const targets = (workflow: string) =>
-    [...workflow.matchAll(/- target: (\S+)\n\s+runner: (\S+)/g)].map(([, target, runner]) => [
-      target,
-      runner,
-    ]);
 
   it('is callable by the publication run and by hand, for any product and release', () => {
     expect(upgrade).toMatch(
@@ -1768,11 +1769,6 @@ describe('public install smoke (native-release-smoke.yml)', () => {
   const report = job(smokeWorkflow, 'report');
   const host = read('.github/actions/public-install-smoke/action.yml');
   const upgrade = read('.github/workflows/native-release-upgrade.yml');
-  const targets = (workflow: string) =>
-    [...workflow.matchAll(/- target: (\S+)\n\s+runner: (\S+)/g)].map(([, target, runner]) => [
-      target,
-      runner,
-    ]);
 
   it('is called after the published release was checked, and can be run by hand for a published tag', () => {
     const caller = job(bundle, 'smoke');
@@ -1895,7 +1891,7 @@ printf '%s\\n' "$@" > "$RECORD_FILE"
     expect(report).toContain("if: ${{ !cancelled() && needs.smoke.result == 'failure' }}");
     expect(report).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}issues: write\n/m);
     expect(report).toContain('pattern: smoke-failures-${{ inputs.product }}-${{ inputs.tag }}-*');
-    expect(report).toContain('--expected-results 4');
+    expect(report).toMatch(expectedSmokeResults);
     expect(smoke).toContain('timeout-minutes: 25');
     expect(report).toContain(
       'release-publish.mjs report --product "$PRODUCT" --tag "$RELEASE_TAG"'
@@ -1992,7 +1988,7 @@ describe('post-publication Project reconciliation', () => {
     );
     expect(smokeWorkflow).not.toContain('outcome:');
     expect(dispatch).not.toContain('infrastructure');
-    expect(job(smokeWorkflow, 'report')).toContain('--expected-results 4');
+    expect(job(smokeWorkflow, 'report')).toMatch(expectedSmokeResults);
     expect(job(smokeWorkflow, 'smoke')).not.toContain('continue-on-error: true');
   });
   it('grants only dispatch permission, uses GITHUB_TOKEN REST, and runs no release code', () => {

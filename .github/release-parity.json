@@ -418,7 +418,7 @@
           "uses:actions/download-artifact@v4",
           "name:Open or update the issue"
         ],
-        "sha256": "5e6fd510fae190d75d33ababd359238c7426a9a36107845fa60ed0c4b587f326",
+        "sha256": "ac79e8bd33c8b4c09274a8dfb2f9c8af3f8647e76ab1f610d091202cabf28505",
         "releaseOnly": "Opening/updating a failure issue is a post-publication reporting side effect; it does not establish candidate verification."
       }
     },

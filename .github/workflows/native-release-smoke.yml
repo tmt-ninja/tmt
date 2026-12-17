@@ -110,5 +110,5 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           node typescript/scripts/release-publish.mjs report --product "$PRODUCT" --tag "$RELEASE_TAG" \
-            --directory "$RUNNER_TEMP/smoke-failures" --expected-results 4 \
+            --directory "$RUNNER_TEMP/smoke-failures" --expected-results 3 \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"

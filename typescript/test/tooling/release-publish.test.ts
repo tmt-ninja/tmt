@@ -1189,9 +1189,15 @@ describe('the failure issue', () => {
         },
       ]);
       const render = () =>
-        renderFailureIssue({ tag: TAG, results: readSmokeFailures(root, { expectedResults: 4 }) });
+        renderFailureIssue({ tag: TAG, results: readSmokeFailures(root, { expectedResults: 3 }) });
       expect(render().title).toContain('failed its post-publication checks');
-      for (const target of ['two', 'three', 'four']) save(target, []);
+      save('two', []);
+      expect(render().body).toContain('expected 3 host results, found 2');
+      save('three', []);
+      const complete = render();
+      expect(complete.body).toContain('tmt upgrade (one)');
+      expect(complete.body).toContain('wait bound exceeded');
+      expect(complete.body).not.toContain('public install evidence');
       expect(render().title).toContain('failed its post-publication checks');
       save('two', [{ check: 'install', reason: 'archive corrupt' }]);
       expect(render().title).toContain('failed its post-publication checks');
