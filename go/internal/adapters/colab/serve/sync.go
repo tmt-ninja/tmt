@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -216,18 +217,24 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		s.tunnels.Done()
 	}()
 	conn.SetReadLimit(frameLimit)
+	var active atomic.Int64
+	active.Store(time.Now().UnixNano())
+	alive, stop := context.WithCancel(context.Background())
+	defer stop()
+	// Started like the package's other tickers (agents.go, release.go).
+	time.AfterFunc(0, func() { p.keepalive(alive, &active) })
 	needsHello := false
 	for {
-		deadline := time.Now().Add(120 * time.Second)
+		ctx, cancel := alive, context.CancelFunc(func() {})
 		if p.partial != nil {
-			deadline = p.partial.deadline
+			ctx, cancel = context.WithDeadline(alive, p.partial.deadline)
 		}
-		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		kind, raw, err := conn.Read(ctx)
 		cancel()
 		if err != nil || kind != websocket.MessageText {
 			return
 		}
+		active.Store(time.Now().UnixNano())
 		f, err := parseFrame(raw)
 		if err != nil || f.Space != s.Space() {
 			return
@@ -268,6 +275,35 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		}
 	}
 }
+
+// The remote door and this server end a tunnel that moves nothing for
+// syncIdle, and a browser cannot send WebSocket pings. A Ping every
+// syncKeepalive moves bytes both ways, since the browser answers with a Pong,
+// so a quiet tab keeps its connection (native sync.rs KEEPALIVE). A peer that
+// sends no frame and answers no Ping for syncIdle is closed.
+var syncKeepalive, syncIdle = 30 * time.Second, 120 * time.Second
+
+func (p *peer) keepalive(ctx context.Context, active *atomic.Int64) {
+	tick := time.NewTicker(syncKeepalive)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if time.Since(time.Unix(0, active.Load())) >= syncIdle {
+			p.conn.CloseNow()
+			return
+		}
+		ping, cancel := context.WithTimeout(ctx, syncKeepalive)
+		if p.conn.Ping(ping) == nil {
+			active.Store(time.Now().UnixNano())
+		}
+		cancel()
+	}
+}
+
 func encodeFrame(sc scope, kind string, fields object) ([]byte, error) {
 	fields["version"], fields["type"], fields["space"], fields["page"], fields["epoch"] = 1, kind, sc.Space, sc.Page, sc.Epoch
 	return json.Marshal(fields)

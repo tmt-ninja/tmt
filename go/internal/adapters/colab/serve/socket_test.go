@@ -1759,3 +1759,48 @@ func TestStorageReclaimReportsFailureWithoutDiscardingTail(t *testing.T) {
 		t.Fatal("failed combine discarded tail")
 	}
 }
+
+// #2170: a quiet tab answers the server's Pings and keeps its socket; a peer
+// that answers nothing is closed once it has been idle that long.
+func TestIdleSocketStaysWhileItAnswersPingsAndClosesWhenSilent(t *testing.T) {
+	keepalive, idle := syncKeepalive, syncIdle
+	syncKeepalive, syncIdle = 20*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { syncKeepalive, syncIdle = keepalive, idle })
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	peers := func() int {
+		f.hub.Lock()
+		defer f.hub.Unlock()
+		return len(f.peers)
+	}
+	until := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(20 * syncIdle)
+		for peers() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d peers, want %d", peers(), want)
+			}
+			time.Sleep(syncKeepalive)
+		}
+	}
+	live := f.dial(t, 4)
+	closed := make(chan error, 1)
+	go func() {
+		_, _, err := live.Read(context.Background())
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		t.Fatal("a quiet tab that answers Pings was closed:", err)
+	case <-time.After(5 * syncIdle):
+	}
+	f.dial(t, 4) // Never reads, so it never answers a Ping.
+	until(2)
+	until(1)
+	select {
+	case err := <-closed:
+		t.Fatal("the answering tab was closed:", err)
+	default:
+	}
+}
