@@ -1,12 +1,14 @@
-package remoteprotocol
+// Package edsig is the one strict Ed25519 verifier shared by Remote pairing
+// and release-index authentication.
+package edsig
 
 import "crypto/ed25519"
 
-// VerifySignature verifies an ordinary Ed25519 signature over canonical bytes.
+// Verify verifies an ordinary Ed25519 signature over canonical bytes.
 // The standard library checks the public point, canonical S, and exact R.
-// The encoding checks here also enforce Remote's canonical, non-small-order
-// requirements on the public key and R.
-func VerifySignature(key, message, signature []byte) bool {
+// The encoding checks here also require a canonical, non-small-order public
+// key and R.
+func Verify(key, message, signature []byte) bool {
 	return len(key) == ed25519.PublicKeySize && len(signature) == ed25519.SignatureSize &&
 		admittedEdwardsEncoding([32]byte(key)) && admittedEdwardsEncoding([32]byte(signature[:32])) &&
 		ed25519.Verify(ed25519.PublicKey(key), message, signature)
