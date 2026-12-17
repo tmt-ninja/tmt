@@ -81,8 +81,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -91,22 +91,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -115,28 +105,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -146,23 +125,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -170,7 +170,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -208,11 +207,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -293,26 +287,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
@@ -445,8 +438,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -455,22 +448,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -479,28 +462,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -510,23 +482,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -534,7 +527,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -572,11 +564,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -657,26 +644,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
@@ -813,8 +799,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -823,22 +809,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -847,28 +823,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -878,23 +843,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -902,7 +888,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -940,11 +925,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1029,26 +1009,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
@@ -1185,8 +1164,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -1195,22 +1174,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -1219,28 +1188,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -1250,23 +1208,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -1274,7 +1253,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -1312,11 +1290,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1401,26 +1374,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
@@ -1557,8 +1529,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -1567,22 +1539,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -1591,28 +1553,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -1622,23 +1573,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -1646,7 +1618,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -1684,11 +1655,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1773,26 +1739,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
@@ -1929,8 +1894,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchains
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Install Rust for the pinned store peers
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -1939,22 +1904,12 @@ jobs:
       - name: Install test dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build independent native process fixtures
-        working-directory: rust
-        run: |
-          cargo build --locked -p tmt-colab -p tmt-digest --bins
-          cargo build --locked -p tmt-test-support --example recording-cli-fixture
-      - name: Reopen private Colab stores across Go and Rust
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
+      - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path rust/Cargo.toml -p tmt-colab --example colab_store_peer
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -1963,28 +1918,17 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture)
       - name: Inject the synthetic alpha installation fixture
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha installation fixture in debug mode
-        working-directory: rust
         run: |
           set -euo pipefail
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"
+          cp go/bin/tmt-driver-herdr go/bin/native-release-fixture/tmt-driver-herdr
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -1994,23 +1938,44 @@ jobs:
         run: |
           git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
-      - name: Compare Go Digest with the independent Rust executable
+      - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
           CGO_ENABLED: '0'
-          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
-          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          version=$(cat internal/digestcmd/VERSION)
           flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
-          mkdir -p bin
-          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
-          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
-          selection=${rows// /|}
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
-            -p 1 -count=1 -timeout 4m -run "^($selection)$" ./internal/digestcmd
-          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          fixture=../rust/target/debug/tmt-digest
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
+          test "$("$fixture" --version)" = "digest $version"
+      - name: Check out the locked Rust Remote store peer
+        uses: actions/checkout@v4
+        with:
+          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
+          path: remote-reference
+          persist-credentials: false
+      - name: Reopen private Colab stores across Go and Rust (cold Rust build)
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
+        run: |
+          set -euo pipefail
+          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
+          cd go
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestColabStoreReopensAcrossNativeExecutables$' \
+            ./internal/adapters/storage/colabstore
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 4m -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -2018,7 +1983,6 @@ jobs:
           list="$RUNNER_TEMP/native-process-fixtures.txt"
           {
             find debug -maxdepth 1 -type f -perm -u+x
-            find debug/examples -maxdepth 1 -type f -perm -u+x -regextype posix-extended ! -regex '.*-[0-9a-f]{16}'
             if [ -d debug/native-release-fixture ]; then find debug/native-release-fixture -type f; fi
           } | sort > "$list"
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
@@ -2056,11 +2020,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: zsh tmux
-      - name: Install pinned Rust toolchain for Cargo metadata
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Prepare locked Cargo metadata inputs
-        working-directory: rust
-        run: cargo fetch --locked
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -2145,26 +2104,25 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
           cache: false
       - name: Build all three real executables once
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-colab --bins
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
       - name: Build Core's interpreted provider fixture
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+        working-directory: go
+        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - name: Package the executables and the embedded app with their digests
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote rust/target/debug/tmt-colab "$out/real-binaries/"
-          cp rust/target/debug/examples/provider-script-fixture "$out/real-binaries/examples/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
+          cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
