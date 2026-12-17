@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/edsig"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -178,7 +178,7 @@ func TestRemoteStorePeer(t *testing.T) {
 	snapshot := peerSnapshot{Machine: machine.ID, Path: machine.RoutePrefix, Port: port,
 		Client: grant.ClientID, Key: hex.EncodeToString(grant.PublicKey[:]), Name: grant.Name, Origin: grant.Origin,
 		Agents: grant.Agents, Scopes: grant.Scopes, Mode: grant.Mode, IssuedAtMs: grant.IssuedAtMs, Revision: grant.Revision,
-		Member: member, Role: role, SignatureOK: remoteprotocol.VerifySignature(grant.PublicKey[:], []byte(peerChallenge), signature)}
+		Member: member, Role: role, SignatureOK: edsig.Verify(grant.PublicKey[:], []byte(peerChallenge), signature)}
 	body, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)

@@ -117,3 +117,41 @@ product per command suffices; this layout is not a shared aggregate index.
 Trust remains HTTPS to GitHub origins plus mandatory sizes and SHA-256. It is not
 a new client-side attestation or origin-compromise defense. Binaries published
 before the client change still use the API for their first upgrade.
+
+## Signatures (rollout in progress, #8009)
+
+Labeled proposal: published clients do not fetch or verify these signatures yet. The
+rollout order is on #8009.
+
+**Sidecars.** Each pointer and record is signed over its exact served bytes. The
+signature sits in a sidecar `<document>.sig` at the same location as the document.
+
+- A record has two sidecars: the release asset `tmt-release-record.json.sig`, and
+  `records/<tag>.json.sig` when that index copy exists.
+- The sidecar is JSON `{"schemaVersion":1,"keyId":"<16 lowercase hex>","signature":"<base64url>"}`,
+  at most 1 KiB, with no other members.
+- `signature` is the 64-byte Ed25519 signature in base64url without padding.
+
+**Signed message.** The message is `"tmt-release-index-v1" 0x00 kind 0x00 document`, where `kind`
+is `pointer` or `record`. A signature for one kind never verifies as the other.
+
+**Keys.** `keyId` is the first 16 hex digits of the SHA-256 of the 32 raw public-key
+bytes. The pinned key set has one owner, `go/internal/adapters/release/index_keys.go`:
+
+- Active and standby keys verify signatures.
+- Revoked key IDs are always refused.
+
+The private `go run ./cmd/release-index-keys` helper prints that set for the signing
+workflow as `{"schemaVersion":1,"keys":[{"keyId","publicKey","state"}]}`. Its rules:
+
+- `publicKey` is base64url without padding.
+- `state` is `active`, `standby` or `revoked`.
+- Revoked entries carry no `publicKey`.
+
+**Refusals.** A verifying client refuses before it parses or trusts the document, with
+one of these codes:
+
+- `RELEASE_SIGNATURE_MISSING`: there is no readable sidecar.
+- `RELEASE_SIGNATURE_INVALID`: the sidecar is malformed, or the signature or kind does
+  not match.
+- `RELEASE_KEY_UNTRUSTED`: the key ID is unknown or revoked.

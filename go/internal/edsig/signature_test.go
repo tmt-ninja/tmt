@@ -1,4 +1,4 @@
-package remoteprotocol
+package edsig
 
 import (
 	"bytes"
@@ -40,12 +40,12 @@ func TestRemoteSignaturesMatchWebCryptoAndNativeVectors(t *testing.T) {
 			if signature := ed25519.Sign(signer, message); !bytes.Equal(signature, want) {
 				t.Fatalf("deterministic signature = %x, want %x", signature, want)
 			}
-			if !VerifySignature(public, message, want) {
+			if !Verify(public, message, want) {
 				t.Fatal("fixed signature was refused")
 			}
 			for i := range message {
 				message[i] ^= 1
-				if VerifySignature(public, message, want) {
+				if Verify(public, message, want) {
 					t.Fatalf("accepted a change at transcript byte %d", i)
 				}
 				message[i] ^= 1
@@ -58,7 +58,7 @@ func TestRemoteStrictSignaturePointAndScalarRefusals(t *testing.T) {
 	signer := ed25519.NewKeyFromSeed(signatureFixtureHex(t, vectorSeed))
 	key := signer.Public().(ed25519.PublicKey)
 	signature := signatureFixtureHex(t, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
-	if !VerifySignature(key, nil, signature) {
+	if !Verify(key, nil, signature) {
 		t.Fatal("RFC 8032 known-answer vector was refused")
 	}
 	for _, pointHex := range []string{
@@ -78,13 +78,13 @@ func TestRemoteStrictSignaturePointAndScalarRefusals(t *testing.T) {
 			}
 			altered := bytes.Clone(signature)
 			copy(altered[:32], point)
-			if VerifySignature(point, nil, signature) || VerifySignature(key, nil, altered) {
+			if Verify(point, nil, signature) || Verify(key, nil, altered) {
 				t.Fatalf("accepted point %x in key or R", point)
 			}
 			point[31] ^= 0x80
 		}
 	}
-	if VerifySignature(key[:31], nil, signature) || VerifySignature(key, nil, signature[:63]) {
+	if Verify(key[:31], nil, signature) || Verify(key, nil, signature[:63]) {
 		t.Fatal("accepted an invalid field length")
 	}
 	order := signatureFixtureHex(t, "edd3f55c1a631258d69cf7a2def9de14"+
@@ -95,7 +95,7 @@ func TestRemoteStrictSignaturePointAndScalarRefusals(t *testing.T) {
 		sum := uint16(scalar[32+i]) + uint16(b) + carry
 		scalar[32+i], carry = byte(sum), sum>>8
 	}
-	if VerifySignature(key, nil, scalar) {
+	if Verify(key, nil, scalar) {
 		t.Fatal("accepted noncanonical S")
 	}
 }

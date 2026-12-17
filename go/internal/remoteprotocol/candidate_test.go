@@ -86,3 +86,14 @@ func TestRemoteCandidateBindsOfferOriginAndProofDomains(t *testing.T) {
 		}
 	}
 }
+
+const vectorSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+
+func signatureFixtureHex(t *testing.T, s string) []byte {
+	t.Helper()
+	data, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}

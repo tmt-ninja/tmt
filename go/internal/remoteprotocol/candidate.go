@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+
+	"github.com/tmt-ninja/tmt/go/internal/edsig"
 )
 
 const PairBodyBytes = 16 * 1024
@@ -107,12 +109,12 @@ func (candidate Candidate) ProvesCode(code [16]byte) bool {
 
 func (candidate Candidate) ProvesPossession() bool {
 	message, err := PossessionBytes(candidate.transcript, candidate.mac)
-	return err == nil && VerifySignature(candidate.enrollment.PublicKey[:], message, candidate.signature[:])
+	return err == nil && edsig.Verify(candidate.enrollment.PublicKey[:], message, candidate.signature[:])
 }
 
 func (candidate Candidate) ProvesCancellation() bool {
 	message, err := CancellationBytes(candidate.transcript, candidate.mac)
-	return err == nil && VerifySignature(candidate.enrollment.PublicKey[:], message, candidate.signature[:])
+	return err == nil && edsig.Verify(candidate.enrollment.PublicKey[:], message, candidate.signature[:])
 }
 
 // ReceiptProof binds a response to this candidate's enrollment and exact receipt.

@@ -15,8 +15,10 @@ func TestReleaseVersionIsPrivate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(source), "release-version") {
-			t.Errorf("%s must not ship the private release-version helper", name)
+		for _, helper := range []string{"release-version", "release-index-keys"} {
+			if strings.Contains(string(source), helper) {
+				t.Errorf("%s must not ship the private %s helper", name, helper)
+			}
 		}
 	}
 }

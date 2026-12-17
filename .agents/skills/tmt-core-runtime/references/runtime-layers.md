@@ -24,6 +24,9 @@ policy refuse or hold during request preparation; canonical jobs share acceptanc
   owns human presentation and help.
 - `go/internal/home` owns root selection, `go/internal/invoke` owns subprocess
   discovery and invocation, and `go/internal/sys` owns low-level OS effects.
+- `go/internal/edsig` is the one strict Ed25519 verifier. It requires canonical,
+  non-small-order key and R encodings. Remote pairing and release-index
+  authentication use it.
 - Rust extension executables use their own `tmt-invoke` leaf for executable
   discovery, capture, stdio exchanges, child environment and browser launch.
   Extensions use public Core protocols.

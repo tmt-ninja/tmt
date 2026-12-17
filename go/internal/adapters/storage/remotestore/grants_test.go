@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/edsig"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -73,7 +74,7 @@ func TestCommitRemoteGrantPublishesMemberAndAuditTogether(t *testing.T) {
 		t.Fatalf("reopened grant = %+v, %t, %v", got, exists, err)
 	}
 	challenge := []byte("private Remote store fixture")
-	if !remoteprotocol.VerifySignature(got.PublicKey[:], challenge, ed25519.Sign(key, challenge)) {
+	if !edsig.Verify(got.PublicKey[:], challenge, ed25519.Sign(key, challenge)) {
 		t.Fatal("reopened grant key did not verify its fixture signature")
 	}
 	for _, origin := range []string{grant.Origin, "http://127.0.0.1:8766"} {

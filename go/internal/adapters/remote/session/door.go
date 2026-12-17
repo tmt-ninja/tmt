@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/edsig"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -483,7 +484,7 @@ func (s *Sessions) authenticateKey(ctx context.Context, requestOrigin *string, m
 	case "addon":
 		matches = requestOrigin != nil && *requestOrigin == envelope.Origin
 	}
-	if !matches || !remoteprotocol.VerifySignature(grant.PublicKey[:], message.SigningBytes(), message.Signature[:]) {
+	if !matches || !edsig.Verify(grant.PublicKey[:], message.SigningBytes(), message.Signature[:]) {
 		return remoteprotocol.Grant{}, false
 	}
 	return grant, true
