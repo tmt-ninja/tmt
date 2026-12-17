@@ -399,10 +399,15 @@ func blockTree(blocks object, all bool) []object {
 }
 
 func (c *command) block(ctx context.Context, args []string) error {
-	if len(args) < 2 || !colabmodel.ValidGeneratedID(args[1]) {
-		return colabstore.ErrInvalid
+	if len(args) < 2 {
+		return errBlockUsage
 	}
-	verb, id := args[0], args[1]
+	// A page operand resolves as every page command's does: a full ID or a unique prefix (#8039).
+	verb := args[0]
+	id, err := c.expandPageID(ctx, args[1])
+	if err != nil {
+		return err
+	}
 	if verb == "list" {
 		verb = "ls"
 	}
@@ -569,6 +574,8 @@ func resolveBlockOps(pageID string, blocks object, ops []any) error {
 
 // errInputInvalid is the native CLI's refusal of an argument it can check.
 var errInputInvalid = errors.New("COLAB_INPUT_INVALID")
+
+var errBlockUsage = fmt.Errorf("%w: Name a block command and a page: tmt colab block <COMMAND> PAGE; tmt colab block --help lists them.", errInputInvalid)
 
 // markFormat turns --mark, --from, --to and --value or --clear into one
 // format step: a flag mark is set or cleared, a valued mark takes a checked

@@ -251,7 +251,7 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 		case verb == "add" && slices.Contains([]string{"id", "group", "title"}, key) && body[key] == nil:
 			body[key] = value
 		default:
-			return colabstore.ErrInvalid
+			return fmt.Errorf("%w: question %s does not take --%s (or repeats it). question add takes --id, --agent, --title, --group and --expected-revision; a question's text and choices are its question block's props.", errInputInvalid, verb, key)
 		}
 	}
 	if body["id"] == nil {

@@ -178,6 +178,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		case len(args) == 3 && strings.HasPrefix(args[2], "--thread="):
 			thread = strings.TrimPrefix(args[2], "--thread=")
 		}
+		if thread == "" {
+			return fmt.Errorf("%w: threads takes PAGE [--thread ID], or resolve or reopen PAGE THREAD; replies are written in the browser.", errInputInvalid)
+		}
 		if !colabmodel.ValidGeneratedID(thread) {
 			return errInputInvalid
 		}
