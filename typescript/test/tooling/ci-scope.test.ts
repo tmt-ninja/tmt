@@ -3943,7 +3943,12 @@ describe('required CI gate', () => {
     expect(tests).toContain(
       `fromJSON((${beforeMerge}) && '["nativecompat"]' || '["standalone","nativecompat"]')`
     );
-    expect(tests).toContain('shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]');
+    // race-shards.py ORDINARY_SHARDS, in order; the workspace budget step runs beside the last.
+    const shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3', 'rest-0', 'rest-1'];
+    expect(tests).toContain(
+      `        shard:\n${shards.map((shard) => `          - ordinary-${shard}\n`).join('')}`
+    );
+    expect(tests).toContain("matrix.shard == 'ordinary-rest-1'");
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     const checks = job('go-checks');
     expect(tests).toContain("GO_SPLIT_CONCURRENT: 'true'");

@@ -73,14 +73,14 @@ env:
 jobs:
   test:
     if: github.event_name != 'schedule' && !inputs.release_prepare
-    # macOS runs as three shards (race-shards.py ORDINARY_SHARDS): internal/cli
+    # macOS runs as six shards (race-shards.py ORDINARY_SHARDS): internal/cli
     # alone took 12 of the single macOS job's 18 minutes. On Linux dispatches
     # the race jobs cover the packages excluded from the ordinary run.
     name: test (${{ matrix.os }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '[{"os":"ubuntu-latest","shard":"all"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"rest"}]' || '[{"os":"ubuntu-latest","shard":"all"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '[{"os":"ubuntu-latest","shard":"all"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"cli-2"},{"os":"macos-latest","shard":"cli-3"},{"os":"macos-latest","shard":"rest-0"},{"os":"macos-latest","shard":"rest-1"}]' || '[{"os":"ubuntu-latest","shard":"all"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 22
     env:
@@ -143,8 +143,8 @@ jobs:
           echo "${{ matrix.os }} $TEST_SHARD test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests
         # Runs even when the parallel step failed, so these tests are always
-        # reported. On macOS the rest shard runs them.
-        if: ${{ !cancelled() && (matrix.shard == 'all' || matrix.shard == 'rest') }}
+        # reported. On macOS the last rest shard runs them.
+        if: ${{ !cancelled() && (matrix.shard == 'all' || matrix.shard == 'rest-1') }}
         env:
           TAGS: ''
         run: |
