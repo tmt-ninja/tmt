@@ -1,0 +1,29 @@
+<!-- layout: column. Colab sets the column width and the gaps: never set max-width or margin on a block. See tmt colab skill layout, section The frame -->
+<!-- style: the base look, from tmt colab skill page-style. Keep it, and change colours and type there, never the frame. See tmt colab skill page-style -->
+{{style}}
+<!-- component: summary. What the reader is asked to confirm, in one short paragraph. See tmt colab skill components, section Summary -->
+<section class="tmt-ui-card">
+  <h2 class="tmt-ui-card-title">For your review</h2>
+  <p>Say what changed and what you need the reader to confirm below.</p>
+</section>
+<!-- component: review. A part of the page the reader confirms; Colab draws the controls. Every data-id is a fresh UUID and set data-agent to your own name. See tmt colab skill components, section Review. Rules for a review: tmt colab skill reviews -->
+<section class="tmt-ui-card">
+  <tmt-review data-id="{{uuid:first-review}}" data-agent="Your agent name">
+    <h2 data-title>First part to confirm</h2>
+    <p>The content the reader confirms.</p>
+  </tmt-review>
+</section>
+<!-- component: review and questions. One card per part; a question about a part sits inside that part's card, never alone. See tmt colab skill components, sections Review and Questions. Rules for a review: tmt colab skill reviews. Rules for questions: tmt colab skill questions -->
+<section class="tmt-ui-card">
+  <tmt-review data-id="{{uuid:second-review}}" data-agent="Your agent name">
+    <h2 data-title>Second part to confirm</h2>
+    <p>The content the reader confirms.</p>
+  </tmt-review>
+  <tmt-questions data-id="{{uuid:questions}}">
+    <p data-title>Decision about this part</p>
+    <tmt-question data-id="{{uuid:first-question}}" data-kind="single" data-agent="Your agent name">
+      <p data-question>Which option fits?</p>
+      <span data-choice>First</span><span data-choice>Second</span>
+    </tmt-question>
+  </tmt-questions>
+</section>

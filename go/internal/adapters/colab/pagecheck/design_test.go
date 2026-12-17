@@ -16,7 +16,7 @@ func TestCatalog(t *testing.T) {
 	const root = "../../../../../"
 	var c designCatalog
 	c.GeneratedFrom = []string{
-		"extensions/tmt-colab/rust/tmt-colab/src/page_check/page_ui.json",
+		"extensions/tmt-colab/scripts/page-ui-names.json",
 		"extensions/tmt-colab/contracts/vectors/page-elements-v1.json",
 		"design/systems/shared-attributes.json",
 		"design/systems/finding-texts.json",

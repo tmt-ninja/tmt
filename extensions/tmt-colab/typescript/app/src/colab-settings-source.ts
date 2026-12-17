@@ -22,7 +22,7 @@ export interface ColabSettingsSource {
   read(): Promise<ColabSettingsView | ColabSettingsUnavailable>;
 }
 
-/** Schema examples only. The test pins each value to its owning native Rust definition. */
+/** Schema examples only. The test pins each value to its owning native Go definition. */
 export const colabSettingsReferenceDefaults: ColabSettingsView = {
   open: true,
   pageExpiryDays: 180,

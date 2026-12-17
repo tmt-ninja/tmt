@@ -18,7 +18,7 @@ export const references: Sample[] = ['layout', 'components'].flatMap((name) => {
 
 // A template names its layout on its first line; `page create --template` sets that layout, puts
 // the page-style starter (without its body frame rule) where `{{style}}` stands and a fresh UUID
-// where each `{{uuid:NAME}}` stands (cli_template.rs renders and checks all three).
+// where each `{{uuid:NAME}}` stands. These frozen fixture inputs preserve that markup coverage.
 const pageStyle = readFileSync(
   new URL('../../../skills/tmt-colab/references/page-style.md', import.meta.url),
   'utf8',
@@ -29,9 +29,9 @@ const baseStyle = pageStyle
   .split('```')[0]
   .replace('    max-width: 1280px;\n    margin: 0 auto;\n    padding: 16px;\n', '')
   .trimEnd();
-const templateDirectory = new URL('../../../rust/tmt-colab/templates/', import.meta.url);
+const templateDirectory = new URL('./fixtures/page-templates/', import.meta.url);
 export const templates: Sample[] = readdirSync(templateDirectory)
-  .filter((file) => file.endsWith('.html'))
+  .filter((file) => file.endsWith('.html.txt'))
   .sort()
   .map((file) => {
     const text = readFileSync(new URL(file, templateDirectory), 'utf8').replace(
@@ -45,6 +45,6 @@ export const templates: Sample[] = readdirSync(templateDirectory)
       text,
     );
     const layout = /^<!-- layout: (column|full)\./.exec(text)?.[1] as 'column' | 'full';
-    const name = file.replace(/\.html$/, '');
+    const name = file.replace(/\.html\.txt$/, '');
     return { name: `template ${name}`, source, layout, capture: name };
   });

@@ -2,15 +2,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { servePageRuntime } from './page-runtime.js';
+import { APP_POLICY } from '../test/document-policy.js';
 /** The selected product mark's shape, as product-brand.spec reads it. */
 const brandShape = readFileSync(
   new URL('../../../../../design/browser-ui/src/brand-mark.svg', import.meta.url),
   'utf8',
 ).match(/<path[^>]* d="([^"]+)"/)![1]!;
-const nativePolicy = readFileSync(
-  new URL('../../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
-  'utf8',
-).match(/pub const POLICY: &str = "([^"]+)";/)![1]!;
 const base = '/colab/design';
 // A new system creates one page per section and one for each document in that section.
 const templateSections = JSON.parse(
@@ -58,7 +55,7 @@ async function open(
         `${event.effectiveDirective}: ${event.blockedURI}`,
       );
     });
-  }, nativePolicy);
+  }, APP_POLICY);
   await page.route('**/src/main.tsx', (route) =>
     route.fulfill({
       contentType: 'text/javascript',

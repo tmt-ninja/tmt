@@ -1,8 +1,7 @@
 # Layout, state, transitions and admission
 
-Source: `extensions/tmt-colab/rust/tmt-colab/src`. Exact DTOs, codes and limits are in
-[colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md) and `limits.rs`; do not
-restate them.
+The Go packages and the browser app implement [colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md),
+which owns the DTOs, codes and limits.
 
 ## App and integration ownership
 
@@ -36,13 +35,13 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 
 ## Layout
 
-| Path (under `extensions/tmt-colab/`) | Owns                                                                                                                 |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `rust/tmt-colab-model`               | Pure codecs, fixed crypto and the Rust side of the vectors. No I/O, core or Remote.                                  |
-| `rust/tmt-colab`                     | The executable: CLI, owner-only socket, SQLite store, keyring, sync server, owner transitions, isolated Yjs decoder. |
-| `typescript/colab-client`            | WebCrypto primitives mirroring the model, tested against the shared vectors.                                         |
-| `typescript/app`                     | React/Vite app: trusted parent chrome, renderer, Worker fold, writer, Ask modules and the `acceptance/` suite.       |
-| `contracts/`                         | colab-v1 and the frozen vectors with their independent Python oracles.                                               |
+| Path                                                                              | Owns                                                                         |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                        |
+| `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.              |
+| `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                    |
+| `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
+| `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
 
 ## Native opening and admission
 
@@ -65,7 +64,7 @@ owns direct internal activation versus confirmed external/fallback behavior. Rea
 confirmation owner without receiving same-space app-navigation authority.
 
 Attachment descriptor/manifest/selector/publication syntax and asset verification
-live in model `attachment.rs` and client `attachment.ts`, reusing existing crypto;
+live in the native model and client `attachment.ts`, reusing existing crypto.
 [attachment-v1](../../../../extensions/tmt-colab/contracts/attachment-v1.md) owns the bytes.
 The app's `FilesSurface` (`files-panel.tsx`) owns the Files drawer and its sibling
 preview/removal dialogs. `FilesUpload` retains the picked-byte draft while the
@@ -74,80 +73,36 @@ one-overlay view switches; `DocumentFiles` remains the typed add/remove owner.
 lifetime at trusted activation and drops its display after a disclosure change,
 without replaying the read. Owner and reader hosts share that surface.
 
-The staged Go port in `go/internal/adapters/colab/objectchannel` uses
-`extobjects/carrier` for the socket generation and Remote requests. It owns
-peer calls, encrypted transfers, attachment slots, publication order and
-maintenance fences. The serve supplies trusted peer authorization, verified
-page cuts, writes, reference repair and retention state. Colab never opens
-Remote storage. The installed executable still uses the Rust path below.
+The native object channel in `go/internal/adapters/colab/objectchannel` uses
+`extobjects/carrier` for the mounted socket generation and Remote calls. Serve
+supplies trusted peer authorization, verified page cuts and writes. Colab never
+opens Remote storage directly. Read-only links take precedence over paired
+cookies and never upload. The browser `Connection` runs object reads outside its
+fold Worker and uses a detached Worker for history.
 
-Runtime `attachments.rs`/`attachments.ts` join exact authenticated references to
-positive-sequence own creation proof and recheck current authority after committed-object
-I/O. The sync peer reuses a bounded set of captures by selector and scope for alternating
-ranges, with the same per-request rechecks. Fold has separate writable and archive-capable
-read capture; frozen epochs remain
-read-only. Native Session reads use registration/readers' actual context and eligible
-addressed wraps or owner-signed public keys; browser history keys are opaque addressed-wrap
-handles. `object_channel.rs` owns the raw handshake on the existing MountSocket,
-fresh public Remote discovery and replacement/join of each neutral Bus generation.
-The public opaque SealedClient has no standalone constructor.
-Its `admission` module captures the actual peer, current native context, exact
-request and reference/target; `peer` serializes bounded original-ID calls without
-retries. Reader tickets take precedence over a paired cookie and never upload.
-`history` reuses sync's retained ciphertext pager under current history entitlement,
-without opening another socket or changing the live fold. Browser `Connection`
-requests run outside its Worker executor; historical fetch uses a detached Worker.
-Complete committed reads check every range and raw digest before Colab asset crypto.
-The root-local read is the serve's owner-only `attachment-read` route (`attachments/ipc.rs`,
-`socket.rs`): it requires an established channel, never activates storage or opens a backend, and
-answers only the local CLI (export and `attachment read`). `attachments/media_type.rs` derives bounded raster, PDF and strict UTF-8 text types from bytes, matching the browser and the shared media vector; native sealing and CLI reads use it rather than filename or signed type labels. Native attach (#2291) is its write counterpart: `attachments/slots.rs` (serve-owned staging slots), `attachments/seal.rs`, `attachments/attach_ipc.rs`, `object_channel/attach.rs` (upload protocol over a `Transport` seam, then proof and list change through `Publish`) and `RootWriteAdmission`, all behind `socket.rs`'s `attachment-stage`/`attachment-attach` routes; Remote's hub already admits `LocalExtension` uploads. Rekey (#2293) reuses that pipeline: `rekeyer.rs` is the serve's one maintenance worker, woken after admitted management changes, membership-changing device revocations and new channel generations; it also runs a bounded rotating sweep of signed deletion tombstones through `object_channel/namespace.rs`, whose native-only callbacks recheck the committed deletion before namespace removal, and one page per minute of `attachments/unreferenced.rs` (#5284): the reference set read from the page, local first-seen clocks in space.db `attachment_unreferenced`, and version-4 `objects.list`/`objects.remove` whose callbacks recheck the page fence (`Store::page_fence`) under `Server::exclusive`; `attachments/rekey.rs` reads what waits from the page, and `object_channel/rekey.rs` re-seals through slots that record the attachment they `replaces`. A second ordinary owner Save repairs complete image `src` attachment references from the latest verified source, with the complete revision and source digest fenced; pending old-to-new mappings remain in the same 16-slot pool until settled. Maintenance reconciles a committed swap before age cleanup and before another replacement. Production Remote declares Colab Local;
-its routed lifecycle gate uses the three shipped binaries. Snapshot/retained-reference
-persistence is #2299, not a new Store/schema here. Read failures are four reasons
-(`denied`, `not-found`, `changed`, `unavailable`): `object_channel/peer.rs` `error_code` maps
-native faults and `AttachmentReadError` carries them in the browser; colab-v1 owns the lifecycle matrix. Historical `chains`/`readAuthor`
-ignore original-creator current expiry, matching native folds; issuedAt, issuer/signature,
-membership and revocation cuts still apply. Fresh `author()` and the actual caller
-`validateRead()` retain expiry checks.
-
-- Run Rust gates in the worktree's `rust/target` (no external `CARGO_TARGET_DIR`), with `CARGO_BUILD_JOBS=2`. Add
-  `--no-fail-fast` when judging `cargo test -p tmt-colab`: Cargo stops at the first failing
-  test binary and hides the rest. Timing-sensitive decoder tests can fail under load; rerun
-  them alone before treating one as a regression.
-- Run the architecture test on every Rust push:
-  `cargo test --offline --locked -p tmt-test-support --test architecture`.
-- Regenerate frozen vectors only with their Python oracle in a throwaway virtualenv with
-  `cryptography`, never `--write` outside a reviewed regeneration.
+The local CLI reads attachments through the serve's owner-only attachment route
+in `go/internal/adapters/colab/serve`. Reads require an established object channel.
+They recheck current authority and exact authenticated references, and verify
+range order and raw digests before Colab asset crypto. Native attach, rekey,
+deletion and retention use the same object channel. The attachment contract owns
+fences, read refusal codes and maintenance ordering. Historical author keys
+remain display-only and do not acquire current read or write authority.
 
 ## Page markup check
 
-`rust/tmt-colab/src/page_check/` is the pure checker behind `page check` and the warnings of
-`page create` and `page patch`: `tree.rs` parses with `html5ever` into an arena `TreeSink` (a
-`template` fragment context, scripting off, nesting capped at 512 because the tree builder scans
-its open elements on every start tag), and `question.rs`, `group.rs`, `review.rs`, `reading.rs` and `image.rs` hold the rule
-tables (`group.rs` also decides which groups are skipped and which IDs are held, review sections included). It does no I/O; `cli_page_check.rs` adapts it to the commands. The browser's `inspectQuestions`
-(`src/questions.ts`) is the other implementation of the question, group, review-section and reading-anchor rules. Both run
-`contracts/vectors/page-markup-v1.json`: `e2e/question-vectors.spec.ts` in headless Chromium and
-`tests/page_markup_vectors.rs` natively. Change a rule in both implementations and in the
-vectors in the same PR. `html5ever` is a `tmt-colab`-only dependency (exact pin, no default
-features, listed in the architecture guard); `tmt-colab-model` stays dependency-free.
+`go/internal/adapters/colab/pagecheck` owns the native parser and rules. The CLI
+adapts it in `go/internal/colabcmd/page_check.go`. The browser `questions.ts` owns
+the matching question, group, review-section and reading-anchor projection.
+Both run `contracts/vectors/page-markup-v1.json`: the Go `TestPageMarkupVectors`
+and the app's `e2e/question-vectors.spec.ts`. Update rules, vectors and contract
+codes together.
 
-`question_registry.rs` owns the closed creator/registration values and editor actions;
-`cli_metadata.rs` resolves stable identity selections and adapts the existing conditional
-publisher. Source admission reuses the checker's bounded question-source projection at the
-final publication owner; offline file checks remain markup-only. `templates.rs` owns the
-first-party catalog and exact-source creation admission. User-template copies obtain start-tag
-byte ranges from a token observer around the same `tree.rs` fragment parser; no text scan fills
-missing ranges, and ordinary checks keep their existing parse path. The copy edits only mapped
-block attributes, then validates the resulting source. `transitions/create.rs` re-reads the current
-template during preparation and returns the typed template-changed refusal before page/registry
-writes; owner management carries that code through serving and offline CLI paths. The verified own-record projection
-in `question_registry/answers.rs` derives effective answers, without commenter content writes
-or an Ask-success dependency. The [question metadata contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#question-metadata-5052)
-owns fields, bounds and CLI repairs. `page/metadata.rs` adapts the closed owner-browser commands
-through the same conditional publisher and operation/status store. The browser's
-`metadata-dialogs.tsx` owns only its selection/refusal lifetime; verified registry/answer projections
-supply its state and creator defaults. `question-registry-view.tsx` shares read-only rows with Reader
-Info; the local share-link readers reuse admitted own records and existing writer-provenance checks. See [page chrome](page-chrome.md) for controls and role limits.
+`go/internal/adapters/colab/page/questions.go` owns native question and answer
+projection. The Go schema owns template mark validation and the serve resolves
+templates. `metadata-dialogs.tsx` owns the selection and refusal lifetime, and
+`question-registry-view.tsx` shares read-only rows with Reader Info. Verified
+registry and answer projections supply current values. See [page chrome](page-chrome.md)
+and the [question metadata contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#question-metadata-5052).
 
 ## App build entries
 
@@ -157,7 +112,7 @@ The app build emits its main entry plus two public standalone entries (`vp build
 - `assets/recovery.js` uses the tab's bounded SDK recovery for private guidance.
 - The read-only reader (`public/reader.html` served at `/read`, `src/reader-main.tsx`) builds as fixed-name
   `assets/reader.js`, `reader.css` and `reader-fold.js` (the decoder worker), so the native allowlist
-  `assets::anonymous_file` is exact. Add a file to the reader entry only together with that list,
+  `publicAsset` in `go/internal/adapters/colab/serve/assets.go` is exact. Add a file to the reader entry only together with that list,
   the contract's anonymous-asset sentence and `served.spec.ts`.
 
 The native `/assets/chrome.css` token/header stylesheet also remains available without
@@ -185,7 +140,7 @@ Review sections ride the same renderer handshake and slot batch: `review-layer.t
 parent bands and `review-actions.ts` publishes the explicit actions through the existing thread,
 Ask and status owners; see [Review sections](../../../../extensions/tmt-colab/contracts/colab-v1.md#review-sections).
 Recommended-reading metadata uses the same inert parser and shared check vectors. `reading.ts`
-projects person read state from ordinary verified thread records (the frame and `page_check/anchors.rs` locate a reading's heading thread by its quote alone once nearby edits drift its stored context, #5841); `reading-layer.tsx` reuses the shared NeedsYouBar and exposes its ordered read projection and
+projects person read state from ordinary verified thread records (the frame and the native page checker locate a reading's heading thread by its quote alone once nearby edits drift its stored context, #5841); `reading-layer.tsx` reuses the shared NeedsYouBar and exposes its ordered read projection and
 cosmetic navigation; `reading-actions.ts` records
 and resolves through the existing binding/coordinator, and answers `ready` for the same condition
 the click needs, so the layer disables `Mark read` until it can act and a click never does nothing. Its named-agent restriction excludes
@@ -333,7 +288,7 @@ changed, or still waiting), and the session's `Writer` seals the record into the
 `Admission.linkAuthor` (via `ownAuthor`, never the member `author`), keeping its pending state in memory only. Every
 holder of a link writes that one stream, so a lost race for the next sequence comes back as `OwnAppendRefused`
 (serve `CONFLICT`, link sessions only): the `Writer` drops the never-stored entry and the next write seals at the
-new head; `Store::append_shared` (live link sessions, `sync.rs`) refuses it without freezing, `append` still freezes. The
+new head. The shared-link append path refuses it without freezing. The ordinary append path still freezes. The
 owner router and the owner's Ask and export modules are not part of this bundle.
 
 ## Restart recovery
@@ -498,13 +453,13 @@ another kind (pairing guidance, the reader) never counts. There is no polling an
 automatic reload: Reload is the reader's action, and unsent in-tab drafts follow the existing
 rules (device-stored per page, so a reload restores them when storage works; see
 `draft-store.ts`).
-The same check reads `GET api/serve-release` (`serve_release.rs`, contract). An installed serve
+The same check reads `GET api/serve-release` (the serve release handler and contract). An installed serve
 follows verified `current` selections without an installer hook: receipt-bound executable,
 read-only app/store preflight, idle drain up to 60 seconds, then ordinary store startup.
 New writes stop during the drain; admitted saves and attachment maintenance finish first.
 Pre-cutoff failure keeps the old serve and names manual recovery (`restartFailed:true` in
 its release status). Post-cutoff failure names the release and manual recovery, exits
-unsuccessfully and never claims rollback. `serve.rs` uses
+unsuccessfully and never claims rollback. The native release handoff uses
 normal stop: an owned Remote is reaped, an attached Remote stays up. The selected release
 execs through ordinary startup, so Remote ownership/stop reporting stay truthful without a
 guardian or handoff. An owned door briefly restarts on its saved port. Browser
@@ -523,37 +478,29 @@ keeps its marker until authenticated boot clears it.
 The Remote restart and retained-draft cases in `acceptance/ask.spec.ts` verify
 original-ID observation, no resend and fresh explicit Send after recovery.
 
-`supervisor.rs` owns only a Remote group this serve started. Shutdown signals that
-group before reaping its leader, then uses read-only absence checks. All reaps
-and pipe/watcher joins share bounded cleanup deadlines; failure reports cleanup
-unconfirmed without replacing the original startup error. An unexpected exit
-is observed with rustix's safe `waitid(WNOWAIT)` while serving, so the leader
-continues reserving its identity until group cleanup. Attached Remote is untouched.
-Darwin's zombie-leader KILL EPERM is cleared only after successful bounded reap
-and a read-only ESRCH, matching Core's process cleanup rule. The existing private
-serve-error record carries a cleanup failure before the serve lock releases; stop
-reports outcome unknown for that phase or an unreadable record. Missing/empty
-records remain compatible with older serves. No success record or socket message
-is added.
+The Go serve door adapter supervises only the Remote process group it started.
+It leaves an attached Remote running. A stop failure or unconfirmed cleanup
+remains visible in the result. The acceptance harness checks the owned process
+group and socket after stop.
 
 ## Persistence layout
 
 - The data root comes from one fixed `storage.root` API call through the absolute
-  `$TMT_EXECUTABLE` (`core.rs`, the only core access). A missing or invalid root fails
+  `$TMT_EXECUTABLE` (the public Core API). A missing or invalid root fails
   before any state is created; `spaces` creates nothing.
 - State is `<dataRoot>/colab/` (owned 0700, no symlink) holding `owner.key`, `serve.lock`,
   `keyring.lock`, `space.db`, `settings.json`, `work-index.json` and `template-index.json`
-  (rebuildable per-page caches, each under its own `.lock`, kept through `page_index.rs`) and the
+  (rebuildable per-page caches) and the
   socket `door.sock` (0600 files). The layout is the
-  `tmt-extension-state` leaf behind `keyring::Layout`; Colab adds only its file names and
-  error codes. A settings change is one `tmt_extension_state::Document` update (the shared lock
+  Go `extstate` package; Colab adds only its file names and
+  error codes. A settings change is one `extstate` document update (the shared lock
   in `<dataRoot>/document-locks/`, an atomic rename, a five-second wait whose refusal names the
   file and the exact `tmt colab settings` retry), so a reader takes no lock and a crash leaves the
   old file; a file past its 4,096-byte bound is refused, never replaced. `space.db` waits five
   seconds (`store::BUSY`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
   fails closed (`COLAB_KEY_INVALID`) and is never replaced. The seed never leaves
   `Keyring`; callers ask it to sign or seal.
-- `space.db` schemas are append-only (`store/schema.rs`): 1 ciphertext (pages, streams,
+- `space.db` schemas are append-only (the store schema): 1 ciphertext (pages, streams,
   receipts, checkpoints), 2 owner authority (membership log, recipients, devices, epoch
   secrets, wraps, `owner_operations`), 3 `device_registrations`, 4 `baselines`,
   5 nullable checked server-observed content time on `pages`, 6 nullable original content
@@ -586,7 +533,7 @@ is added.
 - Receipts are create-only: an exact retry returns the stored receipt, a conflicting
   envelope freezes its stream. Checkpoint publication prunes a shared prefix only when
   every namespace with updates there has a checkpoint at the same sequence/hash; pinned
-  checkpoints and receipt identities survive. `store/publication.rs` bounds local pruning at
+  checkpoints and receipt identities survive. The publication store bounds local pruning at
   the verified paired checkpoint and preserves owner-fold anchors. A retained legacy stream
   publication cursor does not affect local pruning or recovery eligibility. The retirement keeps
   stored rows intact. Capacity returns `Fault::Capacity`; it does not evict data.
@@ -594,7 +541,7 @@ is added.
   content, in the same transaction as its receipt. Page time is nondecreasing; exact
   replay, own/discussion/Ask updates, checkpoints and policy/epoch changes do not
   refresh it. A failed later operation receipt rolls back content and time together.
-  `owner/bootstrap.rs` verifies the owner log and supplies one retention/expiry
+  The verified bootstrap checks the owner log and supplies one retention/expiry
   projection to inspection and mounted discovery. Older stores can retain a confirmed expiry
   in `cloud_page_rows` (schema 11). The mounted runtime reads that history and writes no new
   confirmations. An unsigned date is only a display hint.
@@ -603,14 +550,13 @@ is added.
 
 ## Owner-local transitions
 
-- `fold.rs` verifies the retained owner hash chain and derives page and issuer policy from
+- The native page fold verifies the retained owner hash chain and derives page and issuer policy from
   signed statements. A SQLite read snapshot supplies epoch keys, cuts, certificates,
   checkpoints and tails; objects are verified before they are decrypted, and content
   merges go through the isolated decoder. A baseline must match its signed descriptor.
 - `transitions::Engine` owns one decoder per page and is the only signer of statements.
-  `transitions/request.rs` is the dispatch seam for admitted `OwnerRequest` values;
-  `membership.rs`, `links.rs`, `sharing.rs` and `epoch.rs` implement member, link,
-  page-policy and epoch changes with the same atomic runner.
+  The owner transition code dispatches admitted requests for membership, links,
+  page policy and epochs.
 - Preparation (decoder work, baselines) happens outside the writer reservation; the commit
   rechecks head, page epoch, namespace cuts and device projections. A moving snapshot is
   retried three times, then returns `STALE_HEAD`.
@@ -629,23 +575,23 @@ is added.
   `Admission::commit_save`, not `LocalWrite` IPC (see
   [Page source and export](architecture-sync-decoder.md#page-source-and-export)).
 - Link seeds are borrowed for key derivation and never persisted or returned
-  (`transitions/links.rs`). While the seed is borrowed, the same transaction derives the link's
+  by the owner transition code. While the seed is borrowed, the same transaction derives the link's
   devices, one per `link::Transport` (`door`, `hosted`: `link::device_chain`, byte-equal to the
   `authority-v1.json` `linkDevice` and `linkHostedDevice` oracles; `device_signer` and `device_id`
   are the same derivation), and keeps their chains as device rows naming the `link.add` statement
-  (`put_link_device` in `membership.rs`); they are never registrations, so `local_streams` does not
+  in the membership store; they are never registrations, so `local_streams` does not
   treat them as streams this machine writes. A reset or removal revokes the rows with the link;
   the cloud snapshot publishes every live one. Each transport has its own stream, so a door/hosted
   race cannot fork one stream (#3174).
 
 ## Admission and lock order
 
-- `socket.rs` treats registration, session, pages, management, the reserved page-publish and
+- The serve router treats registration, session, pages, management, the reserved page-publish and
   page-compact and device-events routes and the reader challenge/session routes specially. The root-local
   management, page-publish and page-compact routes deny any request carrying a forwarded
   `tmt-device-context` or device-event header (`local_denied`), and Remote refuses to
   forward the reserved `/.tmt/` subtree from browsers.
-- **Lock order: the sync lock before the `Registration` mutex** (`registration.rs`).
+- **Lock order: the sync lock before the `Registration` mutex**.
   Management serializes with sync first, so an owner change and the shutdown of matching
   live handles are one step.
 - `registration::Registration` owns the store/keyring pair. It verifies both
@@ -658,11 +604,11 @@ is added.
   `delete_page_data` removes the row, so unarchive restores nothing. `SPACE_PINS` (20) bounds them.
   The app keeps the owner's order for pinned pages (`pinnedFirst` in `projects.ts`, the quick switcher's
   `pin` rank when nothing is typed), `ManagementPort.setPinned` signs the request, and Home's
-  `PagePinAction` and the page header's pin control (hidden on a phone, where the title needs the room) call it. `cli_pins.rs` is `pin`/`unpin`.
+  `PagePinAction` and the page header's pin control (hidden on a phone, where the title needs the room) call it. The Go CLI exposes `pin` and `unpin`.
   Browser discovery preserves this display order, validates visible page IDs for uniqueness, and
   compares their membership with the sorted historical `pageIds` catalog independently of order.
 
-- Projects (`projects.rs`, `projects` and `page_projects` in schema 13) are display-only owner-store
+- Projects (`projects` and `page_projects` in the store) are display-only owner-store
   state; a project exists on its own, so one may hold no page. Schema 13 turned every earlier page
   label into a project of the same name. The two writes, `page.projects` (whole-set replacements for
   up to 64 pages) and `project.manage` (create, rename, delete, and `pins`, the whole ordered sidebar list; the signed frame names the space scope
@@ -673,7 +619,7 @@ is added.
   statement, so a project change never contends with sharing or member changes. `delete_page_data`
   removes a page's assignments (the project stays); an open page is one that still has its epoch
   secrets.
-- Page summaries (`summary.rs`: comment count, pending-item count, the creator, the page's own
+- Page summaries (comment count, pending-item count, the creator, the page's own
   work) are display-only values for the owner list that only the owner fold can read, so the serve keeps
   them in an in-memory `SummaryCache` keyed by each page's fingerprint (epoch, membership head,
   receipt and checkpoint counts, read in the same store transaction as `page_list()`). A list
@@ -687,14 +633,14 @@ is added.
   (`work_index::page_work`, the same derivation the CLI index uses); the list read resolves each
   fresh page's row and parent across the fresh entries with `work_links::Graph`, so a followed
   page's stage is never cached. The same projection caches complete reading
-  descriptors (`summary_readings.rs`) and the named pending passages with the latest comment
-  excerpt (`summary_passages.rs`: `needs` ranked review, question, reading and capped at
+  descriptors and the named pending passages with the latest comment
+  excerpt (`needs` ranked review, question, reading and capped at
   20, text made inert), never a second state owner. The cache retains at most
   `PAGES` entries, including failures; catalog reads prune deleted pages. The owner-only chapter-details
   route reads one current fingerprint without decoding on the request path; complete results are
   bounded by `SUMMARY_DETAILS_BYTES`, pending/failed entries remain unknown. The summary values are
   not persisted; the title is, by the next entry.
-- Page titles (`page_titles.rs`, `page_titles` in schema 16) are the owner's local plaintext title
+- Page titles (`page_titles` in the store) are the owner's local plaintext title
   projection of an active page. The two summary workers write it as a by-product of their fold
   (`summary::summarize_current`); CLI `inspection::ListTitles` reads current rows once and folds only
   missing/stale titles, also filling them through `TitleWriter`'s lazily opened `Store::write_existing`
@@ -715,17 +661,17 @@ is added.
 - Revocation arrives as a revision-ordered device event: known devices use the owner
   transition, unknown IDs a local tombstone. Equal or older events and already-revoked
   devices write nothing and close no tunnel.
-- `page/lines.rs` is the one definition of a page's numbered lines (LF records that keep their
+- The native source reader defines the interpretation of a page's numbered lines (LF records that keep their
   LF, a CR is content, an empty page is one empty line) and of a range's hash; the anchored patch
   and the ranged read both use it.
-- `cli_read.rs` captures one existing `page::read` snapshot for whole source, exact line
+- The native CLI captures one existing `page::read` snapshot for whole source, exact line
   ranges and bounded literal grep/context blocks; revision and range hashes refer to that
   same snapshot. `--out` uses `export::publish_source` to publish exact bytes through the
   existing owned staging/exclusive-file owner, without overwriting a destination or
   changing full-fidelity export. Read projection carries no write or transport authority.
-- `page patch` (`cli_patch.rs`, `page/patch.rs`) evaluates an anchored change (exact find,
+- `page patch` evaluates an anchored change (exact find,
   hash-fenced line range or unified diff) as a pure function of the source `page::read` folds
-  to, then goes through `commit_source` (`main.rs`), the shared source-publication path,
+  to, then goes through `commit_source`, the shared source-publication path,
   so limits, the markup check, the no-op and lost-reply replay retain one owner.
   Repeated find/replace pairs match the original source and commit together; overlapping
   ranges refuse. Existing-page `page write` refuses before reading source input. The
@@ -733,22 +679,22 @@ is added.
   re-evaluates on the page as it is, at most 3 more times, unless `--expected-revision` fences.
   The browser Save's merge uses the same evaluator (`apply_hunks`, `conflicting_hunks`), so a
   hunk places by the same rules in both front doors.
-- `edit_scale.rs` owns the regions a source edit replaces: `content_hunks` (a bounded Myers line
+- The edit analysis owns the regions a source edit replaces: `content_hunks` (a bounded Myers line
   diff, each region trimmed to the characters that differ; an edit past 400 changed lines or the
   step budget is one region over the differing span). The isolated decoder child emits one delta
   per region, last to first, so text between far-apart edits is not rewritten and the source is
   byte-identical after apply. `EditScale::of` and `is_large_rewrite` (more than half of the source,
   with no minimum page size) measure the same regions. `Decoder::prepare_mutation` sets the scale on
-  `PreparedContent`, `FrozenPublication::scale` carries it to the receipt (not serialized), and
-  `cli_edit_hint.rs` turns a warning, a non-minimal update or a large rewrite into the one `read`
+  `PreparedContent`, and the publication carries it to the receipt.
+  The CLI turns a warning, a non-minimal update or a large rewrite into the one `read`
   command a patch receipt names; a normal edit names nothing. `print_receipt` uses the same
   scale to add a `large-patch` warning in JSON and human output after a large patch applies;
   this advice never refuses publication under `--strict`.
-- `PageUsage` (`page.rs`) is the page's usage: the tail count and bytes the write path refuses
-  at, the checkpoints, and the whole state with its gzipped size from 256 KiB. `fold.rs` counts
+- `PageUsage` is the page's usage: the tail count and bytes the write path refuses
+  at, the checkpoints, and the whole state with its gzipped size from 256 KiB. The fold counts
   them once (`UsageCounts::add`, `MaterializationInput::usage`) for the refusal and for the
   report, so the two cannot disagree; `page read` returns it as `usage`.
-- `page compact` (`cli_compact.rs`) asks the serve over `page/compact_ipc.rs` (route
+- `page compact` asks the serve (route
   `page-compact`, `Server::compact_page` under the sync mutex) or, when stopped, runs
   `page::compact::request` under the lifecycle lock. `request` is the automatic combine with a
   trigger of one change plus the report, then `page::owner_fold::fold_others` (the owner fold,
@@ -767,17 +713,17 @@ is added.
   latest paired checkpoints and ordinary own history. The Store's existing paired-prefix and
   confirmed-publication pruning stays the only payload-pruning owner; no broad old-epoch delete
   or epoch reset is added.
-- `storage.rs` reports additive retained payload bytes separately from SQLite file/free-page bytes;
-  `store/publication.rs` shares the exact prune predicates with its read-only estimate; an optional
+- The storage report distinguishes additive retained payload bytes separately from SQLite file/free-page bytes;
+  The publication store shares the exact prune predicates with its read-only estimate; an optional
   bounded object-channel namespace usage reports charged attachment allocation without blocking reclaim.
   The owner-only storage routes use current device admission and the existing sync compaction path;
   the local automatic-clean timestamp is written best-effort only after a successful real pass.
   Unknown attachment inventory remains null, not a fabricated zero; object removal stays in #5284.
-- `management.rs` holds strict DTOs and device-signature admission and adapts to the
+- The serve management handler holds strict DTOs and device-signature admission and adapts to the
   engine; it never writes authority tables or chooses baselines, cuts, wraps or epoch
-  keys. The CLI (`cli_grammar.rs`, `cli_management.rs`, `inspection.rs`) is root-local:
+  keys. The Go CLI is root-local:
   `ls`, `show`, `open`, `share mode/link/member/history`, `retention`, `archive`, `delete` and
-  `project` (`cli_projects.rs`); `ls --project` filters in `cli_management.rs`.
+  `project`; `ls --project` filters the owner catalog.
 
 ## The page list (space home)
 
@@ -785,7 +731,7 @@ The home route `/` is the page list (`home.tsx`); there is no Today view. `/all`
 route, redirects to `/` with its search (`beforeLoad`), so an old link or history entry still lands
 on it. The list reads the loader's `spaceHome()` pages through `useHomeSpace` (`home-space.ts`),
 which fills a missing title by the bounded hint read; the ⌘K search is the header's control.
-`summary_pending.rs` derives pending target IDs from the admitted owner fold and
+The native summary derives pending target IDs from the admitted owner fold and
 `page_check::summary`'s static-source quote associations (200 ms projection bound), without
 executing authored code or trusting device labels. Native questions count each registered open
 entry from the verified answer projection, including one whose markup was removed;
@@ -972,7 +918,7 @@ Explicit frozen delete retries bypass only the missing catalog view so the engin
 can replay the retained receipt. Retention reads use verified policy without a decoder.
 It uses the private socket IPC when `serve`
 holds the lifecycle lock and the offline path otherwise; an uncertain IPC reply never
-falls back to a second writer (`cli_management.rs`, `page/ipc.rs`). Management errors
+falls back to a second writer. Management errors
 are exact plain codes/statuses; malformed or mismatched replies remain uncertain.
 A non-frozen CLI management intent may rebuild once after a verified pre-effect stale
 head, revalidating the same target and confirmation scope; explicit IDs/revisions,
@@ -985,9 +931,8 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   `own` (commenter) or nothing (viewer), signed by the link device (`Admission::device`); the fold
   stays the authority on what a stored original means. No link has `Access::Save` or `Publish`: an
   editor link asks for a text change with an `edit-request` record (`Writer::edits` gates the
-  serve applying it, below). Every other frame stays denied (`readers.rs`, `registration.rs`).
-- `sync/edit_requests.rs` settles a link device's `edit-request` records (grammar:
-  `edit_request.rs`): `Server::apply_edit_requests` reads the page's `own` projections from a fresh
+  serve applying it, below). Every other frame stays denied.
+- The serve settles a link device's `edit-request` records under the native own schema: `Server::apply_edit_requests` reads the page's `own` projections from a fresh
   read-only view outside every lock, authorizes the writer through
   `Admission::authorize_link_save` (a live editor link, from the owner log; only `Denied` or
   `Expired` is the link's answer and refuses, any other error leaves the request undecided) and runs
@@ -996,8 +941,7 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   most `EDIT_DECISIONS` per epoch, checked before a request is saved. A link session schedules
   settlement after storing its own original; the next connection poll settles the pages in
   `State::requests_due`.
-- Version-2 `edit-request` records carry only creator/handled/reopen metadata. `edit_request/metadata.rs`
-  owns grammar, target comparison and the existing bounded Core identity read; `sync/edit_requests.rs`
+- Version-2 `edit-request` records carry only creator/handled/reopen metadata. The native schema and serve own grammar, target comparison and the bounded Core identity read. The serve
   automatically publishes through the existing metadata `SaveJob`, without an approval queue.
   The relevant content before-image is checked before a fresh conditional revision, so the request's
   own append does not invalidate its base. Schema 19 retains the first terminal save result with
@@ -1221,10 +1165,10 @@ through `PageRouting.open`; and `AddSubpageDialog` (`work-add-dialog.tsx`), whic
 
 ## Short owner-page links
 
-- `short_links.rs` and `short-links.ts` derive UUID prefixes from the existing
+- The native catalog and browser `short-links.ts` derive UUID prefixes from the existing
   complete verified catalog, including retained deleted IDs (ID/deleted flag only). Archive
   filtering and deletion never rebind a prefix; no alias state is stored.
-- `socket.rs` admits the mounted alias and emits a same-mount relative redirect. Registration
+- The serve router admits the mounted alias and emits a same-mount relative redirect. Registration
   supplies metadata through the existing owner snapshot, without decoding titles. Anonymous
   requests retain only their requested prefix through root pairing/recovery guidance.
 - `router.tsx` resolves the `/short/$prefix` chooser from its existing admitted transport;

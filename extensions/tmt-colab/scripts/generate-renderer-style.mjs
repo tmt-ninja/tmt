@@ -57,7 +57,7 @@ const { staticCss, editorialCss, pageUiStyle, iconNodes, pageIcons, dsProseStyle
 // `page check` reads the same two lists the frame draws from: a `tmt-ui-*` class it does not know and an
 // icon name it does not know are findings, not silent no-ops.
 const classes = [...new Set([...(staticCss + editorialCss).matchAll(/\.(tmt-ui-[A-Za-z0-9_-]+)/g)].map((m) => m[1]))].sort();
-const names = new URL('../rust/tmt-colab/src/page_check/page_ui.json', import.meta.url);
+const names = new URL('./page-ui-names.json', import.meta.url);
 const namesText = `${JSON.stringify({ classes, icons: Object.keys(iconNodes).sort() }, null, 1)}\n`;
 const source = await readFile(file, 'utf8');
 // Each generated constant sits between a pair of marker comments in renderer.html.

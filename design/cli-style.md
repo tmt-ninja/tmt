@@ -2,17 +2,14 @@
 
 This document owns how TMT's command-line output and help look. Browser
 surfaces follow the [browser interface style](gui-style.md). Every CLI (core
-`tmt` and `tmt-ops`) follows it. The only implementation is the
-`rust/crates/tmt-cli-style` crate. It depends on no TMT crate, so any CLI can
-depend on it. Rules are enforced by tests, not by review.
-
-**Adoption status:** the crate implements every rule below. Commands move onto it
-under #436. Until a command has migrated, its help and human output may still
-differ from this document. `--json` output never changes for style.
+`tmt`, `tmt-ops` and the command-line extensions) follows it. The Go
+[clistyle package](../go/internal/clistyle) supplies the shared terminal
+formatting. Its tests and the [Go architecture checks](../go/internal/archtest)
+enforce those boundaries. Style changes preserve `--json` output.
 
 ## Palette
 
-Colors are semantic tokens (`palette::Token`). Each maps to one of the terminal's
+Colors are semantic tokens (`clistyle.Token`). Each maps to one of the terminal's
 16 palette entries or to an effect, so the user's theme decides the shade. No RGB
 or 256-color values are used.
 
@@ -34,17 +31,10 @@ without a theme, with the `terminal` base, and in every 16-color fallback.
 Truecolor themes keep their contrast-tested RGB dim values; explicit overrides
 and `mono` retain their configured rendering.
 
-Help uses the same tokens through clap `Styles`. A full-screen view, such as the
-Squad board, draws only design tokens, through `theme::screen::style`. This crate
-is the only place a color is named: elsewhere, production code writes no
-`Color::Red`, `Color::Rgb`, `AnsiColor` or `RgbColor`, and the native
-architecture test enforces it for the CLIs and the Rust extensions.
-
-Text that another program drew, such as an agent's pane screen, keeps that
-program's colours. `foreign::parse` reads it, keeping only SGR colours and
-attributes and dropping every other escape and control, and `foreign::style`
-maps those colours to the stream's `Depth`. They are the program's colours, not
-design tokens, and this crate stays the only place that names them.
+Help and full-screen views use the same semantic tokens. Resolve board paint
+through the Ops Look. Production callers use the shared style layer for named
+colours. Pane content uses [foreign colour handling](../go/internal/clistyle/foreign.go),
+which preserves SGR colours and attributes and drops other escapes and controls.
 
 ## Themes
 
@@ -275,7 +265,7 @@ hint: tmt add 'w1:p2' <name> --expect 3f9a1c07… --socket '/tmp/herdr.sock'
 hint: a changed pane refuses with PANE_CHANGED; run: tmt ls --detected
 ```
 
-One record is a detail view (`detail::write`): a bold title, then dimmed keys
+One record is a detail view (`clistyle.WriteDetail`): a bold title, then dimmed keys
 with full values that are never truncated.
 
 ```text
@@ -291,7 +281,7 @@ Human output shows readable forms (`value`). `--json` always keeps the full valu
 
 - Paths under the home directory are shown as `~/…`.
 - Addresses are `driver:identifier`, with identifiers shortened to 8 characters.
-- Other identifiers are shortened the same way (`value::short_id`), except
+- Other identifiers are shortened the same way , except
   those a reader types into a follow-up command (request ids, receipts),
   which stay whole.
 - Times are relative: `just now`, `45s ago`, `3m ago`, `2h ago`, `5d ago`.
@@ -339,8 +329,7 @@ carries no compatibility promise.
   pointer may stay hidden under its old spelling. A user-facing action is never
   hidden to keep it out of help.
 - **Every hidden subcommand is listed with a reason.** A hidden subcommand, at
-  any depth, needs an entry `(command, reason)` in its CLI's `HIDDEN` allowlist
-  (`cli_style_allowlist.rs`), and every subcommand named `__*` must be hidden.
+  any depth, needs an entry `(command, reason)` in its CLI's `HIDDEN` allowlist, and every subcommand named `__*` must be hidden.
   The guard fails on an unlisted hidden command, a visible `__` command, and a
   stale, duplicate or reasonless entry. Hidden aliases (`list`) and hidden
   options are not commands and are not listed.
@@ -351,25 +340,18 @@ same rule and are documented in the contract that defines them.
 
 ## Help
 
-Every command is built from a `CommandSpec`: summary, examples, output modes
-(`Human`, `Json`, `HumanAndJson`, where the last adds `--json`) and optional
-details. `tmt_cli_style::command` builds a whole command; `apply` puts the same
-help on a command whose CLI parses help and `--json` itself, as core does.
-Registration panics without a summary, or with fewer than one or more than three
-examples.
+A command supplies a summary, its public grammar, output modes and one to three
+examples, the common use first. `clistyle.HelpSpec` supplies the formatted view
+of that grammar through `clistyle.WriteHelp`.
 
-- Sections, in order: summary, `Usage`, `Commands`, `Arguments`, `Options` (the
-  order clap renders them), any discovered sections (such as the root's
-  `Extensions`), an optional `Details`, then `Examples`.
-- `Details` (`CommandSpec::details`) holds safety and boundary facts that must
-  be visible in help, such as which identities a command accepts or what it
-  never creates. It sits just before `Examples`. It is rare by design: it is
-  never a place for a longer description.
-- `-h`, `--help` and `tmt help <command>` print the same text (`help_text`). A CLI
-  built with `command` has no `help` subcommand of its own; `route` resolves
-  `help <command>` to the command whose help to print (an unknown word is
-  reported, and nothing runs). `<command> -h` stays with clap, so an operand
-  that is data, such as a message after `--`, is never taken for help.
+- Sections, in order: summary, `Usage`, `Commands`, `Arguments`, `Options`,
+  any discovered sections such as the root's `Extensions`, optional `Details`,
+  then `Examples`.
+- `Details` holds safety and boundary facts, such as which identities a command
+  accepts or which effects it can have. It sits just before `Examples`.
+- `-h`, `--help` and `tmt help <command>` print the same help. An unknown
+  command is reported without running anything. An operand after `--` is data
+  even if it looks like a help flag.
 - Help prose wraps at whitespace boundaries to the known stdout terminal width,
   measured in display cells, with each continuation keeping its paragraph's
   indentation. Usage, runnable command lines and the entire Examples section
@@ -378,7 +360,7 @@ examples.
   bytes; `NO_COLOR` changes color only, not wrapping.
 - Each example is a comment line naming what it does, followed by the full
   command. Show the common use first. Examples must parse through the real
-  grammar (`Example::argv`), so a renamed flag or missing operand fails a test.
+  grammar, so a renamed flag or missing operand fails a test.
 
 ```text
 Examples:
@@ -538,7 +520,7 @@ Only live data and progress move: the token meter, the trend sparkline, the load
 `reduced_motion`, live marks update in place without stepping animations. A
 refresh repaints in place and never scrolls or flashes the view.
 
-Command-line step progress has one live region per run (`progress::Live`). Each
+Command-line step progress has one live region per run (`clistyle.ProgressRegion`). Each
 frame redraws every unfinished block at once: it moves up exactly the lines it
 drew, is synchronized (`?2026`), and turns autowrap off while rows draw, so a row
 a terminal draws wider than measured (ambiguous-width glyphs) is clipped instead
@@ -580,29 +562,13 @@ Attention marks (`◆`, `✕`) keep their own roles in every state, including se
 
 ## Degradation
 
-- There is no color when stdout is not a terminal, when `NO_COLOR` is set or
-  `CLICOLOR=0`, or with `--json`. `CLICOLOR_FORCE` forces color. The decision is
-  made once per stream (`Terminal::stdout`, `Terminal::stderr`).
-- Commands write through `stream::stdout(json)` and `stream::stderr()`. Each
-  returns a locked `Stream` that implements `Write` and carries its decision
-  (`Stream::terminal`), so a renderer gets both from one place:
+- Ordinary stdout disables color for redirection, `NO_COLOR`, `CLICOLOR=0`, or
+  `--json`; `CLICOLOR_FORCE` can force a color-capable stream. Use
+  `clistyle.OutputTerminal` for stdout and `clistyle.DiagnosticTerminal` for stderr.
+- Use `clistyle.DetectInteraction` once per invocation. `View` needs interactive
+  stdin and stdout; `Prompt` needs interactive stdin and stderr. Plain mode
+  prints the result without opening the view or asking for input.
 
-  ```rust
-  let mut out = tmt_cli_style::stream::stdout(mode.json);
-  let terminal = out.terminal();
-  section.write(&mut out, terminal)?;
-  ```
-
-  A `Stream::new` over a buffer is never interactive.
-
-- Whether a person takes part is decided once per invocation by
-  `tmt_cli_style::Interaction::detect(json)` and passed to what needs it:
-  `view()` for a full-screen view (stdin and stdout are terminals, no `--json`,
-  `TERM` is not `dumb`) and `prompt()` for a question on stderr (stdin and
-  stderr are terminals, no `--json`), each a `Mode` of `Interactive` or
-  `Plain`. `Plain` prints the plain result and never asks: a view falls back to
-  its text or JSON output, and a question needs its flag (`--yes`). Commands
-  never test a handle themselves.
 - A command whose main view is interactive (`tmt ops ui`) opens the view when
   `view()` is `Interactive` and prints its list otherwise, so scripts and pipes
   get the same list as its `ls`.
@@ -615,8 +581,8 @@ Attention marks (`◆`, `✕`) keep their own roles in every state, including se
 - On a terminal whose width is known, rows never wrap. Detail columns (paths,
   previews) are truncated with `…` first, then names. Marks and fixed columns
   never truncate. Piped output is never truncated.
-- CLI lists and tables take their column widths from `grid::solve` and fit
-  cells with `grid::fit`. The Squad board compiles row tracks into admitted
+- CLI lists and tables take their column widths from `clistyle.SolveGrid` and fit
+  cells with `clistyle.Fit`. The Squad board compiles row tracks into admitted
   markup and sizes them with Taffy after its priority pre-step; its shared
   grapheme fitter preserves the resulting logical text widths and clips.
   Board percentages use the content box before gaps, while CLI lists use the
@@ -628,7 +594,7 @@ Attention marks (`◆`, `✕`) keep their own roles in every state, including se
   cut short ends in `…`, or keeps both ends for paths and links
   (`Truncate::Middle`).
 - Control and line-separator characters in user data are shown escaped
-  (`table::escape`). This is a trust boundary: user data never reaches the terminal
+  (`clistyle.Escape`). This is a trust boundary: user data never reaches the terminal
   as control sequences.
 
 ## Enforcement
@@ -639,32 +605,11 @@ Core checks grammar, help, aliases and hidden commands in
 `go/internal/ops/help_test.go`. Keep examples parseable and test generated
 hints with the command they recommend.
 
-Rust extensions use `tmt_cli_style::audit` for the grammar and hidden-command
-checks. The workspace architecture tests in `rust/crates/tmt-test-support/tests/architecture`
-check Colab output and interaction. Production commands use the style layer for
-stdout, stderr and escapes and receive an `Interaction` decision instead of
-calling `is_terminal` themselves. No production output exemptions remain.
-
 ## Migrating a command
 
-Core help lists `--version` only in `tmt --help`. Subcommand help keeps it
-hidden. Test each example with the real parser without executing the command.
-For a Rust extension using the style crate, follow these steps.
-
-1. **Help.** Build the command from a `CommandSpec` with a one-line summary
-   and one to three examples, the common use first. Use `command` for
-   `-h`/`--help` and `--json`, and `route` for `help <command>`. A root
-   reporting its version adds `version_arg` for the hidden `-V`/`--version`.
-2. **Streams.** Replace `io::stdout()`/`io::stderr()` and print macros with
-   `stream::stdout(json)` and `stream::stderr()`. Pass `stream.terminal()` to
-   every renderer.
-3. **Output.** Write outcomes with `message::success`, `message::error` and
-   `message::hint`, lists with `list::Section`, one record with
-   `detail::write`, and values with `value`. Text that must stay exact (a
-   stored response, a prompt, captured pane text) moves into a function of its
-   own that writes it through the stream unchanged. Only output that cannot use
-   a stream (a protocol line on a raw handle) becomes an exact-body exemption
-   with a reason.
-4. **JSON proof.** `--json` never changes. Capture the command's `--json` output
-   before and after the change in the same sandbox, and show the byte-equal
-   comparison in the pull request.
+Keep `--version` visible in root help and hidden in subcommand help. Exercise
+examples with the real parser without running the command. Obtain the terminal
+decision through `clistyle`, then use its message, detail, list and value
+formatters. User text that must round-trip exactly stays on the existing raw
+output path. Compare `--json` output byte for byte in the same sandbox before
+and after a style migration.

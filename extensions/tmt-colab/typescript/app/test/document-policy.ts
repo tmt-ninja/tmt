@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 const policySource = readFileSync(
-  new URL('../../../rust/tmt-colab/src/browser_policy.rs', import.meta.url),
+  new URL('../../../../../go/internal/adapters/colab/serve/assets.go', import.meta.url),
   'utf8',
 );
-const constant = (name: string) =>
-  policySource.match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1] ?? '';
+function constant(name: string): string {
+  const value = policySource.match(new RegExp(`^const ${name} = "([^"]+)"$`, 'm'))?.[1];
+  if (!value) throw new Error(`Missing native Colab policy ${name}`);
+  return value;
+}
 /** Today's app document policy and the renderer's, from their one native owner. */
-export const APP_POLICY = constant('POLICY');
-export const RENDERER_POLICY = constant('RENDERER_POLICY');
+export const APP_POLICY = constant('policy');
+export const RENDERER_POLICY = constant('rendererPolicy');
 
 /** Whether `actual` allows nothing that `baseline` does not: every baseline directive is present
  * and each of its sources is a source of the baseline, or the directive is `'none'`. Extra

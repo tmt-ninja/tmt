@@ -463,14 +463,14 @@ test('a full document with an icon and options updates its own nodes only', asyn
     });
 });
 
-// The scanner is a partial HTML tokenizer: random edits over real page shapes find what chosen cases
+// The scanner is a partial HTML tokenizer: random edits over the frozen page template shapes find what chosen cases
 // miss. Every edit that takes the fragment path must equal the full parse; the rest parse whole.
 test('200 seeded random edits over the page templates each equal a full parse', async ({
   page,
 }) => {
   const templates = ['board', 'compare', 'gallery', 'report', 'review', 'starter'].map((name) =>
     readFileSync(
-      new URL(`../../../rust/tmt-colab/templates/${name}.html`, import.meta.url),
+      new URL(`../test/fixtures/page-templates/${name}.html.txt`, import.meta.url),
       'utf8',
     ),
   );

@@ -64,15 +64,12 @@ export function resolveBinaries(env = process.env): Binaries {
   const binaries = {
     tmt: path.join(directory, 'tmt'),
     remote: path.join(directory, 'tmt-remote'),
-    colab: path.join(
-      env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'rust/target/debug'),
-      'tmt-colab',
-    ),
+    colab: path.join(directory, 'tmt-colab'),
   };
   for (const file of Object.values(binaries)) {
     if (!path.isAbsolute(file) || !fs.existsSync(file))
       throw new Error(
-        `Missing ${file}. Build the Go CLI and Remote and the Rust Colab binary using the Colab acceptance guide or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory.`,
+        `Missing ${file}. Build the Go CLI, Remote, and Colab binaries using the Colab acceptance guide or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory.`,
       );
   }
   return binaries;

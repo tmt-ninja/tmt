@@ -5,7 +5,7 @@
  * runtime or uses the design system, the export adds `page.standalone.html`: the same document the
  * renderer frame builds, with the runtime's and the design system's scripts and styles written into
  * its head, so the page looks and works when it is opened from disk with no Colab and no network.
- * Native export writes the same bytes (`rust/tmt-colab/src/export/standalone.rs`);
+ * Native export writes the same bytes (`go/internal/adapters/colab/serve/assets.go`);
  * `vectors/export-v1.json` pins both. */
 import type { ExportFile } from './export.js';
 

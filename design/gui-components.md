@@ -21,7 +21,7 @@ or maintain a product-local palette or copy of the metric definitions.
 ## Current consumers and ownership
 
 Colab and Remote both consume the leaf. Colab's React app uses its components and
-static CSS; [Colab native chrome](../extensions/tmt-colab/rust/tmt-colab/src/chrome.rs)
+static CSS; [Colab native chrome](../go/internal/adapters/colab/serve/assets.go)
 and [Remote served pages](../go/internal/adapters/remote/door/pages.go)
 embed the same checked static asset without requiring a React runtime.
 
@@ -60,8 +60,8 @@ them. Consumer changes require the owning lead's code review and UX review.
 
 ### Consumers and build
 
-- Vite's [token projection](tokens/tokens-plugin.ts) and Rust CLI
-  [theme tests](../rust/crates/tmt-cli-style/src/theme/tests.rs) consume `tokens.json`.
+- Vite's [token projection](tokens/tokens-plugin.ts) and Go CLI
+  [theme tests](../go/internal/clistyle/theme_test.go) consume `tokens.json`.
 - Docker stages must preserve the token and checked-CSS inputs; see the
   [E2E stages](../typescript/test/e2e/Dockerfile).
 - The private `design-tokens` component attributes token changes to Colab and Remote
