@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
-import { isColabCutRun } from './publication-gates.mjs';
+import { isColabCutDispatch, isColabCutRun } from './publication-gates.mjs';
 import { retryReleaseRead } from './release-read-retry.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
 import { readCutMetadata } from './release-cut-read.mjs';
@@ -15,8 +15,26 @@ import { runPackedCommand } from './packed-command.mjs';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
 
+function isNewerReleasePush(push, head, currentId) {
+  return (
+    Number.isSafeInteger(push?.id) &&
+    push.id > currentId &&
+    push.path === '.github/workflows/release.yml' &&
+    push.event === 'push' &&
+    push.head_branch === 'main' &&
+    push.head_sha === head &&
+    (push.status === 'completed'
+      ? push.conclusion === 'success'
+      : ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(push.status) &&
+        push.conclusion === null)
+  );
+}
+
 /** REST only, with one shared deadline/request budget including metadata pagination. */
-export function createCutClient({ repository, token, ref, observe }, execute = runPackedCommand) {
+export function createCutClient(
+  { repository, token, ref, pushRunId, observe },
+  execute = runPackedCommand
+) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !token)
     throw new Error('Release cut needs repository and draft-visible credentials.');
   let requests = 0;
@@ -24,7 +42,7 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
   // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
   // 83.8 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 1 + 60 + 1 + 3 + 6*5 = 95; reserve three of 180 calls.
+  // Normal six-row REST work <= 2 + 60 + 1 + 3 + 6*5 = 96; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -67,12 +85,28 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
     );
     return output.trim() ? JSON.parse(output) : null;
   };
+  const main = () => {
+    const sha = api('git/ref/heads/main')?.object?.sha;
+    if (typeof sha !== 'string' || !SHA.test(sha))
+      throw new Error('Main ref has no exact cut SHA.');
+    return sha;
+  };
+  const isPush = Number.isSafeInteger(pushRunId) && pushRunId > 0;
+  const supersedingPush = (head, timeoutMs = 10_000) => {
+    const page = api(
+      `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`,
+      'GET',
+      [],
+      false,
+      timeoutMs
+    );
+    const push = page?.workflow_runs?.[0];
+    if (!isNewerReleasePush(push, head, pushRunId))
+      throw new Error(`Colab dispatch refused: no newer main release push for ${head}.`);
+    return { head, pushRunId: push.id };
+  };
   return {
-    main: () => {
-      const sha = api('git/ref/heads/main')?.object?.sha;
-      if (!SHA.test(sha ?? '')) throw new Error('Main ref has no exact cut SHA.');
-      return sha;
-    },
+    main,
     metadata: (cut) =>
       readCutMetadata({ repository, cut, token, draftVisibility: 'trusted' }, command),
     release: (id) => {
@@ -106,8 +140,12 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
     },
     dispatchColab: (cut) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
-      // Workflow dispatch takes a branch or tag. Main may advance between capture
-      // and dispatch. Confirm the actual run before allocating any tagless draft.
+      // Avoid starting a doomed browser run if main moved during planning.
+      if (isPush) {
+        const head = main();
+        if (head !== cut) return supersedingPush(head);
+      }
+      // Main can still advance between the ref read and the dispatch POST.
       const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
         '-f',
         'ref=main',
@@ -119,7 +157,7 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
       if (!Number.isSafeInteger(id) || id < 1)
         throw new Error('Colab dispatch returned no run ID.');
       // A newly created run can be readable before its identity fields settle.
-      // Retry only the returned ID, never the dispatch or the captured cut.
+      // Retry reads only, never the dispatch or the captured cut.
       const end = Date.now() + 15_000;
       return retryReleaseRead(
         () => {
@@ -127,9 +165,20 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
           if (remaining <= 0) throw new Error(`Colab run ${id} readback deadline exceeded.`);
           const run = api(`actions/runs/${id}`, 'GET', [], false, Math.min(10_000, remaining));
           if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
-          if (run?.id !== id || !isColabCutRun(run, cut))
-            throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
-          return id;
+          if (run?.id === id && isColabCutRun(run, cut)) return id;
+          // Never accept a moved dispatch as publication evidence.
+          if (
+            run?.id === id &&
+            isColabCutDispatch(run, cut) &&
+            typeof run.head_sha === 'string' &&
+            SHA.test(run.head_sha) &&
+            isPush
+          ) {
+            const push = supersedingPush(run.head_sha, Math.min(10_000, end - Date.now()));
+            if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
+            return { ...push, colabRunId: id };
+          }
+          throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
         },
         {
           label: 'Colab dispatch readback',
@@ -302,7 +351,16 @@ export async function runReleaseCuts({
       (row) => row.status === 'proposed' && (!product || product === row.product)
     )
   ) {
-    colabRunId = await timed('dispatch-colab', () => client.dispatchColab(cut));
+    const dispatch = await timed('dispatch-colab', () => client.dispatchColab(cut));
+    if (typeof dispatch !== 'number') {
+      git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
+      if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)
+        throw new Error(`Colab superseding head ${dispatch.head} does not match current main.`);
+      git(['merge-base', '--is-ancestor', cut, dispatch.head]);
+      observe?.({ kind: 'superseded', cut, ...dispatch });
+      return { ...plan, mode: 'superseded', supersededBy: dispatch, actions: [] };
+    }
+    colabRunId = dispatch;
     observe?.({ kind: 'colab', cut, runId: colabRunId });
   }
   const actions = [];
@@ -432,6 +490,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       repository: process.env.GITHUB_REPOSITORY,
       token: process.env.GH_TOKEN,
       ref: process.env.GITHUB_REF,
+      pushRunId:
+        process.env.GITHUB_EVENT_NAME === 'push' ? Number(process.env.GITHUB_RUN_ID) : undefined,
       observe,
     });
     const git = (args) => runPackedCommand('git', args, { cwd: ROOT, env: process.env }).trimEnd();
@@ -450,11 +510,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       version: process.env.VERSION || undefined,
     });
     console.log(JSON.stringify(result, null, 2));
-    if (process.env.GITHUB_STEP_SUMMARY)
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const newer = result.supersededBy;
+      const summary = newer
+        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (${newer.colabRunId ? `Colab run ${newer.colabRunId}` : 'Colab dispatch skipped'}). No drafts created.`
+        : result.colabRunId
+          ? `Colab dispatch: ${result.colabRunId}`
+          : '';
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
-        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${result.colabRunId ? `Colab dispatch: ${result.colabRunId}\n\n` : ''}${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
+        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${summary}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
       );
+    }
     process.exitCode = cutExitCode(result);
   } catch (error) {
     console.error(error.message);

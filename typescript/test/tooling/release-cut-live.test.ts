@@ -1374,6 +1374,103 @@ describe('live release cut lifecycle', () => {
       now.mockRestore();
     }
   });
+  it.each([
+    'before-post',
+    'before-post-no-push',
+    'queued',
+    'success',
+    'no-push',
+    'older-run',
+    'other-sha',
+    'other-event',
+    'other-workflow',
+    'other-branch',
+    'cancelled',
+    'wrong-title',
+    'stale-main',
+    'unrelated',
+  ])(
+    'requires a newer release push on a descendant main head to supersede a Colab mismatch (%s)',
+    async (scenario) => {
+      const f = fixture();
+      writeFileSync(join(f.root, 'next'), 'newer main');
+      if (scenario === 'unrelated') f.command(['checkout', '--detach', f.previous]);
+      const head = f.commit('feat: next push');
+      const beforePost = scenario.startsWith('before-post');
+      const push = {
+        id: scenario === 'older-run' ? 899 : 901,
+        event: scenario === 'other-event' ? 'schedule' : 'push',
+        path:
+          scenario === 'other-workflow'
+            ? '.github/workflows/ci.yml'
+            : '.github/workflows/release.yml',
+        head_branch: scenario === 'other-branch' ? 'topic' : 'main',
+        head_sha: scenario === 'other-sha' ? f.cut : head,
+        status: ['success', 'cancelled'].includes(scenario) ? 'completed' : 'queued',
+        conclusion: ['success', 'cancelled'].includes(scenario) ? scenario : null,
+      };
+      const execute = vi.fn((_command: string, args: string[]) => {
+        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        if (route === 'git/ref/heads/main') {
+          if (beforePost) f.command(['update-ref', 'refs/remotes/origin/main', head]);
+          return JSON.stringify({ object: { sha: beforePost ? head : f.cut } });
+        }
+        if (
+          route ===
+          `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
+        ) {
+          return JSON.stringify({ workflow_runs: scenario.endsWith('no-push') ? [] : [push] });
+        }
+        const result = colabResponse(route, args, f.cut);
+        if (!result) throw new Error(`unexpected request ${route}`);
+        if (route.endsWith('/dispatches')) return result;
+        const run = JSON.parse(result);
+        run.head_sha = head;
+        if (scenario === 'wrong-title') run.display_title = 'Colab browser';
+        if (scenario !== 'stale-main') f.command(['update-ref', 'refs/remotes/origin/main', head]);
+        return JSON.stringify(run);
+      });
+      f.client.dispatchColab = createCutClient(
+        {
+          repository: 'tmt-ninja/tmt',
+          token: 'fixture-token',
+          ref: 'refs/heads/main',
+          pushRunId: 900,
+        },
+        execute
+      ).dispatchColab;
+      const observe = vi.fn();
+      const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+      try {
+        const result = runReleaseCuts({ ...f, live: true, observe });
+        if (scenario === 'before-post' || scenario === 'queued' || scenario === 'success') {
+          const outcome = await result;
+          const evidence = { head, pushRunId: 901, ...(beforePost ? {} : { colabRunId: 902 }) };
+          expect(outcome).toMatchObject({
+            mode: 'superseded',
+            cut: f.cut,
+            supersededBy: evidence,
+            actions: [],
+          });
+          expect(outcome.colabRunId).toBeUndefined();
+          expect(cutExitCode(outcome)).toBe(0);
+          expect(observe).toHaveBeenCalledWith({ kind: 'superseded', cut: f.cut, ...evidence });
+        } else {
+          if (scenario === 'unrelated') {
+            await expect(result).rejects.toThrow();
+            expect(f.git).toHaveBeenCalledWith(['merge-base', '--is-ancestor', f.cut, head]);
+          } else await expect(result).rejects.toThrow(/Colab/);
+        }
+      } finally {
+        wait.mockRestore();
+      }
+      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(
+        beforePost ? 0 : 1
+      );
+      expect(f.client.draft).not.toHaveBeenCalled();
+      expect(f.client.dispatch).not.toHaveBeenCalled();
+    }
+  );
   it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id', 'wrong-title'])(
     'refuses Colab dispatch %s before creating any draft',
     async (bad) => {
