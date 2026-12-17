@@ -511,6 +511,74 @@ func TestCommitIndependentSessionReplacesAPlainProgramInItsProcess(t *testing.T)
 	}
 }
 
+// A provider started by hand after a launch finished in its pane is admitted
+// as another process (binding/session.rs admit): the same CAS drops the
+// launch owner, fenced on it. A start refusal on that binding is recorded as
+// for any other (record_start_refusal).
+func TestCommitIndependentSessionReplacesAFinishedLaunchsProcess(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const old = "44444444-4444-4444-8444-444444444444"
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='ended', last_transition='ended',
+		runtime_pid=77, runtime_start_identity='ps-v1:child', observed_provider_session_id='`+old+`',
+		launch_owner_pid=41, launch_owner_start_identity='ps-v1:owner' WHERE id=?`, bindingID1)
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	launched := core.ProcessIncarnation{PID: 77, StartIdentity: "ps-v1:child"}
+	hand := core.ProcessIncarnation{PID: 78, StartIdentity: "ps-v1:hand"}
+	const session = "55555555-5555-4555-8555-555555555555"
+	commit := func(expected core.Binding, next core.BindingSessionState, refusal *ports.StartRefusalReason, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{Expected: expected,
+				Fence: before.Fence, Next: next, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
+				ProviderSession: session, Refusal: refusal, ObservedAtMs: 2700})
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	replaced, ok := before.PriorBinding.Session.Admit(hand, new(session), core.LaunchTransitionStarted)
+	if !ok || replaced.LaunchOwner != nil {
+		t.Fatalf("admit = %+v %t", replaced, ok)
+	}
+	// The launch's own process, a kept owner or another owner is not this replacement.
+	same := replaced
+	same.Runtime = &launched
+	kept := replaced
+	kept.LaunchOwner = before.PriorBinding.Session.LaunchOwner
+	moved := *before.PriorBinding
+	moved.Session.LaunchOwner = &core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:owner"}
+	commit(*before.PriorBinding, same, nil, false)
+	commit(*before.PriorBinding, kept, nil, false)
+	commit(moved, replaced, nil, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("a refused replacement wrote: %+v", after)
+	}
+
+	reason := ports.StartRefusalPreviousLive
+	commit(*before.PriorBinding, core.BindingSessionState{}, &reason, true)
+	refused := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if refused.PriorBinding.Session.StartRefusal == nil || refused.PriorBinding.Session.LaunchOwner == nil {
+		t.Fatalf("refusal = %+v", refused.PriorBinding.Session)
+	}
+
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{Expected: *refused.PriorBinding,
+			Fence: refused.Fence, Next: replaced, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
+			ProviderSession: session, ObservedAtMs: 2800})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	state := after.PriorBinding.Session
+	if state.LaunchOwner != nil || state.StartRefusal != nil || state.RuntimeState != "running" ||
+		state.LastTransition == nil || *state.LastTransition != "started" || state.Runtime == nil || *state.Runtime != hand ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+		after.Selected == nil || after.Selected.Driver != core.DriverClaude || after.Selected.ProviderSession != session {
+		t.Fatalf("replaced = %+v selected %+v", state, after.Selected)
+	}
+}
+
 // A start hook can race a plain launch's foreground admission
 // (run_command/run.rs:941-952): the hook adopts the unkeyed binding first,
 // then admit_foreground keeps that hook key on the same child (channel.rs

@@ -352,6 +352,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
     non-main placement. The old launch owner must be absent or conclusively gone; shared
     hosts and uncertain evidence refuse. The existing full binding/preferences CAS commits
     the replacement, without declaring the old process dead or changing the pane identity.
+  - A provider started by hand in the pane a finished `tmt run` left is a start on that
+    binding: once the launch's process is gone, or alive after its recorded end, the new
+    process is admitted with its own transition and the same CAS drops the launch owner.
   - If caller-pane proof fails and `CLAUDE_JOB_DIR` is present, Claude supplies an explanatory
     stderr hint to stop the background agent and resume its session in the pane. The variable
     selects a hint only: it grants no caller, binding, or delivery authority.

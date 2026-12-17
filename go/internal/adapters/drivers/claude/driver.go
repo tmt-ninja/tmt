@@ -33,8 +33,6 @@ func (d Driver) LaunchCommand(launch ports.AgentLaunch) (ports.ProcessSpec, erro
 		args = append(args, "--effort", launch.Effort)
 	}
 	args = append(args, launch.Extra...)
-	// NOT PORTED (GO2-06): Native channel
-	// enrollment with a verified binding and launch owner.
 	return drivers.Command(d.Name(), d.Executable, launch, args)
 }
 
