@@ -249,7 +249,7 @@ test('a bind rejects any binary runtime field, including the old renderer envelo
   expect('__colabTakeTerminalBytes' in frame.window).toBe(false);
 });
 
-test('the runtime is the theme and 1 to 8 bounded chunk scripts that cannot end their own element', () => {
+test('the runtime is the theme and 1 to 9 bounded chunk scripts that cannot end their own element', () => {
   const big = (bytes: number) => 'x'.repeat(bytes);
   const MiB = 1024 * 1024;
   const refused: unknown[] = [
@@ -263,7 +263,7 @@ test('the runtime is the theme and 1 to 8 bounded chunk scripts that cannot end 
     { script: 'window.tmt = 1;', style: '' },
     { scripts: 'window.tmt = 1;', style: '' },
     { scripts: [], style: '' },
-    { scripts: Array(9).fill('x'), style: '' },
+    { scripts: Array(10).fill('x'), style: '' },
     { scripts: [1], style: '' },
     { scripts: runtime.scripts, style: null },
     { scripts: [big(MiB + 1)], style: '' },

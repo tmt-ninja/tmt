@@ -50,7 +50,11 @@ export function closure(name) {
 /** The bundler options for the runtime build: one entry per chunk, CommonJS chunks grouped by owner. */
 export function runtimeBuildOptions(appRoot) {
   return {
-    entry: Object.fromEntries(builtChunks.map((chunk) => [chunk.name, new URL(chunk.entry, appRoot).pathname])),
+    entry: Object.fromEntries(
+      builtChunks
+        .filter((chunk) => chunk.entry)
+        .map((chunk) => [chunk.name, new URL(chunk.entry, appRoot).pathname]),
+    ),
     groups: [...owners.map(([name]) => name), 'base'].map((name, index) => ({
       name,
       test: (id) => chunkOf(id) === name,
@@ -103,11 +107,13 @@ export function runtimeChunksPlugin({ compiler }) {
         delete bundle[fileName];
       }
       for (const chunk of builtChunks) {
+        if (chunk.name === 'tailwind') {
+          this.emitFile({ type: 'asset', fileName: chunkFileName('tailwind', compiler), source: compiler });
+          continue;
+        }
         const list = files.get(chunk.name);
         if (!list.entry) throw new Error(`Page runtime chunk ${chunk.name} has no entry`);
-        const body = `${chunk.name === 'base' ? loader : ''}${list.join('\n')}\n__colabRequire(${JSON.stringify(list.entry)});\n${
-          chunk.name === 'base' ? compiler : ''
-        }`;
+        const body = `${chunk.name === 'base' ? loader : ''}${list.join('\n')}\n__colabRequire(${JSON.stringify(list.entry)});\n`;
         this.emitFile({ type: 'asset', fileName: chunkFileName(chunk.name, body), source: body });
       }
     },

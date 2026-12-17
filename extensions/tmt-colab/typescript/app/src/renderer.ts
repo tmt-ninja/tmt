@@ -451,15 +451,17 @@ export async function mountRenderer(
   const needsRuntime = react || needsDesign;
   // Awaited when the frame loads; a failure meanwhile is not an unhandled rejection.
   runtime?.catch(() => {});
-  const snapshot = await captureRender(source);
+  // Create and start loading the opaque iframe shell immediately in parallel with captureRender,
+  // loadDesignSystem, and loadRuntime (#8064). The frame still binds only verified bytes.
+  const snapshotPromise = captureRender(source);
+  snapshotPromise.catch(() => {});
+  let snapshot!: RenderSnapshot;
   let appliedSource = source;
   options.signal.throwIfAborted();
   const frame = document.createElement('iframe');
   frame.title = text.boundary;
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.referrerPolicy = 'no-referrer';
-  frame.dataset.renderId = snapshot.renderId;
-  frame.dataset.sourceDigest = snapshot.sourceDigest;
   let stopped = false,
     loads = 0,
     ready = false;
@@ -1918,6 +1920,15 @@ export async function mountRenderer(
     // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-load-event-steps
     // The bootstrap load receives source once; document.write completes the second load.
     if (loads !== 1) return;
+    let readySnapshot: RenderSnapshot;
+    try {
+      readySnapshot = await snapshotPromise;
+    } catch {
+      if (!stopped) stop('failed');
+      return;
+    }
+    if (stopped) return;
+    snapshot = readySnapshot;
     let bundle: PageRuntime | undefined;
     const ds = await designSystem;
     if (stopped) return;
@@ -1968,6 +1979,18 @@ export async function mountRenderer(
     previousHeight === undefined ? undefined : { left: window.scrollX, top: window.scrollY };
   host.replaceChildren(frame);
   if (scroll) window.scrollTo({ ...scroll, behavior: 'instant' });
+  try {
+    snapshot = await snapshotPromise;
+  } catch (error) {
+    destroy();
+    throw error;
+  }
+  if (options.signal.aborted) {
+    destroy();
+    options.signal.throwIfAborted();
+  }
+  frame.dataset.renderId = snapshot.renderId;
+  frame.dataset.sourceDigest = snapshot.sourceDigest;
   const scrollAnchor = (id: string) => {
     const top = positions.get(id)?.top;
     if (stopped || top === undefined) return;

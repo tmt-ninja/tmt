@@ -60,6 +60,7 @@ vi.mock('../src/page-runtime.js', async (original) => ({
 
 // The pin over the texts this test serves: each file's text is `text of <file name>` (#6085).
 const BASE = 'colab-runtime-base-0000000000000000.js';
+const TAILWIND = 'colab-runtime-tailwind-3333333333333333.js';
 const REACT = 'colab-runtime-react-2222222222222222.js';
 const UI = 'colab-runtime-ui-1111111111111111.js';
 vi.mock('../runtime-pin.json', () => {
@@ -75,6 +76,7 @@ vi.mock('../runtime-pin.json', () => {
     default: {
       chunks: [
         { name: 'base', ...file('colab-runtime-base-0000000000000000.js') },
+        { name: 'tailwind', ...file('colab-runtime-tailwind-3333333333333333.js') },
         { name: 'react', ...file('colab-runtime-react-2222222222222222.js') },
         { name: 'ui', ...file('colab-runtime-ui-1111111111111111.js') },
       ],
@@ -83,7 +85,7 @@ vi.mock('../runtime-pin.json', () => {
   };
 });
 /** The runtime an export carries: every chunk in load order, then the seal. */
-const runtimeScript = `<script>text of ${BASE}\ntext of ${REACT}\ntext of ${UI}\nwindow.__colabRuntimeSeal?.();</script>`;
+const runtimeScript = `<script>text of ${BASE}\ntext of ${TAILWIND}\ntext of ${REACT}\ntext of ${UI}\nwindow.__colabRuntimeSeal?.();</script>`;
 
 const door = 'https://door.test';
 const mount = `${door}/r/abcdefghijklmnop/x/colab/`;
@@ -139,6 +141,7 @@ it('exports inside the TMT app with the runtime from /colab/, the base the rende
   expect(fetched).toEqual([
     `${door}/colab/assets/colab-runtime.css`,
     `${door}/colab/assets/${BASE}`,
+    `${door}/colab/assets/${TAILWIND}`,
     `${door}/colab/assets/${REACT}`,
     `${door}/colab/assets/${UI}`,
   ]);
@@ -162,6 +165,7 @@ it('exports from the paired mount when the TMT app reads through one', async () 
   expect(fetched).toEqual([
     `${mount}assets/colab-runtime.css`,
     `${mount}assets/${BASE}`,
+    `${mount}assets/${TAILWIND}`,
     `${mount}assets/${REACT}`,
     `${mount}assets/${UI}`,
   ]);
@@ -175,6 +179,7 @@ it('exports outside the TMT app from the document base', async () => {
   expect(fetched).toEqual([
     `${door}/app/assets/colab-runtime.css`,
     `${door}/app/assets/${BASE}`,
+    `${door}/app/assets/${TAILWIND}`,
     `${door}/app/assets/${REACT}`,
     `${door}/app/assets/${UI}`,
   ]);
@@ -213,11 +218,12 @@ it('exports a design-system page with the design files from the base the rendere
       `${own}/colab/assets/colab-page-ui.json`,
       `${own}/colab/assets/colab-runtime.css`,
       `${own}/colab/assets/${BASE}`,
+      `${own}/colab/assets/${TAILWIND}`,
     ].sort(),
   );
   expect(request).toEqual({
     runtime: {
-      script: `text of ${BASE}\nwindow.__colabRuntimeSeal?.();`,
+      script: `text of ${BASE}\ntext of ${TAILWIND}\nwindow.__colabRuntimeSeal?.();`,
       style: `${UTILITIES_ONLY}text of colab-runtime.css`,
     },
     design: { script: 'page UI script', style: 'page UI style' },
@@ -238,6 +244,7 @@ it('loads the runtime and the design files for a page that asks for both, and th
       `${own}/colab/assets/colab-page-ui.json`,
       `${own}/colab/assets/colab-runtime.css`,
       `${own}/colab/assets/${BASE}`,
+      `${own}/colab/assets/${TAILWIND}`,
       `${own}/colab/assets/${REACT}`,
       `${own}/colab/assets/${UI}`,
     ].sort(),
@@ -250,15 +257,17 @@ it('loads the runtime and the design files for a page that asks for both, and th
     true,
     '<p>plain</p>',
   );
-  // Every page compiles Tailwind's utilities (#6077): a plain page's copy carries the base.
+  // Every page compiles Tailwind's utilities (#6077): a plain page's copy carries the base and Tailwind.
   expect(plain.request).toEqual({
     runtime: {
-      script: `text of ${BASE}\nwindow.__colabRuntimeSeal?.();`,
+      script: `text of ${BASE}\ntext of ${TAILWIND}\nwindow.__colabRuntimeSeal?.();`,
       style: `${UTILITIES_ONLY}text of colab-runtime.css`,
     },
   });
   expect(plain.fetched).toEqual([]);
-  expect(plain.copy).toContain(`<script>text of ${BASE}\nwindow.__colabRuntimeSeal?.();</script>`);
+  expect(plain.copy).toContain(
+    `<script>text of ${BASE}\ntext of ${TAILWIND}\nwindow.__colabRuntimeSeal?.();</script>`,
+  );
 });
 
 it('says the design system could not be loaded, whatever else loaded', async () => {
