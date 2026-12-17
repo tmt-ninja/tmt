@@ -218,9 +218,9 @@ function parseGo(name, go, historical) {
   if (go === undefined) return undefined;
   const label = `components.${name}.go`;
   const known = ['platforms', 'files', 'commands', 'cargoCompanions', 'closureOnly'];
-  if (!['cli', 'ops', 'digest', 'tmt-remote', 'driver-herdr'].includes(name))
+  if (!['cli', 'ops', 'digest', 'tmt-remote', 'tmt-colab', 'driver-herdr'].includes(name))
     throw new Error(
-      'Supported Go producers are only the CLI, Ops, Remote, Digest and standalone Herdr.'
+      'Supported Go producers are only the CLI, Ops, Remote, Colab, Digest and standalone Herdr.'
     );
   if (!go || typeof go !== 'object' || Object.keys(go).some((key) => !known.includes(key)))
     throw new Error(
@@ -239,7 +239,9 @@ function parseGo(name, go, historical) {
       ? commands.length !== 1 || commands[0] !== extensionCommand
       : !commands.includes('./cmd/tmt') ||
         commands.some((command) =>
-          ['./cmd/tmt-ops', './cmd/tmt-remote', './cmd/tmt-digest'].includes(command)
+          ['./cmd/tmt-ops', './cmd/tmt-remote', './cmd/tmt-colab', './cmd/tmt-digest'].includes(
+            command
+          )
         )) ||
     commands.some((command) => !/^\.\/cmd\/[a-z-]+$/.test(command))
   )
@@ -872,6 +874,9 @@ const COLAB_SERVED_INPUTS = new Set([
   '.github/workflows/colab-browser.yml',
   'extensions/tmt-colab/typescript/app/package.json',
   'extensions/tmt-colab/typescript/app/vite.config.ts',
+  'go/scripts/build-colab.sh',
+  'go/cmd/tmt-colab/main.go',
+  'go/internal/colabcmd/serve.go',
   // Exact serve-surface inputs approved in #3126; adjacent Rust helpers/tests stay out.
   'extensions/tmt-colab/rust/tmt-colab/src/serve.rs',
   'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
@@ -888,7 +893,15 @@ const COLAB_SERVED_INPUTS = new Set([
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
 export function selectColabServed(paths, selectApp = () => selectColabApp(paths)) {
-  return paths.some((path) => COLAB_SERVED_INPUTS.has(path)) || selectApp();
+  return (
+    paths.some(
+      (path) =>
+        COLAB_SERVED_INPUTS.has(path) ||
+        (within('go/internal/adapters/colab/serve', path) &&
+          path.endsWith('.go') &&
+          !path.endsWith('_test.go'))
+    ) || selectApp()
+  );
 }
 
 // Real-binary acceptance drives the shipped Go tmt, tmt-remote and tmt-colab behind a served page
@@ -913,11 +926,12 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'extensions/tmt-digest',
   'design/browser-ui',
   'design/tokens',
-  // Colab still uses the Rust workspace. The Go closure below covers the CLI and Remote.
+  // Keep Rust baseline coverage through retirement. The Go closure covers all three commands.
   'rust',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
   'go/scripts/build-cli.sh',
+  'go/scripts/build-colab.sh',
   PNPM_LOCKFILE,
   'typescript/pnpm-workspace.yaml',
 ];
@@ -1782,7 +1796,11 @@ export function runCiScope(
     (pullRequest &&
       selectColabAcceptance(selection.paths, undefined, () => {
         try {
-          return readTmtSources(cwd, undefined, undefined, ['./cmd/tmt', './cmd/tmt-remote']);
+          return readTmtSources(cwd, undefined, undefined, [
+            './cmd/tmt',
+            './cmd/tmt-remote',
+            './cmd/tmt-colab',
+          ]);
         } catch (error) {
           goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
           return null;

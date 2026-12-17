@@ -82,7 +82,7 @@ test('refuses a tag or target the CLI does not release', () => {
     assert.throws(() => run(...args), undefined, args.join(' '));
 });
 
-for (const product of ['ops', 'digest']) {
+for (const product of ['ops', 'digest', 'colab']) {
   test('plans the independent ' + product + ' binary, declaration and skill tree for every target', () => {
     const app = 'tmt-' + product;
     const flag = '--' + product;

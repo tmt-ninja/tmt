@@ -1,4 +1,14 @@
-import { existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../scripts/native-artifact-policy.mjs', () => ({
@@ -15,7 +25,7 @@ vi.mock('../../scripts/native-runtime-proof.mjs', () => ({
   assertMacOsArchitecture: vi.fn(),
 }));
 
-const { verifyExtensionUpgrade } = await import(
+const { verifyExtensionUpgrade, seedColab } = await import(
   new URL('../../scripts/verify-native-extension-upgrade.mjs', import.meta.url).href
 );
 
@@ -65,5 +75,56 @@ it.each(['ETIMEDOUT', 'EACCES'])(
     expect(runCommand).toHaveBeenCalledOnce();
     expect(root).not.toBe('');
     expect(existsSync(root)).toBe(false);
+  }
+);
+
+it.each(['ok', 'revision', 'lost edit'])(
+  'checks Colab state across both installed paths: %s',
+  (mode) => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab upgrade ')));
+    try {
+      const link = path.join(root, 'selected');
+      const previous = path.join(root, 'previous');
+      const next = path.join(root, 'next');
+      for (const file of [previous, next]) writeFileSync(file, '');
+      symlinkSync(previous, link);
+      const blocks: { id: string; text: { s: string } }[] = [];
+      const reads: string[] = [];
+      const run = (file: string, args: string[]) => {
+        const binary = realpathSync(file);
+        if (args[0] === '--version') return binary === previous ? 'colab 1' : 'colab 2';
+        if (args[0] === 'page') return JSON.stringify({ pageId: 'page' });
+        expect(args[2]).toBe('page');
+        if (args[1] === 'insert') {
+          const id = String(blocks.length + 1);
+          blocks.push({ id, text: { s: args[args.indexOf('--text') + 1] } });
+          return JSON.stringify({ blockIds: [id], revision: id });
+        }
+        expect(args[1]).toBe('ls');
+        reads.push(binary);
+        return JSON.stringify({
+          pageId: 'page',
+          title: 'Colab upgrade proof',
+          revision: binary === previous && mode === 'revision' ? 'other' : String(blocks.length),
+          blocks: blocks.length === 3 && mode === 'lost edit' ? blocks.slice(1) : blocks,
+        });
+      };
+      const check = seedColab(link, '1', run);
+      unlinkSync(link);
+      symlinkSync(next, link);
+      if (mode === 'ok') {
+        check('2');
+        expect(reads).toEqual([next, previous, next]);
+        expect(blocks.map((b) => b.text.s)).toEqual([
+          'Before upgrade',
+          'After upgrade',
+          'After rollback',
+        ]);
+      } else {
+        expect(() => check('2')).toThrow(mode === 'revision' ? /revision changed/ : /deep-equal/);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 );

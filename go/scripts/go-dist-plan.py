@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the Go product's release plan, the file `dist plan` wrote for it.
 
-Usage: go-dist-plan.py [--ops|--digest|--remote|--driver-herdr] <tag> [<target>]
+Usage: go-dist-plan.py [--ops|--digest|--remote|--colab|--driver-herdr] <tag> [<target>]
 
 Prints the plan JSON for a CLI or product tag, for one target or, without a
 target, for all of them. go-dist-manifest.py fills it with the archives'
@@ -46,9 +46,9 @@ def archive(target, app, binary):
     assets.append(
         {"id": f"{app}-{target}-exe-{binary}", "name": binary, "path": binary, "kind": "executable"}
     )
-    if app in ("tmt-ops", "tmt-digest", "tmt-remote"):
+    if app in ("tmt-ops", "tmt-digest", "tmt-colab", "tmt-remote"):
         assets.append(unknown("TMT-USES.json"))
-        if app in ("tmt-ops", "tmt-digest"):
+        if app in ("tmt-ops", "tmt-digest", "tmt-colab"):
             assets.append(unknown("skills"))
     elif app == APP:
         assets.append(unknown(COMPANION))
@@ -119,7 +119,7 @@ def plan(tag, targets, product):
 
 def main():
     product = "cli"
-    if sys.argv[1:2] in (["--ops"], ["--digest"], ["--remote"], ["--driver-herdr"]):
+    if sys.argv[1:2] in (["--ops"], ["--digest"], ["--remote"], ["--colab"], ["--driver-herdr"]):
         product = sys.argv.pop(1)[2:]
     if len(sys.argv) not in (2, 3):
         fail(__doc__.strip().splitlines()[2])

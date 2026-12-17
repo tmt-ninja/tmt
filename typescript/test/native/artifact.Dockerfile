@@ -25,7 +25,7 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 COPY go/go.mod go/go.sum go/VERSION go/
 COPY go/cmd/ go/cmd/
 COPY go/internal/ go/internal/
-COPY go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
+COPY go/scripts/build-colab.sh go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
 COPY rust/ rust/
 COPY skills/ skills/
 # The Claude allowance mod setup embeds (include_bytes).
@@ -38,26 +38,41 @@ COPY extensions/tmt-colab/rust/ extensions/tmt-colab/rust/
 COPY extensions/tmt-colab/contracts/ extensions/tmt-colab/contracts/
 COPY extensions/tmt-digest/skills/ extensions/tmt-digest/skills/
 COPY extensions/tmt-colab/skills/ extensions/tmt-colab/skills/
-COPY design/tokens/tokens.json design/tokens/tokens.json
-COPY design/systems/tmt-gui/generated/bundle.json design/systems/tmt-gui/generated/bundle.json
-COPY design/systems/shared-attributes.json design/systems/shared-attributes.json
-COPY design/systems/finding-texts.json design/systems/finding-texts.json
+# Build the embedded app from the source cut, including its workspace dependencies.
+COPY design/tokens/ design/tokens/
+COPY design/systems/ design/systems/
+COPY design/browser-ui/package.json design/browser-ui/package.json
+COPY design/browser-ui/src/ design/browser-ui/src/
+COPY design/browser-ui/docs/ design/browser-ui/docs/
+COPY design/browser-ui/gallery/ design/browser-ui/gallery/
+COPY design/browser-ui/test/fixtures/ design/browser-ui/test/fixtures/
+COPY design/browser-ui/generated/docs-embed.css design/browser-ui/generated/docs-embed.css
+COPY design/browser-ui/generated/ui.css design/browser-ui/generated/ui.css
+COPY design/browser-ui/generated/work.css design/browser-ui/generated/work.css
+COPY design/browser-ui/generated/favicon.svg design/browser-ui/generated/favicon.svg
+COPY design/browser-ui/generated/app-icon-light.svg design/browser-ui/generated/app-icon-light.svg
+COPY design/browser-ui/generated/app-icon-dark.svg design/browser-ui/generated/app-icon-dark.svg
 COPY design/browser-ui/generated/static.css design/browser-ui/generated/static.css
-COPY design/browser-ui/src/shell-current-menu.css design/browser-ui/src/shell-current-menu.css
+COPY design/browser-ui/generated/editorial.css design/browser-ui/generated/editorial.css
 COPY design/browser-ui/generated/brand-mark-static.svg design/browser-ui/generated/brand-mark-static.svg
-COPY extensions/tmt-colab/typescript/app/src/colab-header.css extensions/tmt-colab/typescript/app/src/colab-header.css
-COPY extensions/tmt-colab/typescript/app/src/reader-style.css extensions/tmt-colab/typescript/app/src/reader-style.css
-COPY extensions/tmt-colab/typescript/app/src/notice-card.css extensions/tmt-colab/typescript/app/src/notice-card.css
-COPY extensions/tmt-colab/typescript/app/runtime-pin.json extensions/tmt-colab/typescript/app/runtime-pin.json
+COPY typescript/test/support/private-tmux.ts typescript/test/support/executable-fixture.mjs typescript/test/support/executable-fixture.d.mts typescript/test/support/
+COPY extensions/tmt-colab/typescript/ extensions/tmt-colab/typescript/
+COPY extensions/tmt-colab/scripts/ extensions/tmt-colab/scripts/
+COPY extensions/tmt-remote/typescript/remote-client/ extensions/tmt-remote/typescript/remote-client/
+COPY typescript/scripts/bundled-license-fastdom-1.0.12.txt typescript/scripts/bundled-license-khroma-2.1.0.txt typescript/scripts/bundled-license-react-remove-scroll-bar-2.3.8.txt typescript/scripts/
+COPY typescript/scripts/lint-config.d.mts typescript/scripts/bundled-license-output.d.mts typescript/scripts/lint-config.mjs typescript/scripts/bundled-license-output.mjs typescript/scripts/bundled-license-clarification.mjs typescript/scripts/
 COPY scripts/native-cargo.sh scripts/build-native-artifact.sh scripts/
 COPY dist-workspace.toml LICENSE ./
 COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace.yaml typescript/
-COPY design/browser-ui/package.json design/browser-ui/package.json
 COPY contracts/ contracts/
 COPY .github/components.json .github/components.json
 COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.json
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
 RUN cd rust && cargo fetch --locked
+RUN if [ "$PRODUCT" = colab ]; then \
+      cd typescript && corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts && \
+      corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build; \
+    fi
 # A standalone extension proof consumes the same frozen snapshot as the release pipeline.
 RUN --mount=type=secret,id=release-version-state \
     case "$PRODUCT" in \
@@ -72,7 +87,7 @@ RUN --mount=type=secret,id=release-version-state \
         cp target/distrib/dist-manifest.json native-manifest.json; \
         mkdir -p rust/target/native-notices; \
         cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt ;; \
-      ops|digest|remote) \
+      ops|digest|remote|colab) \
         set -eu; \
         export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state; \
         test -s "$TMT_RELEASE_VERSION_STATE"; \
@@ -85,12 +100,6 @@ RUN --mount=type=secret,id=release-version-state \
         mkdir -p rust/target/native-notices; \
         cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt; \
         cp "$TMT_RELEASE_VERSION_STATE" target/distrib/release-version-state.json ;; \
-      colab) \
-        test -s /run/secrets/release-version-state && \
-        node typescript/scripts/release-declaration.mjs generate /workspace /run/secrets/release-version-state "$PRODUCT" && \
-        TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state \
-          scripts/build-native-artifact.sh "$TARGET_TRIPLE" "$PRODUCT" > native-manifest.json && \
-        cp /run/secrets/release-version-state target/distrib/release-version-state.json ;; \
       *) scripts/build-native-artifact.sh "$TARGET_TRIPLE" "$PRODUCT" > native-manifest.json ;; \
     esac
 
@@ -109,7 +118,10 @@ COPY typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mj
 COPY typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/verify-native-artifact.mjs typescript/scripts/verify-native-installation.mjs typescript/scripts/packed-command.mjs typescript/scripts/
 COPY typescript/scripts/migrated-state.mjs typescript/scripts/native-upgrade-proof.mjs typescript/scripts/native-bootstrap-proof.mjs typescript/scripts/publication-gates.mjs typescript/scripts/release-tag-refs.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-cut.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-index.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/release-versions.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/
-COPY typescript/scripts/native-runtime-proof.mjs typescript/scripts/
+COPY typescript/scripts/native-runtime-proof.mjs typescript/scripts/colab-runtime-proof.mjs typescript/scripts/
+COPY typescript/test/support/executable-fixture.mjs typescript/test/support/executable-fixture.mjs
+COPY extensions/tmt-colab/rust/tmt-colab/app-entries.txt extensions/tmt-colab/rust/tmt-colab/app-entries.txt
+COPY extensions/tmt-colab/skills/ expected-colab-skills/
 COPY typescript/scripts/native-install-layout.mjs typescript/scripts/native-database-layout.mjs typescript/scripts/
 COPY typescript/scripts/native-application-schema.mjs typescript/scripts/
 COPY typescript/test/support/performance-contract.mjs typescript/test/support/performance-contract.mjs

@@ -2,7 +2,7 @@
   "$comment": [
     "The one component map. typescript/scripts/ci-scope.mjs reads it to decide which CI consumers a changed path selects; release-cut.mjs reads it for released-root membership at the exact main cut.",
     "components: who owns which paths. `owns` roots minus `excludes` decide ownership, a `selectedBy` glob wins over the root, and `package` is the Cargo package, or for a component with `go` its release app name.",
-    "go: the CLI, standalone Herdr, Ops, Digest and Remote each declare their own nativecompat build (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat` of one of the archive's `commands` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), or it is a listed build input in `files`. A historical snapshot without `commands` shipped ./cmd/tmt and the Cargo normal/build closure of its `cargoCompanions`, which only snapshots may name. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
+    "go: the CLI, standalone Herdr, Ops, Digest, Remote and Colab each declare their own nativecompat build (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat` of one of the archive's `commands` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), or it is a listed build input in `files`. A historical snapshot without `commands` shipped ./cmd/tmt and the Cargo normal/build closure of its `cargoCompanions`, which only snapshots may name. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
     "rules: ordered, the first rule whose `paths` match a changed path decides native verification (Rust, tooling and E2E jobs). No match retains full native verification.",
     "migrations: the source files that list a component's SQLite migrations; outside the alpha channel a release that has more entries in one than the last published release of that component is held for the owner, while an alpha only reports them (typescript/scripts/publication-gates.mjs).",
     "skills: true when the component's native archive carries the agent-skills tree extensions/<name>/skills (Go Ops producer or cargo-dist include ../../skills); typescript/scripts/component-skills.mjs reads it for the archive policy and verifier, and component-skills.test.ts checks the tree and the include.",
@@ -141,8 +141,7 @@
     },
     "extension-serve": {
       "owns": ["rust/crates/tmt-extension-serve"],
-      "release": false,
-      "releaseConsumers": ["tmt-colab"]
+      "release": false
     },
     "colab-client": {
       "owns": ["extensions/tmt-colab/typescript/colab-client"],
@@ -170,7 +169,40 @@
     "tmt-colab": {
       "package": "tmt-colab",
       "skills": true,
-      "owns": ["extensions/tmt-colab"],
+      "owns": [
+        "extensions/tmt-colab",
+        "go/scripts/build-colab.sh",
+        "go/cmd/tmt-colab",
+        "go/internal/colabcmd",
+        "go/internal/colabmodel",
+        "go/internal/colabschema",
+        "go/internal/adapters/colab",
+        "go/internal/adapters/colabdecoder",
+        "go/internal/adapters/storage/colabstore"
+      ],
+      "go": {
+        "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+        "files": [
+          "go/go.mod",
+          "go/go.sum",
+          "go/internal/colabcmd/VERSION",
+          "go/scripts/build-colab.sh",
+          "design/systems/tmt-gui/generated/bundle.json",
+          "extensions/tmt-colab/rust/tmt-colab/templates/board.html",
+          "extensions/tmt-colab/rust/tmt-colab/templates/compare.html",
+          "extensions/tmt-colab/rust/tmt-colab/templates/gallery.html",
+          "extensions/tmt-colab/rust/tmt-colab/templates/report.html",
+          "extensions/tmt-colab/rust/tmt-colab/templates/review.html",
+          "extensions/tmt-colab/rust/tmt-colab/templates/starter.html",
+          "go/internal/ops/testdata/board/home/tests/oracle.json",
+          "rust/crates/tmt-cli-style/src/theme.rs",
+          "go/scripts/go-native-artifact.sh",
+          "rust/archive/NATIVE-INSTALL.md",
+          "LICENSE"
+        ],
+        "commands": ["./cmd/tmt-colab"],
+        "closureOnly": ["go", "extensions/tmt-colab/rust"]
+      },
       "neverShippedPaths": [
         {
           "root": "extensions/tmt-colab/rust/tmt-colab/tests",

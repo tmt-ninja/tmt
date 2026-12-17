@@ -44,7 +44,7 @@ def main():
     if not isinstance(artifacts, dict) or not isinstance(releases, list) or len(releases) != 1:
         fail("The plan must hold one release and its artifacts.")
     release = releases[0]
-    if release.get("app_name") not in ("tmt-cli", "tmt-ops", "tmt-digest", "tmt-remote", "tmt-driver-herdr"):
+    if release.get("app_name") not in ("tmt-cli", "tmt-ops", "tmt-digest", "tmt-colab", "tmt-remote", "tmt-driver-herdr"):
         fail(f"Unknown Go release plan: {release.get('app_name')!r}")
     sums = []
     for name in release.get("artifacts", []):
@@ -58,7 +58,7 @@ def main():
                 fail(f"Missing Go archive: {archive}")
             root = name.removesuffix(".tar.gz")
             planned = sorted(asset["path"] for asset in artifact.get("assets", []))
-            if release["app_name"] in ("tmt-ops", "tmt-digest"):
+            if release["app_name"] in ("tmt-ops", "tmt-digest", "tmt-colab"):
                 # Resolve against the checked-out cut, not the tooling checkout.
                 skills = Path("extensions") / release["app_name"] / "skills"
                 if "skills" not in planned or not skills.is_dir():
@@ -77,7 +77,7 @@ def main():
             if entries != [f"{root}/{path}" for path in planned]:
                 fail(f"{name} entries {entries} are not the planned assets {planned}")
             for member in members:
-                if member.name.startswith(f"{root}/skills") and release["app_name"] in ("tmt-ops", "tmt-digest"):
+                if member.name.startswith(f"{root}/skills") and release["app_name"] in ("tmt-ops", "tmt-digest", "tmt-colab"):
                     source = skills.parent / member.name.removeprefix(f"{root}/")
                     if source.is_symlink() or source.is_dir() != member.isdir():
                         fail(f"Incorrect extension skill entry: {member.name}")

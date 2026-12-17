@@ -13,7 +13,7 @@ prove archives or public installation.
 Archive, installer, upgrade and public smoke verifiers share `native-runtime-proof.mjs`
 for linkage, exact embedded skills and SQLite reopen behavior; each caller retains
 its independent inventory/checksum/notices and failure/cleanup checks. Colab release
-builds pin the mounted app inputs for Cargo. The release proof checks the embedded
+builds embed the freshly built app with `go/scripts/build-colab.sh`. The release proof checks the embedded
 app over the local socket against the expected inventory and verifies its notices.
 Historical archives declaring a plain hosted tree still undergo archive inventory
 and extraction validation.
@@ -147,9 +147,8 @@ PR and merge-group CI checks dependency notices when the locked dependencies, cl
 license inputs or notice machinery change. `Native package matrix` requires the selected notice job.
 `node typescript/scripts/verify-native-notices.mjs` runs the builder's `--rust-notices-only` mode
 for every active native product in `components.json` and every target in `dist-workspace.toml`,
-then applies the archive verifier's empty/placeholder rejection. It needs Python 3.11+, pinned
-cargo-about and fetched locked crates. This mode skips frontend installation/builds and checks
-only cargo-about inventories; the ordinary notice/archive modes retain combined frontend notices.
+then applies the archive verifier's empty/placeholder rejection. It needs Python 3.11+ and the pinned Go toolchain.
+This mode checks target-specific Go dependencies without frontend installation or builds. The ordinary notice/archive modes retain combined frontend notices.
 Inventories, diagnostics and timings remain under `rust/target/native-notices/verified/` and
 are uploaded as CI evidence. This performs no native compilation and proves notices only.
 
@@ -208,6 +207,21 @@ construction (the async packer's link queue can hang) and must assert a real `Li
 Compare large executable buffers with `Buffer.equals`, not structural matchers (heap
 exhaustion), and verify the comparator detects a changed byte. Installation cases use an
 explicit 15 s subprocess budget for debug archive hashing.
+
+### Colab archives
+
+Go Colab uses the `tmt-colab-v` tag and `go/internal/colabcmd/VERSION`.
+Build the frozen Colab app before passing `--colab` to `go-native-artifact.sh`
+and `go-dist-plan.py`. The builder embeds the app and skills, injects the version,
+and appends the browser notices to the target's Go notices. Verify the complete
+skills tree and `TMT-USES.json`, then compare the mounted app with an independent
+build. A historical cut without the Colab Go version file keeps its Cargo producer.
+
+On each upgrade host, the installed predecessor writes a block page. The candidate
+reads it and appends a block. Run the retained predecessor directly to read both
+edits and append a third, then reopen with the candidate. Check exact revisions,
+block IDs and text at each handoff. The candidate stays selected throughout and
+the installer must still refuse a downgrade.
 
 ### Remote archives
 
@@ -712,7 +726,7 @@ module reachability is inferred. Admission is CI-only; the Node sweep executes n
 
 The optional single `generatedInputs` entry records `includeSite`, exact `expression`,
 `generator`, reviewed Git `generatorBlob`, `buildScript`, `variable`, `inputDirectory`, `packageRoot`, `releaseScript` and
-`reason`. Colab's canonical OUT_DIR include is admitted only with its reviewed build-script
+`reason`. The retained Rust Colab baseline's OUT_DIR include is admitted only with its reviewed build-script
 forwarding, generator and exact release app-directory pin; other dynamic inputs fail closed.
 Never-shipped roots cannot overlap its app package or generated directory. Local environment
 overrides are outside canonical release attribution. Update declarations and their proofs in

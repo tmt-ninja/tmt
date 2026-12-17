@@ -155,6 +155,7 @@ describe('native artifact stdout', () => {
   it.each(
     ['--notices-only', '--rust-notices-only'].flatMap((mode) => [
       [mode, 'ops', 'go/internal/ops', './cmd/tmt-ops'],
+      [mode, 'colab', 'go/internal/colabcmd', './cmd/tmt-colab'],
       [mode, 'remote', 'go/internal/remotecmd', './cmd/tmt-remote'],
       [mode, 'digest', 'go/internal/digestcmd', './cmd/tmt-digest'],
       [mode, 'driver-herdr', 'go/cmd/tmt-driver-herdr', './cmd/tmt-driver-herdr'],
@@ -204,6 +205,9 @@ describe('native artifact stdout', () => {
       );
       expect(notices).toContain('Runtime license');
       expect(notices).toContain('Module license');
+      expect(notices.endsWith('SPA license notice\n')).toBe(
+        product === 'colab' && mode === '--notices-only'
+      );
     }
   );
   it.each(cargoProducts)('reserves stdout and selects the %s notice manifest', (product) => {
@@ -351,4 +355,43 @@ describe('native artifact stdout', () => {
     expect(JSON.parse(accepted.stdout)).toEqual({ artifacts: {} });
     expect(accepted.stderr).toContain('notice diagnostics');
   });
+});
+
+it('builds Colab before the CLI with the release tags and version flags', () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab fresh output ')));
+  roots.push(root);
+  const output = path.join(root, 'go/bin/tmt-colab');
+  const app = path.join(root, 'app');
+  mkdirSync(app);
+  tool(
+    app,
+    'go',
+    `test "$1" = build
+    test "$CGO_ENABLED" = 0
+    test "$2" = -trimpath
+    test "$3" = -tags
+    test "$4" = nativecompat
+    test "$5" = -ldflags
+    test "$6" = "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=1.0.0"
+    shift 6
+    test "$1" = -o
+    test "$2" = "$EXPECTED_OUTPUT"
+    printf 'built' > "$2"`
+  );
+  const result = spawnSync(
+    'sh',
+    [path.resolve('../go/scripts/build-colab.sh'), app, 'go/bin/tmt-colab', '1.0.0'],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GOOS: 'linux',
+        PATH: `${app}:${process.env.PATH}`,
+        EXPECTED_OUTPUT: output,
+      },
+      encoding: 'utf8',
+    }
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(readFileSync(output, 'utf8')).toBe('built');
 });

@@ -77,6 +77,11 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
     return all;
   const selected = new Set();
   for (const path of paths) {
+    if (
+      ['go/internal/colabcmd/VERSION', 'go/scripts/build-colab.sh'].includes(path) &&
+      all.includes('colab')
+    )
+      selected.add('colab');
     if (path === 'go/internal/remotecmd/VERSION' && all.includes('remote')) selected.add('remote');
     if (path === 'go/cmd/tmt-driver-herdr/VERSION') {
       for (const name of ['cli', 'driver-herdr']) if (all.includes(name)) selected.add(name);

@@ -41,6 +41,7 @@ const goManifest = (product) =>
     ops: 'go/internal/ops/VERSION',
     digest: 'go/internal/digestcmd/VERSION',
     remote: 'go/internal/remotecmd/VERSION',
+    colab: 'go/internal/colabcmd/VERSION',
   })[product];
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const hash = (root, file) =>

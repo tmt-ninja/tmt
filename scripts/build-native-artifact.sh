@@ -37,11 +37,22 @@ if [ "$product" = colab ] && [ "$frontend_notices" = true ]; then
   corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2
   TMT_COLAB_APP_DIR="$repo/extensions/tmt-colab/typescript/app/dist"
   export TMT_COLAB_APP_DIR
-  # The complete Vite output stays in place until native compilation finishes.
-  # build.rs validates the inventory; packaging never accepts the local fallback.
+  # Require the complete app and its browser attribution.
   test -s "$TMT_COLAB_APP_DIR/index.html"
   test -d "$TMT_COLAB_APP_DIR/assets"
   test -s "$TMT_COLAB_APP_DIR/THIRD-PARTY-NOTICES.txt"
+fi
+if [ "$product" = colab ] && [ -f "$repo/go/internal/colabcmd/VERSION" ]; then
+  if [ "$notices_only" = false ]; then
+    echo 'Build colab with go/scripts/go-native-artifact.sh --colab.' >&2
+    exit 2
+  fi
+  "$repo/go/scripts/go-native-artifact.sh" --colab --notices-only "$target" \
+    "$(cat "$repo/go/internal/colabcmd/VERSION")" "$repo/rust/target/native-notices"
+  if [ "$frontend_notices" = true ]; then
+    cat "$TMT_COLAB_APP_DIR/THIRD-PARTY-NOTICES.txt" >> "$repo/rust/target/native-notices/THIRD-PARTY-NOTICES.txt"
+  fi
+  exit 0
 fi
 cd "$repo/rust"
 # Resolve the repository toolchain before cargo-dist discovers the generic root

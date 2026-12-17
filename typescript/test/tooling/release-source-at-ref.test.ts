@@ -133,6 +133,10 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
   expect(remote.workspace.goSources).toEqual({
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
   });
+  const colab = readReleaseSourceAtRef(cut, { ...options, product: 'colab' });
+  expect(colab.workspace.goSources).toEqual({
+    'tmt-colab': { packages: ['go/cmd/tmt-colab'], embedded: [] },
+  });
   expect(calls).not.toContain('cargo');
   const file = join(f.root, '.github/components.json');
   const map = JSON.parse(readFileSync(file, 'utf8'));

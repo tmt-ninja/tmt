@@ -354,6 +354,8 @@ export function proveStaged({ directory, product, tag, target, run, skill, sourc
         driver.archive,
         '--driver-manifest',
         driver.manifest,
+        // Only staged releases have separately versioned Colab executables.
+        ...(product === 'colab' ? ['--colab-store'] : []),
       ]
     );
   }

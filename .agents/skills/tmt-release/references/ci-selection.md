@@ -296,7 +296,7 @@ seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
 [Native release verification](native-release.md#cli-upgrade-proof) owns release/adapter caches.
 
-CI consumers and `colab-browser.yml` use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
+Rust CI consumers use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
 to retain the requested host toolchain before restore, preserving components,
 targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
 The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
@@ -319,7 +319,7 @@ advisory on PRs and outside required aggregates. Its Linux release dispatch supp
 manifest/lockfile and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
 Chromium; weekly/manual runs require strict Chromium/Firefox and Linux WebKitGTK
 refusal, plus separate strict macOS WebKit corpus/interop. macOS never runs on PR/MG.
-Rust restores never save; browser keys bind OS/architecture/pinned Playwright, and only
+Browser keys bind OS/architecture/pinned Playwright, and only
 successful main-ref runs save. Reports prove primitives, not product acceptance.
 
 `colab-app` uses `colab_app` for app/colab-client/browser-ui inputs, its workflow
@@ -341,11 +341,13 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-On selected PRs and non-release manual runs, `colab-served` and `colab-acceptance` compare
-Rust and Go Colab in separate jobs. Both use the same app build, Core, Remote
-and provider fixture. The Go jobs check the candidate digest before replacing
-only `tmt-colab`. Each implementation has its own concurrency groups and
-acceptance artifacts. Main pushes, schedules and release cuts keep the Rust baseline.
+The `colab-binaries` job builds Core, Remote, Colab and the provider fixture
+from Go. Colab uses the extension's own VERSION. Main pushes, schedules and
+release cuts use these Go binaries. On selected PRs and non-release manual runs,
+`colab-served` and `colab-acceptance` also run a Rust comparison with the same
+app, Core, Remote and provider fixture. Each comparison checks the reference
+digest before replacing only `tmt-colab`. The two implementations have separate
+concurrency groups and acceptance artifacts.
 
 `colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
@@ -369,7 +371,7 @@ use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
 per direct file. Each tests the default merge ref and records head/merge SHAs in
 `tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
-x64 Chromium with one worker in 30 minutes. Rust restores never save. Seven-day
+x64 Chromium with one worker in 30 minutes. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
 print the bounded private-JSON summary.

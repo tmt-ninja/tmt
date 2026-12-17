@@ -138,13 +138,14 @@
           "id:version",
           "id:tools",
           "name:Build pinned packaging tools",
+          "name:Build the Colab app for the Go archive",
           "name:Build release archive and target manifest",
           "name:Verify plan, archive and binary versions against the injected tag",
           "name:Capture compiled CLI schema from the verified target archive",
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "ab4553a1f57af375373208ee5c699f07e6fbe0d813abaa5c0c758414dc0a85ae",
+        "sha256": "08b62de6d7e17fcd0db3b681ff671f46b09944c12740364781e2e388a5e5030b",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -177,7 +178,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "16d0aaecc584a4923c46bac0f26b678916028944b9a9f0261a23ed21d85ab66a",
+        "sha256": "0bb398b05f8792c26c112d339d7d73a732a9d473e0a9dbd6c64987993f0d2551",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

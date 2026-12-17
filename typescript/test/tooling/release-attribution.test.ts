@@ -47,6 +47,10 @@ const goTmt = { packages: ['go/cmd/tmt', ...driver.packages], embedded: driver.e
 const workspace = {
   ...readCargoWorkspace(root),
   goSources: {
+    'tmt-colab': {
+      packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
+      embedded: [],
+    },
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
     cli: goTmt,
     digest: { packages: ['go/cmd/tmt-digest'], embedded: [] },
@@ -97,17 +101,19 @@ describe('Project-only never-shipped declarations', () => {
     for (const path of [
       'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
       'extensions/tmt-colab/skills/tmt-colab/references/future.md',
-      'extensions/tmt-colab/rust/tmt-colab/build.rs',
-      'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
-      'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+      'go/scripts/build-colab.sh',
+      'go/internal/ops/testdata/board/home/tests/oracle.json',
+      'rust/crates/tmt-cli-style/src/theme.rs',
+      'go/internal/colabcmd/VERSION',
+      'go/cmd/tmt-colab/main.go',
       'extensions/tmt-colab/typescript/app/src/main.ts',
       'extensions/tmt-colab/typescript/colab-client/src/index.ts',
-      'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
+      'go/internal/colabmodel/object.go',
     ])
       expect(affectedProducts([path], map, workspace).products, path).toContain('colab');
     expect(
       affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], map, workspace).products
-    ).toContain('colab');
+    ).not.toContain('colab');
   });
 });
 
@@ -117,15 +123,54 @@ function runGitFiles(): string[] {
   return result.stdout.split('\0').filter(Boolean);
 }
 const sha = 'a'.repeat(40);
-const colab = 'extensions/tmt-colab/rust/tmt-colab/src/main.rs';
+const colab = 'go/cmd/tmt-colab/main.go';
 const cli = 'rust/crates/tmt-cli/src/main.rs';
-it('attributes retained Colab model code to its normal consumer rather than the CLI dev consumer', () => {
-  const path = 'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs';
+it('keeps the frozen Rust baseline out of the Go Colab release closure', () => {
+  for (const path of [
+    'extensions/tmt-colab/rust/tmt-colab/build.rs',
+    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
+  ]) {
+    expect(releasedComponentsForPath(path, map, workspace), path).toEqual([]);
+    expect(
+      attributeCutCommits(
+        [{ sha, message: 'test: baseline', files: [path] }],
+        map,
+        'colab',
+        workspace
+      )
+    ).toEqual([]);
+  }
+});
+it('adds Colab to the design bundle consumers without changing CLI ownership', () => {
+  const path = 'design/systems/tmt-gui/generated/bundle.json';
+  expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual([
+    'cli',
+    'tmt-colab',
+  ]);
+  expect(affectedProducts([path], map, workspace).products).toEqual(['cli', 'colab']);
+  for (const product of ['cli', 'colab'])
+    expect(
+      attributeCutCommits(
+        [{ sha, message: 'fix: design bundle', files: [path] }],
+        map,
+        product,
+        workspace
+      )
+    ).toHaveLength(1);
+});
+it.each([
+  'go/internal/colabmodel/object.go',
+  ...readdirSync(join(root, 'extensions/tmt-colab/rust/tmt-colab/templates')).map(
+    (name) => 'extensions/tmt-colab/rust/tmt-colab/templates/' + name
+  ),
+])('attributes the Go Colab input %s to Colab alone', (path) => {
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
   expect(affectedProducts([path], map, workspace).products).toEqual(['colab']);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: linked model', files: [path] }],
+      [{ sha, message: 'fix: Colab input', files: [path] }],
       map,
       'colab',
       workspace
@@ -133,7 +178,7 @@ it('attributes retained Colab model code to its normal consumer rather than the 
   ).toHaveLength(1);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: linked model', files: [path] }],
+      [{ sha, message: 'fix: Colab input', files: [path] }],
       map,
       'cli',
       workspace
@@ -286,7 +331,7 @@ describe('explicit private delivery status', () => {
       waiting: ['Awaiting cli', 'Awaiting colab'],
     });
   });
-  it.each(['extensions/tmt-colab/rust/tmt-colab/src/main.rs', 'go/cmd/tmt-remote/main.go'])(
+  it.each(['go/cmd/tmt-colab/main.go', 'go/cmd/tmt-remote/main.go'])(
     'keeps activated products Merged until their containing release publishes: %s',
     (path) => {
       expect(evidence([path], map)?.status).toBe('Merged');
@@ -410,11 +455,11 @@ it.each([false, true])(
   70_000
 );
 
-it('cuts Remote from its Go command while the Rust objects leaf still ships in Colab', () => {
+it('cuts Remote from its Go command and excludes the Rust objects leaf from Go closures', () => {
   const leaf = 'rust/crates/tmt-extension-objects/src/lib.rs';
   const command = 'go/cmd/tmt-remote/main.go';
-  expect(affectedProducts([leaf], map, workspace).products).toEqual(['colab', 'remote']);
-  expect(releasedComponentsForPath(leaf, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
+  expect(affectedProducts([leaf], map, workspace).products).toEqual(['remote']);
+  expect(releasedComponentsForPath(leaf, map, workspace)).toEqual([]);
   const cuts = (path: string) =>
     attributeCutCommits(
       [{ sha, message: 'fix: objects', files: [path] }],
@@ -429,6 +474,7 @@ it('cuts Remote from its Go command while the Rust objects leaf still ships in C
 describe('historical Cargo extension objects leaf attribution', () => {
   const historical = JSON.parse(source);
   delete historical.components['tmt-remote'].go;
+  delete historical.components['tmt-colab'].go;
   const map = parseComponentMap(JSON.stringify(historical));
   const leaf = 'rust/crates/tmt-extension-objects';
   const sources = `${leaf}/src/lib.rs`;

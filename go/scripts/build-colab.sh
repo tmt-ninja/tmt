@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a candidate from the same browser output supplied to the Rust archive.
+# Build the shipped Colab executable from the supplied browser output.
 # Separate staging directories keep simultaneous builds and source trees apart.
 set -eu
 if [ "$#" != 2 ] && [ "$#" != 3 ]; then
@@ -7,7 +7,10 @@ if [ "$#" != 2 ] && [ "$#" != 3 ]; then
   exit 2
 fi
 app=$(CDPATH='' cd -- "$1" && pwd -P)
-out=$(CDPATH='' cd -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")
+parent=$(dirname -- "$2")
+mkdir -p -- "$parent"
+parent=$(CDPATH='' cd -- "$parent" && pwd -P)
+out="$parent/$(basename -- "$2")"
 cd "$(dirname -- "$0")/.."
 version=${3:-$(cat VERSION)}
 printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || {
@@ -43,8 +46,8 @@ var files embed.FS
 func init() { app = files }
 
 GO
-CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
+CGO_ENABLED=0 go build -trimpath -tags nativecompat \
+  -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then
   reported=$("$out" --version)
   if [ "$reported" != "colab $version" ]; then

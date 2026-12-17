@@ -224,7 +224,7 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
   Its tab reports bounded, redacted recovery observations to the local door.
   Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
-- **State leaf.** Go Remote uses `go/internal/extstate`. Rust Colab
+- **State leaf.** Go Remote and Colab use `go/internal/extstate`. The Rust Colab baseline
   uses `rust/crates/tmt-extension-state`. Core and Colab's model cannot consume these leaves.
 
 ## Colab extension
@@ -232,7 +232,7 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 Remote mounts Colab over an owner-only socket and owns Host/Origin checks, pairing
 and grants. Colab owns content admission and sealing. It uses only public Core and
 Remote interfaces. Rust checks enforce dependency and decoder boundaries.
-`go/internal/colabmodel` reads the same frozen wire vectors. The Go candidate in
+`go/internal/colabmodel` reads the same frozen wire vectors. The release command in
 `go/cmd/tmt-colab` uses `internal/adapters/colab/serve` for the socket, registration,
 sync and Remote lifecycle.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.
