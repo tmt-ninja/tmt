@@ -245,6 +245,22 @@ export async function mountDesign(
     ...(owner &&
       options.libraryIntake && {
         intakeDesignLibrary: () => Promise.reject(new Error('Fixture download is disabled.')),
+        // Registry answers for the autocomplete (#7826); a description stays text.
+        lookupDesignLibrary: async (request: { search?: string; package?: string; all?: true }) =>
+          request.search !== undefined
+            ? {
+                packages: [
+                  {
+                    name: '@mui/material',
+                    version: '7.3.4',
+                    description: '<i>React</i> components that implement Material Design.',
+                  },
+                  { name: 'mui-datatables', version: '4.3.0' },
+                ],
+              }
+            : request.all
+              ? { versions: ['7.3.4', '7.3.3', '7.3.2', '6.5.0'] }
+              : { tags: { latest: '7.3.4', next: '8.0.0-beta.1' } },
       }),
     page: async (id: string) => ({ ...snapshot(id), binding: binding(id) }),
     watchPages: (changed: (revisions: ReadonlyMap<string, string>) => void) => {

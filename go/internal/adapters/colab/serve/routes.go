@@ -171,7 +171,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.upgrade(w, r, device)
 		return
 	}
-	if name == libraryIntakePath {
+	if name == libraryIntakePath || name == libraryLookupPath {
 		if r.Method != http.MethodPost || r.Header.Get("Upgrade") != "" {
 			respond(w, 400, object{"code": "invalid-intake"})
 			return
@@ -240,6 +240,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data, err := (libraryFetcher{designLibraryHTTP}).intakeBody(ctx, body)
+		result(w, data, err)
+		return
+	}
+	if name == libraryLookupPath {
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+			respond(w, 403, object{"code": "owner-required"})
+			return
+		}
+		data, err := (libraryFetcher{designLibraryHTTP}).lookupBody(ctx, body)
 		result(w, data, err)
 		return
 	}

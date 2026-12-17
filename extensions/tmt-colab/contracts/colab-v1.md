@@ -6359,6 +6359,21 @@ re-export may repeat that path. Redirects, path traversal, extra modules and oth
 refused. The stub is limited to 4 KiB and the terminal body to `USER_LIBRARY_BYTES` (1 MiB, #8033; counted on the bytes received, whatever `Content-Length` says), with a single four-second
 deadline and no retries. Native returns an explicit refusal or timeout without publishing data.
 
+**Lookup (#7826).** While the owner types, the dialog may ask the mounted owner-only
+`POST /api/design-libraries/lookup` for exactly one of `{search}` (lowercase package-name text of 2–64
+characters, at most once per 250 ms pause and once per session for the same text), `{package}` (its
+dist-tags) or `{package, all: true}` (its full version list, only when the owner asks). Native Colab
+answers from `https://registry.npmjs.org` only (`/-/v1/search?text=…&size=10`, `/-/package/<name>/dist-tags`,
+or the abbreviated metadata `/<name>`), under the intake's rules: the owner check before any request,
+a generic user agent, no cookies or credentials, verified TLS, no redirects, no retries and the same
+four-second deadline. Bodies are capped on the bytes received: 128 KiB for a search, 8 KiB for tags and
+4 MiB for the abbreviated metadata, of which only the version keys are read. It returns
+`{packages: [{name, version, description?}]}` (at most 10, valid names and exact versions, the exactly
+named package first, descriptions trimmed to 200 characters), `{tags}` (at most 16 valid exact
+versions) or `{versions}` (the newest 200 exact versions). The dialog shows every value as text, fills
+the entry and a free library name from the owner's picks, and stores nothing; only the confirmation
+below downloads. A page, renderer, Chat request or agent CLI cannot reach the lookup.
+
 Design chrome parses the JavaScript without evaluating it. The package must lower to one
 synchronous classic script with a final local export list. Only `react`, `react-dom` and
 `react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances, plus the

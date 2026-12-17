@@ -1632,3 +1632,53 @@ test('Design library proposals wait for the owner to add or decline them', async
     }
   }
 });
+
+// #7826: the registry suggests a package and its versions as text; picking fills the entry and a
+// free name, and the owner still continues to the same confirmation.
+test('Design library autocomplete suggests packages and versions', async ({ browser }) => {
+  test.setTimeout(90000);
+  for (const width of [1440, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await browser.newPage({ viewport: { width, height: 950 }, colorScheme: theme });
+      const external: string[] = [];
+      page.on('request', (request) => {
+        const host = new URL(request.url()).hostname;
+        if (host === 'esm.sh' || host === 'registry.npmjs.org') external.push(request.url());
+      });
+      try {
+        await open(page, true, base, false, { libraryIntake: true });
+        await pickSystem(page, 'Acme');
+        await page.getByRole('button', { name: 'Libraries', exact: true }).click();
+        const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
+        const entry = libraries.getByRole('textbox', { name: 'Package and exact version' });
+        await entry.fill('mui');
+        const suggestions = libraries.getByRole('list', { name: 'Package suggestions' });
+        await expect(suggestions.getByRole('listitem')).toHaveCount(2);
+        await expect(suggestions.getByRole('listitem').first()).toContainText(
+          '7.3.4 · <i>React</i> components that implement Material Design.',
+        );
+        await expect(suggestions.locator('i')).toHaveCount(0);
+        await capture(page, `library-suggestions-${width}-${theme}.png`);
+
+        await suggestions.getByRole('button', { name: 'Use @mui/material', exact: true }).click();
+        await expect(entry).toHaveValue('@mui/material');
+        await expect(libraries.getByRole('textbox', { name: 'Library name' })).toHaveValue(
+          'material',
+        );
+        const versions = libraries.getByRole('group', { name: 'Versions of @mui/material' });
+        await versions.getByRole('button', { name: 'latest 7.3.4', exact: true }).click();
+        await expect(entry).toHaveValue('@mui/material@7.3.4');
+        await versions.getByRole('button', { name: 'All versions', exact: true }).click();
+        await versions.getByRole('combobox', { name: 'All versions' }).selectOption('7.3.3');
+        await expect(entry).toHaveValue('@mui/material@7.3.3');
+        await capture(page, `library-versions-${width}-${theme}.png`);
+        await libraries.getByRole('button', { name: 'Continue', exact: true }).click();
+        const confirm = page.getByRole('dialog', { name: 'Confirm library download', exact: true });
+        await expect(confirm.getByText('@mui/material@7.3.3', { exact: true })).toBeVisible();
+        expect(external).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+});

@@ -37,3 +37,34 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The registry's suggestions (#7826): a package button and its latest version and description as
+   text, then the picked package's tags and full list. */
+.design-library-options {
+  display: grid;
+  gap: var(--tmt-ui-space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.design-library-options li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+.design-library-options li > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tmt-ui-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-library-versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.design-library-versions select {
+  width: auto;
+}

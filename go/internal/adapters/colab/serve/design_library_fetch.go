@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -63,6 +64,12 @@ type libraryFetcher struct{ client *http.Client }
 
 // Only the validated package and version come from the caller. Both URLs stay on esm.sh.
 func (f libraryFetcher) get(ctx context.Context, endpoint url.URL, limit int64) ([]byte, error) {
+	return f.fetch(ctx, endpoint, limit, "application/javascript", "application/javascript", "text/javascript")
+}
+
+// fetch reads one bounded response of an allowed media type, counting the
+// bytes received whatever Content-Length says.
+func (f libraryFetcher) fetch(ctx context.Context, endpoint url.URL, limit int64, accept string, types ...string) ([]byte, error) {
 	if ctx.Err() != nil {
 		return nil, libraryFetchError(ctx, libraryUnavailable)
 	}
@@ -71,7 +78,7 @@ func (f libraryFetcher) get(ctx context.Context, endpoint url.URL, limit int64) 
 		return nil, libraryUnavailable
 	}
 	req.Header.Set("User-Agent", "TMT Colab")
-	req.Header.Set("Accept", "application/javascript")
+	req.Header.Set("Accept", accept)
 	res, err := f.client.Do(req)
 	if err != nil {
 		return nil, libraryFetchError(ctx, libraryUnavailable)
@@ -84,7 +91,7 @@ func (f libraryFetcher) get(ctx context.Context, endpoint url.URL, limit int64) 
 		return nil, libraryUnavailable
 	}
 	contentType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/javascript" && contentType != "text/javascript" {
+	if err != nil || !slices.Contains(types, contentType) {
 		return nil, libraryBadBody
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))

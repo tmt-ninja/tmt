@@ -1,5 +1,5 @@
 import { BrowserAction, BrowserDialog, BrowserField } from '@tmt/browser-ui/react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   validLibraryPackage,
   validUserLibraryAlias,
@@ -8,7 +8,22 @@ import {
 } from '../../../../../design/systems/compiler.mjs';
 import { libraryPeers, lowerUserLibrary } from './design-library-lower.js';
 import { addDesignLibrary, declineLibraryProposal } from './design-system-pages.js';
-import type { PageTransport } from './transport.js';
+import type { DesignLibraryLookup, DesignLibraryLookupResult, PageTransport } from './transport.js';
+
+/** The text a registry search takes; the native side checks it again. */
+const SEARCH_TEXT = /^[a-z0-9@/._-][a-z0-9@/._ -]{1,63}$/;
+/** Lookups answered this session, by request, so retyping asks the registry once. */
+const lookups = new Map<string, Promise<DesignLibraryLookupResult>>();
+function cachedLookup(transport: PageTransport, request: DesignLibraryLookup) {
+  const key = JSON.stringify(request);
+  let answer = lookups.get(key);
+  if (!answer) {
+    answer = transport.lookupDesignLibrary!(request);
+    lookups.set(key, answer);
+    answer.catch(() => lookups.delete(key));
+  }
+  return answer;
+}
 
 interface Choice {
   alias: string;
@@ -60,6 +75,54 @@ export function DesignLibraryDialog({
   const version = last > 0 ? nameAndVersion.slice(last + 1) : '';
   const valid = validLibraryPackage(packageName, version) && validUserLibraryAlias(alias);
 
+  // #7826: the registry suggests packages and versions; the owner still confirms the download.
+  const [suggestions, setSuggestions] = useState<DesignLibraryLookupResult['packages']>([]);
+  const [picked, setPicked] = useState<string>();
+  const [versions, setVersions] = useState<{ tags: [string, string][]; all?: readonly string[] }>();
+  const canLookup = !!transport.lookupDesignLibrary;
+  useEffect(() => {
+    const text = input.trim().toLowerCase();
+    if (!canLookup || confirming || text === picked || /.@/.test(text) || !SEARCH_TEXT.test(text)) {
+      setSuggestions([]);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      cachedLookup(transport, { search: text }).then(
+        (answer) => current && setSuggestions(answer.packages ?? []),
+        () => current && setSuggestions([]),
+      );
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [canLookup, confirming, input, picked, transport]);
+  const pick = (name: string) => {
+    setPicked(name);
+    setSuggestions([]);
+    setInput(name);
+    setVersions(undefined);
+    setError(undefined);
+    if (!alias)
+      setAlias(
+        suggestedAlias(
+          name,
+          libraries.map((item) => item.name),
+        ),
+      );
+    cachedLookup(transport, { package: name }).then(
+      (answer) => setVersions({ tags: Object.entries(answer.tags ?? {}) }),
+      (failure: unknown) =>
+        setError(failure instanceof Error ? failure.message : 'The npm registry lookup failed.'),
+    );
+  };
+  const allVersions = (name: string) =>
+    cachedLookup(transport, { package: name, all: true }).then(
+      (answer) => setVersions((shown) => shown && { ...shown, all: answer.versions ?? [] }),
+      (failure: unknown) =>
+        setError(failure instanceof Error ? failure.message : 'The npm registry lookup failed.'),
+    );
   const pending = proposals.filter((item) => item.state === 'pending');
   const used = libraries.map((item) => item.name);
   // Add from a proposal opens the confirmation; a missing or taken name goes to the form first.
@@ -243,10 +306,79 @@ export function DesignLibraryDialog({
                   placeholder="clsx@2.1.1"
                   maxLength={280}
                   autoComplete="off"
-                  onChange={(event) => setInput(event.target.value)}
+                  onChange={(event) => {
+                    setInput(event.target.value);
+                    if (picked && !event.target.value.startsWith(picked)) {
+                      setPicked(undefined);
+                      setVersions(undefined);
+                    }
+                  }}
                 />
               )}
             />
+            {suggestions && suggestions.length > 0 && (
+              <ul aria-label="Package suggestions" className="design-library-options">
+                {suggestions.map((item) => (
+                  <li key={item.name}>
+                    <BrowserAction
+                      type="button"
+                      variant="secondary"
+                      presentation="compact"
+                      label={`Use ${item.name}`}
+                      visibleLabel={item.name}
+                      onActivate={() => pick(item.name)}
+                    />
+                    <span>
+                      {item.version}
+                      {item.description && ` · ${item.description}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {picked && versions && (
+              <div
+                role="group"
+                aria-label={`Versions of ${picked}`}
+                className="design-library-versions"
+              >
+                {versions.tags.map(([tag, exact]) => (
+                  <BrowserAction
+                    key={tag}
+                    type="button"
+                    variant="secondary"
+                    presentation="compact"
+                    label={`${tag} ${exact}`}
+                    onActivate={() => setInput(`${picked}@${exact}`)}
+                  />
+                ))}
+                {versions.all ? (
+                  <select
+                    aria-label="All versions"
+                    className="tmt-ui-field-control"
+                    value={version && versions.all.includes(version) ? version : ''}
+                    onChange={(event) =>
+                      event.target.value && setInput(`${picked}@${event.target.value}`)
+                    }
+                  >
+                    <option value="">Choose a version</option>
+                    {versions.all.map((exact) => (
+                      <option key={exact} value={exact}>
+                        {exact}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <BrowserAction
+                    type="button"
+                    variant="secondary"
+                    presentation="compact"
+                    label="All versions"
+                    onActivate={() => void allVersions(picked)}
+                  />
+                )}
+              </div>
+            )}
             <BrowserField
               controlId={id + '-alias'}
               label="Library name"
