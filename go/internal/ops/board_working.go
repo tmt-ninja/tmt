@@ -348,3 +348,13 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	}
 	return workingStatusText(tool, turn, now, motion, 1<<15)
 }
+
+// workingStatusFor is workingStatus for a conversation target.
+func (a *boardApp) workingStatusFor(target OpsTarget) string {
+	row := a.targetRow(target)
+	id, ok := Str(row.Get("id"))
+	if row == nil || !ok {
+		return ""
+	}
+	return a.workingStatus(target, row, a.conversation.sessions[keyOf(a.viewerID(), id)])
+}

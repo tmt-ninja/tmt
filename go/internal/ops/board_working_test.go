@@ -100,9 +100,36 @@ func TestWorkingRowsPaintBeforeTheirFinal(t *testing.T) {
 
 func workingScene(t *testing.T, tool *workingTool) (*boardApp, *BoardSession) {
 	t.Helper()
-	a := timelineSetup(t, boardLooks()[0].look, jumpDocument(1), false)
+	return workingSceneTurns(t, tool, 1)
+}
+
+func workingSceneTurns(t *testing.T, tool *workingTool, turns int) (*boardApp, *BoardSession) {
+	t.Helper()
+	return workingSceneLook(t, boardLooks()[0].look, tool, turns)
+}
+
+// workingCase is the HOME oracle's working scenes: a tool running for 12s,
+// and the turn 1m35s in between tools.
+func workingCase(t *testing.T, scene string, look Look) *boardApp {
+	t.Helper()
+	now := nowMS()
+	var tool *workingTool
+	if scene == "working-tool" {
+		tool = &workingTool{name: "Bash", label: "go test ./internal/ops", startedAtMS: now - 12_400}
+	}
+	a, _ := workingSceneLook(t, look, tool, 1)
+	if scene == "working-between" {
+		since := now - 95_000
+		a.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: PhaseWorking, SinceMS: &since}
+	}
+	return a
+}
+
+func workingSceneLook(t *testing.T, look Look, tool *workingTool, turns int) (*boardApp, *BoardSession) {
+	t.Helper()
+	a := timelineSetup(t, look, jumpDocument(1), false)
 	s := a.conversation.sessions[*a.conversation.active]
-	s.paneOutput = paneObservation{kind: observationObserved, page: timelineObservation(transcriptPage(t, 0, 1))}
+	s.paneOutput = paneObservation{kind: observationObserved, page: timelineObservation(transcriptPage(t, 0, turns))}
 	view := &workingView{available: true, token: "1.1", tool: tool,
 		items: []workingItem{{id: "w1", batch: ptr("batch-g"), text: "Checking the failing test first."}}}
 	a.working.views = map[string]*workingView{sceneMember: view}
@@ -189,5 +216,28 @@ func TestAgentsRowNamesTheRunningTool(t *testing.T) {
 	primary, _, _ := a.activityProjection(&row, activityLabel{state: "working"}, 60)
 	if got := primary[len(primary)-1].Content; !strings.Contains(got, "working · Bash") {
 		t.Fatalf("row without age %q", got)
+	}
+}
+
+// The status line is pinned to the transcript area's last row, right above
+// the composer band, on a long transcript too, and stays while scrolled back.
+func TestWorkingStatusLineIsPinnedAboveTheComposer(t *testing.T) {
+	a, b := workingSceneTurns(t, &workingTool{name: "Bash", startedAtMS: nowMS()}, 25)
+	a.focusComposer()
+	statusRow := func() int {
+		for index, row := range frameText(b.Draw(160, 40)) {
+			if strings.Contains(row, " Bash · ") {
+				return index
+			}
+		}
+		return -1
+	}
+	status := statusRow()
+	if status < 0 || a.inputBand == nil || int(a.inputBand.Y) != status+2 {
+		t.Fatalf("status row %d, composer band %+v", status, a.inputBand)
+	}
+	a.scrollPane(PaneReplies, scrollStep{pages: -1})
+	if scrolled := statusRow(); scrolled != status {
+		t.Fatalf("scrolling moved the status line from %d to %d", status, scrolled)
 	}
 }
