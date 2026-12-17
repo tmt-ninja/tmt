@@ -141,6 +141,14 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 	if err != nil || r.ID != c.ID {
 		return nil, ErrDenied
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Read the clock only once the write transaction is held: a concurrent
+	// identical registration that committed first issued its certificate before
+	// this read, so this one finds its binding valid and returns the same outcome.
 	now := uint64(s.now().UnixMilli())
 	sign, err := r.Sign.Verify(remote, "sign", now)
 	if err != nil {
@@ -150,11 +158,6 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 	if err != nil {
 		return nil, ErrDenied
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
 	if err != nil {
 		return nil, err
