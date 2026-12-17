@@ -255,11 +255,14 @@ func TestStreamStartedFromCheckpointPairReadsExportsAndCompactsLikeOriginal(t *t
 			t.Fatal(source)
 		}
 	}
+	// The content checkpoint and its one-update tail merge away. The stream
+	// never wrote its own namespace, which holds only the empty checkpoint the
+	// pair needs, so as natively (owner_fold.rs) it adds nothing to the count.
 	n, err = b.Compact(ctx, after, b.local, foreign)
 	check(t, err)
 	final := b.read(t)
 	st := final.snapshot.Streams[foreign]
-	if n != 3 || export(final) != source || len(st.Anchors) != 1 || st.Anchors[5].Hash != tail[0].Hash || len(st.Updates) != 0 {
+	if n != 2 || export(final) != source || len(st.Anchors) != 1 || st.Anchors[5].Hash != tail[0].Hash || len(st.Updates) != 0 {
 		t.Fatal("foreign fold")
 	}
 }

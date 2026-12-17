@@ -129,3 +129,57 @@ func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 		t.Fatal("combine changed the page or kept the tail", used)
 	}
 }
+
+// A small edit to a large page writes what changed, so the recent tail and
+// every checkpoint after it stay near the page's size (nightly stress, #5891).
+func TestSmallEditsOfALargePageWriteOnlyTheChange(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	page := id(8)
+	var lines strings.Builder
+	for i := 0; lines.Len() < 600_000; i++ {
+		lines.WriteString("<p id=\"p" + strings.Repeat("x", i%7) + "\">lorem ipsum dolor sit amet</p>\n")
+	}
+	source := lines.String()
+	check(t, f.Create(ctx, page, f.local, Object{"html": source, "meta": Object{"title": "Large"}}))
+	read := func() *View {
+		v, err := f.Read(ctx, page)
+		check(t, err)
+		return v
+	}
+	usage := func() Usage {
+		u, err := read().Usage(f.local.ID)
+		check(t, err)
+		return u
+	}
+	edit := func(i int, next string) {
+		job, err := f.PrepareContent(ctx, read(), f.local, id(500+i), colabdecoder.ContentEdit{Source: next})
+		check(t, err)
+		f.commit(t, job, colabstore.New)
+		if read().Content["html"] != next {
+			t.Fatal("edit", i, "did not read back")
+		}
+	}
+	created := usage()
+	// One change near the end, then two far-apart regions in one edit.
+	source = source[:len(source)-4] + "<i>1</i>" + source[len(source)-4:]
+	edit(0, source)
+	source = "<h1>top</h1>" + source[:300_000] + "<b>mid</b>" + source[300_000:]
+	edit(1, source)
+	if grown := usage().TailBytes - created.TailBytes; grown > 4096 {
+		t.Fatalf("two small edits added %d bytes to the tail", grown)
+	}
+	// Combining writes an empty own checkpoint beside the content one. A
+	// later combine merges the content checkpoint and the new update only.
+	if _, err := f.Compact(ctx, read(), f.local, f.local.ID); err != nil {
+		t.Fatal(err)
+	}
+	edit(2, source+"<p>end</p>\n")
+	report, err := f.CompactPage(ctx, read(), f.local, nil)
+	if err != nil || report["mergedObjects"] != 2 || report["compacted"] != true {
+		t.Fatalf("compaction report %v, %v", report, err)
+	}
+	if u := usage(); u.Updates != 0 || u.StateBytes > created.StateBytes+8192 {
+		t.Fatalf("after compaction %+v, created %+v", u, created)
+	}
+}
