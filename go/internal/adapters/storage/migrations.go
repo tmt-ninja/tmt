@@ -21,6 +21,20 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 	if err != nil || current >= last {
 		return err
 	}
+	if current == 0 {
+		if _, err := applyBaseline(ctx, conn, last); err != nil {
+			return err
+		}
+	}
+	return migrateVersions(ctx, conn, last)
+}
+
+// migrateVersions applies each unrecorded migration through last in order.
+func migrateVersions(ctx context.Context, conn *sql.Conn, last int) error {
+	current, err := recordedThrough(ctx, conn)
+	if err != nil || current >= last {
+		return err
+	}
 	if err := migrationWrite(ctx, conn, last, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, createMigrationHistory); err != nil {
 			return err
