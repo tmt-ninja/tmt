@@ -2,11 +2,12 @@
   "schemaVersion": 1,
   "product": "colab",
   "channel": "alpha",
-  "version": "0.1.0-alpha.661",
-  "tag": "tmt-colab-v0.1.0-alpha.661",
+  "version": "0.1.0-alpha.662",
+  "tag": "tmt-colab-v0.1.0-alpha.662",
+  "sequence": 1,
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-colab-v0.1.0-alpha.661/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-colab-v0.1.0-alpha.662/tmt-release-record.json",
     "size": 1322,
-    "sha256": "de5e7ae9b9fff985fc3e4921db13236608b3907fce1e1c11cb4bf77e8bb15d8c"
+    "sha256": "7bb2670fc0eea34903efeb1c0a7e86f56b97e24000ddd6069547af392e3db3a1"
   }
 }
