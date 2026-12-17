@@ -208,6 +208,86 @@ func TestConcurrentFreshOpen(t *testing.T) {
 	}
 }
 
+func migrationWALAtOne(t *testing.T, root home.Root) *sql.Conn {
+	t.Helper()
+	ctx := t.Context()
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := configureWAL(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateThrough(ctx, conn, 1); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func TestConcurrentOpenResumesPartiallyCommittedMigrations(t *testing.T) {
+	ctx := t.Context()
+	root := testRoot(t)
+	conn := migrationWALAtOne(t, root)
+
+	// Fail after the version 3 DDL, at the ledger insert. Version 2 must
+	// remain committed, while version 3 must be safe to run again.
+	execMigrationTest(t, conn, `CREATE TEMP TRIGGER interrupt_upgrade BEFORE INSERT ON _migrations
+		WHEN NEW.version = 3 BEGIN SELECT RAISE(ABORT, 'interrupt upgrade'); END`)
+	var failed *MigrationError
+	if err := migrateThrough(ctx, conn, 3); !errors.As(err, &failed) || failed.Version != 3 || !strings.Contains(err.Error(), "interrupt upgrade") {
+		t.Fatalf("expected version 3 failure, got %v", err)
+	}
+	if v, err := recordedThrough(ctx, conn); err != nil || v != 2 {
+		t.Fatalf("after interruption: version %d, %v", v, err)
+	}
+	checkTables := func(want string) {
+		t.Helper()
+		var got string
+		err := conn.QueryRowContext(ctx, `SELECT group_concat(name, ',' ORDER BY name) FROM sqlite_schema
+			WHERE type='table' AND name IN ('role_profiles','identity_preambles')`).Scan(&got)
+		if err != nil || got != want {
+			t.Fatalf("migration tables = %q, want %q: %v", got, want, err)
+		}
+	}
+	checkTables("role_profiles")
+	execMigrationTest(t, conn, "DROP TRIGGER interrupt_upgrade")
+
+	// The other opener may commit the next version before we get the lock.
+	done := make(chan error, 1)
+	go func() {
+		store, err := Open(ctx, root)
+		if err == nil {
+			err = store.Close()
+		}
+		done <- err
+	}()
+	local := migrateThrough(ctx, conn, SchemaVersion)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if local != nil {
+		t.Fatal(local)
+	}
+	if v, err := recordedThrough(ctx, conn); err != nil || v != SchemaVersion {
+		t.Fatalf("after concurrent resume: version %d, %v", v, err)
+	}
+	checkTables("identity_preambles,role_profiles")
+
+	// An opener still targeting version 3 must catch up in one step.
+	if v, err := applyMigration(ctx, conn, 3); err != nil || v != SchemaVersion {
+		t.Fatalf("stale opener saw version %d, %v", v, err)
+	}
+}
+
 // Native storage/errors.rs maps both SQLite BUSY and LOCKED to Busy.
 func TestIsBusyRecognizesRawSQLiteAndWrappedErrors(t *testing.T) {
 	ctx := t.Context()
@@ -266,25 +346,7 @@ func TestIsBusyRecognizesRawSQLiteAndWrappedErrors(t *testing.T) {
 func TestOpenStalledMigrationReturnsTypedBusy(t *testing.T) {
 	root := testRoot(t)
 	ctx := t.Context()
-	if err := os.MkdirAll(root.Dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	db, err := openSQLite(root.Database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if err := configureWAL(ctx, conn); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateThrough(ctx, conn, 1); err != nil {
-		t.Fatal(err)
-	}
+	conn := migrationWALAtOne(t, root)
 	holder, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

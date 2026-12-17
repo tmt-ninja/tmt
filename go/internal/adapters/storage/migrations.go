@@ -21,7 +21,7 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 	if err != nil || current >= last {
 		return err
 	}
-	if err := migrationWrite(ctx, conn, last, func(tx *sql.Tx) error {
+	if err := migrationWrite(ctx, conn, current, last, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, createMigrationHistory); err != nil {
 			return err
 		}
@@ -33,8 +33,9 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 	if err != nil {
 		return err
 	}
-	for version := current + 1; version <= last; version++ {
-		if err := applyMigration(ctx, conn, version); err != nil {
+	for current < last {
+		current, err = applyMigration(ctx, conn, current+1)
+		if err != nil {
 			return err
 		}
 	}
@@ -55,16 +56,18 @@ func (e *MigrationError) Unwrap() error { return e.cause }
 
 func (e *MigrationError) Retryable() bool { return IsBusy(e.cause) }
 
-func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error) {
+// applyMigration returns the committed prefix. A competing opener may
+// already have completed several versions while we waited for the writer.
+func applyMigration(ctx context.Context, conn *sql.Conn, version int) (through int, err error) {
 	var hostReference []schemaObject
 	if version == 41 {
 		current, err := recordedThrough(ctx, conn)
 		if err != nil || current >= version {
-			return err
+			return current, err
 		}
 		hostReference, err = hostSourceReference(ctx)
 		if err != nil {
-			return fmt.Errorf("build schema-40 reference: %w", err)
+			return 0, fmt.Errorf("build schema-40 reference: %w", err)
 		}
 	}
 	switch version {
@@ -74,10 +77,10 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			err = errors.Join(err, setForeignKeys(context.WithoutCancel(ctx), conn, true))
 		}()
 		if err := setForeignKeys(ctx, conn, false); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return migrationWrite(ctx, conn, version, func(tx *sql.Tx) (err error) {
+	err = migrationWrite(ctx, conn, version-1, version, func(tx *sql.Tx) (err error) {
 		// Writer acquisition and commit have their own outcomes. Only a failure
 		// inside the admitted migration body carries its version.
 		defer func() {
@@ -85,8 +88,12 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 				err = &MigrationError{Version: version, cause: err}
 			}
 		}()
+		if err := validateHistoryTable(ctx, tx); err != nil {
+			return err
+		}
 		current, err := validateHistory(ctx, tx)
 		if err != nil || current >= version {
+			through = current
 			return err
 		}
 		if current != version-1 {
@@ -137,6 +144,7 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`, version, migrationNames[version-1]); err != nil {
 			return fmt.Errorf("record migration: %w", err)
 		}
+		through = version
 		switch version {
 		case 9, 39, 41, 65, 66:
 			return checkForeignKeys(ctx, tx)
@@ -144,6 +152,14 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			return nil
 		}
 	})
+	if err != nil {
+		return 0, err
+	}
+	if through == 0 {
+		// The busy path saw the version committed and skipped the callback.
+		return recordedThrough(ctx, conn)
+	}
+	return through, nil
 }
 
 func migrationSQL(version int) (string, error) {
@@ -155,8 +171,8 @@ func migrationSQL(version int) (string, error) {
 	return string(body), err
 }
 
-func migrationWrite(ctx context.Context, conn *sql.Conn, needed int, write func(*sql.Tx) error) error {
-	tx, err := migrationWriter(ctx, conn, needed)
+func migrationWrite(ctx context.Context, conn *sql.Conn, seen, needed int, write func(*sql.Tx) error) error {
+	tx, err := migrationWriter(ctx, conn, seen, needed)
 	if tx == nil || err != nil {
 		return err
 	}
@@ -167,13 +183,11 @@ func migrationWrite(ctx context.Context, conn *sql.Conn, needed int, write func(
 	return tx.Commit()
 }
 
+// seen is the last known prefix, used only to detect progress on contention.
+// The writer validates the actual ledger under lock before applying SQL.
 // A healthy competing opener can progress through an arbitrarily slow chain.
 // Recheck the WAL snapshot between short waits and bound only a stalled writer.
-func migrationWriter(ctx context.Context, conn *sql.Conn, needed int) (tx *sql.Tx, err error) {
-	seen, err := recordedThrough(ctx, conn)
-	if err != nil || seen >= needed {
-		return nil, err
-	}
+func migrationWriter(ctx context.Context, conn *sql.Conn, seen, needed int) (tx *sql.Tx, err error) {
 	defer func() {
 		if restoreErr := setBusyTimeout(context.WithoutCancel(ctx), conn, busyTimeout); restoreErr != nil {
 			if tx != nil {
