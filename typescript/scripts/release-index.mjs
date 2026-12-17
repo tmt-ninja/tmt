@@ -8,8 +8,15 @@ import {
 } from './release-read-retry.mjs';
 import { spawnSync } from 'node:child_process';
 import { compareVersions } from './release-versions.mjs';
-import { createHash } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+} from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readBoundedFile, selectNativeArtifact } from './native-artifact-policy.mjs';
 import { archivePrefix, releasePolicy } from './native-release-policy.mjs';
 import { versionOfTag } from './release-versions.mjs';
@@ -17,6 +24,21 @@ import { versionOfTag } from './release-versions.mjs';
 export const RELEASE_RECORD = 'tmt-release-record.json';
 export const RECORD_LIMIT = 256 * 1024;
 export const POINTER_LIMIT = 16 * 1024;
+/** Detached index signatures (#8009): `<document>.sig`, Core's sidecar format and cap. */
+export const SIGNATURE_SUFFIX = '.sig';
+export const SIGNATURE_LIMIT = 1024;
+export const KEYS_LIMIT = 16 * 1024;
+/** The one secret that holds the signing key; only the index signing steps receive it. */
+export const SIGNING_KEY_ENV = 'TMT_RELEASE_SIGNING_KEY';
+const SIGNATURE_DOMAIN = 'tmt-release-index-v1';
+const SIGNATURE_KINDS = Object.freeze(['record', 'pointer']);
+/** Only the signing preflight uses this kind; Core verifies records and pointers alone. */
+const PREFLIGHT_KIND = 'preflight';
+const PREFLIGHT_MESSAGE = 'tmt release signing preflight\n';
+/** The main-only workflow that proves the signing key before any release signs (#8057). */
+export const SIGNING_PREFLIGHT_WORKFLOW = 'release-signing-preflight.yml';
+const KEY_STATES = Object.freeze(['active', 'standby', 'revoked']);
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const RELEASE_REPOSITORY = 'tmt-ninja/tmt';
 /** Records and pointers published before the org rename (#5137) name this repository; they stay valid. */
 const PREVIOUS_REPOSITORY = 'pj-tmt/tmt';
@@ -154,6 +176,12 @@ export function parseChannelPointer(bytes) {
     typeof pointer.record.sha256 === 'string' && /^[a-f0-9]{64}$/.test(pointer.record.sha256),
     'Release index requires record SHA-256'
   );
+  // Pointers written before signing have no sequence; every signed pointer carries one.
+  assert(
+    !Object.hasOwn(pointer, 'sequence') ||
+      (Number.isSafeInteger(pointer.sequence) && pointer.sequence > 0),
+    'Release index pointer sequence must be a positive safe integer'
+  );
   return pointer;
 }
 
@@ -221,6 +249,205 @@ export function releaseRecordBytes(record) {
   return bytes;
 }
 
+// ---- Index signatures (#8009) -------------------------------------------------------------
+// Core verifies `"tmt-release-index-v1\0" + kind + "\0" + exact bytes` against the keys pinned in
+// `go/internal/adapters/release/index_keys.go`. This side signs, and checks its own signature
+// against that same list before anything is written. There is no unsigned path.
+
+const GO_DIRECTORY = fileURLToPath(new URL('../../go/', import.meta.url));
+const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
+const keyIdOf = (raw) => digest(raw).slice(0, 16);
+const publicKeyOf = (raw) =>
+  createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: base64url(raw) }, format: 'jwk' });
+
+function decodeBase64url(text, length, label) {
+  assert(typeof text === 'string' && BASE64URL.test(text), `${label} is not base64url`);
+  const bytes = Buffer.from(text, 'base64url');
+  assert(
+    bytes.length === length && base64url(bytes) === text,
+    `${label} is not canonical unpadded base64url of ${length} bytes`
+  );
+  return bytes;
+}
+
+export const signaturePath = (file) => `${file}${SIGNATURE_SUFFIX}`;
+
+/** The exact message Core verifies; the kind separates pointer and record signatures. */
+export function indexSignatureMessage(kind, bytes) {
+  assert(SIGNATURE_KINDS.includes(kind) || kind === PREFLIGHT_KIND, 'Unknown index signature kind');
+  return Buffer.concat([Buffer.from(`${SIGNATURE_DOMAIN}\0${kind}\0`), Buffer.from(bytes)]);
+}
+
+/** Core's pinned set: `{schemaVersion:1, keys:[{keyId, state, publicKey (base64url; not on revoked)}]}`. */
+export function parseIndexKeys(bytes) {
+  assert(Buffer.byteLength(bytes) <= KEYS_LIMIT, 'Pinned index key list exceeds its byte cap');
+  const value = JSON.parse(Buffer.from(bytes).toString());
+  assert(
+    object(value) && value.schemaVersion === 1 && Array.isArray(value.keys),
+    'Pinned index key list has an unsupported shape'
+  );
+  const seen = new Set();
+  const keys = value.keys.map((entry) => {
+    assert(object(entry) && KEY_STATES.includes(entry.state), 'Pinned index key state unknown');
+    assert(
+      typeof entry.keyId === 'string' && /^[a-f0-9]{16}$/.test(entry.keyId),
+      'Pinned index key ID is malformed'
+    );
+    assert(!seen.has(entry.keyId), 'Pinned index key list repeats a key');
+    seen.add(entry.keyId);
+    // A revoked entry names only its key ID: it exists to refuse, never to verify.
+    if (entry.state === 'revoked') return Object.freeze({ keyId: entry.keyId, state: 'revoked' });
+    const raw = decodeBase64url(entry.publicKey, 32, 'Pinned index public key');
+    assert.equal(entry.keyId, keyIdOf(raw), 'Pinned index key ID does not match its public key');
+    return Object.freeze({ keyId: entry.keyId, state: entry.state, publicKey: publicKeyOf(raw) });
+  });
+  assert(
+    keys.filter(({ state }) => state === 'active').length <= 1,
+    'Pinned index key list names more than one active key'
+  );
+  return Object.freeze(keys);
+}
+
+/**
+ * Reads Core's pinned key list through its private `go run` tool. `file` is the fixture path the
+ * tooling tests feed with a throwaway key; no workflow passes it.
+ */
+export function readIndexKeys({ file, spawn = spawnSync, env = process.env } = {}) {
+  if (file) return parseIndexKeys(readBoundedFile(file, KEYS_LIMIT));
+  const result = spawn('go', ['run', './cmd/release-index-keys'], {
+    cwd: GO_DIRECTORY,
+    env,
+    encoding: 'utf8',
+    timeout: 300_000,
+    maxBuffer: KEYS_LIMIT,
+  });
+  if (result.error) throw new Error(`Pinned index key tool failed: ${result.error.message}`);
+  assert.equal(
+    result.status,
+    0,
+    `Pinned index key tool failed: ${String(result.stderr ?? '').slice(0, 500)}`
+  );
+  return parseIndexKeys(Buffer.from(result.stdout));
+}
+
+/** Sidecar bytes: one JSON line, `{schemaVersion:1, keyId, signature}`, at most 1 KiB. */
+export function indexSignatureBytes({ keyId, signature }) {
+  const bytes = Buffer.from(
+    `${JSON.stringify({ schemaVersion: 1, keyId, signature: base64url(signature) })}\n`
+  );
+  parseIndexSignature(bytes);
+  return bytes;
+}
+
+export function parseIndexSignature(bytes) {
+  assert(Buffer.byteLength(bytes) <= SIGNATURE_LIMIT, 'Index signature exceeds its byte cap');
+  const value = JSON.parse(Buffer.from(bytes).toString());
+  assert(
+    object(value) &&
+      value.schemaVersion === 1 &&
+      Object.keys(value).sort().join() === 'keyId,schemaVersion,signature',
+    'Index signature has an unsupported shape'
+  );
+  assert(
+    typeof value.keyId === 'string' && /^[a-f0-9]{16}$/.test(value.keyId),
+    'Index signature key ID is malformed'
+  );
+  return { keyId: value.keyId, signature: decodeBase64url(value.signature, 64, 'Index signature') };
+}
+
+/** The local verifier: unknown or revoked keys, wrong kinds and changed bytes all refuse. */
+export function verifyIndexSignature({ kind, bytes, signatureBytes, keys, requireActive = false }) {
+  const { keyId, signature } = parseIndexSignature(signatureBytes);
+  const key = keys.find((entry) => entry.keyId === keyId);
+  assert(key && key.state !== 'revoked', `Index signature key ${keyId} is not trusted`);
+  assert(
+    !requireActive || key.state === 'active',
+    `Index signature key ${keyId} is not the active key`
+  );
+  assert(
+    cryptoVerify(null, indexSignatureMessage(kind, bytes), key.publicKey, signature),
+    `Index ${kind} signature does not verify`
+  );
+  return keyId;
+}
+
+/**
+ * Takes the signing key out of `env` first, so no child process (`gh`, `go`) inherits it, then
+ * holds it only as an in-memory key object. Refuses unless it is the active pinned key, and every
+ * signature it returns has already verified against the pinned list. Errors never carry key text.
+ */
+export function takeIndexSigner({ env = process.env, readKeys }) {
+  const pem = env[SIGNING_KEY_ENV];
+  delete env[SIGNING_KEY_ENV];
+  assert(
+    typeof pem === 'string' && pem.trim() !== '',
+    `${SIGNING_KEY_ENV} is missing; nothing is signed or written`
+  );
+  let privateKey = null;
+  try {
+    // Strictly unencrypted PKCS#8 PEM: no SEC1, OpenSSH, encrypted or concatenated keys.
+    if (
+      /^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PRIVATE KEY-----\r?\n?$/.test(
+        pem.trim() + '\n'
+      )
+    )
+      privateKey = createPrivateKey({ key: pem, format: 'pem', type: 'pkcs8' });
+  } catch {
+    // The parser's message is dropped: it is never allowed near the key text.
+  }
+  assert(
+    privateKey?.asymmetricKeyType === 'ed25519',
+    `${SIGNING_KEY_ENV} is not a PKCS#8 PEM Ed25519 private key; nothing is signed or written`
+  );
+  const keys = readKeys();
+  const keyId = keyIdOf(
+    Buffer.from(createPublicKey(privateKey).export({ format: 'jwk' }).x, 'base64url')
+  );
+  assert(
+    keys.find((entry) => entry.keyId === keyId)?.state === 'active',
+    `Signing key ${keyId} is not the active pinned index key; nothing is signed or written`
+  );
+  return Object.freeze({
+    keyId,
+    keys,
+    sign(kind, bytes) {
+      const signature = cryptoSign(null, indexSignatureMessage(kind, bytes), privateKey);
+      const signatureBytes = indexSignatureBytes({ keyId, signature });
+      verifyIndexSignature({ kind, bytes, signatureBytes, keys, requireActive: true });
+      return signatureBytes;
+    },
+  });
+}
+
+/**
+ * The signing preflight (#8057): proves that this job received the active pinned key by signing a
+ * fixed message under the `preflight` kind, which no record or pointer verification accepts, and
+ * verifying it. Returns only the key ID; the signature is discarded.
+ */
+export function signingPreflight({ env = process.env, readKeys = () => readIndexKeys() } = {}) {
+  const signer = takeIndexSigner({ env, readKeys });
+  signer.sign(PREFLIGHT_KIND, Buffer.from(PREFLIGHT_MESSAGE));
+  return signer.keyId;
+}
+
+/**
+ * Release signing refuses until the latest completed run of the signing preflight on main
+ * succeeded. `latestRun` is that run as the Actions API lists it, or undefined.
+ */
+export function requireSigningPreflight(latestRun) {
+  assert(
+    latestRun?.conclusion === 'success' &&
+      latestRun.status === 'completed' &&
+      latestRun.head_branch === 'main' &&
+      latestRun.event === 'workflow_dispatch' &&
+      latestRun.path === `.github/workflows/${SIGNING_PREFLIGHT_WORKFLOW}`,
+    `The latest completed ${SIGNING_PREFLIGHT_WORKFLOW} run on main did not succeed` +
+      (latestRun?.html_url ? ` (${latestRun.html_url})` : ' (none found)') +
+      '; nothing is signed or written'
+  );
+  return latestRun.html_url;
+}
+
 /** Compare every required field with fresh verified local bytes; additive fields remain allowed. */
 export function verifyReleaseRecord({ recordBytes, ...input }) {
   const actual = parseReleaseRecord(recordBytes);
@@ -248,8 +475,15 @@ export function verifyReleaseRecord({ recordBytes, ...input }) {
   return actual;
 }
 
-/** A pointer binds the exact record bytes that publication verification checked. */
-export function channelPointer(recordBytes, { bootstrap = false } = {}) {
+/**
+ * A pointer binds the exact record bytes that publication verification checked. `sequence` is the
+ * previous pointer's plus one, so Core can refuse a replayed older pointer.
+ */
+export function channelPointer(recordBytes, { bootstrap = false, sequence } = {}) {
+  assert(
+    Number.isSafeInteger(sequence) && sequence > 0,
+    'Release index pointer requires a positive sequence'
+  );
   const record = parseReleaseRecord(recordBytes);
   return parseChannelPointer(
     JSON.stringify({
@@ -258,6 +492,7 @@ export function channelPointer(recordBytes, { bootstrap = false } = {}) {
       channel: record.version.includes('-alpha.') ? 'alpha' : 'stable',
       version: record.version,
       tag: record.tag,
+      sequence,
       record: {
         url: bootstrap
           ? `${INDEX_BASE}records/${record.tag}.json`
@@ -291,12 +526,19 @@ function pointerOrder(currentBytes, wanted) {
   return order;
 }
 
-/** Only captured-parent, non-force commits may update this already initialized branch. */
-export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep }) {
-  const pointer = channelPointer(recordBytes, { bootstrap });
-  const pointerPath = `channels/${pointer.product}/${pointer.channel}.json`;
-  const recordPath = `records/${pointer.tag}.json`;
-  const pointerBytes = Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`);
+/**
+ * Only captured-parent, non-force commits may update this already initialized branch. Every pointer
+ * (and a bootstrap record) is written together with its verified `.sig` in the same commit, and
+ * the pointer's `sequence` is read from the same captured tip, so a raced cut re-reads and re-signs.
+ */
+export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep, signer }) {
+  assert(
+    typeof signer?.sign === 'function',
+    'Release index writes need the index signer; nothing is written unsigned'
+  );
+  const wanted = channelPointer(recordBytes, { bootstrap, sequence: 1 });
+  const pointerPath = `channels/${wanted.product}/${wanted.channel}.json`;
+  const recordPath = `records/${wanted.tag}.json`;
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     const tip = api.readTip();
     const current = api.readFile(tip.sha, pointerPath, POINTER_LIMIT);
@@ -309,13 +551,24 @@ export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep 
           'Historical index record is immutable'
         );
     }
-    const order = pointerOrder(current, pointer);
+    const order = pointerOrder(current, wanted);
     if (bootstrap && order === 0)
       assert(existingRecord !== null, 'Bootstrap pointer has no record');
     if (order >= 0) return { changed: false, tip: tip.sha, path: pointerPath, attempts: attempt };
-    const entries = [{ path: pointerPath, bytes: pointerBytes }];
+    const sequence = (current === null ? 0 : (parseChannelPointer(current).sequence ?? 0)) + 1;
+    const pointer = channelPointer(recordBytes, { bootstrap, sequence });
+    const pointerBytes = Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`);
+    // Signing verifies its own signature against the pinned keys before anything is written.
+    const pointerSignature = signer.sign('pointer', pointerBytes);
+    const entries = [
+      { path: pointerPath, bytes: pointerBytes },
+      { path: signaturePath(pointerPath), bytes: pointerSignature },
+    ];
     if (bootstrap && existingRecord === null)
-      entries.push({ path: recordPath, bytes: Buffer.from(recordBytes) });
+      entries.push(
+        { path: recordPath, bytes: Buffer.from(recordBytes) },
+        { path: signaturePath(recordPath), bytes: signer.sign('record', recordBytes) }
+      );
     const commit = api.createCommit(tip, entries);
     const outcome = api.advance(commit);
     if (outcome === 'race') continue;
@@ -326,7 +579,7 @@ export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep 
       () => {
         const tip = api.readTip();
         const readback = api.readFile(tip.sha, pointerPath, POINTER_LIMIT);
-        const observedOrder = readback === null ? null : pointerOrder(readback, pointer);
+        const observedOrder = readback === null ? null : pointerOrder(readback, wanted);
         if (observedOrder === null || observedOrder < 0) {
           process.stderr.write(`Index pointer readback tip=${tip.sha} order=${observedOrder}\n`);
           try {
@@ -341,18 +594,24 @@ export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep 
           observedOrder > 0 || Buffer.from(readback).equals(pointerBytes),
           'Index pointer readback bytes failed'
         );
-        return tip;
+        return { tip, ours: observedOrder === 0 };
       },
       { label: 'Index pointer readback', sleep, retryIf: (failure) => failure === staleFailure }
     );
-    if (bootstrap) {
-      const bytes = api.readFile(observed.sha, recordPath, RECORD_LIMIT);
-      assert(
-        bytes !== null && Buffer.from(bytes).equals(Buffer.from(recordBytes)),
-        'Index record readback failed'
+    const readbackEquals = (file, bytes, limit, message) => {
+      const stored = api.readFile(observed.tip.sha, file, limit);
+      assert(stored !== null && Buffer.from(stored).equals(Buffer.from(bytes)), message);
+    };
+    if (observed.ours)
+      readbackEquals(
+        signaturePath(pointerPath),
+        pointerSignature,
+        SIGNATURE_LIMIT,
+        'Index pointer signature readback failed'
       );
-    }
-    return { changed: true, tip: observed.sha, path: pointerPath, attempts: attempt };
+    if (bootstrap)
+      readbackEquals(recordPath, recordBytes, RECORD_LIMIT, 'Index record readback failed');
+    return { changed: true, tip: observed.tip.sha, path: pointerPath, attempts: attempt };
   }
   throw new Error('Release index non-force race budget exhausted (5 attempts)');
 }
@@ -431,7 +690,9 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, s
     },
     readFile(tip, file, limit) {
       assert(
-        /^channels\/[a-z-]+\/(alpha|stable)\.json$|^records\/[a-z0-9.-]+\.json$/.test(file),
+        /^channels\/[a-z-]+\/(alpha|stable)\.json(\.sig)?$|^records\/[a-z0-9.-]+\.json(\.sig)?$/.test(
+          file
+        ),
         'Index path outside allowed documents'
       );
       const response = request(`contents/${file}?ref=${sha(tip)}`);
@@ -490,4 +751,15 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, s
       );
     },
   };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    if (process.argv.length !== 3 || process.argv[2] !== 'preflight')
+      throw new Error('Usage: release-index.mjs preflight');
+    process.stdout.write(`${signingPreflight()} ok\n`);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
 }

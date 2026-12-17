@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ import {
   runReleaseRehearsal,
   selectReleaseRehearsal,
 } from '../../scripts/release-rehearsal.mjs';
+import { parseIndexKeys, verifyIndexSignature } from '../../scripts/release-index.mjs';
+import { writeRecordFixture } from '../support/release-record-fixture.js';
 
 const map = componentMap();
 const all = ['cli', 'colab', 'digest', 'driver-herdr', 'ops', 'remote'];
@@ -324,5 +327,67 @@ describe('shared release runtime proof contracts (#6052)', () => {
     );
     expect(runtime).toContain("assertRemoteCommands(run(['--help']), subject)");
     expect(runtime).toContain('assertColabReferences(colabSkill, colabReferences, subject)');
+  });
+});
+
+describe('release-index signing rehearsal (#8009)', () => {
+  it('signs a bundle with a throwaway key, accepts both sidecars and records every refusal', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'index-signing-'));
+    try {
+      const bundle = path.join(root, 'bundle');
+      writeRecordFixture(bundle, 'colab', 'tmt-colab-v0.1.0-alpha.3');
+      const output = path.join(root, 'signed');
+      const summary = path.join(root, 'summary.md');
+      const stderr = { text: '', write: (text: string) => (stderr.text += text) };
+      runReleaseRehearsal(['sign', 'colab', bundle, output, 'a'.repeat(40)], {
+        cwd: fileURLToPath(new URL('../../../', import.meta.url)),
+        stdout: { write: () => true } as never,
+        stderr: stderr as never,
+        summaryFile: summary,
+      });
+      const report = JSON.parse(readFileSync(path.join(output, 'signing-rehearsal.json'), 'utf8'));
+      expect(report).toMatchObject({
+        product: 'colab',
+        tag: 'tmt-colab-v0.1.0-alpha.3',
+        sequence: 1,
+      });
+      expect(report.accepted.map(({ check }: { check: string }) => check)).toEqual([
+        'record',
+        'pointer',
+        'preflight',
+      ]);
+      // The rehearsal asserts the real workflows' key placement before it signs anything.
+      expect(stderr.text).toContain(
+        '- key step: native-release.yml / publish / Sign the release record (top-level, environment: release)'
+      );
+      expect(report.refused.map(({ check }: { check: string }) => check)).toEqual([
+        'tampered pointer bytes',
+        'tampered record bytes',
+        'pointer signature as record',
+        'wrong key',
+        'missing signing key',
+        'unpinned signing key',
+      ]);
+      // Only public material leaves the process: the signed documents verify with the published key.
+      const keys = parseIndexKeys(readFileSync(path.join(output, 'index-keys.json')));
+      expect(keys.map(({ keyId }) => keyId)).toEqual([report.keyId]);
+      for (const [kind, file] of [
+        ['record', 'tmt-release-record.json'],
+        ['pointer', 'channels/colab/alpha.json'],
+      ] as const)
+        expect(
+          verifyIndexSignature({
+            kind,
+            bytes: readFileSync(path.join(output, file)),
+            signatureBytes: readFileSync(path.join(output, `${file}.sig`)),
+            keys,
+          })
+        ).toBe(report.keyId);
+      const written = spawnSync('grep', ['-rl', 'PRIVATE KEY', output], { encoding: 'utf8' });
+      expect(written.stdout).toBe('');
+      expect(readFileSync(summary, 'utf8')).toContain('refused: wrong key');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

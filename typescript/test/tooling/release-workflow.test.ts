@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { PROOF_FILES } from '../../scripts/release-upgrade.mjs';
 import { checkReleaseParity } from '../../scripts/release-parity.mjs';
+import {
+  checkSigningKeyPlacement,
+  readGithubYaml,
+  SIGNING_KEY_PRESENCE,
+  SIGNING_KEY_STEPS,
+} from '../../scripts/release-rehearsal.mjs';
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (relative: string) => readFileSync(path.join(repository, relative), 'utf8');
@@ -416,6 +422,9 @@ describe('independent release-tag concurrency guard', () => {
       } else if (file === 'release-index-bootstrap.yml') {
         // Historical pointer writes are serialized; this workflow publishes no release.
         expect(groups).toEqual(['release-index-bootstrap']);
+      } else if (file === 'release-signing-preflight.yml') {
+        // One preflight at a time; it signs only a fixed test message and publishes nothing.
+        expect(groups).toEqual(['release-signing-preflight']);
       } else if (file === 'release-retention.yml') {
         // One retention plan at a time; it publishes nothing and deletes no tag.
         expect(groups).toEqual(['release-retention']);
@@ -869,6 +878,7 @@ describe('per-tag release run (native-release.yml)', () => {
       'attach',
       'bundle',
       'check',
+      'decide',
       'gates',
       'plan',
       'publish',
@@ -1045,11 +1055,12 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
       expect(text).not.toMatch(/draft=false|--draft=false/);
     }
     const callers = (command: string) =>
-      [...jobs(bundle)]
+      [...jobs(run), ...jobs(bundle)]
         .filter(([, text]) => text.includes(`release-publish.mjs ${command}`))
         .map(([name]) => name);
     expect(callers('publish')).toEqual(['publish']);
-    expect(callers('verify')).toEqual(['published']);
+    // The index job re-verifies the published release in its own download directory.
+    expect(callers('verify')).toEqual(['published', 'release-index']);
   });
 
   it('cross-compiles every target in one uncached Linux job (#8028)', () => {
@@ -1344,7 +1355,7 @@ describe('shared prepare pipeline and release rehearsal', () => {
       /secrets\.|environment:|gh release|workflow_run|repository_dispatch/
     );
     expect(rehearsal).not.toMatch(/native-release\.yml|native-release-bundle\.yml#|release\.yml/);
-    expect([...jobs(rehearsal).keys()]).toEqual(['changes', 'prepare']);
+    expect([...jobs(rehearsal).keys()]).toEqual(['changes', 'prepare', 'signing']);
     expect(rehearsal).not.toContain('merge_group');
     expect(rehearsal).not.toContain('pull_request');
     expect(rehearsal).toMatch(
@@ -1558,7 +1569,7 @@ describe('main-push release rehearsal (release-rehearsal.yml)', () => {
 describe('publication gates (native-release-bundle.yml)', () => {
   const gates = job(bundle, 'gates');
   const upgradeJob = job(bundle, 'upgrade');
-  const finish = job(bundle, 'publish');
+  const finish = job(bundle, 'decide');
 
   it('runs the gates for a draft that was just attached, a complete draft awaiting publication, or a held draft whose hold is released', () => {
     expect(gates).toContain('needs: [check, attach]');
@@ -1617,57 +1628,101 @@ describe('publication gates (native-release-bundle.yml)', () => {
     for (const [name, text] of [
       ['gates', gates],
       ['upgrade', upgradeJob],
-      ['publish', finish],
-      ['published', job(bundle, 'published')],
-      ['smoke', job(bundle, 'smoke')],
+      ['decide', finish],
+      ['publish', job(run, 'publish')],
+      ['published', job(run, 'published')],
+      ['smoke', job(run, 'smoke')],
     ]) {
       expect(text, name).toContain('!cancelled()');
     }
     for (const name of ['prepare', 'attach']) {
-      expect(job(bundle, name), name).not.toMatch(/needs:[^\n]*\b(finish|publish|published)\b/);
+      expect(job(bundle, name), name).not.toMatch(
+        /needs:[^\n]*\b(finish|decide|publish|published)\b/
+      );
     }
   });
 });
 
-describe('publication (native-release-bundle.yml)', () => {
-  const publish = job(bundle, 'publish');
-  const published = job(bundle, 'published');
+describe('publication (native-release.yml)', () => {
+  const decide = job(bundle, 'decide');
+  const publish = job(run, 'publish');
+  const published = job(run, 'published');
   const indexJob = job(run, 'release-index');
+  const condition = (text: string) => /^ {4}if: \$\{\{ (.+) \}\}$/m.exec(text)![1];
+  const evaluate = (expression: string, values: Record<string, string>) =>
+    new Function(
+      ...Object.keys(values).map((key) => key.replace(/\W/g, '_')),
+      `return (${Object.keys(values)
+        .sort((a, b) => b.length - a.length)
+        .reduce(
+          (text, key) => text.split(key).join(key.replace(/\W/g, '_')),
+          expression.replace(/!cancelled\(\)/g, 'true')
+        )});`
+    )(...Object.values(values));
 
-  it('publishes only after finish ran and held nothing, never for a bundle prepared without a draft', () => {
-    expect(publish).toContain('published: ${{ steps.publish.outcome }}');
-    expect(publish).toMatch(
+  it('decides in the bundle and reports only a cleared, unheld draft to the caller', () => {
+    expect(bundle).toContain('value: ${{ jobs.decide.outputs.cleared }}');
+    expect(decide).toContain(
+      "cleared: ${{ steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}"
+    );
+    expect(decide).toMatch(
       /- name: Hold the draft, or report that every gate passed\n {8}id: finish\n/
     );
-    const mutation = publish.slice(publish.indexOf('        id: publish'));
-    expect(publish.indexOf('        id: publish')).toBeGreaterThan(
-      publish.indexOf('        id: finish')
+    // Nothing after the decision runs in the reusable bundle: it never receives the release
+    // Environment's secrets (#2496, #8057).
+    expect(bundle).not.toMatch(/environment:|secrets\.|sign-record|release-publish\.mjs/);
+    expect([...jobs(bundle).keys()].slice(-1)).toEqual(['decide']);
+  });
+
+  it('signs then publishes in one top-level release job, only for a cleared draft of a successful bundle', () => {
+    expect(publish).toContain('needs: [plan, bundle]');
+    expect(publish).toContain('matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}');
+    expect(publish).toMatch(/^ {4}environment: release$/m);
+    expect(publish).toContain('published: ${{ steps.publish.outcome }}');
+    const selected = (plan: string, result: string, cleared: string) =>
+      evaluate(condition(publish), {
+        'needs.plan.result': plan,
+        'needs.bundle.result': result,
+        'needs.bundle.outputs.cleared': cleared,
+      });
+    expect(selected('success', 'success', 'true')).toBe(true);
+    for (const [plan, result, cleared] of [
+      ['success', 'success', 'false'], // held
+      ['success', 'success', ''], // tagless preparation: no decision
+      ['success', 'failure', 'true'],
+      ['failure', 'skipped', ''],
+    ])
+      expect(selected(plan, result, cleared)).toBe(false);
+    // Publication follows signing in the same job: a failed signature stops the job before it.
+    expect(publish.indexOf('        id: sign\n')).toBeGreaterThan(0);
+    expect(publish.indexOf('        id: publish\n')).toBeGreaterThan(
+      publish.indexOf('        id: sign\n')
     );
-    expect(mutation).toContain(
-      "if: ${{ !cancelled() && inputs.tag != '' && steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}"
+    expect(publish).not.toMatch(/^ {8}if:|continue-on-error|always\(\)/m);
+    expect(publish).toContain(
+      'release-draft-assets.mjs sign-record --product "$PRODUCT" --tag "$RELEASE_TAG"'
     );
-    expect(mutation).toContain(
+    expect(publish).toContain(
       'node typescript/scripts/release-publish.mjs publish --product "$PRODUCT" --tag "$RELEASE_TAG"'
     );
   });
 
-  it("publishes on main's code with only contents write and Colab workflow read", () => {
+  it("publishes on main's code with only contents write and actions read", () => {
     expect(publish).toMatch(
-      /^ {4}permissions:\n {6}contents: write\n {6}actions: read\n {4}outputs:/m
+      /^ {4}permissions:\n(?: {6}#[^\n]*\n)* {6}contents: write\n {6}actions: read\n {4}outputs:/m
     );
-    expect(publish).toContain('persist-credentials: false\n          fetch-depth: 0');
+    expect(publish).toContain('persist-credentials: false');
     expect(publish).not.toMatch(/^ {10}ref:/m);
-    expect(publish.match(/pnpm.*/g)).toEqual(['pnpm install --frozen-lockfile --ignore-scripts']);
-    expect(publish).not.toMatch(/cargo|download-artifact/);
+    expect(publish).not.toMatch(/pnpm|cargo|download-artifact/);
   });
 
   it('checks the published release after it was published, and reports a failure as an issue', () => {
-    expect(published).toContain('needs: publish');
+    expect(published).toContain('needs: [plan, publish]');
     expect(published).toContain(
       "if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published == 'success' }}"
     );
     expect(published).toMatch(
-      /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:/m
+      /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}outputs:/m
     );
     expect(published).not.toMatch(/^ {10}ref:/m);
     expect(published).toContain('persist-credentials: false');
@@ -1675,46 +1730,40 @@ describe('publication (native-release-bundle.yml)', () => {
     expect(published).toContain(
       'release-publish.mjs verify --product "$PRODUCT" --tag "$RELEASE_TAG"'
     );
+    expect(published).toContain('RELEASE_TAG: ${{ matrix.tag }}');
     expect(published).toContain('--directory "$RUNNER_TEMP/published"');
     expect(published).toContain(
       '--run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"'
     );
   });
-  it('indexes only verified publication after the bundle completes smoke and Project dispatch', () => {
-    expect(bundle).toContain('value: ${{ jobs.published.outputs.published }}');
+  it('indexes only verified publication after smoke and Project dispatch', () => {
     expect(published).toContain('published: ${{ steps.verify.outputs.published }}');
     expect(published.indexOf('echo "published=true" >> "$GITHUB_OUTPUT"')).toBeGreaterThan(
       published.indexOf('release-publish.mjs verify')
     );
-    expect(indexJob).toContain('needs: [plan, bundle]');
+    expect(indexJob).toContain('needs: [plan, published, project-release]');
     expect(indexJob).toContain('matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}');
     expect(indexJob).toContain('RELEASE_TAG: ${{ matrix.tag }}');
     expect(indexJob).toContain('timeout-minutes: 15');
     expect(indexJob).toMatch(
       /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:/m
     );
-    const condition = /^ {4}if: \$\{\{ (.+) \}\}$/m.exec(indexJob)![1];
-    const selected = (plan: string, bundleResult: string, publication: string) =>
-      new Function(
-        'plan',
-        'bundleResult',
-        'publication',
-        `return (${condition
-          .replace(/!cancelled\(\)/g, 'true')
-          .replace(/needs\.plan\.result/g, 'plan')
-          .replace(/needs\.bundle\.result/g, 'bundleResult')
-          .replace(/needs\.bundle\.outputs\.published/g, 'publication')});`
-      )(plan, bundleResult, publication);
-    expect(selected('success', 'success', 'true')).toBe(true);
-    for (const [plan, result, publication] of [
-      ['success', 'success', ''], // held/tagless: the Published verifier never ran
-      ['success', 'failure', 'true'],
-      ['failure', 'skipped', ''],
+    const selected = (plan: string, publication: string, project: string) =>
+      evaluate(condition(indexJob), {
+        'needs.plan.result': plan,
+        'needs.published.outputs.published': publication,
+        'needs.project-release.result': project,
+      });
+    expect(selected('success', 'true', 'success')).toBe(true);
+    for (const [plan, publication, project] of [
+      ['success', '', 'skipped'], // held/tagless: the Published verifier never ran
+      ['success', 'true', 'failure'], // smoke or Project dispatch failed
+      ['success', 'true', 'skipped'],
+      ['failure', '', 'skipped'],
     ])
-      expect(selected(plan, result, publication)).toBe(false);
-    expect(job(bundle, 'smoke')).toContain('needs: published');
-    expect(job(bundle, 'project-release')).toContain('needs: [published, smoke]');
-    expect(bundle).not.toContain('release-publish.mjs index');
+      expect(selected(plan, publication, project)).toBe(false);
+    expect(job(run, 'smoke')).toContain('needs: [plan, published]');
+    expect(job(run, 'project-release')).toContain('needs: [published, smoke]');
   });
 
   it('fails visibly on a non-main ref or missing App credentials before token creation', () => {
@@ -1778,8 +1827,9 @@ describe('public install smoke (native-release-smoke.yml)', () => {
   const upgrade = read('.github/workflows/native-release-upgrade.yml');
 
   it('is called after the published release was checked, and can be run by hand for a published tag', () => {
-    const caller = job(bundle, 'smoke');
-    expect(caller).toContain('needs: published');
+    const caller = job(run, 'smoke');
+    expect(caller).toContain('needs: [plan, published]');
+    expect(caller).toContain('tag: ${{ matrix.tag }}');
     expect(caller).toContain("if: ${{ !cancelled() && needs.published.result == 'success' }}");
     expect(caller).toContain('uses: ./.github/workflows/native-release-smoke.yml');
     expect(caller).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}issues: write\n/m);
@@ -1925,10 +1975,10 @@ describe('the release run releases a hold (native-release.yml)', () => {
     );
   });
 
-  it('grants the pipeline what its gates, its publication and its failure issue need and nothing more', () => {
+  it('grants the pipeline what its gates and decision need and nothing more', () => {
     const bundleJob = job(run, 'bundle');
     expect(bundleJob).toMatch(
-      /permissions:\n(?: {6}#[^\n]*\n)* {6}contents: write\n {6}actions: write\n {6}pull-requests: read\n {6}checks: read\n {6}issues: write\n/
+      /permissions:\n(?: {6}#[^\n]*\n)* {6}contents: write\n {6}actions: read\n {6}pull-requests: read\n {6}checks: read\n {4}uses:/
     );
   });
 });
@@ -1968,7 +2018,7 @@ describe('held release rerun workflow boundary', () => {
   it('passes rerun through the planner, bundle and all gates without a skip', () => {
     expect(run).toContain("rerun: ${{ inputs.rerun != '' && inputs.rerun == matrix.tag }}");
     expect(job(bundle, 'gates')).toContain('--rerun');
-    expect(job(bundle, 'publish')).toContain('--rerun-gate "$RERUN_GATE"');
+    expect(job(bundle, 'decide')).toContain('--rerun-gate "$RERUN_GATE"');
     expect(job(bundle, 'upgrade')).toContain('current-tooling: ${{ inputs.rerun }}');
   });
   it('runs main tooling while keeping release source expectations separate', () => {
@@ -1987,7 +2037,7 @@ describe('held release rerun workflow boundary', () => {
 });
 
 describe('post-publication Project reconciliation', () => {
-  const dispatch = job(bundle, 'project-release');
+  const dispatch = job(run, 'project-release');
   it('waits for read-back and all smoke jobs, requiring successful smoke after authenticated failures', () => {
     expect(dispatch).toContain('needs: [published, smoke]');
     expect(dispatch).toContain(
@@ -2007,13 +2057,13 @@ describe('post-publication Project reconciliation', () => {
       /checkout|secrets\.|contents:|pull-requests:|issues:|environment:/
     );
     expect(
-      [...jobs(bundle)]
+      [...jobs(run), ...jobs(bundle)]
         .filter(([, text]) => /^ {6}actions: write$/m.test(text))
         .map(([name]) => name)
     ).toEqual(['project-release']);
     // Only the Project dispatch job needs actions:write after deferred smoke retry removal.
-    expect(job(bundle, 'smoke')).toContain('uses: ./.github/workflows/native-release-smoke.yml');
-    expect(job(bundle, 'smoke')).not.toContain('actions: write');
+    expect(job(run, 'smoke')).toContain('uses: ./.github/workflows/native-release-smoke.yml');
+    expect(job(run, 'smoke')).not.toContain('actions: write');
     expect(job(smokeWorkflow, 'smoke')).not.toContain('actions: write');
     expect(job(smokeWorkflow, 'report')).not.toContain('actions: write');
     expect(smokeWorkflow).not.toContain('retry-dispatch');
@@ -2413,5 +2463,124 @@ describe('cli release version source (#6938, phase 2)', () => {
     );
     // The injected checkout's version still has to match the draft tag.
     expect(step).toContain('if [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" != "$tag" ]; then');
+  });
+});
+
+describe('release signing key scope (#8009, #8057)', () => {
+  const SECRET = 'TMT_RELEASE_SIGNING_KEY';
+  const github = readGithubYaml(repository);
+  const preflight = github['workflows/release-signing-preflight.yml'];
+
+  it('reaches exactly three steps, each in a top-level release job of a non-reusable workflow', () => {
+    expect(SIGNING_KEY_STEPS).toEqual([
+      ['native-release.yml', 'publish', 'Sign the release record'],
+      ['native-release.yml', 'release-index', 'Advance the verified release index'],
+      ['release-signing-preflight.yml', 'preflight', 'Sign and verify the preflight message'],
+    ]);
+    expect(
+      checkSigningKeyPlacement(github)
+        .map((entry) => entry.join(' / '))
+        .sort()
+    ).toEqual(SIGNING_KEY_STEPS.map((entry) => entry.join(' / ')).sort());
+    expect(Object.keys(github)).toContain('actions/setup-go-toolchain/action.yml');
+  });
+
+  it('fails on a reference in a workflow_call workflow, an action, a non-release job or any extra use', () => {
+    const env = `          ${SECRET}: \${{ secrets.${SECRET} }}`;
+    const change = (file: string, edit: (text: string) => string) => () =>
+      checkSigningKeyPlacement({ ...github, [file]: edit(github[file]) });
+    const bundleFile = 'workflows/native-release-bundle.yml';
+    const reusableStep = `      - name: Sign the release record\n        env:\n${env}\n        run: true\n`;
+    // #8049's placement: a release-Environment job of the reusable bundle.
+    expect(
+      change(bundleFile, (text) => text.replace('    steps:\n', `    steps:\n${reusableStep}`))
+    ).toThrow('a workflow_call workflow never receives');
+    expect(
+      change('actions/setup-go-toolchain/action.yml', (text) => `${text}\n# x\n    env:\n${env}\n`)
+    ).toThrow('only a top-level workflow job');
+    expect(
+      change('workflows/native-release.yml', (text) =>
+        text.replace(
+          '\n    environment: release\n    runs-on: ubuntu-24.04\n    timeout-minutes: 20',
+          '\n    runs-on: ubuntu-24.04\n    timeout-minutes: 20'
+        )
+      )
+    ).toThrow('publish is not a release-Environment job');
+    expect(
+      change('workflows/native-release.yml', (text) =>
+        text.replace(
+          '          RELEASE_TAG: ${{ matrix.tag }}\n        run: node',
+          `          RELEASE_TAG: \${{ matrix.tag }}\n${env}\n        run: node`
+        )
+      )
+    ).toThrow('outside the signing steps');
+    expect(
+      change('workflows/release-signing-preflight.yml', (text) =>
+        text.replace('release-index.mjs preflight', `release-index.mjs preflight "$${SECRET}"`)
+      )
+    ).toThrow('beyond its env and presence check');
+    expect(
+      change('workflows/release-signing-preflight.yml', (text) =>
+        text.replace(/ {10}if \[ -z [\s\S]*? {10}fi\n/, '')
+      )
+    ).toThrow('does not start with the signing key presence check');
+    expect(
+      change('workflows/native-release.yml', (text) => text.replace(env, '          OTHER: x'))
+    ).toThrow('not exactly');
+    expect(change(bundleFile, (text) => `${text}\n    secrets: inherit\n`)).toThrow(
+      'secrets: inherit'
+    );
+  });
+
+  it('checks presence without printing the key, and never uses a fixture key list', () => {
+    for (const [file, text] of Object.entries(github)) {
+      expect(text, file).not.toMatch(/secrets\[/);
+      // The fixture-only key list belongs to tests and the rehearsal's in-process signer.
+      expect(text, file).not.toContain('--index-keys');
+      for (const line of text
+        .split('\n')
+        .filter((row) => row.includes(`$${SECRET}`) || row.includes(`\${${SECRET}`)))
+        expect(SIGNING_KEY_PRESENCE.split('\n'), `${file}: ${line}`).toContain(line);
+    }
+    const command = SIGNING_KEY_PRESENCE.split('\n')
+      .slice(1)
+      .map((line) => line.replace(/^ {10}/, ''))
+      .join('\n');
+    for (const [value, status] of [
+      ['', 1],
+      ['-----BEGIN PRIVATE KEY-----\n', 0],
+    ] as const) {
+      const result = spawnSync('bash', ['-e', '-c', command], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, [SECRET]: value },
+      });
+      expect(result.status).toBe(status);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe(
+        status ? `${SECRET} is empty in this job; nothing is signed or written.\n` : ''
+      );
+    }
+  });
+
+  it('runs the preflight on main only, by owner dispatch, printing only the key ID and ok', () => {
+    expect(preflight).toMatch(/^on:\n {2}workflow_dispatch:\n\n/m);
+    expect(preflight).toMatch(/^permissions:\n {2}contents: read$/m);
+    expect(preflight).not.toMatch(/: write$/m);
+    expect([...jobs(preflight).keys()]).toEqual(['preflight']);
+    const steps = job(preflight, 'preflight');
+    expect(steps).toMatch(/^ {4}environment: release$/m);
+    expect(steps.indexOf('if [ "$GITHUB_REF" != refs/heads/main ]; then')).toBeLessThan(
+      steps.indexOf('uses: actions/checkout@v4')
+    );
+    expect(steps).toContain('node typescript/scripts/release-index.mjs preflight\n');
+    expect(steps).not.toMatch(/upload-artifact|GITHUB_STEP_SUMMARY|GITHUB_OUTPUT|GH_TOKEN/);
+  });
+
+  it('refuses release signing until the latest completed preflight on main succeeded', () => {
+    const publish = job(run, 'publish');
+    expect(publish).toMatch(/^ {6}actions: read$/m);
+    expect(read('typescript/scripts/release-draft-assets.mjs')).toMatch(
+      /const preflight = requireSigningPreflight\(api\.latestPreflightRun\(\)\);[\s\S]*signDraftRecord\(/
+    );
   });
 });

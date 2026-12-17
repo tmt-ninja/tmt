@@ -122,14 +122,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
-      # Granted to the jobs of the called workflow that upload to the draft, publish it, read its
-      # commit and open an issue for a failed check of the published release.
-      # Only the called Project dispatch job requests actions: write.
+      # Granted to the jobs of the called workflow that upload to the draft, hold it, read its
+      # commit's checks and the Colab dispatch. Publication and everything after it are below.
       contents: write
-      actions: write
+      actions: read
       pull-requests: read
       checks: read
-      issues: write
     uses: ./.github/workflows/native-release-bundle.yml
     with:
       product: ${{ inputs.product }}
@@ -139,12 +137,149 @@ jobs:
       hold: ${{ inputs.hold != '' && inputs.hold == matrix.tag }}
       rerun: ${{ inputs.rerun != '' && inputs.rerun == matrix.tag }}
 
-  # Environment secrets belong to a top-level job, never the reusable bundle.
-  # Its successful bundle already completed smoke and dispatched Project reconciliation.
+  # The `release` Environment's secrets reach only top-level jobs of this triggering workflow, never
+  # the reusable bundle (#2496, #8057). TMT_RELEASE_SIGNING_KEY (#8009) reaches exactly two steps
+  # here, each the only key step of its `release` job: 'Sign the release record' below, because the
+  # record's .sig must be attached before publication (an immutable release takes no later assets),
+  # and 'Advance the verified release index', because the pointer's sequence is read from the
+  # index tip at write time. `release-signing-preflight.yml` holds the third and last reference.
+  # Signing refuses until that preflight's latest completed run on main succeeded.
+  publish:
+    name: Sign and publish ${{ matrix.tag }}
+    needs: [plan, bundle]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.bundle.result == 'success' && needs.bundle.outputs.cleared == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      # Drafts are visible only to a token that can push; actions: read finds the preflight run.
+      contents: write
+      actions: read
+    outputs:
+      published: ${{ steps.publish.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Set up Go for the pinned index key list
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      # The only step of this job that receives the signing key. It refuses unless the latest
+      # completed signing preflight on main succeeded, signs the draft's stored record after
+      # checking it against the draft, verifies its own signature against the keys pinned in
+      # `go/internal/adapters/release/index_keys.go` and attaches `tmt-release-record.json.sig`.
+      # Any failure attaches nothing and the draft stays unpublished.
+      - name: Sign the release record
+        id: sign
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          RELEASE_TAG: ${{ matrix.tag }}
+          TMT_RELEASE_SIGNING_KEY: ${{ secrets.TMT_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "${TMT_RELEASE_SIGNING_KEY:-}" ]; then
+            echo 'TMT_RELEASE_SIGNING_KEY is empty in this job; nothing is signed or written.' >&2
+            exit 1
+          fi
+          node typescript/scripts/release-draft-assets.mjs sign-record --product "$PRODUCT" --tag "$RELEASE_TAG" \
+            --directory "$RUNNER_TEMP/record-signature"
+      - name: Publish the draft under the product's policy
+        id: publish
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          RELEASE_TAG: ${{ matrix.tag }}
+        run: node typescript/scripts/release-publish.mjs publish --product "$PRODUCT" --tag "$RELEASE_TAG"
+
+  # A published release cannot be rolled back, so a failed check opens an issue and fails the run
+  # for the owner; it does not stop later drafts, whose own gates decide (the immutability gate
+  # holds them while the newest published release is not immutable).
+  published:
+    name: Check the published ${{ matrix.tag }}
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      published: ${{ steps.verify.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Check immutability, flags, tag and attestation of the published release
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          RELEASE_TAG: ${{ matrix.tag }}
+        run: |
+          node typescript/scripts/release-publish.mjs verify --product "$PRODUCT" --tag "$RELEASE_TAG" \
+            --directory "$RUNNER_TEMP/published" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # The published release is installed the way a user installs it: the public installer and
+  # `tmt upgrade` for the CLI, the newest published CLI's extension install for an extension. It
+  # reads the public release only; a failure opens or updates the issue of the checks above.
+  smoke:
+    name: Install the published ${{ matrix.tag }}
+    needs: [plan, published]
+    if: ${{ !cancelled() && needs.published.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/native-release-smoke.yml
+    with:
+      product: ${{ inputs.product }}
+      tag: ${{ matrix.tag }}
+
+  # Dispatch is exempt from GITHUB_TOKEN event suppression. Wait for read-back and
+  # the entire smoke workflow; every acquisition error remains a failed smoke.
+  project-release:
+    name: Reconcile Project release state
+    needs: [published, smoke]
+    if: ${{ !cancelled() && needs.published.result == 'success' && needs.smoke.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the full Project sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/project-release.yml/dispatches" \
+            --method POST --input - <<'JSON'
+          {"ref":"main","inputs":{"dry_run":"false"}}
+          JSON
+
+  # The release App credentials and the pointer signature belong to this top-level job.
+  # Smoke and Project reconciliation of the published release precede it.
   release-index:
     name: Index the verified ${{ matrix.tag }}
-    needs: [plan, bundle]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.bundle.result == 'success' && needs.bundle.outputs.published == 'true' }}
+    needs: [plan, published, project-release]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.published.outputs.published == 'true' && needs.project-release.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -191,11 +326,24 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: tmt
           permission-contents: write
+      - name: Set up Go for the pinned index key list
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      # The only step of this job that receives the signing key (#8009). It verifies the published
+      # record's `.sig` against the pinned keys, then writes the pointer (its `sequence` one above
+      # the current pointer's) and the pointer's verified `.sig` in one non-force commit. Without
+      # the key, or with an unpinned or inactive one, it writes nothing.
       - name: Advance the verified release index
         env:
           GH_TOKEN: ${{ steps.index-app.outputs.token }}
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ matrix.tag }}
+          TMT_RELEASE_SIGNING_KEY: ${{ secrets.TMT_RELEASE_SIGNING_KEY }}
         run: |
+          if [ -z "${TMT_RELEASE_SIGNING_KEY:-}" ]; then
+            echo 'TMT_RELEASE_SIGNING_KEY is empty in this job; nothing is signed or written.' >&2
+            exit 1
+          fi
           node typescript/scripts/release-publish.mjs index --product "$PRODUCT" --tag "$RELEASE_TAG" \
             --directory "$RUNNER_TEMP/release-index"

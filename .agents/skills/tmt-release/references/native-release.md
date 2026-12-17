@@ -29,6 +29,31 @@ non-force pointer update. Smoke and the Project reconcile dispatch precede index
 an index failure keeps the release published and the run red. API-free client
 consumption remains pending.
 
+Index signing (#8009) follows the contract's [signatures](../../../../contracts/release-index-v1.md#signatures).
+Environment secrets reach only top-level jobs of the triggering workflow: a job of the
+reusable bundle reads them empty even when it declares `environment: release` (#2496,
+#8057). So the bundle ends at `decide`, and `native-release.yml` owns everything after
+it as top-level jobs: `publish` (sign, then publish), `published`, `smoke`,
+`project-release` and `release-index`. Exactly three steps receive
+`TMT_RELEASE_SIGNING_KEY`, each through `env:` in a top-level `release` job and each
+starting with the presence check: `Sign the release record` in `publish`
+(`release-draft-assets.mjs sign-record`, before publication), `Advance the verified
+release index`, and the preflight below. `checkSigningKeyPlacement` in
+`release-rehearsal.mjs` owns that list; `release-workflow.test.ts` and the rehearsal's
+`signing` job both run it. Node removes the key from its environment before any child
+process, holds it only as a key object, and refuses unless it is the active pinned key
+and its own signature verifies.
+
+`release-signing-preflight.yml` is the owner's main-only `workflow_dispatch` proof of
+the real key: it signs a fixed message under the `preflight` kind, which Core never
+accepts, verifies it against the pinned list and prints only `<keyId> ok`. `sign-record`
+refuses until the latest completed preflight run on main succeeded, so dispatch the
+preflight again after any change to the secret or the pinned keys. Tests and the
+`release-rehearsal.yml` `signing` job use throwaway keys only; `--index-keys FILE` is
+the tests' fixture key list and no workflow passes it. Dispatch the rehearsal
+(`gh workflow run release-rehearsal.yml --ref <branch> -f product=<p>`) for dry
+evidence. Agents never dispatch the preflight or any workflow that reads the real key.
+
 Digest releases additionally carry `tmt-digest-pricing-v2.json`, copied from
 `extensions/tmt-digest/pricing/pricing-v2.json` at the captured cut, never current main.
 Draft attachment verifies its stored digest before the completeness marker is uploaded last.
@@ -67,8 +92,9 @@ existing real-archive upgrade proof. Other ordinary source and bundled-frontend 
 select it; their own jobs cover them, and a frontend-only change that needs packaging proof uses
 `release-rehearsal.yml` by dispatch. A started push rehearsal finishes; a push replaced while
 pending is covered by the nightly run, which rehearses every active product on main (as does
-dispatch). A red run is the triage evidence, and a break it finds is fixed forward on main. Publishing stays in `native-release-bundle.yml` (`check`, the `prepare` call,
-`attach` and the jobs after it), whose `attach` and `record-failure` depend on the `prepare` call.
+dispatch). A red run is the triage evidence, and a break it finds is fixed forward on main. Draft admission stays in `native-release-bundle.yml` (`check`, the `prepare` call,
+`attach`, the gates and `decide`), whose `attach` and `record-failure` depend on the `prepare` call;
+signing, publication and the published-release checks are `native-release.yml` jobs.
 Verify with `test/tooling/release-rehearsal.test.ts` and `test/tooling/release-workflow.test.ts`.
 The CLI comes from `go/cmd/tmt` with `nativecompat` and the cut version injected at link time.
 The matching-host pipeline is `.github/workflows/native-release-bundle.yml`; exact-tag
@@ -746,7 +772,7 @@ failures without authorizing publication or a publishing-workflow replay.
 [tmt-ninja project 1](https://github.com/orgs/tmt-ninja/projects/1) and owns `Status` and
 `Released in` for them; it needs **Organization projects: read and write** on the release App
 token (main-only `release` Environment) and no PAT. The daily cron is 04:23 UTC, and
-`native-release-bundle.yml` dispatches a full sweep after publication read-back and
+`native-release.yml` dispatches a full sweep after publication read-back and
 successful smoke. After changing component eligibility or production dependencies run
 the cut, component-scope and workflow tests. Product attribution uses the command
 closures from `readGoTmtSources` on the exported source ref. Historical Cargo

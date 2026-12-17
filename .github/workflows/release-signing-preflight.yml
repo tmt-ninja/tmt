@@ -1,0 +1,55 @@
+name: Release signing preflight
+
+# Owner-dispatched, main-only proof that the `release` Environment delivers
+# TMT_RELEASE_SIGNING_KEY to a top-level job and that it is the active key Core pins (#8009,
+# #8057). It signs a fixed test message under the `preflight` kind, which Core never accepts for a
+# record or pointer, verifies it against the pinned list and prints only the key ID and `ok`.
+# Release signing in `native-release.yml` refuses until this workflow's latest completed run on
+# main succeeded, so dispatch it again after any change to the secret or the pinned keys.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-signing-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Prove the release signing key
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo 'The signing preflight runs only on refs/heads/main.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Set up Go for the pinned index key list
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      # The only step that receives the signing key. It prints the key ID and `ok`, never the key
+      # or the signature.
+      - name: Sign and verify the preflight message
+        timeout-minutes: 5
+        env:
+          TMT_RELEASE_SIGNING_KEY: ${{ secrets.TMT_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "${TMT_RELEASE_SIGNING_KEY:-}" ]; then
+            echo 'TMT_RELEASE_SIGNING_KEY is empty in this job; nothing is signed or written.' >&2
+            exit 1
+          fi
+          node typescript/scripts/release-index.mjs preflight

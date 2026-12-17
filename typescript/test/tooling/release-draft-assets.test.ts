@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import {
   attachBundle,
   bundleFiles,
+  signDraftRecord,
+  RECORD_SIGNATURE,
   checkDraft,
   ghApi,
   recordFailure,
@@ -21,6 +23,9 @@ import {
 } from '../../scripts/release-draft-assets.mjs';
 
 import { writeRecordFixture } from '../support/release-record-fixture.js';
+import { keyList, throwawayKey, throwawaySigner } from '../support/release-index-keys.js';
+import { verifyIndexSignature, type IndexSigner } from '../../scripts/release-index.mjs';
+import { publishBlocker } from '../../scripts/release-publish.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/release-draft-assets.mjs', import.meta.url));
 const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
@@ -88,6 +93,7 @@ interface StoredAsset {
   id: number;
   name: string;
   digest?: string | null;
+  size?: number;
 }
 
 interface Fake {
@@ -131,7 +137,7 @@ function fakeApi(
       const target = mutable.find(({ id }) => id === release.id);
       const bytes = readFileSync(file, 'utf8');
       const digest = options.corrupt === name ? digestOf(`${bytes} corrupted`) : digestOf(bytes);
-      target?.assets.push({ id: (nextId += 1), name, digest });
+      target?.assets.push({ id: (nextId += 1), name, digest, size: Buffer.byteLength(bytes) });
       contents.set(nextId, bytes);
     },
     deleteAsset: (id) => {
@@ -239,6 +245,115 @@ describe('checkDraft', () => {
     const { api } = fakeApi([draft('v5.0.0-alpha.9', [], { draft: false })]);
     expect(() => checkDraft({ api, tag: 'v5.0.0-alpha.9' })).toThrow('is published');
     expect(() => checkDraft({ api, tag: 'v9.9.9' })).toThrow('There is no release v9.9.9.');
+  });
+});
+
+describe('signDraftRecord (#8009)', () => {
+  const TAG = 'v5.0.0-alpha.9';
+  const prepared = () => {
+    const fake = fakeApi([draft(TAG)]);
+    const directory = bundle('cli', TAG);
+    attachBundle({ api: fake.api, product: 'cli', tag: TAG, directory, sleep: () => {} });
+    return { fake, directory };
+  };
+  const sign = (fake: Fake, directory: string, signer: IndexSigner) =>
+    signDraftRecord({ api: fake.api, product: 'cli', tag: TAG, directory, signer });
+  /** The in-memory draft, which the fake store keeps mutable. */
+  const draftOf = (fake: Fake) =>
+    fake.releases[0] as unknown as { id: number; assets: StoredAsset[] };
+  const stored = (fake: Fake, name: string) =>
+    draftOf(fake).assets.filter((asset) => asset.name === name);
+
+  it('signs the exact stored record bytes onto the draft before publication, idempotently', () => {
+    const { signer } = throwawaySigner();
+    const { fake, directory } = prepared();
+    expect(publishBlocker({ release: fake.releases[0], product: 'cli', tag: TAG })).toContain(
+      'has no signed release record'
+    );
+    expect(sign(fake, directory, signer)).toEqual({ keyId: signer.keyId, uploaded: true });
+    const [signature] = stored(fake, RECORD_SIGNATURE);
+    const record = readFileSync(path.join(directory, 'tmt-release-record.json'));
+    expect(
+      verifyIndexSignature({
+        kind: 'record',
+        bytes: record,
+        signatureBytes: fake.api.downloadAsset(signature.id),
+        keys: signer.keys,
+        requireActive: true,
+      })
+    ).toBe(signer.keyId);
+    expect(publishBlocker({ release: fake.releases[0], product: 'cli', tag: TAG })).toBe('');
+    // A rerun of the publish job signs identically and uploads nothing.
+    const uploads = fake.calls.filter((call) => call.startsWith('upload')).length;
+    expect(sign(fake, directory, signer)).toEqual({ keyId: signer.keyId, uploaded: false });
+    expect(fake.calls.filter((call) => call.startsWith('upload'))).toHaveLength(uploads);
+    // A different active key replaces the stale signature instead of keeping two.
+    const next = throwawaySigner().signer;
+    expect(sign(fake, directory, next).uploaded).toBe(true);
+    expect(stored(fake, RECORD_SIGNATURE)).toHaveLength(1);
+  });
+
+  it('refuses, and attaches nothing, unless the stored record is the one for this exact draft', () => {
+    const { signer } = throwawaySigner();
+    const cases: [string, (fake: Fake) => void, string][] = [
+      [
+        'no bundle marker',
+        (fake) => {
+          draftOf(fake).assets = draftOf(fake).assets.filter(
+            ({ name }) => name !== 'release-publication.json'
+          );
+        },
+        'no complete bundle',
+      ],
+      [
+        'changed record bytes',
+        (fake) => {
+          const [record] = stored(fake, 'tmt-release-record.json');
+          const download = fake.api.downloadAsset;
+          fake.api.downloadAsset = (id, limit) =>
+            id === record.id
+              ? download(id, limit).replace('alpha.9', 'alpha.8')
+              : download(id, limit);
+        },
+        'differ from their digest',
+      ],
+      [
+        'another draft identity',
+        (fake) => {
+          draftOf(fake).id = 2;
+        },
+        'names another release',
+      ],
+      [
+        'a replaced archive',
+        (fake) => {
+          stored(fake, `tmt-cli-${targets[0]}.tar.gz`)[0].digest = digestOf('replaced');
+        },
+        'differs from the stored record',
+      ],
+      [
+        'a duplicated record',
+        (fake) => {
+          draftOf(fake).assets.push({ ...stored(fake, 'tmt-release-record.json')[0], id: 999 });
+        },
+        'exactly one tmt-release-record.json',
+      ],
+    ];
+    for (const [, change, message] of cases) {
+      const { fake, directory } = prepared();
+      change(fake);
+      expect(() => sign(fake, directory, signer)).toThrow(message);
+      expect(stored(fake, RECORD_SIGNATURE)).toEqual([]);
+    }
+    const { fake, directory } = prepared();
+    const refusing: IndexSigner = {
+      ...signer,
+      sign: () => {
+        throw new Error('Index record signature does not verify');
+      },
+    };
+    expect(() => sign(fake, directory, refusing)).toThrow('does not verify');
+    expect(stored(fake, RECORD_SIGNATURE)).toEqual([]);
   });
 });
 
@@ -803,6 +918,24 @@ describe('ghApi', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('reads only the latest completed owner-dispatched preflight run on main', () => {
+    const run = { id: 7, conclusion: 'success' };
+    const { seen, spawn } = runner(JSON.stringify({ total_count: 1, workflow_runs: [run] }));
+    expect(ghApi({ repository: 'tmt-ninja/tmt', spawn }).latestPreflightRun()).toEqual(run);
+    expect(seen).toEqual([
+      [
+        'api',
+        'repos/tmt-ninja/tmt/actions/workflows/release-signing-preflight.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=1',
+      ],
+    ]);
+    expect(
+      ghApi({
+        repository: 'tmt-ninja/tmt',
+        spawn: runner('{"workflow_runs":[]}').spawn,
+      }).latestPreflightRun()
+    ).toBeUndefined();
+  });
+
   it('reports the status and stderr of a failed call', () => {
     const { spawn } = runner('', 1, 'HTTP 404');
     expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).deleteAsset(1)).toThrow(
@@ -845,6 +978,53 @@ process.stdout.write(JSON.stringify(args[1] === 'graphql' ? {data:{repository:{r
     expect(unknown.status).toBe(1);
     expect(unknown.stderr).toContain('There is no release v9.9.9.');
     expect(run(['bogus', '--tag', 'x']).stderr).toContain('Usage: release-draft-assets.mjs');
+  });
+
+  it('refuses sign-record before any draft read when the latest preflight did not succeed', () => {
+    const directory = mkdtempSync(path.join(root, 'preflight-'));
+    const bin = path.join(directory, 'bin');
+    mkdirSync(bin);
+    const calls = path.join(directory, 'calls');
+    writeExecutable(
+      path.join(bin, 'gh'),
+      `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n');
+process.stdout.write(JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: 'failure', head_branch: 'main', event: 'workflow_dispatch', path: '.github/workflows/release-signing-preflight.yml', html_url: 'https://example.test/run/9' }] }));
+`,
+      0o755
+    );
+    const { pem, entry } = throwawayKey();
+    const keys = path.join(directory, 'keys.json');
+    writeFileSync(keys, keyList(entry));
+    const result = spawnSync(
+      'node',
+      [
+        script,
+        'sign-record',
+        '--product',
+        'cli',
+        '--tag',
+        'v5.0.0-alpha.9',
+        '--directory',
+        path.join(directory, 'out'),
+        '--index-keys',
+        keys,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          GITHUB_REPOSITORY: 'tmt-ninja/tmt',
+          TMT_RELEASE_SIGNING_KEY: pem,
+        },
+        timeout: 10_000,
+      }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(
+      'The latest completed release-signing-preflight.yml run on main did not succeed (https://example.test/run/9); nothing is signed or written\n'
+    );
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
   });
 
   it('reports a complete draft without a hold as awaiting its publication', () => {
