@@ -44,9 +44,10 @@ The packaging stages (build, assemble, final verification on the three matching 
 read-only reusable `.github/workflows/native-release-prepare.yml`, called with an exact source SHA
 by `native-release-bundle.yml` for a draft and by the rehearsal before merge, so a release is never
 the first run of a packaging check. The rehearsal has no secrets, Environment, repository write
-access, tags or draft access. Cache behavior: the Rust dependency cache is saved by main only; the
-packaging-tools cache is saved on a miss in any run, including a pull request's own scope.
-Rust product manifest assembly retries its required exact-key tool-cache restore once; a final miss or restore failure still fails verification and retains the failed-draft policy.
+access, tags or draft access. For historical Cargo cuts only, main saves the Rust
+dependency cache. Packaging tools are cached on a miss within the run's scope.
+Historical Rust manifest assembly retries its required exact-key restore once.
+A final miss or restore failure fails verification and retains the failed-draft policy.
 
 **Release rehearsal.** `release-rehearsal.yml` runs it on each main push, never for a pull
 request or merge group, and apart from `ci.yml` so main verification never waits on macOS
@@ -55,8 +56,8 @@ request or merge group, and apart from `ci.yml` so main verification never waits
 (released components with a package, from the component map and native release policy) when a
 shared release input changes (lockfiles, workspace/toolchain/notice/dist configuration, the
 component map and parity manifest, packaging and verification scripts, the prepare, bundle,
-upgrade and rehearsal workflows and their local actions, and release metadata plus extension and driver Cargo manifests), and
-only the owning products for an extension or driver Cargo manifest. Native-install and managed-skill
+upgrade and rehearsal workflows and their local actions, and release metadata). Historical
+extension and driver Cargo manifest paths select only their owning products. Native-install and managed-skill
 installation modules, plus the CLI native-upgrade command and its tests, select CLI only for the
 existing real-archive upgrade proof. Other ordinary source and bundled-frontend edits never
 select it; their own jobs cover them, and a frontend-only change that needs packaging proof uses
@@ -68,12 +69,11 @@ Verify with `test/tooling/release-rehearsal.test.ts` and `test/tooling/release-w
 The CLI comes from `go/cmd/tmt` with `nativecompat` and the cut version injected at link time.
 The matching-host pipeline is `.github/workflows/native-release-bundle.yml`; exact-tag
 dispatch, failed-draft recovery, publication gates and manual readback are owned by
-[main-cuts.md](main-cuts.md). Cached packaging tools are keyed by OS, architecture and
-exact tool versions and are developer tools only; Rust extension and driver dependency caches are per product
-and target and written by `main` only. Release tooling merges the downloaded manifests
-(the Go CLI manifest follows the reviewed distribution plan; Rust products use the cargo-dist global build). Never hand-merge
-artifact JSON. For the CLI pass a complete `dist plan` as bootstrap `--plan` so a missing
-matrix target cannot shrink the release.
+[main-cuts.md](main-cuts.md). For every current product, `go/scripts/go-dist-plan.py` describes the
+complete target set and `go/scripts/go-dist-manifest.py` assembles the downloaded
+Go archives against it. Never hand-merge artifact JSON. Pass the complete CLI plan
+to bootstrap `--plan` so a missing matrix target cannot shrink the release.
+Only historical cuts with a Rust producer use the cached cargo-dist global build.
 
 ## Archive inventory and install facts
 

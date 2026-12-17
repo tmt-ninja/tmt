@@ -163,8 +163,8 @@ regression together.
 
 ## Release boundary
 
-Release tooling verifies native runtime and linkage across Go CLI, Ops, Remote and Digest archives,
-cargo-dist Colab and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
+Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Colab and
+Herdr driver archives. It also checks installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 The CLI verifies real archive upgrades through its Go release and install adapters.
 Historical cuts retain their original adapter proof. Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)

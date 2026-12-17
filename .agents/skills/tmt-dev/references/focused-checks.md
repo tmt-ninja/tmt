@@ -45,10 +45,8 @@ rule by who writes and who runs:
 
 - The test writes a script and controls how it runs: run `/bin/sh <script>`.
 - The test writes a stand-in something else execs by path (a fake `tmt` or `tmux`
-  on `PATH`): use the Go test harness for Core; Rust extension tests use the dev-only
-  `tmt-test-support::write_executable(path, bytes, mode)` (short-lived `sh`
-  writer, cleared environment, thirty-second bound, no retries; keep the 0700 or
-  0755 mode).
+  on `PATH`): use the Go test harness for Core. Preserve the supplied bytes
+  and mode, close the writer before execution and never retry publication.
 - The product writes then execs (an installer and its verifier): wait out the
   window with a bounded retry of only that error in the fixture.
 
@@ -57,9 +55,9 @@ through `test/support/executable-fixture.mjs` (`writeExecutable`); synthetic
 installers use its `--write FILE MODE` entry point. Never replace malformed
 fixture bytes, add ETXTBSY retries or extend deadlines. Run the Go architecture tests for Core fixture boundary changes.
 
-**Rust extension snapshots.** `insta` snapshots live beside their tests. After an intended change run
-`INSTA_UPDATE=always cargo test -p <crate>`, delete leftover `*.snap.new` files and
-review the diff. CI never updates snapshots.
+**Frozen snapshots.** Keep the reference bytes and provenance together.
+Review each intended change against its independent source. Never regenerate
+expected output from the implementation under test.
 
 ## Architecture guard
 

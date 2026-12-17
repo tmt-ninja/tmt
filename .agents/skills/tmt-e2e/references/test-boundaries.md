@@ -7,7 +7,7 @@ Docker fixtures.
 
 ## Evidence boundaries
 
-Rust tests stay owner-local. TypeScript suites share `test/support`, which imports
+Go tests stay owner-local. TypeScript suites share `test/support`, which imports
 no suite. Native/E2E import neither each other nor tooling. Scenarios own assertions;
 support owns fixtures and scripted loopback models, never provider launch.
 Frozen inputs and independent SQL/schema oracles cannot derive expectations from
@@ -30,32 +30,30 @@ one layer's success cannot substitute for another's evidence.
 
 ## Native CLI selection
 
-**Selecting the CLI.** The native selector resolves `rust/target/debug/tmt` and
+**Selecting the CLI.** The native selector resolves `go/bin/tmt` and
 fails if it is absent. It probes the implicit binary in an isolated temporary
 environment without `TMT_TEST_ROOT`, once per file identity, and refuses a
 `TEST_ISOLATION` build with the command to rebuild the ordinary CLI. Explicit
 descriptors are validated but never executed by the selector. An explicit descriptor
 may select another absolute executable; neither an installed host command nor Node is a fallback, and paths
-and argv are data, never shell fragments:
+and argv are data, never shell fragments. From the repository root, for example,
+build the same-checkout CLI and storage probe and run the storage suite:
 
 ```bash
-cargo build --locked --manifest-path rust/Cargo.toml
-cargo build --locked --manifest-path rust/Cargo.toml --example storage-probe
-TMT_TEST_CLI='{"executable":"/abs/rust/target/debug/tmt","args":[]}' \
-TMT_TEST_STORAGE_PROBE='{"executable":"/abs/rust/target/debug/examples/storage-probe","args":[]}' \
-  pnpm test:native
+sh go/scripts/build-cli.sh go/bin/tmt
+(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+probe=$(node -p 'JSON.stringify({executable:require("node:path").resolve("go/bin/storage-probe"),args:[]})')
+(cd typescript && env -u TMUX -u TMUX_PANE -u TMT_TEST_CLI TMT_TEST_STORAGE_PROBE="$probe" corepack pnpm test:native test/native/storage.test.ts)
 ```
 
 Installation and upgrade tests build their fixtures per the
-[release skill](../../tmt-release/references/installation-fixtures.md). The suite
-needs a Git checkout and Cargo: version expectations read `cargo
-metadata --no-deps --offline --locked`, `rust/Cargo.lock` and `git ls-files -z`
-once per suite. Native Rust CI selects the same-checkout release CLI; local
-selection defaults to the debug build.
+[release skill](../../tmt-release/references/installation-fixtures.md).
+`test/support/workspace-version.ts` reads the CLI version from `go/VERSION`.
+CI explicitly selects the same-checkout Go CLI with `TMT_TEST_CLI`.
 
 ## Owners and evidence
 
-Rust tests stay beside their owner. TypeScript suites live under
+Go tests stay beside their owner. TypeScript suites live under
 `typescript/test/{native,e2e,tooling}` and share only `test/support`.
 The tooling architecture guard rejects support importing a suite, native/E2E
 importing each other or tooling, harness helpers importing their fixture, and
@@ -107,14 +105,9 @@ stdin and takes its output from files, never a pipe, and waits under a bound
 entry. Preserve caller-supplied bytes and explicit executable or deliberately
 non-executable modes.
 
-Rust's private `tmt-test-support` library owns only `write_executable`: a bounded
-short-lived shell writer through `tmt-invoke`, with exact bytes/mode and no retries
-or readiness policy. The reviewed untargeted dev consumers are Adapters, CLI,
-Ops and Colab; production/build edges are forbidden.
-The architecture guard enforces canonical dependency names and `dist=false`.
-Every additional helper needs its own two-caller justification and review.
-Follow [DEVELOPMENT's ETXTBSY rules](../../tmt-dev/references/development.md#rust-checks)
-for the three publication cases; scenario-local readiness/assertions stay local.
+Follow the [executable fixture rules](../../tmt-dev/references/focused-checks.md#executable-fixtures-and-snapshots)
+for the three publication cases. Keep readiness checks and assertions in the
+scenario that owns them.
 
 Core's `go/test/fixtures/provider-script-fixture` uses the managed launch decoder
 in `go/test/fixtures/internal/launchopts`. Build it from `go/` with
@@ -161,7 +154,7 @@ Reparenting/spawn use the original execution deadline; unknown adoption fails.
 `TMUX_TMPDIR` stays sandbox-local so cleared caller variables cannot reach the
 host default socket. Native process fixtures never start default-socket servers: a native
 test that needs a real server starts it only through `test/support/private-tmux.ts`
-(`privateTmux`), a Rust test through `test_support::assert_private_socket`, and the E2E
+(`privateTmux`), a Go test through `go/test/tmuxtest.Start`, and the E2E
 fixture proves its socket private at construction. Each refuses, before any tmux command, a
 socket outside the test root, a symlink, or one inside a host socket directory or the
 socket `$TMUX` names; `test/tooling/tmux-server-boundary.test.ts` lists the only files that

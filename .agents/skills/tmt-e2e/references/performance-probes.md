@@ -4,13 +4,13 @@ Developer tools, not CI timing gates. They use the shared executable selectors a
 isolated fixtures; never measure an installed host command or fall back to another
 runtime.
 
-**Startup resources (macOS).** Build a release CLI, select it, run at least twice:
+**Startup resources (macOS).** Build the Go CLI from the repository root, select it, run at least twice:
 
 ```sh
-cargo build --locked --release --manifest-path rust/Cargo.toml
-export TMT_TEST_CLI="{\"executable\":\"$PWD/rust/target/release/tmt\",\"args\":[]}"
-node typescript/scripts/benchmark-startup.mjs > "$TMPDIR/tmt-startup-run-1.json"
-node typescript/scripts/benchmark-startup.mjs > "$TMPDIR/tmt-startup-run-2.json"
+sh go/scripts/build-cli.sh go/bin/tmt
+export TMT_TEST_CLI="{\"executable\":\"$PWD/go/bin/tmt\",\"args\":[]}"
+env -u TMUX -u TMUX_PANE node typescript/scripts/benchmark-startup.mjs > "$TMPDIR/tmt-startup-run-1.json"
+env -u TMUX -u TMUX_PANE node typescript/scripts/benchmark-startup.mjs > "$TMPDIR/tmt-startup-run-2.json"
 ```
 
 It uses macOS `/usr/bin/time -lp` with private home/config/workspace state; CPU includes
