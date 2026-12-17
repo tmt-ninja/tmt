@@ -81,7 +81,9 @@ type boardApp struct {
 	inputCaret    *tui.Position
 	mentions      mentionState
 	skills        skillsState
-	look          Look
+	// working is the agents' working state from working.read (#8040).
+	working workingReads
+	look    Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.

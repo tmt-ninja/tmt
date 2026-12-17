@@ -2,7 +2,9 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -206,4 +208,143 @@ func workingElapsed(seconds uint64) string {
 // workingStatusLine styles the status line as an action in progress.
 func workingStatusLine(text string, look Look) tui.Line {
 	return tui.StyledLine(" "+text, look.role(clistyle.RoleMuted))
+}
+
+// paintWorkingStatus fits the line to its row.
+func paintWorkingStatus(buffer *tui.Buffer, area tui.Rect, text string, look Look) {
+	tui.PaintLeft(buffer, area, workingStatusLine(strings.TrimRight(fit(text, max(int(area.Width)-1, 1)), " "), look))
+}
+
+// workingReadEvery paces working.read; elapsed time is drawn locally.
+const workingReadEvery = time.Second
+
+// workingReads holds what working.read returned, in this board's memory.
+type workingReads struct {
+	views   map[string]*workingView
+	reading bool
+	next    time.Time
+	// unsupported: this Core cannot answer working.read; stop asking.
+	unsupported bool
+}
+
+// workingIdentities are the open conversation's agent, then working agents,
+// at most workingMaxIdentities.
+func (a *boardApp) workingIdentities() []string {
+	var ids []string
+	if id, ok := a.conversationMemberID(); ok {
+		ids = append(ids, id)
+	}
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return ids
+	}
+	for _, id := range snapshot.Roster.memberIDs() {
+		if len(ids) == workingMaxIdentities {
+			break
+		}
+		if member := snapshot.Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// workingReadJob asks the read lane's session for working state once a
+// second while some agent of interest exists.
+func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
+	w := &a.working
+	if w.unsupported || w.reading || now.Before(w.next) {
+		return LaneJob{}, false
+	}
+	ids := a.workingIdentities()
+	if len(ids) == 0 {
+		return LaneJob{}, false
+	}
+	since := Obj()
+	var list []any
+	for _, id := range ids {
+		list = append(list, id)
+		if view := w.views[id]; view != nil && view.available && view.token != "" {
+			since.Set(id, view.token)
+		}
+	}
+	w.reading = true
+	return LaneJob{work: func(core *Core) func(*boardApp) {
+		value, err := core.APIWithin("working.read", Obj("identityIds", list, "since", since), 2*time.Second)
+		return func(a *boardApp) {
+			w := &a.working
+			w.reading, w.next = false, time.Now().Add(workingReadEvery)
+			if err != nil {
+				// An older Core or a one-shot transport never answers it.
+				w.unsupported = err.Code == "WORKING_SESSION_ONLY" || err.Code == "API_INPUT_INVALID"
+				return
+			}
+			updates := parseWorkingRead(value)
+			if updates == nil {
+				return
+			}
+			if w.views == nil {
+				w.views = map[string]*workingView{}
+			}
+			for id, update := range updates {
+				view := w.views[id]
+				if view == nil {
+					view = &workingView{}
+					w.views[id] = view
+				}
+				before := len(view.items)
+				view.merge(update)
+				a.workingChanged(id, view, update.reset || len(view.items) != before)
+			}
+		}
+	}}, true
+}
+
+// workingChanged hands the view to the agent's conversations; a changed
+// preamble rebuilds their transcripts.
+func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
+	for key, session := range a.conversation.sessions {
+		if key.agent != id {
+			continue
+		}
+		session.working = view
+		if items {
+			session.stale = true
+		}
+	}
+}
+
+// workingTool is the agent's running tool, for its Agents row.
+func (a *boardApp) workingToolOf(id string) *workingTool {
+	if view := a.working.views[id]; view != nil && view.available {
+		return view.tool
+	}
+	return nil
+}
+
+// workingStatus is the chat's bottom line for this agent, "" when it shows
+// nothing: the running tool, or the turn itself while the agent works
+// between tools. It keeps the board clock moving while shown.
+func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSession) string {
+	if session == nil || session.working == nil || !session.working.available {
+		return ""
+	}
+	var turn *uint64
+	if id, ok := Str(row.Get("id")); ok && a.snapshot() != nil {
+		if member := a.snapshot().Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking {
+			turn = member.Activity.SinceMS
+		}
+	}
+	tool := session.working.tool
+	if tool == nil && turn == nil {
+		return ""
+	}
+	now := nowMS()
+	motion := a.motionAllowed(target)
+	if motion {
+		a.clock.spins(now)
+	} else {
+		a.clock.changesAt(now - now%1000 + 1000)
+	}
+	return workingStatusText(tool, turn, now, motion, 1<<15)
 }

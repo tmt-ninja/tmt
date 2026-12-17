@@ -580,6 +580,9 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 	if session.sendNowRequest() != nil {
 		height++
 	}
+	if a.workingStatus(target, row, session) != "" {
+		height++
+	}
 	return uint16(min(height, int(^uint16(0))))
 }
 
@@ -629,12 +632,18 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && area.Height >= 3 {
 		footerRows = 1
 	}
+	// The working status line (#8040) sits above the Send now chip.
+	status := a.workingStatus(target, row, session)
+	statusRows := uint16(0)
+	if status != "" && area.Height >= 3+chipRows {
+		statusRows = 1
+	}
 	// The optional waiting caption yields before the response or the input.
 	lines := session.rendered.mapped.lines
-	if len(lines)+int(footerRows+chipRows) > int(area.Height) {
+	if len(lines)+int(footerRows+chipRows+statusRows) > int(area.Height) {
 		footerRows = 0
 	}
-	body := tui.NewRect(area.X, area.Y, area.Width, satSub16(area.Height, footerRows+chipRows))
+	body := tui.NewRect(area.X, area.Y, area.Width, satSub16(area.Height, footerRows+chipRows+statusRows))
 	if body.IsEmpty() {
 		return
 	}
@@ -678,6 +687,9 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	}
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
+	}
+	if statusRows > 0 {
+		paintWorkingStatus(buffer, tui.NewRect(area.X, area.Bottom()-chipRows-1, area.Width, 1), status, look)
 	}
 	if chipRows > 0 {
 		name, ok := Str(row.Get("name"))

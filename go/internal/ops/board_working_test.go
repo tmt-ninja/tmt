@@ -3,6 +3,7 @@ package ops
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func workingAnswer(identity string, reset bool, tool any, items ...any) *Object {
@@ -94,5 +95,99 @@ func TestWorkingRowsPaintBeforeTheirFinal(t *testing.T) {
 	note, answer, unmatched := find("Checking the failing test first."), find("Answer ask-00000"), find("Unmatched note.")
 	if !(note < answer && answer < unmatched) {
 		t.Fatalf("order note=%d answer=%d unmatched=%d", note, answer, unmatched)
+	}
+}
+
+func workingScene(t *testing.T, tool *workingTool) (*boardApp, *BoardSession) {
+	t.Helper()
+	a := timelineSetup(t, boardLooks()[0].look, jumpDocument(1), false)
+	s := a.conversation.sessions[*a.conversation.active]
+	s.paneOutput = paneObservation{kind: observationObserved, page: timelineObservation(transcriptPage(t, 0, 1))}
+	view := &workingView{available: true, token: "1.1", tool: tool,
+		items: []workingItem{{id: "w1", batch: ptr("batch-g"), text: "Checking the failing test first."}}}
+	a.working.views = map[string]*workingView{sceneMember: view}
+	a.workingChanged(sceneMember, view, true)
+	a.selected.managed = true
+	if plan := a.conversationRead(); plan != nil {
+		a.applyConversation(*plan, testProjection(plan, ""))
+	}
+	return a, &BoardSession{app: a}
+}
+
+// The bottom line names the running tool with its label and elapsed time.
+func TestWorkingStatusLineShowsTheRunningTool(t *testing.T) {
+	now := nowMS()
+	_, b := workingScene(t, &workingTool{name: "Bash", label: "go test ./internal/ops", startedAtMS: now - 12_400})
+	rows := frameText(b.Draw(160, 50))
+	found := false
+	for _, row := range rows {
+		if strings.Contains(row, "Bash · go test ./internal/ops · 12s") || strings.Contains(row, "Bash · go test ./internal/ops · 13s") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no status line:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+// Between tools a working agent's line shows the turn; an idle agent's none.
+func TestWorkingStatusLineBetweenTools(t *testing.T) {
+	a, b := workingScene(t, nil)
+	member := a.snapshot().Roster.Members[sceneMember]
+	since := nowMS() - 95_000
+	member.Activity = ObservedActivity{Phase: PhaseWorking, SinceMS: &since}
+	text := strings.Join(frameText(b.Draw(160, 50)), "\n")
+	if !strings.Contains(text, "working · 1m3") {
+		t.Fatalf("no between-tools line:\n%s", text)
+	}
+	member.Activity = ObservedActivity{Phase: PhaseIdle}
+	a.conversation.sessions[*a.conversation.active].stale = true
+	if text := strings.Join(frameText(b.Draw(160, 50)), "\n"); strings.Contains(text, "working · ") {
+		t.Fatalf("an idle agent shows a status line:\n%s", text)
+	}
+}
+
+func TestWorkingReadJobPacesAndStops(t *testing.T) {
+	a, _ := workingScene(t, nil)
+	now := time.Now()
+	job, ok := a.workingReadJob(now)
+	if !ok || job.work == nil {
+		t.Fatal("no read for the open conversation")
+	}
+	if _, again := a.workingReadJob(now); again {
+		t.Fatal("a second read while one is out")
+	}
+	a.working.reading, a.working.next = false, now.Add(workingReadEvery)
+	if _, early := a.workingReadJob(now); early {
+		t.Fatal("read before its pace")
+	}
+	a.working.unsupported = true
+	if _, ok := a.workingReadJob(now.Add(time.Hour)); ok {
+		t.Fatal("read after Core refused working.read")
+	}
+}
+
+func TestAgentsRowNamesTheRunningTool(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	room := sceneRoom
+	row := OpsTreeRow{Target: memberTarget(&room, sceneMember)}
+	text := func() string {
+		primary, _, _ := a.activityProjection(&row, activityLabel{state: "working", age: ptr("12s")}, 60)
+		out := ""
+		for _, span := range primary {
+			out += span.Content
+		}
+		return out
+	}
+	if strings.Contains(text(), "Bash") {
+		t.Fatal("tool shown without working state")
+	}
+	a.working.views = map[string]*workingView{sceneMember: {available: true, tool: &workingTool{name: "Bash"}}}
+	if got := text(); !strings.Contains(got, "working 12s · Bash") {
+		t.Fatalf("row %q", got)
+	}
+	primary, _, _ := a.activityProjection(&row, activityLabel{state: "working"}, 60)
+	if got := primary[len(primary)-1].Content; !strings.Contains(got, "working · Bash") {
+		t.Fatalf("row without age %q", got)
 	}
 }

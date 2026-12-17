@@ -54,6 +54,13 @@ observable and a blank must not read as idle.
 The model shown is the last completed turn's model (`consumption.modelId`), falling back to
 the session-start model, so a mid-session `/model` switch appears after the next completed turn.
 
+While a Claude, Codex or Antigravity agent works, text it writes before its final
+answer appears dim under a `working` mark, ahead of that answer, and stays after it.
+The chat's last line shows the running tool, a short label and the elapsed time, such as
+`⠋ Bash · go test ./internal/ops · 12s`. Between tools it shows `working` and the turn's
+time. An agent's Agents row may add the tool name. This needs usage consent for that
+provider (`tmt setup`). After Ops restarts, only recent notes return.
+
 A two-pane `rows`/`replies` workspace uses terminal cells without blank row padding.
 Its automatic layout is side by side when wide, stacked at medium widths, and focused
 single-pane when narrow or low. An explicit side/stack preference degrades safely.
