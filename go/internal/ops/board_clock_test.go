@@ -36,18 +36,20 @@ func frameText(b *tui.Buffer) []string {
 // reporting its change fails here (#7784).
 func TestEveryOracleFrameHoldsUntilItsClockDeadline(t *testing.T) {
 	t.Cleanup(func() { frozenNowMS = 0 })
+	// Keep the reference cells intact while each later probe is repainted.
+	var reference, probeCanvas sceneCanvas
 	for _, scene := range oracleScenes {
 		for _, look := range boardLooks()[:1] {
 			for _, size := range oracleSizes(t, scene, look.name) {
-				paint := func(at uint64) (*tui.Buffer, frameClock) {
+				paint := func(canvas *sceneCanvas, at uint64) (*tui.Buffer, frameClock) {
 					frozenNowMS = oracleClockMS
 					app := sceneCaseAt(t, scene, look.look, size)
 					frozenNowMS, app.nowMS = at, at
-					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+					buffer := canvas.blank(size)
 					app.renderFrame(buffer)
 					return buffer, app.clock
 				}
-				first, clock := paint(oracleClockMS)
+				first, clock := paint(&reference, oracleClockMS)
 				// Probe just before the deadline and at a second, a minute,
 				// an hour and a day: wherever the deadline is not reached and
 				// every mark reads as painted, the frame must not change.
@@ -59,7 +61,7 @@ func TestEveryOracleFrameHoldsUntilItsClockDeadline(t *testing.T) {
 					if probe <= oracleClockMS || probe >= clock.deadline || clock.due(probe) {
 						continue
 					}
-					later, _ := paint(probe)
+					later, _ := paint(&probeCanvas, probe)
 					if slices.Equal(first.Content, later.Content) {
 						continue
 					}

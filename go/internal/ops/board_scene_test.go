@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,17 +34,11 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		MembershipComplete: true,
 		Observation:        ObservationComplete,
 	}
-	object := func(text string) *Object {
-		value, err := Decode([]byte(text))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return value.(*Object)
-	}
 	snapshot := OpsWorkspaceSnapshot{Roster: roster, Rows: map[OpsTarget]*Object{
-		poolTarget():                     object(`{"name":"Common pool","kind":"pool"}`),
-		squadTarget(room):                object(`{"name":"product","roomId":"` + room + `","revision":2,"memberIds":["` + sceneMember + `"]}`),
-		memberTarget(&room, sceneMember): object(`{"id":"` + sceneMember + `","name":"worker","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`),
+		poolTarget():      Obj("name", "Common pool", "kind", "pool"),
+		squadTarget(room): Obj("name", "product", "roomId", room, "revision", Num(2), "memberIds", []any{sceneMember}),
+		memberTarget(&room, sceneMember): Obj("id", sceneMember, "name", "worker", "state", working, "presence", "active",
+			"pane", Obj("location", Obj("host", "tmux"))),
 	}}
 	// Replay needs only the document. Settings writers materialize the
 	// same bytes in a private directory with sceneConfigFile.
@@ -95,8 +90,7 @@ func populatedBoard(t *testing.T, look Look, squads, agents int) *boardApp {
 	workspace.SquadLooks = map[string]Look{}
 	for ordinal := range squads {
 		id, name := fmt.Sprintf("55555555-5555-4555-8555-%012d", ordinal), fmt.Sprintf("squad-%02d", ordinal)
-		row, _ := Decode([]byte(fmt.Sprintf(`{"name":%q,"roomId":%q,"revision":1}`, name, id)))
-		workspace.Rows[squadTarget(id)] = row.(*Object)
+		workspace.Rows[squadTarget(id)] = Obj("name", name, "roomId", id, "revision", Num(1))
 		workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: id, Name: name, MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
 	}
 	for ordinal := range agents {
@@ -116,8 +110,8 @@ func populatedBoard(t *testing.T, look Look, squads, agents int) *boardApp {
 			}
 			room = &squad.RoomID
 		}
-		row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":%q,"task":"Bounded observed task","presence":"active"}`, id, name, state)))
-		workspace.Rows[memberTarget(room, id)] = row.(*Object)
+		workspace.Rows[memberTarget(room, id)] = Obj("id", id, "name", name, "state", state,
+			"task", "Bounded observed task", "presence", "active")
 	}
 	app.workspace.Expanded = map[string]bool{}
 	for _, squad := range workspace.Roster.Squads {
@@ -534,6 +528,39 @@ func sceneCaseAt(t *testing.T, scene string, look Look, size [2]uint16) *boardAp
 	return app
 }
 
+// sceneCanvas belongs to one replay. Only the cells are reused, never
+// the board state. The previous paint expires on the next call to blank.
+type sceneCanvas struct{ cells []tui.BufferCell }
+
+func (c *sceneCanvas) blank(size [2]uint16) *tui.Buffer {
+	area := tui.NewRect(0, 0, size[0], size[1])
+	n := int(size[0]) * int(size[1])
+	if cap(c.cells) < n {
+		b := tui.EmptyBuffer(area)
+		c.cells = b.Content
+		return b
+	}
+	cells := c.cells[:n:n]
+	for i := range cells {
+		cells[i].Reset()
+	}
+	return &tui.Buffer{Area: area, Content: cells}
+}
+
+func TestSceneCanvasResetsAfterResize(t *testing.T) {
+	var canvas sceneCanvas
+	for _, size := range [][2]uint16{{160, 36}, {60, 24}, {100, 36}, {160, 36}} {
+		got := canvas.blank(size)
+		want := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+		if got.Area != want.Area || !slices.Equal(got.Content, want.Content) {
+			t.Fatalf("dirty replay canvas at %dx%d", size[0], size[1])
+		}
+		for i := range got.Content {
+			got.Content[i] = tui.BufferCell{Symbol: "x", Fg: tui.BlueColor, Bg: tui.RedColor, Modifier: tui.ModifierBold, Skip: true}
+		}
+	}
+}
+
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 	// The oracle records every scene at one frozen clock.
 	frozenNowMS = 1_791_600_000_000
@@ -546,10 +573,11 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 			if family != "sent" && family != "chat" && family != "timeline" && family != "screen" && scene != "unread-core-capture" {
 				t.Parallel()
 			}
+			var canvas sceneCanvas
 			for _, look := range boardLooks() {
 				for _, size := range oracleSizes(t, scene, look.name) {
 					app := sceneCaseAt(t, scene, look.look, size)
-					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+					buffer := canvas.blank(size)
 					app.renderFrame(buffer)
 					assertFrame(t, scene, look.name, buffer)
 					assertBoardState(t, scene, look.name, size[0], size[1], app)
