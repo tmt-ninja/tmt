@@ -91,7 +91,9 @@ reported separately from passed coverage. Run-scoped artifacts are overwritten b
 reruns, so successful unchanged-head consumers can be reused.
 
 On full native scope `Go checks` runs formatting, vet, builds, script tests and
-the pre-merge standalone smoke. PRs and merge groups test the shipped
+the pre-merge standalone smoke. It also compiles the CLI upgrade adapter tests
+with `nativecompat,releaseproof` without running them. Release proofs still run
+them against real archives. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
 [`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
 goroutine owners from `concurrentPackages` and targeted CLI, storage and Remote

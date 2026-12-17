@@ -326,6 +326,41 @@ describe('release gate parity inventory', () => {
     );
   });
 
+  it('compiles the release-only upgrade adapter before merge (#7998)', () => {
+    const value = manifest();
+    expect(value.incidents['7998']).toEqual({
+      release: {
+        workflow: 'native-release-upgrade-prove.yml',
+        job: 'prove',
+        step: 'name:Prove the real-archive CLI upgrade adapter',
+      },
+      preMerge: [
+        {
+          workflow: 'ci.yml',
+          job: 'unit-tooling',
+          selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
+          coverage: 'policy',
+          tests: ['typescript/test/tooling/release-parity.test.ts'],
+        },
+      ],
+    });
+    const checks = read('.github/workflows/ci.yml')
+      .split('\n  go-checks:\n')[1]!
+      .split(/\n  [\w-]+:\n/)[0]!;
+    expect(checks).toContain(
+      "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+    );
+    expect(checks).not.toContain('continue-on-error: true');
+    expect(checks).toContain('working-directory: go');
+    expect(checks).toContain('go build -tags nativecompat ./...');
+    expect(checks).toContain(
+      '      - name: Compile the release upgrade adapter\n' +
+        '        run: go test -mod=readonly -tags nativecompat,releaseproof -c -o /dev/null ./internal/adapters/release\n'
+    );
+    delete value.incidents['7998'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 7998');
+  });
+
   it('pins #7912 index read failures to both GitHub clients', () => {
     const value = manifest();
     expect(value.incidents['7912'].release).toEqual(value.incidents['3036'].release);
