@@ -927,7 +927,15 @@ jobs:
       matrix:
         # Main verification keeps the full dual-flavour inventory.
         flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || '["standalone","nativecompat"]') }}
-        shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
+        # race-shards.py ORDINARY_SHARDS: four internal/cli shards and two for the
+        # other packages keep this job inside the Unit tests budget (#7096).
+        shard:
+          - ordinary-cli-0
+          - ordinary-cli-1
+          - ordinary-cli-2
+          - ordinary-cli-3
+          - ordinary-rest-0
+          - ordinary-rest-1
     defaults:
       run:
         working-directory: go
@@ -975,7 +983,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
       - name: Workspace budget tests
-        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
+        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}
         run: |
           tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
           listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)

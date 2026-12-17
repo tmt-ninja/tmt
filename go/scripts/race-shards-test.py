@@ -94,7 +94,9 @@ class PartitionTest(unittest.TestCase):
             seen.update(selected)
             return 0, selected, {key: ("pass", 1) for key in selected}
 
-        inventory.add(("m/internal/cli", "TestSecondOrdinary"))
+        # One more internal/cli test per extra ordinary cli shard, so none is empty.
+        inventory.update(("m/internal/cli", f"TestOrdinary{index}")
+                         for index in range(1, len(suite["ORDINARY_CLI_SHARDS"])))
         runner = suite["record_ordinary_shard"]
         with patch.dict(os.environ, GO_SPLIT_CONCURRENT="true", ORDINARY_TAGS="nativecompat"), \
                 patch.object(subprocess, "check_output", return_value="m"), \

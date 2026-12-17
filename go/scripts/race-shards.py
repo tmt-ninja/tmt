@@ -20,11 +20,14 @@ PACKAGE_SHARDS = {
     STORAGE: ("storage",),
 }
 SHARDS = (*PACKAGE_SHARDS[CLI], *PACKAGE_SHARDS[API], *PACKAGE_SHARDS[STORAGE], "remainder", "workspace")
-# The macOS test job's shards, without -race: internal/cli split by measured
-# duration, and every other package. The workspace budget tests run in their
-# own workflow step beside the rest shard.
-ORDINARY_CLI_SHARDS = ("ordinary-cli-0", "ordinary-cli-1")
-ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, "ordinary-rest")
+# Ordinary (no -race) shards for CI's Go tests job and the macOS test job:
+# internal/cli split by measured test duration, and every other package split
+# by its source test count (#7096). The workspace budget tests run in their own
+# workflow step beside the last rest shard.
+ORDINARY_CLI_SHARDS = tuple(f"ordinary-cli-{index}" for index in range(4))
+ORDINARY_REST_SHARDS = ("ordinary-rest-0", "ordinary-rest-1")
+ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, *ORDINARY_REST_SHARDS)
+TEST_FUNCTION = re.compile(r"^func (?:Test|Fuzz|Example)\w*\(", re.M)
 GO_TEST = ["go", "test", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
 GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
@@ -178,8 +181,8 @@ def select(inventory, shard, module, weights):
     return balance(candidates, len(shards), weights.get(package, {}))[shards.index(shard)]
 
 
-def balance(candidates, count, weights):
-    costs = {key: weights.get(key[1], 100) for key in candidates}
+def balance(candidates, count, weights, name=lambda key: key[1], default=100):
+    costs = {key: weights.get(name(key), default) for key in candidates}
     buckets = [set() for _ in range(count)]
     loads = [0 for _ in range(count)]
     for key in sorted(candidates, key=lambda item: (-costs[item], item)):
@@ -187,6 +190,15 @@ def balance(candidates, count, weights):
         buckets[i].add(key)
         loads[i] += costs[key]
     return buckets
+
+
+def package_test_count(module, package):
+    # Placement only, read before anything compiles: a rest shard never lists
+    # the other shard's packages, and the live listing stays the membership.
+    directory = Path(__file__).resolve().parents[1] / package.removeprefix(module).lstrip("/")
+    return sum(len(TEST_FUNCTION.findall(path.read_text(errors="replace")))
+               for path in directory.glob("*_test.go"))
+
 
 def list_tests(packages, command=GO_RACE):
     listed = subprocess.check_output([*command, "-list", ".", *packages], text=True)
@@ -401,6 +413,9 @@ def record_ordinary_shard(shard, output):
         if packages.count(f"{module}/{CLI}") != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
         packages = [package for package in packages if package != f"{module}/{CLI}"]
+        counts = {package: package_test_count(module, package) for package in packages}
+        packages = sorted(balance(set(packages), len(ORDINARY_REST_SHARDS), counts,
+                                  name=lambda package: package, default=0)[ORDINARY_REST_SHARDS.index(shard)])
         inventory = list_tests(packages, command) - moved
         expected = {key for key in inventory if not budget.fullmatch(key[1])}
         args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]
