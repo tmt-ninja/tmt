@@ -1,6 +1,7 @@
 package working
 
 import (
+	"time"
 	"unicode/utf8"
 )
 
@@ -173,4 +174,14 @@ func capText(text string, limit int) (string, bool) {
 		cut--
 	}
 	return text[:cut], true
+}
+
+// TimeMs is an RFC 3339 transcript timestamp in Unix milliseconds, 0 when
+// it does not parse.
+func TimeMs(stamp string) uint64 {
+	parsed, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || parsed.UnixMilli() <= 0 {
+		return 0
+	}
+	return uint64(parsed.UnixMilli())
 }

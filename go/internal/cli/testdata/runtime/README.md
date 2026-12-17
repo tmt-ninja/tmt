@@ -195,7 +195,7 @@ types, tool names, roles, phases and statuses are kept verbatim.
   the same `message.id` (one content block per line), the matching `tool_result`, and the
   final `text` line. Preamble is a `text` block followed by a `tool_use` in the same turn.
   A running tool is a `tool_use` without a `tool_result` of the same id.
-- **Codex:** the rollout's first five and last eight turn lines. They show
+- **Codex:** the rollout turn's first five lines, then everything from its last commentary to `task_complete`. They show
   `response_item` / `message` with `phase: "commentary"` (preamble) and `"final_answer"`,
   `custom_tool_call` / `custom_tool_call_output` paired by `call_id`, and `task_complete`.
   In 0.178.0 the only custom tool in this session is `exec`, whose `input` is a JavaScript

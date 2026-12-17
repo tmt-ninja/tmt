@@ -15,9 +15,10 @@ func DigestOperations() []string {
 	}
 }
 
-// BoardOperations is the ordered suffix added by the Go board reads.
+// BoardOperations is the ordered suffix added by the Go board reads and the
+// session-only working state read (#8040).
 func BoardOperations() []string {
-	return []string{"board.flow", "board.members", "board.config", "board.rooms", "board.inbox"}
+	return []string{"board.flow", "board.members", "board.config", "board.rooms", "board.inbox", "working.read"}
 }
 
 // WantCapabilities preserves every byte outside the added operation names.

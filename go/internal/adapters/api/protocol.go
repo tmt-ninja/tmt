@@ -151,6 +151,9 @@ type requestSession struct {
 	identityAction   IdentityActionExecution
 	commandRun       opsCommandSession
 	lifecycle        *exthooks.Collector
+	// working is working.read's per-identity state, held only while this
+	// session lives (#8040).
+	working map[core.IdentityID]*workingEntry
 }
 
 func (s Server) newRequestSession() requestSession {
@@ -308,6 +311,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 
 	var value any
 	switch request.Operation {
+	case opsWorkingRead:
+		data, fault := s.workingRead(ctx, request.Input)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = data
 	case "digest.rhythm":
 		var q struct {
 			IDs  []core.IdentityID `json:"identityIds"`
@@ -840,7 +849,7 @@ var nativeOperationOrder = []string{
 	"references.resolve", "identities.status", "identity.meta.apply", "identity.rename", "identity.stop",
 	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
-	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox,
+	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead,
 }
 
 func supportedOperations() []string {
