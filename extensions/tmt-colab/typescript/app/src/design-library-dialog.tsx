@@ -109,7 +109,7 @@ export function DesignLibraryDialog({
         ) : (
           <>
             {/* #7828: Tailwind needs no library entry. */}
-            <p>
+            <p className="tmt-ui-field-description design-system-dialog-hint">
               Tailwind is built in: mockups use its classes and default palette without adding it
               here.
             </p>

@@ -6,6 +6,12 @@
 .design-system-dialog p {
   margin: 0;
 }
+/* A dialog-level hint (#7828) reads as a field's help line: secondary, at the label's size. It is
+   one grid row, so it keeps the dialog's one gap to the field below it. */
+.design-system-dialog-hint {
+  font: 400 var(--tmt-ui-host-field-label-size) / var(--tmt-ui-host-field-label-line-height)
+    var(--tmt-ui-font-body);
+}
 /* The values remain part of the active creation attempt, even while they cannot be edited. */
 .design-system-dialog .tmt-ui-field-control:disabled {
   color: var(--tmt-ui-color-text);
