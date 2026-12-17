@@ -109,6 +109,16 @@ test('a section confirmed in the browser is a resolved thread to the CLI, and an
       'Needs change to “Section two”: Say more here.',
     );
     await expect.poll(() => agent.received().length).toBe(2);
+    // The fixture replies to the change Ask, returning it to the reader's pending list. The
+    // reader's device records that reply on the page, so wait until it is committed: an agent
+    // write prepared before it would meet a changed page (#7941).
+    const replied = () =>
+      (
+        JSON.parse(
+          colab(['threads', created.pageId, '--thread', thread('Section two')!.id, '--json']),
+        ) as { asks: { reply: unknown }[] }
+      ).asks.some((ask) => ask.reply != null);
+    await expect.poll(replied).toBe(true);
 
     // An agent's own resolve is labelled as the agent's and does not close the section.
     const resolved = JSON.parse(
@@ -120,7 +130,7 @@ test('a section confirmed in the browser is a resolved thread to the CLI, and an
     expect(resolved.changed).toBe(true);
     expect(resolved.action.actor).toBe('agent');
     await expect.poll(() => thread('Section two')?.resolved).toBe(true);
-    // The fixture replies to the change Ask, returning it to the reader's pending list.
+    // The reply keeps the section waiting for the reader after the agent's resolve.
     await expect(bands.nth(1)).toHaveAttribute('data-review-state', 'waiting');
     await expect(pending(first, 2)).toBeVisible();
     await expect(bands.nth(1)).not.toHaveAttribute('data-review-state', 'closed');
