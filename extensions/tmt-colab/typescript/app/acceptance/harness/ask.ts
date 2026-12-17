@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../../src/strings.js';
 import type { Door, PairedBrowser } from './browser.js';
+import { until } from './process.js';
 import type { AcceptanceWorld, Agent } from './world.js';
 
 export { deliveryDiagnostic } from './delivery-diagnostic.js';
@@ -341,6 +342,8 @@ export async function composerText(field: Locator): Promise<string> {
 export interface ComposedChat {
   /** The text the recipient received for this turn; it exists only after Enter has sent it. */
   delivered(): string;
+  /** Whether the recipient has received this turn. */
+  received(): boolean;
 }
 export async function openChat(page: Page) {
   // A reload restores this window's Chat choice. Wait for the rail before deciding
@@ -382,6 +385,9 @@ export async function composeChat(
   await expectAsks(panel, agent.name);
   const turn = agent.received().length;
   return {
+    received() {
+      return agent.received().length > turn;
+    },
     delivered() {
       const row = agent.received()[turn];
       if (typeof row?.message !== 'string') throw new Error('The turn was not received yet');
@@ -401,16 +407,20 @@ export async function sendChat(page: Page, composed: ComposedChat) {
   ).toBeEnabled();
   await panel.getByRole('combobox', { name: 'Message' }).press('Enter');
   const entries = panel.getByTestId('ask-entry');
-  await expect
-    .poll(
-      async () =>
-        (
-          await entries.evaluateAll((nodes) =>
-            nodes.map((node) => (node as HTMLElement).dataset.operationId),
-          )
-        ).filter((id) => !earlier.includes(id)).length,
-    )
-    .toBe(1);
+  const added = async () =>
+    (
+      await entries.evaluateAll((nodes) =>
+        nodes.map((node) => (node as HTMLElement).dataset.operationId),
+      )
+    ).filter((id) => !earlier.includes(id)).length;
+  // A refused Ask is published at once. An accepted one is published only when Remote's
+  // dispatch returns, and that dispatch includes Core's pane wake (#7855). So wait for whichever
+  // comes first, the entry or the delivery, before judging the entry.
+  await until(
+    async () => (await added()) > 0 || composed.received(),
+    'the Ask entry or its delivery',
+  );
+  await expect.poll(added).toBe(1);
   const operationId = (
     await entries.evaluateAll((nodes) =>
       nodes.map((node) => (node as HTMLElement).dataset.operationId),
