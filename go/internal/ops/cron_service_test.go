@@ -42,7 +42,7 @@ func newCronFixture(t *testing.T) *cronFixture {
 		}
 	}
 	executable := filepath.Join(root, "tmt")
-	writeExecutable(t, executable, "#!/bin/sh\nexec python3 '"+filepath.Join(root, "core.py")+"' \"$@\"\n")
+	writeExecutable(t, executable, pythonCoreCommand)
 	return &cronFixture{t, root, &Core{executable: executable}}
 }
 

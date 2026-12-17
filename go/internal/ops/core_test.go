@@ -12,6 +12,11 @@ import (
 // sources the test's body from path.sh.
 const executableStub = "#!/bin/sh\n. \"$0.sh\"\n"
 
+// The Cron and Checklist fakes use only the standard library. Skip site
+// initialization on every call while retaining the interpreter's bytecode cache.
+const pythonCoreCommand = `exec python3 -S "${0%/*}/core.py" "$@"
+`
+
 // writeExecutable makes path run body. Parallel tests fork all the time,
 // and a child forked while this process holds an executed file open for
 // writing keeps that descriptor until its own exec, so running the file

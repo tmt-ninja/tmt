@@ -44,7 +44,7 @@ func newChecklistFixture(t *testing.T) *checklistFixture {
 	}
 	write("core.py", string(script))
 	executable := filepath.Join(root, "tmt")
-	writeExecutable(t, executable, "#!/bin/sh\nexec python3 '"+filepath.Join(root, "core.py")+"' \"$@\"\n")
+	writeExecutable(t, executable, pythonCoreCommand)
 	return &checklistFixture{t, root, &Core{executable: executable}}
 }
 
