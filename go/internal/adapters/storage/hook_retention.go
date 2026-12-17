@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -14,13 +16,33 @@ const hookRetentionMs = 30 * core.RetentionDayMs
 // Follow native hook_queue/capture.rs::prune_hook_receipts and
 // hook_queue.rs::begin_retention. Core commits before the queue cursor and
 // the queue writer stays held across that commit.
-func (s *Storage) pruneHookReceipts(ctx context.Context, now uint64) error {
-	root := home.Root{Dir: filepath.Dir(s.path), Database: s.path, TrialNative: s.trial != nil}
-	maintenance, err := openHookFlusher(ctx, root, 0)
+func (s *Storage) pruneHookReceipts(ctx context.Context, now uint64) (err error) {
+	if now < hookRetentionMs {
+		return nil
+	}
+	// Native opens a second Core connection for this. Its first statement
+	// loads the whole schema again, which cost every talk and x show about
+	// 3 ms (#7907). The request's own connection is idle after its commit;
+	// it serves here with the same zero writer wait, restored afterwards.
+	if s.db.Stats().InUse != 0 {
+		return &BusyError{cause: errors.New("the Core connection is in use")}
+	}
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer maintenance.Close()
+	defer conn.Close()
+	var wait int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil {
+		return err
+	}
+	if err := setBusyTimeout(ctx, conn, 0); err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, setBusyTimeout(context.WithoutCancel(ctx), conn, time.Duration(wait)*time.Millisecond))
+	}()
+	root := home.Root{Dir: filepath.Dir(s.path), Database: s.path, TrialNative: s.trial != nil}
 
 	var queue *HookQueue
 	var queueConn *sql.Conn
@@ -36,10 +58,7 @@ func (s *Storage) pruneHookReceipts(ctx context.Context, now uint64) error {
 			_ = queue.Close()
 		}
 	}()
-	err = maintenance.transact(ctx, false, func(main records) error {
-		if now < hookRetentionMs {
-			return nil
-		}
+	err = transactOn(ctx, s.beginOn(conn), false, func(main records) error {
 		queue, err = OpenHookQueue(ctx, root, 0)
 		if err != nil {
 			return nil
