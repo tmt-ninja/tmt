@@ -896,14 +896,22 @@ a.tmt-block-mention:focus-visible {
   flex: 1;
 }
 .tmt-block-question-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-caption-size);
+  line-height: var(--tmt-ui-caption-line-height);
+}
+.tmt-block-question-status-mark {
+  display: inline-block;
+  line-height: 1;
 }
 /* The recipient line with a control: the words and the control share one wrapping row. */
 .tmt-block-question-eyebrow[data-control] {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  justify-content: flex-start;
   gap: 4px 8px;
 }
 /* The question reads as a card heading (the DS card title), not a document heading, whatever page
@@ -1017,6 +1025,26 @@ a.tmt-block-mention:focus-visible {
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
   border-radius: var(--tmt-ui-radius-card);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+}
+/* An answered card stays in place (#8043): the picked choice reads at normal strength with its
+   accent control, while unpicked choices dim quietly. */
+.tmt-block-question[data-answered] .tmt-block-question-choices label:not(:has(:checked)) {
+  border-color: var(--tmt-ui-surface-rule);
+}
+.tmt-block-question[data-answered] .tmt-block-question-choices label:has(:checked) {
+  color: var(--tmt-ui-color-text);
+  border-color: var(--tmt-ui-color-accent);
+  background: var(--tmt-ui-surface-selection);
+}
+.tmt-block-question[data-answered] .tmt-ui-radio:checked:disabled {
+  color: var(--tmt-ui-color-accent);
+  background: var(--tmt-ui-surface-sheet);
+  border-color: var(--tmt-ui-color-accent);
+}
+.tmt-block-question[data-answered] .tmt-ui-checkbox:checked:disabled {
+  color: var(--tmt-ui-color-on-accent);
+  background: var(--tmt-ui-color-accent-fill);
+  border-color: var(--tmt-ui-color-accent-fill);
 }
 /* The editor (#6194) keeps the waiting card's box: the title and choices are fields in the same
    type and rows, and the kind takes Send's row. */

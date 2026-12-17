@@ -1663,6 +1663,29 @@ describe('live draft (#5967)', () => {
     expect(frame.script).toContain('data-tmt-ds-notice');
     expect(frame.script).toContain('does not compile. Fix it in Design. The button page');
   });
+
+  it('deduplicates concurrent unwatched draft compiles on the same source (#8043)', async () => {
+    const { make, transport } = space();
+    make('Notes');
+    const rootId = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
+    let rootReads = 0;
+    const counted = {
+      ...transport,
+      page: async (id: string) => {
+        if (id === rootId) rootReads++;
+        return transport.page(id);
+      },
+    } as PageTransport;
+    const source = pageDesignSystems(counted);
+    const [a, b, c] = await Promise.all([
+      source.draft(rootId),
+      source.draft(rootId),
+      source.draft(rootId),
+    ]);
+    expect(a).toBe(b);
+    expect(b).toBe(c);
+    expect(rootReads).toBe(1);
+  });
 });
 
 describe('the built-in tmt GUI in Design (#6060)', () => {

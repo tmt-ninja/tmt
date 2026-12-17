@@ -412,7 +412,7 @@ export function MockupBlock({
       style.boxSizing === 'border-box'
         ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
         : 0;
-    const update = () => setStripHeight(slide.offsetHeight + inset);
+    const update = () => setStripHeight(slide.getBoundingClientRect().height + inset);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(slide);
@@ -886,8 +886,16 @@ function MockupStage({
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
-    // A frame holds its own overlays and reports its own size: nothing deep in the stage to watch.
-    if (!measure) return () => observer.disconnect();
+    // A frame holds its own overlays and reports its own size: watch only its busy state so a
+    // height reported before `aria-busy` clears still sizes the stage once the frame is ready (#8043).
+    if (!measure) {
+      const busyObserver = new MutationObserver(update);
+      busyObserver.observe(node, { subtree: true, attributeFilter: ['aria-busy'] });
+      return () => {
+        observer.disconnect();
+        busyObserver.disconnect();
+      };
+    }
     // Any change deep in the stage can change its content's width or height, or open an overlay in
     // the stage's portal beside the content.
     const mutations = new MutationObserver(update);

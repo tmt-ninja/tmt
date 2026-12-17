@@ -84,24 +84,51 @@ export function QuestionBlock({
   const [value, setValue] = useState('');
   const [otherAttempted, setOtherAttempted] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  // A question answered in this session stays in place at its open height so answering never shifts
+  // blocks below (#8043). A question loaded already-answered still renders its compact strip.
+  const [stayInPlace, setStayInPlace] = useState(false);
+  const [editingAnswer, setEditingAnswer] = useState(false);
+  const [heldHeight, setHeldHeight] = useState<number>();
+  const [lastRound, setLastRound] = useState(round);
+  if (lastRound !== round) {
+    setLastRound(round);
+    setStayInPlace(false);
+    setEditingAnswer(false);
+    setHeldHeight(undefined);
+    setExpanded(false);
+    setSelected([]);
+    setOther(false);
+    setOtherAttempted(false);
+    setValue('');
+  }
+  const lastAnswer = useRef(answer);
+  if (answer !== undefined) lastAnswer.current = answer;
   const card = useRef<HTMLElement>(null);
-  /** Opens an answered question's form with its answer in place. */
-  const open = () => {
+  const populateFromSaved = () => {
     if (saved) {
       const kept = kind === 'short' ? [] : saved.choices.filter((item) => choices.includes(item));
       setSelected(kind === 'single' ? kept.slice(0, 1) : kept);
       setOther(otherAllowed && saved.other !== undefined);
       setValue((otherAllowed ? saved.other : undefined) ?? saved.text ?? '');
     }
+  };
+  /** Opens an answered question's form with its answer in place. */
+  const open = () => {
+    populateFromSaved();
     setExpanded(true);
+  };
+  /** Unlocks an in-place answered card to change its answer without shifting height. */
+  const openChange = () => {
+    populateFromSaved();
+    setEditingAnswer(true);
   };
   const focusAnswer = () =>
     card.current
       ?.querySelector<HTMLElement>('textarea:not(:disabled), input:not(:disabled)')
       ?.focus();
   useLayoutEffect(() => {
-    if (expanded) focusAnswer();
-  }, [expanded]);
+    if (expanded || editingAnswer) focusAnswer();
+  }, [expanded, editingAnswer]);
   useEffect(() => {
     if (other) text.current?.focus();
   }, [other]);
@@ -116,7 +143,7 @@ export function QuestionBlock({
         )}
       </div>
     );
-  if (state === 'answered' && !expanded)
+  if (state === 'answered' && !expanded && !stayInPlace)
     return (
       <button
         className="tmt-block-question-answered"
@@ -129,7 +156,11 @@ export function QuestionBlock({
         <span>{answer}</span>
       </button>
     );
-  const otherNeedsText = other && !value.trim();
+  const inPlaceAnswered = state === 'answered' && stayInPlace && !editingAnswer;
+  const shownChoices = inPlaceAnswered && saved ? saved.choices : selected;
+  const shownOther = inPlaceAnswered && saved ? saved.other !== undefined : other;
+  const shownValue = inPlaceAnswered && saved ? (saved.other ?? saved.text ?? answer ?? '') : value;
+  const otherNeedsText = !inPlaceAnswered && other && !value.trim();
   const otherInvalid = otherNeedsText && otherAttempted;
   const valid =
     kind === 'short' ? !!value.trim() : (selected.length > 0 || other) && !otherNeedsText;
@@ -139,12 +170,17 @@ export function QuestionBlock({
       setOtherAttempted(true);
       return;
     }
-    if (valid)
+    if (valid) {
+      const height = card.current?.getBoundingClientRect().height;
+      if (height) setHeldHeight((previous) => Math.max(previous ?? 0, height));
+      if (!expanded) setStayInPlace(true);
+      setEditingAnswer(false);
       onSend({
         choices: selected,
         ...(other ? { other: value.trim() } : {}),
         ...(kind === 'short' ? { text: value.trim() } : {}),
       });
+    }
   };
   const choose = (choice: string, checked: boolean) => {
     if (kind === 'single') {
@@ -201,10 +237,12 @@ export function QuestionBlock({
       <section
         ref={card}
         className="tmt-block-question"
+        data-answered={inPlaceAnswered ? '' : undefined}
+        style={heldHeight ? { minHeight: heldHeight } : undefined}
         role="group"
         aria-label={title}
         aria-describedby={description ? `${id}-description` : undefined}
-        onKeyDown={keys}
+        onKeyDown={inPlaceAnswered ? undefined : keys}
         onClick={(event) => {
           if (
             state === 'waiting' &&
@@ -215,10 +253,10 @@ export function QuestionBlock({
         }}
       >
         <div className="tmt-block-question-mark" aria-hidden="true">
-          ?
+          {inPlaceAnswered ? '✓' : '?'}
         </div>
         <div className="tmt-block-question-content">
-          {state === 'answered' && (
+          {expanded && (
             <button
               className="tmt-block-question-answered"
               type="button"
@@ -227,12 +265,16 @@ export function QuestionBlock({
             >
               <span aria-hidden="true">✓</span>
               <span>{title}</span>
-              <span>{answer}</span>
+              <span>{answer ?? lastAnswer.current}</span>
             </button>
           )}
           <div className="tmt-block-question-eyebrow">
-            {state === 'answered' ? '✓ Answered' : '◆ Waiting for your answer'}
-            {round !== undefined && round > 1 && ` · Round ${round}`} · {agent}
+            <span key={state === 'answered' || expanded ? 'answered' : 'waiting'}>
+              <span className="tmt-block-question-status-mark" aria-hidden="true">
+                {state === 'answered' || expanded ? '✓' : '◆'}
+              </span>{' '}
+              {`${state === 'answered' || expanded ? 'Answered' : 'Waiting for your answer'}${round !== undefined && round > 1 ? ` · Round ${round}` : ''} · ${agent}`}
+            </span>
             {onEdit && (
               <Button
                 type="button"
@@ -273,7 +315,8 @@ export function QuestionBlock({
                       aria-label={choice}
                       aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
                       name={id}
-                      checked={selected.includes(choice)}
+                      disabled={inPlaceAnswered}
+                      checked={shownChoices.includes(choice)}
                       onChange={(event) => choose(choice, event.target.checked)}
                     />
                     <span className="tmt-ui-choice-text">{choice}</span>
@@ -295,7 +338,8 @@ export function QuestionBlock({
                         choices.length < 9 ? String(choices.length + 1) : undefined
                       }
                       name={id}
-                      checked={other}
+                      disabled={inPlaceAnswered}
+                      checked={shownOther}
                       onChange={(event) => {
                         setOther(event.target.checked);
                         if (kind === 'single') setSelected([]);
@@ -316,7 +360,7 @@ export function QuestionBlock({
               </div>
             </fieldset>
           )}
-          {(kind === 'short' || other) && (
+          {(kind === 'short' || shownOther) && (
             <div className="tmt-block-question-input">
               <Textarea
                 ref={text}
@@ -325,7 +369,8 @@ export function QuestionBlock({
                 aria-invalid={otherInvalid || undefined}
                 className={otherNeedsText ? 'tmt-block-question-other-empty' : undefined}
                 placeholder="Write your answer"
-                value={value}
+                disabled={inPlaceAnswered}
+                value={shownValue}
                 onChange={(event) => {
                   setValue(Array.from(event.target.value).slice(0, otherMax).join(''));
                   setOtherAttempted(false);
@@ -371,18 +416,38 @@ export function QuestionBlock({
             </div>
           )}
           <div className="tmt-block-question-actions">
-            <Button
-              type="button"
-              disabled={!valid || busy || !onSend}
-              aria-disabled={!valid || busy || !onSend}
-              onClick={send}
-            >
-              Send
-            </Button>
-            {state === 'answered' && onFollowUp && (
-              <button type="button" onClick={onFollowUp}>
+            {inPlaceAnswered ? (
+              <Button
+                key="change"
+                type="button"
+                variant="secondary"
+                className="tmt-block-question-change"
+                onClick={openChange}
+              >
+                Change answer
+              </Button>
+            ) : (
+              <Button
+                key="send"
+                type="button"
+                disabled={!valid || busy || !onSend}
+                aria-disabled={!valid || busy || !onSend}
+                onClick={send}
+              >
+                Send
+              </Button>
+            )}
+            {(inPlaceAnswered || expanded) && onFollowUp && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  if (inPlaceAnswered) openChange();
+                  onFollowUp();
+                }}
+              >
                 Follow up
-              </button>
+              </Button>
             )}
           </div>
           {earlierRounds.length > 0 && (

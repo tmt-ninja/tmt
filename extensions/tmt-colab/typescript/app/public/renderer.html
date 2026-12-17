@@ -3651,9 +3651,9 @@
                 attributes: true,
                 attributeFilter: ['class', 'style'],
               });
-              // At once, so the cards take the page's scheme before the first one is drawn.
+              // At once, so the cards take the page's scheme and height before the first frame paints.
               measureScheme();
-              scheduleHeight();
+              measureHeight();
             },
             { once: true },
           );
@@ -3886,7 +3886,8 @@
             (Object.hasOwn(value, 'layout') &&
               !['column', 'full', 'canvas', 'freeform'].includes(value.layout)) ||
             (Object.hasOwn(value, 'runtime') && !runtimeBundle(value.runtime)) ||
-            (Object.hasOwn(value, 'ds') && (!designSystem(value.ds) || !value.runtime)) ||
+            (Object.hasOwn(value, 'ds') &&
+              (!designSystem(value.ds) || (value.ds.script !== '' && !value.runtime))) ||
             value.type !== 'colab.render.bind' ||
             (value.theme !== 'light' && value.theme !== 'dark') ||
             typeof value.renderId !== 'string' ||
@@ -3927,7 +3928,7 @@
             '<script>window.__colabRuntimeSeal?.();delete window.__colabRuntimeSeal;' +
             '<\/script>';
           const runtime = value.runtime
-            ? `<style type="text/tailwindcss">${value.runtime.style}</style>${chunks.join('')}${seal}`
+            ? `${value.runtime.style ? `<style type="text/tailwindcss">${value.runtime.style}</style>` : ''}${chunks.join('')}${seal}`
             : '';
           // Even if the runtime failed to initialize, author scripts never receive the one-shot hook.
           const closeBlockRegistration =
@@ -3942,8 +3943,14 @@
             value.ds && !parsePage(value.source).querySelector('meta[name="tmt-colab-runtime"]')
               ? dsProse
               : '';
+          // A mockup that skips Tailwind (#8043) still needs Preflight's box-sizing and zero body
+          // margin in @layer base so its content aligns edge-to-edge with the stage.
+          const preflight =
+            value.inlinePreview && !value.runtime?.style
+              ? '<style>@layer base{*,::before,::after{box-sizing:border-box}body{margin:0}}</style>'
+              : '';
           const ds = value.ds
-            ? `<style>${prose}</style><style data-colab-design-style>${value.ds.style}</style><script>${value.ds.script}<\/script>`
+            ? `<style>${prose}</style><style data-colab-design-style>${value.ds.style}</style>${value.ds.script ? `<script>${value.ds.script}<\/script>` : ''}`
             : '';
           // A page that uses the design system (#5057) gets the root attribute that the lowest layer's
           // paper and ink rule keys on; any other page keeps the white canvas. A plain text test of the
@@ -3951,7 +3958,7 @@
           const design = usesDesign(value.source) ? ' data-colab-design' : '';
           document.open();
           document.write(
-            `<!doctype html><html${design}><head>${acknowledgement}${runtime}${closeBlockRegistration}${ds}</head><body>${value.source}</body></html>`,
+            `<!doctype html><html${design}><head>${acknowledgement}${runtime}${closeBlockRegistration}${preflight}${ds}</head><body>${value.source}</body></html>`,
           );
           document.close();
         };

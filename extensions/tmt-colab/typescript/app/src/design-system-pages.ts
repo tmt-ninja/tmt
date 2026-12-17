@@ -406,6 +406,7 @@ export function pageDesignSystems(
   shown?: (system: string) => string | undefined,
 ): DesignSystemSource {
   const follows = new Map<string, Follow>();
+  const pendingDrafts = new Map<string, Promise<DesignSystemBundle>>();
   let cache = readDocs.get(transport);
   if (!cache) readDocs.set(transport, (cache = new Map()));
   const docCache = cache;
@@ -513,7 +514,16 @@ export function pageDesignSystems(
       if (system === BUILT_IN_SYSTEM) return builtIn();
       if (version) return shownRelease(system, version);
       const follow = follows.get(system);
-      if (!follow) return compileDraft(transport, system);
+      if (!follow) {
+        let pending = pendingDrafts.get(system);
+        if (!pending) {
+          pending = compileDraft(transport, system).finally(() => {
+            if (pendingDrafts.get(system) === pending) pendingDrafts.delete(system);
+          });
+          pendingDrafts.set(system, pending);
+        }
+        return pending;
+      }
       // A doc is reused only at the revision it was read at, taken before the read so it is never
       // filed under a later one; a read still running counts, so pages drafting the same system at
       // once read each component once. One read before the list named the page is not kept.

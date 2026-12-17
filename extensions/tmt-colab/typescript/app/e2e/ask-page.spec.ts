@@ -1454,13 +1454,13 @@ test('answering a question keeps it in place while a far block is selected at ea
       const before = await blockTop(page, 921);
       const at = await page.evaluate(() => scrollY);
       await question.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(question.locator('.tmt-block-question-answered')).toBeVisible();
+      await expect(question.locator('.tmt-block-question-change')).toBeVisible();
       await drawn(page);
       expect(Math.abs((await blockTop(page, 921)) - before)).toBeLessThanOrEqual(1);
       expect(await page.evaluate(() => scrollY)).toBe(at);
       await expect(selected).not.toBeInViewport();
-      // Focus stays on the question: its answered strip, where the next key starts.
-      await expect(question.locator('.tmt-block-question-answered')).toBeFocused();
+      // Focus stays on the question: its in-place Change answer button, where the next key starts.
+      await expect(question.locator('.tmt-block-question-change')).toBeFocused();
     });
 });
 

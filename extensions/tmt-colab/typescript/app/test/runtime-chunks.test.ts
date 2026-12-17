@@ -3,7 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import vector from '../../../contracts/vectors/page-runtime-chunks-v1.json';
 import uiVector from '../../../contracts/vectors/design-runtime-4-ui.json';
 import bundle from '../../../../../design/systems/tmt-gui/generated/bundle.json';
-import { runtimeChunkNames, type ChunkDemand } from '../src/runtime-chunks.js';
+import { runtimeChunkNames, usedComponents, type ChunkDemand } from '../src/runtime-chunks.js';
 
 // The page runtime's chunks (#6085): the vector, the chunk entries and the parent's choice agree.
 const built = vector.chunks.filter((chunk) => !('reserved' in chunk && chunk.reserved));
@@ -90,4 +90,19 @@ test('a component that requires another brings that component’s chunks', () =>
     'ui',
     'rich-input',
   ]);
+});
+
+test('usedComponents closes transitively over requires and drops unused components (#8043)', () => {
+  const demands: ChunkDemand[] = [
+    { tag: 'acme-card', requires: ['field'] },
+    { tag: 'acme-field', requires: ['label'] },
+    { tag: 'acme-label' },
+    { tag: 'acme-unused' },
+  ];
+  expect(usedComponents(demands, 'acme', new Set(['acme-card'])).map((c) => c.tag)).toEqual([
+    'acme-card',
+    'acme-field',
+    'acme-label',
+  ]);
+  expect(usedComponents(demands, 'acme', new Set(['div', 'p']))).toEqual([]);
 });

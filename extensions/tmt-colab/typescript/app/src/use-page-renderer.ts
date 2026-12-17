@@ -354,8 +354,17 @@ export function useMockupMount(
   // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
   // page (#6005): never in the parent's DOM.
   return useCallback<MountMockup>(
-    (frameHost, source, signal, theme, onReady, fit, onFitWidth, onEscape) =>
-      mountRenderer(frameHost, source, {
+    (frameHost, source, signal, theme, onReady, fit, onFitWidth, onEscape) => {
+      // Keep a ref-counted follow on any custom design-system draft so mockups on the page share
+      // one compiled draft and doc cache instead of compiling per frame (#8043).
+      const followed = followedSystem(source);
+      let stopFollow = followed ? designSystems?.watch(followed, () => {}) : undefined;
+      const releaseFollow = () => {
+        stopFollow?.();
+        stopFollow = undefined;
+      };
+      signal.addEventListener('abort', releaseFollow, { once: true });
+      return mountRenderer(frameHost, source, {
         signal,
         images: imageInput.current,
         fitContent: true,
@@ -386,19 +395,27 @@ export function useMockupMount(
           },
           watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
         },
-      }).then((frame) => {
-        // A change while the frame was being created reaches it here.
-        frame.images(imageInput.current);
-        frames.current.add(frame);
-        signal.addEventListener('abort', () => frames.current.delete(frame), { once: true });
-        return {
-          ...frame,
-          destroy: () => {
-            frames.current.delete(frame);
-            frame.destroy();
-          },
-        };
-      }),
+      }).then(
+        (frame) => {
+          // A change while the frame was being created reaches it here.
+          frame.images(imageInput.current);
+          frames.current.add(frame);
+          signal.addEventListener('abort', () => frames.current.delete(frame), { once: true });
+          return {
+            ...frame,
+            destroy: () => {
+              releaseFollow();
+              frames.current.delete(frame);
+              frame.destroy();
+            },
+          };
+        },
+        (error) => {
+          releaseFollow();
+          throw error;
+        },
+      );
+    },
     [designSystems, requestPageLink],
   );
 }

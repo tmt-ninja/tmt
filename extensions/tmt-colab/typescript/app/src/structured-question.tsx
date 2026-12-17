@@ -125,8 +125,21 @@ export function StructuredQuestion({
   const entry = page.questions?.find((value) => value.id === question.id);
   const effective = states?.find((value) => value.id === question.id);
   const state = effective?.state;
+  // While discussion is still verifying on page load, honor the block's own display-only
+  // `props.state` so already-answered questions render compact immediately without jumping (#8043).
+  // Verified discussion state takes over as soon as `discussionPending` clears.
+  const pendingDisplayState =
+    page.discussionPending &&
+    (block.props.state === 'answered' || block.props.state === 'dismissed')
+      ? block.props.state
+      : undefined;
+  const pendingDisplayAnswer =
+    pendingDisplayState === 'answered' && typeof block.props.answer === 'string'
+      ? block.props.answer
+      : undefined;
   const answered =
-    row.echo ?? (row.answer ? (answerOf(question, row.answer.body) ?? row.answer.body) : undefined);
+    row.echo ??
+    (row.answer ? (answerOf(question, row.answer.body) ?? row.answer.body) : pendingDisplayAnswer);
   // The form a change opens with: the answer's choices, Other text or short text (#6749).
   const given = answered === undefined ? undefined : draftOf(question, answered);
   const choices = blockAnswerChoices(question);
@@ -139,9 +152,9 @@ export function StructuredQuestion({
   // block with no agent of its own). With neither, nothing can be asked: an error, never a blank.
   const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? creator?.name;
   const shown =
-    state === 'handled'
+    state === 'handled' || pendingDisplayState === 'dismissed'
       ? 'dismissed'
-      : answered !== undefined && !row.draft.changing
+      : (answered !== undefined || pendingDisplayState === 'answered') && !row.draft.changing
         ? 'answered'
         : 'waiting';
   // The block whose Send the person just used. Its answered strip takes the focus the form leaves
@@ -163,7 +176,9 @@ export function StructuredQuestion({
       active.matches('input, textarea, select, button, a[href], [contenteditable="true"]')
     )
       return;
-    host.querySelector<HTMLElement>('.tmt-block-question-answered')?.focus({ preventScroll: true });
+    host
+      .querySelector<HTMLElement>('.tmt-block-question-change, .tmt-block-question-answered')
+      ?.focus({ preventScroll: true });
   }, [shown]);
   // A question asked again shows its earlier rounds in its own fold, in place of the history line.
   const earlierRounds = useMemo(

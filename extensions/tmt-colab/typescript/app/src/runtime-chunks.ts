@@ -33,6 +33,27 @@ export interface ChunkDemand {
 }
 
 /**
+ * The bundle components actually written by `tags`, closed transitively over each component's
+ * `requires` list, in bundle order (#8043).
+ */
+export function usedComponents<T extends ChunkDemand>(
+  components: readonly T[],
+  prefix: string,
+  tags: ReadonlySet<string>,
+): T[] {
+  const byTag = new Map(components.map((component) => [component.tag, component]));
+  const used = new Set<T>();
+  const visit = (tag: string) => {
+    const component = byTag.get(tag);
+    if (!component || used.has(component)) return;
+    used.add(component);
+    for (const name of component.requires ?? []) visit(`${prefix}-${name}`);
+  };
+  for (const tag of tags) visit(tag);
+  return components.filter((component) => used.has(component));
+}
+
+/**
  * The chunks a page loads, in load order: the base, plus the chunks providing what the verified
  * bundle's components declare, for the components the page writes (and those they require), plus
  * every chunk those come after. Page markup alone never adds a chunk: a tag counts only when the
@@ -43,15 +64,7 @@ export function runtimeChunkNames(
   prefix: string,
   tags: ReadonlySet<string>,
 ): string[] {
-  const byTag = new Map(components.map((component) => [component.tag, component]));
-  const used = new Set<ChunkDemand>();
-  const visit = (tag: string) => {
-    const component = byTag.get(tag);
-    if (!component || used.has(component)) return;
-    used.add(component);
-    for (const name of component.requires ?? []) visit(`${prefix}-${name}`);
-  };
-  for (const tag of tags) visit(tag);
+  const used = usedComponents(components, prefix, tags);
   // Design-system components run on React, so a page that writes one also gets it (#6077).
   const wanted = new Set(['base', 'react']);
   for (const component of used) {
