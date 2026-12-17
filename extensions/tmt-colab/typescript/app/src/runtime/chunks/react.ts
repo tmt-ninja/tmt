@@ -55,14 +55,25 @@ const modules = Object.freeze({
   'react/jsx-runtime': Object.freeze({ ...jsxRuntime, default: jsxRuntime }),
 });
 
-/** The actual opaque frame or standalone verifies the stored bytes before adding a classic script. */
-function loadLibrary(script: string, digest: string): object | undefined {
+/** The peer modules a library may be given (#8033): installed libraries, one instance each. */
+const PEERS = new Set(['@emotion/react', '@emotion/styled']);
+
+/** The actual opaque frame or standalone verifies the stored bytes before adding a classic script.
+ * `peers` are the frame's installed peer libraries by package, added to React's modules. */
+function loadLibrary(
+  script: string,
+  digest: string,
+  peers: Readonly<Record<string, object>> = {},
+): object | undefined {
   if (sha256Hex(new TextEncoder().encode(script)) !== digest) return;
+  if (Object.keys(peers).some((name) => !PEERS.has(name))) return;
   const element = document.createElement('script') as HTMLScriptElement & {
-    tmtModules?: typeof modules;
+    tmtModules?: Readonly<Record<string, object>>;
     tmtLibrary?: unknown;
   };
-  element.tmtModules = modules;
+  element.tmtModules = Object.keys(peers).length
+    ? Object.freeze({ ...modules, ...peers })
+    : modules;
   element.textContent =
     'try{document.currentScript.tmtLibrary=' +
     script +

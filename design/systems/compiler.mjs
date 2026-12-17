@@ -114,8 +114,13 @@ export function validateComponent(doc, where = 'component') {
     fail(`${where}: css must be text without <!-- or </style`);
 }
 
+// One library's lowered script, and every added library of a release together, peers included
+// (#8033). The numbers wait for the Core lead's fetch-limit decision.
 export const USER_LIBRARY_BYTES = 256 * 1024;
+export const USER_LIBRARY_TOTAL_BYTES = 256 * 1024;
 export const USER_LIBRARY_COUNT = 8;
+/** The peer modules an added library may import (#8033), each stored once as its own library. */
+export const USER_LIBRARY_PEERS = Object.freeze(['@emotion/react', '@emotion/styled']);
 const USER_LIBRARY_ALIAS = /^[a-z][a-z0-9-]{0,63}$/;
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const VERSION_NUMBER = '(?:0|[1-9]\\d*)';
@@ -251,18 +256,27 @@ export function validateLibraryManifest(bundle) {
   const names = new Set();
   let bytes = 0;
   const encoder = new TextEncoder();
+  // A peer is valid with no component naming it when a later library names it as a peer.
+  const peerNames = new Set(added.flatMap((item) => Object.values(item?.peers ?? {})));
   for (const item of added) {
-    if (!item || Object.keys(item).length !== 6 || !validUserLibraryAlias(item.name) ||
+    const peers = item?.peers;
+    if (peers !== undefined && (!peers || typeof peers !== 'object' || Array.isArray(peers) ||
+        !Object.keys(peers).length || Object.entries(peers).some(([pkg, alias]) =>
+          !USER_LIBRARY_PEERS.includes(pkg) || !names.has(alias) ||
+          added.find((other) => other?.name === alias)?.package !== pkg)))
+      fail('Invalid added library manifest');
+    if (!item || Object.keys(item).length !== (peers === undefined ? 6 : 7) || !validUserLibraryAlias(item.name) ||
         names.has(item.name) || !validLibraryPackage(item.package, item.version) ||
         item.sourceUrl !== userLibrarySourceUrl(item.package, item.version) ||
         typeof item.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(item.sha256) ||
         typeof item.script !== 'string' || !item.script || item.script.length > USER_LIBRARY_BYTES ||
         /<!--|<script|<\/script/i.test(item.script) ||
-        !bundle.components.some((component) => component.libraries?.includes(item.name)))
+        (!peerNames.has(item.name) &&
+          !bundle.components.some((component) => component.libraries?.includes(item.name))))
       fail('Invalid added library manifest');
     names.add(item.name);
     bytes += encoder.encode(item.script).byteLength;
-    if (bytes > USER_LIBRARY_BYTES) fail('Added libraries exceed the bundle limit');
+    if (bytes > USER_LIBRARY_TOTAL_BYTES) fail('Added libraries exceed the bundle limit');
   }
 }
 

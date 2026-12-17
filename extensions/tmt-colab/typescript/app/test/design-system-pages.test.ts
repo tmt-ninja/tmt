@@ -292,23 +292,26 @@ it('publishes the exact attached library and leaves the release immutable on lat
     '0.9.0',
     { pinTree: false },
   );
-  const fetchOnce = vi.fn(async (pkg: string, version: string) => ({
-    package: pkg,
-    version,
-    source: version,
-    sourceUrl: `https://esm.sh/${pkg}@${version}?bundle&external=react,react-dom&target=es2022`,
-  }));
+  const fetchOnce = vi.fn(async (pkg: string, exact: string | { readonly range: string }) => {
+    const version = String(exact);
+    return {
+      package: pkg,
+      version,
+      source: version,
+      sourceUrl: `https://esm.sh/${pkg}@${version}?bundle&external=react,react-dom&target=es2022`,
+    };
+  });
   const owner: PageTransport = { ...transport, intakeDesignLibrary: fetchOnce };
   const reject = () => {
     throw new Error('Unsupported bundle');
   };
   const lowered = (source: string) => `(function(){return {label:${JSON.stringify(source)}};})`;
   const library = { alias: 'first', package: 'clsx', version: '2.1.1' };
-  await expect(addDesignLibrary(owner, root, library, reject)).rejects.toThrow(
-    'Unsupported bundle',
-  );
+  await expect(
+    addDesignLibrary(owner, root, library, { lower: reject, peers: () => [] }),
+  ).rejects.toThrow('Unsupported bundle');
   expect(pages.get(root)!.attachments).toHaveLength(1);
-  await addDesignLibrary(owner, root, library, lowered);
+  await addDesignLibrary(owner, root, library, { lower: lowered, peers: () => [] });
   const draft = readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!;
   expect(draft.runtime).toBe('5');
   expect(draft.userLibraries).toHaveLength(1);
@@ -337,10 +340,20 @@ it('publishes the exact attached library and leaves the release immutable on lat
   expect(release.bundle.userLibraries?.[0]?.script).toBe(lowered(library.version));
   expect(await bundleHash(release.bundle)).toBe(release.bundle.hash);
   await expect(
-    addDesignLibrary(owner, root, { ...library, alias: 'duplicate' }, lowered),
+    addDesignLibrary(
+      owner,
+      root,
+      { ...library, alias: 'duplicate' },
+      { lower: lowered, peers: () => [] },
+    ),
   ).rejects.toThrow('already stored');
   expect(fetchOnce).toHaveBeenCalledTimes(2);
-  await addDesignLibrary(owner, root, { ...library, alias: 'second', version: '2.1.2' }, lowered);
+  await addDesignLibrary(
+    owner,
+    root,
+    { ...library, alias: 'second', version: '2.1.2' },
+    { lower: lowered, peers: () => [] },
+  );
   const locked = await pageDesignSystems(owner).release(root, {
     version: release.bundle.version,
     hash: release.bundle.hash,
@@ -354,6 +367,111 @@ it('publishes the exact attached library and leaves the release immutable on lat
   ).toEqual(old.bundle);
   expect(old.bundle.runtime).toBe('4');
   expect(fetchOnce).toHaveBeenCalledTimes(3);
+});
+
+// #8033: one confirmation stores a package with the allowlisted peers it imports, each resolved
+// once to an exact release, peers first; a release carries them; a stored peer at another
+// version refuses the whole intake.
+it('stores a library with its peers in one save and publishes them in order', async () => {
+  const { pages, make, binding, transport, write } = space();
+  const root = make('System');
+  const child = make('Component');
+  write(
+    root,
+    writeBlock('', 'design-system', {
+      schema: 1,
+      kind: 'design-system',
+      name: 'System',
+      prefix: 'library',
+      runtime: '5',
+      version: '1.0.0',
+      tokens: { css: '' },
+      components: [{ tag: 'widget', page: child }],
+      releases: [],
+    } satisfies DesignSystemConfig),
+  );
+  let emotion = '11.14.0';
+  const download = vi.fn(async (pkg: string, wanted: string | { readonly range: string }) => {
+    const version =
+      typeof wanted === 'string' ? wanted : pkg === '@emotion/react' ? emotion : '11.14.1';
+    return {
+      package: pkg,
+      version,
+      source: pkg,
+      sourceUrl: `https://esm.sh/${pkg}@${version}?bundle&external=react,react-dom&target=es2022`,
+    };
+  });
+  const owner: PageTransport = { ...transport, intakeDesignLibrary: download };
+  const imports: Record<string, { package: string; range: string }[]> = {
+    '@mui/material': [
+      { package: '@emotion/styled', range: '^11.3.0' },
+      { package: '@emotion/react', range: '^11.5.0' },
+    ],
+    '@emotion/styled': [{ package: '@emotion/react', range: '^11.0.0-rc.0' }],
+  };
+  const intake = {
+    lower: (source: string) => `(function(){return {name:${JSON.stringify(source)}};})`,
+    peers: (source: string) => imports[source] ?? [],
+  };
+  await addDesignLibrary(
+    owner,
+    root,
+    { alias: 'mui', package: '@mui/material', version: '7.3.4' },
+    intake,
+  );
+  const stored = readBlock<DesignSystemConfig>(
+    pages.get(root)!.source,
+    'design-system',
+  )!.userLibraries!;
+  expect(stored.map(({ name, version, peers }) => ({ name, version, peers }))).toEqual([
+    { name: 'emotion-react', version: '11.14.0', peers: undefined },
+    { name: 'emotion-styled', version: '11.14.1', peers: { '@emotion/react': 'emotion-react' } },
+    {
+      name: 'mui',
+      version: '7.3.4',
+      peers: { '@emotion/styled': 'emotion-styled', '@emotion/react': 'emotion-react' },
+    },
+  ]);
+  // Three attachments in the same save, one per library.
+  expect(new Set(stored.map((item) => item.attachment)).size).toBe(3);
+  write(
+    child,
+    writeBlock('', 'component', {
+      schema: 1,
+      kind: 'component',
+      tag: 'widget',
+      props: {},
+      slots: ['default'],
+      libraries: ['mui'],
+      css: '',
+      source: 'export default ({libs}) => () => libs.mui.name;',
+    }),
+  );
+  const release = await publishDesignSystem(
+    owner,
+    root,
+    binding(root),
+    pages.get(root)!.source,
+    '1.0.0',
+    {
+      pinTree: false,
+    },
+  );
+  expect(release.bundle.userLibraries?.map((item) => item.name)).toEqual([
+    'emotion-react',
+    'emotion-styled',
+    'mui',
+  ]);
+  // Another package needing @emotion/react, which now resolves to another release: refused, and
+  // nothing new is stored.
+  emotion = '11.15.0';
+  imports['@acme/ui'] = [{ package: '@emotion/react', range: '^11.5.0' }];
+  await expect(
+    addDesignLibrary(owner, root, { alias: 'acme', package: '@acme/ui', version: '1.0.0' }, intake),
+  ).rejects.toThrow('another version');
+  expect(
+    readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!.userLibraries,
+  ).toHaveLength(3);
 });
 
 describe('data blocks', () => {

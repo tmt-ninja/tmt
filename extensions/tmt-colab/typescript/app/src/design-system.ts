@@ -308,12 +308,18 @@ export function frameDesignSystem(
     lock: pin.lock ? `${pin.lock.version}#${pin.lock.hash}` : 'follow',
   }).replace(/</g, '\\u003c');
   const installedLibraries = bundle.userLibraries?.length
-    ? `const installed=Object.create(null);for(const {name,sha256,script} of ${JSON.stringify(
-        bundle.userLibraries.map(({ name, sha256, script }) => ({ name, sha256, script })),
+    ? // In stored order, so a library's peers (#8033) are installed before it and passed in.
+      `const installed=Object.create(null);for(const {name,sha256,script,peers} of ${JSON.stringify(
+        bundle.userLibraries.map(({ name, sha256, script, peers }) => ({
+          name,
+          sha256,
+          script,
+          peers: peers ?? {},
+        })),
       ).replace(
         /</g,
         '\\u003c',
-      )}){const entry=t.loadLibrary?.(script,sha256);if(!entry){${noticeFrame('library-unavailable').script}return;}installed[name]=entry;}Object.freeze(installed);`
+      )}){const modules=Object.create(null);for(const [peer,alias] of Object.entries(peers)){if(!installed[alias]){${noticeFrame('library-unavailable').script}return;}modules[peer]=installed[alias];}const entry=t.loadLibrary?.(script,sha256,modules);if(!entry){${noticeFrame('library-unavailable').script}return;}installed[name]=entry;}Object.freeze(installed);`
     : '';
   // Build the author API only for runtime 5 and only from sealed runtime exports.
   const libraries =

@@ -6,6 +6,7 @@ import {
   buildBundle,
   BUILTIN_LIBRARIES,
   USER_LIBRARY_BYTES,
+  USER_LIBRARY_TOTAL_BYTES,
   USER_LIBRARY_COUNT,
   validLibraryPackage,
   validUserLibraryAlias,
@@ -147,12 +148,27 @@ async function readyFiles(page: Snapshot) {
   return files;
 }
 
-/** Save one owner-confirmed, parse-only intake. The metadata and attached file share one save. */
+/** What the Design chrome does with a downloaded package, without evaluating it. */
+export interface LibraryLowering {
+  lower(source: string, alias: string): string;
+  /** The allowlisted peers it imports, each with its caret range (#8033). */
+  peers(source: string): readonly { readonly package: string; readonly range: string }[];
+}
+
+/** The alias a peer is stored under (#8033): `emotion-react` for `@emotion/react`. */
+export const peerAlias = (name: string) => name.replace(/^@/, '').replace('/', '-');
+
+/**
+ * Save one owner-confirmed, parse-only intake: the package and the allowlisted peers it imports
+ * (#8033), each downloaded through the same intake, lowered, hashed and attached; their metadata
+ * and files share one save. A peer already stored is reused only at the exact version the native
+ * side resolves for the new range; any other version refuses the whole intake.
+ */
 export async function addDesignLibrary(
   transport: PageTransport,
   rootId: string,
   choice: { alias: string; package: string; version: string },
-  lower: (source: string, alias: string) => string,
+  intake: LibraryLowering,
 ): Promise<void> {
   const download = transport.intakeDesignLibrary;
   if (
@@ -167,8 +183,6 @@ export async function addDesignLibrary(
     if (!config || !['4', '5'].includes(config.runtime) || !binding?.canMetadata?.())
       throw new Error('Only the owner of a supported design system can add libraries.');
     const libraries = config.userLibraries ?? [];
-    if (libraries.length >= USER_LIBRARY_COUNT)
-      throw new Error('This design system has reached its library limit.');
     if (libraries.some((item) => item.name === choice.alias))
       throw new Error('This library name is already in use. Choose a different name.');
     if (
@@ -176,39 +190,87 @@ export async function addDesignLibrary(
     )
       throw new Error('This package version is already stored.');
     const files = await readyFiles(root);
-    const source = await download(choice.package, choice.version);
-    if (
-      source.package !== choice.package ||
-      source.version !== choice.version ||
-      source.sourceUrl !== userLibrarySourceUrl(choice.package, choice.version)
-    )
-      throw new Error('The server returned a different library.');
-    const script = lower(source.source, choice.alias);
-    const bytes = new TextEncoder().encode(script);
-    if (bytes.byteLength > USER_LIBRARY_BYTES) throw new Error('The library is too large.');
-    const sha256 = digestBytes(bytes);
-    const stored = await files.attachments.upload(
-      { filename: `library-${sha256}.txt`, mediaType: 'text/plain', bytes },
-      { kind: 'document', source: root.source },
-      () => {},
-    );
-    const item: UserLibraryReference = {
-      name: choice.alias,
-      package: choice.package,
-      version: choice.version,
-      sourceUrl: source.sourceUrl,
-      sha256,
-      attachment: stored.original.descriptor.attachmentId,
+    const added: { item: UserLibraryReference; bytes: Uint8Array }[] = [];
+    let total = 0;
+    // Download, check and lower one package; its peers first, so each is stored before its user.
+    const take = async (
+      name: string,
+      version: string | { readonly range: string },
+      alias: string,
+    ): Promise<UserLibraryReference> => {
+      const source = await download(name, version);
+      if (
+        source.package !== name ||
+        (typeof version === 'string' && source.version !== version) ||
+        !validLibraryPackage(source.package, source.version) ||
+        source.sourceUrl !== userLibrarySourceUrl(source.package, source.version)
+      )
+        throw new Error('The server returned a different library.');
+      const peers: Record<string, string> = {};
+      for (const peer of intake.peers(source.source)) {
+        const stored = [...libraries, ...added.map(({ item }) => item)].find(
+          (item) => item.package === peer.package,
+        );
+        const resolved = stored
+          ? (await download(peer.package, { range: peer.range })).version
+          : undefined;
+        if (stored && stored.version !== resolved)
+          throw new Error(`${peer.package} is stored at another version than this package needs.`);
+        peers[peer.package] = (
+          stored ?? (await take(peer.package, { range: peer.range }, peerAlias(peer.package)))
+        ).name;
+      }
+      if ([...libraries, ...added.map(({ item }) => item)].some((item) => item.name === alias))
+        throw new Error(`The library name ${alias} is already in use.`);
+      const script = intake.lower(source.source, alias);
+      const bytes = new TextEncoder().encode(script);
+      total += bytes.byteLength;
+      if (bytes.byteLength > USER_LIBRARY_BYTES || total > USER_LIBRARY_TOTAL_BYTES)
+        throw new Error('The library is too large.');
+      const item: UserLibraryReference = {
+        name: alias,
+        package: source.package,
+        version: source.version,
+        sourceUrl: source.sourceUrl,
+        sha256: digestBytes(bytes),
+        attachment: '',
+        ...(Object.keys(peers).length ? { peers } : {}),
+      };
+      added.push({ item, bytes });
+      return item;
     };
+    await take(choice.package, choice.version, choice.alias);
+    if (libraries.length + added.length > USER_LIBRARY_COUNT)
+      throw new Error('This design system has reached its library limit.');
+    const stored: Awaited<ReturnType<typeof files.attachments.upload>>[] = [];
     try {
-      const next = { ...config, runtime: '5', userLibraries: [...libraries, item] };
-      await files.add([stored], {
+      for (const entry of added) {
+        const upload = await files.attachments.upload(
+          {
+            filename: `library-${entry.item.sha256}.txt`,
+            mediaType: 'text/plain',
+            bytes: entry.bytes,
+          },
+          { kind: 'document', source: root.source },
+          () => {},
+        );
+        stored.push(upload);
+        entry.item = { ...entry.item, attachment: upload.original.descriptor.attachmentId };
+      }
+      const next = {
+        ...config,
+        runtime: '5',
+        userLibraries: [...libraries, ...added.map(({ item }) => item)],
+      };
+      await files.add(stored, {
         base: root.source,
         source: writeBlock(root.source, 'design-system', next),
       });
     } catch (error) {
       if (!(error instanceof SaveOutcomeUnknown))
-        await files.attachments.discard(stored.original).catch(() => {});
+        await Promise.all(
+          stored.map((upload) => files.attachments.discard(upload.original).catch(() => {})),
+        );
       throw error;
     }
   });
@@ -223,17 +285,29 @@ async function readUserLibraries(
   if (!Array.isArray(references) || references.length > USER_LIBRARY_COUNT)
     throw new DesignDraftError('This design system has an invalid library list.');
   const names = new Set(components.flatMap((component) => component.libraries ?? []));
+  // And the peers they need (#8033): a peer is stored before the libraries that name it.
+  for (const item of [...references].reverse())
+    if (item && names.has(item.name))
+      for (const alias of Object.values<string>(item.peers ?? {})) names.add(alias);
   const selected = references.filter((item) => item && names.has(item.name));
   if (!selected.length) return [];
   return withPage(transport, rootId, async (root) => {
     const files = await readyFiles(root);
     const artifacts: UserLibraryArtifact[] = [];
     let size = 0;
-    for (const { attachment: id, name, package: pkg, version, sourceUrl, sha256 } of selected) {
+    for (const {
+      attachment: id,
+      name,
+      package: pkg,
+      version,
+      sourceUrl,
+      sha256,
+      peers,
+    } of selected) {
       const descriptor = root.attachments?.find((entry) => entry.attachmentId === id);
       if (
         !descriptor ||
-        Number(descriptor.plaintextBytes) > USER_LIBRARY_BYTES - size ||
+        Number(descriptor.plaintextBytes) > USER_LIBRARY_TOTAL_BYTES - size ||
         !validUserLibraryAlias(name) ||
         !validLibraryPackage(pkg, version) ||
         sourceUrl !== userLibrarySourceUrl(pkg, version) ||
@@ -244,12 +318,20 @@ async function readUserLibraries(
         throw new DesignLibraryUnavailable(`The ${name} library could not be read.`);
       });
       size += bytes.byteLength;
-      if (size > USER_LIBRARY_BYTES || digestBytes(bytes) !== sha256)
+      if (size > USER_LIBRARY_TOTAL_BYTES || digestBytes(bytes) !== sha256)
         throw new DesignLibraryUnavailable(
           `The ${name} library does not match its stored digest or size limit.`,
         );
       const script = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      artifacts.push({ name, package: pkg, version, sourceUrl, sha256, script });
+      artifacts.push({
+        name,
+        package: pkg,
+        version,
+        sourceUrl,
+        sha256,
+        script,
+        ...(peers ? { peers } : {}),
+      });
     }
     return artifacts;
   });

@@ -434,7 +434,11 @@ export async function mountedTransport(
             cache: 'no-store',
             redirect: 'error',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ package: name, version }),
+            body: JSON.stringify(
+              typeof version === 'string'
+                ? { package: name, version }
+                : { package: name, range: version.range },
+            ),
             signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(7000)]),
           });
           if (!response.ok) {
@@ -463,11 +467,17 @@ export async function mountedTransport(
           exactKeys(data, ['package', 'version', 'sourceUrl', 'source']);
           requireValue(
             data.package === name &&
-              data.version === version &&
+              typeof data.version === 'string' &&
+              (typeof version === 'string' ? data.version === version : data.version !== '') &&
               typeof data.sourceUrl === 'string' &&
               typeof data.source === 'string',
           );
-          return { package: name, version, sourceUrl: data.sourceUrl, source: data.source };
+          return {
+            package: name,
+            version: data.version as string,
+            sourceUrl: data.sourceUrl,
+            source: data.source,
+          };
         });
       },
       remotePresence,
