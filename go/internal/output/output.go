@@ -213,6 +213,10 @@ func Publish(stdout, stderr io.Writer, report Report, asJSON bool) int {
 	return report.ExitStatus()
 }
 
+func requestSender(sender string) string {
+	return MemberLabel(EscapeFrameText(requestSenderEscape.Replace(sender)))
+}
+
 var requestSenderEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
 
 // ReplyCommand renders the command for a validated request ID and receipt.
@@ -228,8 +232,54 @@ const ClosingGuidance = "Submit your response with the command above. Chat outpu
 // item, for every request in it (native SHARED_CLOSING_GUIDANCE).
 const SharedClosingGuidance = "Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
 
-// RequestFrame appends the reply command and the closing guidance to an
-// exact retained message. Validated request IDs and receipts are converted
+// EscapeFrameText quotes reserved delivery markers in display fields only.
+// Apply it before measuring the rendered frame, never to retained content or
+// to a composed frame containing the sender and reply instructions.
+func EscapeFrameText(text string) string {
+	return frameMarkers.Replace(text)
+}
+
+var frameMarkers = strings.NewReplacer("▚", "&#9626;", "<", "&lt;", "[", "&#91;", "［", "&#65339;")
+
+// MemberLabel reserves attribution syntax for the renderer. Apply it before
+// appending any trusted person marker, without changing the identity itself.
+func MemberLabel(name string) string {
+	return HeaderField(memberMarkers.Replace(name))
+}
+
+var memberMarkers = strings.NewReplacer("(", "&#40;", "（", "&#65288;")
+
+// HeaderField keeps a display preview or name within one header field.
+func HeaderField(text string) string {
+	return fieldSeparators.Replace(text)
+}
+
+var fieldSeparators = strings.NewReplacer("·", "&#183;", "•", "&#8226;", "⋅", "&#8901;", "・", "&#12539;", "∙", "&#8729;")
+
+func requestBody(message string, thread *RequestThreadRoot) string {
+	if thread != nil {
+		message = ThreadReplyLine(*thread) + "\n" + message
+	}
+	return EscapeFrameText(message)
+}
+
+var deviceClosers = strings.NewReplacer("]", "&#93;", "］", "&#65341;")
+
+// DeviceLabel keeps the device within the Remote attribution line.
+func DeviceLabel(name string) string {
+	return deviceClosers.Replace(MemberLabel(EscapeFrameText(name)))
+}
+
+// RemotePrefix renders only metadata. A prompt is always body text.
+func RemotePrefix(device string) string {
+	if device == "" || strings.IndexFunc(device, requestDisplayControl) >= 0 {
+		return ""
+	}
+	return "[remote: " + DeviceLabel(device) + "]\n"
+}
+
+// RequestFrame appends the reply command and the closing guidance to a
+// display copy of the retained message. Validated request IDs and receipts are converted
 // to text by the callers.
 func RequestFrame(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
 	return RequestWithReply(message, sender, requestID, receipt, thread) + "\n" + ClosingGuidance
@@ -238,20 +288,14 @@ func RequestFrame(message, sender, requestID, receipt string, thread *RequestThr
 // RequestWithReply is the message and its receipt-bound reply command
 // without the closing guidance a Digest paste states once for all items.
 func RequestWithReply(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
-	if thread != nil {
-		message = ThreadReplyLine(*thread) + "\n" + message
-	}
 	return fmt.Sprintf("%s\n\n<tmt-reply from=\"%s\">\n%s\n</tmt-reply>",
-		message, requestSenderEscape.Replace(sender), ReplyCommand(requestID, receipt))
+		requestBody(message, thread), requestSender(sender), ReplyCommand(requestID, receipt))
 }
 
 // CapturedRequest is the exact frame for a driver whose turn final is the reply.
 func CapturedRequest(message, sender string, thread *RequestThreadRoot) string {
-	if thread != nil {
-		message = ThreadReplyLine(*thread) + "\n" + message
-	}
 	return fmt.Sprintf("%s\n\n<tmt-request from=\"%s\">Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>",
-		message, requestSenderEscape.Replace(sender))
+		requestBody(message, thread), requestSender(sender))
 }
 
 // RequestThreadRoot carries the retained root for the display-only thread line.

@@ -95,11 +95,12 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "104"},
+		{"SELECT COUNT(*) FROM _migrations", "105"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
 		{"SELECT name FROM _migrations WHERE version = 104", "retain explicitly kept sent messages independently of request expiry"},
+		{"SELECT name FROM _migrations WHERE version = 105", "retain Remote device attribution separately from request text"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -142,7 +143,23 @@ func TestOpenCurrentSchema(t *testing.T) {
 	}
 }
 
-func TestHookFlusherRequiresSchema104(t *testing.T) {
+func revertRemoteDeviceMigration(t *testing.T) string {
+	t.Helper()
+	sql, err := Schema.ReadFile("schema/059.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, trigger, ok := strings.Cut(string(sql), "CREATE TRIGGER ")
+	if !ok {
+		t.Fatal("missing policy trigger")
+	}
+	return `DROP TRIGGER request_delivery_policies_advances_change_cursor_on_update;
+        ALTER TABLE request_delivery_policies DROP COLUMN remote_device;
+        DELETE FROM _migrations WHERE version=105;
+        CREATE TRIGGER ` + trigger
+}
+
+func TestHookFlusherRequiresSchema105(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -156,12 +173,11 @@ func TestHookFlusherRequiresSchema104(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reconstruct schema 103 in this empty private fixture by reversing the
-	// single additive migration. The native strict hook opener also refuses it.
+	// Reconstruct schema 104 in this empty private fixture by reversing the
+	// single column addition. The native strict hook opener also refuses it.
 	// The stock fixture checkpoints the reversal before we snapshot bytes.
 	db := openFootprintFixture(t, root.Database)
-	_, err = db.ExecContext(ctx, `DROP TABLE kept_messages;
-		DELETE FROM _migrations WHERE version=104`)
+	_, err = db.ExecContext(ctx, revertRemoteDeviceMigration(t))
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +185,7 @@ func TestHookFlusherRequiresSchema104(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 104, found 103") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 105, found 104") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}
@@ -316,7 +332,7 @@ func TestOpenStalledMigrationReturnsTypedBusy(t *testing.T) {
 	}
 }
 
-func TestMigrateSchema101Through104PreservesRequestsAndCursor(t *testing.T) {
+func TestMigrateSchema101Through105PreservesRequestsAndCursor(t *testing.T) {
 	parallelStorageFixture(t)
 	conn := predecessor(t, 101)
 	ctx := t.Context()
@@ -358,7 +374,7 @@ func TestMigrateSchema101Through104PreservesRequestsAndCursor(t *testing.T) {
 		return value
 	}
 	beforeUpgrade := cursor()
-	if err := migrateThrough(ctx, conn, 104); err != nil {
+	if err := migrateThrough(ctx, conn, 105); err != nil {
 		t.Fatal(err)
 	}
 	wantInt("SELECT value FROM change_cursor WHERE id=1", beforeUpgrade)

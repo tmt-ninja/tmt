@@ -106,6 +106,7 @@ var migrationNames = [...]string{
 	"record capture-only replies by their typed text",
 	"hold lines agents ask to type into another member's terminal",
 	"retain explicitly kept sent messages independently of request expiry",
+	"retain Remote device attribution separately from request text",
 }
 
 const SchemaVersion = len(migrationNames)

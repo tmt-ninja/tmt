@@ -158,9 +158,8 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const sent = await sendChat(first, draft);
     await until(() => agent.received().length === 1, 'first Chat received');
     expect(draft.delivered()).toContain('Quote:\n\n\nComment:');
-    expect(draft.delivered()).toContain(
-      `Comment:\n@${agent.name} <script>private Chat turn</script> Explain this page.`,
-    );
+    const deliveredOpening = '&lt;script>private Chat turn&lt;/script> Explain this page.';
+    expect(draft.delivered()).toContain(`Comment:\n@${agent.name} ${deliveredOpening}`);
     const own = panel.getByTestId('chat-thread').first();
     const writer = (await own.getAttribute('data-writer'))!;
     await expect(own).toHaveAttribute('data-thread-id', writer);
@@ -270,7 +269,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const follow = await sendChat(first, next);
     await until(() => agent.received().length === 2, 'follow-up Chat received');
     expect(next.delivered()).toContain('Previous turn (quoted data):');
-    expect(next.delivered()).toContain(opening);
+    expect(next.delivered()).toContain(deliveredOpening);
     expect(next.delivered()).toContain(reply);
     fs.writeFileSync(`${agent.gate}/${agent.received()[1].requestId}.release`, '');
     await expect(askEntry(first, follow.operationId).getByTestId('ask-reply')).toBeVisible();

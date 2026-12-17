@@ -33,6 +33,7 @@ func NewReplyNotice(recipient, requestID, resultID string, prompt, body *string)
 	}
 	if prompt != nil {
 		if preview := noticeField(firstNoticeLine(*prompt), requestID, resultID, 60); preview != "" {
+			preview = HeaderField(preview)
 			notice.Preview = &preview
 		}
 	}
@@ -70,7 +71,7 @@ func noticeField(text, requestID, resultID string, limit int) string {
 		out.WriteRune(character)
 	}
 	text = strings.ReplaceAll(out.String(), requestID, "…")
-	return strings.ReplaceAll(text, resultID, "…")
+	return EscapeFrameText(strings.ReplaceAll(text, resultID, "…"))
 }
 
 // Line is the preview-only form safe to persist in the pending batch.
@@ -116,7 +117,7 @@ func (notice ReplyNotice) Full() string {
 	}
 	text := notice.header("✓", notice.RequestID)
 	if body := strings.TrimSpace(normalizeRequestText(*notice.body)); body != "" {
-		text += "\nreply from " + notice.Recipient + ":\n" + QuoteNoticeBody(body, "")
+		text += "\nreply from " + notice.Recipient + ":\n" + QuoteNoticeBody(EscapeFrameText(body), "")
 	}
 	return text
 }
@@ -144,7 +145,7 @@ func (notice ReplyNotice) boundedBody(channel bool) (string, bool) {
 			break
 		}
 	}
-	body := leading.String()
+	body := EscapeFrameText(leading.String())
 	partial := runes > channelReplyBytes
 	if !partial {
 		body = strings.TrimRightFunc(body, unicode.IsSpace)

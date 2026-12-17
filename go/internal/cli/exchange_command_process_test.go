@@ -117,7 +117,7 @@ func TestExchangeCommandProcess(t *testing.T) {
 				"  revision      2\n"+
 				"  acknowledged  false\n"+
 				"  settled       false\n"+
-				"PROMPT retained\nprompt for human-exchange\nFINAL\n"+body+"\n", "x", "show", seeded.requestID, "--identity", "Reader")
+				"PROMPT retained\nprompt for human-exchange\nFINAL\n  final\tresult\r\nsecond line \u001b&#91;31mred\u001b&#91;0m  \n", "x", "show", seeded.requestID, "--identity", "Reader")
 			w.requireText("✓ Acknowledged 'Reader' through revision 2; later revisions remain unacknowledged\n", "x", "ackall", "--identity", "Reader")
 			requireSubset(t, w.jsonCommand("x", "show", seeded.requestID, "--identity", "Reader"),
 				map[string]any{"exchange.acknowledged": true, "exchange.settled": true})

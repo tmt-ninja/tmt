@@ -50,7 +50,7 @@ func updateSettings(ctx context.Context, path, retry string, edit func([]byte, C
 		return Config{}, settingsIO(err)
 	}
 	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0777); err != nil {
+	if err := os.MkdirAll(directory, 0700); err != nil {
 		return Config{}, settingsIO(err)
 	}
 	document, err := extstate.New(directory, path, fileLimit, retry)

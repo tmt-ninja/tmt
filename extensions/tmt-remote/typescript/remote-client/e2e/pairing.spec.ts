@@ -1377,9 +1377,17 @@ test('a browser pairs, gets a door session and certifies only its own extension'
     .map((line) => JSON.parse(line) as { operation: string });
   expect(coreCalls.filter((call) => call.operation === 'dispatch.create')).toHaveLength(1);
   expect(coreCalls.filter((call) => call.operation === 'requests.show')).toHaveLength(1);
-  expect(await readFile(join(root, 'dispatched-message.txt'), 'utf8')).toBe(
-    `[remote: E2E browser]\n${asked.input.message}`,
-  );
+  const message = await readFile(join(root, 'dispatched-message.txt'), 'utf8');
+  // Only the locked reference door in remote-pairing.yml predates separate attribution.
+  if (BINARY.endsWith('/remote-reference/rust/target/debug/tmt-remote')) {
+    expect(message).toBe(`[remote: E2E browser]\n${asked.input.message}`);
+  } else {
+    expect(message).toBe(asked.input.message);
+    expect(coreCalls.find((call) => call.operation === 'dispatch.create')).toHaveProperty(
+      'input.remoteDevice',
+      'E2E browser',
+    );
+  }
   // Real-door continuity: one opaque admission is retried, never the original send.
   await app.evaluate(async () => {
     const sdk = (await import('/sdk/remote-v1.js' as string)) as typeof import('../src/browser.js');

@@ -61,7 +61,13 @@ async function park(phase) {
 
 await park('before');
 const child = spawn(realCore, argv, {
-  stdio: ['pipe', gated ? 'pipe' : 'inherit', 'inherit'],
+  // Preserve the serving door's existing lease across this test-only wrapper.
+  stdio: [
+    'pipe',
+    gated ? 'pipe' : 'inherit',
+    'inherit',
+    operation === 'dispatch.create' ? 3 : 'ignore',
+  ],
 });
 child.stdin.on('error', () => {});
 child.stdin.end(input);

@@ -68,3 +68,12 @@ export function requestResponses(fixture: E2EFixture): ResponseRow[] {
     (database) => database.prepare('SELECT * FROM request_responses').all() as ResponseRow[]
   );
 }
+
+export function remoteDevice(fixture: E2EFixture, requestId: string): string | null {
+  return read(fixture, (database) => {
+    const row = database
+      .prepare('SELECT remote_device FROM request_delivery_policies WHERE request_id = ?')
+      .get(requestId) as { remote_device: string | null };
+    return row.remote_device;
+  });
+}

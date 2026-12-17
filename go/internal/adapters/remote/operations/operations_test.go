@@ -45,7 +45,7 @@ func TestDirectExactRetryKeepsOneCoreAcceptanceAndFrozenProvenance(t *testing.T)
 	// The owner device's send is attributed to the person's own identity,
 	// never to the device; the journal keeps the anonymous frozen form.
 	input := create["input"].(map[string]any)
-	if create["identity"] != person || create["originator"] != nil || input["message"] != "[remote: Test device]\nexact ! bytes\nsecond line" {
+	if create["identity"] != person || create["originator"] != nil || input["remoteDevice"] != "Test device" || input["message"] != "exact ! bytes\nsecond line" {
 		t.Fatalf("create = %v", create)
 	}
 	identities := 0
@@ -382,12 +382,12 @@ func TestAHeldSendIsAttributedWhenItIsFrozenAndReplaysAsFrozen(t *testing.T) {
 	core.identityRenamed()
 	approval := NewApproval(door.sessions, operations)
 	grant, preview, err := approval.Preview(t.Context(), id)
-	want := HeldPreview{"held", id, door.grant.ClientID, door.grant.Name, recipient, "[remote: Test device]\nheld for the owner"}
+	want := HeldPreview{"held", id, door.grant.ClientID, door.grant.Name, recipient, "held for the owner"}
 	if err != nil || preview != want {
 		t.Fatalf("preview = %+v, %v", preview, err)
 	}
 	if got := mustJSON(preview); string(got) != `{"event":"held","operationId":"`+id+`","clientId":"`+door.grant.ClientID+
-		`","deviceName":"Test device","recipientId":"`+recipient+`","message":"[remote: Test device]\nheld for the owner"}` {
+		`","deviceName":"Test device","recipientId":"`+recipient+`","message":"held for the owner"}` {
 		t.Fatalf("preview wire = %s", got)
 	}
 	confirmed, err := approval.Confirm(t.Context(), id, grant)
@@ -447,7 +447,7 @@ func TestHeldOperationWaitsForExactLocalConfirmationAndCannotBeRemotelyApproved(
 	assertUndispatched(t, core)
 	approval := NewApproval(door.sessions, operations)
 	grant, preview, err := approval.Preview(t.Context(), id)
-	if err != nil || preview.ClientID != door.grant.ClientID || preview.RecipientID != recipient || preview.Message != "[remote: Test device]\nfrozen" {
+	if err != nil || preview.ClientID != door.grant.ClientID || preview.RecipientID != recipient || preview.Message != "frozen" {
 		t.Fatalf("preview = %+v, %v", preview, err)
 	}
 	assertUndispatched(t, core)
@@ -1398,4 +1398,21 @@ func independentRevoke(ctx context.Context, db *sql.DB, id string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func TestFrozenDeviceAttribution(t *testing.T) {
+	const base = `{"version":1,"operation":"dispatch.create","originator":"anonymous","input":{"operationId":"11111111-1111-4111-8111-111111111111","recipientIds":["22222222-2222-4222-8222-222222222222"],"kind":"request","message":"[remote: Example]\nhello"`
+	for _, field := range []string{`,"remoteDevice":"Desk"`, `,"remoteDevice":null`} {
+		if _, err := clientDispatch([]byte(base + field + "}}")); err == nil {
+			t.Errorf("accepted client metadata %s", field)
+		}
+	}
+	frozen, err := frozenDispatch([]byte(base + `,"remoteDevice":"Desk"}}`))
+	if err != nil || frozen.Input.RemoteDevice == nil || *frozen.Input.RemoteDevice != "Desk" || frozen.Input.Message != "[remote: Example]\nhello" {
+		t.Fatalf("frozen input = %+v, %v", frozen.Input, err)
+	}
+	legacy, err := frozenDispatch([]byte(base + "}}"))
+	if err != nil || legacy.Input.RemoteDevice != nil || legacy.Input.Message != frozen.Input.Message {
+		t.Fatalf("legacy input = %+v, %v", legacy.Input, err)
+	}
 }

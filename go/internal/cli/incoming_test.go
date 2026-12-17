@@ -67,7 +67,7 @@ func requestIdentitiesFixture() (identityStoreFake, *core.Identity, *core.Identi
 func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 	t.Setenv(flavor.EnvHome, t.TempDir())
 	store, me, from := requestIdentitiesFixture()
-	content := "first line\nsecond line"
+	content := "[remote: Example]\nsecond line"
 	unknown := core.IdentityID("retired")
 	service := incomingFake{inbox: func(q core.InboxQuery) (core.InboxPage, error) {
 		want := core.InboxQuery{Recipient: me.ID, Originator: &from.ID, Limit: 20}
@@ -81,8 +81,10 @@ func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 				Preview: preview,
 			}
 		}
+		known := makeItem("req_known", &from.ID, &content)
+		known.RemoteDevice = "Phone"
 		return core.InboxPage{Items: []core.InboxItem{
-			makeItem("req_known", &from.ID, &content), makeItem("req_retired", &unknown, nil), makeItem("req_anon", nil, nil),
+			known, makeItem("req_retired", &unknown, nil), makeItem("req_anon", nil, nil),
 		}, More: true}, nil
 	}}
 	item := func(id string, party, preview any) map[string]any {
@@ -94,11 +96,13 @@ func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 			},
 		}
 	}
+	known := item("req_known", map[string]any{"identityId": string(from.ID), "name": "Lead", "canonicalName": "lead"}, content)
+	known["remoteDevice"] = "Phone"
 	assertResponse(t, application{store: store, requests: service},
 		[]string{"inbox", "--identity", string(me.ID), "--from", "Lead", "--limit", "20", "--json"}, 0, map[string]any{
 			"identity": map[string]any{"id": string(me.ID), "name": "Worker", "canonicalName": "worker", "lifetime": "saved"},
 			"items": []any{
-				item("req_known", map[string]any{"identityId": string(from.ID), "name": "Lead", "canonicalName": "lead"}, content),
+				known,
 				item("req_retired", map[string]any{"identityId": string(unknown), "name": nil, "canonicalName": nil}, nil),
 				item("req_anon", nil, nil),
 			}, "more": true,

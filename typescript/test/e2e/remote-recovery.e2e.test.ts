@@ -56,7 +56,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
               ).toEqual([
                 expect.objectContaining({
                   recipient_identity_id: identity.id,
-                  message_text: `[remote: ${device.name}]\n${message}`,
+                  message_text: message,
                 }),
               ]);
             }
@@ -98,7 +98,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
             expect(settled.filter((row) => row.request_id === requestId)).toEqual([
               expect.objectContaining({
                 recipient_identity_id: identity.id,
-                message_text: `[remote: ${device.name}]\n${message}`,
+                message_text: message,
               }),
             ]);
             expect(

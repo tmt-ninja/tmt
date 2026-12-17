@@ -369,16 +369,17 @@ func resultPrefixRange(input string) (string, string, error) {
 }
 
 type storedPolicy struct {
-	urgent    bool
-	automatic bool
-	kind      string
-	mode      string
+	remoteDevice string
+	urgent       bool
+	automatic    bool
+	kind         string
+	mode         string
 }
 
 func deliveryPolicy(r records, id core.RequestID) (storedPolicy, error) {
 	var p storedPolicy
-	err := r.one("SELECT urgent, automatic, kind, mode FROM request_delivery_policies WHERE request_id = ?", id).
-		Scan(&p.urgent, &p.automatic, &p.kind, &p.mode)
+	err := r.one("SELECT urgent, automatic, kind, mode, COALESCE(remote_device,'') FROM request_delivery_policies WHERE request_id = ?", id).
+		Scan(&p.urgent, &p.automatic, &p.kind, &p.mode, &p.remoteDevice)
 	if isNoRows(err) {
 		return storedPolicy{automatic: true, kind: "fyi", mode: "request"}, nil
 	}

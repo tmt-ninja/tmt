@@ -131,6 +131,7 @@ export const AFTER_SCHEMA_8 = [
   { version: 102, name: 'record capture-only replies by their typed text' },
   { version: 103, name: "hold lines agents ask to type into another member's terminal" },
   { version: 104, name: 'retain explicitly kept sent messages independently of request expiry' },
+  { version: 105, name: 'retain Remote device attribution separately from request text' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

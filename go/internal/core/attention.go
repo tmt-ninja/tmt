@@ -17,6 +17,7 @@ type InboxQuery struct {
 }
 
 type InboxItem struct {
+	RemoteDevice string
 	RequestID    RequestID
 	RoomID       *RoomID
 	Originator   Originator
@@ -102,6 +103,7 @@ type XPage struct {
 }
 
 type XDetail struct {
+	RemoteDevice      string `json:"-"`
 	Exchange          XItem
 	Prompt            *string
 	PromptExpiresAtMs *uint64

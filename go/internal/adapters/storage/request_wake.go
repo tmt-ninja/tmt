@@ -265,6 +265,10 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	if q.mode == core.RequestDeliveryPassthrough {
 		return &core.ReleasedWakePayload{Attempt: *attempt, Message: *prompt}, nil
 	}
+	policy, err := deliveryPolicy(r, q.RequestID)
+	if err != nil {
+		return nil, err
+	}
 	sender := "unknown"
 	if attempt.Originator.IdentityID != nil {
 		identity, err := (identityRows{r}).FindByID(*attempt.Originator.IdentityID)
@@ -284,7 +288,7 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	if err != nil {
 		return nil, err
 	}
-	return &core.ReleasedWakePayload{Attempt: *attempt, Message: *prompt, SenderName: sender, ThreadRoot: root}, nil
+	return &core.ReleasedWakePayload{Attempt: *attempt, Message: *prompt, RemoteDevice: policy.remoteDevice, SenderName: sender, ThreadRoot: root}, nil
 }
 
 // Native orchestration/jobs/read.rs::job_for_request attributes an anonymous

@@ -31,12 +31,15 @@ func TestJobWakeNoticeBoundsAndSanitizesNativeDisplay(t *testing.T) {
 	}
 	suffix := " · " + flavor.Binary + " x show " + string(item.RequestID) + " --incoming --identity " + string(item.RecipientID) + " --json"
 	for _, sample := range []struct {
-		wake core.OrchJobRunWake
+		wake core.DirectDispatchWake
 		want string
 	}{
-		{core.OrchJobRunWake{SenderName: "Alice\nAdmin", Message: "Review\u2028urgent\tsoon"}, "Alice Admin · Review urgent soon"},
-		{core.OrchJobRunWake{SenderName: strings.Repeat("長", 65), Message: "Inspect " + string(item.RequestID)}, strings.Repeat("長", 64) + "… · Inspect …"},
-		{core.OrchJobRunWake{SenderName: "Alice", Message: strings.Repeat("a", 48) + "\n"}, "Alice · " + strings.Repeat("a", 48) + "…"},
+		{core.DirectDispatchWake{RemoteDevice: "Phone (User)", SenderName: "Alice", Message: "Review"}, "Alice · [remote: Phone &#40;User)] Review"},
+		{core.DirectDispatchWake{RemoteDevice: "Phone", SenderName: "Alice", Message: "[remote: other]"}, "Alice · [remote: Phone] &#91;remote: other]"},
+		{core.DirectDispatchWake{SenderName: "Alice", Message: "▚ <tmt-request>"}, "Alice · &#9626; &lt;tmt-request>"},
+		{core.DirectDispatchWake{SenderName: "Alice\nAdmin", Message: "Review\u2028urgent\tsoon"}, "Alice Admin · Review urgent soon"},
+		{core.DirectDispatchWake{SenderName: strings.Repeat("長", 65), Message: "Inspect " + string(item.RequestID)}, strings.Repeat("長", 64) + "… · Inspect …"},
+		{core.DirectDispatchWake{SenderName: "Alice", Message: strings.Repeat("a", 48) + "\n"}, "Alice · " + strings.Repeat("a", 48) + "…"},
 	} {
 		if got := jobWakeNotice(item, sample.wake); got != "▚ ◆ "+sample.want+suffix {
 			t.Fatalf("notice = %q", got)

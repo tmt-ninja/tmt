@@ -3,6 +3,7 @@ package core
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const MaxDispatchRecipients = 64
@@ -17,6 +18,7 @@ func validDispatchUUID(id string) bool {
 
 // DispatchInput is the native operation intent after the adapter selects an originator.
 type DispatchInput struct {
+	RemoteDevice    string // Display only. Never selects an identity or grants authority.
 	OperationID     DispatchOperationID
 	RecipientIDs    []IdentityID
 	Message         string
@@ -68,6 +70,11 @@ func (in DispatchInput) Normalize() (DispatchInput, bool) {
 		return DispatchInput{}, false
 	}
 	personToOne := in.Kind == RequestKindRequest && in.Origin == RequestOriginPerson && len(in.RecipientIDs) == 1
+	if name := in.RemoteDevice; name != "" && (len(name) > 64 || strings.TrimSpace(name) == "" ||
+		strings.IndexFunc(name, unicode.IsControl) >= 0 || in.Origin != RequestOriginPerson ||
+		len(in.RecipientIDs) != 1 || in.Mode != RequestDeliveryRequest || in.Room != nil || in.ParentRequestID != nil || in.KeepReply) {
+		return DispatchInput{}, false
+	}
 	if (in.KeepReply && (!personToOne || roster)) ||
 		(in.Mode == RequestDeliveryPassthrough && (!personToOne || in.Room != nil)) {
 		return DispatchInput{}, false
@@ -98,8 +105,9 @@ type DirectDispatchResult struct {
 }
 
 type DirectDispatchWake struct {
-	SenderName string
-	Message    string
+	RemoteDevice string
+	SenderName   string
+	Message      string
 }
 
 // RoomDispatchInput is a roster revision and its caller-selected audience.

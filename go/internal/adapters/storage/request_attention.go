@@ -302,8 +302,8 @@ func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, di
 		}
 		detail.Exchange = item
 		if err := r.one(`SELECT CASE WHEN message_expires_at_ms > ?2 AND message_bytes IS NOT NULL THEN message_text END,
-			message_expires_at_ms FROM request_attempts WHERE request_id = ?1`, id, now).
-			Scan(&detail.Prompt, &detail.PromptExpiresAtMs); err != nil {
+			message_expires_at_ms, COALESCE((SELECT remote_device FROM request_delivery_policies WHERE request_id=?1),'') FROM request_attempts WHERE request_id = ?1`, id, now).
+			Scan(&detail.Prompt, &detail.PromptExpiresAtMs, &detail.RemoteDevice); err != nil {
 			return err
 		}
 		if err := readRetainedFinalBody(r, id, &detail.Exchange.Final); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 func resolveDispatchThreadRoot(r records, in dispatchIntent, now uint64) (*core.RequestID, error) {
@@ -111,7 +112,7 @@ func (s *RequestService) ReadDispatchInline(ctx context.Context, id core.Request
 		if err != nil {
 			return err
 		}
-		if len(message) > 2048 || firstFinalRefusal(*attempt, policy.mode, now) != nil {
+		if len(message)+len(output.RemotePrefix(policy.remoteDevice)) > 2048 || firstFinalRefusal(*attempt, policy.mode, now) != nil {
 			return nil
 		}
 		sender := "unknown"
@@ -133,7 +134,7 @@ func (s *RequestService) ReadDispatchInline(ctx context.Context, id core.Request
 		if err != nil {
 			return err
 		}
-		payload = &core.ReleasedWakePayload{Attempt: *attempt, Message: message, SenderName: sender, ThreadRoot: root}
+		payload = &core.ReleasedWakePayload{RemoteDevice: policy.remoteDevice, Attempt: *attempt, Message: message, SenderName: sender, ThreadRoot: root}
 		return nil
 	})
 	return payload, err

@@ -82,7 +82,7 @@ func TestOwnerControlDefersRestartAndSettlesHoldOnce(t *testing.T) {
 			c, r := open(op)
 			if action != "cancel" {
 				v := next(r)
-				if v["event"] != "held" || v["clientId"] != h.ClientID || v["recipientId"] != h.Recipient || v["message"] != "[remote: Test device]\nfrozen" {
+				if v["event"] != "held" || v["clientId"] != h.ClientID || v["recipientId"] != h.Recipient || v["message"] != "frozen" {
 					t.Fatal(v)
 				}
 				busy()

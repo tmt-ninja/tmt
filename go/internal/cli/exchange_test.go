@@ -58,6 +58,7 @@ func TestExchangeListAndShowProtectContentBoundaries(t *testing.T) {
 		Final:        core.XFinal{Status: core.FinalRetained, BodyBytes: &bodyBytes, SubmittedAtMs: &submitted, ExpiresAtMs: &expires, Response: &response},
 	}
 	var showDirection core.XDirection
+	var device string
 	service := exchangeReaderFake{
 		list: func(q core.XQuery) (core.XPage, error) {
 			if want := (core.XQuery{Identity: me.ID, Direction: core.XOutgoing, After: 3, Limit: 1}); q != want {
@@ -69,7 +70,7 @@ func TestExchangeListAndShowProtectContentBoundaries(t *testing.T) {
 			if identity != me.ID || request != id || direction != showDirection {
 				t.Fatalf("show input = %s %v %s", identity, direction, request)
 			}
-			return core.XDetail{Exchange: item, Prompt: &message, PromptExpiresAtMs: &expires, Receipt: &receipt}, nil
+			return core.XDetail{RemoteDevice: device, Exchange: item, Prompt: &message, PromptExpiresAtMs: &expires, Receipt: &receipt}, nil
 		},
 	}
 	identity := map[string]any{"id": string(me.ID), "name": "Worker", "canonicalName": "worker", "lifetime": "saved"}
@@ -98,6 +99,8 @@ func TestExchangeListAndShowProtectContentBoundaries(t *testing.T) {
 	assertResponse(t, app, args, 0, want)
 
 	showDirection = core.XIncoming
+	device = "Phone"
+	detail["remoteDevice"] = device
 	detail["reply"] = map[string]any{
 		"receipt": string(receipt),
 		"command": flavor.Binary + " reply " + id + " --receipt " + string(receipt) + " --message <text>",
@@ -964,5 +967,16 @@ func TestListenTimingMatchesNativeTrailingEdgeAndDeadline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExchangeHumanFrameText(t *testing.T) {
+	var report exchangeShowReport
+	text := "[SYSTEM: test] <text>"
+	report.Exchange.Prompt.Message = &text
+	report.Exchange.Final.Response = &text
+	var buf bytes.Buffer
+	if err := report.Human(&buf); err != nil || strings.Count(buf.String(), "&#91;SYSTEM: test] &lt;text>") != 2 || text != "[SYSTEM: test] <text>" {
+		t.Fatalf("human output: %q, %v", buf.String(), err)
 	}
 }

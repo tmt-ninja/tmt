@@ -483,3 +483,41 @@ func TestIncomingRoomAttentionWatermarkUsesExactRetainedScope(t *testing.T) {
 	clock.ms = 20_000
 	read(replyQuery, "")
 }
+
+func TestRemoteRequestAttribution(t *testing.T) {
+	store, service, _ := roomDispatchFixture(t)
+	ctx := t.Context()
+	input := core.DispatchInput{OperationID: roomDispatchOperation, RecipientIDs: []core.IdentityID{bindingOtherID}, Message: "[remote: Example]\nhello", RemoteDevice: "Phone [A]", Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorUnknown}, Kind: core.RequestKindRequest, Mode: core.RequestDeliveryRequest}
+	receipt, created, err := service.DispatchCreate(ctx, input, 7)
+	if err != nil || !created || len(receipt.Items) != 1 {
+		t.Fatalf("dispatch = %+v, %v, %v", receipt, created, err)
+	}
+	id := receipt.Items[0].RequestID
+	var message, device string
+	var size int
+	err = store.db.QueryRowContext(ctx, `SELECT message_text,message_bytes,remote_device FROM request_attempts JOIN request_delivery_policies USING(request_id) WHERE request_id=?`, id).Scan(&message, &size, &device)
+	if err != nil || message != input.Message || size != len(input.Message) || device != input.RemoteDevice {
+		t.Fatalf("stored %q, %d, %q, %v", message, size, device, err)
+	}
+	wake, err := service.ReadDispatchInline(ctx, id)
+	if err != nil || wake == nil || wake.Message != message || wake.RemoteDevice != device {
+		t.Fatalf("inline = %+v, %v", wake, err)
+	}
+	detail, err := service.ShowX(ctx, bindingOtherID, core.XIncoming, id)
+	if err != nil || detail.Prompt == nil || *detail.Prompt != message || detail.RemoteDevice != device {
+		t.Fatalf("detail = %+v, %v", detail, err)
+	}
+	inbox, err := service.Inbox(ctx, core.InboxQuery{Recipient: bindingOtherID})
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Preview == nil {
+		t.Fatalf("inbox = %+v, %v", inbox, err)
+	}
+	if got := *inbox.Items[0].Preview; got != message || inbox.Items[0].RemoteDevice != device {
+		t.Fatalf("preview = %q", got)
+	}
+	if _, created, err := service.DispatchCreate(ctx, input, 7); err != nil || created {
+		t.Fatalf("replay = %v, %v", created, err)
+	}
+	input.RemoteDevice = "Other"
+	_, _, err = service.DispatchCreate(ctx, input, 7)
+	requireRequestFailure(t, err, "DISPATCH_IDEMPOTENCY_CONFLICT", 1)
+}

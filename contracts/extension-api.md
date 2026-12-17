@@ -177,7 +177,7 @@ remain independent of storage access.
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
 | `dispatch.show`          | `operationId`                                                                                                                                                                 | Immutable acceptance receipt                                                                                                                                                                                                                                                           |
-| `dispatch.create`        | `operationId`, `recipientIds`, `message`, optional `kind`, `origin`, `room`, `mode`, `parentRequestId`, `keepReply`                                                           | Acceptance receipt; optional independent `wake` on first direct request (see [Passthrough](#passthrough-dispatch)); a roster request wakes its recipients unreported                                                                                                                   |
+| `dispatch.create`        | `operationId`, `recipientIds`, `message`, optional `kind`, `origin`, `room`, `mode`, `parentRequestId`, `keepReply`, `remoteDevice`                                           | Acceptance receipt; optional independent `wake` on first direct request (see [Passthrough](#passthrough-dispatch)); a roster request wakes its recipients unreported                                                                                                                   |
 | `rooms.write`            | `roomId`, `room: {expectedRevision, name, memberIds}`                                                                                                                         | Room resource                                                                                                                                                                                                                                                                          |
 | `rooms.retire`           | `roomId`, `expectedRevision` (positive)                                                                                                                                       | Room resource (same shape as `rooms.write`); a repeat at the pre- or post-retirement revision is idempotent, any other stale revision is `ROOM_REVISION_CONFLICT`                                                                                                                      |
 | `rooms.roster`           | `room` (UUID or unique exact name), optional `metadataPrefix`                                                                                                                 | `room` resource and `members` with metadata and status                                                                                                                                                                                                                                 |
@@ -1841,6 +1841,14 @@ An acceptance receipt is not proof of delivery or processing. An absent `wake`
 on replay is intentional; an offline request remains queued without automatic
 re-wake. Recover with `dispatch.show` after uncertain process completion.
 
+Only the serving Remote door may set `dispatch.create.remoteDevice` on a direct person-origin
+send to one recipient in request mode, without room, parent or reply retention.
+This nonblank device name (1–64 UTF-8 bytes, no control characters) is part of
+the frozen intent. Core checks the inherited serve lease and exact journaled input and
+originator. Only anonymous and configured person sends qualify. Other callers receive
+`API_INPUT_INVALID`. The label supplies display attribution only and grants no authority.
+The retained message contains only the submitted text.
+
 `dispatch.create.origin` is optional and only `"automation"` is accepted; absent
 means a person made the request, and any other value is `API_INPUT_INVALID`. An
 extension that composes traffic no person typed, such as a scheduler or a notice,
@@ -2563,7 +2571,8 @@ A read without a checklist ID shows unclaimed references. A sealed read includes
 its retained membership regardless of settlement; later arrivals stay outside it.
 Each item includes `sequence`, `requestId`, `kind`, `source`, `createdAtMs`, sender
 UUID/name, `fromUser` (true when that sender is marked a person, which only an item
-held before the mark can show), `urgent`, bounded `preview`, optional `replyCommand`/`inspectCommand`,
+held before the mark can show), `urgent`, bounded `preview` of the message, optional
+`remoteDevice` for Remote attribution, optional `replyCommand`/`inspectCommand`,
 and a bounded `resultPreview` for finals. Optional `contextTokensAtArrival` and
 `contextObservedAtMs` preserve the receiver's latest recorded, readable driver
 usage when the reference first entered hold. They are absent when evidence is

@@ -583,15 +583,15 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 	}
 	frame := payload.Message
 	if !plan.passthrough {
+		request := releasedRequest{ID: prepared.RequestID, Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}
 		if prepared.InjectPreamble {
-			frame = "[SYSTEM: " + plan.preamble + "]\n\n" + frame
+			request.Preamble = plan.preamble
 		}
 		// Native talk preparation.rs:213-357 and talk_command.rs:405-412:
 		// a capturing driver gets the captured frame, whose capture starts
 		// before input; a false start leaves the wake unavailable, untyped.
 		var typed bool
-		frame, typed, err = requestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
-			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}, plan.captured)
+		frame, typed, err = requestText(ctx, app.requests, request, plan.captured)
 		if err != nil {
 			// Native start_reply_capture (:412-413): state_error(error, false).
 			return ports.DeliveryNotStarted, report.stateFailure(plan.root, err, false), true

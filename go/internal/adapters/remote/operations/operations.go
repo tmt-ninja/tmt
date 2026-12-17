@@ -150,23 +150,19 @@ func (o *Operations) dispatch(ctx context.Context, permit *session.Permit) ([]by
 	if err := permits(permit.Grant, value.Input); err != nil {
 		return nil, err
 	}
-	message := "[remote: " + permit.Grant.Name + "]\n" + value.Input.Message
-	frozen := raw(struct {
-		Version    int    `json:"version"`
-		Operation  string `json:"operation"`
-		Originator string `json:"originator"`
-		Input      struct {
-			OperationID  string   `json:"operationId"`
-			RecipientIDs []string `json:"recipientIds"`
-			Message      string   `json:"message"`
-			Kind         string   `json:"kind"`
-		} `json:"input"`
-	}{Version: 1, Operation: "dispatch.create", Originator: "anonymous", Input: struct {
+	type frozenInput struct {
 		OperationID  string   `json:"operationId"`
 		RecipientIDs []string `json:"recipientIds"`
 		Message      string   `json:"message"`
 		Kind         string   `json:"kind"`
-	}{value.Input.OperationID, value.Input.RecipientIDs, message, value.Input.Kind}})
+		RemoteDevice string   `json:"remoteDevice"`
+	}
+	frozen := raw(struct {
+		Version    int         `json:"version"`
+		Operation  string      `json:"operation"`
+		Originator string      `json:"originator"`
+		Input      frozenInput `json:"input"`
+	}{1, "dispatch.create", "anonymous", frozenInput{value.Input.OperationID, value.Input.RecipientIDs, value.Input.Message, value.Input.Kind, permit.Grant.Name}})
 	if len(frozen) > o.inputLimit {
 		return nil, invalid()
 	}

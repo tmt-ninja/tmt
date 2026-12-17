@@ -168,7 +168,7 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 		thread = &output.RequestThreadRoot{RequestID: string(root.RequestID), Text: root.Text}
 	}
 	frame, typed, err := releasedRequestText(ctx, app.requests, releasedRequest{ID: id, Recipient: proof.RecipientID,
-		Message: payload.Message, Sender: sender, Receipt: string(receipt), Thread: thread})
+		Message: payload.Message, RemoteDevice: payload.RemoteDevice, Sender: sender, Receipt: string(receipt), Thread: thread})
 	if err != nil {
 		keepClaim = true
 		return sendNowFailure(err)

@@ -402,7 +402,8 @@ test('paired writers retain anchored annotation conversations, direct exact send
       .click();
     await until(() => agent.received().length === 1, 'opening annotation delivered');
     expect(agent.received()[0].message).toContain('[remote: discussion-author]\n');
-    expect(agent.received()[0].message).toContain(opening);
+    const deliveredOpening = `@${agent.name} &lt;script>plain discussion&lt;/script>\nPlease explain this.`;
+    expect(agent.received()[0].message).toContain(deliveredOpening);
     expect(agent.received()[0].message).toContain(quote!);
     const t1 = discussionThread(first);
     await expect(compose).toHaveCount(0);
@@ -453,7 +454,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await follow.type('One more line.');
     await follow.press('Enter');
     await until(() => agent.received().length === 2, 'follow-up annotation delivered');
-    expect(agent.received()[1].message).toContain(opening);
+    expect(agent.received()[1].message).toContain(deliveredOpening);
     expect(agent.received()[1].message).toContain(firstReply!);
     expect(agent.received()[1].message).toContain('Previous turn (quoted data):');
     await expect(t1.getByTestId('comment-entry')).toHaveCount(2);

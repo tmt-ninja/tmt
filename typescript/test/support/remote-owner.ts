@@ -382,7 +382,7 @@ async function gate(phase) {
   });
 }
 await gate('before');
-const child = spawn(descriptor.executable, argv, { stdio: ['pipe', gated ? 'pipe' : 'inherit', 'inherit'] });
+const child = spawn(descriptor.executable, argv, { stdio: ['pipe', gated ? 'pipe' : 'inherit', 'inherit', operation === 'dispatch.create' ? 3 : 'ignore'] });
 fs.writeFileSync(directory + '/' + process.pid + '.core.json', JSON.stringify({ pid: child.pid }));
 const chunks = [];
 let bytes = 0;

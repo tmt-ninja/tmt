@@ -1525,10 +1525,10 @@ admitted operation subset and effective byte/rate bounds.
 
 A remote device is never a local identity: a caller that selects an `identity` or any originator but
 `"originator":"anonymous"` is refused, and the signed client payload is always the anonymous form.
-Remote prefixes the frozen message with one provenance line naming the device,
-`[remote: <device name>]`. A `cli` device additionally names the sending identity it resolved on
-its own machine, `[remote: <device name> / <identity name>]`; that name is presentation only and is
-never mapped to an identity on the receiving machine. The core originator is set by the serve, not
+Remote freezes the grant's device name in `remoteDevice` on the Core dispatch input.
+Core retains the submitted message separately and renders a `[remote: <device name>]`
+attribution line for delivery. The name is for display only and never selects an identity.
+The core originator is set by the serve, not
 the caller: see **Identity attribution** below.
 
 **Identity attribution.** Only a `browser` grant from this door's origin, the owner's own paired browser, is

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // TryLockExclusive attempts an advisory flock on file without waiting.
@@ -37,4 +39,14 @@ func tryLock(file *os.File, mode int) (bool, error) {
 		return false, nil
 	}
 	return lockErr == nil, lockErr
+}
+
+// DuplicateLease borrows an inherited file description without taking ownership
+// of the caller's descriptor. Closing the copy leaves the original fence intact.
+func DuplicateLease(fd uintptr) (*os.File, error) {
+	copyFD, err := unix.FcntlInt(fd, unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(copyFD), "inherited lease"), nil
 }

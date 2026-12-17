@@ -5,9 +5,11 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -35,10 +37,21 @@ func withAdvisoryWakeClaim(ctx context.Context, waker ports.AdvisoryWaker, item 
 	return deliver(proof)
 }
 
-func jobWakeNotice(item core.DispatchItem, wake core.OrchJobRunWake) string {
+func jobWakeNotice(item core.DispatchItem, wake core.DirectDispatchWake) string {
 	id := string(item.RequestID)
-	sender := jobWakeLabel(wake.SenderName, id, 64)
-	preview := jobWakeLabel(wake.Message, id, 48)
+	sender := output.MemberLabel(jobWakeLabel(wake.SenderName, id, 64))
+	const limit = 48
+	preview := output.HeaderField(jobWakeLabel(wake.Message, id, limit))
+	if output.RemotePrefix(wake.RemoteDevice) != "" {
+		// Measure before escaping, retaining the preview's character budget.
+		const start = "[remote: "
+		label := wake.RemoteDevice
+		room := limit - len(start)
+		preview = start + output.DeviceLabel(jobWakeLabel(label, id, room))
+		if n := utf8.RuneCountInString(label); n <= room {
+			preview += output.HeaderField(jobWakeLabel("] "+wake.Message, id, room-n))
+		}
+	}
 	return "▚ ◆ " + sender + " · " + preview + " · " + flavor.Binary + " x show " + id +
 		" --incoming --identity " + string(item.RecipientID) + " --json"
 }
@@ -57,5 +70,5 @@ func jobWakeLabel(value, id string, limit int) string {
 		}
 		out.WriteRune(r)
 	}
-	return strings.ReplaceAll(out.String(), id, "…")
+	return output.EscapeFrameText(strings.ReplaceAll(out.String(), id, "…"))
 }
