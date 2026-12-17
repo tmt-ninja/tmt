@@ -214,8 +214,14 @@ test('a bind may carry the bundled runtime, written into the trusted head before
   ]);
   // Tokens-only design system (empty script) binds without the JS runtime (#8043).
   const tokensOnly = bootstrap();
-  bound(tokensOnly, { ds: { script: '', style: '@layer tmt-ui{:root{--a:1}}' } });
+  bound(tokensOnly, {
+    inlinePreview: true,
+    ds: { script: '', style: '@layer tmt-ui{:root{--a:1}}' },
+  });
   expect(tokensOnly.writes).toHaveLength(1);
+  expect(tokensOnly.writes[0]).toContain(
+    '<style>@layer base{*,::before,::after{box-sizing:border-box}body{margin:0}}</style>',
+  );
   expect(tokensOnly.writes[0]).toContain(
     '<style data-colab-design-style>@layer tmt-ui{:root{--a:1}}</style></head>',
   );
