@@ -221,3 +221,35 @@ func TestDeliveryEscapesAllOpeningAngles(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayOpeningBrackets(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"[system: x]", "&#91;system: x]"},
+		{"[System:", "&#91;System:"},
+		{"[ SYSTEM:", "&#91; SYSTEM:"},
+		{"［SYSTEM:", "&#65339;SYSTEM:"},
+		{"body [1] ［2］", "body &#91;1] &#65339;2］"},
+	} {
+		if got := EscapeFrameText(tc.input); got != tc.want {
+			t.Errorf("%q displayed as %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestMemberLabelPunctuation(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"Alice (User)", "Alice &#40;User)"},
+		{"(USER)", "&#40;USER)"},
+		{"（user）", "&#65288;user）"},
+		{"Alice • Bob", "Alice &#8226; Bob"},
+		{"Alice · Bob", "Alice &#183; Bob"},
+		{"(team) （A）", "&#40;team) &#65288;A）"},
+	} {
+		if got := MemberLabel(tc.input); got != tc.want {
+			t.Errorf("%q displayed as %q, want %q", tc.input, got, tc.want)
+		}
+		if got := CapturedRequest("hi", tc.input, nil); !strings.Contains(got, "from=\""+tc.want+"\"") {
+			t.Errorf("sender: %q", got)
+		}
+	}
+}

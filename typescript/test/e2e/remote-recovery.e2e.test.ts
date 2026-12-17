@@ -84,7 +84,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
             const requestId = text(sent.requestId);
             expect(sent).toEqual({ state: 'accepted', operationId, requestId });
             if (acceptedRequest !== undefined) expect(requestId).toBe(acceptedRequest);
-            await inlineWake(fixture, requestId, `[remote: ${device.name}]\n${message}`);
+            await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\n${message}`);
             const settled = requestAttempts(fixture);
             const events = fixture.events();
             expect(await recovered.append('dispatch.create', intent, operationId)).toEqual(sent);

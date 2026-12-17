@@ -401,7 +401,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
     await until(() => agent.received().length === 1, 'opening annotation delivered');
-    expect(agent.received()[0].message).toContain('[remote: discussion-author]\n');
+    expect(agent.received()[0].message).toContain('&#91;remote: discussion-author]\n');
     const deliveredOpening = `@${agent.name} &lt;script>plain discussion&lt;/script>\nPlease explain this.`;
     expect(agent.received()[0].message).toContain(deliveredOpening);
     expect(agent.received()[0].message).toContain(quote!);

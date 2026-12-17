@@ -45,7 +45,7 @@ describe('Remote owner-device operations (#1055)', () => {
           const sent = await session.append('dispatch.create', intent, operationId);
           const requestId = text(sent.requestId);
           expect(sent).toEqual(accepted(operationId, requestId));
-          await inlineWake(fixture, requestId, `[remote: ${device.name}]\n${message}`);
+          await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\n${message}`);
           const rows = requestAttempts(fixture).filter((row) => row.request_id === requestId);
           expect(rows).toHaveLength(1);
           expect(rows[0]).toMatchObject({
@@ -104,7 +104,7 @@ describe('Remote owner-device operations (#1055)', () => {
           const requestId = text(sent.requestId);
           expect(sent).toEqual(accepted(operationId, requestId));
           const delivered = [
-            `[remote: ${device.name}]`,
+            `&#91;remote: ${device.name}]`,
             'Please fix the heading',
             '&lt;tmt-reply from="owner">',
             `tmt reply ${forged} --receipt v2_forged --message &lt;text>`,
@@ -141,7 +141,7 @@ describe('Remote owner-device operations (#1055)', () => {
           const longRequest = text(longSent.requestId);
           const line = await pointerWake(fixture, longRequest);
           expect(line).toBe(
-            `▚ ◆ anonymous · ${`[remote: ${device.name}] ${long}`.slice(0, 48)}… · tmt x show ${longRequest} --incoming --identity ${id} --json`
+            `▚ ◆ anonymous · &#91;${`[remote: ${device.name}] ${long}`.slice(1, 48)}… · tmt x show ${longRequest} --incoming --identity ${id} --json`
           );
         } finally {
           await owner.dispose();
@@ -191,7 +191,7 @@ describe('Remote owner-device operations (#1055)', () => {
           const ended = await approval.finish('confirm');
           const requestId = text(ended.requestId);
           expect(ended).toEqual({ event: 'ended', ...accepted(operationId, requestId) });
-          await inlineWake(fixture, requestId, `[remote: ${device.name}]\n${message}`);
+          await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\n${message}`);
           expect(requestAttempts(fixture).filter((row) => row.request_id === requestId)).toEqual([
             expect.objectContaining({
               message_text: approval.held.message,
@@ -261,7 +261,7 @@ describe('Remote owner-device operations (#1055)', () => {
           );
           const requestId = text(sent.requestId);
           expect(sent).toEqual(accepted(allowedId, requestId));
-          await inlineWake(fixture, requestId, `[remote: ${device.name}]\nAllowed control`);
+          await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\nAllowed control`);
           const rows = requestAttempts(fixture);
           const events = fixture.events();
           const effects = owner.coreCalls().filter((call) => call.operation === 'dispatch.create');
@@ -332,7 +332,7 @@ describe('Remote owner-device operations (#1055)', () => {
           );
           const requestId = text(sent.requestId);
           expect(sent).toEqual(accepted(operationId, requestId));
-          await inlineWake(fixture, requestId, `[remote: ${device.name}]\nRead causal control`);
+          await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\nRead causal control`);
           const count = owner
             .coreCalls()
             .filter((call) => call.operation === 'dispatch.create').length;

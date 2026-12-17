@@ -33,6 +33,7 @@ func NewReplyNotice(recipient, requestID, resultID string, prompt, body *string)
 	}
 	if prompt != nil {
 		if preview := noticeField(firstNoticeLine(*prompt), requestID, resultID, 60); preview != "" {
+			preview = HeaderField(preview)
 			notice.Preview = &preview
 		}
 	}
