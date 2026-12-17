@@ -258,17 +258,20 @@ export const COLAB_MAX_ATTEMPT = 2;
 export const COLAB_WAIT_MS = 30 * 60_000;
 
 // The title binds the workflow_dispatch input, excluding ordinary manual runs.
-export function isColabCutRun(run, sha) {
+export function isColabCutDispatch(run, sha) {
   return (
     /^[a-f0-9]{40}$/.test(sha) &&
     Number.isSafeInteger(run?.id) &&
     run.id > 0 &&
-    run.head_sha === sha &&
     run.event === 'workflow_dispatch' &&
     run.head_branch === 'main' &&
     run.path === COLAB_WORKFLOW &&
     run.display_title === `Colab release cut ${sha}`
   );
+}
+
+export function isColabCutRun(run, sha) {
+  return isColabCutDispatch(run, sha) && run.head_sha === sha;
 }
 
 /**

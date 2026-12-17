@@ -231,7 +231,11 @@ wall-time saving is claimed until a real cut emits those timings. Create and
 dispatch are never retried inside the cut. Before drafting, the Colab dispatch
 allows up to three GETs of its returned run ID within 15 seconds for the title
 and other identity fields to settle. Only an exact match to the captured main
-cut proceeds. A native dispatch transport timeout or HTTP
+cut proceeds. A push cut exits as `superseded` without drafts if only the
+dispatch head differs, that head is still main and descends from the cut,
+and a newer main push of `release.yml` is pending or successful for that
+exact head. The push lookup shares the readback deadline. Other mismatches
+fail closed. A native dispatch transport timeout or HTTP
 5xx remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between
 the POST start floored to the second and the run read; creation may finish after
