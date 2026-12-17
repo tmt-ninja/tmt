@@ -577,7 +577,7 @@ describe('release version gate workflow boundaries', () => {
     expect(processTests).toContain('release-version-state.json');
     expect(processTests).not.toContain('tag: v5.0.0-alpha.999999');
     expect(processTests).toContain(
-      'sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"'
+      'sh go/scripts/build-cli.sh go/bin/native-release-fixture/tmt "" "$expected"'
     );
     expect(processTests).toContain('phase: verify');
     expect(processTests).toContain('git diff --exit-code HEAD --');

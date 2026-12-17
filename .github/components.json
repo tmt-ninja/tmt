@@ -10,7 +10,7 @@
     "scopedChecks: a component that cannot affect the others (only Ops) lists the native test files and E2E files its own scope runs (an explicit empty e2eFiles list runs no Docker E2E shard), and unitTests, required true or false: true keeps the Linux runtime builds and Unit tests because tooling tests read its sources. A path no rule maps keeps full scope even inside a scoped component. ci-scope.mjs turns that into the native_scope outputs.",
     "Globs: `**` matches any path, `*` and `?` stay inside one directory. A rule may only narrow selection for a path that provably no job of the dropped consumer reads; ci-scope.test.ts guards each narrowed class.",
     "releaseConsumers: a private leaf adds its owned changes to named packaged products, including products awaiting activation, without replacing matching released-root membership; ownership, CI scope and version updates remain independent.",
-    "Private components declare release:false. Retired Rust trees remain closureOnly so deletion paths alone do not trigger a Go release. No current producer reads a Cargo workspace.",
+    "Private components declare release:false. No current producer reads a Cargo workspace.",
     "releaseStatus: only with release:false; never means no released product contains this leaf and forbids releaseConsumers, parked means explicitly deferred publication. Absence means awaiting activation. This does not change CI selection.",
     "initialVersion: owner-approved first alpha seed; requiresCliSha: supporting CLI registration commit that must be in its newest published release before a first product cut.",
     "uses: authored optional extension features; release-declaration.mjs generates requiresCli and TMT-USES.json from the captured cut, never from a source copy.",
@@ -23,9 +23,15 @@
       "package": "tmt-cli",
       "go": {
         "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
-        "files": ["go/go.mod", "go/go.sum", "go/VERSION", "go/scripts/go-native-artifact.sh"],
+        "files": [
+          "go/go.mod",
+          "go/go.sum",
+          "go/VERSION",
+          "go/scripts/go-native-artifact.sh",
+          "go/scripts/archive/NATIVE-INSTALL.md"
+        ],
         "commands": ["./cmd/tmt", "./cmd/tmt-driver-herdr"],
-        "closureOnly": ["go", "rust/crates"]
+        "closureOnly": ["go"]
       },
       "owns": ["."],
       "excludes": [
@@ -53,7 +59,7 @@
           "go/go.sum",
           "go/internal/digestcmd/VERSION",
           "go/scripts/go-native-artifact.sh",
-          "rust/archive/NATIVE-INSTALL.md",
+          "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-digest"],
@@ -76,7 +82,7 @@
           "go/go.sum",
           "go/internal/ops/VERSION",
           "go/scripts/go-native-artifact.sh",
-          "rust/archive/NATIVE-INSTALL.md",
+          "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-ops"],
@@ -177,11 +183,11 @@
           "go/internal/ops/testdata/board/home/tests/oracle.json",
           "go/internal/clistyle/theme.go",
           "go/scripts/go-native-artifact.sh",
-          "rust/archive/NATIVE-INSTALL.md",
+          "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-colab"],
-        "closureOnly": ["go", "extensions/tmt-colab/rust"]
+        "closureOnly": ["go"]
       },
       "release": true,
       "bootstrapSha": "b9ea8cdfe477a596934a59a5b7eb066fbe755ebb",
@@ -197,7 +203,7 @@
           "go/go.sum",
           "go/internal/remotecmd/VERSION",
           "go/scripts/go-native-artifact.sh",
-          "rust/archive/NATIVE-INSTALL.md",
+          "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-remote"],
@@ -236,7 +242,7 @@
           "go/go.sum",
           "go/cmd/tmt-driver-herdr/VERSION",
           "go/scripts/go-native-artifact.sh",
-          "rust/archive/NATIVE-INSTALL.md",
+          "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
         "commands": ["./cmd/tmt-driver-herdr"],
@@ -279,8 +285,8 @@
     {
       "id": "consumed-docs",
       "consumers": ["native"],
-      "why": "Read by build and test inputs: design/cli-style.md by the CLI and Squad style tests, rust/archive/NATIVE-INSTALL.md by the release archive and onboarding checks.",
-      "paths": ["design/cli-style.md", "rust/archive/NATIVE-INSTALL.md"]
+      "why": "Read by build and test inputs: design/cli-style.md by the CLI and Squad style tests, go/scripts/archive/NATIVE-INSTALL.md by the release archive and onboarding checks.",
+      "paths": ["design/cli-style.md", "go/scripts/archive/NATIVE-INSTALL.md"]
     },
     {
       "id": "prose",
@@ -322,7 +328,7 @@
       "consumers": ["native"],
       "why": "Native jobs cover shared packaging inputs, embedded skills and Go product fixtures.",
       "paths": [
-        "rust/**",
+        "typescript/scripts/bundled-license-policy.toml",
         "skills/**",
         "extensions/tmt-ops/**",
         "go/cmd/tmt-colab/**",

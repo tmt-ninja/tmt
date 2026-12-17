@@ -4,17 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '**/Cargo.toml'
-      - rust/Cargo.lock
-      - '**/rust-toolchain.toml'
-      - '**/.cargo/config*'
-      - '**/build.rs'
-      - '**/src/main.rs'
-      - '**/src/lib.rs'
-      - '**/src/bin/**'
-      - '**/examples/**'
-      - '**/tests/**'
-      - '**/benches/**'
       - typescript/scripts/e2e-dependency-cache.mjs
       - typescript/test/e2e/dependency-cache.Dockerfile
       - typescript/test/e2e/Dockerfile

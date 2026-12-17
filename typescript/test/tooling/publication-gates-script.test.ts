@@ -222,7 +222,7 @@ function scenario(options: Scenario = {}) {
     ]);
     // Exact-ref metadata must use the checkout's installed toolchain, not the host default.
     copyFileSync(
-      path.join(repositoryRoot, 'rust/rust-toolchain.toml'),
+      path.join(repositoryRoot, 'typescript/test/fixtures/cargo/rust-toolchain.toml'),
       path.join(repo, 'rust/rust-toolchain.toml')
     );
     // Exact-ref release attribution runs go list for the cut's Go commands.

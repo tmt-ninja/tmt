@@ -19,7 +19,7 @@ const docsTargets = [
   '../AGENTS.md',
   '../ARCHITECTURE.md',
   '../design/**/*.md',
-  '../rust/archive/NATIVE-INSTALL.md',
+  '../go/scripts/archive/NATIVE-INSTALL.md',
   '../contracts/extension-api.md',
   '../contracts/request-response-v1.md',
   '../contracts/extension-serve-v1.md',

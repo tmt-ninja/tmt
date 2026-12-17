@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,48 +17,14 @@ const RECIPE_FILES = [
   'typescript/test/e2e/Dockerfile',
 ];
 
-/** Source bytes and ordinary modules are excluded; auto-target paths retain discovery. */
-export function dependencyCacheKey(
-  root,
-  files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
-    .split('\0')
-    .filter(Boolean)
-) {
+export function dependencyCacheKey(root) {
   const hash = createHash('sha256').update('Linux/amd64;dev;debug=0;incremental=0\0');
-  const inputs = files
-    .filter(
-      (file) =>
-        /(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) ||
-        /(?:^|\/)(?:rust-toolchain\.toml|\.cargo\/config(?:\.toml)?)$/.test(file) ||
-        RECIPE_FILES.includes(file)
-    )
-    .sort();
   hash.update(PEER_REVISION);
-  const requiredFiles = inputs.some((file) => file.endsWith('/Cargo.toml'))
-    ? [...RECIPE_FILES, 'rust/Cargo.lock', 'rust/rust-toolchain.toml']
-    : RECIPE_FILES;
-  for (const required of requiredFiles) {
-    if (!inputs.includes(required)) throw new Error(`Missing E2E dependency input: ${required}`);
-  }
-  for (const file of inputs)
+  for (const file of RECIPE_FILES)
     hash
       .update(file + '\0')
       .update(fs.readFileSync(path.join(root, file)))
       .update('\0');
-  const manifests = inputs.filter((file) => file.endsWith('/Cargo.toml'));
-  const autoTargets = files
-    .filter(
-      (file) =>
-        file.endsWith('.rs') &&
-        manifests.some((manifest) => {
-          const relative = path.posix.relative(path.posix.dirname(manifest), file);
-          return /^(?:build\.rs|src\/(?:main|lib)\.rs|(?:src\/bin|examples|tests|benches)\/(?:[^/]+\.rs|[^/]+\/main\.rs))$/.test(
-            relative
-          );
-        })
-    )
-    .sort();
-  for (const file of autoTargets) hash.update(file + '\0');
   return DEPENDENCY_PREFIX + hash.digest('hex');
 }
 

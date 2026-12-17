@@ -18,7 +18,6 @@
     "dist-workspace.toml",
     "drivers",
     "extensions",
-    "rust",
     "scripts",
     "site",
     "skills",

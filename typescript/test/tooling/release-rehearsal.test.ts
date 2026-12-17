@@ -64,11 +64,8 @@ describe('release rehearsal selection', () => {
   });
   it.each([
     'go/cmd/release-version/main.go',
-    'rust/Cargo.lock',
-    'rust/Cargo.toml',
-    'rust/rust-toolchain.toml',
-    'rust/about.toml',
-    'rust/licenses/Apache-2.0.txt',
+    'go/scripts/archive/NATIVE-INSTALL.md',
+    'typescript/scripts/bundled-license-policy.toml',
     'dist-workspace.toml',
     'typescript/pnpm-lock.yaml',
     '.github/components.json',
@@ -91,7 +88,6 @@ describe('release rehearsal selection', () => {
     'typescript/scripts/verify-native-extension-upgrade.mjs',
     'typescript/scripts/native-artifact-policy.mjs',
     'typescript/scripts/native-runtime-proof.mjs',
-    'rust/crates/tmt-invoke/Cargo.toml',
   ])('rehearses every active product for the shared release input %s', (changed) => {
     expect(select(changed)).toEqual(all);
   });
@@ -106,14 +102,13 @@ describe('release rehearsal selection', () => {
   });
 
   it.each([
-    ['extensions/tmt-colab/rust/tmt-colab/Cargo.toml', ['colab']],
     ['go/internal/remotecmd/VERSION', ['remote']],
     ['go/internal/colabcmd/VERSION', ['colab']],
     ['go/scripts/build-colab.sh', ['colab']],
     ['go/internal/digestcmd/VERSION', ['digest']],
-    ['extensions/tmt-ops/Cargo.toml', ['ops']],
+    ['go/internal/ops/VERSION', ['ops']],
     ['go/cmd/tmt-driver-herdr/VERSION', ['cli', 'driver-herdr']],
-  ])('attributes the product manifest %s to its product only', (changed, products) => {
+  ])('attributes the product input %s to its product only', (changed, products) => {
     expect(select(changed)).toEqual(products);
   });
 
@@ -132,13 +127,10 @@ describe('release rehearsal selection', () => {
     expect(select(changed)).toEqual(['cli']);
   });
 
-  it('unions upgrade proof with an extension manifest and keeps shared inputs conservative', () => {
+  it('unions upgrade proof with an extension version and keeps shared inputs conservative', () => {
     const upgrade = 'go/internal/adapters/install/upgrade_test.go';
-    expect(select(upgrade, 'extensions/tmt-colab/rust/tmt-colab/Cargo.toml')).toEqual([
-      'cli',
-      'colab',
-    ]);
-    expect(select(upgrade, 'rust/Cargo.lock')).toEqual(all);
+    expect(select(upgrade, 'go/internal/colabcmd/VERSION')).toEqual(['cli', 'colab']);
+    expect(select(upgrade, 'typescript/scripts/bundled-license-policy.toml')).toEqual(all);
   });
 
   it('does not activate a blocked CLI through an upgrade path', () => {
@@ -163,6 +155,15 @@ describe('release rehearsal selection', () => {
     'go/internal/adapters/skills_other/refresh.go',
     'go/internal/adapters/process/run.go',
     'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+    'rust/Cargo.lock',
+    'rust/Cargo.toml',
+    'rust/rust-toolchain.toml',
+    'rust/about.toml',
+    'rust/licenses/Apache-2.0.txt',
+    'rust/crates/tmt-invoke/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'extensions/tmt-ops/Cargo.toml',
+    'typescript/test/fixtures/cargo/rust-toolchain.toml',
     'docs/guide.md',
     'site/src/index.md',
     'typescript/test/tooling/ci-scope.test.ts',
@@ -173,14 +174,14 @@ describe('release rehearsal selection', () => {
 
   it('keeps a frontend edit from hiding a release input in the same change', () => {
     expect(
+      select('extensions/tmt-colab/typescript/app/src/main.ts', 'go/internal/colabcmd/VERSION')
+    ).toEqual(['colab']);
+    expect(
       select(
         'extensions/tmt-colab/typescript/app/src/main.ts',
-        'extensions/tmt-colab/rust/tmt-colab/Cargo.toml'
+        'typescript/scripts/bundled-license-policy.toml'
       )
-    ).toEqual(['colab']);
-    expect(select('extensions/tmt-colab/typescript/app/src/main.ts', 'rust/Cargo.lock')).toEqual(
-      all
-    );
+    ).toEqual(all);
   });
 
   it('stays conservative for an empty change list', () => {
@@ -221,7 +222,7 @@ describe('selection from a real git diff', () => {
     }
   }
   it('emits the selection outputs for a shared input, a frontend-only change and a product manifest', () => {
-    expect(diffRepository(['rust/Cargo.lock'])).toBe(
+    expect(diffRepository(['typescript/scripts/bundled-license-policy.toml'])).toBe(
       `release_rehearsal=true\nrelease_rehearsal_products=${JSON.stringify(all)}\n`
     );
     expect(diffRepository(['extensions/tmt-colab/typescript/app/src/main.ts'])).toBe(

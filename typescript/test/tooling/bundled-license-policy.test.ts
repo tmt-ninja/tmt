@@ -36,8 +36,11 @@ afterEach(() => {
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'tmt-license-'));
   roots.push(root);
-  mkdirSync(join(root, 'rust'));
-  writeFileSync(join(root, 'rust/about.toml'), 'accepted = ["MIT"]\n');
+  mkdirSync(join(root, 'typescript/scripts'), { recursive: true });
+  writeFileSync(
+    join(root, 'typescript/scripts/bundled-license-policy.toml'),
+    'accepted = ["MIT"]\n'
+  );
   const metadata = join(root, 'bundled.json');
   writeFileSync(metadata, JSON.stringify([entry]));
   return { root, metadata };
@@ -46,7 +49,6 @@ function fixture() {
 describe('redistributed npm license policy', () => {
   it('uses only the version/integrity-pinned, checksummed upstream clarification', () => {
     const { root } = fixture();
-    mkdirSync(join(root, 'typescript'));
     const lock = `lockfileVersion: '9.0'\n\npackages:\n\n  ${scrollBarLicense.name}@${scrollBarLicense.version}:\n    resolution: {integrity: ${scrollBarLicense.integrity}}\n\nsnapshots:\n`;
     writeFileSync(join(root, 'typescript/pnpm-lock.yaml'), lock);
     const missing = {
@@ -82,7 +84,6 @@ describe('redistributed npm license policy', () => {
     'rejects altered clarification bytes rather than accepting an unreviewed text: %s',
     async (_identity, pin) => {
       const { root } = fixture();
-      mkdirSync(join(root, 'typescript'));
       writeFileSync(join(root, 'typescript/pnpm-lock.yaml'), lockOf(licensePins));
       const module = join(root, 'bundled-license-clarification.mjs');
       writeFileSync(
@@ -112,7 +113,6 @@ describe('redistributed npm license policy', () => {
     'fills only its own pinned notice, and a changed lock integrity or SPDX fails closed: %s',
     (_identity, pin) => {
       const { root } = fixture();
-      mkdirSync(join(root, 'typescript'));
       writeFileSync(join(root, 'typescript/pnpm-lock.yaml'), lockOf(licensePins));
       const missing = { name: pin.name, version: pin.version, identifier: pin.identifier };
       const [filled] = clarifyBundledLicenses(root, [missing]) as { text: string }[];
@@ -153,7 +153,10 @@ describe('redistributed npm license policy', () => {
       '0BSD',
     ]);
     const { root } = fixture();
-    writeFileSync(join(root, 'rust/about.toml'), 'accepted = [\n "ISC", # policy\n "MIT",\n]\n');
+    writeFileSync(
+      join(root, 'typescript/scripts/bundled-license-policy.toml'),
+      'accepted = [\n "ISC", # policy\n "MIT",\n]\n'
+    );
     expect([...acceptedLicenses(root)]).toEqual(['ISC', 'MIT']);
   });
 
@@ -244,7 +247,7 @@ globalThis.fetch = deny;
 const cp = require('node:child_process');
 const spawnSync = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
-  if (command !== 'python3' || args[0] !== '-c' || args[2] !== ${JSON.stringify(join(root, 'rust/about.toml'))}) return deny();
+  if (command !== 'python3' || args[0] !== '-c' || args[2] !== ${JSON.stringify(join(root, 'typescript/scripts/bundled-license-policy.toml'))}) return deny();
   return spawnSync(command, args, options);
 };
 for (const key of ['spawn', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) cp[key] = deny;

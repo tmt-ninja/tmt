@@ -4,7 +4,7 @@
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { componentMap, readChangedCiSelection, releasedComponentNamesOfPath } from './ci-scope.mjs';
+import { componentMap, readChangedCiSelection } from './ci-scope.mjs';
 import { productOfComponent, DIGEST_PRICING } from './native-release-policy.mjs';
 // Inputs every active product's packaging depends on: dependency and toolchain pins, notice and
 // dist configuration, ownership data, packaging and verification scripts, and the workflows and
@@ -14,11 +14,8 @@ const SHARED_INPUTS = new Set([
   'go/scripts/go-native-artifact.sh',
   'go/scripts/go-dist-plan.py',
   'go/scripts/go-dist-manifest.py',
-  'rust/Cargo.lock',
-  'rust/Cargo.toml',
-  'rust/rust-toolchain.toml',
-  'rust/about.toml',
-  'rust/about.hbs',
+  'go/scripts/archive/NATIVE-INSTALL.md',
+  'typescript/scripts/bundled-license-policy.toml',
   'dist-workspace.toml',
   'typescript/pnpm-lock.yaml',
   '.github/components.json',
@@ -32,8 +29,6 @@ const SHARED_INPUTS = new Set([
 ]);
 const SHARED_PATTERNS = [
   /^go\/cmd\/release-version\//,
-  /^rust\/licenses\//,
-  /^rust\/(?:crates\/)?[^/]+\/Cargo\.toml$/,
   /^\.github\/actions\/(?:inject-release-version|setup-tooling|apt-install|warm-xcrun)\//,
   /^scripts\/(?:build-native-artifact|native-cargo|native-bootstrap|run-native-verification|retry-command)\.sh$/,
   /^typescript\/scripts\/(?:native-application-schema|native-artifact-policy|native-runtime-proof|native-bootstrap|native-release-policy|generate-native-bootstrap|release-policy|release-version-injection|release-declaration|release-versions|verify-native-(?:artifact|bootstrap|notices|installation|extension-upgrade|driver-upgrade)|release-upgrade|publication-gates|verify-colab-app-entries|packed-command|cargo-workspace)\.mjs$/,
@@ -49,9 +44,6 @@ const CLI_UPGRADE_INPUTS = [
   'go/internal/cli/upgrade_integrations.go',
   'go/internal/cli/upgrade_preview.go',
 ];
-// Product manifests belong to one product, so component attribution picks the products.
-const PRODUCT_MANIFEST = /^(?:extensions|drivers)\/(?:.*\/)?Cargo\.toml$/;
-
 /** Released native products, from the component map and native release policy. */
 export function activeProducts(map = componentMap()) {
   return map.components
@@ -66,7 +58,7 @@ export function activeProducts(map = componentMap()) {
 /**
  * Products to rehearse for the changed paths: all active products for a shared release input (or an
  * empty path list, kept conservative), CLI for upgrade/skill-refresh owners, and products owning
- * changed extension manifests or the fixed Digest pricing source.
+ * changed version inputs or the fixed Digest pricing source.
  */
 export function selectReleaseRehearsal(paths, map = componentMap()) {
   const all = activeProducts(map);
@@ -99,11 +91,6 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
       )
     )
       selected.add('cli');
-    if (!PRODUCT_MANIFEST.test(path)) continue;
-    for (const name of releasedComponentNamesOfPath(path, map)) {
-      const product = productOfComponent(name);
-      if (all.includes(product)) selected.add(product);
-    }
   }
   return [...selected].sort();
 }

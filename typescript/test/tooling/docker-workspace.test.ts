@@ -180,7 +180,8 @@ it('supplies Go Colab sources to the archive build without the retired workspace
     'go/internal/',
     'go/scripts/build-colab.sh',
     'extensions/tmt-colab/skills/',
-    'rust/archive/',
+    'go/scripts/archive/',
+    'typescript/scripts/bundled-license-policy.toml',
   ])
     expect(build).toContain('COPY ' + input + ' ');
   expect(file).not.toMatch(/COPY extensions\/tmt-colab\/rust|cargo fetch|rustup target/);
@@ -447,14 +448,9 @@ COPY typescript/pnpm-workspace.yaml typescript/
   ).toEqual(['other: /workspace/design/browser-ui/package.json']);
 });
 
-it('keys E2E dependency archives by dependency bytes and auto-target paths, not ordinary source', () => {
+it('keys pinned peer archives by every current recipe independently of historical tooling fixtures', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'tmt-dependency-key-'));
   const files = [
-    'rust/Cargo.lock',
-    'rust/rust-toolchain.toml',
-    'rust/crates/sample/Cargo.toml',
-    'rust/crates/sample/src/main.rs',
-    'rust/crates/sample/src/module.rs',
     'typescript/scripts/e2e-dependency-cache.mjs',
     'typescript/test/e2e/dependency-cache.Dockerfile',
     'typescript/test/e2e/Dockerfile',
@@ -464,36 +460,20 @@ it('keys E2E dependency archives by dependency bytes and auto-target paths, not 
       mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
       writeFileSync(path.join(directory, file), file);
     }
-    const key = dependencyCacheKey(directory, files);
+    const key = dependencyCacheKey(directory);
     expect(key).toMatch(/^tmt-e2e-native-archive-v1-[a-f0-9]{64}$/);
-    writeFileSync(path.join(directory, 'rust/crates/sample/src/main.rs'), 'new current source');
-    expect(dependencyCacheKey(directory, files)).toBe(key);
-    expect(dependencyCacheKey(directory, [...files, 'rust/crates/sample/src/ordinary.rs'])).toBe(
-      key
-    );
-    expect(
-      dependencyCacheKey(directory, [...files, 'rust/crates/sample/src/bin/tool/module.rs'])
-    ).toBe(key);
-    for (const target of [
-      'build.rs',
-      'src/bin/tool.rs',
-      'src/bin/tool/main.rs',
-      'examples/tool.rs',
-      'tests/tool.rs',
-      'benches/tool.rs',
-    ]) {
-      expect(dependencyCacheKey(directory, [...files, `rust/crates/sample/${target}`])).not.toBe(
-        key
-      );
+    const fixture = path.join(directory, 'typescript/test/fixtures/cargo/rust-toolchain.toml');
+    mkdirSync(path.dirname(fixture), { recursive: true });
+    writeFileSync(fixture, 'unrelated fixture');
+    expect(dependencyCacheKey(directory)).toBe(key);
+    for (const file of files) {
+      const recipe = path.join(directory, file);
+      writeFileSync(recipe, 'changed');
+      expect(dependencyCacheKey(directory), file).not.toBe(key);
+      rmSync(recipe);
+      expect(() => dependencyCacheKey(directory)).toThrow('ENOENT');
+      writeFileSync(recipe, file);
     }
-    writeFileSync(path.join(directory, 'rust/Cargo.lock'), 'new dependencies');
-    expect(dependencyCacheKey(directory, files)).not.toBe(key);
-    expect(() =>
-      dependencyCacheKey(
-        directory,
-        files.filter((file) => !file.endsWith('Cargo.lock'))
-      )
-    ).toThrow('Missing E2E dependency input');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

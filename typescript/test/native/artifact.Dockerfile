@@ -21,8 +21,8 @@ COPY go/go.mod go/go.sum go/VERSION go/
 COPY go/cmd/ go/cmd/
 COPY go/internal/ go/internal/
 COPY go/scripts/build-colab.sh go/scripts/go-native-artifact.sh go/scripts/go-dist-plan.py go/scripts/go-dist-manifest.py go/scripts/
-COPY rust/archive/ rust/archive/
-COPY rust/about.toml rust/about.toml
+COPY go/scripts/archive/ go/scripts/archive/
+COPY typescript/scripts/bundled-license-policy.toml typescript/scripts/bundled-license-policy.toml
 COPY skills/ skills/
 # The Claude allowance mod setup embeds (include_bytes).
 COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/

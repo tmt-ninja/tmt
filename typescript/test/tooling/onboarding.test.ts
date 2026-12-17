@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { withSandbox } from '../support/cli-process.js';
 
 const guide = readFileSync(
-  new URL('../../../rust/archive/NATIVE-INSTALL.md', import.meta.url),
+  new URL('../../../go/scripts/archive/NATIVE-INSTALL.md', import.meta.url),
   'utf8'
 );
 const setup = guide.split('## One-time PATH setup\n')[1]?.match(/```sh\n([\s\S]*?)\n```/)?.[1];
