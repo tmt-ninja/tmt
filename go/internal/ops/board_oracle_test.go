@@ -207,7 +207,7 @@ func TestBoardOracleDecodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
-	if len(oracle.frames) != 9696 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9720 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	indexed := 0
