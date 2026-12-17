@@ -521,11 +521,11 @@ jobs:
         working-directory: go
         run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...
       - name: Build Go Colab for process tests
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
         run: |
-          go build -trimpath -tags nativecompat -o ../rust/target/debug/tmt-colab ./cmd/tmt-colab
+          set -euo pipefail
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail

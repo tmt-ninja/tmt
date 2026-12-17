@@ -3908,7 +3908,7 @@ describe('required CI gate', () => {
       'chmod +x ../go/bin/fixtures/runtime-caller-fixture ../go/bin/fixtures/colab-runtime-fixture'
     );
     expect(tooling).toContain('mv ../rust/target/debug/tmt ../go/bin/tmt');
-    expect(native).toContain('./cmd/tmt-colab');
+    expect(native).toContain('sh go/scripts/build-colab.sh');
     expect(native).not.toMatch(/cargo \+\d/);
     expect(native).toContain('go/bin/storage-probe');
     expect(native).toContain(
@@ -4509,7 +4509,13 @@ describe('required CI gate', () => {
       (step) => step.name === 'Build Go Colab for process tests'
     );
     expect(debugFixtures?.scope).toBeUndefined();
-    expect(debugFixtures?.body).toContain('-o ../rust/target/debug/tmt-colab ./cmd/tmt-colab');
+    expect(debugFixtures?.body).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match build');
+    expect(debugFixtures?.body).toContain(
+      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"'
+    );
+    expect(debugFixtures?.body).toContain(
+      'rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md'
+    );
     expect(debugFixtures?.body).not.toContain('recording-cli-fixture');
     // Both scopes prepare all official extension archives, including Digest (#5182).
     expect(goFixtures?.body).toContain(
