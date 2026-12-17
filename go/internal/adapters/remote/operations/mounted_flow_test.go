@@ -385,7 +385,7 @@ func TestSignedRenameKeepsFrozenHoldAcrossDisconnect(t *testing.T) {
 	h.advance(61 * time.Second)
 	approval := NewApproval(h.sessions, h.ops)
 	grant, preview, err := approval.Preview(t.Context(), id)
-	if err != nil || preview.Message != "[remote: Test device]\nhello" {
+	if err != nil || preview.Message != "hello" {
 		t.Fatal(preview, err)
 	}
 	confirmed, err := approval.Confirm(t.Context(), id, grant)

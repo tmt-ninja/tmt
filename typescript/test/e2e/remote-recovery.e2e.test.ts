@@ -56,7 +56,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
               ).toEqual([
                 expect.objectContaining({
                   recipient_identity_id: identity.id,
-                  message_text: `[remote: ${device.name}]\n${message}`,
+                  message_text: message,
                 }),
               ]);
             }
@@ -84,7 +84,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
             const requestId = text(sent.requestId);
             expect(sent).toEqual({ state: 'accepted', operationId, requestId });
             if (acceptedRequest !== undefined) expect(requestId).toBe(acceptedRequest);
-            await inlineWake(fixture, requestId, `&#91;remote: ${device.name}]\n${message}`);
+            await inlineWake(fixture, requestId, `[remote: ${device.name}]\n${message}`);
             const settled = requestAttempts(fixture);
             const events = fixture.events();
             expect(await recovered.append('dispatch.create', intent, operationId)).toEqual(sent);
@@ -98,7 +98,7 @@ describe('Remote same-ID crash recovery (#1055 bullet 5)', () => {
             expect(settled.filter((row) => row.request_id === requestId)).toEqual([
               expect.objectContaining({
                 recipient_identity_id: identity.id,
-                message_text: `[remote: ${device.name}]\n${message}`,
+                message_text: message,
               }),
             ]);
             expect(

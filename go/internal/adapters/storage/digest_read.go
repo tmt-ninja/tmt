@@ -78,6 +78,7 @@ func hydrateDigestItem(r records, item *core.DigestItem, now uint64) error {
 		return err
 	}
 	item.Urgent = policy.urgent
+	item.RemoteDevice = policy.remoteDevice
 	err = r.one(`SELECT CASE WHEN message_expires_at_ms>?2 AND message_bytes IS NOT NULL THEN message_text END,
 		message_expires_at_ms FROM request_attempts WHERE request_id=?1`, item.RequestID, now).Scan(&item.Prompt, &item.PromptExpiresAtMs)
 	if err != nil {

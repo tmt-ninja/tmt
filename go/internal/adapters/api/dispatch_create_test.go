@@ -22,7 +22,11 @@ func TestDispatchCreateDecode(t *testing.T) {
 		input.Mode != core.RequestDeliveryRequest || input.KeepReply {
 		t.Fatalf("normalization: %+v, %t", input, ok)
 	}
+	if got, ok := query(`["`+first+`"]`, `,"remoteDevice":"Phone"`); !ok || got.RemoteDevice != "Phone" || got.Message != "ok" {
+		t.Fatalf("remote dispatch: %+v, %t", got, ok)
+	}
 	for _, extra := range []string{
+		`,"remoteDevice":null`, `,"remoteDevice":""`, `,"remoteDevice":"a\nb"`, `,"remoteDevice":"Phone","origin":"automation"`,
 		`,"keepReply":null`, `,"kind":null`, `,"mode":null`, `,"origin":"person"`,
 		`,"room":{"kind":"direct","roomId":"` + first + `","revision":null}`,
 		`,"room":{"kind":"roster","roomId":"` + first + `","revision":0}`,

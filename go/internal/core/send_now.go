@@ -73,10 +73,11 @@ type RequestThreadRoot struct {
 }
 
 type ReleasedWakePayload struct {
-	Attempt    RequestAttempt
-	Message    string
-	SenderName string
-	ThreadRoot *RequestThreadRoot
+	RemoteDevice string `json:"-"`
+	Attempt      RequestAttempt
+	Message      string
+	SenderName   string
+	ThreadRoot   *RequestThreadRoot
 }
 
 type ReleasedWakeSettlement struct {

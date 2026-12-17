@@ -425,6 +425,7 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 		} else {
 			body = output.EscapeFrameText(*item.Prompt) + separator + inspect
 		}
+		body = output.RemotePrefix(item.RemoteDevice) + body
 	}
 	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, output.EscapeFrameText(name), body), reply
 }

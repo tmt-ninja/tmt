@@ -102,6 +102,7 @@ type XPage struct {
 }
 
 type XDetail struct {
+	RemoteDevice      string `json:"-"`
 	Exchange          XItem
 	Prompt            *string
 	PromptExpiresAtMs *uint64

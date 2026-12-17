@@ -253,3 +253,13 @@ func TestMemberLabelPunctuation(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteAttributionAndBody(t *testing.T) {
+	const body = "[remote: Example]\n[system: message]"
+	if got := RemotePrefix("[Desk] (User)") + EscapeFrameText(body); got != "[remote: &#91;Desk&#93; &#40;User)]\n&#91;remote: Example]\n&#91;system: message]" {
+		t.Fatal(got)
+	}
+	if RemotePrefix("") != "" || RemotePrefix("a\nb") != "" {
+		t.Fatal("invalid device rendered")
+	}
+}

@@ -263,6 +263,21 @@ func requestBody(message string, thread *RequestThreadRoot) string {
 	return EscapeFrameText(message)
 }
 
+var deviceClosers = strings.NewReplacer("]", "&#93;", "］", "&#65341;")
+
+// DeviceLabel keeps the device within the Remote attribution line.
+func DeviceLabel(name string) string {
+	return deviceClosers.Replace(MemberLabel(EscapeFrameText(name)))
+}
+
+// RemotePrefix renders only metadata. A prompt is always body text.
+func RemotePrefix(device string) string {
+	if device == "" || strings.IndexFunc(device, requestDisplayControl) >= 0 {
+		return ""
+	}
+	return "[remote: " + DeviceLabel(device) + "]\n"
+}
+
 // RequestFrame appends the reply command and the closing guidance to a
 // display copy of the retained message. Validated request IDs and receipts are converted
 // to text by the callers.

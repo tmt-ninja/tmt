@@ -40,6 +40,7 @@ func decodeDispatchCreate(raw jsontext.Value) (core.DispatchInput, bool) {
 		OperationID  core.DispatchOperationID `json:"operationId"`
 		RecipientIDs []core.IdentityID        `json:"recipientIds"`
 		Message      string                   `json:"message"`
+		RemoteDevice jsontext.Value           `json:"remoteDevice"`
 		Room         *struct {
 			Kind     string         `json:"kind"`
 			ID       core.RoomID    `json:"roomId"`
@@ -58,6 +59,9 @@ func decodeDispatchCreate(raw jsontext.Value) (core.DispatchInput, bool) {
 		OperationID: wire.OperationID, RecipientIDs: wire.RecipientIDs, Message: wire.Message,
 		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorUnknown},
 		Kind: core.RequestKindRequest, Mode: core.RequestDeliveryRequest, ParentRequestID: wire.Parent,
+	}
+	if len(wire.RemoteDevice) != 0 && (wire.RemoteDevice.Kind() != '"' || json.Unmarshal(wire.RemoteDevice, &in.RemoteDevice) != nil || in.RemoteDevice == "") {
+		return core.DispatchInput{}, false
 	}
 	if wire.Origin != nil {
 		if *wire.Origin != "automation" {
@@ -152,7 +156,7 @@ func (s *requestSession) createDispatch(ctx context.Context, request Request) (o
 			continue
 		}
 		state := s.dispatchDelivery.Wake(ctx, s.store, service, item,
-			core.DirectDispatchWake{SenderName: sender, Message: in.Message}, in.Mode, settings.PasteDelay)
+			core.DirectDispatchWake{SenderName: sender, Message: in.Message, RemoteDevice: in.RemoteDevice}, in.Mode, settings.PasteDelay)
 		if !roster {
 			view.SetWake(state)
 		}

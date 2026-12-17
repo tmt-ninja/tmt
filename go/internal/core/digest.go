@@ -50,6 +50,7 @@ type DigestChecklistPage struct {
 	Items             []DigestItem
 }
 type DigestItem struct {
+	RemoteDevice string `json:"-"`
 	DigestItemEvidence
 	RequestID         RequestID
 	Kind              DigestKind

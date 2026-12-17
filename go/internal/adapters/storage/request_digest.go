@@ -43,8 +43,8 @@ func recordPriority(r records, in core.PrepareRequest, now uint64) error {
 }
 
 func insertRequestDeliveryPolicy(r records, id core.RequestID, p core.RequestDeliveryPolicy) error {
-	_, err := r.exec(`INSERT INTO request_delivery_policies(request_id,urgent,kind,automatic,mode)
-		VALUES(?,?,?,?,?)`, id, p.Urgent, p.Kind, p.Automatic, p.Mode)
+	_, err := r.exec(`INSERT INTO request_delivery_policies(request_id,urgent,kind,automatic,mode,remote_device)
+		VALUES(?,?,?,?,?,NULLIF(?,''))`, id, p.Urgent, p.Kind, p.Automatic, p.Mode, p.RemoteDevice)
 	return err
 }
 

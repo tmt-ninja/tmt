@@ -93,6 +93,7 @@ func (m RequestDeliveryMode) Valid() bool {
 }
 
 type RequestDeliveryPolicy struct {
+	RemoteDevice  string `json:"-"`
 	Priority      string
 	LowIntervalMs uint64
 	Urgent        bool

@@ -166,7 +166,7 @@ func normalizeDispatchIntent(input core.DispatchInput, retentionDays uint64) (di
 		return dispatchIntent{}, false
 	}
 	intent := dispatchIntent{
-		operationID: in.OperationID, recipients: in.RecipientIDs, message: in.Message,
+		operationID: in.OperationID, recipients: in.RecipientIDs, message: in.Message, remoteDevice: in.RemoteDevice,
 		originator: in.Originator, origin: in.Origin, kind: in.Kind,
 		mode: in.Mode, parent: in.ParentRequestID, keepReply: in.KeepReply, retentionDays: retentionDays,
 	}
@@ -177,6 +177,7 @@ func normalizeDispatchIntent(input core.DispatchInput, retentionDays uint64) (di
 }
 
 type dispatchIntent struct {
+	remoteDevice  string
 	operationID   core.DispatchOperationID
 	recipients    []core.IdentityID
 	roomID        *core.RoomID
@@ -353,8 +354,9 @@ func dispatchDigest(in dispatchIntent) (string, error) {
 		Mode         core.RequestDeliveryMode `json:"mode,omitempty"`
 		Parent       *core.RequestID          `json:"parentRequestId,omitempty"`
 		KeepReply    bool                     `json:"keepReply,omitzero"`
+		RemoteDevice string                   `json:"remoteDevice,omitempty"`
 		Originator   *originator              `json:"originator,omitempty"`
-	}{OperationID: in.operationID, RecipientIDs: in.recipients, Message: in.message, Parent: in.parent, KeepReply: in.keepReply}
+	}{OperationID: in.operationID, RemoteDevice: in.remoteDevice, RecipientIDs: in.recipients, Message: in.message, Parent: in.parent, KeepReply: in.keepReply}
 	if in.mode == core.RequestDeliveryPassthrough {
 		wire.Mode = in.mode
 	}
@@ -412,7 +414,7 @@ func composeDispatchRecipient(r records, intent dispatchIntent, recipient core.I
 		Origin: intent.origin, Originator: intent.originator, RoomID: intent.roomID,
 		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient}, Recipient: &recipient,
 		Message: intent.message, ExpiresAtMs: expires, RetentionDays: intent.retentionDays,
-		DeliveryPolicy: &core.RequestDeliveryPolicy{Automatic: true, Kind: core.DigestKindFyi, Mode: mode},
+		DeliveryPolicy: &core.RequestDeliveryPolicy{RemoteDevice: intent.remoteDevice, Automatic: true, Kind: core.DigestKindFyi, Mode: mode},
 	}
 	if isPassthroughInput(in) {
 		if err := admitPassthroughInput(r, in); err != nil {

@@ -56,6 +56,7 @@ type intent struct {
 	Message      string
 	Kind         string
 	ExpectedName *string
+	RemoteDevice *string
 }
 
 type dispatch struct {
@@ -126,7 +127,7 @@ func optionalUnsigned(parsed *object, name string) (*uint64, bool) {
 }
 
 func parseIntent(raw jsontext.Value) (intent, bool) {
-	parsed, ok := strict(raw, []string{"operationId", "message", "kind"}, []string{"recipientIds", "expectedName"})
+	parsed, ok := strict(raw, []string{"operationId", "message", "kind"}, []string{"recipientIds", "expectedName", "remoteDevice"})
 	if !ok {
 		return intent{}, false
 	}
@@ -136,6 +137,13 @@ func parseIntent(raw jsontext.Value) (intent, bool) {
 	value.Message, messageOK = requiredText(parsed, "message")
 	value.Kind, kindOK = requiredText(parsed, "kind")
 	value.ExpectedName, nameOK = optionalText(parsed, "expectedName")
+	if d, present := parsed.get("remoteDevice"); present {
+		name, ok := text(d)
+		if !ok || !remoteprotocol.ValidDeviceName(name) {
+			return intent{}, false
+		}
+		value.RemoteDevice = &name
+	}
 	value.RecipientIDs = []string{}
 	if recipients, present := parsed.get("recipientIds"); present && json.Unmarshal(recipients, &value.RecipientIDs) != nil {
 		return intent{}, false
@@ -147,7 +155,7 @@ func parseIntent(raw jsontext.Value) (intent, bool) {
 // originator; a caller never selects an identity.
 func clientDispatch(payload []byte) (dispatch, error) {
 	value, err := parseDispatch(payload)
-	if err == nil && value.Identity != nil {
+	if err == nil && (value.Identity != nil || value.Input.RemoteDevice != nil) {
 		return dispatch{}, invalid()
 	}
 	return value, err

@@ -348,3 +348,13 @@ func TestChecklistAttributionFields(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteChecklistAttribution(t *testing.T) {
+	item := core.DigestItem{RemoteDevice: "[Desk]", Prompt: new("[remote: Example]\nhello"), Kind: core.DigestKindFyi, Source: core.DigestSourceIncoming}
+	for _, capture := range []bool{false, true} {
+		block, _ := renderChecklistBlock(item, capture)
+		if !strings.Contains(block, "\n[remote: &#91;Desk&#93;]\n&#91;remote: Example]\nhello") {
+			t.Fatalf("checklist = %q", block)
+		}
+	}
+}

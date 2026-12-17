@@ -1776,3 +1776,19 @@ func TestTalkPreambleBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestCapturedAndOrdinaryRemoteAttribution(t *testing.T) {
+	started := 0
+	for _, capture := range []bool{false, true} {
+		req := releasedRequest{RemoteDevice: "Phone", Sender: "Alice", Message: "[remote: Example]\nhello"}
+		text, ok, err := requestText(t.Context(), capturingRequestFake{started: &started}, req, capture)
+		if !ok || err != nil || !strings.HasPrefix(text, "[remote: Phone]\n&#91;remote: Example]\nhello\n\n") {
+			t.Fatalf("capture=%t text=%q err=%v", capture, text, err)
+		}
+		req.RemoteDevice = ""
+		text, ok, err = requestText(t.Context(), capturingRequestFake{started: &started}, req, capture)
+		if !ok || err != nil || !strings.HasPrefix(text, "&#91;remote: Example]\nhello\n\n") {
+			t.Fatalf("unattributed capture=%t text=%q err=%v", capture, text, err)
+		}
+	}
+}

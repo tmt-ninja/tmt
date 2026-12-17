@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const (
@@ -57,7 +58,7 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 
 func openRequests(r records, recipient core.IdentityID, originator *core.IdentityID, limit, now uint64) ([]core.InboxItem, error) {
 	windowStart := now - min(now, core.ResponseAcceptanceWindowMs)
-	rows, err := r.query(`SELECT request_id, originator_kind, originator_identity_id, prepared_at_ms, status,
+	rows, err := r.query(`SELECT request_id,COALESCE((SELECT remote_device FROM request_delivery_policies WHERE request_id=request_attempts.request_id),''), originator_kind, originator_identity_id, prepared_at_ms, status,
 			CASE WHEN message_expires_at_ms > ?3 THEN substr(CAST(message_text AS BLOB), 1, ?6) ELSE NULL END,
 			EXISTS (SELECT 1 FROM terminal_sends s WHERE s.request_id = request_attempts.request_id)
 		FROM request_attempts
@@ -76,8 +77,9 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 	for rows.Next() {
 		var item core.InboxItem
 		var preview []byte
+		var device string
 		var terminalSend bool
-		if err := rows.Scan(&item.RequestID, &item.Originator.Kind, &item.Originator.IdentityID,
+		if err := rows.Scan(&item.RequestID, &device, &item.Originator.Kind, &item.Originator.IdentityID,
 			&item.PreparedAtMs, &item.Delivery, &preview, &terminalSend); err != nil {
 			return nil, err
 		}
@@ -86,7 +88,7 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 			continue
 		}
 		if preview != nil {
-			text := trimPreview(string(preview))
+			text := trimPreview(output.RemotePrefix(device) + string(preview))
 			item.Preview = &text
 		}
 		items = append(items, item)
