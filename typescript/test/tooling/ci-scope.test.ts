@@ -9,6 +9,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -2211,12 +2212,13 @@ describe('Colab real-binary acceptance selection', () => {
       'extensions/tmt-remote/typescript/remote-client/e2e/core-fixture.mjs',
       'Remote file Colab specs import',
     ],
+    ['typescript/scripts/bundled-license-output.mjs', 'script the Colab app build config reads'],
+    ['typescript/scripts/bundled-license-clarification.mjs', 'import of a script Colab reads'],
     ['rust/Cargo.lock', 'Cargo lockfile'],
     ['go/go.sum', 'Go module sums'],
     ['go/go.mod', 'Go module'],
     ['typescript/package.json', 'workspace manifest'],
     ['docs/unmapped.md', 'unmapped path'],
-    ['dist-workspace.toml', 'unmapped root file'],
     ['extensions/tmt-colab/unmapped/new.txt', 'unmapped Colab file'],
   ])('fails safe to the whole Colab browser suite for %s (%s)', (path) => {
     expect(selectsColabFull(path)).toBe(true);
@@ -2236,6 +2238,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['typescript/test/support/go-migrations.ts', 'native test support'],
     ['typescript/test/e2e/Dockerfile', 'Dockerfile'],
     ['typescript/test/native/artifact.Dockerfile', 'named Dockerfile'],
+    ['dist-workspace.toml', 'release distribution configuration'],
   ])('does not select the whole suite for %s (%s)', (path) => {
     expect(selectsColabFull(path)).toBe(false);
     expect(select(path)).toBe(false);
@@ -2259,11 +2262,7 @@ describe('Colab real-binary acceptance selection', () => {
 
   // The PRs #8028 found selecting every Colab browser job without touching a Colab file. Acceptance
   // stays selected only through its own roots: Digest's contract (#7891) and the archive note (#8011).
-  // #8011 still selects the suite through dist-workspace.toml, an unmapped root file (fail-safe).
-  const studyPullRequests: Record<
-    string,
-    { paths: string[]; acceptance: boolean; full?: string[] }
-  > = {
+  const studyPullRequests: Record<string, { paths: string[]; acceptance: boolean }> = {
     '8000': {
       acceptance: false,
       paths: [
@@ -2369,7 +2368,6 @@ describe('Colab real-binary acceptance selection', () => {
     },
     '8011': {
       acceptance: true,
-      full: ['dist-workspace.toml'],
       paths: [
         '.agents/skills/tmt-release/references/ci-selection.md',
         '.agents/skills/tmt-release/references/native-release.md',
@@ -2416,18 +2414,12 @@ describe('Colab real-binary acceptance selection', () => {
 
   it.each(Object.entries(studyPullRequests))(
     'no longer selects the Colab browser suite for #%s',
-    (_, { paths, acceptance, full = [] }) => {
-      expect(paths.filter((path) => selectsColabFull(path))).toEqual(full);
+    (_, { paths, acceptance }) => {
+      expect(paths.filter((path) => selectsColabFull(path))).toEqual([]);
       expect(selectColabHarness(paths)).toBe(false);
       expect(selectColabApp(paths)).toBe(false);
       expect(selectColabServed(paths)).toBe(false);
-      expect(
-        selectColabAcceptance(
-          paths.filter((path) => !full.includes(path)),
-          undefined,
-          () => closure
-        )
-      ).toBe(acceptance);
+      expect(selectColabAcceptance(paths, undefined, () => closure)).toBe(acceptance);
     }
   );
 
@@ -2498,6 +2490,24 @@ describe('Colab real-binary acceptance selection', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('keeps dist-workspace.toml a release input that no Colab workflow input reads', () => {
+    const repository = fileURLToPath(new URL('../../../', import.meta.url));
+    const files = [...colabSharedInputs()].flatMap((input) => {
+      const absolute = path.join(repository, input);
+      return statSync(absolute).isDirectory()
+        ? readdirSync(absolute).map((name) => path.join(absolute, name))
+        : [absolute];
+    });
+    expect(files.length).toBeGreaterThan(10);
+    expect(files.filter((file) => readFileSync(file, 'utf8').includes('dist-workspace'))).toEqual(
+      []
+    );
+    expect(explainCiSelection(['dist-workspace.toml'])[0]).toMatchObject({
+      rule: 'release-config',
+      native: true,
+    });
   });
 
   it('fails safe in the shared trees when the Colab inputs cannot be read', () => {
