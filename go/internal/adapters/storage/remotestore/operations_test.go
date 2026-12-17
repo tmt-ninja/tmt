@@ -1,10 +1,18 @@
 package remotestore
 
 import (
+	"context"
 	"encoding/json/jsontext"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // Native src/operations.rs expiry_boundary_refuses_at_the_effect_transaction_after_valid_adoption.
@@ -85,4 +93,50 @@ func TestAFinishedRecordKeepsItsRecoveryHorizonFromItsLastStateChange(t *testing
 	if _, err := f.store.OwnedRecord(t.Context(), f.grant, first.ID, at); remoteCode(err) != "REMOTE_STATE_UNAVAILABLE" {
 		t.Fatalf("kept past its horizon: %v", err)
 	}
+}
+
+func TestServingDispatchRequiresInheritedLease(t *testing.T) {
+	if os.Getenv("TMT_TEST_DOOR_OP") != "" {
+		root := os.Getenv(home.EnvHome)
+		got := ServingDispatch(t.Context(), root, os.Getenv("TMT_TEST_DOOR_OP"))
+		if string(got) != os.Getenv("TMT_TEST_DOOR_WANT") {
+			t.Fatal("unexpected frozen dispatch")
+		}
+		return
+	}
+	f := newJournalFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	op, err := f.adopt(f.message(), f.now)
+	if err != nil || len(op.Frozen) == 0 {
+		t.Fatalf("adoption failed: %v", err)
+	}
+	separate, err := os.Open(filepath.Join(f.root, "remote", serveLeaseLeaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer separate.Close()
+	check := func(file *os.File, want []byte) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestServingDispatchRequiresInheritedLease$")
+		cmd.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "HOME="+t.TempDir(), home.EnvHome+"="+f.root, "TMT_TEST_DOOR_OP="+op.ID, "TMT_TEST_DOOR_WANT="+string(want))
+		if file != nil {
+			cmd.ExtraFiles = []*os.File{file}
+		}
+		if out, err := clitest.CombinedOutput(cmd); err != nil {
+			t.Fatalf("door child: %v, %s", err, out)
+		}
+	}
+	check(nil, nil)
+	check(separate, nil)
+	intent := func(remoteprotocol.Grant, string, []byte) ([]string, error) { return nil, nil }
+	_, err = Effect(ctx, f.store, f.grant, op.ID, func() (uint64, error) { return f.now, nil }, intent, func(frozen []byte) bool {
+		check(f.store.lease, frozen)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE operations SET phase='accepted' WHERE id=?1", op.ID)
+	check(f.store.lease, nil)
 }

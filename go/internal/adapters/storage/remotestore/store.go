@@ -330,3 +330,54 @@ func (s *Store) WithServingDirectory(bind func(string) error) error {
 	}
 	return bind(s.directory)
 }
+
+// ServingDispatch returns only the committed input of an active Remote send.
+// The Core child inherits the door's lease as the first ExtraFile. A separately
+// opened descriptor for the same inode does not share the door's lock.
+func ServingDispatch(ctx context.Context, root, id string) []byte {
+	lease, err := sys.DuplicateLease(3)
+	if err != nil {
+		return nil
+	}
+	defer lease.Close()
+	return servingDispatch(ctx, root, id, lease)
+}
+
+func servingDispatch(ctx context.Context, root, id string, lease *os.File) []byte {
+	dir, path, err := openRemoteDirectory(root, false)
+	if err != nil || dir == nil {
+		return nil
+	}
+	defer dir.Close()
+	probe, err := openPrivateFile(dir, serveLeaseLeaf, os.O_RDONLY)
+	if err != nil {
+		return nil
+	}
+	defer probe.Close()
+	original, err := lease.Stat()
+	if err != nil {
+		return nil
+	}
+	expected, err := probe.Stat()
+	if err != nil || !os.SameFile(original, expected) {
+		return nil
+	}
+	// Require an existing exclusive holder before checking that it is us.
+	if acquired, err := sys.TryLockShared(probe); err != nil || acquired {
+		return nil
+	}
+	if owned, err := sys.TryLockExclusive(lease); err != nil || !owned {
+		return nil
+	}
+	db, err := openRemoteSQLite(ctx, path, storeLeaf, true)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	var frozen []byte
+	if err := db.QueryRowContext(ctx, `SELECT frozen FROM operations
+		WHERE id=?1 AND operation='dispatch.create' AND phase IN ('dispatching','uncertain')`, id).Scan(&frozen); err != nil {
+		return nil
+	}
+	return frozen
+}

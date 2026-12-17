@@ -276,6 +276,9 @@ func digestItemDocument(item core.DigestItem) orderedObject {
 	doc.set("sender", orderedObject{{"identityId", item.SenderID}, {"name", item.SenderName}})
 	doc.set("fromUser", item.FromUser)
 	doc.set("urgent", item.Urgent)
+	if item.RemoteDevice != "" {
+		doc.set("remoteDevice", item.RemoteDevice)
+	}
 	doc.set("preview", digestPreview(item.Prompt))
 	if suffix, ok := strings.CutPrefix(id, "req_"); ok && core.ValidUUID(suffix) {
 		if item.Source == core.DigestSourceIncoming && item.Reply != nil {

@@ -511,7 +511,7 @@ func TestRemoteRequestAttribution(t *testing.T) {
 	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Preview == nil {
 		t.Fatalf("inbox = %+v, %v", inbox, err)
 	}
-	if got := *inbox.Items[0].Preview; got != "[remote: Phone &#91;A&#93;]\n"+message {
+	if got := *inbox.Items[0].Preview; got != message || inbox.Items[0].RemoteDevice != device {
 		t.Fatalf("preview = %q", got)
 	}
 	if _, created, err := service.DispatchCreate(ctx, input, 7); err != nil || created {

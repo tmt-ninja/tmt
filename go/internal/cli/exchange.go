@@ -112,7 +112,6 @@ func (r exchangeListReport) Human(w io.Writer) error {
 }
 
 type exchangePromptDocument struct {
-	remoteDevice string
 	Status       string  `json:"status"`
 	Message      *string `json:"message,omitempty"`
 	MessageBytes *int    `json:"messageBytes,omitempty"`
@@ -123,7 +122,7 @@ func exchangePromptJSON(detail core.XDetail) exchangePromptDocument {
 	if detail.Prompt != nil {
 		size := len(*detail.Prompt)
 		return exchangePromptDocument{
-			remoteDevice: detail.RemoteDevice, Status: "retained", Message: detail.Prompt, MessageBytes: &size, ExpiresAtMs: detail.PromptExpiresAtMs,
+			Status: "retained", Message: detail.Prompt, MessageBytes: &size, ExpiresAtMs: detail.PromptExpiresAtMs,
 		}
 	}
 	if detail.PromptExpiresAtMs != nil {
@@ -142,6 +141,7 @@ type exchangeThreadDocument struct {
 }
 
 type exchangeDetailDocument struct {
+	RemoteDevice string `json:"remoteDevice,omitempty"`
 	exchangeItemDocument
 	Prompt exchangePromptDocument  `json:"prompt"`
 	Thread *exchangeThreadDocument `json:"thread,omitempty"`
@@ -185,7 +185,7 @@ func (r exchangeShowReport) Human(w io.Writer) error {
 		return err
 	}
 	if e.Prompt.Message != nil {
-		if _, err := fmt.Fprintln(w, output.RemotePrefix(e.Prompt.remoteDevice)+output.EscapeFrameText(*e.Prompt.Message)); err != nil {
+		if _, err := fmt.Fprintln(w, output.RemotePrefix(e.RemoteDevice)+output.EscapeFrameText(*e.Prompt.Message)); err != nil {
 			return err
 		}
 	}
@@ -241,6 +241,7 @@ func (app application) exchangeForIdentity(ctx context.Context, inv invocation, 
 			return exchangeFailure(err)
 		}
 		report := exchangeDetailDocument{
+			RemoteDevice:         detail.RemoteDevice,
 			exchangeItemDocument: exchangeItemJSON(detail.Exchange, true),
 			Prompt:               exchangePromptJSON(detail),
 		}

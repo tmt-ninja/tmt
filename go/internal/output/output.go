@@ -254,7 +254,7 @@ func HeaderField(text string) string {
 	return fieldSeparators.Replace(text)
 }
 
-var fieldSeparators = strings.NewReplacer("·", "&#183;", "•", "&#8226;")
+var fieldSeparators = strings.NewReplacer("·", "&#183;", "•", "&#8226;", "⋅", "&#8901;", "・", "&#12539;", "∙", "&#8729;")
 
 func requestBody(message string, thread *RequestThreadRoot) string {
 	if thread != nil {

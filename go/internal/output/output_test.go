@@ -242,6 +242,7 @@ func TestMemberLabelPunctuation(t *testing.T) {
 		{"(USER)", "&#40;USER)"},
 		{"（user）", "&#65288;user）"},
 		{"Alice • Bob", "Alice &#8226; Bob"},
+		{"Alice ⋅ ・ ∙ Bob", "Alice &#8901; &#12539; &#8729; Bob"},
 		{"Alice · Bob", "Alice &#183; Bob"},
 		{"(team) （A）", "&#40;team) &#65288;A）"},
 	} {

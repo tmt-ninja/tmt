@@ -38,3 +38,33 @@ func TestDispatchCreateDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteDeviceRequiresServingDoor(t *testing.T) {
+	const input = `{"operationId":"33333333-3333-4333-8333-333333333333","recipientIds":["11111111-1111-4111-8111-111111111111"],"message":"hello","remoteDevice":"Phone"}`
+	for _, identity := range []*string{nil, new("22222222-2222-4222-8222-222222222222")} {
+		var session requestSession
+		_, fault := session.createDispatch(t.Context(), Request{Operation: dispatchCreate, Input: jsontext.Value(input), Anonymous: identity == nil, Identity: identity})
+		if fault == nil || fault.Code != "API_INPUT_INVALID" {
+			t.Fatalf("unexpected refusal: %+v", fault)
+		}
+	}
+}
+
+func TestDoorDispatchBindsOriginatorAndInput(t *testing.T) {
+	frozen := []byte(`{"version":1,"operation":"dispatch.create","originator":"anonymous","input":{"remoteDevice":"Phone","message":"text"}}`)
+	req, fault := Decode(frozen)
+	if fault != nil || !matchesDoorDispatch(req, frozen) {
+		t.Fatal("frozen dispatch rejected")
+	}
+	changed := req
+	changed.Identity = new("22222222-2222-4222-8222-222222222222")
+	changed.Anonymous = false
+	if matchesDoorDispatch(changed, frozen) {
+		t.Fatal("member substituted for anonymous originator")
+	}
+	changed = req
+	changed.Input = jsontext.Value(`{"remoteDevice":"Other","message":"text"}`)
+	if matchesDoorDispatch(changed, frozen) {
+		t.Fatal("changed metadata accepted")
+	}
+}

@@ -55,6 +55,7 @@ func deliveryJSON(view core.DeliveryView) deliveryDocument {
 }
 
 type inboxItemDocument struct {
+	RemoteDevice string             `json:"remoteDevice,omitempty"`
 	RequestID    core.RequestID     `json:"requestId"`
 	From         *partyDocument     `json:"from"`
 	PreparedAtMs uint64             `json:"preparedAtMs"`
@@ -85,10 +86,13 @@ func (r inboxReport) Human(w io.Writer) error {
 		preview := "(prompt no longer retained)"
 		if item.Preview != nil && *item.Preview != "" {
 			line, _, found := strings.Cut(*item.Preview, "\n")
-			preview = line
+			preview = output.EscapeFrameText(line)
 			if found {
 				preview = strings.TrimSuffix(preview, "\r")
 			}
+		}
+		if item.RemoteDevice != "" {
+			preview = strings.ReplaceAll(output.RemotePrefix(item.RemoteDevice), "\n", " ") + preview
 		}
 		elapsed := now.Sub(time.UnixMilli(int64(item.PreparedAtMs)))
 		rows.AddRow(
@@ -267,7 +271,7 @@ func (app application) readInbox(ctx context.Context, me, from *core.Identity, l
 			}
 			items = append(items, inboxItemDocument{
 				RequestID: item.RequestID, From: sender, PreparedAtMs: item.PreparedAtMs,
-				Delivery: item.Delivery, MessageState: deliveryJSON(item.MessageState), Preview: item.Preview,
+				Delivery: item.Delivery, MessageState: deliveryJSON(item.MessageState), Preview: item.Preview, RemoteDevice: item.RemoteDevice,
 				RoomID: item.RoomID,
 			})
 		}

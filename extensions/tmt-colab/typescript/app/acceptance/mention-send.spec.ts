@@ -79,12 +79,30 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
     );
     const pending = JSON.parse(
       run(world, world.binaries.tmt, ['inbox', '--identity', offline.id, '--json']),
-    ) as { items: { requestId: string; preview: string }[] };
+    ) as { items: { requestId: string; preview: string; remoteDevice: string }[] };
     expect(pending.items).toHaveLength(1);
     expect(pending.items[0].requestId).toMatch(/^req_[0-9a-f-]+$/);
-    expect(pending.items[0].preview).toContain('[remote: mention-author]');
-    for (const agent of [alpha, beta])
+    const item = pending.items[0];
+    expect(item.remoteDevice).toBe('mention-author');
+    const { exchange } = JSON.parse(
+      run(world, world.binaries.tmt, [
+        'x',
+        'show',
+        item.requestId,
+        '--incoming',
+        '--identity',
+        offline.id,
+        '--json',
+      ]),
+    ) as { exchange: { remoteDevice: string; prompt: { message: string } } };
+    expect(exchange.remoteDevice).toBe('mention-author');
+    expect(exchange.prompt.message).toContain('<script>Keep exact bytes.</script>');
+    expect(exchange.prompt.message).not.toContain('[remote: mention-author]');
+    expect(item.preview).toBe([...exchange.prompt.message].slice(0, 160).join(''));
+    for (const agent of [alpha, beta]) {
+      expect(agent.received()[0].message).toContain('[remote: mention-author]\n');
       expect(agent.received()[0].message).toContain('&lt;script>Keep exact bytes.&lt;/script>');
+    }
     await page.reload();
     await openChat(page);
     await expect(page.getByTestId('ask-entry')).toHaveCount(3);

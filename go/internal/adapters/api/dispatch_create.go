@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -100,10 +102,25 @@ func decodeDispatchCreate(raw jsontext.Value) (core.DispatchInput, bool) {
 	return in.Normalize()
 }
 
+// Bind the full input and originator to the live door's frozen operation.
+func matchesDoorDispatch(request Request, frozen []byte) bool {
+	door, fault := Decode(frozen)
+	if fault != nil || door.Operation != dispatchCreate || !bytes.Equal(door.Input, request.Input) {
+		return false
+	}
+	if door.Identity != nil {
+		return request.Identity != nil && *request.Identity == *door.Identity
+	}
+	return request.Anonymous && request.Identity == nil
+}
+
 func (s *requestSession) createDispatch(ctx context.Context, request Request) (orchestration.DispatchView, *Fault) {
 	var view orchestration.DispatchView
 	in, ok := decodeDispatchCreate(request.Input)
 	if !ok {
+		return view, invalid()
+	}
+	if in.RemoteDevice != "" && !matchesDoorDispatch(request, remotestore.ServingDispatch(ctx, s.root.Dir, string(in.OperationID))) {
 		return view, invalid()
 	}
 	if s.dispatchDelivery.Settings == nil {
@@ -122,6 +139,15 @@ func (s *requestSession) createDispatch(ctx context.Context, request Request) (o
 		identity, fault := s.resolveExplicitOriginator(ctx, *request.Identity)
 		if fault != nil {
 			return view, fault
+		}
+		if in.RemoteDevice != "" {
+			person, err := ReadConfiguredPerson(ctx, s.store, settings.UserName)
+			if err != nil {
+				return view, unavailable()
+			}
+			if person == nil || person.ID != identity.ID {
+				return view, invalid()
+			}
 		}
 		in.Originator = core.Originator{Kind: core.OriginatorExplicit, IdentityID: &identity.ID}
 		sender = string(identity.Name)

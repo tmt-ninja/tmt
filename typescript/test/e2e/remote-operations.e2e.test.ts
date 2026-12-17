@@ -413,9 +413,14 @@ describe('Remote owner-device operations (#1055)', () => {
           // actual public receipt and CLI, without fabricating a final response.
           const incoming = expectJsonResult(
             await fixture.runJsonCli<{
-              exchange: { prompt: { message: string }; reply: { receipt: string } };
+              exchange: {
+                remoteDevice: string;
+                prompt: { message: string };
+                reply: { receipt: string };
+              };
             }>(['x', 'show', requestId, '--incoming', '--identity', allowed], { withoutTmux: true })
           );
+          expect(incoming.exchange.remoteDevice).toBe(device.name);
           expect(incoming.exchange.prompt.message).toBe('Read causal control');
           expect(incoming.exchange.reply.receipt).toMatch(/^v2_/);
           expect(

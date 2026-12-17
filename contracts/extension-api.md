@@ -1841,10 +1841,12 @@ An acceptance receipt is not proof of delivery or processing. An absent `wake`
 on replay is intentional; an offline request remains queued without automatic
 re-wake. Recover with `dispatch.show` after uncertain process completion.
 
-Remote sets optional `dispatch.create.remoteDevice` on a direct person-origin
+Only the serving Remote door may set `dispatch.create.remoteDevice` on a direct person-origin
 send to one recipient in request mode, without room, parent or reply retention.
 This nonblank device name (1–64 UTF-8 bytes, no control characters) is part of
-the frozen intent. It supplies display attribution only and grants no authority.
+the frozen intent. Core checks the inherited serve lease and exact journaled input and
+originator. Only anonymous and configured person sends qualify. Other callers receive
+`API_INPUT_INVALID`. The label supplies display attribution only and grants no authority.
 The retained message contains only the submitted text.
 
 `dispatch.create.origin` is optional and only `"automation"` is accepted; absent
@@ -2569,7 +2571,8 @@ A read without a checklist ID shows unclaimed references. A sealed read includes
 its retained membership regardless of settlement; later arrivals stay outside it.
 Each item includes `sequence`, `requestId`, `kind`, `source`, `createdAtMs`, sender
 UUID/name, `fromUser` (true when that sender is marked a person, which only an item
-held before the mark can show), `urgent`, bounded `preview`, optional `replyCommand`/`inspectCommand`,
+held before the mark can show), `urgent`, bounded `preview` of the message, optional
+`remoteDevice` for Remote attribution, optional `replyCommand`/`inspectCommand`,
 and a bounded `resultPreview` for finals. Optional `contextTokensAtArrival` and
 `contextObservedAtMs` preserve the receiver's latest recorded, readable driver
 usage when the reference first entered hold. They are absent when evidence is

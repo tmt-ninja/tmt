@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const (
@@ -77,9 +76,8 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 	for rows.Next() {
 		var item core.InboxItem
 		var preview []byte
-		var device string
 		var terminalSend bool
-		if err := rows.Scan(&item.RequestID, &device, &item.Originator.Kind, &item.Originator.IdentityID,
+		if err := rows.Scan(&item.RequestID, &item.RemoteDevice, &item.Originator.Kind, &item.Originator.IdentityID,
 			&item.PreparedAtMs, &item.Delivery, &preview, &terminalSend); err != nil {
 			return nil, err
 		}
@@ -88,7 +86,7 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 			continue
 		}
 		if preview != nil {
-			text := trimPreview(output.RemotePrefix(device) + string(preview))
+			text := trimPreview(string(preview))
 			item.Preview = &text
 		}
 		items = append(items, item)

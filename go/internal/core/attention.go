@@ -17,6 +17,7 @@ type InboxQuery struct {
 }
 
 type InboxItem struct {
+	RemoteDevice string
 	RequestID    RequestID
 	RoomID       *RoomID
 	Originator   Originator

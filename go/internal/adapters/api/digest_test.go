@@ -122,6 +122,12 @@ func TestDigestChecklistReadKeepsSummaryCountsOnly(t *testing.T) {
 		!strings.Contains(string(wire), `"replyCommand":"`+flavor.Binary+` reply `+string(request)+` --receipt v2_fixture --message \u003ctext\u003e"`) {
 		t.Fatalf("ordinary page = %s, %v", wire, err)
 	}
+	page.Items[0].RemoteDevice = "Phone"
+	page.Items[0].Prompt = new("[remote: Example]")
+	wire, err = json.Marshal(checklistPageDocument(query, page))
+	if err != nil || !strings.Contains(string(wire), `"remoteDevice":"Phone"`) || !strings.Contains(string(wire), `"preview":"[remote: Example]"`) {
+		t.Fatalf("remote checklist = %s, %v", wire, err)
+	}
 	long := strings.Repeat("界", 161)
 	if got := digestPreview(&long); got != strings.Repeat("界", 160) {
 		t.Fatalf("Unicode preview = %q", got)

@@ -325,7 +325,10 @@ There is no dismiss or decline.
 (`{identityId,name,canonicalName}`, or null for an anonymous originator),
 `preparedAtMs`, `delivery`, the bounded `preview` of the original message (null
 once the prompt is no longer retained) and `roomId` when scoped. `more` means
-newer open requests exist beyond the limit.
+newer open requests exist beyond the limit. For requests with Remote attribution,
+`inbox` items and the `x show` JSON `exchange` object include `remoteDevice`.
+The preview and retained prompt contain only message text. The device label
+is rendered separately for human display.
 
 `answer <from>` answers the request `<from>` is waiting on you for. With one
 open request it answers that one. With several it sends nothing and fails with
