@@ -134,6 +134,14 @@ download from esm.sh. Use a unique lowercase alias of 1–64 characters, startin
 and using only letters, digits and hyphens. Built-in group names are reserved. List the alias
 in `libraries` and use `libs[alias]` in the factory. Components and pages use the stored
 library offline. Never import or fetch a package from a component or add a CDN script to a page.
+When a component needs a package the system lacks, propose it; the owner adds or declines it in
+the browser, and nothing is downloaded until they do:
+
+```sh
+tmt colab design library propose <system> <package>@<version> [--alias <alias>] --json
+tmt colab design library proposals <system> --json   # pending, added or declined
+```
+
 A locked release requires its recorded built-in versions and the original added-library bytes.
 
 ## Limits

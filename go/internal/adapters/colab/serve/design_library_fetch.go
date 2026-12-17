@@ -312,3 +312,9 @@ func libraryStubPath(entry, exact string) (string, error) {
 	}
 	return path, nil
 }
+
+// ValidLibraryPackage is the intake's rule for a package name and exact
+// version, shared by the CLI's proposals (#8034).
+func ValidLibraryPackage(name, version string) bool {
+	return validLibraryPackageName(name) && validLibraryVersion(version)
+}
