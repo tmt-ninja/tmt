@@ -272,10 +272,12 @@ describe('compiled CLI schema preparation order', () => {
   }
   function requireSchemaOrder(source: string) {
     const { build, assemble, verify } = blocks(source);
-    const capture = build.indexOf('name: Capture compiled CLI schema');
+    // The Linux build host captures from the one binary it can run (#8028).
+    const capture = build.indexOf('name: Capture compiled CLI schema from the linux x64 archive');
     expect(capture).toBeGreaterThan(
-      build.indexOf('name: Verify plan, archive and binary versions')
+      build.indexOf('name: Build every target archive and its target manifest')
     );
+    expect(build.slice(capture)).toMatch(/^ {10}TARGET: x86_64-unknown-linux-musl$/m);
     expect(build.indexOf('scripts/run-native-verification.sh "$TARGET"', capture)).toBeGreaterThan(
       capture
     );
@@ -290,22 +292,36 @@ describe('compiled CLI schema preparation order', () => {
     expect(attach).toBeLessThan(assemble.indexOf('generate-native-bootstrap.mjs'));
     expect(attach).toBeLessThan(assemble.indexOf('uses: actions/upload-artifact@v4'));
     expect(assemble).toContain('release-source/target/distrib/*-application-schema.json');
+    expect(assemble).toContain(
+      '"$PWD" "$RUNNER_TEMP/release-version-state.json" target/distrib x86_64-unknown-linux-musl'
+    );
+    // Every target exports its own schema on its own host before the final proof checks it.
+    const ownCapture = verify.indexOf('name: Capture compiled CLI schema on the matching host');
+    expect(ownCapture).toBeGreaterThan(0);
+    expect(verify.indexOf('native-application-schema.mjs" capture', ownCapture)).toBeGreaterThan(
+      ownCapture
+    );
+    expect(verify).toContain(
+      'cmp "$RUNNER_TEMP/$TARGET-application-schema.json" "target/distrib/$TARGET-application-schema.json"'
+    );
+    const finalProof = verify.indexOf(
+      'name: Execute final archive and bootstrap with the matching target process'
+    );
+    expect(ownCapture).toBeLessThan(finalProof);
     expect(verify).toContain(
       'node "$GITHUB_WORKSPACE/typescript/scripts/verify-native-artifact.mjs"'
     );
     expect(verify).toContain('--schema-snapshot "$RUNNER_TEMP/release-version-state.json"');
     expect(verify).toContain('--schema-evidence "target/distrib/$TARGET-application-schema.json"');
-    const cliProof = verify.slice(
-      verify.indexOf('if [ "$PRODUCT" = cli ]; then'),
-      verify.indexOf('          else\n', verify.indexOf('if [ "$PRODUCT" = cli ]; then'))
-    );
+    const cliStart = verify.indexOf('if [ "$PRODUCT" = cli ]; then\n', finalProof);
+    const cliProof = verify.slice(cliStart, verify.indexOf('          else\n', cliStart));
     expect(cliProof).toContain('--source-root "$PWD"');
-    expect(verify.indexOf('scripts/run-native-verification.sh "$TARGET"')).toBeLessThan(
+    expect(verify.indexOf('scripts/run-native-verification.sh "$TARGET"', finalProof)).toBeLessThan(
       verify.indexOf('--schema-snapshot')
     );
     expect(verify).not.toContain('native-application-schema.mjs" assemble');
   }
-  it('captures on matching hosts, inserts after cargo-dist merge and verifies without rewriting', () => {
+  it('captures on the build host and each matching host, inserts after the merge and verifies without rewriting', () => {
     requireSchemaOrder(prepare);
     const source = read('typescript/scripts/verify-native-artifact.mjs');
     expect(source).toContain('verifyApplicationSchema({');
@@ -424,23 +440,11 @@ describe('independent release-tag concurrency guard', () => {
 });
 
 describe('release version gate workflow boundaries', () => {
-  it('keeps Cargo out of the current Go CLI build while supporting older CLI cuts', () => {
+  it('keeps Cargo out of the cross-compiled build and refuses a pre-Go cut', () => {
     const build = job(prepare, 'build');
-    const oldCut = "hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''";
-    for (const name of [
-      'Install native build dependencies',
-      'Install pinned Rust',
-      'Cache Rust dependencies',
-      'Cache packaging tools',
-      'Build pinned packaging tools',
-    ]) {
-      const step = build.split(/\n      - /).find((part) => part.startsWith(`name: ${name}\n`));
-      expect(step, name).toContain(oldCut);
-      expect(step, name).toContain("hashFiles('release-source/rust/Cargo.toml') != ''");
-      expect(step, name).toContain("inputs.product != 'cli'");
-    }
+    expect(build).not.toMatch(/rustup|cargo [+a-z]|native-cargo|musl-tools|Cargo\.toml/);
     expect(build).toContain(
-      'if [ -f rust/Cargo.toml ] && { [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; }; then'
+      'if { [ "$PRODUCT" = cli ] && [ ! -f go/cmd/tmt-driver-herdr/main.go ]; } || { [ "$PRODUCT" != cli ] && [ "${#go_args[@]}" -eq 0 ]; }; then'
     );
     const injection = read('.github/actions/inject-release-version/action.yml');
     expect(injection).toContain('[ "$PHASE" = prepare ] && [ "$PRODUCT" != cli ]');
@@ -650,10 +654,17 @@ describe('release version gate workflow boundaries', () => {
           line.trimStart().startsWith('go/scripts/go-native-artifact.sh ')
         );
         expect(command).toBeGreaterThan(0);
+        // The version the call reads, from the last assignment before it.
+        const assignment = lines
+          .slice(0, command)
+          .map((line) => line.trimStart().startsWith('version=$('))
+          .lastIndexOf(true);
+        expect(assignment).toBeGreaterThan(0);
         const script = [
           'set -eu',
           'go_args=(--driver-herdr)',
-          ...lines.slice(command - 1, command + 1),
+          lines[assignment],
+          lines[command],
         ].join('\n');
         const result = spawnSync('bash', ['-c', script], {
           cwd: root,
@@ -1041,11 +1052,11 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     expect(callers('verify')).toEqual(['published']);
   });
 
-  it('caches Rust dependencies per product and target, written by main only', () => {
+  it('cross-compiles every target in one uncached Linux job (#8028)', () => {
     const build = job(prepare, 'build');
-    expect(build).toContain('Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6');
-    expect(build).toContain('shared-key: release-${{ inputs.product }}-${{ matrix.target }}');
-    expect(build).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}");
+    expect(build).toContain('    runs-on: ubuntu-24.04\n');
+    expect(build).not.toMatch(/strategy:|matrix\.|rust-cache|actions\/cache|rustup|musl-tools/);
+    expect(build).toContain('uses: ./.github/actions/setup-go-toolchain');
   });
 });
 
@@ -1142,11 +1153,8 @@ describe('release upgrade proof (native-release-upgrade.yml)', () => {
   });
 
   it('builds on the same three targets and proves install and upgrade on the same three supported hosts', () => {
-    expect(targets(job(prepare, 'build'))).toEqual([
-      ['aarch64-apple-darwin', 'macos-15'],
-      ['aarch64-unknown-linux-musl', 'ubuntu-24.04-arm'],
-      ['x86_64-unknown-linux-musl', 'ubuntu-24.04'],
-    ]);
+    const built = /for TARGET in ([^;]+); do/.exec(job(prepare, 'build'))![1].split(' ');
+    expect(built.sort()).toEqual(targets(job(prepare, 'verify')).map(([target]) => target));
     expect(targets(proveWf)).toEqual([
       ['aarch64-apple-darwin', 'macos-15'],
       ['aarch64-unknown-linux-musl', 'ubuntu-24.04-arm'],
@@ -1345,9 +1353,6 @@ describe('shared prepare pipeline and release rehearsal', () => {
     expect(job(rehearsal, 'prepare')).toContain(
       'product: ${{ fromJSON(needs.changes.outputs.release_rehearsal_products) }}'
     );
-  });
-  it('writes the Rust cache from main only, so a rehearsal restores without saving', () => {
-    expect(job(prepare, 'build')).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}");
   });
 });
 

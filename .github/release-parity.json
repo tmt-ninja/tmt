@@ -132,20 +132,14 @@
           "uses:actions/checkout@v4#2",
           "name:Set up Node.js and pnpm",
           "name:Set up Go for Go archives",
-          "name:Install native build dependencies",
-          "name:Install pinned Rust",
-          "name:Cache Rust dependencies",
           "id:version",
-          "id:tools",
-          "name:Build pinned packaging tools",
           "name:Build the Colab app for the Go archive",
-          "name:Build release archive and target manifest",
-          "name:Verify plan, archive and binary versions against the injected tag",
-          "name:Capture compiled CLI schema from the verified target archive",
+          "name:Build every target archive and its target manifest",
+          "name:Capture compiled CLI schema from the linux x64 archive",
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "7934faa7e8382f49e7b63ab2b9b57abb608576142ef4555c571fd9e66b947700",
+        "sha256": "c06b7d1954b043a57357fc56f883c059e1a0b1b97af45c3bd7ff588b8d201333",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -178,7 +172,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "e87e4855522d57b67f75fab6b4a4081d85465432d53ef0d66a627fc020aadcdd",
+        "sha256": "ed7a07b836bf6aa8613b869625445ca353cd90c882c42e23fd1fda1af5b9b850",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -204,13 +198,17 @@
           "id:version",
           "uses:./.github/actions/download-artifact-retry",
           "name:Warm the macOS toolchain lookup",
+          "name:Extract the target archive",
+          "name:Check the executables' format, architecture and signature",
+          "name:Verify the target binary version against the injected tag",
+          "name:Capture compiled CLI schema on the matching host",
           "name:Build independent expected Colab app bytes",
           "name:Execute final archive and bootstrap with the matching target process",
           "name:Recheck version-only source after this stage",
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "6844e64880aadc21864795b921704057716f7fcd8f67fb67bb4ff5f3e8c598b8",
+        "sha256": "343ea4f425eea8056858b46c3be803ae9ec40f18810a0e7db894110d5f0526d2",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -1229,7 +1227,7 @@
       "release": {
         "workflow": "native-release-prepare.yml",
         "job": "build",
-        "step": "name:Capture compiled CLI schema from the verified target archive"
+        "step": "name:Capture compiled CLI schema from the linux x64 archive"
       },
       "preMerge": [
         {

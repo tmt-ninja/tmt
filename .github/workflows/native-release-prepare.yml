@@ -5,9 +5,8 @@ name: Native release prepare
 # matching-host verifiers. Called by `native-release-bundle.yml`
 # for a draft release and by `release-rehearsal.yml` and `ci.yml` before merge, so a release never
 # runs a packaging check for the first time. It has no secrets, Environment or write permission on
-# the repository and publishes nothing. Cache behavior: the Rust dependency cache is saved by main
-# only; the packaging-tools cache is saved on a miss in any run, including a pull request's own
-# scope, and holds only developer tools keyed by exact versions.
+# the repository and publishes nothing. One Linux job cross-compiles every target; the matching
+# hosts only verify. It saves no cache.
 on:
   workflow_call:
     inputs:
@@ -65,25 +64,17 @@ jobs:
           TMT_RELEASE_DECLARATION: ${{ inputs.declaration }}
         run: node typescript/scripts/release-declaration.mjs "$PRODUCT" "$CUT_SHA"
 
+  # Every target from one Linux host (#8028): all products are pure Go (CGO_ENABLED=0), so
+  # GOOS/GOARCH builds them with the same flags and one tar implementation archives them. Steps
+  # that execute a target binary run in `verify` on that target's own host; the CLI schema is
+  # captured here from the linux x64 binary, which this host can run, and every target's export
+  # is checked against it there.
   build:
     needs: declaration
     if: ${{ !cancelled() && (needs.declaration.result == 'success' || needs.declaration.result == 'skipped') }}
-    name: Build ${{ inputs.product }} (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: 1.97.0
-      CARGO_TARGET_DIR: ${{ github.workspace }}/release-source/rust/target
+    name: Build ${{ inputs.product }} for every target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: release-source
@@ -101,27 +92,9 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
-        if: (inputs.product == 'colab' && hashFiles('release-source/go/internal/colabcmd/VERSION') != '') || (inputs.product == 'remote' && hashFiles('release-source/go/internal/remotecmd/VERSION') != '') || inputs.product == 'cli' || (inputs.product == 'ops' && hashFiles('release-source/go/internal/ops/VERSION') != '') || (inputs.product == 'digest' && hashFiles('release-source/go/internal/digestcmd/VERSION') != '') || (inputs.product == 'driver-herdr' && hashFiles('release-source/go/cmd/tmt-driver-herdr/VERSION') != '')
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: release-source/go/go.mod
-      - name: Install native build dependencies
-        if: hashFiles('release-source/rust/Cargo.toml') != '' && (runner.os == 'Linux' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''))
-        uses: ./.github/actions/apt-install
-        with:
-          packages: musl-tools
-      - name: Install pinned Rust
-        if: hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == '')
-        run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.target }}'
-      - name: Cache Rust dependencies
-        if: hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == '')
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: release-source/rust
-          # Per product: each product compiles a different set of dependencies, and a cache
-          # that another product saved first would stay incomplete. Only main writes it.
-          shared-key: release-${{ inputs.product }}-${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Inject the reviewed draft version and verify its source/lock contract
         id: version
         uses: ./.github/actions/inject-release-version
@@ -130,96 +103,67 @@ jobs:
           tag: ${{ inputs.tag }}
           source-root: release-source
           declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
-      - name: Cache packaging tools
-        if: hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == '')
-        id: tools
-        uses: actions/cache@v4
-        with:
-          path: ~/.tmt-packaging
-          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
-      - name: Build pinned packaging tools
-        if: hashFiles('release-source/rust/Cargo.toml') != '' && (steps.tools.outputs.cache-hit != 'true' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''))
-        run: |
-          cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
-          cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
       - name: Build the Colab app for the Go archive
-        if: inputs.product == 'colab' && hashFiles('release-source/go/internal/colabcmd/VERSION') != ''
+        if: inputs.product == 'colab'
         working-directory: release-source/typescript
         run: |
           corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build
-      - name: Build release archive and target manifest
+      - name: Build every target archive and its target manifest
         env:
           PRODUCT: ${{ inputs.product }}
-          TARGET: ${{ matrix.target }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           TMT_RELEASE_TOOLING_ROOT: ${{ github.workspace }}
           TMT_RELEASE_VERSION_STATE: ${{ runner.temp }}/release-version-state.json
-          MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           set -euo pipefail
-          started=$SECONDS
-          # Older CLI cuts bundle the Rust Herdr companion.
-          if [ -f rust/Cargo.toml ] && { [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; }; then
-            export PATH="$HOME/.tmt-packaging/bin:$PATH"
-            sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --manifest-path rust/Cargo.toml --locked
-            TMT_NATIVE_REAL_CARGO=$(command -v cargo)
-            export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
-          fi
-          # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
           if [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--colab); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
-          if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
-            # Go archives have a product-specific plan and no Cargo build.
-            # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
-            # The CLI is the Go build (#6938): the same archive, inventory and notices file
-            # under native's names, from the nativecompat Go tmt and its companion.
-            # cargo-dist cannot build a Go executable, so the target manifest is its plan
-            # with the archive checksum filled in (go-dist-manifest.py, tooling like the plan).
-            version=$(node -p 'require(process.env.TMT_RELEASE_VERSION_STATE).version')
-            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "$version" target/distrib
-            mkdir "$RUNNER_TEMP/go-manifest"
-            cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
-            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
-            cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/$TARGET-dist-manifest.json"
-            cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
-          else
-            dist plan --tag "$RELEASE_TAG" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
-            scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/$TARGET-dist-manifest.json"
-            cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
-            cp rust/target/native-notices/THIRD-PARTY-NOTICES.txt "target/distrib/$TARGET-notices.txt"
+          # A cut from before the Go port (#7892) needs Cargo on each target's host.
+          if { [ "$PRODUCT" = cli ] && [ ! -f go/cmd/tmt-driver-herdr/main.go ]; } || { [ "$PRODUCT" != cli ] && [ "${#go_args[@]}" -eq 0 ]; }; then
+            echo "$PRODUCT at this cut has no Go build; release preparation only cross-compiles Go products." >&2
+            exit 1
           fi
-          echo "Built the $PRODUCT archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Verify plan, archive and binary versions against the injected tag
-        env:
-          PRODUCT: ${{ inputs.product }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/injected-archive"
-          tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/injected-archive"
+          version=$(node -p 'require(process.env.TMT_RELEASE_VERSION_STATE).version')
           binary="tmt-$PRODUCT"
           if [ "$PRODUCT" = cli ]; then binary=tmt; fi
-          if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
-            go version -m "$RUNNER_TEMP/injected-archive/tmt-$PRODUCT-$TARGET/$binary" > "$RUNNER_TEMP/remote-build.txt"
-            grep -Fx $'\tpath\tgithub.com/tmt-ninja/tmt/go/cmd/tmt-remote' "$RUNNER_TEMP/remote-build.txt"
-          fi
-          node "$GITHUB_WORKSPACE/typescript/scripts/release-version-injection.mjs" artifact "$PWD" "$RUNNER_TEMP/release-version-state.json" \
-            "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/$TARGET-dist-manifest.json" "$RUNNER_TEMP/injected-archive/tmt-$PRODUCT-$TARGET/$binary"
-      - name: Capture compiled CLI schema from the verified target archive
+          for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            started=$SECONDS
+            # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/$TARGET-plan.json"
+            go/scripts/go-native-artifact.sh ${go_args[@]+"${go_args[@]}"} "$TARGET" "$version" target/distrib
+            # cargo-dist cannot build a Go executable, so the target manifest is its plan with the
+            # archive checksum filled in (go-dist-manifest.py, tooling like the plan).
+            mkdir "$RUNNER_TEMP/$TARGET-manifest"
+            cp "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/$TARGET-manifest/"
+            python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/$TARGET-plan.json" "$RUNNER_TEMP/$TARGET-manifest"
+            cp "$RUNNER_TEMP/$TARGET-manifest/dist-manifest.json" "target/distrib/$TARGET-dist-manifest.json"
+            node "$GITHUB_WORKSPACE/typescript/scripts/release-version-injection.mjs" manifests "$PWD" "$TMT_RELEASE_VERSION_STATE" \
+              "$RUNNER_TEMP/$TARGET-plan.json" "target/distrib/$TARGET-dist-manifest.json"
+            if [ "$PRODUCT" = remote ]; then
+              # Build metadata reads without executing, so every target is checked here.
+              mkdir "$RUNNER_TEMP/$TARGET-archive"
+              tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/$TARGET-archive"
+              go version -m "$RUNNER_TEMP/$TARGET-archive/tmt-$PRODUCT-$TARGET/$binary" > "$RUNNER_TEMP/$TARGET-remote-build.txt"
+              grep -Fx $'\tpath\tgithub.com/tmt-ninja/tmt/go/cmd/tmt-remote' "$RUNNER_TEMP/$TARGET-remote-build.txt"
+            fi
+            echo "Built the $PRODUCT archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Capture compiled CLI schema from the linux x64 archive
         if: inputs.product == 'cli'
         env:
-          TARGET: ${{ matrix.target }}
+          TARGET: x86_64-unknown-linux-musl
         run: |
+          mkdir "$RUNNER_TEMP/schema-archive"
+          tar -xzf "target/distrib/tmt-cli-$TARGET.tar.gz" -C "$RUNNER_TEMP/schema-archive"
           scripts/run-native-verification.sh "$TARGET" <<'SCHEMA'
           node "$GITHUB_WORKSPACE/typescript/scripts/native-application-schema.mjs" capture \
             "$PWD" "$RUNNER_TEMP/release-version-state.json" "$TARGET" \
-            "$RUNNER_TEMP/injected-archive/tmt-cli-$TARGET/tmt" "target/distrib/tmt-cli-$TARGET.tar.gz" \
+            "$RUNNER_TEMP/schema-archive/tmt-cli-$TARGET/tmt" "target/distrib/tmt-cli-$TARGET.tar.gz" \
             "target/distrib/$TARGET-application-schema.json"
           SCHEMA
       - name: Recheck version-only source after this stage
@@ -232,7 +176,7 @@ jobs:
           phase: verify
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ inputs.product }}-${{ matrix.target }}-${{ inputs.tag || 'main' }}
+          name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
           path: |
             release-source/target/distrib/*.tar.gz
             release-source/target/distrib/*.sha256
@@ -319,8 +263,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/download-artifact@v4
         with:
-          pattern: native-${{ inputs.product }}-*-${{ inputs.tag || 'main' }}
-          merge-multiple: true
+          name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
           path: release-source/target/distrib
       - name: Wait before retrying the target archive download
         if: steps.archives-download.outcome == 'failure'
@@ -330,8 +273,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/download-artifact@v4
         with:
-          pattern: native-${{ inputs.product }}-*-${{ inputs.tag || 'main' }}
-          merge-multiple: true
+          name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
           path: release-source/target/distrib
       - name: Merge with cargo-dist and verify bootstrap inputs
         id: plan
@@ -380,7 +322,7 @@ jobs:
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" ${go_args[@]+"${go_args[@]}"} "$tag" > "$RUNNER_TEMP/plan.json"
             # cargo-dist's global build merges the manifests of its own builds, which the Go
             # CLI does not have: the manifest and sha256.sum come from the plan and the three
-            # verified Go archives (go-dist-manifest.py, from tooling), checked against the plan below.
+            # built Go archives (go-dist-manifest.py, from tooling), checked against the plan below.
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" target/distrib
             cp target/distrib/dist-manifest.json "$RUNNER_TEMP/dist-manifest.json"
           else
@@ -391,8 +333,9 @@ jobs:
             "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/dist-manifest.json"
           cp "$RUNNER_TEMP/dist-manifest.json" target/distrib/dist-manifest.json
           if [ "$PRODUCT" = cli ]; then
+            # The build host captured linux x64; each target's verify proves its own export equal.
             node "$GITHUB_WORKSPACE/typescript/scripts/native-application-schema.mjs" assemble \
-              "$PWD" "$RUNNER_TEMP/release-version-state.json" target/distrib
+              "$PWD" "$RUNNER_TEMP/release-version-state.json" target/distrib x86_64-unknown-linux-musl
           fi
           # How this product's GitHub release must be published (#333): only the
           # CLI becomes the repository's latest release.
@@ -490,6 +433,75 @@ jobs:
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun
+      - name: Extract the target archive
+        env:
+          PRODUCT: ${{ inputs.product }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir "$RUNNER_TEMP/target-archive"
+          tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/target-archive"
+      # The executables were cross-compiled on Linux: their format, architecture and, on macOS,
+      # the Go linker's ad-hoc signature are checked on the host that runs them; lipo and otool
+      # resolve through the warm-up above.
+      - name: Check the executables' format, architecture and signature
+        env:
+          PRODUCT: ${{ inputs.product }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/target-archive/tmt-$PRODUCT-$TARGET"
+          binaries=("tmt-$PRODUCT")
+          if [ "$PRODUCT" = cli ]; then binaries=(tmt tmt-driver-herdr); fi
+          case "$TARGET" in
+            x86_64-unknown-linux-musl) format='^ELF 64-bit LSB executable, x86-64, .*statically linked' ;;
+            aarch64-unknown-linux-musl) format='^ELF 64-bit LSB executable, ARM aarch64, .*statically linked' ;;
+            aarch64-apple-darwin) format='^Mach-O 64-bit executable arm64' ;;
+            *) echo "No format check for $TARGET." >&2; exit 1 ;;
+          esac
+          for name in "${binaries[@]}"; do
+            executable="$directory/$name"
+            description=$(file -b "$executable")
+            echo "$name: $description"
+            grep -Eq "$format" <<<"$description" || { echo "$name is not a $TARGET executable: $description" >&2; exit 1; }
+            if [ "$TARGET" = aarch64-apple-darwin ]; then
+              test "$(lipo -archs "$executable")" = arm64
+              otool -hv "$executable" | grep -Eq '^ *MH_MAGIC_64 +ARM64 .* EXECUTE '
+              codesign --verify --strict --verbose=2 "$executable"
+              signature=$(codesign -dv "$executable" 2>&1)
+              grep -Fx 'Signature=adhoc' <<<"$signature" || { echo "$name lacks the ad-hoc signature: $signature" >&2; exit 1; }
+            fi
+          done
+      - name: Verify the target binary version against the injected tag
+        env:
+          PRODUCT: ${{ inputs.product }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          # The build host checked each plan with its target manifest, and assemble the merged
+          # manifest; this runs the target binary against that final manifest.
+          scripts/run-native-verification.sh "$TARGET" <<'VERSION'
+          binary="tmt-$PRODUCT"
+          if [ "$PRODUCT" = cli ]; then binary=tmt; fi
+          node "$GITHUB_WORKSPACE/typescript/scripts/release-version-injection.mjs" artifact "$PWD" "$RUNNER_TEMP/release-version-state.json" \
+            target/distrib/dist-manifest.json target/distrib/dist-manifest.json "$RUNNER_TEMP/target-archive/tmt-$PRODUCT-$TARGET/$binary"
+          VERSION
+      - name: Capture compiled CLI schema on the matching host
+        if: inputs.product == 'cli'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          scripts/run-native-verification.sh "$TARGET" <<'SCHEMA'
+          node "$GITHUB_WORKSPACE/typescript/scripts/native-application-schema.mjs" capture \
+            "$PWD" "$RUNNER_TEMP/release-version-state.json" "$TARGET" \
+            "$RUNNER_TEMP/target-archive/tmt-cli-$TARGET/tmt" "target/distrib/tmt-cli-$TARGET.tar.gz" \
+            "$RUNNER_TEMP/$TARGET-application-schema.json"
+          # The build host's capture is this target's evidence only for linux x64, where the two
+          # runs of one binary must agree byte for byte.
+          if [ -f "target/distrib/$TARGET-application-schema.json" ]; then
+            cmp "$RUNNER_TEMP/$TARGET-application-schema.json" "target/distrib/$TARGET-application-schema.json"
+          else
+            cp "$RUNNER_TEMP/$TARGET-application-schema.json" "target/distrib/$TARGET-application-schema.json"
+          fi
+          SCHEMA
       - name: Build independent expected Colab app bytes
         if: inputs.product == 'colab'
         working-directory: release-source/typescript

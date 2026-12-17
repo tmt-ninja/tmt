@@ -341,8 +341,17 @@ describe('compiled CLI schema carrier', () => {
     expect(() => other.attach()).toThrow('Different preparation source snapshot');
   });
 
+  it('attaches the one record a cross-compiling build host captured for its own target', () => {
+    const f = fixture();
+    const captured = f.evidence.filter((entry) => entry.target === 'x86_64-unknown-linux-musl');
+    expect(captured).toHaveLength(1);
+    const updated = attachApplicationSchema({ ...f.input, evidence: captured });
+    expect(updated.tmt_application_schema).toEqual(f.record);
+  });
+
   it.each([
-    'omitted',
+    'empty',
+    'foreign',
     'duplicate',
     'disagree',
     'snapshot',
@@ -352,7 +361,8 @@ describe('compiled CLI schema carrier', () => {
     'unknown-field',
   ])('refuses broken target/provenance evidence: %s', (kind) => {
     const f = fixture();
-    if (kind === 'omitted') f.evidence.pop();
+    if (kind === 'empty') f.evidence.length = 0;
+    if (kind === 'foreign') f.evidence[1].target = 'x86_64-apple-darwin';
     if (kind === 'duplicate') f.evidence[1].target = f.evidence[0].target;
     if (kind === 'disagree') {
       f.evidence[1].record = structuredClone(f.record);
