@@ -1,23 +1,11 @@
 // Selects which products the pre-merge release rehearsal packages (#1581). It reuses the component
 // map for ownership and native release policy for product identities; ci-scope cannot own it
 // because native release policy already imports ci-scope.
-import { createHash, generateKeyPairSync } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path, { resolve } from 'node:path';
+import { appendFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { componentMap, readChangedCiSelection } from './ci-scope.mjs';
 import { productOfComponent, DIGEST_PRICING } from './native-release-policy.mjs';
-import {
-  createReleaseRecord,
-  parseIndexKeys,
-  RELEASE_RECORD,
-  releaseRecordBytes,
-  SIGNING_KEY_ENV,
-  signaturePath,
-  takeIndexSigner,
-  updateReleaseIndex,
-  verifyIndexSignature,
-} from './release-index.mjs';
 // Inputs every active product's packaging depends on: dependency and toolchain pins, notice and
 // dist configuration, ownership data, packaging and verification scripts, and the workflows and
 // actions that run the prepare pipeline. Bundled frontend sources are deliberately absent: their
@@ -43,7 +31,7 @@ const SHARED_PATTERNS = [
   /^go\/cmd\/release-version\//,
   /^\.github\/actions\/(?:inject-release-version|setup-tooling|apt-install|warm-xcrun)\//,
   /^scripts\/(?:build-native-artifact|native-cargo|native-bootstrap|run-native-verification|retry-command)\.sh$/,
-  /^typescript\/scripts\/(?:release-index|release-rehearsal|native-application-schema|native-artifact-policy|native-runtime-proof|native-bootstrap|native-release-policy|generate-native-bootstrap|release-policy|release-version-injection|release-declaration|release-versions|verify-native-(?:artifact|bootstrap|notices|installation|extension-upgrade|driver-upgrade)|release-upgrade|publication-gates|verify-colab-app-entries|packed-command|cargo-workspace)\.mjs$/,
+  /^typescript\/scripts\/(?:native-application-schema|native-artifact-policy|native-runtime-proof|native-bootstrap|native-release-policy|generate-native-bootstrap|release-policy|release-version-injection|release-declaration|release-versions|verify-native-(?:artifact|bootstrap|notices|installation|extension-upgrade|driver-upgrade)|release-upgrade|publication-gates|verify-colab-app-entries|packed-command|cargo-workspace)\.mjs$/,
 ];
 // These code and test owners exercise the real-archive CLI upgrade/skill-refresh proof.
 // Trailing slashes select module descendants; file entries select only the named owner.
@@ -107,115 +95,6 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
   return [...selected].sort();
 }
 
-/** A throwaway Ed25519 key made in this process: never written, uploaded or passed on. */
-function throwawayIndexKey() {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
-  const entry = {
-    keyId: createHash('sha256').update(raw).digest('hex').slice(0, 16),
-    publicKey: raw.toString('base64url'),
-    state: 'active',
-  };
-  return { pem: privateKey.export({ format: 'pem', type: 'pkcs8' }), entry };
-}
-
-/**
- * Rehearses release-index signing (#8009) on a prepared bundle with a throwaway key: the record
- * and the channel pointer are signed through the same writer production uses (an in-memory index
- * stands in for the branch), then the local verifier must accept both sidecars and refuse tampered
- * pointer bytes, tampered record bytes, a swapped kind and a wrong key. Only public data is written
- * to `output`: the signed documents, their sidecars and the throwaway public key list.
- */
-export function rehearseIndexSigning({ product, directory, output, sourceSha }) {
-  const manifest = JSON.parse(readFileSync(path.join(directory, 'dist-manifest.json'), 'utf8'));
-  const tag = manifest.announcement_tag;
-  const recordBytes = releaseRecordBytes(
-    createReleaseRecord({ product, tag, releaseId: 1, sourceSha, directory })
-  );
-  const key = throwawayIndexKey();
-  const keysBytes = Buffer.from(`${JSON.stringify({ schemaVersion: 1, keys: [key.entry] })}\n`);
-  const keys = parseIndexKeys(keysBytes);
-  const signer = takeIndexSigner({ env: { [SIGNING_KEY_ENV]: key.pem }, readKeys: () => keys });
-  key.pem = null;
-  const documents = new Map();
-  let pending = [];
-  let tip = 1;
-  const indexApi = {
-    readTip: () => ({ sha: String(tip).padStart(40, '0'), tree: 'f'.repeat(40) }),
-    readFile: (_tip, file) => documents.get(file) ?? null,
-    createCommit: (_tip, entries) => {
-      pending = entries;
-      return 'e'.repeat(40);
-    },
-    advance: () => {
-      tip += 1;
-      for (const entry of pending) documents.set(entry.path, entry.bytes);
-      return 'updated';
-    },
-  };
-  updateReleaseIndex({ api: indexApi, recordBytes, signer });
-  const files = new Map([
-    [RELEASE_RECORD, recordBytes],
-    [signaturePath(RELEASE_RECORD), signer.sign('record', recordBytes)],
-    ...documents,
-    ['index-keys.json', keysBytes],
-  ]);
-  const [pointerPath] = [...documents.keys()].filter((file) => file.endsWith('.json'));
-  const pointer = documents.get(pointerPath);
-  const verify = (kind, bytes, signatureBytes, pinned = keys) =>
-    verifyIndexSignature({ kind, bytes, signatureBytes, keys: pinned, requireActive: true });
-  const refuses = (name, run) => {
-    try {
-      run();
-    } catch (error) {
-      return { check: name, refused: true, reason: error.message };
-    }
-    throw new Error(`Index signing rehearsal accepted ${name}`);
-  };
-  const flip = (bytes) => {
-    const copy = Buffer.from(bytes);
-    copy[copy.length - 2] ^= 1;
-    return copy;
-  };
-  const recordSignature = files.get(signaturePath(RELEASE_RECORD));
-  const pointerSignature = documents.get(signaturePath(pointerPath));
-  const otherKeys = parseIndexKeys(
-    Buffer.from(JSON.stringify({ schemaVersion: 1, keys: [throwawayIndexKey().entry] }))
-  );
-  const report = {
-    product,
-    tag,
-    keyId: signer.keyId,
-    sequence: JSON.parse(pointer.toString()).sequence,
-    accepted: [
-      { check: 'record', keyId: verify('record', recordBytes, recordSignature) },
-      { check: 'pointer', keyId: verify('pointer', pointer, pointerSignature) },
-    ],
-    refused: [
-      refuses('tampered pointer bytes', () => verify('pointer', flip(pointer), pointerSignature)),
-      refuses('tampered record bytes', () => verify('record', flip(recordBytes), recordSignature)),
-      refuses('pointer signature as record', () => verify('record', pointer, pointerSignature)),
-      refuses('wrong key', () => verify('record', recordBytes, recordSignature, otherKeys)),
-      refuses('missing signing key', () => takeIndexSigner({ env: {}, readKeys: () => keys })),
-      refuses('unpinned signing key', () =>
-        takeIndexSigner({
-          env: { [SIGNING_KEY_ENV]: throwawayIndexKey().pem },
-          readKeys: () => keys,
-        })
-      ),
-    ],
-  };
-  for (const [file, bytes] of files) {
-    mkdirSync(path.dirname(path.join(output, file)), { recursive: true });
-    writeFileSync(path.join(output, file), bytes);
-  }
-  writeFileSync(
-    path.join(output, 'signing-rehearsal.json'),
-    `${JSON.stringify(report, null, 2)}\n`
-  );
-  return { report, files: [...files.keys()] };
-}
-
 export function runReleaseRehearsal(args, { cwd, stdout, stderr, summaryFile }) {
   const report = (text) => {
     stderr.write(text);
@@ -228,26 +107,8 @@ export function runReleaseRehearsal(args, { cwd, stdout, stderr, summaryFile }) 
     );
     return;
   }
-  if (args[0] === 'sign') {
-    if (args.length !== 5)
-      throw new Error('Usage: release-rehearsal.mjs sign <product> <bundle> <output> <sha>');
-    const { report: result, files } = rehearseIndexSigning({
-      product: args[1],
-      directory: args[2],
-      output: args[3],
-      sourceSha: args[4],
-    });
-    report(
-      `### Release index signing rehearsal: ${result.tag}\n\nThrowaway key \`${result.keyId}\`; pointer sequence ${result.sequence}.\n\n${[
-        ...result.accepted.map(({ check }) => `- accepted: ${check} signature`),
-        ...result.refused.map(({ check, reason }) => `- refused: ${check} (${reason})`),
-        `- signed artifacts: ${files.map((file) => `\`${file}\``).join(', ')}`,
-      ].join('\n')}\n`
-    );
-    return;
-  }
   if (args.length !== 3 || args[0] !== 'select')
-    throw new Error('Usage: release-rehearsal.mjs select <base> <head> | all | sign ...');
+    throw new Error('Usage: release-rehearsal.mjs select <base> <head> | all');
   const { paths } = readChangedCiSelection(args[1], args[2], cwd);
   const products = selectReleaseRehearsal(paths);
   report(

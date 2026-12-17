@@ -379,7 +379,6 @@ function scenario(options: Scenario = {}) {
         immutable: false,
         assets: assets([
           'release-publication.json',
-          'tmt-release-record.json.sig',
           ...(options.hold === null ? [] : ['publication-held.json']),
         ]).map((asset) => (asset.name === 'publication-held.json' ? { ...asset, id: 150 } : asset)),
       },

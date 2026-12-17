@@ -29,18 +29,6 @@ non-force pointer update. Smoke and the Project reconcile dispatch precede index
 an index failure keeps the release published and the run red. API-free client
 consumption remains pending.
 
-Index signing (#8009) follows the contract's [signatures](../../../../contracts/release-index-v1.md#signatures).
-Exactly two steps receive `TMT_RELEASE_SIGNING_KEY`, each through `env:` in a
-`release`-Environment job: `Sign the release record` in the bundle's publish job
-(`release-draft-assets.mjs sign-record`, before publication) and `Advance the verified
-release index`. Node removes the key from its environment before any child process,
-holds it only as a key object, and refuses unless it is the active pinned key and its
-own signature verifies. `release-workflow.test.ts` pins that scope. Tests and the
-`release-rehearsal.yml` `signing` job use throwaway keys only; `--index-keys FILE` is
-the tests' fixture key list and no workflow passes it. Dispatch the rehearsal
-(`gh workflow run release-rehearsal.yml --ref <branch> -f product=<p>`) for dry
-evidence; never run a workflow that would read the real key.
-
 Digest releases additionally carry `tmt-digest-pricing-v2.json`, copied from
 `extensions/tmt-digest/pricing/pricing-v2.json` at the captured cut, never current main.
 Draft attachment verifies its stored digest before the completeness marker is uploaded last.

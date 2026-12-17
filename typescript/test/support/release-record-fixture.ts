@@ -1,5 +1,4 @@
 // Inert archive bytes and cargo-dist metadata; no archive extraction or native compilation.
-// The record's `.sig` uses a throwaway key unless the test passes its own signer.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -7,10 +6,7 @@ import {
   createReleaseRecord,
   releaseRecordBytes,
   RELEASE_RECORD,
-  signaturePath,
-  type IndexSigner,
 } from '../../scripts/release-index.mjs';
-import { throwawaySigner } from './release-index-keys.js';
 export const RECORD_TARGETS = [
   'aarch64-apple-darwin',
   'aarch64-unknown-linux-musl',
@@ -20,8 +16,7 @@ export function writeRecordFixture(
   directory: string,
   product = 'cli',
   tag = 'v5.0.0-alpha.9',
-  historical = false,
-  signer: IndexSigner = throwawaySigner().signer
+  historical = false
 ) {
   mkdirSync(directory, { recursive: true });
   const version = tag.slice(tag.indexOf('v') + 1);
@@ -69,23 +64,10 @@ export function writeRecordFixture(
     },
     { historical }
   );
-  const recordBytes = releaseRecordBytes(record);
-  writeFileSync(path.join(directory, RELEASE_RECORD), recordBytes);
-  // The detached signature the signing step attaches before publication (#8009).
-  writeFileSync(
-    path.join(directory, signaturePath(RELEASE_RECORD)),
-    signer.sign('record', recordBytes)
-  );
+  writeFileSync(path.join(directory, RELEASE_RECORD), releaseRecordBytes(record));
   return {
     record,
-    signer,
-    names: [
-      'release-publication.json',
-      'dist-manifest.json',
-      ...archives,
-      RELEASE_RECORD,
-      signaturePath(RELEASE_RECORD),
-    ],
+    names: ['release-publication.json', 'dist-manifest.json', ...archives, RELEASE_RECORD],
     bytes: (name: string) => readFileSync(path.join(directory, name)),
   };
 }

@@ -53,10 +53,8 @@ encoded in the documents. SHA-256 is 64 lowercase hex characters without a prefi
 Sizes are positive safe integers: manifest at most 4 MiB, compressed archive at
 most 64 MiB. These are the existing native artifact bounds.
 
-A pointer has `schemaVersion`, `product`, `channel`, `version`, `tag`, `sequence`
-and `record: {url, size, sha256}`. Its channel must match the version. `sequence`
-is a positive safe integer, the previous pointer's value plus one (1 after a
-pointer without one); pointers written before signing (#8009) have none. The record URL
+A pointer has `schemaVersion`, `product`, `channel`, `version`, `tag`, and
+`record: {url, size, sha256}`. Its channel must match the version. The record URL
 must be one of the two exact locations above for that tag. The pointer digest
 binds the selected record; the record binds the manifest and archives.
 The cargo-dist manifest remains application-schema, version, checksum and
@@ -68,22 +66,6 @@ before using each fetched document or asset, then retains the existing manifest
 checksum, archive safety and receipt checks. Exact `--to` obtains the record
 from the release asset directly; channel selection obtains it from the pointer.
 
-## Signatures
-
-Every record and pointer written from #8009 on has a detached Ed25519 signature in a
-sidecar at the same location plus `.sig`: `records/<tag>.json.sig` and
-`channels/<product>/<channel>.json.sig` on `release-index`, and a
-`tmt-release-record.json.sig` release asset. The sidecar is one JSON object of at
-most 1 KiB, `{"schemaVersion":1,"keyId":"<16 hex>","signature":"<base64url>"}`,
-with unpadded base64url. The signed message is `"tmt-release-index-v1\0" + kind +
-"\0" + exact document bytes`, where `kind` is `record` or `pointer`. `keyId` is
-the first 16 hex digits of SHA-256 of the 32 raw public-key bytes. The pinned key
-set has one owner, `go/internal/adapters/release/index_keys.go`; the workflow reads
-it through `go run ./cmd/release-index-keys` from `go/`. The signing key is the
-`TMT_RELEASE_SIGNING_KEY` secret of the `release` Environment; only the two signing
-steps below receive it, and they sign only with the active pinned key after
-verifying their own signature against the pinned set. There is no unsigned write.
-
 ## Publication ordering
 
 Draft assembly uploads and digest-checks the archives, manifest and installers,
@@ -91,12 +73,7 @@ then constructs the record from the actual release ID, captured source SHA and
 those bytes. It uploads the record, checks its stored digest and reads back exact
 bytes before uploading `release-publication.json` last. A record upload or
 readback failure leaves the completeness marker absent. Existing failure, hold
-and owner-authorized retry policy is unchanged. Because a published immutable
-release takes no assets, the publish job's signing step signs the stored record
-before publication, after checking its digest, its release identity and every
-asset it names against the draft, and attaches `tmt-release-record.json.sig`;
-publication refuses a draft without it, so a signing failure leaves the draft
-unpublished.
+and owner-authorized retry policy is unchanged.
 
 Publication readback requires a record and compares its identity with the actual
 release and resolved tag commit, and its manifest/archive fields with downloaded
@@ -106,10 +83,7 @@ pre-record tags are expected to fail this full verifier. Published assets are
 never amended, and a failed readback cannot roll back immutable publication.
 
 The index writer may advance a pointer only after every publication
-check succeeds and the published record's `.sig` verifies against the pinned
-keys. It writes the pointer and its `.sig` (and a bootstrap record and its
-`.sig`) in one commit, reading `sequence` from the same captured tip, so a raced
-update re-reads and re-signs. It executes trusted main tooling under the minimum contents-write
+check succeeds. It executes trusted main tooling under the minimum contents-write
 Release App token, never release-tag or PR code under writer credentials.
 The writer requires an owner-initialized `release-index` branch protected so that
 only the Release App can advance it, without force push or deletion, and runs only
@@ -126,9 +100,7 @@ complete before this job; a failed index write leaves the release published and
 the overall run red. When index alone fails, owner recovery reruns only that job: lower/equal-identical
 versions are no-ops, while a higher verified version advances. Historical bootstrap
 separately performs the existing immutable/tag/attestation/digest gates; it does not
-pass a recordless release through the new full verifier or mutate old assets. It
-also signs what it writes, so it refuses until the signing key reaches it with the
-historical signature backfill (#8009).
+pass a recordless release through the new full verifier or mutate old assets.
 
 ## Client and trust boundary
 
@@ -142,9 +114,8 @@ A pointer below the installed version is stale and never installed; existing
 explicit-version downgrade rules remain authoritative. One pointer read per
 product per command suffices; this layout is not a shared aggregate index.
 
-Trust remains HTTPS to GitHub origins plus mandatory sizes and SHA-256 until the
-client verifies the signatures above; that verification, the `sequence` rollback
-check and their refusal codes are Core's (#8009) and not part of this layout. Binaries published
+Trust remains HTTPS to GitHub origins plus mandatory sizes and SHA-256. It is not
+a new client-side attestation or origin-compromise defense. Binaries published
 before the client change still use the API for their first upgrade.
 
 ## Signatures (rollout in progress, #8009)

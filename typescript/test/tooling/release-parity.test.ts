@@ -319,13 +319,7 @@ describe('release gate parity inventory', () => {
   it('keeps Colab in Decide after upgrade and only publishes a successful unheld decision', () => {
     const jobs = manifest().workflows['native-release-bundle.yml'];
     expect(jobs.gates.steps).not.toContain('id:colab');
-    expect(jobs.publish.steps.slice(-5)).toEqual([
-      'id:colab',
-      'id:finish',
-      'name:Set up Go for the pinned index key list',
-      'id:sign',
-      'id:publish',
-    ]);
+    expect(jobs.publish.steps.slice(-3)).toEqual(['id:colab', 'id:finish', 'id:publish']);
     const workflow = read(bundle);
     expect(workflow.slice(workflow.indexOf('        id: publish\n'))).toContain(
       "steps.finish.outcome == 'success' && steps.finish.outputs.held == ''"
