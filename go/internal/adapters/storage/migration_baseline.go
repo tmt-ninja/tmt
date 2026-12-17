@@ -41,7 +41,14 @@ func applyBaseline(ctx context.Context, conn *sql.Conn, last int) (applied bool,
 	if err != nil || through > last {
 		return false, err
 	}
-	err = migrationWrite(ctx, conn, through, func(tx *sql.Tx) error {
+	err = migrationWrite(ctx, conn, through, func(tx *sql.Tx) (err error) {
+		// As in applyMigration, only a failure inside the admitted body carries
+		// a version: the baseline stands for every migration through it.
+		defer func() {
+			if err != nil {
+				err = &MigrationError{Version: through, cause: err}
+			}
+		}()
 		var objects int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
 			return err

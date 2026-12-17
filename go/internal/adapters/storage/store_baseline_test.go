@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -119,6 +120,32 @@ func TestStoreBaselineOnlyForBrandNewStores(t *testing.T) {
 	}
 	if through, err := recordedThrough(ctx, partial); err != nil || through != SchemaVersion {
 		t.Fatalf("partial store recorded %d, %v", through, err)
+	}
+}
+
+// A baseline that fails inside its transaction reports a migration failure,
+// as the chain does, and leaves the file empty for the next open.
+func TestStoreBaselineFailureIsAMigrationError(t *testing.T) {
+	ctx := t.Context()
+	db, err := openSQLite(filepath.Join(t.TempDir(), "outside-a-root.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// The hook queue refuses a database outside a tmt-go root.
+	_, err = applyBaseline(ctx, conn, SchemaVersion)
+	var migration *MigrationError
+	if !errors.As(err, &migration) || migration.Version != SchemaVersion {
+		t.Fatalf("baseline failure = %v, want MigrationError for %d", err, SchemaVersion)
+	}
+	var objects int
+	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil || objects != 0 {
+		t.Fatalf("failed baseline left %d objects, %v", objects, err)
 	}
 }
 
