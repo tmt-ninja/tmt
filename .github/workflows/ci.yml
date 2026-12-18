@@ -68,7 +68,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Admit only the pending current main commit
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: main
@@ -249,7 +249,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
@@ -1120,7 +1120,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Name exact native E2E dependencies
         id: e2e-dependency-key
         run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
@@ -1207,7 +1207,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Require every selected Docker E2E shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1344,7 +1344,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Download the matching native executable
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1433,7 +1433,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Require the process build and every selected shard
         id: process
         if: needs.changes.outputs.native_scope != 'none'
@@ -1510,7 +1510,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Require the complete trusted-main inventory
         env:
           MAIN_FULL_NEEDS: ${{ toJSON(needs) }}
@@ -1532,7 +1532,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Notify Infra of failed complete main verification
         env:
           GH_TOKEN: ${{ github.token }}
