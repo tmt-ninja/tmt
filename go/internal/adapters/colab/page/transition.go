@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -13,6 +15,10 @@ import (
 	"slices"
 	"time"
 )
+
+// ErrBaseline reports a page whose content could not be written for a new
+// epoch. The page keeps its epoch, content and access.
+var ErrBaseline = errors.New("the page's content could not be prepared for a new epoch; nothing was changed")
 
 func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object, by *colabstore.DeleteActor) ([]byte, error) {
 	a := v.snapshot.Authority
@@ -106,7 +112,7 @@ func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabsto
 	}
 	update, err := o.Decoder.Baseline(content, stopped(ctx))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrBaseline, err)
 	}
 	source := v.Content["html"].(string)
 	title, ok := object(v.Content["meta"])["title"].(string)
