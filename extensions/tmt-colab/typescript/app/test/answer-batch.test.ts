@@ -283,6 +283,41 @@ const recipients = (...names: string[]): AgentDestination[] =>
 const group = page.groups[0];
 const base = { group, title: 'Doc', url: 'https://example.test/x/colab/' };
 
+it('asks once through the binding a reconnect left, after that one read its directory', async () => {
+  const { binding: discussionBinding } = discussion();
+  const closed = asker(() => 'noprepare');
+  const replacement = asker(() => 'adopted');
+  const order: string[] = [];
+  vi.spyOn(replacement.binding, 'destinations').mockImplementation(async () => {
+    order.push('directory');
+    return [];
+  });
+  const prepare = replacement.binding.prepare;
+  vi.spyOn(replacement.binding, 'prepare').mockImplementation(async (input) => {
+    order.push('prepare');
+    return prepare(input);
+  });
+  let ask = closed.binding;
+  const create = discussionBinding.create;
+  vi.spyOn(discussionBinding, 'create').mockImplementation(async (...args) => {
+    ask = replacement.binding;
+    return create(...args);
+  });
+  const result = await sendAnswers(
+    {
+      discussion: discussionBinding,
+      get ask() {
+        return ask;
+      },
+    },
+    { ...base, answers: answers(threads()).slice(0, 1), recipients: recipients('ada') },
+    [],
+  );
+  expect(result).toMatchObject({ answers: [{ state: 'recorded' }], failures: [] });
+  expect(closed.prepared).toHaveLength(0);
+  expect(order).toEqual(['directory', 'prepare']);
+});
+
 it('a changed form is reported for review and never sent to the agent', async () => {
   const { binding, calls } = discussion();
   vi.spyOn(binding, 'create').mockRejectedValueOnce(new StaleQuestionFormError());

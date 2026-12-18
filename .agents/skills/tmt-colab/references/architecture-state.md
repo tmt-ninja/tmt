@@ -79,6 +79,9 @@ supplies trusted peer authorization, verified page cuts and writes. Colab never
 opens Remote storage directly. Read-only links take precedence over paired
 cookies and never upload. The browser `Connection` runs object reads outside its
 fold Worker and uses a detached Worker for history.
+Every check of a browser's read reopens the device's admission and the page snapshot, and decodes
+the page again only when the snapshot's revision changed: requests on one page socket run in order,
+and an append's receipt waits behind them.
 
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.

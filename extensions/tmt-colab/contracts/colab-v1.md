@@ -1324,6 +1324,8 @@ when its ID returns, only the recorded form counts. The newest earlier answer re
 `summary-details/answer-bindings` variant to receive `answerBindings`,
 at most two selected comment references per registration, as
 `[writer,id,digest-or-null,prompt-or-null]` for the browser's history line.
+An answer the browser knew when that read began and the reply leaves out is superseded. A later
+answer is not judged by that reply: it counts until a read that began after it says otherwise.
 
 When a page patch or block edit reopens answered questions, the CLI receipt names their IDs
 in `reopenedQuestions` and explains in `questionHint` that a fresh answer is needed.
@@ -5346,6 +5348,8 @@ bytes of an interrupted own append, sends nothing again when its catch-up shows 
 at the stream's head (the receipt was lost), and drops one only when the serve answers
 `RESYNC_REQUIRED` after the session has caught up past the revision the entry cites, because the
 signed header cannot change; it then seals the next write under the head it caught up to.
+A receipt that does not arrive within 10 seconds replaces the connection instead of ending the page;
+the interrupted write is settled there by the same rule, once, before its sender is told.
 
 `append.seq` is positive canonical decimal text. `streamId` equals the principal
 and signed author. `envelopeHash` is canonical base64url hash32. `envelope` is either

@@ -343,6 +343,7 @@ export function useQuestionLayer({
                 placement={slot}
                 discussion={snapshot.binding?.discussion}
                 ask={snapshot.binding?.ask}
+                currentAsk={() => snapshot.binding?.ask}
                 asks={view.asks ?? []}
                 title={view.title || snapshot.title}
                 blocked={blocked}

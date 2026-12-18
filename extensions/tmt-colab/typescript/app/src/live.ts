@@ -15,7 +15,13 @@ import { LiveDocumentFiles, type DocumentFiles } from './document-files.js';
 import { pageHandle } from './short-links.js';
 import { commentsForAnswerBatch } from './answer-batch.js';
 import { inspectQuestions } from './questions.js';
-import { askedForm, blockQuestion, formDigest } from './question-form.js';
+import {
+  type AnswerBinding,
+  askedForm,
+  bindAnswers,
+  blockQuestion,
+  formDigest,
+} from './question-form.js';
 import { ThreadStore, askedComment, commentForAsk, conversationForAsk } from './thread-store.js';
 import type { ThreadView } from './thread-records.js';
 import { readThreads, type DiscussionRef } from './thread-records.js';
@@ -135,7 +141,10 @@ export class Live implements PageBinding {
   readonly blockDrafts?: BlockDraftStore;
   #progressReads: ProgressReads;
   #answerRefs = '';
-  #answerBindings?: [string, string, string | null, string | null][];
+  #answerBindings?: AnswerBinding[];
+  /** The answers known when the latest bindings read began, and when the one shown began. */
+  #bindingsAsking: ReadonlySet<string> = new Set();
+  #bindingsAsked: ReadonlySet<string> = new Set();
   #progressKey?: string;
   #progressSource?: string;
   #progress: PageView['progress'] = null;
@@ -214,6 +223,13 @@ export class Live implements PageBinding {
     this.#progressReads = new ProgressReads(
       async (signal) => {
         const includeBindings = this.#answerRefs !== '' && this.#answerRefs !== '[]';
+        this.#bindingsAsking = new Set(
+          includeBindings
+            ? (JSON.parse(this.#answerRefs) as [string, string, string][]).map(
+                ([writer, id]) => `${writer}:${id}`,
+              )
+            : [],
+        );
         let details = await readReadingDetails(
           this.mount,
           this.page.pageId,
@@ -239,9 +255,14 @@ export class Live implements PageBinding {
           detail?.state === 'ready' && this.#answerRefs && this.#answerRefs !== '[]'
             ? (detail.answerBindings ?? [])
             : this.#answerBindings;
-        const bindingsChanged = JSON.stringify(bindings) !== JSON.stringify(this.#answerBindings);
+        const asked = detail?.state === 'ready' ? this.#bindingsAsking : this.#bindingsAsked;
+        const bindingsChanged =
+          JSON.stringify(bindings) !== JSON.stringify(this.#answerBindings) ||
+          asked.size !== this.#bindingsAsked.size ||
+          [...asked].some((key) => !this.#bindingsAsked.has(key));
         if (bindingsChanged || canonical(progress) !== canonical(this.#progress)) {
           this.#answerBindings = bindings;
+          this.#bindingsAsked = asked;
           this.#progress = progress;
           this.#publish();
         }
@@ -459,22 +480,8 @@ export class Live implements PageBinding {
       todoNumbers: this.#todoNumbers,
       progress: current ? this.#progress : null,
     });
-    if (this.#answerBindings) {
-      const bindings = new Map(
-        this.#answerBindings.map(([writer, id, digest, prompt]) => [
-          writer + ':' + id,
-          { digest, prompt: prompt ?? undefined },
-        ]),
-      );
-      for (const thread of view.threads ?? []) {
-        for (const comment of thread.comments) {
-          if (comment.deviceAuthor && comment.questionId) {
-            comment.formBinding =
-              bindings.get(comment.ref.writer + ':' + comment.ref.id) ?? 'superseded';
-          }
-        }
-      }
-    }
+    if (this.#answerBindings)
+      bindAnswers(view.threads ?? [], this.#answerBindings, this.#bindingsAsked);
     return view;
   }
   #todoIds(value: PageView) {
@@ -1437,10 +1444,18 @@ export class Live implements PageBinding {
       );
       if (!ops.length) continue;
       this.#todosInserting.add(todo.block);
+      const sentOn = this.#connection;
       void this.blocks(ops).then(
         () => this.#todosInserting.delete(todo.block),
-        // A refused or lost save is tried again on the next verified view.
-        () => this.#todosInserting.delete(todo.block),
+        () => {
+          this.#todosInserting.delete(todo.block);
+          // A refused save is tried again on the next verified view. A lost one was still being
+          // settled when the replacement connection's view arrived, so it is tried again here: at
+          // most once per replacement, and not when that view already has the block.
+          if (this.#closed || this.#error || this.#connection === sentOn) return;
+          const { asks, threads } = this.#projection;
+          if (asks && threads) void this.#askTodos(asks, this.#projection, threads);
+        },
       );
     }
   }

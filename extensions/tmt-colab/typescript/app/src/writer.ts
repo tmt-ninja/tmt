@@ -9,6 +9,7 @@ import {
   requireValue,
 } from '@tmt/colab-client';
 import { Connection } from './connection.js';
+import { RECEIPT_TIMED_OUT } from './connection-state.js';
 import {
   type JsonValue,
   type OwnRoot,
@@ -55,6 +56,8 @@ function ownCompaction(value: unknown): OwnCompaction {
   return { outcome: raw.outcome as 'nothing' | 'not-combined' };
 }
 const COMPACT_RELAY_MS = 30_000;
+/** Covers one append whose receipt is lost (10 s) and its settlement on the next connection. */
+const SUBMIT_RELAY_MS = 30_000;
 /** What a sender is told when its edit was not accepted. */
 const notAccepted = (refused: boolean, conflict = false) =>
   conflict
@@ -368,7 +371,19 @@ export class Writer {
     state.pending = { id, entry };
     await this.record(this.key, state);
     requireValue(!this.#closed);
-    await this.#append(c, state, entry);
+    try {
+      await this.#append(c, state, entry);
+    } catch (error) {
+      if (!(error instanceof Error && error.message === RECEIPT_TIMED_OUT)) throw error;
+      // The serve may hold it. The replacement's catch-up says so at the stream's head; otherwise
+      // the same saved bytes go once more, which the serve admits at most once at that sequence.
+      const replacement = await this.connection();
+      if (replacement === c) throw error;
+      await replacement.ready;
+      requireValue(!this.#closed);
+      await this.#settled(replacement, id);
+      return entry.seq;
+    }
     state.pending = null;
     state.completed.push(id);
     state.completed = state.completed.slice(-64);
@@ -504,7 +519,7 @@ export class Writer {
     requireValue(!this.#closed && update.length <= UPDATE_BYTES && this.#pending.size < 8);
     const id = crypto.randomUUID(),
       bytes = update.slice(),
-      deadline = Date.now() + 10_000;
+      deadline = Date.now() + SUBMIT_RELAY_MS;
     return new Promise<OwnPublicationReceipt>((resolve, reject) => {
       const send = () => {
         if (this.#closed || Date.now() >= deadline) {
@@ -560,7 +575,8 @@ export class Writer {
       // A refusal here is before anything is sealed, stored or sent.
       fits?.(prepared.update.length);
       const receipt = await this.submit(prepared.update);
-      await c.waitForOwnRecords(records, receipt);
+      // A lost receipt is settled on a replacement, which is then the one that shows the records.
+      await (await this.connection()).waitForOwnRecords(records, receipt);
     } finally {
       prepared.update.fill(0);
     }

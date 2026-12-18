@@ -1,7 +1,7 @@
 import { sha256Hex } from './sha256.js';
 import type { EarlierRound, Question } from './questions.js';
 import type { BlockRecord } from './block-model.js';
-import type { CommentView } from './thread-records.js';
+import type { CommentView, ThreadView } from './thread-records.js';
 
 /** A question block's earlier rounds (#7452), each as it was asked; none that cannot be read. */
 function earlierRounds(value: unknown): EarlierRound[] {
@@ -65,6 +65,9 @@ export type QuestionForm =
   | [1, string, Question['kind'], [string, string | null][]]
   | [2, number, string, Question['kind'], [string, string | null][]];
 
+/** `[writer, id, digest, prompt]`, as the serve's `answer-bindings` variant names an answer. */
+export type AnswerBinding = [string, string, string | null, string | null];
+
 export class StaleQuestionFormError extends Error {}
 
 export function answerApplies(recorded: string | null, current: string | null): boolean {
@@ -74,6 +77,29 @@ export function answerApplies(recorded: string | null, current: string | null): 
 export function commentApplies(comment: CommentView, current: string | null): boolean {
   if (comment.formBinding === 'superseded') return false;
   return !comment.formBinding || answerApplies(comment.formBinding.digest, current);
+}
+
+/** Marks each answer with the form the serve bound it to. The serve names only the answers that
+ * still matter, so one it was asked about and left out is superseded. `asked` holds the answers
+ * known when that read began: a later one is not judged by it, so an answer just recorded counts
+ * while the next read is slow or fails. */
+export function bindAnswers(
+  threads: readonly ThreadView[],
+  bindings: readonly AnswerBinding[],
+  asked: ReadonlySet<string>,
+) {
+  const bound = new Map(
+    bindings.map(([writer, id, digest, prompt]) => [
+      `${writer}:${id}`,
+      { digest, prompt: prompt ?? undefined },
+    ]),
+  );
+  for (const thread of threads)
+    for (const comment of thread.comments) {
+      if (!comment.deviceAuthor || !comment.questionId) continue;
+      const key = `${comment.ref.writer}:${comment.ref.id}`;
+      comment.formBinding = bound.get(key) ?? (asked.has(key) ? 'superseded' : undefined);
+    }
 }
 
 /** How an answer comment begins: `Answer to “<title>”: `, from round 2 on with the round after the
