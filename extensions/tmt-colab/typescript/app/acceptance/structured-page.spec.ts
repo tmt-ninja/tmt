@@ -4625,8 +4625,13 @@ for (const { step, at, landed, batch = false } of lostReceipts)
       expect(agent.received()).toHaveLength(1);
       expect(comments()).toEqual([questions[0]!.id]);
       // The page was never reloaded and still answers.
+      // It may queue behind the write whose receipt is still being waited for.
       await answer(questions[1]!);
-      await until(() => agent.received().length === 2, 'the second answer reached the agent');
+      await until(
+        () => agent.received().length === 2,
+        'the second answer reached the agent',
+        45_000,
+      );
       expect(comments().sort()).toEqual(questions.map(({ id }) => id).sort());
       expect(agent.received()[0]!.message).toContain('Answer to “First question”: Yes');
       expect(agent.received()[1]!.message).toContain('Answer to “Second question”: Yes');
@@ -4700,9 +4705,12 @@ test('an answer stays answered, asked once, when its form read fails and the CLI
         .map((block) => block.id);
     await expect.poll(() => todos().length, { timeout: 45_000 }).toBe(2);
     for (const id of todos()) {
-      colab(['block', 'props', created.pageId, id, '--set', 'checked=false']);
+      const box = page.locator(`[data-block-id="${id}"]`).getByRole('checkbox');
+      colab(['block', 'props', created.pageId, id, '--set', 'checked=true']);
+      await expect(box).toBeChecked();
       colab(['block', 'props', created.pageId, id, '--set', 'assignee=other-agent']);
-      await expect(page.locator(`[data-block-id="${id}"]`)).toContainText('other-agent');
+      colab(['block', 'props', created.pageId, id, '--set', 'checked=false']);
+      await expect(box).not.toBeChecked();
     }
     await answered();
     const comments = (

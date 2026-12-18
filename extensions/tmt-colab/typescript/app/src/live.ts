@@ -1444,10 +1444,18 @@ export class Live implements PageBinding {
       );
       if (!ops.length) continue;
       this.#todosInserting.add(todo.block);
+      const sentOn = this.#connection;
       void this.blocks(ops).then(
         () => this.#todosInserting.delete(todo.block),
-        // A refused or lost save is tried again on the next verified view.
-        () => this.#todosInserting.delete(todo.block),
+        () => {
+          this.#todosInserting.delete(todo.block);
+          // A refused save is tried again on the next verified view. A lost one was still being
+          // settled when the replacement connection's view arrived, so it is tried again here: at
+          // most once per replacement, and not when that view already has the block.
+          if (this.#closed || this.#error || this.#connection === sentOn) return;
+          const { asks, threads } = this.#projection;
+          if (asks && threads) void this.#askTodos(asks, this.#projection, threads);
+        },
       );
     }
   }
