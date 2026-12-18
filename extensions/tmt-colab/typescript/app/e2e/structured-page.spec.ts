@@ -1884,7 +1884,7 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
       page.evaluate(() => window.sent.flatMap((op) => (op.op === 'insert' ? [op.text] : []))),
     )
     .toEqual(['Heading | ## and ###']);
-  expect(await page.evaluate(() => window.serveText('e'))).toBe('Block | Use');
+  await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Block | Use');
 
   // Past the bound, the paste goes in as plain text, and the page says why.
   const large = await mountFixture(page);
